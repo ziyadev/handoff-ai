@@ -1,0 +1,4 @@
+# Convex local/anonymous deployment config (written by `convex dev`)
+.env.local
+# Local deployment data (also self-ignored via .convex/.gitignore)
+.convex

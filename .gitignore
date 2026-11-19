@@ -1,0 +1,32 @@
+# dependencies
+node_modules
+
+# build output
+dist
+dist-ssr
+.output
+.nitro
+.tanstack
+.vinxi
+
+# env
+.env
+.env*.local
+
+# convex local deployment data (convex/_generated IS committed)
+.convex
+
+# devbox
+.devbox
+
+# editors (keep shared Ultracite/Biome editor config)
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# claude code (personal settings)
+.claude/settings.local.json
+
+# logs & os
+*.log
+.DS_Store

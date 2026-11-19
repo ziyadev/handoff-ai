@@ -1,0 +1,41 @@
+{
+  "name": "handoff-ai",
+  "private": true,
+  "type": "module",
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*"
+    ],
+    "catalog": {
+      "convex": "^1.51.0",
+      "react": "^19.2.0",
+      "react-dom": "^19.2.0",
+      "@types/react": "^19.2.0",
+      "@types/react-dom": "^19.2.0",
+      "@types/node": "^22.10.2",
+      "typescript": "^6.0.2"
+    }
+  },
+  "scripts": {
+    "build": "bun run --filter '@handoff/*' build",
+    "check": "ultracite check",
+    "dev": "bun run --filter '@handoff/*' dev",
+    "dev:backend": "bun run --filter @handoff/backend dev",
+    "dev:web": "bun run --filter @handoff/web dev",
+    "fix": "ultracite fix",
+    "typecheck": "bun run --filter '@handoff/*' typecheck"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@tanstack/intent": "^0.5.6",
+    "shadcn": "^4.23.0",
+    "ultracite": "8.3.1"
+  },
+  "packageManager": "bun@1.4.5",
+  "intent": {
+    "skills": [
+      "@tanstack/*"
+    ]
+  }
+}

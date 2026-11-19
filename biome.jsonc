@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "extends": ["ultracite/biome/core"],
+  "files": {
+    // ultracite/biome/core already force-ignores dist, .output, **/_generated
+    // and **/*.gen.* (routeTree.gen.ts); convex/_generated is repeated here
+    // explicitly. Agent skills (root shadcn/ultracite, packages/backend Convex
+    // ones from `convex ai-files install`) are vendored and hashed by
+    // skills-lock.json, so never format them; the `**/` prefix matters.
+    "includes": [
+      "!!**/.nitro",
+      "!!**/.tanstack",
+      "!!**/.convex",
+      "!!**/convex/_generated",
+      "!!**/.agents/skills",
+      "!!**/.claude/skills",
+      "!**/skills-lock.json",
+      "!DESIGN.md"
+    ]
+  }
+}
