@@ -8,9 +8,16 @@
     "typecheck": "tsc --noEmit -p convex"
   },
   "dependencies": {
-    "convex": "catalog:"
+    "@convex-dev/better-auth": "catalog:",
+    "@convex-dev/migrations": "^0.3.8",
+    "@convex-dev/rate-limiter": "^0.4.3",
+    "@convex-dev/resend": "^0.2.10",
+    "better-auth": "catalog:",
+    "convex": "catalog:",
+    "convex-helpers": "catalog:"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "typescript": "catalog:"
   }
 }

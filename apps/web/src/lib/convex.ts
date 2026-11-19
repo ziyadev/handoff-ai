@@ -1,6 +1,5 @@
-// `VITE_CONVEX_URL` comes from apps/web/.env.local (see apps/web/.env.example).
-// It is optional so the app still renders before a backend is configured.
-export const convexUrl: string | undefined =
-  import.meta.env.VITE_CONVEX_URL || undefined;
+import { env } from "@handoff/env/web-client";
 
-export const isConvexConfigured = convexUrl !== undefined;
+// Validated by @handoff/env (required since auth runs through Convex).
+// Set in apps/web/.env.local, see apps/web/.env.example.
+export const convexUrl: string = env.VITE_CONVEX_URL;

@@ -8,6 +8,11 @@
  * @module
  */
 
+import type * as auth from "../auth.js";
+import type * as email from "../email.js";
+import type * as http from "../http.js";
+import type * as migrations from "../migrations.js";
+import type * as ratelimits from "../ratelimits.js";
 import type * as threads from "../threads.js";
 
 import type {
@@ -17,6 +22,11 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  auth: typeof auth;
+  email: typeof email;
+  http: typeof http;
+  migrations: typeof migrations;
+  ratelimits: typeof ratelimits;
   threads: typeof threads;
 }>;
 
@@ -46,4 +56,9 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {};
+export declare const components: {
+  betterAuth: import("@convex-dev/better-auth/_generated/component.js").ComponentApi<"betterAuth">;
+  resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;
+  migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
+  rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+};

@@ -1,11 +1,14 @@
 import { cn } from "cn";
 import type * as React from "react";
 
+// Recipe from DESIGN.md 5.6: bordered rounded-xl panel, no shadow, no default
+// gap; header px-3.5 pt-3 pb-2.5, body px-3.5 pb-3.5.
+
 function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm",
+        "flex flex-col rounded-xl border bg-card text-card-foreground",
         className
       )}
       data-slot="card"
@@ -17,10 +20,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn(
-        "@container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] [.border-b]:pb-6",
-        className
-      )}
+      className={cn("flex items-center gap-2 px-3.5 pt-3 pb-2.5", className)}
       data-slot="card-header"
       {...props}
     />
@@ -30,7 +30,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
 function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("leading-none font-semibold", className)}
+      className={cn("font-semibold text-base", className)}
       data-slot="card-title"
       {...props}
     />
@@ -40,7 +40,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
 function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn("text-fg-2 text-sm", className)}
       data-slot="card-description"
       {...props}
     />
@@ -50,10 +50,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
 function CardAction({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn(
-        "col-start-2 row-span-2 row-start-1 self-start justify-self-end",
-        className
-      )}
+      className={cn("ml-auto flex items-center gap-1", className)}
       data-slot="card-action"
       {...props}
     />
@@ -63,7 +60,7 @@ function CardAction({ className, ...props }: React.ComponentProps<"div">) {
 function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("px-6", className)}
+      className={cn("px-3.5 pb-3.5", className)}
       data-slot="card-content"
       {...props}
     />
@@ -73,7 +70,10 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
 function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("flex items-center px-6 [.border-t]:pt-6", className)}
+      className={cn(
+        "flex items-center gap-2.5 border-divider border-t px-3.5 py-2.5 text-fg-3 text-xs",
+        className
+      )}
       data-slot="card-footer"
       {...props}
     />

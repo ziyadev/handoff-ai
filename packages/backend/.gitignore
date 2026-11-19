@@ -2,3 +2,6 @@
 .env.local
 # Local deployment data (also self-ignored via .convex/.gitignore)
 .convex
+
+# Local test credentials (never commit)
+TEST_ACCOUNTS.local.md

@@ -2,10 +2,10 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary } from "@tanstack/react-router";
-import { ListTodoIcon, ServerOffIcon, TriangleAlertIcon } from "lucide-react";
+import { ListTodoIcon, TriangleAlertIcon } from "lucide-react";
 import { Suspense } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
-import { isConvexConfigured } from "#/lib/convex.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
 
 const SKELETON_ROWS = ["a", "b", "c"] as const;
 
@@ -16,7 +16,7 @@ const ThreadsSkeleton = () => (
         className="border-divider flex min-h-10 items-center border-b"
         key={key}
       >
-        <div className="bg-surface-3 h-3.5 w-1/3 animate-pulse rounded-[5px]" />
+        <Skeleton className="h-3.5 w-1/3 rounded-[5px]" />
       </div>
     ))}
   </div>
@@ -50,19 +50,6 @@ const ThreadsList = () => {
   );
 };
 
-const BackendNotConfigured = () => (
-  <EmptyState
-    description={
-      <>
-        Backend not configured — run <code>bun run dev:backend</code>, then set{" "}
-        <code>VITE_CONVEX_URL</code> in <code>apps/web/.env.local</code>.
-      </>
-    }
-    icon={ServerOffIcon}
-    title="No threads to show"
-  />
-);
-
 const ThreadsError = () => (
   <EmptyState
     description="Couldn't reach the Convex backend. Is bun run dev:backend running?"
@@ -74,16 +61,10 @@ const ThreadsError = () => (
 
 const threadsResetKey = () => "threads";
 
-export const ThreadsView = () => {
-  if (!isConvexConfigured) {
-    return <BackendNotConfigured />;
-  }
-
-  return (
-    <CatchBoundary errorComponent={ThreadsError} getResetKey={threadsResetKey}>
-      <Suspense fallback={<ThreadsSkeleton />}>
-        <ThreadsList />
-      </Suspense>
-    </CatchBoundary>
-  );
-};
+export const ThreadsView = () => (
+  <CatchBoundary errorComponent={ThreadsError} getResetKey={threadsResetKey}>
+    <Suspense fallback={<ThreadsSkeleton />}>
+      <ThreadsList />
+    </Suspense>
+  </CatchBoundary>
+);

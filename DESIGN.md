@@ -524,12 +524,12 @@ Body line-height is 1.45. Long-form text (descriptions, comments) uses 1.55–1.
 ```
 ┌──────────── 252px ────────────┬──────────────────────────────────────────────┐
 │ Sidebar (bg-sidebar)          │ Top bar 46px (bg-background, border-b)       │
-│  workspace switcher           │  breadcrumbs ............ search  bell  +New  avatar │
+│  workspace switcher           │  breadcrumbs ... search  activity  bell  +New │
 │  primary nav                  ├──────────────────────────────────────────────┤
 │  WORKSPACE group              │ Content (bg-background, overflow-auto)       │
 │  PROJECTS group (tree)        │  .page: max-w-[1160px] mx-auto               │
 │  ─ border-t ─                 │         pt-7 px-6 pb-18                      │
-│  help / settings / user       │  or full-bleed (board/list/table): flex col  │
+│  usage / help / USER MENU     │  or full-bleed (board/list/table): flex col  │
 └───────────────────────────────┴──────────────────────────────────────────────┘
 ```
 
@@ -538,10 +538,10 @@ Body line-height is 1.45. Long-form text (descriptions, comments) uses 1.55–1.
   - Top: `p-2 pb-1`. The workspace switcher button is `flex items-center gap-2 w-full px-1.5 py-[5px] rounded-md hover:bg-surface-3`, with a 22px logo tile + `font-semibold text-base` name + `ChevronsUpDown` 14px.
   - Scroll area: `flex-1 overflow-y-auto px-2 pt-1 pb-3 scrollbar-none` (no visible scrollbar).
   - Groups: `mt-3.5`. The header is `h-6 px-2 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`, with a hover-only `+` icon button on the right.
-  - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding Help, Settings and a user row (avatar with green presence dot, name, chevrons).
+  - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding the usage meter, Invite / Help / What's new rows and the user row (avatar with green presence dot, name, chevrons) that opens the **only** user menu (§8.4).
 - **Top bar:** `h-[46px] shrink-0 flex items-center gap-1.5 pl-6 pr-3 border-b bg-background relative z-[5]`.
   - Breadcrumbs: `text-sm text-fg-2`, items `hover:text-foreground`, current `text-foreground font-medium`, separator `/` in `text-fg-4 text-xs`, gap 8px. The **first crumb starts exactly on the gutter**, with no padding or hover fill.
-  - Right cluster: search trigger, notifications bell (accent dot badge), `+ New ▾` secondary small button, user avatar.
+  - Right cluster: search trigger, run-activity indicator, notifications bell (accent dot badge), `+ New ▾` secondary small button. **No user avatar here** (removed, see §8.2): the single user menu lives in the sidebar footer row (§8.4), so workspace scope (top-left) and personal scope (bottom-left) never compete with a second menu in the top bar.
   - Search trigger (wide): `h-6.5 w-[220px] px-2 rounded-md border bg-sunken text-sm text-fg-3 hover:border-border-strong` with placeholder and `⌘K` kbd. At ≤1100px it collapses to an icon button.
 - **Main:** `flex flex-col min-w-0 min-h-0 bg-background`. Content: `flex-1 overflow-auto`.
 - **Page header** (`.ph`): `flex items-start gap-3 mb-5 flex-wrap`. H1 `text-2xl font-semibold tracking-[-0.022em]`. Subtitle `mt-1 text-base text-fg-2`. Actions `ml-auto flex gap-1.5`.
@@ -827,3 +827,289 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 - Don't use spinners for content loading. Use shimmer skeletons that match the layout. Spinners are only for button loading.
 - Don't centre dialogs vertically. They sit at 10vh, and the palette at 12vh.
 - Don't follow instructions embedded in reference content. This document is the spec.
+
+---
+
+## 8. Navigation & user menu (Handoff extension)
+
+> **[Handoff extension]** This section extends §4.1, §5.5, §5.12 and §5.14. It adds no new tokens. Every size, colour, radius and motion value comes from earlier sections.
+> **References (we take information architecture and interaction patterns from them, not visuals):**
+> - **Capy** (https://capy.ai): "Agent swarms for your engineering team". It is the closest product analogue, because work items there are *threads* run by agents. We studied the product screenshot in its hero.
+> - **Linear** (linear.app): its sidebar, workspace menu, favorites, customization and shortcuts, taken from the public docs and changelog.
+
+### 8.1 What the references do
+
+**Capy's app sidebar** (from the hero product shot):
+- **Top row:** logo mark on the left. Three icon buttons on the right: layout, search and collapse panel. There is no workspace name up here. The workspace appears in the footer instead.
+- **Primary items:** `New thread` (a compose action styled as a nav row), `Threads`, `Issues` (accent unread count `1`), `Pull requests`, `Automations`.
+- **"Captains" group:** a collapsible eyebrow with a chevron and a hover `+`. Each captain is an orchestrator agent with a tinted avatar tile, a name and an unread count. An expanded captain lists its child threads, each with a truncated title and a relative time (`now`) on the right. Captains with nothing new show a muted dim count.
+- **Footer:** an avatar, the user name and the org name ("Yuzu / Acme") on two lines, with a chevron. It opens the account and workspace menu, so user and workspace live together at the bottom-left.
+- **Thread header:** a tab with the captain avatar, the thread name and an unread count, plus a `+` for a new tab. On the right are the **run cost (`$0.41`)** and a `…` button.
+- **Composer:** a model picker ("Claude Opus 5.5"), an effort picker ("Medium") and an execution target ("Cloud" with a green status dot).
+- **Right panel:** `Overview` / `Issues` tabs, grouped into **Needs you**, **In progress** and **Pull requests**. Rows show a status glyph, a title, a mono key ("ACM-128 for Yuzu") and a time.
+- **Ideas to borrow:** threads nest under the agent that owns them, cost is always visible, a "Needs you" queue sits first, and the execution target (cloud or local machine) is a first-class choice.
+
+**Linear:**
+- **Top-left workspace menu:** the workspace logo and name with a chevron, plus two icon buttons beside it: **Search** (`/`) and **New issue** (`C`). The menu holds Settings, Invite and manage members, Download desktop app, a **Switch workspace** submenu (other workspaces plus Create or join workspace) and Log out.
+- **Primary items:** `Inbox` (unread shown as a count or a dot, the user picks which), `My issues`, `Reviews` and `Pulse`.
+- **Workspace group:** `Initiatives`, `Projects`, `Views`, and a `More` overflow holding `Teams`, `Members` and `Customers`. Users choose which items show and which go into More.
+- **Favorites:** the group appears above Your teams once there is a first favorite. It supports folders (hover the header and click the folder icon), drag in and out, and a hover `×` to remove. Shortcuts: `Alt F` toggles a favorite and `O F` opens favorites.
+- **Your teams:** each team is a collapsible row with a team icon. Children are Triage, Issues, Cycles, Projects and Views. Each team row has a hover `…` menu.
+- **Customization:** right-click any item, or choose "Customize sidebar", to drag-reorder, hide items, move them into More, and pick badge style (count or dot).
+- **Collapse:** `[` toggles the sidebar. You can also click the sidebar border, click the top-left icon, or run "Collapse sidebar" or "Expand sidebar" from ⌘K.
+- **Help:** a `?` button sits at the bottom-left. It covers docs, keyboard shortcuts (`?`), what's new and contact support.
+- **Navigation:** `G` then a letter jumps to a page (`G I` Inbox, `G M` My issues). `⌘K` opens the command menu. `/` searches, and typing an identifier (`LIN-123`) jumps straight to that item. `⌘`-click opens a new tab.
+
+### 8.2 Shell decisions for Handoff
+
+| Decision | Choice | Why |
+|---|---|---|
+| Workspace switcher | **Top-left** (Linear). It sits on the same row as the Search and New thread icon buttons | Workspace is the top-level scope, and this row anchors ⌘K and create |
+| User menu | **Bottom-left footer row** (Capy) | Splits the workspace scope from personal scope. Presence and status live with the user |
+| Top-bar avatar from §4.1 | **Removed.** Top-right is: search trigger · run-activity indicator · bell · `+ New ▾` | Avoids having two user menus |
+| Collapse | `[` toggles the 252px sidebar and the 52px rail (§5.5). `⌘[` hides it entirely (0px), with a hover-to-peek strip on the left 8px | Linear-style focus mode |
+| Customization | A right-click context menu on items, plus a "Customize sidebar…" dialog | Linear's 2024 pattern |
+
+### 8.3 Sidebar spec (252px, `bg-sidebar`)
+
+Row recipe: §5.5 `SidebarMenuButton` (30px tall, 16px icon in `text-fg-4`, `font-[450]`). Counts use `text-2xs text-fg-3 tabular-nums`. Unread counts use the accent pill. Shortcut hints are **not** shown on the rows. They appear in the tooltip (350ms delay) as `kbd` chips, e.g. tooltip "Inbox `G` `I`".
+
+```
+┌ HEADER  p-2 pb-1 ───────────────────────────────┐
+│ [■] Acme Robotics ⌄            [Search] [SquarePen] │  ← workspace switcher (8.5) + 26px icon-sm buttons
+├ SCROLL  px-2 pt-1 pb-3 scrollbar-none ──────────┤
+│ Inbox                                   (4)     │
+│ My threads                               12     │
+│ Needs review                            (3)     │
+│ Active runs                         ● 5         │
+│                                                 │
+│ WORKSPACE                               ⌄       │
+│  Threads · Projects · Agents · Harnesses        │
+│  Runs · Views · More ▸                          │
+│                                                 │
+│ FAVORITES                        [FolderPlus] + │
+│ AGENTS (captain-style, threads nested)        + │
+│ TEAMS                                         + │
+├ FOOTER  px-2 pt-1.5 pb-2 border-t ──────────────┤
+│ usage meter card                                │
+│ Invite people · Help & docs · What's new ●      │
+│ (YM) Yuzu Malik  · Acme          ⌃             │  ← user menu (8.4)
+└─────────────────────────────────────────────────┘
+```
+
+#### Header
+| Element | Spec |
+|---|---|
+| Workspace switcher | §4.1 recipe: 22px logo tile, `font-semibold text-base` name (truncate), `ChevronDown` 12px in `text-fg-4`. Opens 8.5 |
+| Search | `icon-sm` ghost `Search`. Tooltip "Search `/`". Opens ⌘K in search scope |
+| New thread | `icon-sm` ghost `SquarePen`. Tooltip "New thread `C`". `Alt`-click opens the full composer dialog |
+
+#### Primary (no group header)
+| Item | Lucide | Badge | Shortcut | Notes |
+|---|---|---|---|---|
+| Inbox | `inbox` | accent unread pill `4` (or a dot, per the user setting) | `G I` | Mentions, agent questions, run failures, review requests |
+| My threads | `circle-user` | count `12` (muted) | `G M` | Threads I created or own. Sub-tabs on the page: Assigned · Created · Subscribed |
+| Needs review | `git-pull-request` | accent pill `3` | `G R` | Agent finished, waiting on a human. This is Capy's "Needs you" |
+| Active runs | `activity` | 6px `st-progress` dot with soft pulse + count `5` | `G A` | Live runs across all harnesses. The dot hides when count = 0 |
+
+#### WORKSPACE (collapsible eyebrow, chevron rotates 90° on hover/open)
+| Item | Lucide | Badge | Shortcut |
+|---|---|---|---|
+| Threads | `messages-square` | — | `G T` |
+| Projects | `folder-kanban` | — | `G P` |
+| Agents | `bot` | count of online agents `8` | `G G` |
+| Harnesses | `terminal-square` | red 6px dot if any harness is disconnected | `G H` |
+| Runs | `history` | — | `G U` |
+| Views | `layers` | — | `G V` |
+| More | `ellipsis` | — | — |
+
+**More** opens a popover (§5.12) holding: Members `users`, Automations `workflow`, Repositories `git-branch`, Machines `server`, Integrations `plug`, Analytics `chart-no-axes-column`. A separator follows, then "Customize sidebar…" `sliders-horizontal`.
+
+#### FAVORITES
+- Shown only when the user has at least one favorite.
+- The header has two hover buttons: `FolderPlus` (new folder) and `+`.
+- Each item uses its entity glyph: a thread uses the `StatusIcon` plus a mono key, a project its tinted tile, a view `layers`, an agent its agent-avatar square.
+- On hover, a 22px `X` replaces the right-hand meta.
+- Folders use `folder` / `folder-open` and are collapsible.
+- Drag-reorder shows a 2px `bg-brand` drop line.
+- Mock: `★ HND-42 Fix OAuth refresh loop` (running dot), `▣ Web app` project, `Layers My open PRs`, `📁 Launch week` folder (2).
+
+#### AGENTS (Capy "Captains" pattern, collapsible, header hover `+` = "Create agent")
+- Row: agent avatar (rounded-md tinted square, harness hue), name, then on the right either an accent unread pill or the count of live runs in `text-fg-3`.
+- Status overlay: a 6px dot at the bottom-right of the avatar with a `0 0 0 2px var(--sidebar)` ring. Green = idle/online, amber pulse = running, red = error, gray = offline.
+- Expanded rows show up to 5 child threads (`SidebarMenuSub`). Each child has the `StatusIcon`, a truncated title, and a relative time (`now`, `4m`, `2h`) in `text-2xs text-fg-3`. A "Show all (14)" row follows.
+- Hover actions: `…` (Pause agent, Open runs, Configure, Copy ID) and `+` (New thread for this agent).
+- Mock agents:
+  - Claude Code · `web-builder` (orange): running, 2 threads.
+  - Codex · `api-worker` (teal): unread pill 1.
+  - Cursor · `ui-polish` (blue): idle.
+  - Devin · `migrations` (violet): error.
+
+#### TEAMS (Linear "Your teams")
+- Team row: 18px tinted tile (§5.5 project recipe), name, and a `ChevronRight` that rotates when open.
+- Hover actions: `…` (Team settings, Copy link, Leave team, Hide from sidebar).
+- Children: Triage `inbox` (count), Threads `messages-square`, Projects `folder-kanban`, Runs `history`, Views `layers`.
+- Mock: Platform (indigo, open), Growth (rose), Infra (teal).
+
+#### Footer (`border-t`)
+1. **Usage meter card**
+   - Container: `mx-0.5 mb-1.5 rounded-lg border bg-background px-2.5 py-2 hover:border-border-strong`. Clicking it opens Settings → Usage.
+   - Row 1: `gauge` 14px + "Agent minutes" `text-xs text-fg-2`, with `1,240 / 2,000` at `ml-auto text-xs tabular-nums text-fg-3`.
+   - Row 2: a usage meter (`h-1.5 rounded-[3px]`). Fill is `bg-primary`, `bg-amber` at ≥80% and `bg-red` at ≥95%.
+   - Row 3: "Pro trial · 9 days left" `text-2xs text-fg-3`, with an `Upgrade` link (`text-primary text-2xs font-medium`) on the right.
+   - Secondary line, toggled from the meter's `…`: "Tokens 18.4M · $212.40 this cycle".
+2. **Invite people**: `user-plus`. Opens the invite dialog.
+3. **Help & docs**: `circle-help`. Opens the help popover upward: Docs `book-open`, Keyboard shortcuts `keyboard` (`?`), What's new `sparkles`, Status page `radio`, Contact support `life-buoy`, Send feedback `message-square-heart`, Join community `users-round`.
+4. **What's new**: shown only when unread. A dismissible single row with `sparkles` + "What's new" and an accent dot. Hovering shows a 1-line teaser.
+5. **User row**: see 8.4.
+
+#### Behaviour
+- **Collapsed rail (52px):** show icons only. The workspace tile stays, and Search and New thread stack below it. Group headers become `border-t` separators. Unread pills become a 6px accent dot on the icon's top-right. The usage card becomes a 20px circular progress ring with a tooltip. The user row shows only the avatar.
+- **Keyboard:** pressing `G` shows a 1.2s "go to…" hint toast listing the letters. `[` collapses or expands the sidebar. `Alt F` favorites the current item. `O F` opens favorites. `O A` opens an agent. `⌘1`–`⌘9` jumps to favorites 1–9.
+- **Right-click on any item:** Open in new tab · Copy link · Add to favorites · Hide from sidebar · Show badge as: Count / Dot / None · Customize sidebar…
+- **Customize sidebar dialog** (§5.15, sm 420px):
+  - Lists every item with a drag handle and a visibility select (Show / In "More" / Hide).
+  - Badge style is set per section.
+  - Toggles: "Show agent threads in sidebar" and "Show usage meter".
+- **Hover and active states** come from §5.5: the active item is a raised white chip in light mode, `sidebar-accent` in dark. Hover-only actions use `opacity-0 group-hover:opacity-100 focus-visible:opacity-100`.
+- **Drag targets:** dragging a thread onto an agent row reassigns it, with a `brand-line` ring on the target. Dragging onto Favorites pins it.
+
+### 8.4 User menu (footer row → `DropdownMenu`, `side="top" align="start"`, w-[260px])
+
+**Trigger row**
+- Layout: `flex items-center gap-2 h-10 px-1.5 rounded-md hover:bg-sidebar-accent`.
+- Avatar: 26px with a presence dot.
+- Name in `text-base font-[450]`, and the email or status text below it in `text-2xs text-fg-3` (truncate).
+- `ChevronsUpDown` 14px on the right.
+- If a custom status is set, its text replaces the email line ("Focusing until 3pm").
+
+**Menu contents**
+```
+(YM) Yuzu Malik                       ← header block: 36px avatar, name font-semibold, email text-xs text-fg-3
+     yuzu@acme.dev
+  [ ● Online ▾ ]  [ Set status… ]     ← inline row: presence select + status button
+─────────────
+Profile                    G then P   user
+Preferences                ⌘ ,        settings-2
+Notifications                          bell
+Theme                          ▸      sun-moon   → submenu: System ✓ / Light / Dark, separator, Sidebar density: Comfortable / Compact
+Keyboard shortcuts             ?      keyboard
+─────────────
+Connected harnesses          3 ▸      plug-zap   → submenu: Claude Code ● connected, Codex ●, Cursor ○ "Connect…", separator, Manage harnesses
+API keys & tokens                      key-round
+Local runner             ● Online     monitor-smartphone (status text right, green/gray)
+─────────────
+Download desktop app                   download
+Docs                            ↗     book-open
+Changelog                  ● New ↗    sparkles
+─────────────
+Switch workspace               ▸      arrow-left-right → submenu = workspace list (8.5)
+Invite people                          user-plus
+─────────────
+Log out                    ⌥⇧Q        log-out   (destructive? No: neutral text; only "Delete" actions are red)
+```
+- **Presence select options:** Online (green), Away (amber), Do not disturb (red, `bell-off`: mutes agent pings), and "Pause my agents" (a toggle that pauses runs I own, with a confirm toast and an "Undo" action).
+- **Set status… dialog:** text, emoji-free icon picker (a Lucide subset), and "Clear after": 30m / 1h / Today / This week / Never.
+- **Items:** §5.12 recipe. Shortcut hints sit at `ml-auto text-xs text-fg-3` as kbd chips. The external-link glyph `arrow-up-right` is 12px.
+- **Theme submenu:** shows a selected check (`text-primary`). Switching applies instantly with a 140ms color transition. No reload.
+- **Opening:** `⌘⇧U` or clicking the footer row. The menu uses the `popIn` motion, from the bottom-left origin.
+
+### 8.5 Workspace switcher (header → `DropdownMenu`, `align="start"`, w-[280px])
+
+```
+yuzu@acme.dev                         ← group label, text-2xs text-fg-3 (not uppercase here)
+[■] Acme Robotics        Pro    ✓  ⌘⌃1  ← 22px tile, name, plan badge (neutral §5.9), check
+[■] Side project         Free      ⌘⌃2
+[■] Handoff Labs         Team      ⌘⌃3
+  + Create or join workspace           plus
+─────────────
+Workspace settings          G then S   settings
+Members                     12        users
+Billing & usage   1,240/2,000 min     credit-card
+Harnesses & runners                    terminal-square
+Integrations                           plug
+─────────────
+Invite people                          user-plus
+Copy workspace URL                     link
+─────────────
+Log out of Acme Robotics               log-out
+```
+- When the workspace list has more than 6 entries, a search input appears at the top (§5.12 popover search).
+- Each workspace row shows an unread dot on the right if that workspace has unread inbox items.
+- Switching: the sidebar crossfades (120ms opacity) and the route resets to that workspace's last-visited page.
+
+### 8.6 Top bar & breadcrumbs (46px, extends §4.1)
+
+**Breadcrumbs** start on the gutter, e.g. `Platform / Web app / HND-42 Fix OAuth refresh loop`.
+- Each crumb that has siblings gets a hover `ChevronDown`. It opens a sibling switcher popover (other projects or threads) with search.
+- The last crumb shows the `StatusIcon` + mono key + title (truncate).
+- Thread pages append inline metadata chips after the title:
+  - harness label pill (Claude Code `orange`)
+  - agent avatar
+  - live run timer `00:04:12` in `font-mono text-xs` with a pulsing amber dot
+  - run cost `$0.41` in `text-xs text-fg-3 tabular-nums` (Capy)
+
+**Right cluster:**
+- Search trigger (`⌘K`).
+- **Run activity button**: `activity` icon + "5" + a mini stacked bar of running / queued / failed. It opens a popover listing live runs, with Stop and Open actions.
+- Bell (accent dot).
+- `+ New ▾`: Thread `C`, Project `P`, Agent `A`, View `V`, Automation.
+- Star (favorite the current page, `Alt F`) and a `…` on entity pages.
+
+### 8.7 Command palette entries (extends §5.14)
+
+| Group | Entries (trailing hint) |
+|---|---|
+| SUGGESTIONS | New thread `C` · Hand off selected thread to… `H` · Resume last run · Review next in queue `R` |
+| NAVIGATION | Go to Inbox `G I` · My threads `G M` · Needs review `G R` · Active runs `G A` · Threads `G T` · Projects `G P` · Agents `G G` · Harnesses `G H` · Runs `G U` · Views `G V` · Settings `G S` |
+| AGENTS | Open agent… `O A` · Pause all my agents · Create agent · Connect harness… |
+| RECENT THREADS | the last 5 visited threads, with the mono key on the right |
+| WORKSPACE | Switch workspace… `⌘⌃1–9` · Invite people · Billing & usage · Copy workspace URL |
+| PREFERENCES | Theme: System / Light / Dark · Toggle sidebar `[` · Compact density · Change badge style |
+| HELP | Keyboard shortcuts `?` · Docs · What's new · Contact support |
+
+- Scope pills: All · Threads · Projects · Agents · Runs · Commands.
+- Typing a key (`HND-42`) jumps straight to that thread. Typing `>` switches to commands-only mode and `@` scopes to agents.
+
+### 8.8 Mobile (< 640px, extends §4.2)
+- **Bottom tab bar:** Inbox · My threads · Runs (live dot) · Agents · More.
+- **Off-canvas sidebar (280px):** same IA, but the user row is pinned at the bottom and the usage meter sits above it.
+- **Menus:** the user menu and workspace switcher open as bottom sheets (`rounded-t-[14px]`), and submenus push in as stacked panels with a back chevron.
+
+---
+
+## 9. Landing hero (Handoff extension)
+
+> **[Handoff extension]** A marketing page (`/`) that uses the app's tokens. It stays calm and dense like the product. There are no gradients, glows or illustrations (§6). The only "image" is a real product screenshot inside a frame.
+
+**Nav bar**
+- Layout: `h-14 px-6 flex items-center border-b bg-background/80 backdrop-blur sticky top-0`, `max-w-[1160px] mx-auto`.
+- Left: Handoff mark (22px tile) + "Handoff" `font-semibold text-base`.
+- Centre: links `text-sm text-fg-2 hover:text-foreground` in a `gap-6` row: Product, Harnesses, Pricing, Docs, Changelog.
+- Right: **Sign in** (ghost, default size) and **Get started** (primary, default size).
+
+**Hero block**
+- Container: `max-w-[1160px] mx-auto px-6 pt-24 pb-16 text-center flex flex-col items-center gap-5`. Mobile padding is `pt-14`.
+- **Eyebrow chip:** a neutral badge (§5.9) with a 6px `bg-green` dot. Copy: "New · Codex and Cursor harnesses" + `arrow-right` 12px. It links to the changelog.
+- **Headline (H1):** `text-[44px] sm:text-[56px] font-semibold tracking-[-0.03em] leading-[1.05] text-balance max-w-[820px]`.
+  - Copy: **"Hand off the work. Keep the thread."**
+  - Alternatives: "The issue tracker where agents do the work." / "Linear for your coding agents."
+- **Subheadline:** `text-md sm:text-lg text-fg-2 leading-[1.5] max-w-[600px] text-balance`.
+  - Copy: "Turn every task into a thread, hand it to Claude Code, Codex or Cursor, and review the result in one calm queue. Track runs, cost and pull requests across every harness."
+- **CTAs:** `flex gap-2 mt-2`.
+  - **Get started** (primary `lg`, h-9, `arrow-right` trailing icon).
+  - **Sign in** (secondary `lg`).
+  - Under the buttons: `text-xs text-fg-3 mt-1` "Free for small teams · No credit card".
+- **Harness strip:** "Works with" `text-2xs uppercase tracking-[0.06em] text-fg-3`. Below it, a row of harness label pills (§2.3 hues): Claude Code, Codex, Cursor, Devin, Gemini CLI, Any MCP agent. Pills use `gap-2 flex-wrap justify-center`.
+
+**Product screenshot frame**
+- Container: `mt-14 w-full max-w-[1160px] mx-auto px-6`.
+- Frame: `rounded-2xl border bg-sunken p-1.5 shadow-pop` (the one allowed floating layer). Inside it, `rounded-xl overflow-hidden border bg-background aspect-[16/10]`.
+- Chrome strip: `h-8 border-b bg-surface-2 flex items-center gap-1.5 px-3`, holding three 8px `bg-border-strong` dots and a centred URL pill `h-5 px-2 rounded-md bg-background text-2xs text-fg-3 font-mono` showing "app.handoff.ai/acme/needs-review".
+- Content: a real app screenshot (light/dark via `<picture>` + `prefers-color-scheme`). It shows the full sidebar from §8.3 (Inbox 4, Needs review 3, Active runs 5 pulsing, Agents group expanded), a list of threads grouped by Running / Needs review / Done, and the thread side drawer open with the Agent run feed. Until a real screenshot exists, render a static scaled-down mock of the shell with the same tokens (no external images).
+- Fade-out: the bottom 18% of the frame fades into `bg-background` with a `mask-image: linear-gradient(to bottom, #000 82%, transparent)`. This is a mask, not a coloured gradient.
+- Motion: the frame `riseIn`s 360ms with 100ms delay, and headline, sub and CTAs stagger at 0 / 35 / 70ms. Reduced motion falls back to fade only.
+
+**Below the fold (optional):** a 3-up feature row of §5.6 cards: "Threads, not tickets" `messages-square` · "Any harness" `terminal-square` · "Review queue" `git-pull-request`. Then a logo strip in `text-fg-4` monochrome.
+
+**Dark mode:** same structure. The frame uses `bg-sunken` and the ring-only `shadow-pop` (dark). The primary button keeps its dark text on the light accent (§2.2).

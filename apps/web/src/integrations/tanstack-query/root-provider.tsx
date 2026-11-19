@@ -2,26 +2,25 @@ import { ConvexQueryClient } from "@convex-dev/react-query";
 import { QueryClient } from "@tanstack/react-query";
 import { convexUrl } from "#/lib/convex.ts";
 
-// Per docs.convex.dev/quickstart/tanstack-start: one ConvexQueryClient feeds
-// TanStack Query's queryKeyHashFn/queryFn. Created per router (per request on
-// the server). When VITE_CONVEX_URL is missing we skip Convex entirely so the
-// app still renders a "backend not configured" state instead of crashing.
+// Per docs.convex.dev/quickstart/tanstack-start and the Convex Better Auth
+// TanStack Start guide: one ConvexQueryClient feeds TanStack Query's
+// queryKeyHashFn/queryFn. Created per router (per request on the server).
+// `expectAuth: true` holds Convex queries until the auth token is set, which
+// gives a seamless authenticated first render.
 export function getContext() {
-  const convexQueryClient = convexUrl
-    ? new ConvexQueryClient(convexUrl)
-    : undefined;
+  const convexQueryClient = new ConvexQueryClient(convexUrl, {
+    expectAuth: true,
+  });
 
   const queryClient: QueryClient = new QueryClient({
     defaultOptions: {
-      queries: convexQueryClient
-        ? {
-            queryKeyHashFn: convexQueryClient.hashFn(),
-            queryFn: convexQueryClient.queryFn(),
-          }
-        : {},
+      queries: {
+        queryKeyHashFn: convexQueryClient.hashFn(),
+        queryFn: convexQueryClient.queryFn(),
+      },
     },
   });
-  convexQueryClient?.connect(queryClient);
+  convexQueryClient.connect(queryClient);
 
   return {
     queryClient,

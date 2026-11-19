@@ -1,0 +1,116 @@
+import { Resend } from "@convex-dev/resend";
+import { components } from "./_generated/api";
+import type { ActionCtx } from "./_generated/server";
+import { env } from "./_generated/server";
+import { rateLimiter } from "./ratelimits";
+
+const DEFAULT_FROM = "Handoff <onboarding@resend.dev>";
+
+// Resend component client. testMode stays on (only Resend test addresses such
+// as delivered@resend.dev receive mail) until RESEND_TEST_MODE=false is set.
+// Created per call (cheap) so env is read at request time, not at module load.
+const getResend = () =>
+  new Resend(components.resend, {
+    apiKey: env.RESEND_API_KEY,
+    webhookSecret: env.RESEND_WEBHOOK_SECRET,
+    testMode: env.RESEND_TEST_MODE !== "false",
+  });
+
+const escapeHtml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+const renderEmail = ({
+  heading,
+  body,
+  cta,
+  url,
+}: {
+  heading: string;
+  body: string;
+  cta: string;
+  url: string;
+}) => {
+  const href = escapeHtml(url);
+  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f7f7f5;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1d1d1c">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e7e6e2;border-radius:10px;padding:28px">
+<p style="margin:0 0 6px;font-size:15px;font-weight:600">${heading}</p>
+<p style="margin:0 0 20px;font-size:13.5px;line-height:1.55;color:#5f5e5a">${body}</p>
+<a href="${href}" style="display:inline-block;background:#4b5bd6;color:#ffffff;text-decoration:none;font-size:13px;font-weight:500;padding:8px 14px;border-radius:6px">${cta}</a>
+<p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#8a8984">Or paste this link into your browser:<br><span style="word-break:break-all">${href}</span></p>
+</div></body></html>`;
+};
+
+type EmailKind = "verificationEmail" | "passwordResetEmail";
+
+const sendAuthEmail = async (
+  ctx: ActionCtx,
+  {
+    kind,
+    to,
+    subject,
+    html,
+    url,
+  }: { kind: EmailKind; to: string; subject: string; html: string; url: string }
+) => {
+  const key = to.toLowerCase();
+  const perRecipient = await rateLimiter.limit(ctx, kind, { key });
+  const global = await rateLimiter.limit(ctx, "authEmailGlobal");
+  if (!(perRecipient.ok && global.ok)) {
+    // Silently drop: the auth endpoint still answers normally, so this neither
+    // leaks whether the account exists nor lets anyone flood an inbox.
+    console.warn(`[email] rate limited ${kind} for ${key}`);
+    return;
+  }
+
+  if (!env.RESEND_API_KEY) {
+    // Dev mode: no email provider configured. The link is visible in
+    // `bunx convex logs` (run in packages/backend) and the dashboard Logs page.
+    console.log(`[email:dev] ${kind} to=${to} link=${url}`);
+    return;
+  }
+
+  await getResend().sendEmail(ctx, {
+    from: env.EMAIL_FROM ?? DEFAULT_FROM,
+    to,
+    subject,
+    html,
+  });
+};
+
+export const sendVerificationEmail = async (
+  ctx: ActionCtx,
+  { to, url }: { to: string; url: string }
+) =>
+  await sendAuthEmail(ctx, {
+    kind: "verificationEmail",
+    to,
+    url,
+    subject: "Verify your email for Handoff",
+    html: renderEmail({
+      heading: "Confirm your email",
+      body: "Confirm this address to finish setting up your Handoff account. The link expires in 1 hour.",
+      cta: "Verify email",
+      url,
+    }),
+  });
+
+export const sendResetPasswordEmail = async (
+  ctx: ActionCtx,
+  { to, url }: { to: string; url: string }
+) =>
+  await sendAuthEmail(ctx, {
+    kind: "passwordResetEmail",
+    to,
+    url,
+    subject: "Reset your Handoff password",
+    html: renderEmail({
+      heading: "Reset your password",
+      body: "Someone (hopefully you) asked to reset the password for this Handoff account. The link expires in 1 hour. If it wasn't you, ignore this email.",
+      cta: "Choose a new password",
+      url,
+    }),
+  });

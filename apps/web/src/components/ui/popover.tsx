@@ -4,6 +4,8 @@ import { cn } from "cn";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import type * as React from "react";
 
+// Recipe from DESIGN.md 5.12: rounded-xl, shadow-pop ring, p-1, popIn 160ms.
+
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
@@ -27,7 +29,7 @@ function PopoverContent({
       <PopoverPrimitive.Content
         align={align}
         className={cn(
-          "bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 z-50 w-72 origin-(--radix-popover-content-transform-origin) rounded-md border p-4 shadow-md outline-hidden",
+          "z-50 max-h-[min(420px,70vh)] w-72 min-w-[200px] origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-160 ease-out-quint",
           className
         )}
         data-slot="popover-content"
@@ -47,7 +49,7 @@ function PopoverAnchor({
 function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn("flex flex-col gap-1 text-sm", className)}
+      className={cn("flex flex-col gap-0.5 px-2 pt-2 pb-1.5", className)}
       data-slot="popover-header"
       {...props}
     />
@@ -57,7 +59,7 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
 function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
   return (
     <div
-      className={cn("font-medium", className)}
+      className={cn("font-semibold text-base", className)}
       data-slot="popover-title"
       {...props}
     />
@@ -70,7 +72,7 @@ function PopoverDescription({
 }: React.ComponentProps<"p">) {
   return (
     <p
-      className={cn("text-muted-foreground", className)}
+      className={cn("text-fg-2 text-sm", className)}
       data-slot="popover-description"
       {...props}
     />

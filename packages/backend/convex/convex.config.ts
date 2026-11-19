@@ -1,0 +1,41 @@
+import betterAuth from "@convex-dev/better-auth/convex.config";
+import migrations from "@convex-dev/migrations/convex.config.js";
+import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
+import resend from "@convex-dev/resend/convex.config.js";
+import { defineApp } from "convex/server";
+import { v } from "convex/values";
+
+// Typed, push-time-validated deployment env vars (read them via
+// `import { env } from "./_generated/server"`). Set per deployment with
+// `bunx convex env set NAME value`; see README "Convex env vars".
+const app = defineApp({
+  env: {
+    // Web app origin (Better Auth baseURL, used to build email links), e.g. http://localhost:3000.
+    SITE_URL: v.string(),
+    // Better Auth signing/encryption secret (32+ random bytes, base64).
+    BETTER_AUTH_SECRET: v.string(),
+    // "true" = users must verify their email before they can sign in (set it on
+    // production). Unset/"false" (dev default) = sign-up signs straight in.
+    REQUIRE_EMAIL_VERIFICATION: v.optional(
+      v.union(v.literal("true"), v.literal("false"))
+    ),
+    // Unset = dev mode: auth emails are not sent, their links are logged (`bunx convex logs`).
+    RESEND_API_KEY: v.optional(v.string()),
+    // Resend webhook signing secret (only if you register /resend-webhook in Resend).
+    RESEND_WEBHOOK_SECRET: v.optional(v.string()),
+    // "false" = deliver to real recipients. Anything else keeps Resend test mode
+    // (only Resend test addresses like delivered@resend.dev receive mail).
+    RESEND_TEST_MODE: v.optional(
+      v.union(v.literal("true"), v.literal("false"))
+    ),
+    // Sender, e.g. "Handoff <auth@yourdomain.com>" (domain must be verified in Resend).
+    EMAIL_FROM: v.optional(v.string()),
+  },
+});
+
+app.use(betterAuth);
+app.use(resend);
+app.use(migrations);
+app.use(rateLimiter);
+
+export default app;
