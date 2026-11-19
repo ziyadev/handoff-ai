@@ -25,7 +25,7 @@
   "scripts": {
     "build": "bun run --filter '@handoff/*' build",
     "check": "ultracite check",
-    "dev": "bun run --filter '@handoff/*' dev",
+    "dev": "bun run --parallel dev:backend dev:web",
     "dev:backend": "bun run --filter @handoff/backend dev",
     "dev:web": "bun run --filter @handoff/web dev",
     "fix": "ultracite fix",
