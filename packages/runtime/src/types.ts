@@ -27,6 +27,8 @@ export type ErrorCode =
   | "invalid_code"
   | "invalid_state"
   | "not_found"
+  | "not_logged_in"
+  | "rate_limited"
   | "timeout"
   | "unauthorized";
 
@@ -50,6 +52,15 @@ export interface Attempt {
   status: AttemptStatus;
   userCode?: string;
   verificationUrl?: string;
+}
+
+/** `POST /connection/test`: a tiny real prompt through the user's login. */
+export interface ConnectionTest {
+  account?: Account;
+  durationMs: number;
+  error?: ApiError;
+  ok: boolean;
+  reply?: string;
 }
 
 /** Who a request acts for; derived server-side by Convex. */

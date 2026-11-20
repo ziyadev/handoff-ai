@@ -81,6 +81,62 @@ export const runCommand = async (
   return { exitCode: output.exitCode, stdout: decoder.decode(output.stdout) };
 };
 
+export interface TimedResult {
+  exitCode: number;
+  stderr: string;
+  stdout: string;
+  timedOut: boolean;
+}
+
+export interface TimedOptions {
+  cwd?: string;
+  env?: Record<string, string>;
+  /** Fed to the process' stdin (closed when the stream ends). */
+  stdin?: ReadableStream<Uint8Array>;
+  timeoutMs: number;
+}
+
+/**
+ * Runs a command without a PTY, buffers stdout and stderr, and kills it once
+ * `timeoutMs` passes (then `timedOut` is true and the output is dropped).
+ */
+export const runWithTimeout = async (
+  container: Container,
+  cmd: string[],
+  { cwd, env = {}, stdin, timeoutMs }: TimedOptions
+): Promise<TimedResult> => {
+  const process = await container.exec(cmd, {
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+    ...(cwd ? { cwd } : {}),
+    ...(stdin ? { stdin } : {}),
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  try {
+    const output = await Promise.race([process.output(), expired]);
+    if (output === "timeout") {
+      try {
+        process.kill();
+      } catch {
+        // Already exited.
+      }
+      return { exitCode: -1, stdout: "", stderr: "", timedOut: true };
+    }
+    return {
+      exitCode: output.exitCode,
+      stdout: decoder.decode(output.stdout),
+      stderr: decoder.decode(output.stderr),
+      timedOut: false,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /**
  * Accumulates a process' output (bounded) and lets callers wait for a
  * pattern to show up. `wait` only looks at text appended after `mark()`.

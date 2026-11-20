@@ -28,6 +28,9 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
     CLAUDE_HOME: Cloudflare.DurableObject<ClaudeHome>("ClaudeHome", {
       containers: [Harness],
     }),
+    // Per-user encrypted archives of the Claude CLI home (`/home/claude/.claude`),
+    // so a container restart, reload or deploy doesn't log the user out.
+    CLAUDE_HOMES: Cloudflare.R2.Bucket("ClaudeHomes"),
     SERVICE_SECRET: Config.Redacted("SERVICE_SECRET"),
     CRED_KEY: Config.Redacted("CRED_KEY"),
     // Convex HTTP actions origin (https://<deployment>.convex.site). Empty

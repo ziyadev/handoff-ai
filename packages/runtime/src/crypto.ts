@@ -99,15 +99,16 @@ const open = async (
     )
   );
 
-export const encryptRecord = async (
+/** Seals raw bytes (e.g. a home archive) under a fresh DEK. */
+export const encryptBytes = async (
   kek: CryptoKey,
-  plaintext: string,
+  plaintext: Uint8Array<ArrayBuffer>,
   context: RecordContext
 ): Promise<EncryptedRecord> => {
   const aad = recordAad(context);
   const dekBytes = crypto.getRandomValues(new Uint8Array(KEY_BYTES));
   const dek = await importDek(dekBytes);
-  const body = await seal(dek, new Uint8Array(encoder.encode(plaintext)), aad);
+  const body = await seal(dek, plaintext, aad);
   const wrap = await seal(kek, dekBytes, aad);
   dekBytes.fill(0);
   const wrapped = new Uint8Array(IV_BYTES + wrap.sealed.byteLength);
@@ -122,11 +123,18 @@ export const encryptRecord = async (
   };
 };
 
-export const decryptRecord = async (
+export const encryptRecord = (
+  kek: CryptoKey,
+  plaintext: string,
+  context: RecordContext
+): Promise<EncryptedRecord> =>
+  encryptBytes(kek, new Uint8Array(encoder.encode(plaintext)), context);
+
+export const decryptBytes = async (
   kek: CryptoKey,
   record: EncryptedRecord,
   context: RecordContext
-): Promise<string> => {
+): Promise<Uint8Array<ArrayBuffer>> => {
   if (record.kekVersion !== KEK_VERSION) {
     throw new Error(`Unknown KEK version ${record.kekVersion}.`);
   }
@@ -140,14 +148,19 @@ export const decryptRecord = async (
   );
   const dek = await importDek(dekBytes);
   dekBytes.fill(0);
-  const plaintext = await open(
+  return await open(
     dek,
     fromBase64(record.iv),
     fromBase64(record.ciphertext),
     aad
   );
-  return decoder.decode(plaintext);
 };
+
+export const decryptRecord = async (
+  kek: CryptoKey,
+  record: EncryptedRecord,
+  context: RecordContext
+): Promise<string> => decoder.decode(await decryptBytes(kek, record, context));
 
 /** Short, non-reversible id for logs/metadata (SHA-256, first 16 hex chars). */
 export const fingerprint = async (value: string): Promise<string> => {

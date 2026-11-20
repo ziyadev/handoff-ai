@@ -9,6 +9,8 @@ import type { UserVault } from "./vault.ts";
  */
 export interface Env {
   CLAUDE_HOME: DurableObjectNamespace<ClaudeHome>;
+  /** Encrypted per-user Claude home archives (`home-store.ts`). */
+  CLAUDE_HOMES: R2Bucket;
   CONVEX_SITE_URL: string;
   CRED_KEY: string;
   LOGIN: DurableObjectNamespace<LoginSession>;

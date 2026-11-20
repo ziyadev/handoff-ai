@@ -7,19 +7,25 @@
  *   encrypts the resulting `auth.json` into `UserVault`, destroys the container.
  * - Claude: drives `claude auth login` inside the user's `ClaudeHome`
  *   container; the credentials never leave it.
+ *
+ * The instance named `codexProbeName(owner)` instead runs that user's Codex
+ * connection tests (`testCodex`), one at a time, in its own container.
  */
 import { DurableObject } from "cloudflare:workers";
 import { sendCallback } from "./callback.ts";
 import { normalizePasteCode } from "./claude.ts";
 import type { LoginOutcome } from "./codex.ts";
 import { CodexLogin, codexError, parseCodexAuth } from "./codex.ts";
+import { probeCodex } from "./codex-probe.ts";
 import { ensureStarted, getContainer, holdInMemory } from "./container.ts";
 import type { Env } from "./env.ts";
+import { probeError } from "./probe.ts";
 import { logWarning } from "./redact.ts";
 import type {
   ApiError,
   Attempt,
   AttemptStatus,
+  ConnectionTest,
   HarnessId,
   Owner,
   Result,
@@ -52,6 +58,8 @@ export class LoginSession extends DurableObject<Env> {
   /** Live `codex app-server` for this attempt (memory only). */
   private codex?: CodexLogin;
   private callbacks: Promise<void> = Promise.resolve();
+  /** Codex probes queue here: one `auth.json` stream per user. */
+  private probes: Promise<unknown> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -139,7 +147,11 @@ export class LoginSession extends DurableObject<Env> {
       );
     }
     this.update({ status: "verifying", error: undefined });
-    const result = await this.home(owner).submitCode(attempt.attemptId, pasted);
+    const result = await this.home(owner).submitCode(
+      owner,
+      attempt.attemptId,
+      pasted
+    );
     if (this.load()?.attempt.status !== "verifying") {
       return this.get(); // Cancelled or expired meanwhile.
     }
@@ -164,6 +176,29 @@ export class LoginSession extends DurableObject<Env> {
       return fail(404, "not_found", "Unknown login attempt.");
     }
     return ok(await this.finish("cancelled", { error: undefined }));
+  }
+
+  /** `POST /connection/test` for Codex (see `codex-probe.ts`). */
+  testCodex(owner: Owner): Promise<ConnectionTest> {
+    const run = this.probes.then(async () => {
+      const started = Date.now();
+      try {
+        return await probeCodex(
+          getContainer(this.ctx),
+          this.vault(owner),
+          owner
+        );
+      } catch (error) {
+        logWarning("codex probe failed:", errorMessage(error));
+        return {
+          ok: false,
+          durationMs: Date.now() - started,
+          error: probeError("internal"),
+        };
+      }
+    });
+    this.probes = run.catch(() => undefined);
+    return run;
   }
 
   override async alarm(): Promise<void> {
@@ -244,7 +279,7 @@ export class LoginSession extends DurableObject<Env> {
   }
 
   private async startClaude(owner: Owner, attemptId: string): Promise<Attempt> {
-    const authorizeUrl = await this.home(owner).beginLogin(attemptId);
+    const authorizeUrl = await this.home(owner).beginLogin(owner, attemptId);
     return this.update({ status: "awaiting-user", authorizeUrl });
   }
 

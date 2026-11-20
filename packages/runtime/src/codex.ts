@@ -8,14 +8,14 @@ import { logWarning } from "./redact.ts";
 import type { Account, ApiError } from "./types.ts";
 
 export const CODEX_HOME = "/home/codex";
-const AUTH_FILE = `${CODEX_HOME}/auth.json`;
+export const AUTH_FILE = `${CODEX_HOME}/auth.json`;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CLIENT_INFO = { name: "handoff", title: "Handoff", version: "0.1.0" };
 const DEVICE_CODE_DISABLED = /device code (?:login|auth)[^.]*not enabled/iu;
 const PROFILE_CLAIM = "https://api.openai.com/profile";
 const AUTH_CLAIM = "https://api.openai.com/auth";
 
-const CODEX_ENV = { CODEX_HOME, DISABLE_AUTOUPDATER: "1" };
+export const CODEX_ENV = { CODEX_HOME, DISABLE_AUTOUPDATER: "1" };
 
 export interface DeviceCode {
   loginId: string;
@@ -107,6 +107,19 @@ export const parseCodexAuth = (authJson: string): CodexIdentity => {
   };
 };
 
+/** The raw `auth.json` in `CODEX_HOME`. Secret: never log it. */
+export const readAuthJson = async (container: Container): Promise<string> => {
+  const { exitCode, stdout } = await runCommand(
+    container,
+    ["cat", AUTH_FILE],
+    CODEX_ENV
+  );
+  if (exitCode !== 0 || !stdout.trim()) {
+    throw new Error("Codex did not write auth.json.");
+  }
+  return stdout;
+};
+
 /** One `codex app-server` process inside a login container. */
 export class CodexLogin {
   private nextId = 1;
@@ -175,16 +188,8 @@ export class CodexLogin {
   }
 
   /** The raw `auth.json`. Secret: never log it. */
-  async readAuthFile(): Promise<string> {
-    const { exitCode, stdout } = await runCommand(
-      this.container,
-      ["cat", AUTH_FILE],
-      CODEX_ENV
-    );
-    if (exitCode !== 0 || !stdout.trim()) {
-      throw new Error("Codex did not write auth.json.");
-    }
-    return stdout;
+  readAuthFile(): Promise<string> {
+    return readAuthJson(this.container);
   }
 
   close(): void {

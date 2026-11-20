@@ -2,6 +2,7 @@
  * HarnessLogin Worker: the HTTP API from `docs/harness-auth-contract.md`.
  * Only Convex calls it (bearer `SERVICE_SECRET`).
  */
+import { codexProbeName } from "./codex-probe.ts";
 import type { Env } from "./env.ts";
 import {
   badRequest,
@@ -33,7 +34,7 @@ const startLogin = async (request: Request, env: Env): Promise<Response> => {
   return respond(await session.start(owner, harnessId, attemptId));
 };
 
-/** POST /connection/status | /connection/disconnect */
+/** POST /connection/status | /test | /restart | /disconnect */
 const connection = async (
   request: Request,
   env: Env,
@@ -49,12 +50,25 @@ const connection = async (
   const isClaude = harnessId === "claude-code";
   if (action === "status") {
     const status = isClaude
-      ? await home.status()
+      ? await home.status(owner)
       : await vault.connection("codex");
     return respond(ok(status));
   }
+  if (action === "test") {
+    const result = isClaude
+      ? await home.test(owner)
+      : await env.LOGIN.getByName(codexProbeName(owner)).testCodex(owner);
+    return respond(ok(result));
+  }
+  if (action === "restart") {
+    // Codex has no long-lived container: each run gets a fresh one.
+    if (isClaude) {
+      await home.restart();
+    }
+    return respond(ok({ ok: true }));
+  }
   if (action === "disconnect") {
-    await (isClaude ? home.disconnect() : vault.deleteCredential("codex"));
+    await (isClaude ? home.disconnect(owner) : vault.deleteCredential("codex"));
     return respond(ok({ ok: true }));
   }
   return notFound();

@@ -3,7 +3,9 @@
  * Policy: we never read, capture or store the Claude token. The CLI writes
  * its credentials into the per-user home inside the user's container.
  */
-import { OutputBuffer, pump, runCommand } from "./container.ts";
+import { OutputBuffer, pump, runCommand, runWithTimeout } from "./container.ts";
+import type { ProbeOutcome } from "./probe.ts";
+import { PROBE_PROMPT, PROBE_TIMEOUT_MS, parseClaudeOutput } from "./probe.ts";
 import type { Account } from "./types.ts";
 
 export const CLAUDE_HOME = "/home/claude";
@@ -135,6 +137,104 @@ export const logout = async (container: Container): Promise<void> => {
     withCleanEnv(["claude", "auth", "logout"]),
     CLAUDE_ENV
   );
+};
+
+/**
+ * `claude -p` for `/connection/test`: one turn, no tools, cheapest model, no
+ * saved session. Runs in the user's home with the same env rules as login.
+ */
+const PROBE_CMD = [
+  "claude",
+  "-p",
+  PROBE_PROMPT,
+  "--max-turns",
+  "1",
+  "--model",
+  "haiku",
+  "--tools",
+  "",
+  "--output-format",
+  "json",
+  "--no-session-persistence",
+];
+
+/** Sends the test prompt; "timeout" once `PROBE_TIMEOUT_MS` passes. */
+export const probeClaude = async (
+  container: Container
+): Promise<ProbeOutcome | "timeout"> => {
+  const result = await runWithTimeout(container, withCleanEnv(PROBE_CMD), {
+    env: CLAUDE_ENV,
+    cwd: CLAUDE_HOME,
+    timeoutMs: PROBE_TIMEOUT_MS,
+  });
+  if (result.timedOut) {
+    return "timeout";
+  }
+  return parseClaudeOutput(result.stdout, result.stderr, result.exitCode);
+};
+
+const HOME_DIR = ".claude";
+const ARCHIVE_TIMEOUT_MS = 60_000;
+
+const withTimeout = async <T>(
+  work: Promise<T>,
+  process: ExecProcess,
+  what: string
+): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      process.kill();
+      reject(new Error(`${what} timed out.`));
+    }, ARCHIVE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
+ * Packs the CLI home (`/home/claude/.claude`) as a gzipped tar, inside the
+ * container. Opaque bytes: never parsed here. Undefined if there is no home.
+ */
+export const archiveHome = async (
+  container: Container
+): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+  const process = await container.exec(
+    ["sh", "-c", `test -d ${HOME_DIR} || exit 3; tar -czf - ${HOME_DIR}`],
+    { cwd: CLAUDE_HOME, stdout: "pipe", stderr: "ignore" }
+  );
+  const output = await withTimeout(process.output(), process, "Archiving");
+  if (output.exitCode === 3) {
+    return;
+  }
+  if (output.exitCode !== 0 || output.stdout.byteLength === 0) {
+    throw new Error(`tar exited ${output.exitCode}.`);
+  }
+  return new Uint8Array(output.stdout);
+};
+
+/** Unpacks an `archiveHome` archive into `/home/claude` of a fresh container. */
+export const restoreHome = async (
+  container: Container,
+  archive: Uint8Array<ArrayBuffer>
+): Promise<void> => {
+  const stdin = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(archive);
+      controller.close();
+    },
+  });
+  const process = await container.exec(
+    ["sh", "-c", `mkdir -p ${CLAUDE_HOME} && tar -xzf - -C ${CLAUDE_HOME}`],
+    { stdin, stdout: "ignore", stderr: "ignore" }
+  );
+  const exitCode = await withTimeout(process.exitCode, process, "Restoring");
+  if (exitCode !== 0) {
+    throw new Error(`tar exited ${exitCode}.`);
+  }
 };
 
 const delay = (ms: number): Promise<void> =>
