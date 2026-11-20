@@ -95,16 +95,15 @@ interface AgentAvatarProps {
   className?: string;
   /** Harness display name; shows its brand icon instead of the Bot glyph. */
   harness?: string;
-  /** CSS colour (harness hue token). */
-  hue: string;
+  /** Ignored: agents render as neutral tiles so the harness brand mark carries identity. */
+  hue?: string;
   size?: number;
   status?: AgentStatus;
 }
 
-// DESIGN.md 5.11 [Handoff extension]: tinted rounded-md square with a Bot glyph.
+// Neutral icon tile (same recipe as HarnessTile) holding the harness brand mark.
 export const AgentAvatar = ({
   harness,
-  hue,
   size = 18,
   status,
   className,
@@ -112,10 +111,10 @@ export const AgentAvatar = ({
   <span
     aria-hidden="true"
     className={cn(
-      "relative grid shrink-0 place-items-center rounded-md",
+      "bg-surface-2 text-foreground relative grid shrink-0 place-items-center rounded-md border",
       className
     )}
-    style={{ ...tintStyle(hue), width: size, height: size }}
+    style={{ width: size, height: size }}
   >
     {harness ? (
       <HarnessIcon
@@ -153,7 +152,7 @@ export const EntityTile = ({
   <span
     aria-hidden="true"
     className={cn(
-      "grid shrink-0 place-items-center rounded-[5px] leading-none font-semibold",
+      "rounded-pill grid shrink-0 place-items-center leading-none font-semibold",
       className
     )}
     style={
@@ -210,7 +209,7 @@ interface HarnessPillProps {
 
 // DESIGN.md 5.9 label pill: neutral pill + 12px brand icon.
 export const HarnessPill = ({ name }: HarnessPillProps) => (
-  <span className="bg-background text-fg-2 inline-flex h-5 items-center gap-[5px] rounded-[5px] border pr-[7px] pl-1.5 text-xs whitespace-nowrap">
+  <span className="bg-background text-fg-2 rounded-pill inline-flex h-5 items-center gap-[5px] border pr-[7px] pl-1.5 text-xs whitespace-nowrap">
     <HarnessIcon harness={harnessIdFromName(name)} size={12} />
     {name}
   </span>

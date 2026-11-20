@@ -10,7 +10,7 @@ const neutral =
   "border-border bg-surface-2 text-fg-2 [a&]:hover:border-border-strong";
 
 const badgeVariants = cva(
-  "inline-flex h-5 w-fit shrink-0 items-center justify-center gap-[5px] whitespace-nowrap rounded-[5px] border border-transparent px-[7px] font-medium text-xs [&>svg]:pointer-events-none [&>svg]:size-3",
+  "inline-flex h-5 w-fit shrink-0 items-center justify-center gap-[5px] whitespace-nowrap rounded-pill border border-transparent px-[7px] font-medium text-xs [&>svg]:pointer-events-none [&>svg]:size-3",
   {
     variants: {
       variant: {

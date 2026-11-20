@@ -2,25 +2,15 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
-  ChartNoAxesColumnIcon,
   ChevronRightIcon,
-  EllipsisIcon,
-  GitBranchIcon,
-  PlugIcon,
   SearchIcon,
-  ServerIcon,
   SettingsIcon,
-  SlidersHorizontalIcon,
   SquarePenIcon,
-  UsersIcon,
-  WorkflowIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback } from "react";
 import type { NavItem } from "#/components/nav-items.ts";
 import {
-  homeNav,
-  notBuiltYet,
+  configureNav,
   primaryNav,
   settingsNav,
   workspaceNav,
@@ -32,11 +22,6 @@ import {
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "#/components/ui/popover.tsx";
 import {
   Sidebar,
   SidebarContent,
@@ -73,9 +58,8 @@ type Badge =
 const badgeFor: Partial<Record<NavItem["to"], Badge>> = {
   "/inbox": { kind: "unread", value: counts.inbox },
   "/my-threads": { kind: "count", value: counts.myThreads },
-  "/review": { kind: "unread", value: counts.needsReview },
-  "/runs": { kind: "live", value: counts.activeRuns },
-  "/agents": { kind: "count", value: counts.onlineAgents },
+  "/signals": { kind: "count", value: counts.newSignals },
+  "/sessions": { kind: "live", value: counts.activeRuns },
   "/harnesses": counts.harnessDisconnected ? { kind: "alert" } : undefined,
 };
 
@@ -151,7 +135,7 @@ const NavEntry = ({ item }: { item: NavItem }) => {
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
-        isActive={pathname === item.to}
+        isActive={pathname === item.to || pathname.startsWith(`${item.to}/`)}
         tooltip={shortcutTooltip(item)}
       >
         <Link to={item.to}>
@@ -219,81 +203,6 @@ const CollapsibleGroup = ({
   </Collapsible>
 );
 
-const moreItems: { icon: LucideIcon; label: string; to?: NavItem["to"] }[] = [
-  { label: "Members", icon: UsersIcon, to: "/settings/members" },
-  { label: "Automations", icon: WorkflowIcon },
-  { label: "Repositories", icon: GitBranchIcon },
-  { label: "Machines", icon: ServerIcon },
-  { label: "Integrations", icon: PlugIcon },
-  { label: "Analytics", icon: ChartNoAxesColumnIcon },
-];
-
-const popoverRowClass =
-  "hover:bg-surface-2 [&>svg]:text-fg-2 flex min-h-7.5 w-full items-center gap-[9px] rounded-md px-2 text-left text-base [&>svg]:size-4";
-
-// Rows inside the More popover. With `to` the row is a link; without
-// `onClick` it is a placeholder that toasts its label.
-const PopoverRow = ({
-  icon: Icon,
-  label,
-  onClick,
-  to,
-  trailing,
-}: {
-  icon: LucideIcon;
-  label: string;
-  onClick?: () => void;
-  to?: NavItem["to"];
-  trailing?: ReactNode;
-}) => {
-  const placeholder = useCallback(() => notBuiltYet(label), [label]);
-  if (to) {
-    return (
-      <Link className={popoverRowClass} to={to}>
-        <Icon />
-        <span className="flex-1">{label}</span>
-        {trailing}
-      </Link>
-    );
-  }
-  return (
-    <button
-      className={popoverRowClass}
-      onClick={onClick ?? placeholder}
-      type="button"
-    >
-      <Icon />
-      <span className="flex-1">{label}</span>
-      {trailing}
-    </button>
-  );
-};
-
-const MoreEntry = () => (
-  <SidebarMenuItem>
-    <Popover>
-      <PopoverTrigger asChild>
-        <SidebarMenuButton tooltip="More">
-          <EllipsisIcon />
-          <span>More</span>
-        </SidebarMenuButton>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-[220px]" side="right">
-        {moreItems.map((item) => (
-          <PopoverRow
-            icon={item.icon}
-            key={item.label}
-            label={item.label}
-            to={item.to}
-          />
-        ))}
-        <div className="bg-divider -mx-1 my-1 h-px" />
-        <PopoverRow icon={SlidersHorizontalIcon} label="Customize sidebar…" />
-      </PopoverContent>
-    </Popover>
-  </SidebarMenuItem>
-);
-
 const SettingsEntry = () => {
   const { pathname } = useLocation();
   return (
@@ -316,7 +225,7 @@ const SettingsEntry = () => {
   );
 };
 
-// DESIGN.md 8.3: header, primary nav, Workspace group, footer with Settings
+// DESIGN.md 8.3: header, primary nav, Workspace and Configure groups, footer with Settings
 // and the user menu (8.4).
 export const AppSidebar = ({
   user,
@@ -373,7 +282,6 @@ export const AppSidebar = ({
       <SidebarContent className="scrollbar-none gap-0 pt-1 pb-3">
         <SidebarGroup>
           <SidebarMenu>
-            <NavEntry item={homeNav} />
             {primaryNav.map((item) => (
               <NavEntry item={item} key={item.to} />
             ))}
@@ -385,7 +293,14 @@ export const AppSidebar = ({
             {workspaceNav.map((item) => (
               <NavEntry item={item} key={item.to} />
             ))}
-            <MoreEntry />
+          </SidebarMenu>
+        </CollapsibleGroup>
+
+        <CollapsibleGroup label="Configure">
+          <SidebarMenu>
+            {configureNav.map((item) => (
+              <NavEntry item={item} key={item.to} />
+            ))}
           </SidebarMenu>
         </CollapsibleGroup>
       </SidebarContent>

@@ -18,8 +18,15 @@ const general: Shortcut[] = [
   { label: "Search", keys: ["/"] },
   { label: "New thread", keys: ["C"] },
   { label: "Toggle sidebar", keys: ["["] },
+  { label: "Toggle thread panel", keys: ["]"] },
   { label: "Keyboard shortcuts", keys: ["?"] },
   { label: "Open user menu", keys: ["⌘", "⇧", "U"] },
+];
+
+const sessionWorkspace: Shortcut[] = [
+  { label: "Open workspace from a session", keys: ["⌘", "⇧", "E"] },
+  { label: "Changes · Files · Terminal · Preview", keys: ["⌘", "1–4"] },
+  { label: "Toggle conversation", keys: ["]"] },
 ];
 
 const navigation: Shortcut[] = goTargets.map((item) => ({
@@ -71,6 +78,7 @@ export const KeyboardShortcutsDialog = ({
       <div className="grid gap-5 overflow-y-auto sm:grid-cols-2">
         <ShortcutRows rows={general} title="General" />
         <ShortcutRows rows={navigation} title="Go to" />
+        <ShortcutRows rows={sessionWorkspace} title="Session workspace" />
       </div>
     </DialogContent>
   </Dialog>

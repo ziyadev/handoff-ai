@@ -21,7 +21,7 @@ const buttonVariants = cva(
         ghost:
           "text-fg-2 hover:bg-surface-2 hover:text-foreground active:bg-surface-3 data-[state=on]:bg-surface-3 data-[state=on]:text-foreground",
         destructive:
-          "bg-red text-white hover:bg-[color-mix(in_srgb,var(--red)_88%,#000)]",
+          "bg-destructive text-destructive-foreground hover:bg-[color-mix(in_oklch,var(--destructive)_88%,var(--foreground))]",
         "destructive-ghost":
           "text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]",
         link: "text-primary underline-offset-3 hover:underline",

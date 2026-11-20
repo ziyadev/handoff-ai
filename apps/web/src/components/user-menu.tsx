@@ -225,7 +225,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SunMoonIcon />
-                Theme
+                Mode
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
