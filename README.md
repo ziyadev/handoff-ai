@@ -359,6 +359,7 @@ bunx convex run migrations:runAll --prod                         # production, a
 | root    | `bun run dev`         | `dev` in all `@handoff/*` workspaces                       | `devbox run dev`         |
 | root    | `bun run dev:web`     | web only                                                   |                          |
 | root    | `bun run dev:backend` | Convex only                                                | `devbox run dev:backend` |
+| root    | `bun run dev:runtime` | Harness runtime (`alchemy dev`, needs Docker)              |                          |
 | root    | `bun run build`       | `build` in all workspaces (only web defines one)           | `devbox run build`       |
 | root    | `bun run typecheck`   | `tsc --noEmit` in web and backend                          |                          |
 | root    | `bun run check`       | `ultracite check` (Biome lint + format check)              | `devbox run check`       |

@@ -27,6 +27,7 @@
     "check": "ultracite check",
     "dev": "bun run --parallel dev:backend dev:web",
     "dev:backend": "bun run --filter @handoff/backend dev",
+    "dev:runtime": "bun run --filter @handoff/runtime dev",
     "dev:web": "bun run --filter @handoff/web dev",
     "fix": "ultracite fix",
     "typecheck": "bun run --filter '@handoff/*' typecheck"

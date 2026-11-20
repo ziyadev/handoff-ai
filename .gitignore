@@ -34,3 +34,6 @@ TEST_ACCOUNTS.local.md
 # logs & os
 *.log
 .DS_Store
+
+# alchemy local state and dev artifacts
+.alchemy
