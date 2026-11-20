@@ -1,5 +1,4 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
   Building2Icon,
@@ -11,6 +10,13 @@ import {
   UsersIcon,
 } from "lucide-react";
 import type { SettingsPath } from "#/components/nav-items.ts";
+import {
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "#/components/ui/sidebar.tsx";
 
 export interface SettingsNavItem {
   icon: LucideIcon;
@@ -56,40 +62,50 @@ export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(
 export const settingsTitle = (pathname: string) =>
   settingsNavItems.find((item) => item.to === pathname)?.label;
 
+// Same row recipe as the main sidebar (ui/sidebar.tsx `SidebarMenuButton`):
+// 30px tall, 16px icon, 9px gap, 13.5px/450 label, raised chip when active.
 const NavEntry = ({ item }: { item: SettingsNavItem }) => {
   const { pathname } = useLocation();
   const active = pathname === item.to;
   return (
-    <Link
-      aria-current={active ? "page" : undefined}
-      className={cn(
-        "text-fg-2 hover:bg-surface-3 hover:text-foreground max-nav:w-auto max-nav:shrink-0 [&>svg]:text-fg-4 hover:[&>svg]:text-fg-2 flex h-7.5 w-full items-center gap-[9px] rounded-md px-2 text-base font-[450] transition-colors [&>svg]:size-[15px] [&>svg]:shrink-0",
-        active &&
-          "bg-background text-foreground dark:bg-surface-3 [&>svg]:text-fg-2 font-medium shadow-[0_1px_2px_rgba(0,0,0,.05),0_0_0_1px_var(--border)] dark:shadow-none"
-      )}
-      to={item.to}
-    >
-      <item.icon />
-      <span>{item.label}</span>
-    </Link>
+    <SidebarMenuItem className="max-nav:shrink-0">
+      <SidebarMenuButton asChild isActive={active}>
+        <Link
+          aria-current={active ? "page" : undefined}
+          className="max-nav:w-auto"
+          to={item.to}
+        >
+          <item.icon />
+          <span>{item.label}</span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 };
 
-// DESIGN.md 10.1: 220px inner nav column; a horizontal strip below 900px.
+// DESIGN.md 10.1: a 220px inner nav column that reuses the sidebar group and
+// row recipes (eyebrow h-6, 1px row gap, 14px between groups). Its top padding
+// matches the body's `pt-8`, so the first eyebrow sits on the page h1's line.
+// Below 900px it becomes a horizontal scroll strip with the eyebrows hidden.
 export const SettingsNav = () => (
   <nav
     aria-label="Settings"
-    className="bg-background max-nav:scrollbar-none max-nav:flex max-nav:gap-1 max-nav:overflow-x-auto max-nav:border-r-0 max-nav:border-b max-nav:px-3 max-nav:py-2 overflow-y-auto border-r px-2.5 py-5"
+    className="bg-background max-nav:scrollbar-none max-nav:flex max-nav:items-center max-nav:gap-1 max-nav:overflow-x-auto max-nav:border-r-0 max-nav:border-b max-nav:px-3 max-nav:py-2 overflow-y-auto border-r pt-8 pb-6"
   >
     {settingsNavGroups.map((group) => (
-      <div className="max-nav:contents" key={group.label}>
-        <div className="text-2xs text-fg-3 max-nav:hidden px-2 pt-3.5 pb-1 font-semibold tracking-[0.06em] uppercase first:pt-0">
+      <SidebarGroup
+        className="max-nav:contents mt-3.5 first:mt-0"
+        key={group.label}
+      >
+        <SidebarGroupLabel className="max-nav:hidden">
           {group.label}
-        </div>
-        {group.items.map((item) => (
-          <NavEntry item={item} key={item.to} />
-        ))}
-      </div>
+        </SidebarGroupLabel>
+        <SidebarMenu className="max-nav:contents">
+          {group.items.map((item) => (
+            <NavEntry item={item} key={item.to} />
+          ))}
+        </SidebarMenu>
+      </SidebarGroup>
     ))}
   </nav>
 );
