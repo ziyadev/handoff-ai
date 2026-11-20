@@ -10,7 +10,7 @@ Visual explainer: https://claude.ai/artifact/31gBLMLMKkyGtz65TwdTFY
 - Keep replies to the user short, plain and human. No walls of text.
 - Follow the repo `AGENTS.md`: load matching TanStack Intent skills, read `packages/backend/AGENTS.md` and `packages/backend/convex/_generated/ai/guidelines.md` before touching Convex, use Ultracite/Biome (`bunx ultracite fix`), follow `DESIGN.md` for UI. Never hand-edit `convex/_generated`.
 - In the UI, show the signed-in user's real name and avatar, never "You".
-- Work on branch `feat/harness-auth`.
+- Work directly on `main` and push to `main` (no feature branches or PRs; nothing is in production).
 
 ## 1. Product context
 
