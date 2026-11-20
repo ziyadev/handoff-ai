@@ -313,6 +313,10 @@ Workspaces are Better Auth **organizations** (`organization` plugin, teams disab
 - `robots.txt` and `sitemap.xml` are server routes (`routes/robots[.]txt.ts`, `routes/sitemap[.]xml.ts`) built from `VITE_SITE_URL`.
 - Brand: `components/brand/logo.tsx` holds the mark geometry (`LOGO_MARK_PATH`) and the `LogoMark` / `LogoTile` / `Logo` components; the icons in `apps/web/public/` (favicon, apple-touch-icon, PWA icons, `og-image.png`, `site.webmanifest`) are generated from the same path. See DESIGN.md 11.
 
+## Brand icons
+
+Provider, harness and integration logos live in `apps/web/src/components/brand-icons/`. To add one: fetch the SVG from models.dev (`https://models.dev/logos/<provider>.svg`) or SVGL (`https://svgl.app/library/<name>.svg`), then add a `{ mono, viewBox, paths }` entry to `glyphs.tsx` (`mono: true` strips fills so it uses `currentColor`; keep brand colours otherwise). Add its model list to `apps/web/src/lib/models.ts` for harnesses.
+
 ## Email (Resend)
 
 Emails go through the `@convex-dev/resend` component (durable queue, retries). To send real email:

@@ -1,15 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
-import { CornerDownLeftIcon, InfoIcon, SendHorizontalIcon } from "lucide-react";
+import { InfoIcon, PaperclipIcon, SendHorizontalIcon } from "lucide-react";
 import type {
   ChangeEvent,
+  ClipboardEvent,
   KeyboardEvent,
-  MouseEvent,
   Ref,
   RefObject,
 } from "react";
 import {
   useCallback,
+  useEffect,
   useId,
   useImperativeHandle,
   useMemo,
@@ -17,9 +17,31 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import {
+  HarnessIcon,
+  ProviderIcon,
+} from "#/components/brand-icons/brand-icon.tsx";
 import type { PaletteItem } from "#/components/command-palette.tsx";
 import { usePaletteGroups } from "#/components/command-palette.tsx";
-import { AgentAvatar, EntityTile } from "#/components/entity-avatars.tsx";
+import {
+  AttachButton,
+  AttachmentChip,
+  ComposerBody,
+  ComposerFooter,
+  ComposerFrame,
+  ComposerHeader,
+  ComposerTextarea,
+  ContextChip,
+  SendButton,
+} from "#/components/composer/composer-frame.tsx";
+import type {
+  Effort,
+  PickerModel,
+} from "#/components/composer/model-picker.tsx";
+import { ModelPicker } from "#/components/composer/model-picker.tsx";
+import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
+import { useAttachments } from "#/components/composer/use-attachments.ts";
+import { EntityTile } from "#/components/entity-avatars.tsx";
 import { matchComposerText } from "#/components/home/composer-matches.ts";
 import {
   ComposerResults,
@@ -28,8 +50,8 @@ import {
 } from "#/components/home/composer-results.tsx";
 import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
+import { StatusIcon } from "#/components/status-icon.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
-import { Button } from "#/components/ui/button.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   Sheet,
@@ -39,10 +61,14 @@ import {
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import { Textarea } from "#/components/ui/textarea.tsx";
 import { useHomePreferences } from "#/lib/home-preferences.ts";
-import type { MockAgent } from "#/lib/mock-data.ts";
-import { agents, harnessHue, projects } from "#/lib/mock-data.ts";
+import type { MockAgent, MockThread } from "#/lib/mock-data.ts";
+import { agents, projects, recentThreads } from "#/lib/mock-data.ts";
+import {
+  getDefaultModel,
+  getModelsForHarness,
+  harnessIdFromName,
+} from "#/lib/models.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 export interface ComposerHandle {
@@ -51,6 +77,9 @@ export interface ComposerHandle {
 }
 
 const PHONE_QUERY = "(max-width: 639px)";
+/** Brief pending state on send so the button's loading state is visible. */
+const SEND_DELAY_MS = 450;
+const THREAD_KEY = /\b[A-Z]{2,5}-\d+\b/gu;
 
 const projectGroups: PickerGroup[] = [
   {
@@ -63,8 +92,6 @@ const projectGroups: PickerGroup[] = [
   },
 ];
 
-const agentLabel = (agent: MockAgent) => `${agent.name} · ${agent.harness}`;
-
 const agentGroups: PickerGroup[] = [
   ...new Set(agents.map((agent) => agent.harness)),
 ].map((harness) => ({
@@ -74,14 +101,10 @@ const agentGroups: PickerGroup[] = [
     .filter((agent) => agent.harness === harness)
     .map((agent) => ({
       id: agent.id,
-      label: agentLabel(agent),
+      label: agent.name,
       meta: agent.liveRuns ? `${agent.liveRuns} running` : undefined,
       icon: (
-        <AgentAvatar
-          hue={harnessHue[agent.harness]}
-          size={18}
-          status={agent.status}
-        />
+        <HarnessIcon harness={harnessIdFromName(agent.harness)} size={16} />
       ),
     })),
 }));
@@ -89,16 +112,29 @@ const agentGroups: PickerGroup[] = [
 const defaultAgentId =
   agents.find((agent) => agent.status !== "error")?.id ?? "";
 
-// Keeps focus in the textarea when a button is clicked.
-const keepFocus = (event: MouseEvent) => event.preventDefault();
+const threadsByKey = new Map(
+  recentThreads.map((thread) => [thread.key, thread])
+);
+
+/** Known threads referenced by key in the text, in order of first mention. */
+const referencedThreads = (text: string): MockThread[] => {
+  const keys = new Set(text.match(THREAD_KEY) ?? []);
+  return [...keys].flatMap((key) => threadsByKey.get(key) ?? []);
+};
 
 const openShortcuts = () =>
   window.dispatchEvent(new Event("handoff:open-shortcuts"));
 
 interface ComposerState {
   agentId: string;
+  attachments: AttachmentsState;
+  effort: Effort;
+  modelId: string;
   projectId: string;
+  sending: boolean;
   setAgentId: (id: string) => void;
+  setEffort: (effort: Effort) => void;
+  setModelId: (id: string) => void;
   setProjectId: (id: string) => void;
   setText: (text: string) => void;
   text: string;
@@ -113,17 +149,50 @@ interface ComposerFormProps extends ComposerState {
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-// The hero composer (DESIGN.md 12): one field that hands work off and, while
-// typing, shows the ⌘K palette's matches inline. Enter defaults to Hand off.
+interface ThreadChipProps {
+  onRemove: (key: string) => void;
+  thread: MockThread;
+}
+
+const ThreadChip = ({ onRemove, thread }: ThreadChipProps) => {
+  const remove = useCallback(() => onRemove(thread.key), [onRemove, thread]);
+  return (
+    <ContextChip
+      icon={<StatusIcon status={thread.status} />}
+      label={thread.title}
+      meta={thread.key}
+      onRemove={remove}
+      removeLabel={`Remove reference to ${thread.key}`}
+    />
+  );
+};
+
+const modelOptions = (agent: MockAgent | undefined): PickerModel[] =>
+  agent
+    ? getModelsForHarness(harnessIdFromName(agent.harness)).map((model) => ({
+        id: model.id,
+        label: model.name,
+        icon: <ProviderIcon provider={model.provider} size={14} />,
+      }))
+    : [];
+
+// The hero composer (DESIGN.md 12 Composer): a frame inside a frame. The body
+// hands work off and, while typing, shows the ⌘K palette's matches inline.
 const ComposerForm = ({
   agentId,
+  attachments,
   autoFocus,
+  effort,
   mode,
+  modelId,
   onFocusComposer,
   onHandOff,
   onLeave,
   projectId,
+  sending,
   setAgentId,
+  setEffort,
+  setModelId,
   setProjectId,
   setText,
   text,
@@ -143,14 +212,29 @@ const ComposerForm = ({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [hiddenRefs, setHiddenRefs] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
   const hasText = text.trim().length > 0;
   const open = focused && hasText && !dismissed;
   // The hand-off row is the default; arrows move from there and wrap.
   const active = Math.min(activeIndex, handOffIndex);
-  const canHandOff = Boolean(agentId);
   const agent = agents.find((item) => item.id === agentId);
-  const handOffLabel = canHandOff ? "Hand off" : "Save draft";
+  const handOffLabel = agent ? "Hand off" : "Save draft";
   const handOffTarget = agent ? `to ${agent.name}` : "as a draft";
+  const sendLabel = agent ? `Hand off to ${agent.name}` : "Save draft";
+  const models = useMemo(() => modelOptions(agent), [agent]);
+  const threads = useMemo(
+    () => referencedThreads(text).filter((t) => !hiddenRefs.has(t.key)),
+    [hiddenRefs, text]
+  );
+  const { add, attachments: files, remove } = attachments;
+  const headerOpen = files.length > 0 || threads.length > 0;
+
+  const hideRef = useCallback(
+    (key: string) => setHiddenRefs((current) => new Set(current).add(key)),
+    []
+  );
 
   const runItem = useCallback(
     (item: PaletteItem) => {
@@ -183,6 +267,17 @@ const ComposerForm = ({
     [setText]
   );
 
+  const onPaste = useCallback(
+    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const pasted = Array.from(event.clipboardData.files);
+      if (pasted.length > 0) {
+        event.preventDefault();
+        add(pasted);
+      }
+    },
+    [add]
+  );
+
   const move = useCallback(
     (step: number) => {
       const count = handOffIndex + 1;
@@ -213,69 +308,74 @@ const ComposerForm = ({
         move(event.key === "ArrowDown" ? 1 : -1);
         return;
       }
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        if (open) {
-          select(active);
-        } else if (hasText) {
-          onHandOff();
-        }
+      if (event.key !== "Enter" || event.shiftKey) {
+        return;
+      }
+      event.preventDefault();
+      // ⌘↵ / Ctrl↵ always hands off, even with another row highlighted.
+      const forceHandOff = event.metaKey || event.ctrlKey;
+      if (open && !forceHandOff) {
+        select(active);
+      } else if (hasText) {
+        onHandOff();
       }
     },
     [active, hasText, move, onHandOff, open, select]
   );
 
-  // Options and the Hand off button keep focus on mousedown, so the textarea's
-  // own focus is the dropdown's focus.
+  // Options and frame controls keep focus on mousedown, so the textarea's own
+  // focus is the dropdown's focus.
   const onFocus = useCallback(() => setFocused(true), []);
   const onBlur = useCallback(() => setFocused(false), []);
 
   return (
     <div className="relative">
-      <div
-        className={cn(
-          "bg-background transition-[border-color,box-shadow]",
-          mode === "inline" &&
-            "border-input focus-within:border-ring rounded-xl border focus-within:shadow-[0_0_0_3px_var(--brand-soft)]"
-        )}
+      <ComposerFrame
+        className={mode === "sheet" ? "mx-3 mb-3" : undefined}
+        onFiles={add}
       >
-        <div className="relative px-3.5 pt-3">
-          <Textarea
+        <ComposerHeader open={headerOpen}>
+          {files.map((file) => (
+            <AttachmentChip attachment={file} key={file.id} onRemove={remove} />
+          ))}
+          {threads.map((thread) => (
+            <ThreadChip key={thread.key} onRemove={hideRef} thread={thread} />
+          ))}
+        </ComposerHeader>
+        <ComposerBody>
+          <ComposerTextarea
             aria-activedescendant={open ? optionId(listId, active) : undefined}
             aria-autocomplete="list"
             aria-controls={open ? listId : undefined}
             aria-expanded={open}
             aria-label="Describe what to hand off, or search"
             autoFocus={autoFocus}
-            className="text-md md:text-md placeholder:text-fg-3 max-h-[160px] min-h-[44px] resize-none rounded-none border-0 bg-transparent p-0 pr-8 leading-[1.45] shadow-none focus-visible:ring-0 dark:bg-transparent"
             onBlur={onBlur}
             onChange={onChange}
             onFocus={onFocus}
             onKeyDown={onKeyDown}
-            placeholder="Describe what to hand off…"
+            onPaste={onPaste}
+            placeholder="Describe what to hand off… paste or drop files to attach"
             ref={textareaRef}
             role="combobox"
-            rows={1}
             value={text}
           />
-          {mode === "inline" && !hasText && !focused ? (
-            <Kbd className="absolute top-3 right-3.5">C</Kbd>
+          {mode === "sheet" && open ? (
+            <ComposerResults
+              activeIndex={active}
+              groups={matches}
+              handOffLabel={handOffLabel}
+              handOffTarget={handOffTarget}
+              id={listId}
+              mode="sheet"
+              onActivate={setActiveIndex}
+              onSelect={select}
+              text={text}
+            />
           ) : null}
-        </div>
-        {mode === "sheet" && open ? (
-          <ComposerResults
-            activeIndex={active}
-            groups={matches}
-            handOffLabel={handOffLabel}
-            handOffTarget={handOffTarget}
-            id={listId}
-            mode="sheet"
-            onActivate={setActiveIndex}
-            onSelect={select}
-            text={text}
-          />
-        ) : null}
-        <div className="flex flex-wrap items-center gap-1 px-2.5 pt-1.5 pb-2">
+        </ComposerBody>
+        <ComposerFooter>
+          <AttachButton onFiles={add} />
           <EntityPicker
             emptyLabel="No project"
             groups={projectGroups}
@@ -301,19 +401,32 @@ const ComposerForm = ({
               Connect a harness…
             </Link>
           )}
-          <Button
-            className="ml-auto"
-            disabled={!hasText}
-            onClick={onHandOff}
-            onMouseDown={keepFocus}
-          >
-            {handOffLabel}
-            <Kbd className="text-primary-foreground/70 min-w-0 border-0 bg-transparent px-0">
-              <CornerDownLeftIcon />
-            </Kbd>
-          </Button>
-        </div>
-      </div>
+          {agent && models.length > 0 ? (
+            <ModelPicker
+              effort={effort}
+              heading={agent.harness}
+              models={models}
+              onEffortChange={setEffort}
+              onModelChange={setModelId}
+              value={modelId}
+            />
+          ) : null}
+          <span className="ml-auto flex items-center gap-2 pl-2">
+            <span className="text-fg-3 flex items-center gap-1 text-xs max-md:hidden">
+              <Kbd>↵</Kbd>
+              {handOffLabel.toLowerCase()}
+              <Kbd className="ml-1.5">⇧↵</Kbd>
+              new line
+            </span>
+            <SendButton
+              disabled={!hasText}
+              label={sendLabel}
+              loading={sending}
+              onClick={onHandOff}
+            />
+          </span>
+        </ComposerFooter>
+      </ComposerFrame>
       {mode === "inline" && open ? (
         <ComposerResults
           activeIndex={active}
@@ -347,25 +460,34 @@ const MobileComposer = ({
 }: MobileComposerProps) => {
   const openSheet = useCallback(() => onOpenChange(true), [onOpenChange]);
   const closeSheet = useCallback(() => onOpenChange(false), [onOpenChange]);
+  const fileCount = state.attachments.attachments.length;
 
   return (
     <div className="sm:hidden">
       <button
-        className="border-input bg-background text-fg-3 flex h-9 w-full items-center gap-2 rounded-md border px-2.5 text-left text-base"
+        className="border-border bg-surface-2 text-fg-3 flex h-10 w-full items-center gap-2 rounded-2xl border px-3 text-left text-base"
         onClick={openSheet}
         type="button"
       >
         <span className="min-w-0 flex-1 truncate">
           {state.text.trim() || "Describe what to hand off…"}
         </span>
-        <SendHorizontalIcon className="text-fg-4 size-3.5" />
+        {fileCount > 0 ? (
+          <span className="text-fg-2 flex items-center gap-0.5 text-xs tabular-nums">
+            <PaperclipIcon className="size-3" />
+            {fileCount}
+          </span>
+        ) : null}
+        <span className="bg-primary text-primary-foreground grid size-6.5 place-items-center rounded-full">
+          <SendHorizontalIcon className="size-3.5" />
+        </span>
       </button>
       <Sheet onOpenChange={onOpenChange} open={open}>
         <SheetContent
           className="max-h-[92vh] gap-0 rounded-t-[14px] p-0"
           side="bottom"
         >
-          <SheetHeader className="px-4 pt-3.5 pb-1">
+          <SheetHeader className="px-4 pt-3.5 pb-2">
             <SheetTitle className="text-md font-semibold">
               New thread
             </SheetTitle>
@@ -397,6 +519,13 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const [prefs, patchPrefs] = useHomePreferences();
   const [text, setText] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [effort, setEffort] = useState<Effort>("medium");
+  // Chosen model per harness, so switching agents keeps each harness's pick.
+  const [modelByHarness, setModelByHarness] = useState<Record<string, string>>(
+    {}
+  );
+  const attachments = useAttachments();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -404,6 +533,12 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     ? prefs.lastAgentId
     : defaultAgentId;
   const projectId = prefs.lastProjectId;
+  const harnessId = harnessIdFromName(
+    agents.find((agent) => agent.id === agentId)?.harness ?? ""
+  );
+  const modelId =
+    modelByHarness[harnessId] ?? getDefaultModel(harnessId)?.id ?? "";
+
   const setAgentId = useCallback(
     (id: string) => patchPrefs({ lastAgentId: id }),
     [patchPrefs]
@@ -411,6 +546,11 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const setProjectId = useCallback(
     (id: string) => patchPrefs({ lastProjectId: id }),
     [patchPrefs]
+  );
+  const setModelId = useCallback(
+    (id: string) =>
+      setModelByHarness((current) => ({ ...current, [harnessId]: id })),
+    [harnessId]
   );
 
   const focus = useCallback(() => {
@@ -424,19 +564,29 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
 
   useImperativeHandle(handle, () => ({ focus }), [focus]);
 
-  // No threads backend yet: say so, and keep the text so nothing is lost.
   const handOff = useCallback(() => {
-    if (!text.trim()) {
+    if (text.trim()) {
+      setSending(true);
+    }
+  }, [text]);
+
+  // No threads backend yet: say so, and keep the text and files so nothing is lost.
+  useEffect(() => {
+    if (!sending) {
       return;
     }
-    toast("Threads backend coming soon", {
-      description: "Your text is still in the composer.",
-    });
-  }, [text]);
+    const timer = window.setTimeout(() => {
+      setSending(false);
+      toast("Threads backend coming soon", {
+        description: "Your text and files are still in the composer.",
+      });
+    }, SEND_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [sending]);
 
   // Permissions arrive with the workspace; don't flash the role notice.
   if (!workspace) {
-    return <Skeleton className="h-[98px] rounded-xl" />;
+    return <Skeleton className="h-[148px] rounded-2xl" />;
   }
 
   if (!canCreate) {
@@ -452,8 +602,14 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
 
   const state: ComposerState = {
     agentId,
+    attachments,
+    effort,
+    modelId,
     projectId,
+    sending,
     setAgentId,
+    setEffort,
+    setModelId,
     setProjectId,
     setText,
     text,

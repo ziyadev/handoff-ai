@@ -200,6 +200,7 @@ export const LandingPreview = () => (
       {agents.slice(0, 3).map((agent) => (
         <div className="flex h-6 items-center gap-2 px-1.5" key={agent.id}>
           <AgentAvatar
+            harness={agent.harness}
             hue={harnessHue[agent.harness]}
             size={14}
             status={agent.status}
@@ -296,6 +297,7 @@ export const LandingPreview = () => (
               <li className="flex items-start gap-2" key={item.what}>
                 <AgentAvatar
                   className="relative z-[1]"
+                  harness="Claude Code"
                   hue={harnessHue["Claude Code"]}
                   size={11}
                 />

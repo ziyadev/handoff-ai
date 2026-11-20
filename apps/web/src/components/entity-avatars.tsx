@@ -1,8 +1,10 @@
 import { cn } from "cn";
 import { BotIcon } from "lucide-react";
 import type { CSSProperties } from "react";
+import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { EntityColor } from "#/lib/mock-data.ts";
 import { entityColor, initialsOf } from "#/lib/mock-data.ts";
+import { harnessIdFromName } from "#/lib/models.ts";
 
 // DESIGN.md 5.11 tint recipe: bg = colour @17% over background, text = colour
 // @55% toward foreground. `--c` carries the entity colour.
@@ -91,6 +93,8 @@ const agentDot: Record<AgentStatus, string> = {
 
 interface AgentAvatarProps {
   className?: string;
+  /** Harness display name; shows its brand icon instead of the Bot glyph. */
+  harness?: string;
   /** CSS colour (harness hue token). */
   hue: string;
   size?: number;
@@ -99,6 +103,7 @@ interface AgentAvatarProps {
 
 // DESIGN.md 5.11 [Handoff extension]: tinted rounded-md square with a Bot glyph.
 export const AgentAvatar = ({
+  harness,
   hue,
   size = 18,
   status,
@@ -112,7 +117,14 @@ export const AgentAvatar = ({
     )}
     style={{ ...tintStyle(hue), width: size, height: size }}
   >
-    <BotIcon style={{ width: size * 0.66, height: size * 0.66 }} />
+    {harness ? (
+      <HarnessIcon
+        harness={harnessIdFromName(harness)}
+        size={Math.round(size * 0.66)}
+      />
+    ) : (
+      <BotIcon style={{ width: size * 0.66, height: size * 0.66 }} />
+    )}
     {status ? (
       <span
         className={cn(
@@ -191,14 +203,15 @@ export const WorkspaceTile = ({
 );
 
 interface HarnessPillProps {
-  hue: string;
+  /** Unused; kept so callers can still pass the harness hue token. */
+  hue?: string;
   name: string;
 }
 
-// DESIGN.md 5.9 label pill: neutral pill + 6px colour square.
-export const HarnessPill = ({ name, hue }: HarnessPillProps) => (
+// DESIGN.md 5.9 label pill: neutral pill + 12px brand icon.
+export const HarnessPill = ({ name }: HarnessPillProps) => (
   <span className="bg-background text-fg-2 inline-flex h-5 items-center gap-[5px] rounded-[5px] border pr-[7px] pl-1.5 text-xs whitespace-nowrap">
-    <i className="size-1.5 rounded-[2px]" style={{ background: hue }} />
+    <HarnessIcon harness={harnessIdFromName(name)} size={12} />
     {name}
   </span>
 );

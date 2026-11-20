@@ -28,7 +28,11 @@ export const RunRow = ({ run, className }: RunRowProps) => (
       className
     )}
   >
-    <AgentAvatar hue={harnessHue[run.harness]} size={20} />
+    <AgentAvatar
+      harness={run.harness}
+      hue={harnessHue[run.harness]}
+      size={20}
+    />
     <div className="min-w-0 flex-1">
       <div className="flex items-center gap-1.5 text-base">
         <span className="text-fg-3 shrink-0 font-mono text-[11px] whitespace-nowrap">
