@@ -9,7 +9,7 @@ import {
 } from "#/components/brand-icons/glyphs.tsx";
 
 export type ProviderId = keyof typeof providerGlyphs;
-export type HarnessId = keyof typeof harnessGlyphs | "devin" | "custom";
+export type HarnessId = keyof typeof harnessGlyphs | "custom";
 export type IntegrationId = keyof typeof integrationGlyphs;
 
 const DEFAULT_SIZE = 16;
