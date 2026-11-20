@@ -40,6 +40,13 @@ const app = defineApp({
     // registration). Callback URL: <CONVEX_SITE_URL>/integrations/oauth/callback.
     GITHUB_MCP_CLIENT_ID: v.optional(v.string()),
     GITHUB_MCP_CLIENT_SECRET: v.optional(v.string()),
+    // Harness runtime Worker (packages/runtime) base URL, e.g. the
+    // `alchemy dev` URL locally. Unset = harness sign-in is disabled.
+    HARNESS_WORKER_URL: v.optional(v.string()),
+    // Shared bearer secret with the harness Worker (same value as
+    // SERVICE_SECRET in packages/runtime/.env). Authenticates Convex -> Worker
+    // calls and the Worker's POST /harness/callback.
+    SERVICE_SECRET: v.optional(v.string()),
   },
 });
 

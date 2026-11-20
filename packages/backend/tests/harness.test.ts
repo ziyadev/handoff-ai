@@ -1,0 +1,232 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { handleHarnessCallback } from "../convex/harnessCallback";
+import {
+  isAuthorizedBearer,
+  parseCallbackBody,
+  sanitizeClaudeCode,
+  timingSafeEqual,
+} from "../convex/harnessProtocol";
+
+// Unit tests for harness auth (bun test, no Convex backend needed). The
+// callback handler is exercised with a stub ctx; `env` from
+// convex/_generated/server is process.env outside Convex.
+
+const SECRET = "test-service-secret-0123456789abcdef";
+const ATTEMPT_ID = "k57abc123def456";
+
+const validBody = {
+  userId: "user_1",
+  organizationId: "org_1",
+  attemptId: ATTEMPT_ID,
+  harnessId: "codex",
+  status: "awaiting-user",
+  expiresAt: 1_800_000_000_000,
+  verificationUrl: "https://auth.openai.com/codex/device",
+  userCode: "ABCD-EFGH",
+};
+
+const callbackRequest = (body: unknown, authorization?: string) =>
+  new Request("https://example.convex.site/harness/callback", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const stubCtx = (result: "ok" | "ignored" | "not_found" = "ok") => {
+  const calls: unknown[] = [];
+  return {
+    calls,
+    ctx: {
+      runMutation: (_ref: unknown, args: unknown) => {
+        calls.push(args);
+        return Promise.resolve(result);
+      },
+    } as unknown as Parameters<typeof handleHarnessCallback>[0],
+  };
+};
+
+describe("bearer auth", () => {
+  test("timingSafeEqual compares content and length", async () => {
+    expect(await timingSafeEqual("abc", "abc")).toBe(true);
+    expect(await timingSafeEqual("abc", "abd")).toBe(false);
+    expect(await timingSafeEqual("abc", "abcd")).toBe(false);
+    expect(await timingSafeEqual("", "abc")).toBe(false);
+  });
+
+  test("isAuthorizedBearer requires the exact Bearer secret", async () => {
+    expect(await isAuthorizedBearer(`Bearer ${SECRET}`, SECRET)).toBe(true);
+    expect(await isAuthorizedBearer(`Bearer ${SECRET}x`, SECRET)).toBe(false);
+    expect(await isAuthorizedBearer(SECRET, SECRET)).toBe(false);
+    expect(await isAuthorizedBearer(`bearer ${SECRET}`, SECRET)).toBe(false);
+    expect(await isAuthorizedBearer(null, SECRET)).toBe(false);
+    expect(await isAuthorizedBearer("Bearer ", "")).toBe(false);
+    expect(await isAuthorizedBearer(`Bearer ${SECRET}`, undefined)).toBe(false);
+  });
+});
+
+describe("POST /harness/callback", () => {
+  beforeEach(() => {
+    process.env.SERVICE_SECRET = SECRET;
+  });
+
+  test("rejects a missing or wrong bearer token without touching data", async () => {
+    const cases = [undefined, "Bearer nope", `Basic ${SECRET}`].map(
+      async (authorization) => {
+        const { ctx, calls } = stubCtx();
+        const response = await handleHarnessCallback(
+          ctx,
+          callbackRequest(validBody, authorization)
+        );
+        return { status: response.status, calls: calls.length };
+      }
+    );
+    for (const result of await Promise.all(cases)) {
+      expect(result).toEqual({ status: 401, calls: 0 });
+    }
+  });
+
+  test("returns 503 when SERVICE_SECRET is not configured", async () => {
+    process.env.SERVICE_SECRET = "";
+    const { ctx, calls } = stubCtx();
+    const response = await handleHarnessCallback(
+      ctx,
+      callbackRequest(validBody, "Bearer ")
+    );
+    expect(response.status).toBe(503);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("rejects malformed bodies with 400", async () => {
+    const auth = `Bearer ${SECRET}`;
+    const bad = [
+      "not json",
+      { ...validBody, status: "done" },
+      { ...validBody, harnessId: "gemini-cli" },
+      { ...validBody, userId: undefined },
+      { ...validBody, expiresAt: "soon" },
+      { ...validBody, verificationUrl: "javascript:alert(1)" },
+      { ...validBody, authorizeUrl: "http://claude.com/x" },
+      { ...validBody, error: { message: "no code" } },
+    ];
+    const results = await Promise.all(
+      bad.map(async (body) => {
+        const { ctx, calls } = stubCtx();
+        const response = await handleHarnessCallback(
+          ctx,
+          callbackRequest(body, auth)
+        );
+        return { status: response.status, calls: calls.length };
+      })
+    );
+    for (const result of results) {
+      expect(result).toEqual({ status: 400, calls: 0 });
+    }
+  });
+
+  test("applies a valid callback and maps unknown attempts to 404", async () => {
+    const auth = `Bearer ${SECRET}`;
+    const ok = stubCtx("ok");
+    const response = await handleHarnessCallback(
+      ok.ctx,
+      callbackRequest(validBody, auth)
+    );
+    expect(response.status).toBe(200);
+    expect(ok.calls).toEqual([
+      {
+        attemptId: ATTEMPT_ID,
+        userId: "user_1",
+        organizationId: "org_1",
+        harnessId: "codex",
+        status: "awaiting-user",
+        expiresAt: validBody.expiresAt,
+        verificationUrl: validBody.verificationUrl,
+        userCode: validBody.userCode,
+        authorizeUrl: undefined,
+        account: undefined,
+        error: undefined,
+      },
+    ]);
+
+    const missing = stubCtx("not_found");
+    const notFound = await handleHarnessCallback(
+      missing.ctx,
+      callbackRequest(validBody, auth)
+    );
+    expect(notFound.status).toBe(404);
+  });
+
+  test("rejects oversized bodies", async () => {
+    const { ctx, calls } = stubCtx();
+    const response = await handleHarnessCallback(
+      ctx,
+      callbackRequest(
+        { ...validBody, padding: "x".repeat(20_000) },
+        `Bearer ${SECRET}`
+      )
+    );
+    expect(response.status).toBe(413);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("parseCallbackBody", () => {
+  test("keeps connected account metadata", () => {
+    const parsed = parseCallbackBody({
+      ...validBody,
+      harnessId: "claude-code",
+      status: "connected",
+      account: { email: "dev@example.com", plan: "max" },
+    });
+    expect(parsed?.attempt.account).toEqual({
+      email: "dev@example.com",
+      plan: "max",
+    });
+  });
+});
+
+describe("sanitizeClaudeCode", () => {
+  test("accepts <code>#<state> and strips whitespace and control chars", () => {
+    expect(sanitizeClaudeCode("  abc123_-XYZ#state-456  \n")).toEqual({
+      ok: true,
+      code: "abc123_-XYZ#state-456",
+    });
+    expect(sanitizeClaudeCode("abc\u0000123#st\u001b\nate")).toEqual({
+      ok: true,
+      code: "abc123#state",
+    });
+    expect(sanitizeClaudeCode("abc\r\n123#state")).toEqual({
+      ok: true,
+      code: "abc123#state",
+    });
+  });
+
+  test("requires a # with both halves present", () => {
+    for (const input of ["abc123", "#state", "code#", "", "   ", "\u0003"]) {
+      const result = sanitizeClaudeCode(input);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("invalid_code");
+      }
+    }
+  });
+
+  test("rejects characters that could drive the PTY or break the format", () => {
+    for (const input of [
+      "abc#def#ghi",
+      "abc;rm -rf#state",
+      "abc\u001b[201~#state$(id)",
+      "abc#st<ate>",
+    ]) {
+      expect(sanitizeClaudeCode(input).ok).toBe(false);
+    }
+  });
+
+  test("caps the length", () => {
+    expect(sanitizeClaudeCode(`${"a".repeat(300)}#${"b".repeat(300)}`).ok).toBe(
+      false
+    );
+  });
+});

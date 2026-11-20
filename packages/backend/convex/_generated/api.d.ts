@@ -11,6 +11,11 @@
 import type * as auth from "../auth.js";
 import type * as avatars from "../avatars.js";
 import type * as email from "../email.js";
+import type * as harnessCallback from "../harnessCallback.js";
+import type * as harnessCleanup from "../harnessCleanup.js";
+import type * as harnessProtocol from "../harnessProtocol.js";
+import type * as harnessWorker from "../harnessWorker.js";
+import type * as harnesses from "../harnesses.js";
 import type * as http from "../http.js";
 import type * as integrationCleanup from "../integrationCleanup.js";
 import type * as integrationCrypto from "../integrationCrypto.js";
@@ -38,6 +43,11 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   avatars: typeof avatars;
   email: typeof email;
+  harnessCallback: typeof harnessCallback;
+  harnessCleanup: typeof harnessCleanup;
+  harnessProtocol: typeof harnessProtocol;
+  harnessWorker: typeof harnessWorker;
+  harnesses: typeof harnesses;
   http: typeof http;
   integrationCleanup: typeof integrationCleanup;
   integrationCrypto: typeof integrationCrypto;

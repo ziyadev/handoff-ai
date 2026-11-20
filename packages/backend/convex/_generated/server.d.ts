@@ -34,11 +34,13 @@ type Env = {
   readonly EMAIL_FROM: string | undefined;
   readonly GITHUB_MCP_CLIENT_ID: string | undefined;
   readonly GITHUB_MCP_CLIENT_SECRET: string | undefined;
+  readonly HARNESS_WORKER_URL: string | undefined;
   readonly INTEGRATIONS_ENC_KEY: string | undefined;
   readonly REQUIRE_EMAIL_VERIFICATION: "true" | "false" | undefined;
   readonly RESEND_API_KEY: string | undefined;
   readonly RESEND_TEST_MODE: "true" | "false" | undefined;
   readonly RESEND_WEBHOOK_SECRET: string | undefined;
+  readonly SERVICE_SECRET: string | undefined;
   readonly SITE_URL: string;
 };
 

@@ -1,6 +1,13 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  attemptErrorValidator,
+  attemptStatusValidator,
+  connectionHealthValidator,
+  connectionStatusValidator,
+  harnessIdValidator,
+} from "./harnessProtocol";
+import {
   authFailureReasonValidator,
   integrationScopeValidator,
 } from "./integrationProviders";
@@ -138,4 +145,42 @@ export default defineSchema({
     ),
     fetchedAt: v.number(),
   }).index("by_connectionId", ["connectionId"]),
+  // Coding harness (Claude Code, Codex) sign-ins, one per user + workspace +
+  // harness. Metadata only: the credentials stay in the user's harness home on
+  // the runtime Worker (packages/runtime), never in Convex.
+  harnessConnections: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    harnessId: harnessIdValidator,
+    status: connectionStatusValidator,
+    accountEmail: v.optional(v.string()),
+    plan: v.optional(v.string()),
+    connectedAt: v.number(),
+    lastCheckedAt: v.number(),
+    health: connectionHealthValidator,
+  }).index("by_organizationId_and_userId_and_harnessId", [
+    "organizationId",
+    "userId",
+    "harnessId",
+  ]),
+  // In-flight harness logins driven by the Worker's LoginSession DO (the
+  // document id is the Worker's attemptId). Short-lived: expired by a
+  // scheduled function and deleted an hour after they end.
+  harnessLoginAttempts: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    harnessId: harnessIdValidator,
+    status: attemptStatusValidator,
+    verificationUrl: v.optional(v.string()),
+    userCode: v.optional(v.string()),
+    authorizeUrl: v.optional(v.string()),
+    expiresAt: v.number(),
+    error: v.optional(attemptErrorValidator),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_organizationId_and_userId_and_harnessId", [
+    "organizationId",
+    "userId",
+    "harnessId",
+  ]),
 });

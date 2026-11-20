@@ -1,6 +1,10 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { authComponent, createAuth } from "./auth";
+import {
+  HARNESS_CALLBACK_PATH,
+  handleHarnessCallback,
+} from "./harnessCallback";
 import { CALLBACK_PATH, handleOAuthCallback } from "./integrationOAuth";
 
 const http = httpRouter();
@@ -14,6 +18,13 @@ http.route({
   path: CALLBACK_PATH,
   method: "GET",
   handler: httpAction(handleOAuthCallback),
+});
+
+// Harness login progress from the runtime Worker (bearer SERVICE_SECRET).
+http.route({
+  path: HARNESS_CALLBACK_PATH,
+  method: "POST",
+  handler: httpAction(handleHarnessCallback),
 });
 
 export default http;

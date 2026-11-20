@@ -1,0 +1,65 @@
+import { internal } from "./_generated/api";
+import type { ActionCtx } from "./_generated/server";
+import { env } from "./_generated/server";
+import {
+  isAuthorizedBearer,
+  MAX_CALLBACK_BYTES,
+  parseCallbackBody,
+} from "./harnessProtocol";
+
+// POST /harness/callback: the runtime Worker reports every login status change
+// here with `Authorization: Bearer <SERVICE_SECRET>` and the body
+// `{ userId, organizationId, ...Attempt }` (docs/harness-auth-contract.md).
+
+export const HARNESS_CALLBACK_PATH = "/harness/callback";
+
+const errorResponse = (status: number, code: string, message: string) =>
+  Response.json({ error: { code, message } }, { status });
+
+export const handleHarnessCallback = async (
+  ctx: Pick<ActionCtx, "runMutation">,
+  request: Request
+): Promise<Response> => {
+  const secret = env.SERVICE_SECRET;
+  if (!secret) {
+    return errorResponse(
+      503,
+      "not_configured",
+      "SERVICE_SECRET is not set on this deployment."
+    );
+  }
+  if (
+    !(await isAuthorizedBearer(request.headers.get("Authorization"), secret))
+  ) {
+    return errorResponse(401, "unauthorized", "Invalid bearer token.");
+  }
+  const declaredLength = Number(request.headers.get("Content-Length") ?? 0);
+  if (declaredLength > MAX_CALLBACK_BYTES) {
+    return errorResponse(413, "too_large", "Body too large.");
+  }
+  const text = await request.text();
+  if (text.length > MAX_CALLBACK_BYTES) {
+    return errorResponse(413, "too_large", "Body too large.");
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return errorResponse(400, "invalid_body", "Body must be JSON.");
+  }
+  const body = parseCallbackBody(json);
+  if (!body) {
+    return errorResponse(400, "invalid_body", "Invalid attempt payload.");
+  }
+  const { attemptId, ...attempt } = body.attempt;
+  const result = await ctx.runMutation(internal.harnesses.applyAttempt, {
+    attemptId,
+    userId: body.userId,
+    organizationId: body.organizationId,
+    ...attempt,
+  });
+  if (result === "not_found") {
+    return errorResponse(404, "not_found", "Unknown attempt.");
+  }
+  return Response.json({ ok: true });
+};
