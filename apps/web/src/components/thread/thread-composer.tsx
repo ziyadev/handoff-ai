@@ -1,0 +1,448 @@
+import { cn } from "cn";
+import { AtSignIcon } from "lucide-react";
+import type { KeyboardEvent, MouseEvent, Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ChatComposer } from "#/components/composer/chat-composer.tsx";
+import {
+  AttachButton,
+  AttachmentChip,
+  ComposerToolButton,
+  ContextChip,
+  keepFocus,
+} from "#/components/composer/composer-frame.tsx";
+import type { ContextUsage } from "#/components/composer/context-ring.tsx";
+import { MOCK_CONTEXT_USAGE } from "#/components/composer/context-ring.tsx";
+import { useAttachments } from "#/components/composer/use-attachments.ts";
+import {
+  AvatarWithPip,
+  agentPipTone,
+  agentStateLabel,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
+import type {
+  AgentParticipant,
+  HumanParticipant,
+  Participant,
+} from "#/lib/mock-thread.ts";
+import { mentionedAgents } from "#/lib/session-store.ts";
+
+// The partial `@handle` right before the caret, if any.
+const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
+const ENDS_WITH_SPACE = /\s$/u;
+
+interface MentionQuery {
+  query: string;
+  /** Index of the `@` in the text. */
+  start: number;
+}
+
+const mentionAt = (text: string, caret: number): MentionQuery | null => {
+  const match = MENTION_AT_CARET.exec(text.slice(0, caret));
+  const query = match?.groups?.query;
+  if (query === undefined) {
+    return null;
+  }
+  return { query, start: caret - query.length - 1 };
+};
+
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** Removes every `@handle` token (and one following space) from the text. */
+const withoutMention = (text: string, handle: string) =>
+  text
+    .replace(new RegExp(`(^|\\s)@${escapeRegExp(handle)}\\b ?`, "gu"), "$1")
+    .trimStart();
+
+const optionId = (listId: string, participant: Participant) =>
+  `${listId}-${participant.id}`;
+
+interface MentionOptionProps {
+  active: boolean;
+  id: string;
+  onHover: (participant: Participant) => void;
+  onPick: (participant: Participant) => void;
+  participant: Participant;
+}
+
+const MentionOption = ({
+  active,
+  id,
+  onHover,
+  onPick,
+  participant,
+}: MentionOptionProps) => {
+  const pick = useCallback(
+    (event: MouseEvent) => {
+      event.preventDefault();
+      onPick(participant);
+    },
+    [onPick, participant]
+  );
+  const hover = useCallback(() => onHover(participant), [onHover, participant]);
+  const isAgent = participant.kind !== "human";
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard selection is handled by the combobox textarea (aria-activedescendant)
+    <div
+      aria-selected={active}
+      className={cn(
+        "flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2 text-base",
+        active && "bg-surface-2"
+      )}
+      id={id}
+      onClick={pick}
+      onMouseDown={keepFocus}
+      onMouseMove={hover}
+      role="option"
+      tabIndex={-1}
+    >
+      <AvatarWithPip
+        className="[--pip-ring:var(--popover)]"
+        tone={isAgent ? agentPipTone[participant.status] : undefined}
+      >
+        <ParticipantAvatar participant={participant} size={20} />
+      </AvatarWithPip>
+      <span className="truncate font-[450]">{participant.name}</span>
+      <span className="text-fg-3 truncate text-xs">@{participant.handle}</span>
+      {isAgent ? (
+        <span className="sr-only">, {agentStateLabel[participant.status]}</span>
+      ) : null}
+    </div>
+  );
+};
+
+interface MentionListProps {
+  activeId: string | undefined;
+  agents: AgentParticipant[];
+  id: string;
+  onHover: (participant: Participant) => void;
+  onPick: (participant: Participant) => void;
+  people: HumanParticipant[];
+}
+
+const MentionGroup = ({
+  heading,
+  items,
+  ...rest
+}: Omit<MentionListProps, "agents" | "people"> & {
+  heading: string;
+  items: Participant[];
+}) =>
+  items.length > 0 ? (
+    // biome-ignore lint/a11y/useSemanticElements: listbox option groups have no native element
+    <div aria-label={heading} role="group">
+      <p
+        aria-hidden="true"
+        className="text-fg-3 text-2xs px-2 pt-2 pb-1 font-semibold tracking-[0.06em] uppercase"
+      >
+        {heading}
+      </p>
+      {items.map((participant) => (
+        <MentionOption
+          active={rest.activeId === optionId(rest.id, participant)}
+          id={optionId(rest.id, participant)}
+          key={participant.id}
+          onHover={rest.onHover}
+          onPick={rest.onPick}
+          participant={participant}
+        />
+      ))}
+    </div>
+  ) : null;
+
+/** DESIGN.md 5.12 popover above the composer: agents first, then people. */
+const MentionList = ({ agents, people, ...rest }: MentionListProps) => (
+  <div
+    aria-label="Mention someone"
+    className="bg-popover shadow-pop animate-pop-in absolute bottom-[calc(100%+6px)] left-1 z-20 max-h-[min(320px,50vh)] w-72 max-w-[calc(100%-8px)] overflow-y-auto rounded-xl p-1"
+    id={rest.id}
+    role="listbox"
+  >
+    <MentionGroup {...rest} heading="Agents" items={agents} />
+    <MentionGroup {...rest} heading="People" items={people} />
+  </div>
+);
+
+const matchesQuery = (participant: Participant, needle: string) =>
+  participant.handle.startsWith(needle) ||
+  participant.name.toLowerCase().startsWith(needle);
+
+const MentionChip = ({
+  agent,
+  onRemove,
+}: {
+  agent: AgentParticipant;
+  onRemove: (agent: AgentParticipant) => void;
+}) => {
+  const remove = useCallback(() => onRemove(agent), [agent, onRemove]);
+  return (
+    <ContextChip
+      icon={<ParticipantAvatar participant={agent} size={22} />}
+      label={agent.name}
+      meta={`@${agent.handle}`}
+      onRemove={remove}
+      removeLabel={`Remove mention of ${agent.name}`}
+    />
+  );
+};
+
+export interface ThreadComposerHandle {
+  focus: () => void;
+  /** Inserts `@handle ` at the caret and focuses the composer. */
+  insertMention: (handle: string) => void;
+}
+
+interface ThreadComposerProps {
+  agents: AgentParticipant[];
+  /** Context-window usage for the ring; sample numbers until a backend reports it. */
+  contextUsage?: ContextUsage;
+  handle?: Ref<ThreadComposerHandle>;
+  onSend: (text: string) => void;
+  /** Mentionable people (the viewer is left out). */
+  people: HumanParticipant[];
+}
+
+/** Thread reply composer: the shared chat shell plus `@` mentions. */
+export const ThreadComposer = ({
+  agents,
+  contextUsage = MOCK_CONTEXT_USAGE,
+  handle,
+  onSend,
+  people,
+}: ThreadComposerProps) => {
+  const [text, setText] = useState("");
+  const [mention, setMention] = useState<MentionQuery | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const listId = useId();
+  const attachments = useAttachments();
+
+  const matches = useMemo(() => {
+    if (!mention) {
+      return { agents: [], people: [] };
+    }
+    const needle = mention.query.toLowerCase();
+    return {
+      agents: agents.filter((item) => matchesQuery(item, needle)),
+      people: people.filter((item) => matchesQuery(item, needle)),
+    };
+  }, [agents, mention, people]);
+  const options = useMemo<Participant[]>(
+    () => [...matches.agents, ...matches.people],
+    [matches]
+  );
+  const open = options.length > 0;
+  const active = options[Math.min(activeIndex, options.length - 1)];
+  const activeId = open && active ? optionId(listId, active) : undefined;
+  const mentioned = useMemo(
+    () => mentionedAgents(text, agents),
+    [agents, text]
+  );
+
+  // Keep the highlighted option visible while arrowing through a long list.
+  useEffect(() => {
+    if (activeId) {
+      document
+        .querySelector(`#${CSS.escape(activeId)}`)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeId]);
+
+  /** Replaces `text[from, to)` with `insert`, then restores focus and caret. */
+  const splice = useCallback(
+    (from: number, to: number, insert: string) => {
+      const next = text.slice(0, from) + insert + text.slice(to);
+      const caret = from + insert.length;
+      setText(next);
+      setMention(mentionAt(next, caret));
+      setActiveIndex(0);
+      // After React has committed the new value.
+      window.setTimeout(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(caret, caret);
+      });
+    },
+    [text]
+  );
+
+  const caretRange = useCallback(() => {
+    const textarea = textareaRef.current;
+    const focused = textarea !== null && document.activeElement === textarea;
+    return focused
+      ? [textarea.selectionStart, textarea.selectionEnd]
+      : [text.length, text.length];
+  }, [text.length]);
+
+  /** Inserts `token` at the caret, with a space before it when needed. */
+  const insertToken = useCallback(
+    (token: string) => {
+      const [from, to] = caretRange();
+      const before = text.slice(0, from);
+      const lead =
+        before.length > 0 && !ENDS_WITH_SPACE.test(before) ? " " : "";
+      splice(from, to, `${lead}${token}`);
+    },
+    [caretRange, splice, text]
+  );
+
+  const insertMention = useCallback(
+    (mentionHandle: string) => insertToken(`@${mentionHandle} `),
+    [insertToken]
+  );
+  const startMention = useCallback(() => insertToken("@"), [insertToken]);
+  const focus = useCallback(() => textareaRef.current?.focus(), []);
+
+  useImperativeHandle(handle, () => ({ focus, insertMention }), [
+    focus,
+    insertMention,
+  ]);
+
+  const onChange = useCallback((value: string, caret: number) => {
+    setText(value);
+    setMention(mentionAt(value, caret));
+    setActiveIndex(0);
+  }, []);
+
+  const pick = useCallback(
+    (participant: Participant) => {
+      if (!mention) {
+        return;
+      }
+      const end = mention.start + mention.query.length + 1;
+      splice(mention.start, end, `@${participant.handle} `);
+      setMention(null);
+    },
+    [mention, splice]
+  );
+
+  const hover = useCallback(
+    (participant: Participant) => {
+      const index = options.indexOf(participant);
+      if (index >= 0) {
+        setActiveIndex(index);
+      }
+    },
+    [options]
+  );
+
+  const removeMention = useCallback(
+    (agent: AgentParticipant) =>
+      setText((current) => withoutMention(current, agent.handle)),
+    []
+  );
+
+  const send = useCallback(() => {
+    const body = text.trim();
+    if (!body) {
+      return;
+    }
+    onSend(body);
+    setText("");
+    setMention(null);
+    attachments.clear();
+  }, [attachments, onSend, text]);
+
+  const onKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (!(open && active)) {
+        return false;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setActiveIndex(
+          (current) => (current + step + options.length) % options.length
+        );
+        return true;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        pick(active);
+        return true;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMention(null);
+        return true;
+      }
+      return false;
+    },
+    [active, open, options.length, pick]
+  );
+
+  const closeMention = useCallback(() => setMention(null), []);
+  const files = attachments.attachments;
+  const hasHeader = files.length > 0 || mentioned.length > 0;
+
+  return (
+    <ChatComposer
+      action="send"
+      contextUsage={contextUsage}
+      header={
+        hasHeader ? (
+          <>
+            {files.map((file) => (
+              <AttachmentChip
+                attachment={file}
+                key={file.id}
+                onRemove={attachments.remove}
+              />
+            ))}
+            {mentioned.map((agent) => (
+              <MentionChip
+                agent={agent}
+                key={agent.id}
+                onRemove={removeMention}
+              />
+            ))}
+          </>
+        ) : null
+      }
+      label="Message the thread"
+      onChange={onChange}
+      onFiles={attachments.add}
+      onKeyDown={onKeyDown}
+      onSubmit={send}
+      overlay={
+        open ? (
+          <MentionList
+            activeId={activeId}
+            agents={matches.agents}
+            id={listId}
+            onHover={hover}
+            onPick={pick}
+            people={matches.people}
+          />
+        ) : null
+      }
+      placeholder="Message the thread… type @ to bring in an agent"
+      submitLabel="Send message"
+      textareaProps={{
+        "aria-activedescendant": activeId,
+        "aria-autocomplete": "list",
+        "aria-controls": open ? listId : undefined,
+        "aria-expanded": open,
+        onBlur: closeMention,
+        role: "combobox",
+      }}
+      textareaRef={textareaRef}
+      tools={
+        <>
+          <AttachButton onFiles={attachments.add} />
+          <ComposerToolButton label="Mention" onClick={startMention}>
+            <AtSignIcon className="size-4" />
+          </ComposerToolButton>
+        </>
+      }
+      value={text}
+    />
+  );
+};
