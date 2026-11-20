@@ -76,6 +76,15 @@ Error codes worth handling in the UI: `device_code_disabled` (Codex: "Enable dev
 
 On every status change the Worker POSTs to the Convex site URL `POST /harness/callback` (`httpAction` in `packages/backend/convex/http.ts`) with the same bearer secret and body `{ userId, organizationId, ...Attempt }`. Convex updates the attempt row and, on `connected`, upserts the connection row. The Worker needs `CONVEX_SITE_URL` (env/config) for this.
 
+## Base URLs
+
+| Environment               | Worker (`HARNESS_WORKER_URL` on Convex) | Convex site (`CONVEX_SITE_URL` in the Worker env) |
+| ------------------------- | --------------------------------------- | ------------------------------------------------- |
+| Local dev (`bun run dev`) | `http://localhost:1337` (`alchemy dev`) | `http://127.0.0.1:3211` (local Convex deployment) |
+| Deployed                  | the deployed Worker's https URL         | `https://<deployment>.convex.site`                |
+
+Plain http is fine for these two origins (both sides only use them as configured base URLs). Vendor URLs in an `Attempt` (`verificationUrl`, `authorizeUrl`) must be https; Convex rejects an attempt carrying anything else.
+
 ## Convex API (`packages/backend/convex/harnesses.ts`)
 
 Tables (metadata only, never tokens):

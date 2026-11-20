@@ -9,9 +9,10 @@ dist-ssr
 .tanstack
 .vinxi
 
-# env
+# env (+ backups of a deployment's env files, e.g. .env.local.cloud.bak)
 .env
 .env*.local
+*.cloud.bak
 
 # convex local deployment data (convex/_generated IS committed)
 .convex
