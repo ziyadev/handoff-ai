@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { handleHarnessCallback } from "../convex/harnessCallback";
 import {
+  checkWrite,
+  connectionsToRefresh,
+  healthOfTest,
   isAuthorizedBearer,
   parseCallbackBody,
+  parseConnectionTest,
   sanitizeClaudeCode,
   timingSafeEqual,
 } from "../convex/harnessProtocol";
@@ -228,5 +232,133 @@ describe("sanitizeClaudeCode", () => {
     expect(sanitizeClaudeCode(`${"a".repeat(300)}#${"b".repeat(300)}`).ok).toBe(
       false
     );
+  });
+});
+
+describe("parseConnectionTest", () => {
+  test("accepts a passed test", () => {
+    expect(
+      parseConnectionTest({
+        ok: true,
+        reply: "HANDOFF_OK",
+        durationMs: 4208.4,
+        account: { email: "a@b.c", plan: "team" },
+      })
+    ).toEqual({
+      ok: true,
+      reply: "HANDOFF_OK",
+      durationMs: 4208,
+      account: { email: "a@b.c", plan: "team" },
+    });
+  });
+
+  test("accepts a failed test with an error", () => {
+    const result = parseConnectionTest({
+      ok: false,
+      durationMs: 12,
+      error: { code: "not_logged_in", message: "Reconnect it." },
+    });
+    expect(result?.error?.code).toBe("not_logged_in");
+    expect(result?.reply).toBeUndefined();
+  });
+
+  test("rejects malformed responses", () => {
+    expect(parseConnectionTest(null)).toBeNull();
+    expect(parseConnectionTest({ ok: true })).toBeNull();
+    expect(parseConnectionTest({ ok: "yes", durationMs: 1 })).toBeNull();
+    expect(parseConnectionTest({ ok: true, durationMs: -1 })).toBeNull();
+    expect(
+      parseConnectionTest({ ok: false, durationMs: 1, error: { code: 1 } })
+    ).toBeNull();
+  });
+
+  test("caps long replies", () => {
+    const result = parseConnectionTest({
+      ok: false,
+      durationMs: 1,
+      reply: "x".repeat(2000),
+    });
+    expect(result?.reply?.length).toBe(500);
+  });
+});
+
+describe("healthOfTest", () => {
+  test("maps results to connection health", () => {
+    expect(healthOfTest({ ok: true })).toEqual({
+      connected: true,
+      health: "ok",
+    });
+    expect(
+      healthOfTest({ ok: false, error: { code: "not_logged_in", message: "" } })
+    ).toEqual({ connected: false, health: "failing" });
+    expect(
+      healthOfTest({ ok: false, error: { code: "rate_limited", message: "" } })
+    ).toEqual({ connected: true, health: "degraded" });
+  });
+});
+
+describe("checkWrite (reconciling with the Worker)", () => {
+  test("a lost login marks a connected row as needing a reconnect", () => {
+    expect(checkWrite({ status: "connected" }, { connected: false })).toEqual({
+      kind: "patch",
+      fields: { status: "error", health: "failing" },
+    });
+  });
+
+  test("a lost login never resurrects a disconnected row", () => {
+    expect(
+      checkWrite({ status: "disconnected" }, { connected: false })
+    ).toEqual({
+      kind: "patch",
+      fields: { status: "disconnected", health: "failing" },
+    });
+    expect(checkWrite(null, { connected: false })).toEqual({ kind: "none" });
+  });
+
+  test("a confirmed login heals the row", () => {
+    expect(
+      checkWrite(
+        { status: "error" },
+        { connected: true, account: { email: "a@b.c" } }
+      )
+    ).toEqual({
+      kind: "upsert",
+      fields: { status: "connected", health: "ok", accountEmail: "a@b.c" },
+    });
+  });
+
+  test("an inconclusive check only marks the row degraded", () => {
+    expect(
+      checkWrite({ status: "error" }, { connected: true, health: "degraded" })
+    ).toEqual({ kind: "patch", fields: { health: "degraded" } });
+    expect(checkWrite(null, { connected: true, health: "degraded" })).toEqual({
+      kind: "none",
+    });
+  });
+
+  test("a failed test result flows through as a reconnect", () => {
+    const outcome = healthOfTest({
+      ok: false,
+      error: { code: "not_logged_in", message: "" },
+    });
+    expect(checkWrite({ status: "connected" }, outcome)).toEqual({
+      kind: "patch",
+      fields: { status: "error", health: "failing" },
+    });
+  });
+});
+
+describe("connectionsToRefresh", () => {
+  test("skips disconnected and recently checked rows", () => {
+    const now = 1_000_000;
+    const rows = [
+      { harnessId: "a", status: "connected" as const, lastCheckedAt: 0 },
+      { harnessId: "b", status: "error" as const, lastCheckedAt: 0 },
+      { harnessId: "c", status: "disconnected" as const, lastCheckedAt: 0 },
+      { harnessId: "d", status: "connected" as const, lastCheckedAt: now - 5 },
+    ];
+    expect(
+      connectionsToRefresh(rows, now, 60_000).map((row) => row.harnessId)
+    ).toEqual(["a", "b"]);
   });
 });

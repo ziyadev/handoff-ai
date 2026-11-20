@@ -38,6 +38,14 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 10,
   },
+  // Harness connection tests, per user + workspace (each sends a real
+  // prompt on the user's own plan).
+  harnessConnectionTest: {
+    kind: "token bucket",
+    rate: 30,
+    period: HOUR,
+    capacity: 10,
+  },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {
     kind: "token bucket",

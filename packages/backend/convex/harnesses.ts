@@ -12,7 +12,11 @@ import type { AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
   accountValidator,
   attemptErrorValidator,
+  checkWrite,
+  connectionHealthValidator,
+  connectionsToRefresh,
   harnessIdValidator,
+  healthOfTest,
   sanitizeClaudeCode,
   TERMINAL_STATUSES,
   workerAttemptFields,
@@ -22,6 +26,7 @@ import {
   attemptErrorOf,
   cancelLoginRequest,
   connectionStatusRequest,
+  connectionTestRequest,
   disconnectRequest,
   startLoginRequest,
   submitCodeRequest,
@@ -150,7 +155,7 @@ const requireWorker = () => {
 
 const enforceLimit = async (
   ctx: ActionCtx,
-  name: "harnessLoginStart" | "harnessCodeSubmit",
+  name: "harnessLoginStart" | "harnessCodeSubmit" | "harnessConnectionTest",
   viewer: WorkerIdentity
 ) => {
   const status = await rateLimiter.limit(ctx, name, {
@@ -365,19 +370,28 @@ export const disconnect = action({
   },
 });
 
-/** Asks the Worker whether the CLI is still logged in; updates health. */
+/**
+ * Sends a tiny real prompt ("Reply with exactly: HANDOFF_OK") through the
+ * viewer's own login in the runtime Worker and records the outcome as the
+ * connection's health. A failed prompt is a result (`ok: false` + `error`),
+ * not a throw; only an unreachable/misbehaving Worker throws.
+ */
 export const testConnection = action({
   args: { harnessId: harnessIdValidator },
   returns: v.object({
     ok: v.boolean(),
     account: v.optional(accountValidator),
+    reply: v.optional(v.string()),
+    durationMs: v.optional(v.number()),
+    error: v.optional(attemptErrorValidator),
   }),
   handler: async (ctx, { harnessId }) => {
     const viewer = await requireViewer(ctx);
     requireWorker();
-    let status: Awaited<ReturnType<typeof connectionStatusRequest>>;
+    await enforceLimit(ctx, "harnessConnectionTest", viewer);
+    let result: Awaited<ReturnType<typeof connectionTestRequest>>;
     try {
-      status = await connectionStatusRequest(viewer, harnessId);
+      result = await connectionTestRequest(viewer, harnessId);
     } catch (error) {
       throw toConvexError(error);
     }
@@ -385,10 +399,53 @@ export const testConnection = action({
       organizationId: viewer.organizationId,
       userId: viewer.userId,
       harnessId,
-      connected: status.connected,
-      account: status.account,
+      ...healthOfTest(result),
+      account: result.account,
     });
-    return { ok: status.connected, account: status.account };
+    return result;
+  },
+});
+
+/** Re-check at most this often per connection (each check may boot a container). */
+const REFRESH_MIN_AGE_MS = 60_000;
+
+/**
+ * Reconciles the viewer's connection rows with the Worker (`/connection/status`),
+ * so a login the runtime lost (e.g. a deleted Claude home) shows up as
+ * "Authorization expired" instead of "Connected". The web calls this when
+ * the harnesses page opens. Unreachable Worker = nothing changes.
+ */
+export const refreshConnections = action({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const viewer = await requireViewer(ctx);
+    if (!workerConfigured()) {
+      return null;
+    }
+    const rows: Doc<"harnessConnections">[] = await ctx.runQuery(
+      internal.harnesses.viewerConnections,
+      { organizationId: viewer.organizationId, userId: viewer.userId }
+    );
+    const stale = connectionsToRefresh(rows, Date.now(), REFRESH_MIN_AGE_MS);
+    await Promise.all(
+      stale.map(async ({ harnessId }) => {
+        let status: Awaited<ReturnType<typeof connectionStatusRequest>>;
+        try {
+          status = await connectionStatusRequest(viewer, harnessId);
+        } catch {
+          return; // Inconclusive: keep the row as it is.
+        }
+        await ctx.runMutation(internal.harnesses.recordCheck, {
+          organizationId: viewer.organizationId,
+          userId: viewer.userId,
+          harnessId,
+          connected: status.connected,
+          account: status.account,
+        });
+      })
+    );
+    return null;
   },
 });
 
@@ -413,6 +470,18 @@ export const viewerAccess = internalQuery({
       organizationId: current.access.organization.id,
     };
   },
+});
+
+export const viewerConnections = internalQuery({
+  args: { organizationId: v.string(), userId: v.string() },
+  returns: v.array(schema.doc("harnessConnections")),
+  handler: async (ctx, { organizationId, userId }) =>
+    await ctx.db
+      .query("harnessConnections")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", userId)
+      )
+      .take(MAX_CONNECTIONS),
 });
 
 export const ownAttempt = internalQuery({
@@ -652,27 +721,21 @@ export const recordCheck = internalMutation({
     userId: v.string(),
     harnessId: harnessIdValidator,
     connected: v.boolean(),
+    /** With `connected`: "degraded" only records an inconclusive check. */
+    health: v.optional(connectionHealthValidator),
     account: v.optional(accountValidator),
   },
   returns: v.null(),
-  handler: async (ctx, { connected, account, ...key }) => {
-    const now = Date.now();
+  handler: async (ctx, { connected, health, account, ...key }) => {
     const existing = await findConnection(ctx, key);
-    if (connected) {
-      await upsertConnection(ctx, key, {
-        status: "connected",
-        health: "ok",
-        lastCheckedAt: now,
-        ...(account?.email ? { accountEmail: account.email } : {}),
-        ...(account?.plan ? { plan: account.plan } : {}),
-      });
-      return null;
-    }
-    if (existing) {
+    const write = checkWrite(existing, { connected, health, account });
+    const lastCheckedAt = Date.now();
+    if (write.kind === "upsert") {
+      await upsertConnection(ctx, key, { ...write.fields, lastCheckedAt });
+    } else if (write.kind === "patch" && existing) {
       await ctx.db.patch("harnessConnections", existing._id, {
-        status: existing.status === "connected" ? "error" : existing.status,
-        health: "failing",
-        lastCheckedAt: now,
+        ...write.fields,
+        lastCheckedAt,
       });
     }
     return null;

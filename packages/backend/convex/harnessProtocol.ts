@@ -238,6 +238,156 @@ export const parseCallbackBody = (value: unknown): CallbackBody | null => {
   return { userId, organizationId, attempt };
 };
 
+// ---- Connection test -----------------------------------------------------------
+
+const MAX_REPLY_LENGTH = 500;
+/** Far above the Worker's own probe budget; anything bigger is nonsense. */
+const MAX_DURATION_MS = 60 * 60_000;
+
+/** The Worker's `POST /connection/test` response. */
+export interface ConnectionTestResult {
+  account?: { email?: string; plan?: string };
+  durationMs: number;
+  error?: AttemptError;
+  ok: boolean;
+  reply?: string;
+}
+
+/** Validates a `/connection/test` response; null if malformed. */
+export const parseConnectionTest = (
+  value: unknown
+): ConnectionTestResult | null => {
+  if (!isRecord(value) || typeof value.ok !== "boolean") {
+    return null;
+  }
+  const { durationMs } = value;
+  if (
+    typeof durationMs !== "number" ||
+    !Number.isFinite(durationMs) ||
+    durationMs < 0 ||
+    durationMs > MAX_DURATION_MS
+  ) {
+    return null;
+  }
+  const reply = optionalField(value.reply, (raw) =>
+    typeof raw === "string" ? raw.slice(0, MAX_REPLY_LENGTH) : null
+  );
+  const account = optionalField(value.account, accountOf);
+  const error = optionalField(value.error, errorOf);
+  if (reply === null || account === null || error === null) {
+    return null;
+  }
+  return {
+    ok: value.ok,
+    durationMs: Math.round(durationMs),
+    ...(reply === undefined ? {} : { reply }),
+    ...(account ? { account } : {}),
+    ...(error ? { error } : {}),
+  };
+};
+
+export type ConnectionHealth = "ok" | "degraded" | "failing";
+
+/**
+ * How a test result updates the connection row: a pass is healthy, a lost
+ * login is failing (the user must reconnect), anything else (rate limit,
+ * timeout, runtime error) keeps the login but marks it degraded.
+ */
+export const healthOfTest = (
+  result: Pick<ConnectionTestResult, "ok" | "error">
+): { connected: boolean; health: ConnectionHealth } => {
+  if (result.ok) {
+    return { connected: true, health: "ok" };
+  }
+  if (result.error?.code === "not_logged_in") {
+    return { connected: false, health: "failing" };
+  }
+  return { connected: true, health: "degraded" };
+};
+
+// ---- Reconciling with the Worker ------------------------------------------------
+
+export type ConnectionStatus = "connected" | "disconnected" | "error";
+
+export interface CheckOutcome {
+  account?: { email?: string; plan?: string };
+  /** False = the Worker says the CLI is not logged in. */
+  connected: boolean;
+  /** With `connected`: "degraded" = inconclusive check (status kept). */
+  health?: ConnectionHealth;
+}
+
+export type CheckWrite =
+  | { kind: "none" }
+  | {
+      kind: "patch";
+      fields: {
+        health: ConnectionHealth;
+        status?: ConnectionStatus;
+      };
+    }
+  | {
+      kind: "upsert";
+      fields: {
+        accountEmail?: string;
+        health: "ok";
+        plan?: string;
+        status: "connected";
+      };
+    };
+
+/**
+ * How a Worker check (`/connection/status` or `/connection/test`) updates
+ * the viewer's connection row. A lost login turns a connected row into
+ * `error` + `failing`, which the web shows as "Authorization expired" with
+ * Reconnect; an inconclusive check only marks it degraded.
+ */
+export const checkWrite = (
+  existing: { status: ConnectionStatus } | null,
+  outcome: CheckOutcome
+): CheckWrite => {
+  if (outcome.connected && outcome.health && outcome.health !== "ok") {
+    return existing
+      ? { kind: "patch", fields: { health: outcome.health } }
+      : { kind: "none" };
+  }
+  if (outcome.connected) {
+    const { account } = outcome;
+    return {
+      kind: "upsert",
+      fields: {
+        status: "connected",
+        health: "ok",
+        ...(account?.email ? { accountEmail: account.email } : {}),
+        ...(account?.plan ? { plan: account.plan } : {}),
+      },
+    };
+  }
+  if (!existing) {
+    return { kind: "none" };
+  }
+  return {
+    kind: "patch",
+    fields: {
+      status: existing.status === "connected" ? "error" : existing.status,
+      health: "failing",
+    },
+  };
+};
+
+/** Connection rows worth re-checking with the Worker (not checked lately). */
+export const connectionsToRefresh = <
+  T extends { lastCheckedAt: number; status: ConnectionStatus },
+>(
+  rows: readonly T[],
+  now: number,
+  minAgeMs: number
+): T[] =>
+  rows.filter(
+    (row) =>
+      row.status !== "disconnected" && now - row.lastCheckedAt >= minAgeMs
+  );
+
 /** The Worker's error body `{ error: { code, message } }`, if it is one. */
 export const parseWorkerError = (value: unknown): AttemptError | null =>
   isRecord(value) ? errorOf(value.error) : null;

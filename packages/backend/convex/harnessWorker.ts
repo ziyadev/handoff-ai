@@ -1,6 +1,15 @@
 import { env } from "./_generated/server";
-import type { AttemptError, HarnessId, WorkerAttempt } from "./harnessProtocol";
-import { parseAttempt, parseWorkerError } from "./harnessProtocol";
+import type {
+  AttemptError,
+  ConnectionTestResult,
+  HarnessId,
+  WorkerAttempt,
+} from "./harnessProtocol";
+import {
+  parseAttempt,
+  parseConnectionTest,
+  parseWorkerError,
+} from "./harnessProtocol";
 
 // HTTP client for the harness runtime Worker (packages/runtime), see
 // docs/harness-auth-contract.md "Worker HTTP API". Use only from actions.
@@ -9,6 +18,11 @@ import { parseAttempt, parseWorkerError } from "./harnessProtocol";
 
 /** Container start + CLI launch can take a while on a cold start. */
 const REQUEST_TIMEOUT_MS = 60_000;
+/**
+ * `/connection/test`: container start + a real prompt (the Worker gives the
+ * CLI 90s) + Codex write-back, possibly queued behind another Codex test.
+ */
+const TEST_TIMEOUT_MS = 180_000;
 const TRAILING_SLASHES = /\/+$/u;
 
 export interface WorkerIdentity {
@@ -47,7 +61,8 @@ export const attemptErrorOf = (error: unknown): AttemptError =>
 const callWorker = async (
   method: "GET" | "POST",
   path: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<unknown> => {
   const base = env.HARNESS_WORKER_URL;
   const secret = env.SERVICE_SECRET;
@@ -66,7 +81,7 @@ const callWorker = async (
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     throw new WorkerError(
@@ -158,6 +173,7 @@ const accountField = (value: unknown): string | undefined =>
     ? value
     : undefined;
 
+/** Whether the CLI is logged in, per the Worker (no prompt is sent). */
 export const connectionStatusRequest = async (
   identity: WorkerIdentity,
   harnessId: HarnessId
@@ -188,6 +204,30 @@ export const connectionStatusRequest = async (
     connected,
     account: { email: accountField(email), plan: accountField(plan) },
   };
+};
+
+/** Sends a tiny real prompt through the user's own login (Worker-side). */
+export const connectionTestRequest = async (
+  identity: WorkerIdentity,
+  harnessId: HarnessId
+): Promise<ConnectionTestResult> => {
+  const json = await callWorker(
+    "POST",
+    "/connection/test",
+    {
+      userId: identity.userId,
+      organizationId: identity.organizationId,
+      harnessId,
+    },
+    TEST_TIMEOUT_MS
+  );
+  const result = parseConnectionTest(json);
+  if (!result) {
+    throw new WorkerError("The harness runtime sent an unexpected response.", {
+      code: "internal",
+    });
+  }
+  return result;
 };
 
 export const disconnectRequest = async (
