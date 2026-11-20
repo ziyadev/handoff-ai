@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ConvexReactClient } from "convex/react";
 import { useConvex } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { harnessDefinitions } from "#/lib/harness-catalog.ts";
 import type {
   AuthMethodKind,
@@ -181,6 +181,18 @@ const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
     }
   },
 });
+
+/**
+ * Reconciles the viewer's connections with the runtime Worker once per mount
+ * (Convex throttles re-checks), so a login the runtime lost shows as
+ * "Authorization expired" instead of "Connected". Best effort.
+ */
+export const useReconcileConnections = (): void => {
+  const convex = useConvex();
+  useEffect(() => {
+    convex.action(api.harnesses.refreshConnections, {}).catch(() => undefined);
+  }, [convex]);
+};
 
 /** The Convex-backed client (stable per Convex client). */
 export const useHarnessClient = (): HarnessClient => {

@@ -16,7 +16,11 @@ import type {
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { runtimeLabel } from "#/lib/harness-types.ts";
-import { useHarnesses } from "#/lib/harnesses.ts";
+import {
+  harnessConnectionsQuery,
+  useHarnesses,
+  useReconcileConnections,
+} from "#/lib/harnesses.ts";
 import { seo } from "#/lib/seo.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
@@ -24,9 +28,13 @@ export const Route = createFileRoute("/_app/harnesses")({
   // `?harness=<id>` opens the detail sheet, so it deep-links and Back closes it.
   validateSearch: z.object({ harness: z.string().optional() }),
   head: () => ({ meta: seo({ title: "Harnesses" }) }),
-  // Preload the role so the read-only state paints without a flash.
+  // Preload the role and the connections so the page paints without a flash
+  // of "Available" before the live query arrives.
   loader: ({ context }) =>
-    context.queryClient.ensureQueryData(activeWorkspaceQuery),
+    Promise.all([
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+      context.queryClient.ensureQueryData(harnessConnectionsQuery),
+    ]),
   component: HarnessesPage,
 });
 
@@ -76,6 +84,7 @@ function HarnessesPage() {
   const { harness: selectedId } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const harnesses = useHarnesses();
+  useReconcileConnections();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [runtimes, setRuntimes] = useState<HarnessRuntime[]>([]);

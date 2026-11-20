@@ -240,6 +240,17 @@ export interface ConnectInput {
   repositories: "all" | readonly string[];
 }
 
+/** Outcome of "Test connection" (`api.harnesses.testConnection`). */
+export interface ConnectionTestResult {
+  account?: { email?: string; plan?: string };
+  durationMs?: number;
+  /** Why the prompt failed: `not_logged_in`, `rate_limited`, `timeout`, `internal`. */
+  error?: { code: string; message: string };
+  ok: boolean;
+  /** What the harness replied (passes when it contains `HANDOFF_OK`). */
+  reply?: string;
+}
+
 /**
  * The live backend (Convex `api.harnesses.*`). Connections themselves are a
  * reactive query read by `useHarnesses`; this covers the calls.
@@ -251,9 +262,8 @@ export interface HarnessClient {
   startLogin: (harnessId: string) => Promise<string>;
   /** Claude only: the `code#state` the user pasted. */
   submitClaudeCode: (attemptId: string, code: string) => Promise<void>;
-  testConnection: (
-    harnessId: string
-  ) => Promise<{ account?: { email?: string; plan?: string }; ok: boolean }>;
+  /** Sends a tiny real prompt through the user's own login. */
+  testConnection: (harnessId: string) => Promise<ConnectionTestResult>;
   /**
    * Calls `onChange` with the attempt now and on every change (null once it
    * no longer exists), or `onError` if it can't be read. Returns unsubscribe.

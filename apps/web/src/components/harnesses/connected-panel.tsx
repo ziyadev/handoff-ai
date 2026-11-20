@@ -27,6 +27,7 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
+  ConnectionTestResult,
   HarnessConnection,
   HarnessHealth,
   HarnessUsage,
@@ -36,6 +37,10 @@ import { authMethodLabel, isHarnessError } from "#/lib/harness-types.ts";
 import { useHarnessClient } from "#/lib/harnesses.ts";
 
 const PERCENT = 100;
+const MS_PER_SECOND = 1000;
+
+const formatDuration = (ms: number) =>
+  ms < MS_PER_SECOND ? `${ms} ms` : `${(ms / MS_PER_SECOND).toFixed(1)}s`;
 
 const repoSummary = (repositories: HarnessConnection["repositories"]) => {
   if (repositories === "all") {
@@ -110,6 +115,39 @@ const HealthPill = ({ health }: { health: HarnessHealth }) => {
   );
 };
 
+/** The latest "Test connection" outcome, as a row in the details list. */
+const TestResult = ({ result }: { result: ConnectionTestResult }) => {
+  const duration =
+    result.durationMs === undefined ? "" : formatDuration(result.durationMs);
+  if (result.ok) {
+    return (
+      <dd className="flex h-7.5 min-w-0 items-center gap-1.5">
+        <CircleCheckIcon aria-hidden="true" className="text-green size-3.5" />
+        <span className="shrink-0">
+          Passed{duration ? ` in ${duration}` : ""}
+        </span>
+        {result.reply ? (
+          <span className="text-fg-3 truncate font-mono text-[11px]">
+            {result.reply}
+          </span>
+        ) : null}
+      </dd>
+    );
+  }
+  const message = result.error?.message ?? "The test prompt failed.";
+  return (
+    <dd className="flex min-h-7.5 min-w-0 items-center gap-1.5">
+      <TriangleAlertIcon
+        aria-hidden="true"
+        className="text-red size-3.5 shrink-0"
+      />
+      <span className="line-clamp-2" title={message}>
+        {message}
+      </span>
+    </dd>
+  );
+};
+
 interface ConnectedPanelProps {
   harness: HarnessWithConnection & { connection: HarnessConnection };
   onReconnect: () => void;
@@ -125,19 +163,26 @@ export const ConnectedPanel = ({
   const viewer = useCurrentUser();
   const modelId = useId();
   const [testing, setTesting] = useState(false);
+  const [lastTest, setLastTest] = useState<ConnectionTestResult | null>(null);
   const expired = connection.health === "auth-expired";
 
   const test = useCallback(async () => {
     setTesting(true);
     try {
-      const { ok, account: checked } = await client.testConnection(harness.id);
-      if (ok) {
-        const who = checked?.email ? ` as ${checked.email}` : "";
-        toast.success(`${harness.name} is signed in${who}`);
-      } else {
+      const result = await client.testConnection(harness.id);
+      setLastTest(result);
+      if (result.ok) {
+        const took =
+          result.durationMs === undefined
+            ? ""
+            : ` in ${formatDuration(result.durationMs)}`;
+        toast.success(`${harness.name} answered a test prompt${took}`);
+      } else if (result.error?.code === "not_logged_in") {
         toast.error(
           `${harness.name} is no longer signed in. Reconnect to keep runs going.`
         );
+      } else {
+        toast.error(result.error?.message ?? "Connection test failed.");
       }
     } catch (error) {
       toast.error(
@@ -233,6 +278,12 @@ export const ConnectedPanel = ({
           <ActivityIcon aria-hidden="true" className="text-fg-4 size-3" />
           {formatRelative(connection.lastCheckedAt)}
         </dd>
+        {lastTest ? (
+          <>
+            <dt className="text-fg-2 flex h-7.5 items-center">Last test</dt>
+            <TestResult result={lastTest} />
+          </>
+        ) : null}
       </dl>
       {connection.usage ? (
         <div className="border-divider border-t px-3.5 py-3">
