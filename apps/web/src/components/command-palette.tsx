@@ -1,25 +1,31 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
+
 import {
   ArrowLeftRightIcon,
-  GitPullRequestIcon,
   HandIcon,
+  InboxIcon,
   KeyboardIcon,
   LinkIcon,
+  Maximize2Icon,
   MonitorIcon,
   MoonIcon,
   PaletteIcon,
   PanelLeftIcon,
   PauseIcon,
-  PlayIcon,
+  PlugIcon,
   PlugZapIcon,
   PlusIcon,
+  RadioIcon,
   SquarePenIcon,
+  SquareTerminalIcon,
   SunIcon,
   UsersIcon,
 } from "lucide-react";
 import { useCallback, useMemo } from "react";
+import { LogoMark } from "#/components/brand/logo.tsx";
+import type { NavIcon } from "#/components/nav-items.ts";
 import { goTargets, notBuiltYet } from "#/components/nav-items.ts";
+import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
   CommandDialog,
@@ -33,9 +39,13 @@ import {
 } from "#/components/ui/command.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
+import { useAppearanceSettings } from "#/lib/appearance.ts";
 import type { ThreadStatus } from "#/lib/mock-data.ts";
 import { recentThreads } from "#/lib/mock-data.ts";
+import { useOrchestrators } from "#/lib/mock-orchestrator-store.ts";
+import { mockSessionList } from "#/lib/mock-sessions.ts";
 import { useThemePreference } from "#/lib/theme.ts";
+import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
 
 // The palette's entries live in one source (DESIGN.md 8.7) so the global ⌘K
 // dialog and the Home composer's inline results (DESIGN.md 12) never drift.
@@ -44,13 +54,14 @@ export type PaletteGroupId =
   | "suggestions"
   | "navigation"
   | "agents"
+  | "sessions"
   | "threads"
   | "workspace"
   | "preferences"
   | "help";
 
 export interface PaletteItem {
-  icon?: LucideIcon;
+  icon?: NavIcon;
   id: string;
   /** Kbd chips on the right (`G I`, `C`). */
   keys?: string[];
@@ -82,7 +93,9 @@ export const usePaletteGroups = ({
 }: PaletteActions): PaletteGroup[] => {
   const navigate = useNavigate();
   const { setPreference } = useThemePreference();
+  const { selectTheme } = useAppearanceSettings();
   const { toggleSidebar } = useSidebar();
+  const orchestrators = useOrchestrators();
 
   return useMemo(
     () => [
@@ -105,17 +118,22 @@ export const usePaletteGroups = ({
             run: () => notBuiltYet("Hand off thread"),
           },
           {
-            id: "resume-run",
-            label: "Resume last run",
-            icon: PlayIcon,
-            run: () => notBuiltYet("Resume last run"),
+            id: "open-inbox",
+            label: "Open inbox",
+            icon: InboxIcon,
+            run: () => navigate({ to: "/inbox" }),
           },
           {
-            id: "review-next",
-            label: "Review next in queue",
-            icon: GitPullRequestIcon,
-            keys: ["R"],
-            run: () => navigate({ to: "/review" }),
+            id: "live-sessions",
+            label: "Watch live sessions",
+            icon: SquareTerminalIcon,
+            run: () => navigate({ to: "/sessions" }),
+          },
+          {
+            id: "triage-signals",
+            label: "Triage new signals",
+            icon: RadioIcon,
+            run: () => navigate({ to: "/signals" }),
           },
         ],
       },
@@ -141,8 +159,31 @@ export const usePaletteGroups = ({
             run: () => notBuiltYet("Pause all my agents"),
           },
           {
-            id: "create-agent",
-            label: "Create agent",
+            id: "create-orchestrator",
+            label: "Create orchestrator",
+            icon: PlusIcon,
+            search: "specialist security release qa",
+            run: () =>
+              navigate({ to: "/orchestrators", search: { new: true } }),
+          },
+          ...orchestrators.map((orchestrator) => ({
+            id: `orchestrator-${orchestrator.id}`,
+            label: `Open orchestrator: ${orchestrator.name}`,
+            icon: orchestrator.isLead
+              ? LogoMark
+              : orchestratorIconMap[
+                  orchestrator.icon === "logo" ? "shield" : orchestrator.icon
+                ],
+            search: orchestrator.scope.join(" "),
+            run: () =>
+              navigate({
+                to: "/orchestrators/$orchestratorId",
+                params: { orchestratorId: orchestrator.slug },
+              }),
+          })),
+          {
+            id: "create-agent-role",
+            label: "Create agent role",
             icon: PlusIcon,
             run: () => navigate({ to: "/agents" }),
           },
@@ -152,7 +193,33 @@ export const usePaletteGroups = ({
             icon: PlugZapIcon,
             run: () => navigate({ to: "/harnesses" }),
           },
+          {
+            id: "connect-integration",
+            label: "Connect integration…",
+            icon: PlugIcon,
+            run: () => navigate({ to: "/integrations" }),
+          },
         ],
+      },
+      {
+        id: "sessions",
+        heading: "Session workspaces",
+        items: mockSessionList
+          .filter((session) =>
+            ["running", "waiting", "paused"].includes(session.state)
+          )
+          .map((session) => ({
+            id: `workspace-${session.id}`,
+            label: `Open session workspace: ${session.agent}`,
+            icon: Maximize2Icon,
+            meta: session.thread.key,
+            search: `${session.role} ${session.thread.title} ${session.repo}`,
+            run: () =>
+              navigate({
+                to: "/sessions/$sessionId",
+                params: { sessionId: session.id },
+              }),
+          })),
       },
       {
         id: "threads",
@@ -197,22 +264,31 @@ export const usePaletteGroups = ({
         items: [
           {
             id: "theme-system",
-            label: "Theme: System",
+            label: "Mode: System",
             icon: MonitorIcon,
             run: () => setPreference("system"),
           },
           {
             id: "theme-light",
-            label: "Theme: Light",
+            label: "Mode: Light",
             icon: SunIcon,
             run: () => setPreference("light"),
           },
           {
             id: "theme-dark",
-            label: "Theme: Dark",
+            label: "Mode: Dark",
             icon: MoonIcon,
             run: () => setPreference("dark"),
           },
+          ...THEMES.map((theme) => ({
+            id: `theme-preset-${theme}`,
+            label: `Change theme: ${THEME_PRESETS[theme].name}`,
+            icon: PaletteIcon,
+            search: "theme preset appearance",
+            run: () => {
+              selectTheme(theme);
+            },
+          })),
           {
             id: "toggle-sidebar",
             label: "Toggle sidebar",
@@ -242,7 +318,15 @@ export const usePaletteGroups = ({
         ],
       },
     ],
-    [navigate, onNewThread, onOpenShortcuts, setPreference, toggleSidebar]
+    [
+      navigate,
+      onNewThread,
+      orchestrators,
+      onOpenShortcuts,
+      selectTheme,
+      setPreference,
+      toggleSidebar,
+    ]
   );
 };
 

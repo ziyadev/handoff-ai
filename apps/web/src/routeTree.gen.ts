@@ -22,14 +22,17 @@ import { Route as AppAgentsRouteImport } from './routes/_app/agents'
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppHarnessesRouteImport } from './routes/_app/harnesses'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
+import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
 import { Route as AppMyThreadsRouteImport } from './routes/_app/my-threads'
-import { Route as AppProjectsRouteImport } from './routes/_app/projects'
-import { Route as AppReviewRouteImport } from './routes/_app/review'
-import { Route as AppRunsRouteImport } from './routes/_app/runs'
+import { Route as AppOrchestratorRouteImport } from './routes/_app/orchestrator'
+import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
-import { Route as AppThreadsRouteImport } from './routes/_app/threads'
-import { Route as AppViewsRouteImport } from './routes/_app/views'
+import { Route as AppSignalsRouteImport } from './routes/_app/signals'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
+import { Route as AppOrchestratorsIndexRouteImport } from './routes/_app/orchestrators.index'
+import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_app/orchestrators.$orchestratorId'
+import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.index'
+import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings/members'
@@ -38,6 +41,8 @@ import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settin
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
 import { Route as AppSettingsWorkspaceRouteImport } from './routes/_app/settings/workspace'
+import { Route as AppThreadsIndexRouteImport } from './routes/_app/threads.index'
+import { Route as AppThreadsThreadIdRouteImport } from './routes/_app/threads.$threadId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -104,24 +109,24 @@ const AppInboxRoute = AppInboxRouteImport.update({
   path: '/inbox',
   getParentRoute: () => AppRoute,
 } as any)
+const AppIntegrationsRoute = AppIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMyThreadsRoute = AppMyThreadsRouteImport.update({
   id: '/my-threads',
   path: '/my-threads',
   getParentRoute: () => AppRoute,
 } as any)
-const AppProjectsRoute = AppProjectsRouteImport.update({
-  id: '/projects',
-  path: '/projects',
+const AppOrchestratorRoute = AppOrchestratorRouteImport.update({
+  id: '/orchestrator',
+  path: '/orchestrator',
   getParentRoute: () => AppRoute,
 } as any)
-const AppReviewRoute = AppReviewRouteImport.update({
-  id: '/review',
-  path: '/review',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppRunsRoute = AppRunsRouteImport.update({
-  id: '/runs',
-  path: '/runs',
+const AppRepositoriesRoute = AppRepositoriesRouteImport.update({
+  id: '/repositories',
+  path: '/repositories',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
@@ -129,20 +134,36 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
-const AppThreadsRoute = AppThreadsRouteImport.update({
-  id: '/threads',
-  path: '/threads',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppViewsRoute = AppViewsRouteImport.update({
-  id: '/views',
-  path: '/views',
+const AppSignalsRoute = AppSignalsRouteImport.update({
+  id: '/signals',
+  path: '/signals',
   getParentRoute: () => AppRoute,
 } as any)
 const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
   id: '/invite/$invitationId',
   path: '/invite/$invitationId',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppOrchestratorsIndexRoute = AppOrchestratorsIndexRouteImport.update({
+  id: '/orchestrators/',
+  path: '/orchestrators/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOrchestratorsOrchestratorIdRoute =
+  AppOrchestratorsOrchestratorIdRouteImport.update({
+    id: '/orchestrators/$orchestratorId',
+    path: '/orchestrators/$orchestratorId',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppSessionsIndexRoute = AppSessionsIndexRouteImport.update({
+  id: '/sessions/',
+  path: '/sessions/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSessionsSessionIdRoute = AppSessionsSessionIdRouteImport.update({
+  id: '/sessions/$sessionId',
+  path: '/sessions/$sessionId',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/',
@@ -184,6 +205,16 @@ const AppSettingsWorkspaceRoute = AppSettingsWorkspaceRouteImport.update({
   path: '/workspace',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppThreadsIndexRoute = AppThreadsIndexRouteImport.update({
+  id: '/threads/',
+  path: '/threads/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppThreadsThreadIdRoute = AppThreadsThreadIdRouteImport.update({
+  id: '/threads/$threadId',
+  path: '/threads/$threadId',
+  getParentRoute: () => AppRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -203,14 +234,15 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof AppDashboardRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/my-threads': typeof AppMyThreadsRoute
-  '/projects': typeof AppProjectsRoute
-  '/review': typeof AppReviewRoute
-  '/runs': typeof AppRunsRoute
+  '/orchestrator': typeof AppOrchestratorRoute
+  '/repositories': typeof AppRepositoriesRoute
   '/settings': typeof AppSettingsRouteWithChildren
-  '/threads': typeof AppThreadsRoute
-  '/views': typeof AppViewsRoute
+  '/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -218,8 +250,12 @@ export interface FileRoutesByFullPath {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/orchestrators/': typeof AppOrchestratorsIndexRoute
+  '/sessions/': typeof AppSessionsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/threads/': typeof AppThreadsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -234,13 +270,14 @@ export interface FileRoutesByTo {
   '/dashboard': typeof AppDashboardRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
+  '/integrations': typeof AppIntegrationsRoute
   '/my-threads': typeof AppMyThreadsRoute
-  '/projects': typeof AppProjectsRoute
-  '/review': typeof AppReviewRoute
-  '/runs': typeof AppRunsRoute
-  '/threads': typeof AppThreadsRoute
-  '/views': typeof AppViewsRoute
+  '/orchestrator': typeof AppOrchestratorRoute
+  '/repositories': typeof AppRepositoriesRoute
+  '/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -248,8 +285,12 @@ export interface FileRoutesByTo {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/orchestrators': typeof AppOrchestratorsIndexRoute
+  '/sessions': typeof AppSessionsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/threads': typeof AppThreadsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -266,14 +307,15 @@ export interface FileRoutesById {
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/harnesses': typeof AppHarnessesRoute
   '/_app/inbox': typeof AppInboxRoute
+  '/_app/integrations': typeof AppIntegrationsRoute
   '/_app/my-threads': typeof AppMyThreadsRoute
-  '/_app/projects': typeof AppProjectsRoute
-  '/_app/review': typeof AppReviewRoute
-  '/_app/runs': typeof AppRunsRoute
+  '/_app/orchestrator': typeof AppOrchestratorRoute
+  '/_app/repositories': typeof AppRepositoriesRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
-  '/_app/threads': typeof AppThreadsRoute
-  '/_app/views': typeof AppViewsRoute
+  '/_app/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -281,8 +323,12 @@ export interface FileRoutesById {
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
   '/_app/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
+  '/_app/sessions/': typeof AppSessionsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/threads/': typeof AppThreadsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -299,14 +345,15 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/harnesses'
     | '/inbox'
+    | '/integrations'
     | '/my-threads'
-    | '/projects'
-    | '/review'
-    | '/runs'
+    | '/orchestrator'
+    | '/repositories'
     | '/settings'
-    | '/threads'
-    | '/views'
+    | '/signals'
     | '/invite/$invitationId'
+    | '/orchestrators/$orchestratorId'
+    | '/sessions/$sessionId'
     | '/settings/appearance'
     | '/settings/members'
     | '/settings/permissions'
@@ -314,8 +361,12 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/security'
     | '/settings/workspace'
+    | '/threads/$threadId'
     | '/api/auth/$'
+    | '/orchestrators/'
+    | '/sessions/'
     | '/settings/'
+    | '/threads/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -330,13 +381,14 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/harnesses'
     | '/inbox'
+    | '/integrations'
     | '/my-threads'
-    | '/projects'
-    | '/review'
-    | '/runs'
-    | '/threads'
-    | '/views'
+    | '/orchestrator'
+    | '/repositories'
+    | '/signals'
     | '/invite/$invitationId'
+    | '/orchestrators/$orchestratorId'
+    | '/sessions/$sessionId'
     | '/settings/appearance'
     | '/settings/members'
     | '/settings/permissions'
@@ -344,8 +396,12 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/security'
     | '/settings/workspace'
+    | '/threads/$threadId'
     | '/api/auth/$'
+    | '/orchestrators'
+    | '/sessions'
     | '/settings'
+    | '/threads'
   id:
     | '__root__'
     | '/'
@@ -361,14 +417,15 @@ export interface FileRouteTypes {
     | '/_app/dashboard'
     | '/_app/harnesses'
     | '/_app/inbox'
+    | '/_app/integrations'
     | '/_app/my-threads'
-    | '/_app/projects'
-    | '/_app/review'
-    | '/_app/runs'
+    | '/_app/orchestrator'
+    | '/_app/repositories'
     | '/_app/settings'
-    | '/_app/threads'
-    | '/_app/views'
+    | '/_app/signals'
     | '/invite/$invitationId'
+    | '/_app/orchestrators/$orchestratorId'
+    | '/_app/sessions/$sessionId'
     | '/_app/settings/appearance'
     | '/_app/settings/members'
     | '/_app/settings/permissions'
@@ -376,8 +433,12 @@ export interface FileRouteTypes {
     | '/_app/settings/profile'
     | '/_app/settings/security'
     | '/_app/settings/workspace'
+    | '/_app/threads/$threadId'
     | '/api/auth/$'
+    | '/_app/orchestrators/'
+    | '/_app/sessions/'
     | '/_app/settings/'
+    | '/_app/threads/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -487,6 +548,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInboxRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/integrations': {
+      id: '/_app/integrations'
+      path: '/integrations'
+      fullPath: '/integrations'
+      preLoaderRoute: typeof AppIntegrationsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/my-threads': {
       id: '/_app/my-threads'
       path: '/my-threads'
@@ -494,25 +562,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMyThreadsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/projects': {
-      id: '/_app/projects'
-      path: '/projects'
-      fullPath: '/projects'
-      preLoaderRoute: typeof AppProjectsRouteImport
+    '/_app/orchestrator': {
+      id: '/_app/orchestrator'
+      path: '/orchestrator'
+      fullPath: '/orchestrator'
+      preLoaderRoute: typeof AppOrchestratorRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/review': {
-      id: '/_app/review'
-      path: '/review'
-      fullPath: '/review'
-      preLoaderRoute: typeof AppReviewRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/runs': {
-      id: '/_app/runs'
-      path: '/runs'
-      fullPath: '/runs'
-      preLoaderRoute: typeof AppRunsRouteImport
+    '/_app/repositories': {
+      id: '/_app/repositories'
+      path: '/repositories'
+      fullPath: '/repositories'
+      preLoaderRoute: typeof AppRepositoriesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings': {
@@ -522,18 +583,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/threads': {
-      id: '/_app/threads'
-      path: '/threads'
-      fullPath: '/threads'
-      preLoaderRoute: typeof AppThreadsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/views': {
-      id: '/_app/views'
-      path: '/views'
-      fullPath: '/views'
-      preLoaderRoute: typeof AppViewsRouteImport
+    '/_app/signals': {
+      id: '/_app/signals'
+      path: '/signals'
+      fullPath: '/signals'
+      preLoaderRoute: typeof AppSignalsRouteImport
       parentRoute: typeof AppRoute
     }
     '/invite/$invitationId': {
@@ -542,6 +596,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/invite/$invitationId'
       preLoaderRoute: typeof InviteInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/orchestrators/': {
+      id: '/_app/orchestrators/'
+      path: '/orchestrators'
+      fullPath: '/orchestrators/'
+      preLoaderRoute: typeof AppOrchestratorsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/orchestrators/$orchestratorId': {
+      id: '/_app/orchestrators/$orchestratorId'
+      path: '/orchestrators/$orchestratorId'
+      fullPath: '/orchestrators/$orchestratorId'
+      preLoaderRoute: typeof AppOrchestratorsOrchestratorIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/sessions/': {
+      id: '/_app/sessions/'
+      path: '/sessions'
+      fullPath: '/sessions/'
+      preLoaderRoute: typeof AppSessionsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/sessions/$sessionId': {
+      id: '/_app/sessions/$sessionId'
+      path: '/sessions/$sessionId'
+      fullPath: '/sessions/$sessionId'
+      preLoaderRoute: typeof AppSessionsSessionIdRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/settings/': {
       id: '/_app/settings/'
@@ -599,6 +681,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsWorkspaceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/threads/': {
+      id: '/_app/threads/'
+      path: '/threads'
+      fullPath: '/threads/'
+      preLoaderRoute: typeof AppThreadsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/threads/$threadId': {
+      id: '/_app/threads/$threadId'
+      path: '/threads/$threadId'
+      fullPath: '/threads/$threadId'
+      preLoaderRoute: typeof AppThreadsThreadIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -640,13 +736,18 @@ interface AppRouteChildren {
   AppDashboardRoute: typeof AppDashboardRoute
   AppHarnessesRoute: typeof AppHarnessesRoute
   AppInboxRoute: typeof AppInboxRoute
+  AppIntegrationsRoute: typeof AppIntegrationsRoute
   AppMyThreadsRoute: typeof AppMyThreadsRoute
-  AppProjectsRoute: typeof AppProjectsRoute
-  AppReviewRoute: typeof AppReviewRoute
-  AppRunsRoute: typeof AppRunsRoute
+  AppOrchestratorRoute: typeof AppOrchestratorRoute
+  AppRepositoriesRoute: typeof AppRepositoriesRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
-  AppThreadsRoute: typeof AppThreadsRoute
-  AppViewsRoute: typeof AppViewsRoute
+  AppSignalsRoute: typeof AppSignalsRoute
+  AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
+  AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
+  AppThreadsThreadIdRoute: typeof AppThreadsThreadIdRoute
+  AppOrchestratorsIndexRoute: typeof AppOrchestratorsIndexRoute
+  AppSessionsIndexRoute: typeof AppSessionsIndexRoute
+  AppThreadsIndexRoute: typeof AppThreadsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -654,13 +755,18 @@ const AppRouteChildren: AppRouteChildren = {
   AppDashboardRoute: AppDashboardRoute,
   AppHarnessesRoute: AppHarnessesRoute,
   AppInboxRoute: AppInboxRoute,
+  AppIntegrationsRoute: AppIntegrationsRoute,
   AppMyThreadsRoute: AppMyThreadsRoute,
-  AppProjectsRoute: AppProjectsRoute,
-  AppReviewRoute: AppReviewRoute,
-  AppRunsRoute: AppRunsRoute,
+  AppOrchestratorRoute: AppOrchestratorRoute,
+  AppRepositoriesRoute: AppRepositoriesRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
-  AppThreadsRoute: AppThreadsRoute,
-  AppViewsRoute: AppViewsRoute,
+  AppSignalsRoute: AppSignalsRoute,
+  AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
+  AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,
+  AppThreadsThreadIdRoute: AppThreadsThreadIdRoute,
+  AppOrchestratorsIndexRoute: AppOrchestratorsIndexRoute,
+  AppSessionsIndexRoute: AppSessionsIndexRoute,
+  AppThreadsIndexRoute: AppThreadsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

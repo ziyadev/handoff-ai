@@ -1,8 +1,8 @@
+import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { CheckIcon, CircleCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { AppPath } from "#/components/nav-items.ts";
 import {
   Alert,
   AlertAction,
@@ -17,11 +17,7 @@ import {
 } from "#/components/ui/card.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 
-export interface SetupSteps {
-  harnessConnected: boolean;
-  hasTeammate: boolean;
-  hasThread: boolean;
-}
+import type { SetupSteps } from "#/lib/mock-home.ts";
 
 interface StepRowProps {
   action: ReactNode;
@@ -61,14 +57,13 @@ const StepRow = ({ action, done, hint, title }: StepRowProps) => (
   </li>
 );
 
-const LinkAction = ({ label, to }: { label: string; to: AppPath }) => (
+const LinkAction = ({ label, to }: { label: string; to: LinkProps["to"] }) => (
   <Button asChild size="sm" variant="secondary">
     <Link to={to}>{label}</Link>
   </Button>
 );
 
 interface GettingStartedCardProps {
-  onCompose: () => void;
   onDismiss: () => void;
   steps: SetupSteps;
 }
@@ -77,11 +72,14 @@ const PERCENT = 100;
 
 // DESIGN.md 12: three setup steps with progress; Skip hides it for good.
 export const GettingStartedCard = ({
-  onCompose,
   onDismiss,
   steps,
 }: GettingStartedCardProps) => {
-  const done = [steps.harnessConnected, steps.hasThread, steps.hasTeammate];
+  const done = [
+    steps.harnessConnected,
+    steps.sentryConnected,
+    steps.autonomySet,
+  ];
   const doneCount = done.filter(Boolean).length;
 
   if (doneCount === done.length) {
@@ -122,24 +120,30 @@ export const GettingStartedCard = ({
         <StepRow
           action={<LinkAction label="Connect" to="/harnesses" />}
           done={steps.harnessConnected}
-          hint="Claude Code, Codex, Cursor…"
+          hint="Claude Code or Codex runs your worker agents"
           title="Connect a harness"
         />
         <StepRow
-          action={
-            <Button onClick={onCompose} size="sm" variant="ghost">
-              Write it above
-            </Button>
-          }
-          done={steps.hasThread}
-          hint="Describe it above and press ↵"
-          title="Hand off your first thread"
+          action={<LinkAction label="Connect" to="/integrations" />}
+          done={steps.sentryConnected}
+          hint="Sentry alerts open threads on their own"
+          title="Connect an integration"
         />
         <StepRow
-          action={<LinkAction label="Invite" to="/settings/members" />}
-          done={steps.hasTeammate}
-          hint="Reviews go faster with two"
-          title="Invite a teammate"
+          action={
+            <Button asChild size="sm" variant="secondary">
+              <Link
+                hash="autonomy"
+                params={{ orchestratorId: "handoff" }}
+                to="/orchestrators/$orchestratorId"
+              >
+                Set up
+              </Link>
+            </Button>
+          }
+          done={steps.autonomySet}
+          hint="Choose what it may do before asking you"
+          title="Set orchestrator autonomy"
         />
       </ul>
     </Card>

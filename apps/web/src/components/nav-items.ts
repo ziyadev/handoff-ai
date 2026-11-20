@@ -1,19 +1,19 @@
-import type { LucideIcon } from "lucide-react";
 import {
-  ActivityIcon,
   BotIcon,
   CircleUserIcon,
-  FolderKanbanIcon,
-  GitPullRequestIcon,
-  HistoryIcon,
+  CpuIcon,
+  FolderGit2Icon,
   HouseIcon,
   InboxIcon,
-  LayersIcon,
   MessagesSquareIcon,
+  PlugIcon,
+  RadioIcon,
   SettingsIcon,
-  TerminalSquareIcon,
+  SquareTerminalIcon,
 } from "lucide-react";
+import type { ComponentType } from "react";
 import { toast } from "sonner";
+import { LogoMark } from "#/components/brand/logo.tsx";
 
 /** Settings sub-pages (DESIGN.md 10.2). */
 export type SettingsPath =
@@ -30,54 +30,52 @@ export type AppPath =
   | "/dashboard"
   | "/inbox"
   | "/my-threads"
-  | "/review"
-  | "/runs"
   | "/threads"
-  | "/projects"
+  | "/signals"
+  | "/sessions"
+  | "/repositories"
   | "/agents"
   | "/harnesses"
-  | "/views"
+  | "/integrations"
+  | "/orchestrators"
   | "/settings"
   | SettingsPath;
+
+export type NavIcon = ComponentType<{ className?: string }>;
 
 export interface NavItem {
   /** Second key of the `G`-then-key chord (DESIGN.md 8.3). */
   goKey?: string;
-  icon: LucideIcon;
+  /** A lucide icon, or the brand mark for Orchestrators (the lead is Handoff). */
+  icon: NavIcon;
   label: string;
   to: AppPath;
 }
 
-export const homeNav: NavItem = {
-  label: "Home",
-  icon: HouseIcon,
-  to: "/dashboard",
-};
-
+/** Top of the sidebar, no group header. */
 export const primaryNav: NavItem[] = [
+  { label: "Home", icon: HouseIcon, to: "/dashboard", goKey: "d" },
   { label: "Inbox", icon: InboxIcon, to: "/inbox", goKey: "i" },
   { label: "My threads", icon: CircleUserIcon, to: "/my-threads", goKey: "m" },
-  {
-    label: "Needs review",
-    icon: GitPullRequestIcon,
-    to: "/review",
-    goKey: "r",
-  },
-  { label: "Active runs", icon: ActivityIcon, to: "/runs", goKey: "a" },
 ];
 
 export const workspaceNav: NavItem[] = [
   { label: "Threads", icon: MessagesSquareIcon, to: "/threads", goKey: "t" },
-  { label: "Projects", icon: FolderKanbanIcon, to: "/projects", goKey: "p" },
-  { label: "Agents", icon: BotIcon, to: "/agents", goKey: "g" },
+  { label: "Signals", icon: RadioIcon, to: "/signals", goKey: "a" },
+  { label: "Sessions", icon: SquareTerminalIcon, to: "/sessions", goKey: "e" },
   {
-    label: "Harnesses",
-    icon: TerminalSquareIcon,
-    to: "/harnesses",
-    goKey: "h",
+    label: "Repositories",
+    icon: FolderGit2Icon,
+    to: "/repositories",
+    goKey: "r",
   },
-  { label: "Runs", icon: HistoryIcon, to: "/runs", goKey: "u" },
-  { label: "Views", icon: LayersIcon, to: "/views", goKey: "v" },
+];
+
+export const configureNav: NavItem[] = [
+  { label: "Agent roles", icon: BotIcon, to: "/agents", goKey: "g" },
+  { label: "Harnesses", icon: CpuIcon, to: "/harnesses", goKey: "h" },
+  { label: "Integrations", icon: PlugIcon, to: "/integrations", goKey: "n" },
+  { label: "Orchestrators", icon: LogoMark, to: "/orchestrators", goKey: "o" },
 ];
 
 export const settingsNav: NavItem = {
@@ -90,7 +88,8 @@ export const settingsNav: NavItem = {
 /** Every `G`-chord target, used by the shortcut hook and the hint toast. */
 export const goTargets: NavItem[] = [
   ...primaryNav,
-  ...workspaceNav.filter((item) => item.to !== "/runs"),
+  ...workspaceNav,
+  ...configureNav,
   settingsNav,
 ];
 
@@ -99,13 +98,14 @@ export const pageTitle: Record<AppPath, string> = {
   "/dashboard": "Home",
   "/inbox": "Inbox",
   "/my-threads": "My threads",
-  "/review": "Needs review",
-  "/runs": "Runs",
   "/threads": "Threads",
-  "/projects": "Projects",
-  "/agents": "Agents",
+  "/signals": "Signals",
+  "/sessions": "Sessions",
+  "/repositories": "Repositories",
+  "/agents": "Agent roles",
   "/harnesses": "Harnesses",
-  "/views": "Views",
+  "/integrations": "Integrations",
+  "/orchestrators": "Orchestrators",
   "/settings": "Settings",
   "/settings/profile": "Profile",
   "/settings/preferences": "Preferences",
