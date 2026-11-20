@@ -1,10 +1,7 @@
 import { cn } from "cn";
 import { ListFilterIcon } from "lucide-react";
 import { useCallback, useId } from "react";
-import {
-  authIcon,
-  transportIcon,
-} from "#/components/integrations/integration-ui.tsx";
+import { authIcon } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
 import {
@@ -15,34 +12,27 @@ import {
 import type {
   IntegrationAuth,
   IntegrationCategory,
-  IntegrationTransport,
 } from "#/lib/integration-types.ts";
 import {
   authLabel,
   categoryLabel,
   INTEGRATION_CATEGORIES,
-  transportLabel,
 } from "#/lib/integration-types.ts";
 
 export interface IntegrationFilters {
   auth: readonly IntegrationAuth[];
   officialOnly: boolean;
-  transport: readonly IntegrationTransport[];
 }
 
 export const NO_FILTERS: IntegrationFilters = {
   auth: [],
-  transport: [],
   officialOnly: false,
 };
 
 export const activeFilterCount = (filters: IntegrationFilters) =>
-  filters.auth.length +
-  filters.transport.length +
-  (filters.officialOnly ? 1 : 0);
+  filters.auth.length + (filters.officialOnly ? 1 : 0);
 
 const AUTHS: readonly IntegrationAuth[] = ["oauth", "api-key", "none"];
-const TRANSPORTS: readonly IntegrationTransport[] = ["remote", "stdio"];
 
 const toggle = <T,>(list: readonly T[], value: T): T[] =>
   list.includes(value)
@@ -83,7 +73,7 @@ const GroupLabel = ({ children }: { children: string }) => (
   </p>
 );
 
-/** Filter button + popover (DESIGN.md 5.12): auth, transport, publisher. */
+/** Filter button + popover (DESIGN.md 5.12): auth, publisher. */
 export const IntegrationFilterButton = ({
   filters,
   onChange,
@@ -94,8 +84,6 @@ export const IntegrationFilterButton = ({
   const count = activeFilterCount(filters);
   const toggleAuth = (value: IntegrationAuth) => () =>
     onChange({ ...filters, auth: toggle(filters.auth, value) });
-  const toggleTransport = (value: IntegrationTransport) => () =>
-    onChange({ ...filters, transport: toggle(filters.transport, value) });
   const toggleOfficial = useCallback(
     () => onChange({ ...filters, officialOnly: !filters.officialOnly }),
     [filters, onChange]
@@ -128,16 +116,6 @@ export const IntegrationFilterButton = ({
             key={auth}
             label={authLabel[auth]}
             onToggle={toggleAuth(auth)}
-          />
-        ))}
-        <GroupLabel>Runs as</GroupLabel>
-        {TRANSPORTS.map((transport) => (
-          <CheckRow
-            checked={filters.transport.includes(transport)}
-            icon={transportIcon[transport]}
-            key={transport}
-            label={transportLabel[transport]}
-            onToggle={toggleTransport(transport)}
           />
         ))}
         <div className="bg-divider -mx-1 my-1 h-px" />
@@ -190,7 +168,9 @@ export const CategoryChips = ({
       >
         All
       </button>
-      {INTEGRATION_CATEGORIES.map((category) => (
+      {INTEGRATION_CATEGORIES.filter(
+        (category) => counts[category] > 0 || value === category
+      ).map((category) => (
         <button
           aria-pressed={value === category}
           className={cn(chip, value === category ? on : off)}

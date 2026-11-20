@@ -7,30 +7,24 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleXIcon,
-  EyeIcon,
-  EyeOffIcon,
+  ExternalLinkIcon,
   LockIcon,
   ShieldCheckIcon,
   UserIcon,
   UsersIcon,
 } from "lucide-react";
-import type { ChangeEvent, FormEvent, ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
-import { IntegrationAuthWindow } from "#/components/integrations/integration-auth-window.tsx";
 import {
   authIcon,
   IntegrationTile,
 } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
-import { Input } from "#/components/ui/input.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
-import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
-  IntegrationAccount,
   IntegrationAuthRequest,
-  IntegrationConnection,
   IntegrationErrorCode,
   IntegrationScope,
   IntegrationWithConnection,
@@ -38,14 +32,15 @@ import type {
 import {
   authLabel,
   isIntegrationError,
-  isServerUrl,
   scopeLabel,
-  transportLabel,
 } from "#/lib/integration-types.ts";
 import {
   fetchIntegrationTools,
-  integrationClient,
+  openAuthPopup,
+  reopenAuthPopup,
+  useIntegrationClient,
   useIntegrationTools,
+  useToolList,
 } from "#/lib/integrations.ts";
 
 interface StepFailure {
@@ -62,20 +57,16 @@ interface Choices {
 type Step =
   | { name: "review" }
   | { name: "auth"; choices: Choices }
-  | { name: "verify"; choices: Choices; account: IntegrationAccount }
-  | { name: "success"; connection: IntegrationConnection }
+  | { name: "success" }
   | { name: "error"; choices: Choices; failure: StepFailure };
 
-type StageId = "review" | "auth" | "verify" | "done";
+type StageId = "review" | "auth" | "done";
 
 const stageOf = (step: Step): StageId => {
   if (step.name === "review") {
     return "review";
   }
-  if (step.name === "auth" || step.name === "error") {
-    return "auth";
-  }
-  return step.name === "verify" ? "verify" : "done";
+  return step.name === "success" ? "done" : "auth";
 };
 
 const toFailure = (error: unknown): StepFailure =>
@@ -83,10 +74,13 @@ const toFailure = (error: unknown): StepFailure =>
     ? { code: error.code, message: error.message }
     : { code: "network", message: "Something went wrong. Try again." };
 
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
+const hostOf = (serverUrl: string) => {
+  try {
+    return new URL(serverUrl).host;
+  } catch {
+    return serverUrl;
+  }
+};
 
 // ---- Stepper -------------------------------------------------------------------
 
@@ -334,42 +328,56 @@ const ReviewStep = ({
 
 // ---- OAuth -------------------------------------------------------------------------
 
+/** One sign-in attempt, started exactly once in the click handler. */
+interface Attempt {
+  /** The connection's connectedAt when the attempt started (null: none). */
+  baseline: number | null;
+  started: Promise<IntegrationAuthRequest>;
+}
+
+/**
+ * Waits for the sign-in's status in Convex. The popup is never watched:
+ * vendors' Cross-Origin-Opener-Policy makes it look closed mid-sign-in.
+ * The connection itself appearing (or being re-saved) also counts as done.
+ */
 const OAuthStep = ({
   integration,
-  onAuthenticated,
+  attempt,
+  onConnected,
   onFailed,
+  onCancelled,
 }: {
+  attempt: Attempt;
   integration: IntegrationWithConnection;
-  onAuthenticated: (account: IntegrationAccount) => void;
+  onCancelled: () => void;
+  onConnected: () => void;
   onFailed: (failure: StepFailure) => void;
 }) => {
-  const viewer = useCurrentUser();
+  const client = useIntegrationClient();
   const [request, setRequest] = useState<IntegrationAuthRequest | null>(null);
-  const controller = useRef<AbortController | null>(null);
-  const callbacks = useRef({ onAuthenticated, onFailed });
-  callbacks.current = { onAuthenticated, onFailed };
-  const integrationId = integration.id;
-  const loginHint = viewer.email || undefined;
+  const [needsWindow, setNeedsWindow] = useState(false);
+  const callbacks = useRef({ client, onConnected, onFailed });
+  callbacks.current = { client, onConnected, onFailed };
 
   useEffect(() => {
     let active = true;
     const abort = new AbortController();
-    controller.current = abort;
     const run = async () => {
       try {
-        const started = await integrationClient.authorize(integrationId, {
-          loginHint,
-        });
+        // The request was created by the click, so a re-run of this effect
+        // (React Strict Mode) waits on the same request instead of a new one.
+        const started = await attempt.started;
         if (!active) {
           return;
         }
         setRequest(started);
-        const account = await integrationClient.waitForAuthorization(
+        setNeedsWindow(!started.opened);
+        await callbacks.current.client.waitForAuthorization(
           started,
           abort.signal
         );
         if (active) {
-          callbacks.current.onAuthenticated(account);
+          callbacks.current.onConnected();
         }
       } catch (error) {
         if (active) {
@@ -382,341 +390,176 @@ const OAuthStep = ({
       active = false;
       abort.abort();
     };
-  }, [integrationId, loginHint]);
+  }, [attempt]);
 
-  const closeWindow = useCallback(() => {
-    // Closing the vendor window counts as cancelling; report it before abort.
-    callbacks.current.onFailed({
-      code: "cancelled",
-      message: `The ${integration.vendor} window was closed before you authorized. Nothing was connected.`,
-    });
-    controller.current?.abort();
-  }, [integration.vendor]);
+  // Belt and braces: the callback saved this user's connection.
+  const connectedAt = integration.connection?.connectedAt ?? null;
+  useEffect(() => {
+    if (connectedAt !== null && connectedAt !== attempt.baseline) {
+      callbacks.current.onConnected();
+    }
+  }, [attempt.baseline, connectedAt]);
+
+  // Same request (state + PKCE verifier) until it is used or expires, so the
+  // authorization URL can be opened again as often as needed.
+  const openWindow = useCallback(() => {
+    if (request) {
+      setNeedsWindow(!reopenAuthPopup(request.url));
+    }
+  }, [request]);
+  const cancel = useCallback(() => {
+    const requestId = request?.id;
+    // Leaving the step unmounts it, and its cleanup stops the wait.
+    onCancelled();
+    if (requestId) {
+      // Marked server-side so a late callback connects nothing. Already
+      // finished or expired requests have nothing left to cancel.
+      callbacks.current.client
+        .cancelAuthorization(requestId)
+        .catch(() => undefined);
+    }
+  }, [onCancelled, request]);
+
+  const renderStatus = () => {
+    if (!request) {
+      return `Opening ${integration.vendor}…`;
+    }
+    return needsWindow
+      ? `Open the ${integration.vendor} sign-in window to continue.`
+      : `Finish signing in to ${integration.vendor} in the other window.`;
+  };
 
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="flex flex-col items-center gap-4 py-6 text-center">
       <p
         aria-live="polite"
         className="text-fg-2 flex items-center gap-2 text-sm"
         role="status"
       >
-        <Spinner className="text-fg-3" />
-        {request
-          ? `Waiting for you to authorize in the ${integration.vendor} window…`
-          : `Opening ${integration.vendor}…`}
+        {needsWindow ? null : <Spinner className="text-fg-3" />}
+        {renderStatus()}
       </p>
-      {request ? (
-        <IntegrationAuthWindow
-          integration={integration}
-          loginHint={loginHint}
-          onClose={closeWindow}
-          request={request}
-        />
-      ) : null}
-    </div>
-  );
-};
-
-// ---- API key ------------------------------------------------------------------------
-
-const ApiKeyStep = ({
-  integration,
-  onAuthenticated,
-}: {
-  integration: IntegrationWithConnection;
-  onAuthenticated: (account: IntegrationAccount) => void;
-}) => {
-  const inputId = useId();
-  const hintId = useId();
-  const errorId = useId();
-  const [key, setKey] = useState("");
-  const [revealed, setRevealed] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const label = integration.keyLabel ?? "API key";
-
-  const onChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setKey(event.target.value);
-    setError(null);
-  }, []);
-  const toggleReveal = useCallback(() => setRevealed((value) => !value), []);
-  const submit = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      if (!key.trim()) {
-        setError(`Paste a ${label.toLowerCase()} to continue.`);
-        return;
-      }
-      setPending(true);
-      setError(null);
-      try {
-        onAuthenticated(
-          await integrationClient.validateApiKey(integration.id, key)
-        );
-      } catch (caught) {
-        setError(toFailure(caught).message);
-        setPending(false);
-      }
-    },
-    [integration.id, key, label, onAuthenticated]
-  );
-
-  const placeholder = integration.keyPrefix
-    ? `${integration.keyPrefix}…`
-    : `Paste ${label.toLowerCase()}`;
-  return (
-    <form className="flex flex-col gap-3.5" noValidate onSubmit={submit}>
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium" htmlFor={inputId}>
-          {label}
-        </label>
-        <div className="relative">
-          <Input
-            aria-describedby={error ? errorId : hintId}
-            aria-invalid={error ? true : undefined}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoFocus
-            className="pr-9 font-mono text-sm"
-            disabled={pending}
-            id={inputId}
-            onChange={onChange}
-            placeholder={placeholder}
-            spellCheck={false}
-            type={revealed ? "text" : "password"}
-            value={key}
-          />
-          <Button
-            aria-label={revealed ? "Hide value" : "Show value"}
-            aria-pressed={revealed}
-            className="absolute top-1/2 right-1 -translate-y-1/2"
-            onClick={toggleReveal}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          >
-            {revealed ? <EyeOffIcon /> : <EyeIcon />}
-          </Button>
-        </div>
-        {error ? (
-          <p
-            className="text-red flex items-start gap-1 text-xs"
-            id={errorId}
-            role="alert"
-          >
-            <CircleAlertIcon
-              aria-hidden="true"
-              className="mt-px size-3 shrink-0"
-            />
-            {error}
-          </p>
-        ) : (
-          <p className="text-fg-3 flex items-start gap-1 text-xs" id={hintId}>
-            <LockIcon aria-hidden="true" className="mt-px size-3 shrink-0" />
-            Encrypted at rest and only passed to the {integration.name} server.
-          </p>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={pending} type="submit">
-          {pending ? <Spinner /> : null}
-          {pending ? "Checking…" : `Verify ${label.toLowerCase()}`}
+      <p className="text-fg-3 max-w-[340px] text-xs">
+        {needsWindow
+          ? "Your browser didn't open it automatically."
+          : "This page updates as soon as you approve access. The window closes on its own when you're done."}
+      </p>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button onClick={cancel} variant="ghost">
+          Cancel
         </Button>
-        <Button asChild variant="ghost">
-          <a
-            href={integration.docsUrl}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            Where do I find this?
-          </a>
+        <Button
+          disabled={!request}
+          onClick={openWindow}
+          variant={needsWindow ? "default" : "secondary"}
+        >
+          <ExternalLinkIcon />
+          {needsWindow ? "Open sign-in window" : "Reopen window"}
         </Button>
       </div>
-    </form>
-  );
-};
-
-// ---- Verify --------------------------------------------------------------------------
-
-const VERIFY_STEP_MS = 600;
-
-const hostOf = (serverUrl: string) => {
-  try {
-    return new URL(serverUrl).host;
-  } catch {
-    return serverUrl;
-  }
-};
-
-const verifyChecks = (integration: IntegrationWithConnection) => [
-  integration.transport !== "stdio" && isServerUrl(integration.serverUrl)
-    ? `Reaching ${hostOf(integration.serverUrl)}`
-    : "Starting the server on the Handoff runner",
-  integration.auth === "none" ? "Negotiating capabilities" : "Authenticating",
-  integration.toolCount === null
-    ? "Discovering tools"
-    : `Discovering tools (${integration.toolCount})`,
-  "Checking tool permissions",
-];
-
-const VerifyStep = ({
-  integration,
-  account,
-  choices,
-  onConnected,
-  onFailed,
-}: {
-  account: IntegrationAccount;
-  choices: Choices;
-  integration: IntegrationWithConnection;
-  onConnected: (connection: IntegrationConnection) => void;
-  onFailed: (failure: StepFailure) => void;
-}) => {
-  const viewer = useCurrentUser();
-  const queryClient = useQueryClient();
-  const checks = verifyChecks(integration);
-  const [completed, setCompleted] = useState(0);
-  const input = useRef({
-    integration,
-    account,
-    choices,
-    viewer,
-    queryClient,
-    onConnected,
-    onFailed,
-  });
-
-  useEffect(() => {
-    let active = true;
-    const { current } = input;
-    const total = verifyChecks(current.integration).length;
-    // The real connect runs while the checklist animates; both must finish.
-    const disabledTools = async () => {
-      if (!current.choices.readOnly) {
-        return current.integration.connection?.disabledTools ?? [];
-      }
-      const list = await fetchIntegrationTools(
-        current.queryClient,
-        current.integration.id
-      );
-      return (list?.tools ?? [])
-        .filter((tool) => !tool.readOnly)
-        .map((tool) => tool.name);
-    };
-    const connecting = disabledTools().then((tools) =>
-      integrationClient.connect({
-        integrationId: current.integration.id,
-        account: current.account,
-        scope: current.choices.scope,
-        connectedBy: current.viewer.name,
-        disabledTools: tools,
-      })
-    );
-    const ticker = setInterval(
-      () => setCompleted((value) => Math.min(value + 1, total)),
-      VERIFY_STEP_MS
-    );
-    const finish = async () => {
-      try {
-        const [connection] = await Promise.all([
-          connecting,
-          wait(VERIFY_STEP_MS * total + VERIFY_STEP_MS / 2),
-        ]);
-        if (active) {
-          current.onConnected(connection);
-        }
-      } catch {
-        if (active) {
-          current.onFailed({
-            code: "network",
-            message: `Couldn't finish connecting ${current.integration.name}.`,
-          });
-        }
-      }
-    };
-    finish();
-    return () => {
-      active = false;
-      clearInterval(ticker);
-    };
-  }, []);
-
-  return (
-    <div className="flex flex-col gap-4 py-2">
-      <div aria-live="polite" role="status">
-        <p className="text-md font-semibold tracking-[-0.01em]">
-          Connecting {integration.name}
-        </p>
-        <p className="text-fg-2 mt-0.5 text-sm">
-          {account.email ? `Signed in as ${account.email}` : account.name} ·{" "}
-          {scopeLabel[choices.scope]}
-        </p>
-      </div>
-      <ul className="flex flex-col gap-2.5">
-        {checks.map((check, index) => {
-          const done = index < completed;
-          const running = index === completed;
-          return (
-            <li
-              className={cn(
-                "flex items-center gap-2.5 text-sm transition-colors",
-                done || running ? "text-foreground" : "text-fg-3"
-              )}
-              key={check}
-            >
-              <span className="grid size-4 place-items-center">
-                {done ? (
-                  <CheckIcon className="text-green animate-pop-in size-3.5" />
-                ) : null}
-                {running ? <Spinner className="text-fg-3" /> : null}
-                {done || running ? null : (
-                  <span className="bg-border-strong size-1.5 rounded-full" />
-                )}
-              </span>
-              {check}
-            </li>
-          );
-        })}
-      </ul>
     </div>
   );
 };
 
 // ---- Success / error ---------------------------------------------------------------------
 
+/** Live progress of the first tool discovery after connecting. */
+const ToolsProgress = ({
+  integration,
+}: {
+  integration: IntegrationWithConnection;
+}) => {
+  const { connection } = integration;
+  const client = useIntegrationClient();
+  const tools = useToolList(integration);
+  const [checking, setChecking] = useState(false);
+  const checkAgain = useCallback(async () => {
+    if (!connection) {
+      return;
+    }
+    setChecking(true);
+    try {
+      await client.refreshTools(connection.id);
+    } catch {
+      // The connection records the failure; it shows below.
+    } finally {
+      setChecking(false);
+    }
+  }, [client, connection]);
+
+  if (!connection) {
+    return null;
+  }
+  if (connection.health === "auth-expired") {
+    return (
+      <p className="text-amber text-sm">
+        {integration.vendor} rejected the new authorization. Try reconnecting.
+      </p>
+    );
+  }
+  if (tools.status === "ready" && tools.list) {
+    const total = tools.list.tools.length;
+    const enabled = Math.max(0, total - connection.disabledTools.length);
+    return (
+      <p className="text-fg-2 text-sm tabular-nums">
+        {enabled} of {total} tools on
+      </p>
+    );
+  }
+  if (connection.toolsError) {
+    return (
+      <div className="flex flex-col items-center gap-2">
+        <p className="text-red flex max-w-[340px] items-start gap-1.5 text-sm">
+          <CircleAlertIcon
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+          Couldn't read its tools: {connection.toolsError}
+        </p>
+        <Button
+          disabled={checking}
+          onClick={checkAgain}
+          size="sm"
+          variant="secondary"
+        >
+          {checking ? <Spinner /> : null}
+          {checking ? "Checking…" : "Check again"}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <p className="text-fg-2 flex items-center gap-2 text-sm">
+      <Spinner className="text-fg-3" />
+      Reading the tools {integration.vendor} exposes…
+    </p>
+  );
+};
+
 const SuccessStep = ({
   integration,
-  connection,
   onDone,
 }: {
-  connection: IntegrationConnection;
   integration: IntegrationWithConnection;
   onDone: () => void;
 }) => {
-  const total = integration.toolCount;
-  const enabled =
-    total === null
-      ? null
-      : Math.max(0, total - connection.disabledTools.length);
+  const { connection } = integration;
   return (
     <div className="flex flex-col items-center gap-4 py-4 text-center">
       <span className="text-green grid size-12 animate-[pop-check_420ms_var(--ease-spring)_both] place-items-center rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)]">
         <CheckIcon className="size-6" strokeWidth={2.2} />
       </span>
-      <div role="status">
+      <div aria-live="polite" className="flex flex-col items-center gap-2">
         <p className="text-md font-semibold tracking-[-0.01em]">
           {integration.name} is connected
         </p>
-        <p className="text-fg-2 mt-1 text-sm">
-          {connection.account.email ?? connection.account.name} ·{" "}
-          {scopeLabel[connection.scope]}
-          {total === null ? null : (
-            <span className="tabular-nums">
-              {" "}
-              · {enabled} of {total} tools on
-            </span>
-          )}
-        </p>
+        {connection ? (
+          <p className="text-fg-2 text-sm">
+            {connection.account.email ?? connection.account.name} ·{" "}
+            {scopeLabel[connection.scope]}
+          </p>
+        ) : null}
+        <ToolsProgress integration={integration} />
       </div>
       <div className="flex flex-wrap justify-center gap-2">
         <Button onClick={onDone} variant="secondary">
@@ -734,8 +577,8 @@ const SuccessStep = ({
 
 const failureTitle: Record<IntegrationErrorCode, string> = {
   cancelled: "Sign-in cancelled",
-  denied: "Access was denied",
-  "invalid-key": "Credentials rejected",
+  denied: "Access was declined",
+  expired: "Sign-in timed out",
   network: "Couldn't connect",
 };
 
@@ -790,78 +633,92 @@ interface IntegrationConnectFlowProps {
   onExit: () => void;
 }
 
-/** Review → sign in → verify → done, rendered inside the detail sheet. */
+const STAGES: StageId[] = ["review", "auth", "done"];
+const STAGE_LABELS: Record<StageId, string> = {
+  review: "Review",
+  auth: "Authorize",
+  done: "Done",
+};
+
+/** Review → authorize in a popup → done, rendered inside the detail sheet. */
 export const IntegrationConnectFlow = ({
   integration,
   isReconnect,
   canManage,
   onExit,
 }: IntegrationConnectFlowProps) => {
-  const needsAuth = integration.auth !== "none";
   const [step, setStep] = useState<Step>({ name: "review" });
-  // Each attempt remounts the auth step so it starts from a clean state.
-  const [attempt, setAttempt] = useState(0);
+  const client = useIntegrationClient();
+  const queryClient = useQueryClient();
+  // The current sign-in; a new object per click remounts the auth step.
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const latest = useRef({ client, queryClient, integration });
+  latest.current = { client, queryClient, integration };
 
-  const reviewed = useCallback(
-    (choices: Choices) => {
-      setAttempt((value) => value + 1);
-      setStep(
-        needsAuth
-          ? { name: "auth", choices }
-          : {
-              name: "verify",
-              choices,
-              account: { name: "No sign-in required" },
-            }
+  /**
+   * Opens the sign-in window and starts exactly one authorization request.
+   * Must run inside a click handler (popup blockers); a null popup (blocked)
+   * makes the auth step offer a button instead.
+   */
+  const startAuth = useCallback((choices: Choices) => {
+    const popup = openAuthPopup();
+    const { current } = latest;
+    // "Start read-only" turns off every write tool; a reconnect keeps the
+    // current switches.
+    const disabledTools = async () => {
+      if (!choices.readOnly) {
+        return current.integration.connection?.disabledTools ?? [];
+      }
+      const list = await fetchIntegrationTools(
+        current.queryClient,
+        current.integration.id
       );
-    },
-    [needsAuth]
-  );
-  const authenticated = useCallback(
-    (account: IntegrationAccount) =>
-      setStep((current) =>
-        current.name === "auth"
-          ? { name: "verify", choices: current.choices, account }
-          : current
-      ),
-    []
-  );
+      return (list?.tools ?? [])
+        .filter((tool) => !tool.readOnly)
+        .map((tool) => tool.name);
+    };
+    const started = (async () =>
+      current.client.authorize(
+        {
+          integrationId: current.integration.id,
+          scope: choices.scope,
+          disabledTools: await disabledTools(),
+          readOnly: choices.readOnly,
+        },
+        popup
+      ))();
+    // Handled by the auth step; this only avoids an unhandled rejection when
+    // the step is gone first (cancelled before the request was created).
+    started.catch(() => undefined);
+    setAttempt({
+      started,
+      baseline: current.integration.connection?.connectedAt ?? null,
+    });
+    setStep({ name: "auth", choices });
+  }, []);
   const failed = useCallback(
     (failure: StepFailure) =>
       setStep((current) =>
-        current.name === "auth" || current.name === "verify"
+        current.name === "auth"
           ? { name: "error", choices: current.choices, failure }
           : current
       ),
     []
   );
   const connected = useCallback(
-    (connection: IntegrationConnection) =>
-      setStep({ name: "success", connection }),
+    () =>
+      setStep((current) =>
+        current.name === "auth" ? { name: "success" } : current
+      ),
     []
   );
   const retry = useCallback(() => {
-    setAttempt((value) => value + 1);
-    setStep((current) =>
-      current.name === "error"
-        ? { name: "auth", choices: current.choices }
-        : current
-    );
-  }, []);
+    if (step.name === "error") {
+      startAuth(step.choices);
+    }
+  }, [startAuth, step]);
   const back = useCallback(() => setStep({ name: "review" }), []);
 
-  const stages: StageId[] = [
-    "review",
-    ...(needsAuth ? (["auth"] as const) : []),
-    "verify",
-    "done",
-  ];
-  const labels: Record<StageId, string> = {
-    review: "Review",
-    auth: integration.auth === "oauth" ? "Authorize" : "Credentials",
-    verify: "Connect",
-    done: "Done",
-  };
   const AuthIcon = authIcon[integration.auth];
 
   const renderStep = () => {
@@ -872,42 +729,21 @@ export const IntegrationConnectFlow = ({
             canManage={canManage}
             integration={integration}
             onCancel={onExit}
-            onContinue={reviewed}
+            onContinue={startAuth}
           />
         );
       case "auth":
-        return integration.auth === "oauth" ? (
+        return attempt ? (
           <OAuthStep
+            attempt={attempt}
             integration={integration}
-            key={attempt}
-            onAuthenticated={authenticated}
-            onFailed={failed}
-          />
-        ) : (
-          <ApiKeyStep
-            integration={integration}
-            key={attempt}
-            onAuthenticated={authenticated}
-          />
-        );
-      case "verify":
-        return (
-          <VerifyStep
-            account={step.account}
-            choices={step.choices}
-            integration={integration}
+            onCancelled={back}
             onConnected={connected}
             onFailed={failed}
           />
-        );
+        ) : null;
       case "success":
-        return (
-          <SuccessStep
-            connection={step.connection}
-            integration={integration}
-            onDone={onExit}
-          />
-        );
+        return <SuccessStep integration={integration} onDone={onExit} />;
       default:
         return (
           <ErrorStep failure={step.failure} onBack={back} onRetry={retry} />
@@ -934,8 +770,7 @@ export const IntegrationConnectFlow = ({
           </SheetTitle>
           <SheetDescription className="text-fg-2 flex items-center gap-1.5 text-sm">
             <AuthIcon aria-hidden="true" className="text-fg-3 size-3.5" />
-            {authLabel[integration.auth]} ·{" "}
-            {transportLabel[integration.transport]}
+            {authLabel[integration.auth]} · {hostOf(integration.serverUrl)}
           </SheetDescription>
         </div>
       </div>
@@ -943,8 +778,8 @@ export const IntegrationConnectFlow = ({
         <Stepper
           complete={step.name === "success"}
           current={stageOf(step)}
-          labels={labels}
-          stages={stages}
+          labels={STAGE_LABELS}
+          stages={STAGES}
         />
       </div>
       <div className="relative mt-5 min-h-[260px]" key={step.name}>

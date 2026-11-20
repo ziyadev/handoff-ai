@@ -22,7 +22,6 @@ import {
   authIcon,
   IntegrationStatusBadge,
   IntegrationTile,
-  transportIcon,
   VerifiedMark,
 } from "#/components/integrations/integration-ui.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
@@ -38,12 +37,7 @@ import type {
   IntegrationConnection,
   IntegrationWithConnection,
 } from "#/lib/integration-types.ts";
-import {
-  authLabel,
-  categoryLabel,
-  isServerUrl,
-  transportLabel,
-} from "#/lib/integration-types.ts";
+import { authLabel, categoryLabel } from "#/lib/integration-types.ts";
 import { useIntegration, useIntegrations } from "#/lib/integrations.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -145,7 +139,6 @@ const Metadata = ({
   integration: IntegrationWithConnection;
 }) => {
   const AuthIcon = authIcon[integration.auth];
-  const TransportIcon = transportIcon[integration.transport];
   return (
     <dl className="flex flex-col gap-3.5">
       <MetaRow label="Made by">
@@ -168,20 +161,10 @@ const Metadata = ({
       <MetaRow label="Authentication">
         <span className="inline-flex items-center gap-1.5">
           <AuthIcon aria-hidden="true" className="text-fg-3 size-3.5" />
-          {integration.auth === "api-key"
-            ? (integration.keyLabel ?? authLabel["api-key"])
-            : authLabel[integration.auth]}
+          {authLabel[integration.auth]}
         </span>
       </MetaRow>
-      <MetaRow label="Transport">
-        <span className="inline-flex items-center gap-1.5">
-          <TransportIcon aria-hidden="true" className="text-fg-3 size-3.5" />
-          {transportLabel[integration.transport]}
-        </span>
-      </MetaRow>
-      <MetaRow
-        label={isServerUrl(integration.serverUrl) ? "Server URL" : "Command"}
-      >
+      <MetaRow label="Server URL">
         <code className="bg-sunken text-fg-2 block rounded-md border px-1.5 py-1 font-mono text-[11px] leading-snug break-all">
           {integration.serverUrl}
         </code>
@@ -257,10 +240,8 @@ const RelatedIntegrations = ({
 
 const IntegrationDetail = ({
   integration,
-  canManage,
   onConnect,
 }: {
-  canManage: boolean;
   integration: IntegrationWithConnection;
   onConnect: () => void;
 }) => {
@@ -301,7 +282,6 @@ const IntegrationDetail = ({
       {isConnected(integration) ? (
         <div className="animate-rise-in" style={stagger(1)}>
           <IntegrationConnectedPanel
-            canManage={canManage}
             integration={integration}
             onReconnect={onConnect}
           />
@@ -388,8 +368,8 @@ const SheetBody = ({
   onConnectChange: (next: boolean) => void;
 }) => {
   // Workspace-wide connections need the manage capability; anyone may add a
-  // personal one. (No integration capability exists yet; reuse harness:manage.)
-  const canManage = useCan("harness:manage");
+  // personal one.
+  const canManage = useCan("integration:manage");
   const connect = useCallback(() => onConnectChange(true), [onConnectChange]);
   const exit = useCallback(() => onConnectChange(false), [onConnectChange]);
   const showFlow = connecting && integration.status !== "coming-soon";
@@ -450,11 +430,7 @@ const SheetBody = ({
             onExit={exit}
           />
         ) : (
-          <IntegrationDetail
-            canManage={canManage}
-            integration={integration}
-            onConnect={connect}
-          />
+          <IntegrationDetail integration={integration} onConnect={connect} />
         )}
       </div>
     </>

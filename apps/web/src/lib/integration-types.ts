@@ -1,6 +1,6 @@
 import type { IntegrationId } from "#/components/brand-icons/brand-icon.tsx";
 
-// Types shared by the integration catalog, the client (mock or Convex) and the
+// Types shared by the integration catalog, the Convex-backed client and the
 // UI. Integrations are MCP servers that agents can call as tools. Hooks live in
 // integrations.ts; static facts in integration-catalog.ts.
 
@@ -46,33 +46,10 @@ export const categoryLabel: Record<IntegrationCategory, string> = {
  */
 export type IntegrationAuth = "oauth" | "api-key" | "none";
 
-/**
- * `remote`: streamable HTTP endpoint. `stdio`: runs on the Handoff runner.
- * `both`: the vendor ships a remote endpoint and a local server.
- */
-export type IntegrationTransport = "remote" | "stdio" | "both";
-
-/** Whether a server can be reached over a given transport (filters). */
-export const supportsTransport = (
-  transport: IntegrationTransport,
-  wanted: IntegrationTransport
-) => transport === wanted || transport === "both";
-
-const URL_PATTERN = /^https?:/u; //u;
-
-/** `serverUrl` is a URL (remote) or a shell command (local). */
-export const isServerUrl = (serverUrl: string) => URL_PATTERN.test(serverUrl);
-
 export const authLabel: Record<IntegrationAuth, string> = {
   oauth: "OAuth",
   "api-key": "API key",
   none: "No sign-in",
-};
-
-export const transportLabel: Record<IntegrationTransport, string> = {
-  remote: "Remote HTTP",
-  stdio: "Local (stdio)",
-  both: "Remote or local",
 };
 
 export type IntegrationAvailability = "available" | "coming-soon";
@@ -131,10 +108,6 @@ export interface IntegrationDefinition extends IntegrationToolSummary {
   /** Vendored brand logo (DESIGN.md 6); typed so every entry has a real one. */
   icon: IntegrationId;
   id: string;
-  /** api-key: what the credential is called ("Personal access token"). */
-  keyLabel?: string;
-  /** api-key: expected prefix, used for the placeholder and a quick check. */
-  keyPrefix?: string;
   name: string;
   /** Published by the vendor itself (vs. community-maintained). */
   official: boolean;
@@ -143,12 +116,11 @@ export interface IntegrationDefinition extends IntegrationToolSummary {
   privacyUrl: string;
   /** A prompt that shows off the server, used in the preview gallery. */
   prompt: string;
-  /** Remote URL, or the stdio command for local servers. */
+  /** Remote MCP endpoint (streamable HTTP). */
   serverUrl: string;
   supportUrl: string;
   /** Short tagline under the name in the detail sheet. */
   tagline: string;
-  transport: IntegrationTransport;
   vendor: string;
   vendorUrl: string;
 }
@@ -189,16 +161,26 @@ export interface IntegrationAccount {
 
 export interface IntegrationConnection {
   account: IntegrationAccount;
+  /** Whether the viewer may change tools or disconnect. */
+  canEdit: boolean;
   /** epoch ms */
   connectedAt: number;
+  /** Display name of the member who connected it. */
   connectedBy: string;
   /** Tool names turned off for agents; everything else is enabled. */
   disabledTools: readonly string[];
   health: IntegrationHealth;
+  id: string;
   integrationId: string;
   /** epoch ms of an agent's last tool call; absent if never used. */
   lastUsedAt?: number;
+  /** Read-only tools on the server (last discovery). */
+  readOnlyCount?: number;
   scope: IntegrationScope;
+  /** Tools the server actually lists; absent until it was checked. */
+  toolCount?: number;
+  /** Why the last tool discovery failed, if it did. */
+  toolsError?: string;
 }
 
 export type IntegrationStatus = "connected" | "available" | "coming-soon";
@@ -211,13 +193,17 @@ export interface IntegrationWithConnection extends IntegrationDefinition {
 export type IntegrationErrorCode =
   | "cancelled"
   | "denied"
-  | "invalid-key"
+  | "expired"
   | "network";
 
 export class IntegrationError extends Error {
   readonly code: IntegrationErrorCode;
-  constructor(code: IntegrationErrorCode, message: string) {
-    super(message);
+  constructor(
+    code: IntegrationErrorCode,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
     this.name = "IntegrationError";
     this.code = code;
   }
@@ -228,45 +214,54 @@ export const isIntegrationError = (error: unknown): error is IntegrationError =>
 
 export interface IntegrationAuthRequest {
   id: string;
-  /** Open this in a popup. The mock draws its window in-app instead. */
+  /** Whether the popup was pointed at `url` (false: offer a button). */
+  opened: boolean;
+  /** The vendor's authorization page, opened in the sign-in popup. */
   url: string;
 }
 
-export interface ConnectIntegrationInput {
-  account: IntegrationAccount;
-  connectedBy: string;
-  disabledTools?: readonly string[];
+export interface AuthorizeIntegrationInput {
+  /** Tools to start with turned off. */
+  disabledTools: readonly string[];
   integrationId: string;
+  /** Turn off every write tool once the server's real list is known. */
+  readOnly: boolean;
   scope: IntegrationScope;
 }
 
 /**
- * Everything the UI needs from a backend. Long-running calls take an
- * `AbortSignal` and reject with `IntegrationError("cancelled")` when aborted.
+ * Everything the UI needs from the backend (Convex, see integrations.ts).
+ * Long-running calls take an `AbortSignal` and reject with
+ * `IntegrationError("cancelled")` when aborted.
  */
 export interface IntegrationClient {
-  /** Starts the vendor's OAuth sign-in. */
+  /**
+   * Starts the vendor's OAuth sign-in and points `popup` (opened by
+   * `openAuthPopup` during the click, null if blocked) at the vendor's
+   * authorization page.
+   */
   authorize: (
-    integrationId: string,
-    options: { loginHint?: string }
+    input: AuthorizeIntegrationInput,
+    popup: Window | null
   ) => Promise<IntegrationAuthRequest>;
-  connect: (input: ConnectIntegrationInput) => Promise<IntegrationConnection>;
-  disconnect: (integrationId: string) => Promise<void>;
-  getConnections: () => Readonly<Record<string, IntegrationConnection>>;
+  /** Marks a pending sign-in cancelled, so a late callback connects nothing. */
+  cancelAuthorization: (requestId: string) => Promise<void>;
+  disconnect: (connectionId: string) => Promise<void>;
+  /** Re-reads the server's tool list now; resolves with the tool count. */
+  refreshTools: (connectionId: string) => Promise<number>;
   /** Turns one or many tools on or off in a single write. */
   setToolsEnabled: (
-    integrationId: string,
+    connectionId: string,
     tools: readonly string[],
     enabled: boolean
   ) => Promise<void>;
-  subscribe: (onChange: () => void) => () => void;
-  validateApiKey: (
-    integrationId: string,
-    key: string
-  ) => Promise<IntegrationAccount>;
-  /** Resolves once the user approves in the vendor window, rejects on cancel. */
+  /**
+   * Resolves once the callback has stored the connection; rejects when the
+   * sign-in fails, is declined, cancelled or expires (its status in Convex),
+   * or `signal` aborts. The popup's state is never used.
+   */
   waitForAuthorization: (
     request: IntegrationAuthRequest,
     signal: AbortSignal
-  ) => Promise<IntegrationAccount>;
+  ) => Promise<void>;
 }

@@ -1,5 +1,5 @@
 import { RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -24,10 +24,13 @@ import type {
   IntegrationWithConnection,
 } from "#/lib/integration-types.ts";
 import { authLabel, scopeLabel } from "#/lib/integration-types.ts";
-import { enabledToolCount, integrationClient } from "#/lib/integrations.ts";
+import {
+  enabledToolCount,
+  totalToolCount,
+  useIntegrationClient,
+} from "#/lib/integrations.ts";
 
 interface ConnectedPanelProps {
-  canManage: boolean;
   integration: IntegrationWithConnection & {
     connection: IntegrationConnection;
   };
@@ -37,23 +40,23 @@ interface ConnectedPanelProps {
 /** Account, scope, tool switches and actions for a connected integration. */
 export const IntegrationConnectedPanel = ({
   integration,
-  canManage,
   onReconnect,
 }: ConnectedPanelProps) => {
   const { connection } = integration;
   const expired = connection.health === "auth-expired";
   // Workspace connections are shared, so only managers change them.
-  const editable = connection.scope === "personal" || canManage;
+  const editable = connection.canEdit;
+  const client = useIntegrationClient();
   const enabled = enabledToolCount(integration);
   const AuthIcon = authIcon[integration.auth];
-  const total = integration.toolCount;
-  const toolNames = useToolNames(integration.id);
+  const total = totalToolCount(integration);
+  const toolNames = useToolNames(integration);
 
   const onToggle = useCallback(
     async (tools: readonly string[], on: boolean) => {
-      await integrationClient.setToolsEnabled(integration.id, tools, on);
+      await client.setToolsEnabled(connection.id, tools, on);
     },
-    [integration.id]
+    [client, connection.id]
   );
   const setAll = useCallback(
     (on: boolean) => () => onToggle(toolNames, on),
@@ -68,11 +71,26 @@ export const IntegrationConnectedPanel = ({
     [connection.disabledTools, editable, onToggle]
   );
 
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshTools = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const count = await client.refreshTools(connection.id);
+      toast.success(`Found ${count} tools on ${integration.name}`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Couldn't read the tools."
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, [client, connection.id, integration.name]);
+
   const disconnect = useCallback(async () => {
-    await integrationClient.disconnect(integration.id);
+    await client.disconnect(connection.id);
     toast.success(`${integration.name} disconnected`);
     return true;
-  }, [integration.id, integration.name]);
+  }, [client, connection.id, integration.name]);
 
   const { account } = connection;
   return (
@@ -84,12 +102,14 @@ export const IntegrationConnectedPanel = ({
         <Alert className="rounded-none" variant="warn">
           <TriangleAlertIcon />
           <AlertDescription className="text-foreground">
-            Authorization expired. Agents can't call {integration.name} until
-            you reconnect.
+            {editable
+              ? `Authorization expired. Agents can't call ${integration.name} until you reconnect.`
+              : `Authorization expired. Agents can't call ${integration.name} until an admin reconnects it.`}
           </AlertDescription>
           {editable ? (
             <AlertAction>
-              <Button onClick={onReconnect} size="sm" variant="secondary">
+              <Button onClick={onReconnect} size="sm">
+                <RefreshCwIcon />
                 Reconnect
               </Button>
             </AlertAction>
@@ -116,9 +136,21 @@ export const IntegrationConnectedPanel = ({
             {enabled} of {total} on
           </span>
         )}
-        <ToolsSourceLink integrationId={integration.id} />
+        <ToolsSourceLink integration={integration} />
         {editable && total !== null ? (
           <span className="ml-auto flex gap-0.5">
+            <Button
+              aria-label="Check the server for new tools"
+              disabled={refreshing || expired}
+              onClick={refreshTools}
+              size="icon-sm"
+              title="Check the server for new tools"
+              variant="ghost"
+            >
+              <RefreshCwIcon
+                className={refreshing ? "animate-spin" : undefined}
+              />
+            </Button>
             <Button
               disabled={enabled === total || toolNames.length === 0}
               onClick={setAll(true)}

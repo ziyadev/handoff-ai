@@ -32,6 +32,14 @@ const app = defineApp({
     ),
     // Sender, e.g. "Handoff <auth@yourdomain.com>" (domain must be verified in Resend).
     EMAIL_FROM: v.optional(v.string()),
+    // Integration credential encryption key: base64 of 32 random bytes
+    // (AES-256-GCM). Required to connect integrations; never rotate without
+    // re-encrypting (rows carry a keyVersion).
+    INTEGRATIONS_ENC_KEY: v.optional(v.string()),
+    // GitHub OAuth app for the GitHub MCP server (no dynamic client
+    // registration). Callback URL: <CONVEX_SITE_URL>/integrations/oauth/callback.
+    GITHUB_MCP_CLIENT_ID: v.optional(v.string()),
+    GITHUB_MCP_CLIENT_SECRET: v.optional(v.string()),
   },
 });
 

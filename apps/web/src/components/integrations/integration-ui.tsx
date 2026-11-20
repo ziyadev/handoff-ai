@@ -2,11 +2,8 @@ import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
   BadgeCheckIcon,
-  GlobeIcon,
   KeyRoundIcon,
   LogInIcon,
-  ServerIcon,
-  TerminalIcon,
   UnlockIcon,
 } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -19,7 +16,6 @@ import {
 import type {
   IntegrationAuth,
   IntegrationDefinition,
-  IntegrationTransport,
   IntegrationWithConnection,
 } from "#/lib/integration-types.ts";
 
@@ -121,12 +117,6 @@ export const authIcon: Record<IntegrationAuth, LucideIcon> = {
   oauth: LogInIcon,
   "api-key": KeyRoundIcon,
   none: UnlockIcon,
-};
-
-export const transportIcon: Record<IntegrationTransport, LucideIcon> = {
-  remote: GlobeIcon,
-  stdio: TerminalIcon,
-  both: ServerIcon,
 };
 
 /** Small Read / Write tag next to a tool; dotted when inferred from docs. */

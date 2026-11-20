@@ -26,6 +26,7 @@ export const statement = {
   member: [...defaultStatements.member, "invite", "manage"],
   thread: ["create", "handoff"],
   harness: ["manage"],
+  integration: ["manage"],
   agent: ["manage"],
   role: ["manage"],
 } as const;
@@ -47,6 +48,7 @@ export const CAPABILITY_IDS = [
   "thread:create",
   "thread:handoff",
   "harness:manage",
+  "integration:manage",
   "agent:manage",
 ] as const;
 export type Capability = (typeof CAPABILITY_IDS)[number];
@@ -101,6 +103,13 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
     label: "Manage harnesses",
     description: "Connect and configure harnesses and runners.",
     grants: { harness: ["manage"] },
+  },
+  {
+    id: "integration:manage",
+    label: "Manage integrations",
+    description:
+      "Connect and configure integrations shared with the workspace.",
+    grants: { integration: ["manage"] },
   },
   {
     id: "agent:manage",

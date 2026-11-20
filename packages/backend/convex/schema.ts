@@ -1,5 +1,9 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  authFailureReasonValidator,
+  integrationScopeValidator,
+} from "./integrationProviders";
 import { storedPreferenceFields } from "./preferenceFields";
 
 // App tables. Better Auth's tables (user, session, organization, member,
@@ -34,4 +38,104 @@ export default defineSchema({
     ...storedPreferenceFields,
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
+  // Integrations (remote MCP servers) connected in a workspace. `workspace`
+  // connections are shared with every member (one per integration);
+  // `personal` ones belong to `ownerUserId` (one per user and integration).
+  // Safe to return to clients; secrets live in integrationCredentials.
+  integrationConnections: defineTable({
+    organizationId: v.string(),
+    integrationId: v.string(),
+    scope: integrationScopeValidator,
+    ownerUserId: v.optional(v.string()),
+    connectedBy: v.string(),
+    account: v.object({ name: v.string(), email: v.optional(v.string()) }),
+    authKind: v.union(v.literal("oauth"), v.literal("api-key")),
+    disabledTools: v.array(v.string()),
+    health: v.union(v.literal("healthy"), v.literal("auth-expired")),
+    connectedAt: v.number(),
+    lastUsedAt: v.optional(v.number()),
+    // From the last tool discovery (integrationToolCache); absent until then.
+    toolCount: v.optional(v.number()),
+    readOnlyCount: v.optional(v.number()),
+    // "Start read-only": turn off every write tool once the real list is known.
+    applyReadOnly: v.optional(v.boolean()),
+    // Why the last tool discovery failed (cleared when one succeeds).
+    toolsError: v.optional(v.string()),
+  })
+    .index("by_organizationId_and_scope_and_integrationId", [
+      "organizationId",
+      "scope",
+      "integrationId",
+    ])
+    .index("by_organizationId_and_ownerUserId_and_integrationId", [
+      "organizationId",
+      "ownerUserId",
+      "integrationId",
+    ]),
+  // Encrypted tokens for a connection (integrationCrypto.ts, "v1:iv:ct").
+  // Never read by public queries.
+  integrationCredentials: defineTable({
+    connectionId: v.id("integrationConnections"),
+    accessTokenEnc: v.string(),
+    refreshTokenEnc: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+    // RFC 8707 resource indicator the tokens were issued for.
+    resource: v.string(),
+    // Authorization server (issuer) and client the tokens were issued to.
+    issuer: v.optional(v.string()),
+    oauthClientId: v.optional(v.string()),
+    keyVersion: v.number(),
+  }).index("by_connectionId", ["connectionId"]),
+  // Dynamic Client Registration results, reused per authorization server.
+  integrationOAuthClients: defineTable({
+    issuer: v.string(),
+    redirectUri: v.string(),
+    clientId: v.string(),
+    clientSecretEnc: v.optional(v.string()),
+    clientSecretExpiresAt: v.optional(v.number()),
+    tokenEndpointAuthMethod: v.optional(v.string()),
+    registeredAt: v.number(),
+  }).index("by_issuer_and_redirectUri", ["issuer", "redirectUri"]),
+  // In-flight OAuth sign-ins (state + PKCE verifier), short-lived.
+  integrationAuthRequests: defineTable({
+    state: v.string(),
+    codeVerifierEnc: v.string(),
+    organizationId: v.string(),
+    userId: v.string(),
+    integrationId: v.string(),
+    scope: integrationScopeValidator,
+    disabledTools: v.array(v.string()),
+    accountName: v.string(),
+    readOnly: v.optional(v.boolean()),
+    issuer: v.string(),
+    // Protected resource metadata `resource` (absent when the server has none).
+    resource: v.optional(v.string()),
+    clientId: v.string(),
+    redirectUri: v.string(),
+    status: v.union(
+      v.literal("pending"),
+      v.literal("done"),
+      v.literal("error")
+    ),
+    error: v.optional(v.string()),
+    // Why it ended in "error" (the UI picks its state from this).
+    reason: v.optional(authFailureReasonValidator),
+    connectionId: v.optional(v.id("integrationConnections")),
+    expiresAt: v.number(),
+  }).index("by_state", ["state"]),
+  // Tools a connection's server actually lists (tools/list), refreshed by
+  // integrationTools.verifyConnection. One row per connection.
+  integrationToolCache: defineTable({
+    connectionId: v.id("integrationConnections"),
+    tools: v.array(
+      v.object({
+        name: v.string(),
+        title: v.optional(v.string()),
+        description: v.optional(v.string()),
+        // MCP annotations.readOnlyHint (absent when the server doesn't say).
+        readOnly: v.optional(v.boolean()),
+      })
+    ),
+    fetchedAt: v.number(),
+  }).index("by_connectionId", ["connectionId"]),
 });

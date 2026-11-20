@@ -4,11 +4,15 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   InfoIcon,
+  RefreshCwIcon,
   SearchIcon,
 } from "lucide-react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useId, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { AccessTag } from "#/components/integrations/integration-ui.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
@@ -17,11 +21,12 @@ import type {
   IntegrationToolList,
   IntegrationWithConnection,
 } from "#/lib/integration-types.ts";
-import { useIntegrationTools } from "#/lib/integrations.ts";
+import { useIntegrationClient, useToolList } from "#/lib/integrations.ts";
 
 // Tools browser for an integration's published MCP tools: search, a
 // read/write filter, collapsible groups and an optional per-tool switch (the
-// connected panel). The list itself loads lazily via useIntegrationTools.
+// connected panel). Connected integrations show the server's real tools
+// (cached in Convex); others the catalog's published list (useToolList).
 
 const COLLAPSED_LIMIT = 12;
 /** Search and filters only earn their space on servers with this many tools. */
@@ -479,15 +484,16 @@ const ToolsCaveat = ({
   );
 };
 
-/** "Source ↗": where the tool list was read from. */
+/** "Source ↗": where the catalog's tool list was read from (not for live lists). */
 export const ToolsSourceLink = ({
-  integrationId,
+  integration,
   className,
 }: {
   className?: string;
-  integrationId: string;
+  integration: IntegrationWithConnection;
 }) => {
-  const { data: list } = useIntegrationTools(integrationId);
+  const state = useToolList(integration);
+  const list = state.status === "ready" ? state.list : null;
   if (!list?.sourceUrl) {
     return null;
   }
@@ -508,6 +514,117 @@ export const ToolsSourceLink = ({
   );
 };
 
+/** Connected, but the server's tools haven't been read yet. */
+const ToolsDiscovering = ({
+  connectionId,
+  canRefresh,
+  error,
+  framed,
+  name,
+}: {
+  canRefresh: boolean;
+  connectionId: string;
+  /** Why the last discovery failed; shown instead of the spinner. */
+  error?: string;
+  framed: boolean;
+  name: string;
+}) => {
+  const client = useIntegrationClient();
+  const [pending, setPending] = useState(false);
+  const checkNow = useCallback(async () => {
+    setPending(true);
+    try {
+      await client.refreshTools(connectionId);
+    } catch (caught) {
+      toast.error(
+        caught instanceof Error ? caught.message : "Couldn't read the tools."
+      );
+    } finally {
+      setPending(false);
+    }
+  }, [client, connectionId]);
+  return (
+    <div
+      className={cn(
+        "text-fg-2 flex flex-col items-center gap-2.5 px-3.5 py-5 text-center text-sm leading-[1.5]",
+        framed ? "bg-sunken rounded-xl border border-dashed" : "border-t"
+      )}
+      role="status"
+    >
+      {error ? (
+        <p className="text-red max-w-[380px]">
+          Couldn't read the tools {name} exposes: {error}
+        </p>
+      ) : (
+        <p className="flex items-center gap-2">
+          <Spinner className="text-fg-3" />
+          Reading the tools {name} exposes…
+        </p>
+      )}
+      {canRefresh ? (
+        <Button
+          disabled={pending}
+          onClick={checkNow}
+          size="sm"
+          variant="secondary"
+        >
+          <RefreshCwIcon />
+          {pending ? "Checking…" : "Check now"}
+        </Button>
+      ) : null}
+    </div>
+  );
+};
+
+/** Loading, error, discovering and unpublished states around the explorer. */
+const ToolListBody = ({
+  integration,
+  framed,
+  toggles,
+}: {
+  framed: boolean;
+  integration: IntegrationWithConnection;
+  toggles?: ToolToggles;
+}) => {
+  const state = useToolList(integration);
+  if (state.status === "pending") {
+    return <ToolsSkeleton framed={framed} />;
+  }
+  if (state.status === "error") {
+    return (
+      <ToolsMessage framed={framed}>Couldn't load the tool list.</ToolsMessage>
+    );
+  }
+  if (state.status === "discovering") {
+    return (
+      <ToolsDiscovering
+        canRefresh={integration.connection?.canEdit ?? false}
+        connectionId={state.connectionId}
+        error={integration.connection?.toolsError}
+        framed={framed}
+        name={integration.name}
+      />
+    );
+  }
+  const { list } = state;
+  if (!list?.published) {
+    return <ToolsMessage framed={framed}>{UNPUBLISHED_MESSAGE}</ToolsMessage>;
+  }
+  if (list.tools.length === 0) {
+    return (
+      <ToolsMessage framed={framed}>
+        {integration.name} doesn't list any tools for this account.
+      </ToolsMessage>
+    );
+  }
+  return (
+    <>
+      <ToolsCaveat className={framed ? "mb-2.5" : "px-3.5 pb-2"} list={list} />
+      <ToolsExplorer framed={framed} list={list} toggles={toggles} />
+    </>
+  );
+};
+
 // ---- Public components -----------------------------------------------------------
 
 /** "Tools 75 · 50 read-only  Source ↗" section for the detail sheet. */
@@ -516,37 +633,27 @@ export const IntegrationToolsSection = ({
 }: {
   integration: IntegrationWithConnection;
 }) => {
-  const { data: list, status } = useIntegrationTools(integration.id);
-  const published = list?.published ?? integration.toolCount !== null;
-  const renderBody = () => {
-    if (status === "pending") {
-      return <ToolsSkeleton framed />;
-    }
-    if (status === "error") {
-      return <ToolsMessage framed>Couldn't load the tool list.</ToolsMessage>;
-    }
-    if (!list?.published) {
-      return <ToolsMessage framed>{UNPUBLISHED_MESSAGE}</ToolsMessage>;
-    }
-    return (
-      <>
-        <ToolsCaveat className="mb-2.5" list={list} />
-        <ToolsExplorer framed list={list} />
-      </>
-    );
-  };
+  const state = useToolList(integration);
+  const list = state.status === "ready" ? state.list : null;
+  const total = list?.published ? list.tools.length : null;
+  const readOnly = list?.tools.filter((tool) => tool.readOnly).length ?? 0;
   return (
     <section className="mt-[26px]">
       <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="text-base font-semibold">Tools</h3>
-        {published && integration.toolCount !== null ? (
+        {total === null ? null : (
           <span className="text-fg-3 text-xs tabular-nums">
-            {integration.toolCount} · {integration.readOnlyCount} read-only
+            {total} · {readOnly} read-only
+          </span>
+        )}
+        {state.status === "ready" && state.live ? (
+          <span className="text-fg-3 text-xs">
+            · from your connection, checked {list?.lastVerified}
           </span>
         ) : null}
-        <ToolsSourceLink className="ml-auto" integrationId={integration.id} />
+        <ToolsSourceLink className="ml-auto" integration={integration} />
       </div>
-      {renderBody()}
+      <ToolListBody framed integration={integration} />
     </section>
   );
 };
@@ -558,29 +665,13 @@ export const IntegrationToolToggles = ({
 }: {
   integration: IntegrationWithConnection;
   toggles: ToolToggles;
-}) => {
-  const { data: list, status } = useIntegrationTools(integration.id);
-  if (status === "pending") {
-    return <ToolsSkeleton framed={false} />;
-  }
-  if (status === "error") {
-    return (
-      <ToolsMessage framed={false}>Couldn't load the tool list.</ToolsMessage>
-    );
-  }
-  if (!list?.published) {
-    return <ToolsMessage framed={false}>{UNPUBLISHED_MESSAGE}</ToolsMessage>;
-  }
-  return (
-    <>
-      <ToolsCaveat className="px-3.5 pb-2" list={list} />
-      <ToolsExplorer framed={false} list={list} toggles={toggles} />
-    </>
-  );
-};
+}) => (
+  <ToolListBody framed={false} integration={integration} toggles={toggles} />
+);
 
-/** Every tool name for "All on / All off" (resolves from the cached list). */
-export const useToolNames = (integrationId: string) => {
-  const { data } = useIntegrationTools(integrationId);
-  return useMemo(() => data?.tools.map((tool) => tool.name) ?? [], [data]);
+/** Every tool name for "All on / All off" (the live list when connected). */
+export const useToolNames = (integration: IntegrationWithConnection) => {
+  const state = useToolList(integration);
+  const list = state.status === "ready" ? state.list : null;
+  return useMemo(() => list?.tools.map((tool) => tool.name) ?? [], [list]);
 };

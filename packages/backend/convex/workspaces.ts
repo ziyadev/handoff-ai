@@ -3,6 +3,7 @@ import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { authComponent, createAuth, ensureDefaultWorkspace } from "./auth";
+import { deleteWorkspaceIntegrations } from "./integrationCleanup";
 import type { PermissionMap } from "./permissions";
 import {
   CAPABILITIES,
@@ -77,7 +78,7 @@ const deleteIcons = async (ctx: MutationCtx, organizationId: string) => {
  * or (when unset or no longer a member) their default workspace with
  * `isFallback: true` so the client can make it active.
  */
-const resolveActive = async (ctx: QueryCtx | MutationCtx) => {
+export const resolveActive = async (ctx: QueryCtx | MutationCtx) => {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) {
     return null;
@@ -116,7 +117,7 @@ const resolveActive = async (ctx: QueryCtx | MutationCtx) => {
   return { userId, access, permissions, isFallback } as const;
 };
 
-const requireActive = async (ctx: QueryCtx | MutationCtx) => {
+export const requireActive = async (ctx: QueryCtx | MutationCtx) => {
   const current = await resolveActive(ctx);
   if (!current?.access) {
     throw new ConvexError("No active workspace.");
@@ -125,7 +126,7 @@ const requireActive = async (ctx: QueryCtx | MutationCtx) => {
 };
 
 /** Mutation guard: Better Auth's own hasPermission for the active workspace. */
-const requirePermission = async (
+export const requirePermission = async (
   ctx: MutationCtx,
   permissions: PermissionMap
 ) => {
@@ -490,6 +491,7 @@ export const deleteWorkspaceData = internalMutation({
   returns: v.null(),
   handler: async (ctx, { organizationId }) => {
     await deleteIcons(ctx, organizationId);
+    await deleteWorkspaceIntegrations(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,
       { organizationId }

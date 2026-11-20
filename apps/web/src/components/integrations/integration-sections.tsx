@@ -19,7 +19,7 @@ import {
   INTEGRATION_CATEGORIES,
   scopeLabel,
 } from "#/lib/integration-types.ts";
-import { enabledToolCount } from "#/lib/integrations.ts";
+import { enabledToolCount, totalToolCount } from "#/lib/integrations.ts";
 
 const LOGO_STACK = 4;
 const MAX_STAGGER = 8;
@@ -246,7 +246,7 @@ const ConnectedRow = ({
   }
   // Servers without a published list discover tools at connect time.
   const enabled = enabledToolCount(integration) ?? "–";
-  const total = integration.toolCount ?? "–";
+  const total = totalToolCount(integration) ?? "–";
   const lastUsed = connection.lastUsedAt
     ? formatRelative(connection.lastUsedAt)
     : "Never";

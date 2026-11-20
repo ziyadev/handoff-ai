@@ -32,9 +32,12 @@ import type {
 import {
   categoryLabel,
   INTEGRATION_CATEGORIES,
-  supportsTransport,
 } from "#/lib/integration-types.ts";
-import { useIntegrations, useToolSearchIndex } from "#/lib/integrations.ts";
+import {
+  integrationConnectionsQuery,
+  useIntegrations,
+  useToolSearchIndex,
+} from "#/lib/integrations.ts";
 import { seo } from "#/lib/seo.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
@@ -46,9 +49,13 @@ export const Route = createFileRoute("/_app/integrations")({
     connect: z.boolean().optional(),
   }),
   head: () => ({ meta: seo({ title: "Integrations" }) }),
-  // Preload the role so permission-gated controls paint without a flash.
+  // Preload the role and connections so permission-gated controls and
+  // connected states paint without a flash.
   loader: ({ context }) =>
-    context.queryClient.ensureQueryData(activeWorkspaceQuery),
+    Promise.all([
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+      context.queryClient.ensureQueryData(integrationConnectionsQuery),
+    ]),
   component: IntegrationsPage,
 });
 
@@ -106,10 +113,6 @@ const matchesFilters = (
   filters: IntegrationFilters
 ) =>
   (filters.auth.length === 0 || filters.auth.includes(integration.auth)) &&
-  (filters.transport.length === 0 ||
-    filters.transport.some((wanted) =>
-      supportsTransport(integration.transport, wanted)
-    )) &&
   (!filters.officialOnly || integration.official);
 
 const comingSoonLast = (
