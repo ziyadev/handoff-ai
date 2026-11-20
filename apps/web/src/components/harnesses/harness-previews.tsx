@@ -105,7 +105,7 @@ const ThreadPreview = ({ harness }: { harness: HarnessDefinition }) => (
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-fg-3 font-mono text-[9px]">HND-42</span>
-          <span className="text-st-progress inline-flex items-center gap-1 rounded-[4px] bg-[color-mix(in_srgb,var(--st-progress)_12%,transparent)] px-1 text-[9px] font-medium">
+          <span className="text-st-progress inline-flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--st-progress)_12%,transparent)] px-1 text-[9px] font-medium">
             <CircleDotIcon className="size-2.5" />
             Running
           </span>
@@ -120,7 +120,7 @@ const ThreadPreview = ({ harness }: { harness: HarnessDefinition }) => (
             "Patched cart.ts and added a regression test",
           ].map((line) => (
             <div className="flex items-center gap-1.5" key={line}>
-              <span className="bg-surface-2 grid size-4 shrink-0 place-items-center rounded-[4px] border">
+              <span className="bg-surface-2 grid size-4 shrink-0 place-items-center rounded-sm border">
                 <HarnessLogo icon={harness.icon} size={9} />
               </span>
               <span className="text-fg-2 truncate">{line}</span>

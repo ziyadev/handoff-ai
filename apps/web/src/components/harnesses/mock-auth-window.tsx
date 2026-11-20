@@ -83,7 +83,7 @@ export const MockAuthWindow = ({
           <LogoTile size={32} />
           <span className="text-fg-4 tracking-[0.2em]">···</span>
           {kind === "github" ? (
-            <span className="bg-surface-2 grid size-8 place-items-center rounded-[7px] border">
+            <span className="bg-surface-2 grid size-8 place-items-center rounded-lg border">
               <IntegrationIcon name="github" size={18} />
             </span>
           ) : (

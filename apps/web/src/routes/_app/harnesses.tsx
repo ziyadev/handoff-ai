@@ -8,7 +8,6 @@ import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessCard } from "#/components/harnesses/harness-card.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
-import { HarnessesHero } from "#/components/harnesses/harnesses-hero.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -103,13 +102,6 @@ function HarnessesPage() {
     setStatus("all");
     setRuntimes([]);
   }, []);
-  const applyHeroFilter = useCallback(
-    (filter: { runtimes: HarnessRuntime[]; status: StatusFilter }) => {
-      setStatus(filter.status);
-      setRuntimes(filter.runtimes);
-    },
-    []
-  );
   const closeSheet = useCallback(
     () => navigate({ search: {}, resetScroll: false }),
     [navigate]
@@ -150,8 +142,6 @@ function HarnessesPage() {
           </AlertDescription>
         </Alert>
       )}
-
-      <HarnessesHero onApplyFilter={applyHeroFilter} />
 
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-[260px]">

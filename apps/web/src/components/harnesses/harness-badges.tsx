@@ -107,7 +107,7 @@ const runtimeIcon: Record<HarnessRuntime, typeof CloudIcon> = {
 export const RuntimePill = ({ runtime }: { runtime: HarnessRuntime }) => {
   const Icon = runtimeIcon[runtime];
   return (
-    <span className="bg-background text-fg-2 inline-flex h-5 items-center gap-1 rounded-[5px] border px-1.5 text-xs">
+    <span className="bg-background text-fg-2 rounded-pill inline-flex h-5 items-center gap-1 border px-1.5 text-xs">
       <Icon aria-hidden="true" className="text-fg-3 size-3" />
       {runtimeLabel[runtime]}
     </span>

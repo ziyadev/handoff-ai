@@ -409,7 +409,7 @@ export const HarnessSheet = ({ harnessId, onClose }: HarnessSheetProps) => {
   return (
     <Sheet onOpenChange={onOpenChange} open={open}>
       <SheetContent
-        className="ease-drawer w-full gap-0 p-0 shadow-[-18px_0_40px_-24px_rgba(0,0,0,.25)] outline-none data-[state=closed]:duration-200 data-[state=open]:duration-[340ms] max-sm:border-l-0 sm:w-[min(620px,100vw)] sm:max-w-none"
+        className="ease-drawer shadow-pop w-full gap-0 p-0 outline-none data-[state=closed]:duration-200 data-[state=open]:duration-[340ms] max-sm:border-l-0 sm:w-[min(620px,100vw)] sm:max-w-none"
         overlayClassName="bg-transparent"
         showCloseButton={false}
       >

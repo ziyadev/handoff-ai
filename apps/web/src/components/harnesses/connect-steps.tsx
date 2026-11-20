@@ -77,7 +77,7 @@ export const MethodStep = ({
           onClick={choose(method)}
           type="button"
         >
-          <span className="bg-surface-2 text-fg-2 grid size-8 shrink-0 place-items-center rounded-[7px] border">
+          <span className="bg-surface-2 text-fg-2 grid size-8 shrink-0 place-items-center rounded-lg border">
             <AuthMethodIcon kind={method.kind} />
           </span>
           <span className="min-w-0 flex-1">
@@ -249,7 +249,7 @@ const HandshakeArt = ({
     </span>
     <span className="relative">
       {waiting ? (
-        <span className="border-brand-line absolute -inset-1.5 animate-ping rounded-[14px] border [animation-duration:1.8s]" />
+        <span className="border-brand-line absolute -inset-1.5 animate-ping rounded-2xl border [animation-duration:1.8s]" />
       ) : null}
       <HarnessTile icon={harness.icon} size={40} />
     </span>
