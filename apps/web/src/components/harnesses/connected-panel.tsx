@@ -111,7 +111,6 @@ const HealthPill = ({ health }: { health: HarnessHealth }) => {
 };
 
 interface ConnectedPanelProps {
-  canManage: boolean;
   harness: HarnessWithConnection & { connection: HarnessConnection };
   onReconnect: () => void;
 }
@@ -119,7 +118,6 @@ interface ConnectedPanelProps {
 /** Account, settings, usage and actions for a connected harness. */
 export const ConnectedPanel = ({
   harness,
-  canManage,
   onReconnect,
 }: ConnectedPanelProps) => {
   const { connection } = harness;
@@ -175,13 +173,11 @@ export const ConnectedPanel = ({
           <AlertDescription className="text-foreground">
             Authorization expired. Runs on {harness.name} are paused.
           </AlertDescription>
-          {canManage ? (
-            <AlertAction>
-              <Button onClick={onReconnect} size="sm" variant="secondary">
-                Reconnect
-              </Button>
-            </AlertAction>
-          ) : null}
+          <AlertAction>
+            <Button onClick={onReconnect} size="sm" variant="secondary">
+              Reconnect
+            </Button>
+          </AlertAction>
         </Alert>
       ) : null}
       <div className="flex items-center gap-3 px-3.5 py-3">
@@ -226,7 +222,6 @@ export const ConnectedPanel = ({
             <dd className="flex min-h-7.5 items-center">
               <DefaultModelSelect
                 connection={connection}
-                disabled={!canManage}
                 harness={harness}
                 id={modelId}
               />
@@ -249,23 +244,19 @@ export const ConnectedPanel = ({
           {testing ? <Spinner /> : <ActivityIcon />}
           {testing ? "Testing…" : "Test connection"}
         </Button>
-        {canManage ? (
-          <>
-            <Button onClick={onReconnect} variant="secondary">
-              <RefreshCwIcon />
-              Reconnect
-            </Button>
-            <span className="ml-auto max-sm:ml-0">
-              <ConfirmAction
-                confirmLabel="Disconnect"
-                description={`Threads assigned to ${harness.name} stop picking up work, and its stored credentials are deleted. You can reconnect at any time.`}
-                onConfirm={disconnect}
-                title={`Disconnect ${harness.name}?`}
-                triggerLabel="Disconnect"
-              />
-            </span>
-          </>
-        ) : null}
+        <Button onClick={onReconnect} variant="secondary">
+          <RefreshCwIcon />
+          Reconnect
+        </Button>
+        <span className="ml-auto max-sm:ml-0">
+          <ConfirmAction
+            confirmLabel="Disconnect"
+            description={`Threads assigned to ${harness.name} stop picking up work, and its stored credentials are deleted. You can reconnect at any time.`}
+            onConfirm={disconnect}
+            title={`Disconnect ${harness.name}?`}
+            triggerLabel="Disconnect"
+          />
+        </span>
       </div>
     </section>
   );

@@ -8,7 +8,6 @@ import {
   GitPullRequestIcon,
   GlobeIcon,
   LaptopIcon,
-  LockIcon,
   PlugIcon,
   ShieldCheckIcon,
   XIcon,
@@ -44,7 +43,6 @@ import type {
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { useHarness } from "#/lib/harnesses.ts";
-import { useCan } from "#/lib/workspace.ts";
 
 const featureIcon: Record<HarnessFeatureId, LucideIcon> = {
   sandbox: BoxIcon,
@@ -65,10 +63,8 @@ const isConnected = (
 
 const HeroActions = ({
   harness,
-  canManage,
   onConnect,
 }: {
-  canManage: boolean;
   harness: HarnessWithConnection;
   onConnect: () => void;
 }) => {
@@ -96,29 +92,17 @@ const HeroActions = ({
     return <div className="flex flex-wrap gap-2">{docs}</div>;
   }
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={!canManage} onClick={onConnect}>
-          Connect {harness.name}
-        </Button>
-        {docs}
-      </div>
-      {canManage ? null : (
-        <p className="text-fg-3 flex items-center gap-1.5 text-xs">
-          <LockIcon aria-hidden="true" className="size-3" />
-          Only members who can manage harnesses can connect it. Ask an admin.
-        </p>
-      )}
+    <div className="flex flex-wrap gap-2">
+      <Button onClick={onConnect}>Connect {harness.name}</Button>
+      {docs}
     </div>
   );
 };
 
 const HarnessDetail = ({
   harness,
-  canManage,
   onConnect,
 }: {
-  canManage: boolean;
   harness: HarnessWithConnection;
   onConnect: () => void;
 }) => (
@@ -146,21 +130,13 @@ const HarnessDetail = ({
         {harness.description}
       </SheetDescription>
       <div className="mt-4">
-        <HeroActions
-          canManage={canManage}
-          harness={harness}
-          onConnect={onConnect}
-        />
+        <HeroActions harness={harness} onConnect={onConnect} />
       </div>
     </header>
 
     {isConnected(harness) ? (
       <div className="animate-rise-in" style={stagger(1)}>
-        <ConnectedPanel
-          canManage={canManage}
-          harness={harness}
-          onReconnect={onConnect}
-        />
+        <ConnectedPanel harness={harness} onReconnect={onConnect} />
       </div>
     ) : null}
 
@@ -308,7 +284,6 @@ const HarnessDetail = ({
 );
 
 const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
-  const canManage = useCan("harness:manage");
   const [view, setView] = useState<"detail" | "connect" | "reconnect">(
     "detail"
   );
@@ -317,7 +292,7 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
     [harness.connection]
   );
   const exit = useCallback(() => setView("detail"), []);
-  const connecting = view !== "detail" && canManage;
+  const connecting = view !== "detail";
 
   return (
     <>
@@ -371,11 +346,7 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
             onExit={exit}
           />
         ) : (
-          <HarnessDetail
-            canManage={canManage}
-            harness={harness}
-            onConnect={connect}
-          />
+          <HarnessDetail harness={harness} onConnect={connect} />
         )}
       </div>
     </>

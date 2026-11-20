@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { InfoIcon, SearchIcon, SearchXIcon } from "lucide-react";
+import { SearchIcon, SearchXIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
@@ -8,7 +8,6 @@ import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessCard } from "#/components/harnesses/harness-card.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
-import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
@@ -19,7 +18,7 @@ import type {
 import { runtimeLabel } from "#/lib/harness-types.ts";
 import { useHarnesses } from "#/lib/harnesses.ts";
 import { seo } from "#/lib/seo.ts";
-import { activeWorkspaceQuery, useCan } from "#/lib/workspace.ts";
+import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/harnesses")({
   // `?harness=<id>` opens the detail sheet, so it deep-links and Back closes it.
@@ -77,7 +76,6 @@ function HarnessesPage() {
   const { harness: selectedId } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const harnesses = useHarnesses();
-  const canManage = useCan("harness:manage");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [runtimes, setRuntimes] = useState<HarnessRuntime[]>([]);
@@ -133,16 +131,6 @@ function HarnessesPage() {
       subtitle="Coding agents Handoff can hand threads to. Connect one to start running work."
       title="Harnesses"
     >
-      {canManage ? null : (
-        <Alert className="mb-4" variant="info">
-          <InfoIcon />
-          <AlertDescription className="text-foreground">
-            You can browse harnesses. Only members who can manage harnesses can
-            connect or change them.
-          </AlertDescription>
-        </Alert>
-      )}
-
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-[260px]">
           <SearchIcon
