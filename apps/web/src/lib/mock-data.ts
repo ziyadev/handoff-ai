@@ -322,24 +322,137 @@ export const recentThreads: MockThread[] = [
   },
 ];
 
-export interface DashboardStat {
+// --- Home (DESIGN.md 12). Sample data until the threads backend exists. ---
+
+export interface MockProject {
+  color: EntityColor;
+  id: string;
+  name: string;
+}
+
+export const projects: MockProject[] = [
+  { id: "web", name: "Web app", color: "indigo" },
+  { id: "api", name: "API", color: "teal" },
+  { id: "data", name: "Data", color: "amber" },
+];
+
+export interface ReviewItem {
+  harness: HarnessName;
+  key: string;
+  pr?: { additions: number; deletions: number; number: number };
+  reason?: string;
+  status: "review" | "failed";
+  title: string;
+  waitingMinutes: number;
+}
+
+/** Threads waiting on a human: reviews and failed runs (sample data). */
+export const reviewQueue: ReviewItem[] = [
+  {
+    key: "HND-28",
+    title: "Backfill thread owners",
+    status: "failed",
+    harness: "Devin",
+    reason: "exited with code 1",
+    waitingMinutes: 180,
+  },
+  {
+    key: "HND-30",
+    title: "Tighten workspace slug validation",
+    status: "review",
+    harness: "Cursor",
+    pr: { number: 111, additions: 23, deletions: 9 },
+    waitingMinutes: 1560,
+  },
+  {
+    key: "HND-39",
+    title: "Rate-limit the webhook endpoint",
+    status: "review",
+    harness: "Codex",
+    pr: { number: 118, additions: 142, deletions: 38 },
+    waitingMinutes: 120,
+  },
+  {
+    key: "HND-33",
+    title: "Move invite emails to a queue",
+    status: "review",
+    harness: "Claude Code",
+    pr: { number: 114, additions: 87, deletions: 12 },
+    waitingMinutes: 45,
+  },
+];
+
+export type HarnessState = "connected" | "idle" | "auth-expired" | "error";
+
+export interface HarnessStatus {
+  liveRuns: number;
+  name: HarnessName;
+  state: HarnessState;
+}
+
+/** Harness health (sample data); Devin matches `counts.harnessDisconnected`. */
+export const harnessStatus: HarnessStatus[] = [
+  { name: "Claude Code", state: "connected", liveRuns: 2 },
+  { name: "Codex", state: "connected", liveRuns: 1 },
+  { name: "Cursor", state: "idle", liveRuns: 0 },
+  { name: "Devin", state: "auth-expired", liveRuns: 0 },
+];
+
+export interface PulseStat {
   delta: string;
   label: string;
   tone: "good" | "bad" | "neutral";
   value: string;
 }
 
-export const dashboardStats: DashboardStat[] = [
-  { label: "Active runs", value: "5", delta: "2 queued", tone: "neutral" },
-  { label: "Needs review", value: "3", delta: "oldest 2h", tone: "neutral" },
-  {
-    label: "Merged this week",
-    value: "11",
-    delta: "+4 vs last week",
-    tone: "good",
-  },
-  { label: "Failed runs", value: "1", delta: "needs attention", tone: "bad" },
-];
+export interface PulseOutcome {
+  cancelled: number;
+  failed: number;
+  harness: HarnessName;
+  merged: number;
+  review: number;
+}
+
+export interface HomePulse {
+  outcomes: PulseOutcome[];
+  /** True while these numbers are not computed from real threads. */
+  sample: boolean;
+  stats: PulseStat[];
+  threadsTotal: number;
+}
+
+/** Last 7 days of outcomes (sample data, flagged so the UI badges it). */
+export const homePulse: HomePulse = {
+  sample: true,
+  threadsTotal: 48,
+  stats: [
+    {
+      label: "Handed off",
+      value: "48",
+      delta: "+12 vs last week",
+      tone: "good",
+    },
+    { label: "Merged", value: "31", delta: "+4 vs last week", tone: "good" },
+    {
+      label: "Median review",
+      value: "18m",
+      delta: "−6m vs last week",
+      tone: "good",
+    },
+    {
+      label: "Spend",
+      value: "$23.10",
+      delta: "+$4.20 vs last week",
+      tone: "neutral",
+    },
+  ],
+  outcomes: [
+    { harness: "Claude Code", merged: 16, review: 4, failed: 1, cancelled: 1 },
+    { harness: "Codex", merged: 7, review: 2, failed: 1, cancelled: 1 },
+    { harness: "Cursor", merged: 6, review: 2, failed: 0, cancelled: 1 },
+    { harness: "Devin", merged: 2, review: 0, failed: 3, cancelled: 1 },
+  ],
+};
 
 const WHITESPACE = /\s+/u;
 

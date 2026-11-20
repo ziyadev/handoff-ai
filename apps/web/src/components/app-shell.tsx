@@ -1,4 +1,4 @@
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
   ActivityIcon,
@@ -20,10 +20,11 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AppSidebar } from "#/components/app-sidebar.tsx";
 import { CommandPalette } from "#/components/command-palette.tsx";
-import { AgentAvatar, UserAvatar } from "#/components/entity-avatars.tsx";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
 import { notBuiltYet, pageTitle } from "#/components/nav-items.ts";
+import { RunRow } from "#/components/run-row.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import {
   Breadcrumb,
@@ -62,13 +63,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import type { LiveRun } from "#/lib/mock-data.ts";
-import {
-  counts,
-  harnessHue,
-  liveRuns,
-  notifications,
-} from "#/lib/mock-data.ts";
+import { counts, liveRuns, notifications } from "#/lib/mock-data.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
@@ -134,18 +129,11 @@ const TopBreadcrumbs = () => {
   );
 };
 
-const stopRun = () => notBuiltYet("Stop run");
 const markAllRead = () => notBuiltYet("Mark all read");
 const newProject = () => notBuiltYet("New project");
 const newAgent = () => notBuiltYet("New agent");
 const newView = () => notBuiltYet("New view");
 const newAutomation = () => notBuiltYet("New automation");
-
-const runState: Record<LiveRun["state"], { dot: string; label: string }> = {
-  running: { dot: "bg-st-progress animate-pulse", label: "Running" },
-  queued: { dot: "bg-st-todo", label: "Queued" },
-  failed: { dot: "bg-red", label: "Failed" },
-};
 
 const RunActivity = () => {
   const running = liveRuns.filter((run) => run.state === "running").length;
@@ -184,41 +172,7 @@ const RunActivity = () => {
         </div>
         <ul className="flex flex-col py-1">
           {liveRuns.map((run) => (
-            <li
-              className="group/run hover:bg-surface-2 flex items-center gap-2.5 px-3.5 py-2"
-              key={run.id}
-            >
-              <AgentAvatar hue={harnessHue[run.harness]} size={20} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-base">
-                  <span className="text-fg-3 font-mono text-[11px]">
-                    {run.key}
-                  </span>
-                  <span className="truncate font-[450]">{run.title}</span>
-                </div>
-                <div className="text-fg-3 flex items-center gap-2 text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        runState[run.state].dot
-                      )}
-                    />
-                    {runState[run.state].label}
-                  </span>
-                  <span className="font-mono">{run.elapsed}</span>
-                  <span className="tabular-nums">{run.cost}</span>
-                </div>
-              </div>
-              <div className="flex gap-1 opacity-0 group-hover/run:opacity-100 focus-within:opacity-100">
-                <Button onClick={stopRun} size="xs" variant="ghost">
-                  Stop
-                </Button>
-                <Button asChild size="xs" variant="secondary">
-                  <Link to="/runs">Open</Link>
-                </Button>
-              </div>
-            </li>
+            <RunRow key={run.id} run={run} />
           ))}
         </ul>
       </PopoverContent>
@@ -446,13 +400,16 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   // Gated by the role's thread:create capability (Settings > Permissions).
   const canCreateThread = useCan("thread:create");
+  const navigate = useNavigate();
+  // There is one composer in the app: Home's hero (DESIGN.md 12). `C`, the
+  // + New menu, the sidebar and the palette all go there and focus it.
   const newThread = useCallback(() => {
     if (canCreateThread) {
-      notBuiltYet("New thread");
+      navigate({ to: "/dashboard", search: { compose: 1 } });
     } else {
       toast.error("Your role in this workspace can't create threads.");
     }
-  }, [canCreateThread]);
+  }, [canCreateThread, navigate]);
   // Keeps the stored accent / density applied app-wide (Settings > Appearance).
   useAppearance();
 

@@ -1,47 +1,55 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { cn } from "cn";
-import {
-  ActivityIcon,
-  GitMergeIcon,
-  GitPullRequestIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-  UserPlusIcon,
-} from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { AppPage } from "#/components/app-page.tsx";
-import { AgentAvatar, HarnessPill } from "#/components/entity-avatars.tsx";
-import { notBuiltYet } from "#/components/nav-items.ts";
-import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
-import { Button } from "#/components/ui/button.tsx";
+import { GettingStartedCard } from "#/components/home/getting-started-card.tsx";
+import type { ComposerHandle } from "#/components/home/handoff-composer.tsx";
+import { HandoffComposer } from "#/components/home/handoff-composer.tsx";
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "#/components/ui/card.tsx";
+  brokenHarnesses,
+  HarnessAlert,
+} from "#/components/home/harness-alert.tsx";
+import { HomeSummary } from "#/components/home/home-summary.tsx";
+import { LiveRunsCard } from "#/components/home/live-runs-card.tsx";
+import { NeedsYouCard } from "#/components/home/needs-you-card.tsx";
+import { PulseCard } from "#/components/home/pulse-card.tsx";
+import { RecentThreadsCard } from "#/components/home/recent-threads-card.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
-import type { DashboardStat } from "#/lib/mock-data.ts";
+import { useHomePreferences } from "#/lib/home-preferences.ts";
 import {
-  agents,
-  dashboardStats,
-  harnessHue,
+  harnessStatus,
+  homePulse,
+  liveRuns,
   recentThreads,
+  reviewQueue,
 } from "#/lib/mock-data.ts";
 import { seo } from "#/lib/seo.ts";
+import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
+
+interface HomeSearch {
+  /** Set by "New thread" (`C`, + New, sidebar, palette) to focus the composer. */
+  compose?: 1;
+}
 
 export const Route = createFileRoute("/_app/dashboard")({
-  head: () => ({ meta: seo({ title: "Dashboard" }) }),
-  component: DashboardPage,
+  validateSearch: (search: Record<string, unknown>): HomeSearch =>
+    search.compose === 1 || search.compose === "1" ? { compose: 1 } : {},
+  head: () => ({ meta: seo({ title: "Home" }) }),
+  // The composer's role gate and the setup steps read these; preload them so
+  // Home paints without a permission flash.
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+      context.queryClient.ensureQueryData(membersQuery),
+    ]),
+  component: HomePage,
 });
 
 const MORNING_END = 12;
 const AFTERNOON_END = 18;
+const MIN_TEAM = 2;
 
 const subscribeNoop = () => () => undefined;
-const inviteMember = () => notBuiltYet("Invite member");
-const newThread = () => notBuiltYet("New thread");
 const greetingNow = () => {
   const hour = new Date().getHours();
   if (hour < MORNING_END) {
@@ -54,27 +62,39 @@ const greetingNow = () => {
 };
 const greetingServer = () => "Welcome back";
 
-const statIcon: Record<string, typeof ActivityIcon> = {
-  "Active runs": ActivityIcon,
-  "Needs review": GitPullRequestIcon,
-  "Merged this week": GitMergeIcon,
-  "Failed runs": TriangleAlertIcon,
+// Rows come from lib/mock-data.ts (sample data) until the threads backend
+// exists; each card takes its rows as props so the swap is local to here.
+const summaryCounts = {
+  needsReview: reviewQueue.filter((item) => item.status === "review").length,
+  failed: reviewQueue.filter((item) => item.status === "failed").length,
+  running: liveRuns.filter((run) => run.state === "running").length,
+  brokenHarnesses: brokenHarnesses(harnessStatus).length,
 };
 
-const deltaTone: Record<DashboardStat["tone"], string> = {
-  good: "text-green",
-  bad: "text-red",
-  neutral: "text-fg-3",
-};
+const HomeGrid = ({ onCompose }: { onCompose: () => void }) => (
+  <div className="wide:grid wide:grid-cols-[1.55fr_1fr] wide:items-start flex flex-col gap-4">
+    <div className="max-wide:contents animate-rise-in flex flex-col gap-4 [animation-delay:70ms]">
+      <div className="max-wide:order-1">
+        <NeedsYouCard items={reviewQueue} />
+      </div>
+      <div className="max-wide:order-3">
+        <RecentThreadsCard onCompose={onCompose} threads={recentThreads} />
+      </div>
+    </div>
+    <div className="max-wide:contents animate-rise-in flex flex-col gap-4 [animation-delay:100ms]">
+      <div className="max-wide:order-2">
+        <LiveRunsCard runs={liveRuns} />
+      </div>
+      {homePulse.threadsTotal > 0 ? (
+        <div className="max-wide:order-4">
+          <PulseCard pulse={homePulse} />
+        </div>
+      ) : null}
+    </div>
+  </div>
+);
 
-const agentStatusLabel = {
-  running: "Running",
-  idle: "Idle",
-  error: "Error",
-  offline: "Offline",
-} as const;
-
-function DashboardPage() {
+function HomePage() {
   const greeting = useSyncExternalStore(
     subscribeNoop,
     greetingNow,
@@ -82,169 +102,61 @@ function DashboardPage() {
   );
   const user = useCurrentUser();
   const [firstName] = user.name.split(" ");
+  const { compose } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const composerRef = useRef<ComposerHandle | null>(null);
+  const [prefs, patchPrefs] = useHomePreferences();
+  const { data: members } = useQuery(membersQuery);
+
+  const focusComposer = useCallback(() => composerRef.current?.focus(), []);
+  const dismissSetup = useCallback(
+    () => patchPrefs({ gettingStartedDismissed: true }),
+    [patchPrefs]
+  );
+
+  // "New thread" lands here with ?compose=1: focus, then drop the param so a
+  // second `C` (or a reload) behaves the same.
+  useEffect(() => {
+    if (compose) {
+      composerRef.current?.focus();
+      navigate({ search: {}, replace: true });
+    }
+  }, [compose, navigate]);
+
+  const firstRun = recentThreads.length === 0;
+  const steps = {
+    harnessConnected: harnessStatus.some(
+      (harness) => harness.state === "connected"
+    ),
+    hasThread: recentThreads.length > 0,
+    hasTeammate: (members?.members.length ?? 0) >= MIN_TEAM,
+  };
+  const showSetup = !prefs.gettingStartedDismissed;
 
   return (
     <AppPage
-      actions={
-        <>
-          <Button onClick={inviteMember} variant="secondary">
-            <UserPlusIcon />
-            Invite member
-          </Button>
-          <Button onClick={newThread}>
-            <PlusIcon />
-            New thread
-          </Button>
-        </>
+      subtitle={
+        firstRun ? (
+          "Connect a harness to hand off your first thread."
+        ) : (
+          <HomeSummary counts={summaryCounts} />
+        )
       }
-      subtitle="Here's what your agents have been up to."
-      title={`${greeting}, ${firstName}`}
+      title={`${firstRun ? "Welcome" : greeting}, ${firstName}`}
     >
-      {/* DESIGN.md 5.6 KPI stats strip */}
-      <div className="max-nav:grid-cols-2 grid grid-cols-4 overflow-hidden rounded-xl border">
-        {dashboardStats.map((stat, index) => {
-          const Icon = statIcon[stat.label] ?? ActivityIcon;
-          return (
-            <div
-              className={cn(
-                "hover:bg-surface-2 flex flex-col gap-1.5 px-4 py-3.5 transition-colors",
-                index > 0 && "border-l",
-                index >= 2 && "max-nav:border-t",
-                index === 2 && "max-nav:border-l-0"
-              )}
-              key={stat.label}
-            >
-              <span className="text-fg-2 flex items-center gap-1.5 text-sm">
-                <Icon className="text-fg-4 size-3.5" />
-                {stat.label}
-              </span>
-              <span
-                className={cn(
-                  "text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums",
-                  stat.tone === "bad" && "text-red"
-                )}
-              >
-                {stat.value}
-              </span>
-              <span className={cn("text-xs", deltaTone[stat.tone])}>
-                {stat.delta}
-              </span>
-            </div>
-          );
-        })}
+      <div className="animate-rise-in relative z-10 [animation-delay:35ms]">
+        <HarnessAlert harnesses={harnessStatus} />
+        <HandoffComposer handle={composerRef} />
       </div>
-
-      <div className="wide:grid-cols-[1.55fr_1fr] mt-4 grid gap-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>Recent threads</CardTitle>
-            <CardAction>
-              <Button asChild size="sm" variant="ghost">
-                <Link to="/threads">View all</Link>
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <ul className="flex flex-col">
-            {recentThreads.map((thread) => (
-              <li key={thread.key}>
-                <Link
-                  className="border-divider hover:bg-surface-2 flex min-h-[38px] items-center gap-2.5 border-t px-3.5 transition-colors"
-                  to="/threads"
-                >
-                  <StatusIcon status={thread.status} />
-                  <span className="text-fg-3 font-mono text-[11px]">
-                    {thread.key}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-base font-[450]">
-                    {thread.title}
-                  </span>
-                  {thread.harness ? (
-                    <span className="max-sm:hidden">
-                      <HarnessPill
-                        hue={harnessHue[thread.harness]}
-                        name={thread.harness}
-                      />
-                    </span>
-                  ) : null}
-                  <span className="text-fg-3 w-12 text-right text-xs tabular-nums max-sm:hidden">
-                    {thread.cost}
-                  </span>
-                  <span className="text-fg-3 w-8 text-right text-xs">
-                    {thread.time}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-
-        <div className="flex flex-col gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Agents</CardTitle>
-              <CardAction>
-                <Button asChild size="sm" variant="ghost">
-                  <Link to="/agents">Manage</Link>
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <ul className="flex flex-col">
-              {agents.map((agent) => (
-                <li
-                  className="border-divider flex min-h-[38px] items-center gap-2.5 border-t px-3.5"
-                  key={agent.id}
-                >
-                  <AgentAvatar
-                    hue={harnessHue[agent.harness]}
-                    size={20}
-                    status={agent.status}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-base font-[450]">
-                    {agent.name}
-                  </span>
-                  <span className="text-fg-3 text-xs">{agent.harness}</span>
-                  <span
-                    className={cn(
-                      "w-14 text-right text-xs",
-                      agent.status === "error" ? "text-red" : "text-fg-3"
-                    )}
-                  >
-                    {agentStatusLabel[agent.status]}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Needs review</CardTitle>
-              <CardAction>
-                <Button asChild size="sm" variant="ghost">
-                  <Link to="/review">Open queue</Link>
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="text-fg-2 flex flex-col gap-2 text-sm">
-              {recentThreads
-                .filter((thread) => thread.status === "review")
-                .map((thread) => (
-                  <div className="flex items-center gap-2" key={thread.key}>
-                    <StatusIcon status={thread.status} />
-                    <span className="text-foreground truncate">
-                      {thread.title}
-                    </span>
-                    <span className="text-fg-3 ml-auto text-xs">
-                      {statusLabel[thread.status]} · {thread.time}
-                    </span>
-                  </div>
-                ))}
-              <p className="text-fg-3 text-xs">
-                Review requests from agents land here first.
-              </p>
-            </CardContent>
-          </Card>
-        </div>
+      <div className="mt-4 flex flex-col gap-4">
+        {showSetup ? (
+          <GettingStartedCard
+            onCompose={focusComposer}
+            onDismiss={dismissSetup}
+            steps={steps}
+          />
+        ) : null}
+        {firstRun && showSetup ? null : <HomeGrid onCompose={focusComposer} />}
       </div>
     </AppPage>
   );
