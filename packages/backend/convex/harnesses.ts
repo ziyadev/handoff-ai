@@ -27,7 +27,6 @@ import {
   submitCodeRequest,
   workerConfigured,
 } from "./harnessWorker";
-import { hasCapability } from "./permissions";
 import { rateLimiter } from "./ratelimits";
 import schema from "./schema";
 import { resolveActive } from "./workspaces";
@@ -126,9 +125,8 @@ const patchAttempt = async (
 
 // ---- Action helpers -----------------------------------------------------------
 
-interface Viewer extends WorkerIdentity {
-  canManage: boolean;
-}
+/** The signed-in active member (any role) acting on their own harnesses. */
+type Viewer = WorkerIdentity;
 
 const requireViewer = async (ctx: ActionCtx): Promise<Viewer> => {
   const viewer: Viewer | null = await ctx.runQuery(
@@ -137,17 +135,6 @@ const requireViewer = async (ctx: ActionCtx): Promise<Viewer> => {
   );
   if (!viewer) {
     throw harnessError("no_workspace", "No active workspace.");
-  }
-  return viewer;
-};
-
-const requireManager = async (ctx: ActionCtx): Promise<Viewer> => {
-  const viewer = await requireViewer(ctx);
-  if (!viewer.canManage) {
-    throw harnessError(
-      "forbidden",
-      "You don't have permission to manage harnesses in this workspace."
-    );
   }
   return viewer;
 };
@@ -256,7 +243,7 @@ export const startLogin = action({
   args: { harnessId: harnessIdValidator },
   returns: v.object({ attemptId: v.id("harnessLoginAttempts") }),
   handler: async (ctx, { harnessId }) => {
-    const viewer = await requireManager(ctx);
+    const viewer = await requireViewer(ctx);
     requireWorker();
     await enforceLimit(ctx, "harnessLoginStart", viewer);
     const created: {
@@ -296,7 +283,7 @@ export const submitClaudeCode = action({
   args: { attemptId: v.id("harnessLoginAttempts"), code: v.string() },
   returns: v.null(),
   handler: async (ctx, { attemptId, code }) => {
-    const viewer = await requireManager(ctx);
+    const viewer = await requireViewer(ctx);
     const attempt = await requireOwnAttempt(ctx, viewer, attemptId);
     if (attempt.harnessId !== "claude-code") {
       throw harnessError(
@@ -362,7 +349,7 @@ export const disconnect = action({
   args: { harnessId: harnessIdValidator },
   returns: v.null(),
   handler: async (ctx, { harnessId }) => {
-    const viewer = await requireManager(ctx);
+    const viewer = await requireViewer(ctx);
     requireWorker();
     try {
       await disconnectRequest(viewer, harnessId);
@@ -386,7 +373,7 @@ export const testConnection = action({
     account: v.optional(accountValidator),
   }),
   handler: async (ctx, { harnessId }) => {
-    const viewer = await requireManager(ctx);
+    const viewer = await requireViewer(ctx);
     requireWorker();
     let status: Awaited<ReturnType<typeof connectionStatusRequest>>;
     try {
@@ -414,7 +401,6 @@ export const viewerAccess = internalQuery({
     v.object({
       userId: v.string(),
       organizationId: v.string(),
-      canManage: v.boolean(),
     })
   ),
   handler: async (ctx) => {
@@ -425,7 +411,6 @@ export const viewerAccess = internalQuery({
     return {
       userId: current.userId,
       organizationId: current.access.organization.id,
-      canManage: hasCapability(current.permissions, "harness:manage"),
     };
   },
 });
