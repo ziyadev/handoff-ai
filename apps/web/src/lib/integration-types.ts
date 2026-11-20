@@ -1,3 +1,5 @@
+import type { IntegrationId } from "#/components/brand-icons/brand-icon.tsx";
+
 // Types shared by the integration catalog, the client (mock or Convex) and the
 // UI. Integrations are MCP servers that agents can call as tools. Hooks live in
 // integrations.ts; static facts in integration-catalog.ts.
@@ -44,8 +46,22 @@ export const categoryLabel: Record<IntegrationCategory, string> = {
  */
 export type IntegrationAuth = "oauth" | "api-key" | "none";
 
-/** `remote`: streamable HTTP endpoint. `stdio`: runs on the Handoff runner. */
-export type IntegrationTransport = "remote" | "stdio";
+/**
+ * `remote`: streamable HTTP endpoint. `stdio`: runs on the Handoff runner.
+ * `both`: the vendor ships a remote endpoint and a local server.
+ */
+export type IntegrationTransport = "remote" | "stdio" | "both";
+
+/** Whether a server can be reached over a given transport (filters). */
+export const supportsTransport = (
+  transport: IntegrationTransport,
+  wanted: IntegrationTransport
+) => transport === wanted || transport === "both";
+
+const URL_PATTERN = /^https?:/u; //u;
+
+/** `serverUrl` is a URL (remote) or a shell command (local). */
+export const isServerUrl = (serverUrl: string) => URL_PATTERN.test(serverUrl);
 
 export const authLabel: Record<IntegrationAuth, string> = {
   oauth: "OAuth",
@@ -56,24 +72,64 @@ export const authLabel: Record<IntegrationAuth, string> = {
 export const transportLabel: Record<IntegrationTransport, string> = {
   remote: "Remote HTTP",
   stdio: "Local (stdio)",
+  both: "Remote or local",
 };
 
 export type IntegrationAvailability = "available" | "coming-soon";
 
-export interface IntegrationDefinition {
+/** Where a tool's read-only flag came from: an MCP annotation, or the docs. */
+export type ToolReadOnlySource = "annotation" | "inferred";
+
+/** One MCP tool, as the server publishes it (integration-tools.data.json). */
+export interface IntegrationTool {
+  description: string;
+  /** Toolset or category, for grouping big servers. */
+  group?: string;
+  name: string;
+  readOnly: boolean;
+  readOnlySource: ToolReadOnlySource;
+}
+
+/** The full, lazily loaded tool list for one integration. */
+export interface IntegrationToolList {
+  /** One short user-facing caveat about the list, if any. */
+  caveat?: string;
+  /** ISO date the list was last checked against the source. */
+  lastVerified: string;
+  /** Raw research notes; not shown in full. */
+  notes: string;
+  /** False when the vendor publishes no fixed tool list. */
+  published: boolean;
+  sourceUrl: string | null;
+  tools: readonly IntegrationTool[];
+  verified: boolean;
+}
+
+/** Counts the cards need, generated with the data (integration-tool-summary.ts). */
+export interface IntegrationToolSummary {
+  readOnlyCount: number;
+  /** A few real tools for the preview gallery. */
+  sampleTools: readonly { name: string; readOnly: boolean }[];
+  /** Null when the vendor publishes no fixed tool list. */
+  toolCount: number | null;
+}
+
+export interface IntegrationDefinition extends IntegrationToolSummary {
   /** What connecting lets agents do, shown before sign-in. */
   access: readonly string[];
   /** ISO date the server was added to the catalog. */
   addedAt: string;
   auth: IntegrationAuth;
   availability: IntegrationAvailability;
+  /** Brand hex for subtle accents (card hover glow, sheet header wash). */
+  brandColor: string;
   categories: readonly IntegrationCategory[];
   /** One or two lines for cards. */
   description: string;
   docsUrl: string;
   featured?: boolean;
-  /** `IntegrationIcon` name. */
-  icon: string;
+  /** Vendored brand logo (DESIGN.md 6); typed so every entry has a real one. */
+  icon: IntegrationId;
   id: string;
   /** api-key: what the credential is called ("Personal access token"). */
   keyLabel?: string;
@@ -92,18 +148,27 @@ export interface IntegrationDefinition {
   supportUrl: string;
   /** Short tagline under the name in the detail sheet. */
   tagline: string;
-  /** MCP tool names, exactly as the server exposes them. */
-  tools: readonly string[];
   transport: IntegrationTransport;
   vendor: string;
   vendorUrl: string;
 }
 
+/** Hero palette: deep base gradient plus three soft mesh blobs. Hex only. */
+export interface ShowcaseTheme {
+  base: readonly [string, string];
+  blobs: readonly [string, string, string];
+  /** Halo behind the centre logo. */
+  glow: string;
+}
+
 export interface IntegrationCollection {
+  /** Short eyebrow, e.g. "Observability". */
+  eyebrow: string;
   id: string;
   /** Catalog ids, in display order. */
   integrationIds: readonly string[];
   subtitle: string;
+  theme: ShowcaseTheme;
   title: string;
 }
 
@@ -131,6 +196,8 @@ export interface IntegrationConnection {
   disabledTools: readonly string[];
   health: IntegrationHealth;
   integrationId: string;
+  /** epoch ms of an agent's last tool call; absent if never used. */
+  lastUsedAt?: number;
   scope: IntegrationScope;
 }
 
@@ -186,9 +253,10 @@ export interface IntegrationClient {
   connect: (input: ConnectIntegrationInput) => Promise<IntegrationConnection>;
   disconnect: (integrationId: string) => Promise<void>;
   getConnections: () => Readonly<Record<string, IntegrationConnection>>;
-  setToolEnabled: (
+  /** Turns one or many tools on or off in a single write. */
+  setToolsEnabled: (
     integrationId: string,
-    tool: string,
+    tools: readonly string[],
     enabled: boolean
   ) => Promise<void>;
   subscribe: (onChange: () => void) => () => void;
@@ -202,49 +270,3 @@ export interface IntegrationClient {
     signal: AbortSignal
   ) => Promise<IntegrationAccount>;
 }
-
-const SEPARATORS = /[-_.]+/gu;
-const WORD_SPLIT = /[-_.]+/u;
-
-const WRITE_WORDS = new Set([
-  "add",
-  "archive",
-  "assign",
-  "click",
-  "comment",
-  "create",
-  "delete",
-  "deploy",
-  "drop",
-  "execute",
-  "fill",
-  "insert",
-  "merge",
-  "navigate",
-  "post",
-  "publish",
-  "push",
-  "remove",
-  "reply",
-  "send",
-  "set",
-  "toggle",
-  "trigger",
-  "type",
-  "update",
-  "upload",
-  "write",
-]);
-
-/** Whether a tool only reads (by MCP naming convention), for the R/W tag. */
-export const isReadOnlyTool = (tool: string) =>
-  !tool
-    .toLowerCase()
-    .split(WORD_SPLIT)
-    .some((word) => WRITE_WORDS.has(word));
-
-/** `search_issues` → "Search issues". */
-export const humanizeTool = (tool: string) => {
-  const words = tool.replace(SEPARATORS, " ").trim().toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};

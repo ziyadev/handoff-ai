@@ -1,0 +1,173 @@
+import { RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { useCallback, useMemo } from "react";
+
+import { toast } from "sonner";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
+import { formatDate } from "#/components/harnesses/harness-ui.tsx";
+import type { ToolToggles } from "#/components/integrations/integration-tools-browser.tsx";
+import {
+  IntegrationToolToggles,
+  ToolsSourceLink,
+  useToolNames,
+} from "#/components/integrations/integration-tools-browser.tsx";
+import { authIcon } from "#/components/integrations/integration-ui.tsx";
+import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+} from "#/components/ui/alert.tsx";
+import { Badge } from "#/components/ui/badge.tsx";
+import { Button } from "#/components/ui/button.tsx";
+import type {
+  IntegrationConnection,
+  IntegrationWithConnection,
+} from "#/lib/integration-types.ts";
+import { authLabel, scopeLabel } from "#/lib/integration-types.ts";
+import { enabledToolCount, integrationClient } from "#/lib/integrations.ts";
+
+interface ConnectedPanelProps {
+  canManage: boolean;
+  integration: IntegrationWithConnection & {
+    connection: IntegrationConnection;
+  };
+  onReconnect: () => void;
+}
+
+/** Account, scope, tool switches and actions for a connected integration. */
+export const IntegrationConnectedPanel = ({
+  integration,
+  canManage,
+  onReconnect,
+}: ConnectedPanelProps) => {
+  const { connection } = integration;
+  const expired = connection.health === "auth-expired";
+  // Workspace connections are shared, so only managers change them.
+  const editable = connection.scope === "personal" || canManage;
+  const enabled = enabledToolCount(integration);
+  const AuthIcon = authIcon[integration.auth];
+  const total = integration.toolCount;
+  const toolNames = useToolNames(integration.id);
+
+  const onToggle = useCallback(
+    async (tools: readonly string[], on: boolean) => {
+      await integrationClient.setToolsEnabled(integration.id, tools, on);
+    },
+    [integration.id]
+  );
+  const setAll = useCallback(
+    (on: boolean) => () => onToggle(toolNames, on),
+    [onToggle, toolNames]
+  );
+  const toggles = useMemo<ToolToggles>(
+    () => ({
+      disabledTools: connection.disabledTools,
+      editable,
+      onToggle,
+    }),
+    [connection.disabledTools, editable, onToggle]
+  );
+
+  const disconnect = useCallback(async () => {
+    await integrationClient.disconnect(integration.id);
+    toast.success(`${integration.name} disconnected`);
+    return true;
+  }, [integration.id, integration.name]);
+
+  const { account } = connection;
+  return (
+    <section
+      aria-label={`${integration.name} connection`}
+      className="bg-card mt-5 overflow-hidden rounded-xl border"
+    >
+      {expired ? (
+        <Alert className="rounded-none" variant="warn">
+          <TriangleAlertIcon />
+          <AlertDescription className="text-foreground">
+            Authorization expired. Agents can't call {integration.name} until
+            you reconnect.
+          </AlertDescription>
+          {editable ? (
+            <AlertAction>
+              <Button onClick={onReconnect} size="sm" variant="secondary">
+                Reconnect
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
+      <div className="flex items-center gap-3 px-3.5 py-3">
+        <UserAvatar name={account.name} size={36} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-medium">{account.name}</p>
+          <p className="text-fg-3 flex min-w-0 items-center gap-1.5 truncate text-xs">
+            <AuthIcon aria-hidden="true" className="size-3 shrink-0" />
+            {account.email ? `${account.email} · ` : ""}
+            {authLabel[integration.auth]} · {formatDate(connection.connectedAt)}
+          </p>
+        </div>
+        <Badge>{scopeLabel[connection.scope]}</Badge>
+      </div>
+
+      <div className="border-divider flex items-center gap-2 border-t px-3.5 pt-3 pb-2">
+        <h4 className="text-sm font-semibold">Tools</h4>
+        {total === null ? null : (
+          <span className="text-fg-3 text-xs tabular-nums">
+            {enabled} of {total} on
+          </span>
+        )}
+        <ToolsSourceLink integrationId={integration.id} />
+        {editable && total !== null ? (
+          <span className="ml-auto flex gap-0.5">
+            <Button
+              disabled={enabled === total || toolNames.length === 0}
+              onClick={setAll(true)}
+              size="sm"
+              variant="ghost"
+            >
+              All on
+            </Button>
+            <Button
+              disabled={enabled === 0 || toolNames.length === 0}
+              onClick={setAll(false)}
+              size="sm"
+              variant="ghost"
+            >
+              All off
+            </Button>
+          </span>
+        ) : null}
+      </div>
+      <IntegrationToolToggles integration={integration} toggles={toggles} />
+
+      <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
+        {editable ? (
+          <>
+            <Button onClick={onReconnect} variant="secondary">
+              <RefreshCwIcon />
+              Reconnect
+            </Button>
+            <span className="ml-auto">
+              <ConfirmAction
+                confirmLabel="Disconnect"
+                description={
+                  connection.scope === "workspace"
+                    ? `Agents in every member's threads lose access to ${integration.name}, and its stored credentials are deleted. You can reconnect at any time.`
+                    : `Your threads lose access to ${integration.name}, and its stored credentials are deleted. You can reconnect at any time.`
+                }
+                onConfirm={disconnect}
+                title={`Disconnect ${integration.name}?`}
+                triggerLabel="Disconnect"
+              />
+            </span>
+          </>
+        ) : (
+          <p className="text-fg-3 text-xs">
+            Shared with the workspace by {connection.connectedBy}. Ask an admin
+            to change it.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+};
