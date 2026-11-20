@@ -6,6 +6,7 @@
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
     "dev": "alchemy dev",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

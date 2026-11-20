@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import type { LoginSession } from "./src/worker.ts";
+import type { ClaudeHome, LoginSession, UserVault } from "./src/worker.ts";
 
 /**
  * The harness image (pinned Claude Code + Codex CLIs). With the
@@ -18,11 +18,23 @@ export const Harness = Cloudflare.Container("Harness", {
 export const Worker = Cloudflare.Worker("HarnessLogin", {
   main: `${import.meta.dirname}/src/worker.ts`,
   env: {
+    // One per login attempt; runs the throwaway Codex login container.
     LOGIN: Cloudflare.DurableObject<LoginSession>("LoginSession", {
+      containers: [Harness],
+    }),
+    // One per org + user: encrypted Codex auth.json + login locks.
+    VAULT: Cloudflare.DurableObject<UserVault>("UserVault"),
+    // One per org + user: the long-lived container holding the Claude login.
+    CLAUDE_HOME: Cloudflare.DurableObject<ClaudeHome>("ClaudeHome", {
       containers: [Harness],
     }),
     SERVICE_SECRET: Config.Redacted("SERVICE_SECRET"),
     CRED_KEY: Config.Redacted("CRED_KEY"),
+    // Convex HTTP actions origin (https://<deployment>.convex.site). Empty
+    // disables the status callback (local runs without Convex).
+    CONVEX_SITE_URL: Config.String("CONVEX_SITE_URL").pipe(
+      Config.withDefault("")
+    ),
   },
 });
 

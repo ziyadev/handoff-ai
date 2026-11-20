@@ -1,126 +1,124 @@
-import { DurableObject } from "cloudflare:workers";
-import type * as Cloudflare from "@alchemy.run/cloudflare";
-import type { Worker } from "../alchemy.run.ts";
-
-type Env = Cloudflare.InferEnv<typeof Worker>;
-
-/** Key of the harness image in `ctx.container.images` (the Container's id). */
-const HARNESS_IMAGE = "Harness";
-const PTY_SIZE = { cols: 120, rows: 30 } as const;
-const BEARER_PREFIX = "Bearer ";
-const SMOKE_COMMANDS = [
-  ["node", "--version"],
-  ["claude", "--version"],
-  ["codex", "--version"],
-];
-
-interface ExecResult {
-  cmd: string[];
-  exitCode: number;
-  isPty: boolean;
-  output: string;
-}
-
-interface SmokeResult {
-  checks: ExecResult[];
-  image: string;
-}
-
-const decoder = new TextDecoder();
-
 /**
- * One login attempt (or one user + harness). Step 2 only proves the native
- * Durable Object container API works: start the harness image, exec in a PTY,
- * destroy.
+ * HarnessLogin Worker: the HTTP API from `docs/harness-auth-contract.md`.
+ * Only Convex calls it (bearer `SERVICE_SECRET`).
  */
-export class LoginSession extends DurableObject<Env> {
-  private get container(): Container {
-    const { container } = this.ctx;
-    if (!container) {
-      throw new Error("No container is attached to LoginSession.");
-    }
-    return container;
-  }
+import type { Env } from "./env.ts";
+import {
+  badRequest,
+  errorResponse,
+  isAuthorized,
+  readBody,
+  respond,
+} from "./http.ts";
+import { logWarning } from "./redact.ts";
+import { errorMessage, ok, userKey } from "./types.ts";
 
-  private ensureStarted(): string {
-    const { container } = this;
-    const image = container.images[HARNESS_IMAGE];
-    if (!image) {
-      throw new Error(`Image "${HARNESS_IMAGE}" is not bound to LoginSession.`);
-    }
-    if (!container.running) {
-      // No `entrypoint` here: the image's ENTRYPOINT is `sleep infinity`.
-      // Locally (workerd + Docker) `entrypoint` becomes the Docker CMD and is
-      // appended to the image ENTRYPOINT, which breaks the container.
-      container.start({
-        image,
-        enableInternet: true,
-        instance: "lite",
-      });
-      // monitor() rejects when the instance exits; nothing to do here.
-      container.monitor().catch(() => undefined);
-    }
-    return image;
-  }
+export { ClaudeHome } from "./claude-home.ts";
+export { LoginSession } from "./login-session.ts";
+export { UserVault } from "./vault.ts";
 
-  private async run(cmd: string[]): Promise<ExecResult> {
-    // exec does not inherit start() env; pass it on every call.
-    const process = await this.container.exec(cmd, {
-      pty: PTY_SIZE,
-      env: { TERM: "xterm-256color", DISABLE_AUTOUPDATER: "1" },
-    });
-    const result = await process.output();
-    return {
-      cmd,
-      exitCode: result.exitCode,
-      isPty: process.isPty,
-      output: decoder.decode(result.stdout),
-    };
-  }
+const ATTEMPT_PATH = /^\/login\/(?<id>[^/]+)(?:\/(?<action>code|cancel))?$/u;
 
-  async smoke(): Promise<SmokeResult> {
-    const image = this.ensureStarted();
-    try {
-      const checks = await Promise.all(
-        SMOKE_COMMANDS.map((cmd) => this.run(cmd))
-      );
-      return { image, checks };
-    } finally {
-      await this.container.destroy();
-    }
-  }
-}
+const notFound = (): Response =>
+  errorResponse(404, "not_found", "No such route.");
 
-const encoder = new TextEncoder();
+/** POST /login/start */
+const startLogin = async (request: Request, env: Env): Promise<Response> => {
+  const body = await readBody(request, ["harnessId", "attemptId"]);
+  if (!body.ok) {
+    return badRequest(body.message);
+  }
+  const { owner, harnessId, attemptId } = body.value;
+  const session = env.LOGIN.getByName(attemptId);
+  return respond(await session.start(owner, harnessId, attemptId));
+};
 
-const isAuthorized = (request: Request, secret: string): boolean => {
-  const header = request.headers.get("authorization") ?? "";
-  if (!header.startsWith(BEARER_PREFIX)) {
-    return false;
+/** POST /connection/status | /connection/disconnect */
+const connection = async (
+  request: Request,
+  env: Env,
+  action: string
+): Promise<Response> => {
+  const body = await readBody(request, ["harnessId"]);
+  if (!body.ok) {
+    return badRequest(body.message);
   }
-  const given = encoder.encode(header.slice(BEARER_PREFIX.length));
-  const expected = encoder.encode(secret);
-  if (given.byteLength !== expected.byteLength) {
-    return false;
+  const { owner, harnessId } = body.value;
+  const home = env.CLAUDE_HOME.getByName(userKey(owner));
+  const vault = env.VAULT.getByName(userKey(owner));
+  const isClaude = harnessId === "claude-code";
+  if (action === "status") {
+    const status = isClaude
+      ? await home.status()
+      : await vault.connection("codex");
+    return respond(ok(status));
   }
-  return crypto.subtle.timingSafeEqual(given, expected);
+  if (action === "disconnect") {
+    await (isClaude ? home.disconnect() : vault.deleteCredential("codex"));
+    return respond(ok({ ok: true }));
+  }
+  return notFound();
+};
+
+/** GET /login/:id, POST /login/:id/code, POST /login/:id/cancel */
+const attemptRoute = async (
+  request: Request,
+  env: Env,
+  attemptId: string,
+  action: string | undefined
+): Promise<Response> => {
+  const session = env.LOGIN.getByName(attemptId);
+  if (request.method === "GET" && !action) {
+    return respond(await session.get());
+  }
+  if (request.method !== "POST") {
+    return notFound();
+  }
+  if (action === "cancel") {
+    const body = await readBody(request, []);
+    return body.ok
+      ? respond(await session.cancel(body.value.owner))
+      : badRequest(body.message);
+  }
+  if (action === "code") {
+    const body = await readBody(request, ["code"]);
+    return body.ok
+      ? respond(await session.submitCode(body.value.owner, body.value.code))
+      : badRequest(body.message);
+  }
+  return notFound();
+};
+
+const route = (request: Request, env: Env): Promise<Response> | Response => {
+  const { pathname } = new URL(request.url);
+  if (request.method === "POST" && pathname === "/login/start") {
+    return startLogin(request, env);
+  }
+  if (request.method === "POST" && pathname.startsWith("/connection/")) {
+    return connection(request, env, pathname.slice("/connection/".length));
+  }
+  const match = ATTEMPT_PATH.exec(pathname)?.groups;
+  if (match?.id) {
+    return attemptRoute(
+      request,
+      env,
+      decodeURIComponent(match.id),
+      match.action
+    );
+  }
+  return notFound();
 };
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method !== "GET" || url.pathname !== "/smoke") {
-      return new Response("Not found", { status: 404 });
-    }
     if (!isAuthorized(request, env.SERVICE_SECRET)) {
-      return new Response("Unauthorized", { status: 401 });
+      return errorResponse(401, "unauthorized", "Missing or invalid token.");
     }
-    const session = env.LOGIN.getByName(url.searchParams.get("id") ?? "smoke");
     try {
-      return Response.json(await session.smoke());
+      return await route(request, env);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return Response.json({ error: message }, { status: 500 });
+      logWarning("request failed:", errorMessage(error));
+      return errorResponse(500, "internal", "Internal error.");
     }
   },
 } satisfies ExportedHandler<Env>;

@@ -33,19 +33,19 @@ Visual explainer: https://claude.ai/artifact/31gBLMLMKkyGtz65TwdTFY
 
 - Anthropic legal (https://code.claude.com/docs/en/legal-and-compliance) forbids third parties to "collect, store, or intermediate Claude.ai credentials". It allows an end user to sign in to the unmodified Claude Code binary with their own subscription in hosted sandboxes (Commercial Terms).
 - Precedents:
-  - Threadlines stopped capturing `setup-token` and now only runs `claude auth login` in the user's container: https://github.com/Threadlines/threadlines/pull/108
+  - Threadlines added `setup-token` capture in https://github.com/Threadlines/threadlines/pull/108 and removed it in https://github.com/Threadlines/threadlines/pull/826; it now only runs `claude auth login` in the user's container.
   - OpenCode v2.2.3 (2026-10-30) `claude-agent` provider drives the user's own `claude` binary via the Claude Agent SDK and never reads tokens: https://github.com/anomalyco/opencode/pull/58782, https://opencode.ai/docs/claude-agent.md
 - **Decision (user approved):** run `claude auth login` inside a per-user persistent home. Credentials (`~/.claude/.credentials.json`) stay in the user's workspace. Our backend never reads or stores the token.
-- Persist that home between containers (per-user snapshot, e.g. R2/DirectoryBackup or container snapshots). The exact mechanism is decided during the Phase 1 build. Until then the login container can stay alive per user.
+- **Decision (Phase 1, step 4):** the home is a long-lived per-user container: the `ClaudeHome` DO (keyed `${organizationId}:${userId}`) owns it and sets `setInactivityTimeout` to the 6h maximum on every use. When the container stops (6h idle, restart, deploy), the disk and the login are gone and `/connection/status` reports `connected: false`; the user reconnects. Follow-up (Phase 2): persist `/home/claude` per user (R2 or container directory snapshots) so the login survives restarts.
 - Concurrency: interactive login refreshes and rotates tokens. Parallel containers sharing one login race (https://github.com/anthropics/claude-code/issues/54443). Start with one Claude run at a time per user.
 - Don't call it "Claude Code" in our UI marketing ("Claude Agent" is ok). Never modify the binary. Never proxy its traffic.
 - Still email Anthropic sales to confirm.
 
 ### Codex
 
-- ChatGPT login via `codex login --device-auth`.
+- ChatGPT device-code login via `codex app-server` (JSON-RPC over stdio, no PTY): `account/login/start` `{ type: "chatgptDeviceCode" }`. Don't scrape `codex login --device-auth` stdout (section 5 keeps it for reference).
 - OpenAI docs label ChatGPT auth in CI as "advanced, trusted private" and recommend API keys for automation. "Sign in with ChatGPT" for hosted commercial apps is waitlisted: https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt. Gray area; the user accepted it.
-- Store `auth.json` encrypted in a per-user Vault DO (acceptable for Codex), or keep it in the per-user home like Claude. Design choice to make during the build.
+- **Decision (step 3):** `auth.json` is encrypted into the per-user `UserVault` DO; the login container is thrown away.
 - One `auth.json` per serialized stream. Write it back after each run.
 
 ### Others
@@ -186,7 +186,15 @@ Unverified details: the `dockerfile` option; whether `alchemy dev` needs a Cloud
   - Coder docs: in-workspace `claude auth login` + `claude auth status`: https://coder.com/docs/@main/workspaces/workspace-access/claude-code-subscription.md
 - **Policy note:** a non-interactive login via `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` exists, but we must not hold users' refresh tokens.
 
-### Codex: `codex login --device-auth` (openai/codex main @1c0c806)
+### Codex: `codex app-server` device-code login (used, CLI 0.171.0)
+
+- Verified with `codex app-server generate-ts` and a live run. Spawn `CODEX_HOME=/home/codex codex -c cli_auth_credentials_store="file" app-server` (stdin pipe, no PTY). One JSON object per line, no `jsonrpc` field.
+- Handshake: request `initialize` `{ clientInfo: { name, title, version }, capabilities: null }`, then notification `initialized`.
+- `account/login/start` `{ type: "chatgptDeviceCode" }` -> `{ type, loginId, verificationUrl: "https://auth.openai.com/codex/device", userCode }`. Errors come back as JSON-RPC errors (`code: -32603`, `message`). "device code login is not enabled" maps to `device_code_disabled`.
+- Completion: notification `account/login/completed` `{ loginId, success, error }`. Confirm with `account/read` `{}` -> `{ account: { type: "chatgpt", email, planType } | null, requiresOpenaiAuth }`. Cancel: `account/login/cancel` `{ loginId }`.
+- The image needs `ca-certificates`: Codex (Rust) uses the system CA store and `node:24-slim` ships none ("error sending request" otherwise).
+
+### Codex: `codex login --device-auth` (reference only; openai/codex main @1c0c806)
 
 - **Command:** `mkdir -p $CODEX_HOME; CODEX_HOME=<dir> codex -c cli_auth_credentials_store="file" login --device-auth`
 - No TTY needed, no stdin (stdin = ignore). Device login CLEARS existing auth in `CODEX_HOME` first.
@@ -255,8 +263,17 @@ Unverified details: the `dockerfile` option; whether `alchemy dev` needs a Cloud
    - Alchemy needs `@effect/platform-node` installed even under Bun (optional peer, but `alchemy dev` imports it).
    - Gotcha: locally, `start({ entrypoint })` becomes the Docker `CMD` and is appended to the image `ENTRYPOINT` (it ran `sleep infinity sleep infinity` and exited 1). So the image sets `ENTRYPOINT ["sleep", "infinity"]` and `start()` passes no `entrypoint`.
    - Still unverified: anything on real Cloudflare (deploy, image push, PTY in production, cold-start time, `lite` instance being enough). To check, the user runs `bunx alchemy profile edit --add Cloudflare` (Workers Paid account; the user does the login), then `cd packages/runtime && bunx alchemy deploy --stage dev` and `curl -H "Authorization: Bearer $SERVICE_SECRET" <worker-url>/smoke`. Clean up with `bunx alchemy destroy --stage dev`. Deployed stages should use a remote state store instead of `localState`.
-3. [ ] `LoginSession` DO: Codex device-auth driver end to end (easiest, no paste) -> capture `auth.json` -> encrypt into `UserVault`.
-4. [ ] Claude `auth login` driver with paste-code. Decide the per-user persistent home mechanism (login stays in the user's workspace; never read the token).
+3. [x] `LoginSession` DO: Codex device-auth driver end to end (easiest, no paste) -> capture `auth.json` -> encrypt into `UserVault`.
+4. [x] Claude `auth login` driver with paste-code. Decide the per-user persistent home mechanism (login stays in the user's workspace; never read the token).
+
+   **Findings (steps 3 + 4, 2026-11-20):**
+   - Built (`packages/runtime/src`): the contract's HTTP API in `worker.ts` + `http.ts`; `login-session.ts` (`LoginSession`, per `attemptId`: attempt row in SQL, 30s alarm ticks + 15 min expiry, ordered Convex callbacks with retries in `callback.ts`); `codex.ts` (app-server JSON-RPC driver, `id_token` claims); `claude.ts` + `claude-home.ts` (`ClaudeHome`, per user: PTY `claude auth login --claudeai`, cols 500, paste + 300ms + `\r`, then `claude auth status`); `vault.ts` (`UserVault`: encrypted Codex `auth.json`, login lock -> `busy`); `crypto.ts` (AES-256-GCM, per-record DEK wrapped by `CRED_KEY`, AAD per section 4); `redact.ts`. `/smoke` is gone. `bun test` covers regexes, paste validation, `auth status` / `id_token` parsing, crypto round trip + AAD binding, redaction.
+   - `Env` is declared by hand in `src/env.ts`: `Cloudflare.InferEnv` recurses forever once DOs call each other. `CONVEX_SITE_URL` is optional config (empty = no callbacks); set it in `.env` / the deploy env.
+   - A pending `container.monitor()` keeps the DO in memory for up to 15 min, which keeps the live exec handles (app-server, PTY) usable for the whole login. If the instance restarts anyway, the alarm marks the attempt `error` ("interrupted").
+   - `claude auth login` 2.1.329 is a plain prompt, not Ink: `Paste code here if prompted >`. A code without `#` re-prompts in the same process. A rejected code exits with `Couldn't log in: <reason>`, so the driver spawns a fresh login and returns `awaiting-user` with a new `authorizeUrl` + `invalid_code`. Success prints `Login successful.` and exits 0. `claude auth status` gives `email`, `orgId`, `orgName`, `subscriptionType` (= plan).
+   - Verified locally under `alchemy dev`: 401 without/with a wrong bearer; 400 on bad bodies; Claude `/login/start` -> `awaiting-user` with a real `https://claude.com/cai/oauth/authorize?...` URL in ~1s (warm); idempotent restart; `busy` (409) for a second attempt; wrong owner -> 404; paste without `#` -> `invalid_code`; cancel kills the PTY (the per-user container stays by design); `/connection/status` + `/connection/disconnect` for both harnesses. Codex: app-server spawns and initializes inside the workerd container, and cancelling or failing an attempt destroys its container.
+   - Codex `/login/start` -> `awaiting-user` was verified **only with plain `docker run` of the same image** (real `verificationUrl` + `userCode` from OpenAI). Under `alchemy dev` the container has no internet on this machine: workerd routes container egress through `172.17.0.1:<port>` on the host and ufw drops it (`nc` from the proxy container: blocked), so `account/login/start` times out (-> `error`/`internal`). The local egress proxy also intercepts TLS and its CA is not added to the container's bundle, which may break Codex locally even with the firewall open (unverified). Claude's token exchange is blocked the same way locally.
+   - Unverified: a full successful login for either harness (needs the user's accounts), the Convex callback against a real deployment, anything on real Cloudflare (DO eviction with a pending `monitor()`, container survival across deploys; a local hot reload killed the `ClaudeHome` container).
 5. [ ] Convex: harness tables (connection metadata only: org, user, harnessId, status, account email/plan, connectedAt, lastCheckedAt, health), actions that call the Worker with `SERVICE_SECRET`, `httpAction` callbacks, cleanup on workspace delete, rate limits.
 6. [ ] Web: Convex-backed `harnessClient`; new Claude paste-code step and Codex device-code step; mark other harnesses coming-soon; fix popup-after-await.
 7. [ ] E2E test in the in-app or real browser, with the user doing the vendor login.

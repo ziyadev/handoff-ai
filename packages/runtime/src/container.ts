@@ -1,0 +1,175 @@
+/** Helpers around the native Durable Object container API (`ctx.container`). */
+
+/** Key of the harness image in `ctx.container.images` (the Container's id). */
+const HARNESS_IMAGE = "Harness";
+const MAX_BUFFER_CHARS = 64_000;
+
+export const getContainer = (ctx: DurableObjectState): Container => {
+  const { container } = ctx;
+  if (!container) {
+    throw new Error("No container is attached to this Durable Object.");
+  }
+  return container;
+};
+
+const READY_ATTEMPTS = 20;
+const READY_DELAY_MS = 500;
+
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `start()` returns before the container is ready; poll with a no-op exec. */
+const waitUntilReady = async (
+  container: Container,
+  attempt = 1
+): Promise<void> => {
+  try {
+    const process = await container.exec(["true"], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    await process.exitCode;
+  } catch (error) {
+    if (attempt >= READY_ATTEMPTS) {
+      throw error;
+    }
+    await delay(READY_DELAY_MS);
+    await waitUntilReady(container, attempt + 1);
+  }
+};
+
+/**
+ * Starts the harness container if it isn't running. No `entrypoint`: the
+ * image's ENTRYPOINT is `sleep infinity` (locally `entrypoint` would be
+ * appended to it as the Docker CMD).
+ */
+export const ensureStarted = async (container: Container): Promise<void> => {
+  if (container.running) {
+    return;
+  }
+  const image = container.images[HARNESS_IMAGE];
+  if (!image) {
+    throw new Error(`Image "${HARNESS_IMAGE}" is not bound to this class.`);
+  }
+  container.start({ image, enableInternet: true, instance: "lite" });
+  await waitUntilReady(container);
+};
+
+/**
+ * A pending `monitor()` keeps the Durable Object in memory (up to 15 min),
+ * which keeps live exec handles (PTY / app-server) usable across requests.
+ */
+export const holdInMemory = (container: Container): void => {
+  container.monitor().catch(() => undefined);
+};
+
+export interface CommandResult {
+  exitCode: number;
+  stdout: string;
+}
+
+const decoder = new TextDecoder();
+
+/** Runs a short command without a PTY (stdin closed) and buffers stdout. */
+export const runCommand = async (
+  container: Container,
+  cmd: string[],
+  env: Record<string, string> = {}
+): Promise<CommandResult> => {
+  const process = await container.exec(cmd, { env, stderr: "ignore" });
+  const output = await process.output();
+  return { exitCode: output.exitCode, stdout: decoder.decode(output.stdout) };
+};
+
+/**
+ * Accumulates a process' output (bounded) and lets callers wait for a
+ * pattern to show up. `wait` only looks at text appended after `mark()`.
+ */
+export class OutputBuffer {
+  private text = "";
+  private offset = 0;
+  private closed = false;
+  private readonly listeners = new Set<() => void>();
+
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  append(chunk: string): void {
+    this.text += chunk;
+    if (this.text.length > MAX_BUFFER_CHARS) {
+      const drop = this.text.length - MAX_BUFFER_CHARS;
+      this.text = this.text.slice(drop);
+      this.offset = Math.max(0, this.offset - drop);
+    }
+    this.notify();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.notify();
+  }
+
+  /** Only text written after this call is visible to `wait`. */
+  mark(): void {
+    this.offset = this.text.length;
+  }
+
+  /** Text since the last `mark()`. */
+  recent(): string {
+    return this.text.slice(this.offset);
+  }
+
+  /**
+   * Resolves with the first non-undefined `probe(recent())` result, or with
+   * undefined once the stream closes or `timeoutMs` passes.
+   */
+  wait<T>(
+    probe: (text: string) => T | undefined,
+    timeoutMs: number
+  ): Promise<T | undefined> {
+    return new Promise((resolve) => {
+      const check = (): void => {
+        const found = probe(this.recent());
+        if (found !== undefined || this.closed) {
+          finish(found);
+        }
+      };
+      const finish = (value: T | undefined): void => {
+        clearTimeout(timer);
+        this.listeners.delete(check);
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(undefined), timeoutMs);
+      this.listeners.add(check);
+      check();
+    });
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+}
+
+/** Pumps a byte stream into an `OutputBuffer` until it ends. */
+export const pump = async (
+  stream: ReadableStream<Uint8Array> | null,
+  buffer: OutputBuffer
+): Promise<void> => {
+  if (!stream) {
+    buffer.close();
+    return;
+  }
+  const textDecoder = new TextDecoder();
+  try {
+    for await (const chunk of stream) {
+      buffer.append(textDecoder.decode(chunk, { stream: true }));
+    }
+  } catch {
+    // The process was killed or the container stopped; treat as EOF.
+  } finally {
+    buffer.close();
+  }
+};
