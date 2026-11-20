@@ -1,0 +1,71 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { AvatarField } from "#/components/settings/account/avatar-field.tsx";
+import { ChangeEmailDialog } from "#/components/settings/account/change-email-dialog.tsx";
+import { DeleteAccountDialog } from "#/components/settings/account/delete-account-dialog.tsx";
+import { NameForm } from "#/components/settings/account/name-form.tsx";
+import {
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+} from "#/components/settings/settings-page.tsx";
+import { Badge } from "#/components/ui/badge.tsx";
+import { currentUserQuery } from "#/lib/auth-user.ts";
+import { seo } from "#/lib/seo.ts";
+
+export const Route = createFileRoute("/_app/settings/profile")({
+  head: () => ({ meta: seo({ title: "Profile" }) }),
+  component: ProfilePage,
+});
+
+function ProfilePage() {
+  // Preloaded by the _app loader; reactive (Convex query), so every change
+  // below re-renders this page, the user menu and the dashboard greeting.
+  const { data: user } = useSuspenseQuery(currentUserQuery);
+  if (!user) {
+    return null;
+  }
+  const displayName = user.name?.trim() || user.email;
+
+  return (
+    <SettingsPage description="How you appear in Handoff." title="Profile">
+      <SettingsSection title="Personal info">
+        <div className="border-divider border-b py-3.5">
+          <AvatarField image={user.image ?? null} name={displayName} />
+        </div>
+        <div className="border-divider border-b py-3.5">
+          {/* key: reset the form when the name changes elsewhere. */}
+          <NameForm key={user.name} name={user.name ?? ""} />
+        </div>
+        <SettingsRow
+          description={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span className="text-foreground">{user.email}</span>
+              {user.emailVerified ? (
+                <Badge variant="green">Verified</Badge>
+              ) : (
+                <Badge>Unverified</Badge>
+              )}
+            </span>
+          }
+          title="Email"
+        >
+          <ChangeEmailDialog
+            email={user.email}
+            emailVerified={user.emailVerified}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Danger zone" tone="danger">
+        <SettingsRow
+          className="border-b-0"
+          description="Permanently delete your account and all of its data. This can't be undone."
+          title="Delete account"
+        >
+          <DeleteAccountDialog email={user.email} />
+        </SettingsRow>
+      </SettingsSection>
+    </SettingsPage>
+  );
+}

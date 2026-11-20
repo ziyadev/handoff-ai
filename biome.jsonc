@@ -17,5 +17,14 @@
       "!**/skills-lock.json",
       "!DESIGN.md"
     ]
-  }
+  },
+  "overrides": [
+    {
+      // Convex module filenames become `api.<fileName>` identifiers, so Convex
+      // projects use camelCase (and the Better Auth CLI writes
+      // `betterAuth/generatedSchema.ts`). Keep kebab-case everywhere else.
+      "includes": ["packages/backend/convex/**"],
+      "linter": { "rules": { "style": { "useFilenamingConvention": "off" } } }
+    }
+  ]
 }

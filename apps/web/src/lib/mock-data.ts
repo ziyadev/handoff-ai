@@ -43,40 +43,6 @@ export const entityColor = {
 
 export type EntityColor = keyof typeof entityColor;
 
-export interface Workspace {
-  color: EntityColor;
-  id: string;
-  name: string;
-  plan: "Pro" | "Free" | "Team";
-  unread: boolean;
-}
-
-export const workspaces: Workspace[] = [
-  {
-    id: "acme",
-    name: "Acme Robotics",
-    plan: "Pro",
-    color: "indigo",
-    unread: false,
-  },
-  {
-    id: "side",
-    name: "Side project",
-    plan: "Free",
-    color: "teal",
-    unread: true,
-  },
-  {
-    id: "labs",
-    name: "Handoff Labs",
-    plan: "Team",
-    color: "rose",
-    unread: false,
-  },
-];
-
-export const currentWorkspace = workspaces[0] as Workspace;
-
 export interface Counts {
   activeRuns: number;
   harnessDisconnected: boolean;
@@ -189,66 +155,6 @@ export const agents: MockAgent[] = [
     ],
   },
 ];
-
-export interface MockTeam {
-  color: EntityColor;
-  defaultOpen: boolean;
-  id: string;
-  name: string;
-  triage: number;
-}
-
-export const teams: MockTeam[] = [
-  {
-    id: "platform",
-    name: "Platform",
-    color: "indigo",
-    triage: 2,
-    defaultOpen: true,
-  },
-  {
-    id: "growth",
-    name: "Growth",
-    color: "rose",
-    triage: 0,
-    defaultOpen: false,
-  },
-  { id: "infra", name: "Infra", color: "teal", triage: 1, defaultOpen: false },
-];
-
-export type Favorite =
-  | {
-      kind: "thread";
-      id: string;
-      key: string;
-      title: string;
-      status: ThreadStatus;
-    }
-  | { kind: "project"; id: string; title: string; color: EntityColor }
-  | { kind: "view"; id: string; title: string }
-  | { kind: "folder"; id: string; title: string; count: number };
-
-export const favorites: Favorite[] = [
-  {
-    kind: "thread",
-    id: "f1",
-    key: "HND-42",
-    title: "Fix OAuth refresh loop",
-    status: "progress",
-  },
-  { kind: "project", id: "f2", title: "Web app", color: "blue" },
-  { kind: "view", id: "f3", title: "My open PRs" },
-  { kind: "folder", id: "f4", title: "Launch week", count: 2 },
-];
-
-export const usage = {
-  minutesUsed: 1240,
-  minutesTotal: 2000,
-  plan: "Pro trial",
-  daysLeft: 9,
-  tokens: "18.4M",
-  cost: "$212.40",
-} as const;
 
 export interface MockNotification {
   body: string;
@@ -434,8 +340,6 @@ export const dashboardStats: DashboardStat[] = [
   },
   { label: "Failed runs", value: "1", delta: "needs attention", tone: "bad" },
 ];
-
-export const changelogTeaser = "Codex and Cursor harnesses, plus a usage meter";
 
 const WHITESPACE = /\s+/u;
 

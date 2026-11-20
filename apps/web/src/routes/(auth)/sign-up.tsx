@@ -14,11 +14,18 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { MIN_PASSWORD_LENGTH, signUpSchema } from "#/lib/auth-schemas.ts";
+import { canonicalLink, seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/(auth)/sign-up")({
   validateSearch: z.object({ redirect: z.string().optional() }),
   beforeLoad: redirectIfAuthenticated,
-  head: () => ({ meta: [{ title: "Create account · Handoff AI" }] }),
+  head: () => ({
+    meta: seo({
+      title: "Create account",
+      description: "Create a Handoff AI account and start handing off work.",
+    }),
+    links: [canonicalLink("/sign-up")],
+  }),
   component: SignUpPage,
 });
 

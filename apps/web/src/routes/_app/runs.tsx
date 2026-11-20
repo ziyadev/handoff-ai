@@ -2,8 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { HistoryIcon } from "lucide-react";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { seo } from "#/lib/seo.ts";
 
-export const Route = createFileRoute("/_app/runs")({ component: RunsPage });
+export const Route = createFileRoute("/_app/runs")({
+  head: () => ({ meta: seo({ title: "Runs" }) }),
+  component: RunsPage,
+});
 
 function RunsPage() {
   return (

@@ -15,6 +15,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+/** Settings sub-pages (DESIGN.md 10.2). */
+export type SettingsPath =
+  | "/settings/profile"
+  | "/settings/preferences"
+  | "/settings/appearance"
+  | "/settings/security"
+  | "/settings/workspace"
+  | "/settings/members"
+  | "/settings/permissions";
+
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
   | "/dashboard"
@@ -27,7 +37,8 @@ export type AppPath =
   | "/agents"
   | "/harnesses"
   | "/views"
-  | "/settings";
+  | "/settings"
+  | SettingsPath;
 
 export interface NavItem {
   /** Second key of the `G`-then-key chord (DESIGN.md 8.3). */
@@ -72,7 +83,7 @@ export const workspaceNav: NavItem[] = [
 export const settingsNav: NavItem = {
   label: "Settings",
   icon: SettingsIcon,
-  to: "/settings",
+  to: "/settings/workspace",
   goKey: "s",
 };
 
@@ -96,6 +107,13 @@ export const pageTitle: Record<AppPath, string> = {
   "/harnesses": "Harnesses",
   "/views": "Views",
   "/settings": "Settings",
+  "/settings/profile": "Profile",
+  "/settings/preferences": "Preferences",
+  "/settings/appearance": "Appearance",
+  "/settings/security": "Security",
+  "/settings/workspace": "General",
+  "/settings/members": "Members",
+  "/settings/permissions": "Permissions",
 };
 
 /** Placeholder action for things that don't exist yet. */

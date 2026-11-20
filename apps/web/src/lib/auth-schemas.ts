@@ -32,3 +32,27 @@ export const resetPasswordSchema = z.object({
 });
 
 export const PASSWORDS_DONT_MATCH = "Passwords don't match";
+
+const name = z
+  .string()
+  .trim()
+  .min(1, "Enter your name")
+  .max(80, "Name is too long");
+
+// Account settings (/settings/profile, /settings/security).
+export const profileNameSchema = z.object({ name });
+
+export const changeEmailSchema = z.object({ newEmail: email });
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Enter your current password"),
+  newPassword,
+  confirmPassword: z.string().min(1, "Confirm your new password"),
+  revokeOtherSessions: z.boolean(),
+});
+
+// "Type your email" is checked by a field-level validator (needs the user's email).
+export const deleteAccountSchema = z.object({
+  confirmEmail: z.string().min(1, "Type your email to confirm"),
+  password: z.string().min(1, "Enter your password"),
+});

@@ -1,0 +1,458 @@
+import type { api } from "@handoff/backend/convex/_generated/api";
+import {
+  OWNER_ROLE,
+  parseRoleList,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+} from "@handoff/backend/convex/permissions";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import type { FunctionReturnType } from "convex/server";
+import {
+  ChevronDownIcon,
+  CrownIcon,
+  EllipsisIcon,
+  MailIcon,
+  UserPlusIcon,
+} from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { z } from "zod";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
+import {
+  SettingsPage,
+  SettingsPanel,
+  SettingsSection,
+} from "#/components/settings/settings-page.tsx";
+import type { RoleOption } from "#/components/settings/workspace/invite-dialog.tsx";
+import { InviteDialog } from "#/components/settings/workspace/invite-dialog.tsx";
+import { Badge } from "#/components/ui/badge.tsx";
+import { Button } from "#/components/ui/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu.tsx";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { authClient } from "#/lib/auth-client.ts";
+import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { seo } from "#/lib/seo.ts";
+import type { ActiveWorkspace } from "#/lib/workspace.ts";
+import {
+  activeWorkspaceQuery,
+  membersQuery,
+  rolesQuery,
+  useActiveWorkspace,
+} from "#/lib/workspace.ts";
+
+export const Route = createFileRoute("/_app/settings/members")({
+  validateSearch: z.object({ invite: z.boolean().optional() }),
+  head: () => ({ meta: seo({ title: "Members" }) }),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+      context.queryClient.ensureQueryData(membersQuery),
+    ]),
+  component: MembersPage,
+});
+
+type MembersData = NonNullable<
+  FunctionReturnType<typeof api.workspaces.members>
+>;
+type Member = MembersData["members"][number];
+type Invitation = NonNullable<MembersData["invitations"]>[number];
+
+const roleLabel = (role: string) =>
+  parseRoleList(role)
+    .map((name) => ROLE_LABELS[name] ?? name)
+    .join(", ");
+
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const expiryText = (expiresAt: number) => {
+  const days = Math.ceil((expiresAt - Date.now()) / DAY_MS);
+  if (days <= 0) {
+    return "expired";
+  }
+  return days === 1 ? "expires in 1 day" : `expires in ${days} days`;
+};
+
+const RolePicker = ({
+  member,
+  roleOptions,
+  organizationId,
+}: {
+  member: Member;
+  organizationId: string;
+  roleOptions: RoleOption[];
+}) => {
+  const changeRole = useCallback(
+    async (value: string) => {
+      if (value === member.role) {
+        return;
+      }
+      const { error } = await authClient.organization.updateMemberRole({
+        memberId: member.memberId,
+        role: value as "owner",
+        organizationId,
+      });
+      if (error) {
+        toast.error(authErrorMessage(error));
+        return;
+      }
+      toast.success(`${member.name} is now ${roleLabel(value)}`);
+    },
+    [member.memberId, member.name, member.role, organizationId]
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Change role for ${member.name}`}
+        className="hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6.5 items-center gap-1.5 rounded-md border px-[7px] text-sm transition-colors"
+      >
+        {roleLabel(member.role)}
+        <ChevronDownIcon className="text-fg-4 size-3" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[260px]">
+        <DropdownMenuRadioGroup onValueChange={changeRole} value={member.role}>
+          {roleOptions.map((option) => (
+            <DropdownMenuRadioItem
+              className="h-auto items-start py-1.5"
+              key={option.value}
+              value={option.value}
+            >
+              <span className="flex flex-col">
+                <span>{option.label}</span>
+                <span className="text-fg-3 text-xs">
+                  {ROLE_DESCRIPTIONS[option.value] ?? "Custom role"}
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+interface MemberRowProps {
+  canManage: boolean;
+  member: Member;
+  roleOptions: RoleOption[];
+  viewerIsOwner: boolean;
+  workspace: ActiveWorkspace;
+}
+
+// DESIGN.md 10.3 panel list row: avatar, name + email, role pill, "…" menu.
+const MemberRow = ({
+  member,
+  workspace,
+  canManage,
+  viewerIsOwner,
+  roleOptions,
+}: MemberRowProps) => {
+  const isOwner = parseRoleList(member.role).includes(OWNER_ROLE);
+  // Owners can only be changed by owners; nobody edits their own role here.
+  const canEditThis =
+    canManage && !member.isViewer && (!isOwner || viewerIsOwner);
+  const canLeave = member.isViewer && !workspace.personal;
+
+  const remove = useCallback(async () => {
+    const { error } = await authClient.organization.removeMember({
+      memberIdOrEmail: member.memberId,
+      organizationId: workspace.id,
+    });
+    if (error) {
+      toast.error(authErrorMessage(error));
+      return;
+    }
+    toast.success(`Removed ${member.name}`);
+  }, [member.memberId, member.name, workspace.id]);
+
+  const leave = useCallback(async () => {
+    const { error } = await authClient.organization.leave({
+      organizationId: workspace.id,
+    });
+    if (error) {
+      toast.error(authErrorMessage(error));
+      return;
+    }
+    toast.success(`You left ${workspace.name}`);
+  }, [workspace.id, workspace.name]);
+
+  let rolePill = (
+    <span className="text-fg-2 inline-flex h-6.5 items-center px-[7px] text-sm">
+      {roleLabel(member.role)}
+    </span>
+  );
+  if (isOwner && !canEditThis) {
+    rolePill = (
+      <span className="text-fg-2 inline-flex h-6.5 items-center gap-1.5 px-[7px] text-sm">
+        <CrownIcon className="text-amber size-[13px]" />
+        Owner
+      </span>
+    );
+  } else if (canEditThis) {
+    rolePill = (
+      <RolePicker
+        member={member}
+        organizationId={workspace.id}
+        roleOptions={roleOptions}
+      />
+    );
+  }
+
+  const hasMenu = canEditThis || canLeave;
+
+  return (
+    <li className="group/member border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
+      <UserAvatar image={member.image} name={member.name} size={26} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-base font-medium">
+          {member.name || member.email}
+          {member.isViewer ? (
+            <span className="text-fg-3 font-normal"> (you)</span>
+          ) : null}
+        </div>
+        <div className="text-fg-3 truncate text-xs">
+          {member.email} · joined {dateFormat.format(member.createdAt)}
+        </div>
+      </div>
+      {rolePill}
+      {hasMenu ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              aria-label={`Options for ${member.name}`}
+              className="opacity-60 group-hover/member:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+              size="icon-sm"
+              variant="ghost"
+            >
+              <EllipsisIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuGroup>
+              {canLeave ? (
+                <DropdownMenuItem onSelect={leave} variant="destructive">
+                  Leave workspace
+                </DropdownMenuItem>
+              ) : null}
+              {canEditThis ? (
+                <DropdownMenuItem onSelect={remove} variant="destructive">
+                  Remove from workspace
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <span className="size-6.5" />
+      )}
+    </li>
+  );
+};
+
+const InviteRow = ({
+  invitation,
+  organizationId,
+}: {
+  invitation: Invitation;
+  organizationId: string;
+}) => {
+  const [pending, setPending] = useState<"resend" | "cancel" | null>(null);
+  const resend = useCallback(async () => {
+    setPending("resend");
+    const { error } = await authClient.organization.inviteMember({
+      email: invitation.email,
+      role: invitation.role as "owner",
+      organizationId,
+      resend: true,
+    });
+    setPending(null);
+    if (error) {
+      toast.error(authErrorMessage(error));
+      return;
+    }
+    toast.success(`Invitation re-sent to ${invitation.email}`);
+  }, [invitation.email, invitation.role, organizationId]);
+  const cancel = useCallback(async () => {
+    setPending("cancel");
+    const { error } = await authClient.organization.cancelInvitation({
+      invitationId: invitation.id,
+    });
+    setPending(null);
+    if (error) {
+      toast.error(authErrorMessage(error));
+      return;
+    }
+    toast.success(`Cancelled the invitation for ${invitation.email}`);
+  }, [invitation.email, invitation.id]);
+  const expired = invitation.expiresAt <= Date.now();
+
+  return (
+    <li className="border-divider flex min-h-[52px] flex-wrap items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
+      <span className="border-border-strong text-fg-4 grid size-[26px] place-items-center rounded-full border-[1.3px] border-dashed">
+        <MailIcon className="size-3" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-base font-medium">{invitation.email}</div>
+        <div className="text-fg-3 truncate text-xs">
+          {roleLabel(invitation.role)} · invited by {invitation.inviterName} ·{" "}
+          {expiryText(invitation.expiresAt)}
+        </div>
+      </div>
+      {/* Below 640px the actions wrap under the email, aligned to its text. */}
+      <div className="flex items-center gap-2 max-sm:basis-full max-sm:pl-9">
+        <Badge variant="amber">{expired ? "Expired" : "Invited"}</Badge>
+        <Button
+          disabled={pending !== null}
+          onClick={resend}
+          size="sm"
+          variant="secondary"
+        >
+          {pending === "resend" ? "Sending…" : "Resend"}
+        </Button>
+        <Button
+          disabled={pending !== null}
+          onClick={cancel}
+          size="sm"
+          variant="ghost"
+        >
+          Cancel
+        </Button>
+      </div>
+    </li>
+  );
+};
+
+const useRoleOptions = (workspace: ActiveWorkspace | null): RoleOption[] => {
+  const { data } = useQuery(rolesQuery);
+  return useMemo(() => {
+    const viewerIsOwner = workspace
+      ? parseRoleList(workspace.role).includes(OWNER_ROLE)
+      : false;
+    const options = (data?.roles ?? [])
+      // Only owners hand out ownership, and never in a personal workspace.
+      .filter(
+        (role) =>
+          role.role !== OWNER_ROLE || (viewerIsOwner && !workspace?.personal)
+      )
+      .map((role) => ({ value: role.role, label: role.label }));
+    return options;
+  }, [data, workspace]);
+};
+
+function MembersPage() {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { workspace } = useActiveWorkspace();
+  const { data } = useQuery(membersQuery);
+  const roleOptions = useRoleOptions(workspace);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const open = inviteOpen || search.invite === true;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setInviteOpen(next);
+      if (!next && search.invite) {
+        navigate({ search: {}, replace: true });
+      }
+    },
+    [navigate, search.invite]
+  );
+  const openInvite = useCallback(() => setInviteOpen(true), []);
+
+  if (!(workspace && data)) {
+    return (
+      <SettingsPage
+        description="People with access to this workspace."
+        title="Members"
+      >
+        <Skeleton className="h-40 w-full" />
+      </SettingsPage>
+    );
+  }
+
+  const canInvite = workspace.capabilities.includes("member:invite");
+  const canManage = workspace.capabilities.includes("member:manage");
+  const viewerIsOwner = parseRoleList(workspace.role).includes(OWNER_ROLE);
+  const count = data.members.length;
+  const inviteRoleOptions = roleOptions.filter(
+    (option) => option.value !== OWNER_ROLE || viewerIsOwner
+  );
+
+  return (
+    <SettingsPage
+      actions={
+        canInvite ? (
+          <Button onClick={openInvite}>
+            <UserPlusIcon />
+            Invite member
+          </Button>
+        ) : null
+      }
+      description={`${count} ${count === 1 ? "person has" : "people have"} access to ${workspace.name}.`}
+      title="Members"
+    >
+      <SettingsSection title="People">
+        <SettingsPanel>
+          <ul>
+            {data.members.map((member) => (
+              <MemberRow
+                canManage={canManage}
+                key={member.memberId}
+                member={member}
+                roleOptions={roleOptions}
+                viewerIsOwner={viewerIsOwner}
+                workspace={workspace}
+              />
+            ))}
+          </ul>
+        </SettingsPanel>
+      </SettingsSection>
+
+      {data.invitations ? (
+        <SettingsSection
+          description="Invites expire after 7 days. Resending extends them."
+          title={`Pending invites (${data.invitations.length})`}
+        >
+          {data.invitations.length > 0 ? (
+            <SettingsPanel>
+              <ul>
+                {data.invitations.map((invitation) => (
+                  <InviteRow
+                    invitation={invitation}
+                    key={invitation.id}
+                    organizationId={workspace.id}
+                  />
+                ))}
+              </ul>
+            </SettingsPanel>
+          ) : (
+            <p className="text-fg-3 mt-3 text-sm">No pending invites.</p>
+          )}
+        </SettingsSection>
+      ) : null}
+
+      {canInvite ? (
+        <InviteDialog
+          onOpenChange={setOpen}
+          open={open}
+          organizationId={workspace.id}
+          roleOptions={inviteRoleOptions}
+          workspaceName={workspace.name}
+        />
+      ) : null}
+    </SettingsPage>
+  );
+}

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { AppSidebar } from "#/components/app-sidebar.tsx";
 import { CommandPalette } from "#/components/command-palette.tsx";
 import { AgentAvatar, UserAvatar } from "#/components/entity-avatars.tsx";
@@ -60,14 +61,15 @@ import {
 } from "#/components/ui/tooltip.tsx";
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
+import { useAppearance } from "#/lib/appearance.ts";
 import type { LiveRun } from "#/lib/mock-data.ts";
 import {
   counts,
-  currentWorkspace,
   harnessHue,
   liveRuns,
   notifications,
 } from "#/lib/mock-data.ts";
+import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
   children: ReactNode;
@@ -98,19 +100,32 @@ const isAppPath = (pathname: string): pathname is AppPath =>
   pathname in pageTitle;
 
 // DESIGN.md 8.6: crumbs start on the gutter; below 640px only the page shows.
+// Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1).
 const TopBreadcrumbs = () => {
   const { pathname } = useLocation();
   const title = isAppPath(pathname) ? pageTitle[pathname] : "Home";
+  const inSettings = pathname.startsWith("/settings/");
+  const { workspace } = useActiveWorkspace();
 
   return (
     <Breadcrumb className="min-w-0 flex-1">
       <BreadcrumbList>
         <BreadcrumbItem className="max-sm:hidden">
           <BreadcrumbLink asChild>
-            <Link to="/dashboard">{currentWorkspace.name}</Link>
+            <Link to="/dashboard">{workspace?.name ?? "Workspace"}</Link>
           </BreadcrumbLink>
         </BreadcrumbItem>
         <BreadcrumbSeparator className="max-sm:hidden" />
+        {inSettings ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link to="/settings/profile">Settings</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
         <BreadcrumbItem>
           <BreadcrumbPage>{title}</BreadcrumbPage>
         </BreadcrumbItem>
@@ -429,7 +444,17 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
-  const newThread = useCallback(() => notBuiltYet("New thread"), []);
+  // Gated by the role's thread:create capability (Settings > Permissions).
+  const canCreateThread = useCan("thread:create");
+  const newThread = useCallback(() => {
+    if (canCreateThread) {
+      notBuiltYet("New thread");
+    } else {
+      toast.error("Your role in this workspace can't create threads.");
+    }
+  }, [canCreateThread]);
+  // Keeps the stored accent / density applied app-wide (Settings > Appearance).
+  useAppearance();
 
   // The sidebar help popover asks for the shortcuts dialog through an event so
   // it does not need the shell's state threaded through every row.

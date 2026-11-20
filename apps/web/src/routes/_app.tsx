@@ -9,6 +9,8 @@ import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
 // Signed-out visitors are redirected to /sign-in?redirect=<path>.
 export const Route = createFileRoute("/_app")({
   beforeLoad: requireAuth,
+  // The signed-in app is never indexed.
+  head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
   // Preload the user (SSR with the session token) so the shell and pages can
   // read it with useCurrentUser() without suspending.
   loader: ({ context }) =>

@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRightIcon } from "lucide-react";
+import { Logo } from "#/components/brand/logo.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { LandingPreview } from "#/components/landing-preview.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
@@ -7,8 +8,12 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import type { HarnessName } from "#/lib/mock-data.ts";
 import { harnessHue } from "#/lib/mock-data.ts";
+import { canonicalLink, seo } from "#/lib/seo.ts";
 
-export const Route = createFileRoute("/")({ component: LandingPage });
+export const Route = createFileRoute("/")({
+  head: () => ({ meta: seo(), links: [canonicalLink("/")] }),
+  component: LandingPage,
+});
 
 const namedHarnesses: HarnessName[] = [
   "Claude Code",
@@ -34,11 +39,12 @@ function LandingPage() {
     <div className="bg-background text-foreground h-dvh overflow-y-auto">
       <header className="bg-background/80 sticky top-0 z-10 border-b backdrop-blur">
         <div className="max-nav:px-4 mx-auto flex h-14 max-w-[1160px] items-center gap-6 px-6">
-          <Link className="flex items-center gap-2" to="/">
-            <span className="bg-foreground text-fg-inv grid size-[22px] place-items-center rounded-[28%] text-[11px] font-semibold">
-              H
-            </span>
-            <span className="text-base font-semibold">Handoff AI</span>
+          <Link
+            aria-label="Handoff AI home"
+            className="flex items-center rounded-md outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
+            to="/"
+          >
+            <Logo />
           </Link>
           <nav aria-label="Site" className="max-nav:hidden flex gap-6">
             {navLinks.map((link) => (

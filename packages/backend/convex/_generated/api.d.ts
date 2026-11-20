@@ -9,11 +9,17 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as avatars from "../avatars.js";
 import type * as email from "../email.js";
 import type * as http from "../http.js";
 import type * as migrations from "../migrations.js";
+import type * as permissions from "../permissions.js";
+import type * as preferenceFields from "../preferenceFields.js";
+import type * as preferences from "../preferences.js";
+import type * as profile from "../profile.js";
 import type * as ratelimits from "../ratelimits.js";
 import type * as threads from "../threads.js";
+import type * as workspaces from "../workspaces.js";
 
 import type {
   ApiFromModules,
@@ -23,11 +29,17 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  avatars: typeof avatars;
   email: typeof email;
   http: typeof http;
   migrations: typeof migrations;
+  permissions: typeof permissions;
+  preferenceFields: typeof preferenceFields;
+  preferences: typeof preferences;
+  profile: typeof profile;
   ratelimits: typeof ratelimits;
   threads: typeof threads;
+  workspaces: typeof workspaces;
 }>;
 
 /**
@@ -57,7 +69,7 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  betterAuth: import("@convex-dev/better-auth/_generated/component.js").ComponentApi<"betterAuth">;
+  betterAuth: import("../betterAuth/_generated/component.js").ComponentApi<"betterAuth">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;
   migrations: import("@convex-dev/migrations/_generated/component.js").ComponentApi<"migrations">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;

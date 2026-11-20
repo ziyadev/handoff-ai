@@ -26,6 +26,10 @@ dist-ssr
 
 # claude code (personal settings)
 .claude/settings.local.json
+.claude/launch.json
+
+# local test credentials
+TEST_ACCOUNTS.local.md
 
 # logs & os
 *.log

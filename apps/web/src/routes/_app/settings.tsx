@@ -1,20 +1,21 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { SettingsIcon } from "lucide-react";
-import { AppPage } from "#/components/app-page.tsx";
-import { EmptyState } from "#/components/empty-state.tsx";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { SettingsNav } from "#/components/settings/settings-nav.tsx";
+import { seo } from "#/lib/seo.ts";
 
+// DESIGN.md 10.1: the main sidebar stays; settings adds an inner 220px nav
+// column and renders each section as its own child route.
 export const Route = createFileRoute("/_app/settings")({
-  component: SettingsPage,
+  head: () => ({ meta: seo({ title: "Settings" }) }),
+  component: SettingsLayout,
 });
 
-function SettingsPage() {
+function SettingsLayout() {
   return (
-    <AppPage title="Settings">
-      <EmptyState
-        description="Workspace, members, billing, harnesses and preferences will live here."
-        icon={SettingsIcon}
-        title="Settings aren't built yet"
-      />
-    </AppPage>
+    <div className="max-nav:grid-cols-[minmax(0,1fr)] max-nav:grid-rows-[auto_minmax(0,1fr)] grid h-full grid-cols-[220px_minmax(0,1fr)]">
+      <SettingsNav />
+      <div className="min-w-0 overflow-y-auto">
+        <Outlet />
+      </div>
+    </div>
   );
 }

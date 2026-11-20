@@ -2,29 +2,23 @@ import { useNavigate } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeftRightIcon,
-  BookOpenIcon,
-  BotIcon,
-  CreditCardIcon,
   GitPullRequestIcon,
   HandIcon,
   KeyboardIcon,
-  LifeBuoyIcon,
   LinkIcon,
   MonitorIcon,
   MoonIcon,
+  PaletteIcon,
   PanelLeftIcon,
   PauseIcon,
   PlayIcon,
   PlugZapIcon,
   PlusIcon,
-  SparklesIcon,
   SquarePenIcon,
   SunIcon,
-  UserPlusIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useCallback } from "react";
-import { toast } from "sonner";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import type { AppPath, NavItem } from "#/components/nav-items.ts";
 import { goTargets, notBuiltYet } from "#/components/nav-items.ts";
 import { StatusIcon } from "#/components/status-icon.tsx";
@@ -40,7 +34,7 @@ import {
 } from "#/components/ui/command.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
-import { agents, harnessHue, recentThreads } from "#/lib/mock-data.ts";
+import { recentThreads } from "#/lib/mock-data.ts";
 import type { ThemePreference } from "#/lib/theme.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 
@@ -123,15 +117,8 @@ const agentCommands: SimpleCommand[] = [
 
 const workspaceCommands: SimpleCommand[] = [
   { label: "Switch workspace…", icon: ArrowLeftRightIcon, keys: ["⌘⌃1–9"] },
-  { label: "Invite people", icon: UserPlusIcon },
-  { label: "Billing & usage", icon: CreditCardIcon, to: "/settings" },
+  { label: "Members", icon: UsersIcon, to: "/settings/members" },
   { label: "Copy workspace URL", icon: LinkIcon },
-];
-
-const helpCommands: SimpleCommand[] = [
-  { label: "Docs", icon: BookOpenIcon },
-  { label: "What's new", icon: SparklesIcon },
-  { label: "Contact support", icon: LifeBuoyIcon },
 ];
 
 const themeCommands: {
@@ -199,17 +186,6 @@ export const CommandPalette = ({
         </CommandGroup>
 
         <CommandGroup heading="Agents">
-          {agents.map((agent) => (
-            <CommandItem
-              key={agent.id}
-              onSelect={run(() => navigate({ to: "/agents" }))}
-              value={`open agent ${agent.name}`}
-            >
-              <AgentAvatar hue={harnessHue[agent.harness]} size={16} />
-              Open {agent.name}
-              <CommandShortcut>{agent.harness}</CommandShortcut>
-            </CommandItem>
-          ))}
           {agentCommands.map((command) => (
             <PlaceholderCommand
               command={command}
@@ -261,10 +237,10 @@ export const CommandPalette = ({
             <Keys keys={["["]} />
           </CommandItem>
           <CommandItem
-            onSelect={run(() => toast("Compact density isn't built yet"))}
+            onSelect={run(() => navigate({ to: "/settings/appearance" }))}
           >
-            <BotIcon />
-            Compact density
+            <PaletteIcon />
+            Appearance settings
           </CommandItem>
         </CommandGroup>
 
@@ -274,13 +250,6 @@ export const CommandPalette = ({
             Keyboard shortcuts
             <Keys keys={["?"]} />
           </CommandItem>
-          {helpCommands.map((command) => (
-            <PlaceholderCommand
-              command={command}
-              key={command.label}
-              onDone={close}
-            />
-          ))}
         </CommandGroup>
       </CommandList>
       <CommandFooter>

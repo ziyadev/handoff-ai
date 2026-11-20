@@ -12,6 +12,7 @@ import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { DEFAULT_AUTHED_PATH } from "#/lib/auth-guard.ts";
 import { forgotPasswordSchema } from "#/lib/auth-schemas.ts";
+import { seo } from "#/lib/seo.ts";
 
 const RESEND_COOLDOWN_SECONDS = 30;
 const VERIFY_CALLBACK_URL = "/verify-email?verified=true";
@@ -34,7 +35,7 @@ export const Route = createFileRoute("/(auth)/verify-email")({
     verified: verifiedFlag,
     error: z.string().optional(),
   }),
-  head: () => ({ meta: [{ title: "Verify email · Handoff AI" }] }),
+  head: () => ({ meta: seo({ title: "Verify email", noindex: true }) }),
   component: VerifyEmailPage,
 });
 

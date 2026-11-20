@@ -29,8 +29,10 @@ import {
   harnessHue,
   recentThreads,
 } from "#/lib/mock-data.ts";
+import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/dashboard")({
+  head: () => ({ meta: seo({ title: "Dashboard" }) }),
   component: DashboardPage,
 });
 

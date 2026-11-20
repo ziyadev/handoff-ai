@@ -398,3 +398,65 @@
     animation-duration: 120ms !important;
   }
 }
+
+/* Settings > Appearance (DESIGN.md 10.4). `data-*` attributes on <html> are set by
+   lib/appearance.ts before paint and on change. */
+
+/* Alternate accents from DESIGN.md 2.1 (indigo is the default in :root / .dark). */
+[data-accent="blue"] {
+  --primary: #2f6cd4;
+}
+.dark[data-accent="blue"] {
+  --primary: #74a7f0;
+}
+[data-accent="violet"] {
+  --primary: #7348cc;
+}
+.dark[data-accent="violet"] {
+  --primary: #ae93f0;
+}
+[data-accent="teal"] {
+  --primary: #1a7f7a;
+}
+.dark[data-accent="teal"] {
+  --primary: #5cc4ba;
+}
+[data-accent="rose"] {
+  --primary: #b93d68;
+}
+.dark[data-accent="rose"] {
+  --primary: #ec8dae;
+}
+[data-accent="graphite"] {
+  --primary: #34332f;
+}
+.dark[data-accent="graphite"] {
+  --primary: #d9d6cf;
+}
+[data-accent]:not([data-accent="indigo"]) {
+  --ring: var(--primary);
+  --sidebar-primary: var(--primary);
+  --sidebar-ring: var(--primary);
+  --chart-1: var(--primary);
+}
+
+/* Density: sidebar rows 26px, list rows 34px (DESIGN.md 3.3). */
+[data-sidebar-density="compact"] {
+  --sidebar-row: 26px;
+}
+[data-sidebar-density="compact"] [data-slot="sidebar-menu-button"],
+[data-sidebar-density="compact"] [data-slot="sidebar-menu-sub-button"] {
+  height: var(--sidebar-row);
+}
+[data-density="compact"] {
+  --row-h: 34px;
+  --card-pad: 8px;
+}
+
+/* Motion: "Reduce motion" mirrors the prefers-reduced-motion rule above. */
+[data-motion="reduce"] *,
+[data-motion="reduce"] *::before,
+[data-motion="reduce"] *::after {
+  transition-duration: 120ms !important;
+  animation-duration: 120ms !important;
+}

@@ -1,10 +1,18 @@
 import { convexClient } from "@convex-dev/better-auth/client/plugins";
+import { ac, roles } from "@handoff/backend/convex/permissions";
+import { organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 
 // Same-origin client: requests go to /api/auth/* on the web app, which proxies
 // them to Convex (routes/api/auth/$.ts). No crossDomain plugin with Start.
+// organizationClient: workspaces (Better Auth organizations) with the shared
+// access control from packages/backend/convex/permissions.ts. Reads go through
+// reactive Convex queries (lib/workspace.ts); writes through these endpoints.
 export const authClient = createAuthClient({
-  plugins: [convexClient()],
+  plugins: [
+    convexClient(),
+    organizationClient({ ac, roles, dynamicAccessControl: { enabled: true } }),
+  ],
 });
 
 /**

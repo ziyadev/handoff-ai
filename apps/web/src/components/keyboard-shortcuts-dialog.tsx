@@ -19,7 +19,6 @@ const general: Shortcut[] = [
   { label: "New thread", keys: ["C"] },
   { label: "Toggle sidebar", keys: ["["] },
   { label: "Keyboard shortcuts", keys: ["?"] },
-  { label: "Favorite current page", keys: ["Alt", "F"] },
   { label: "Open user menu", keys: ["⌘", "⇧", "U"] },
 ];
 

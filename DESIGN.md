@@ -538,7 +538,7 @@ Body line-height is 1.45. Long-form text (descriptions, comments) uses 1.55–1.
   - Top: `p-2 pb-1`. The workspace switcher button is `flex items-center gap-2 w-full px-1.5 py-[5px] rounded-md hover:bg-surface-3`, with a 22px logo tile + `font-semibold text-base` name + `ChevronsUpDown` 14px.
   - Scroll area: `flex-1 overflow-y-auto px-2 pt-1 pb-3 scrollbar-none` (no visible scrollbar).
   - Groups: `mt-3.5`. The header is `h-6 px-2 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`, with a hover-only `+` icon button on the right.
-  - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding the usage meter, Invite / Help / What's new rows and the user row (avatar with green presence dot, name, chevrons) that opens the **only** user menu (§8.4).
+  - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding the Settings row and the user row (avatar with green presence dot, name, chevrons) that opens the **only** user menu (§8.4).
 - **Top bar:** `h-[46px] shrink-0 flex items-center gap-1.5 pl-6 pr-3 border-b bg-background relative z-[5]`.
   - Breadcrumbs: `text-sm text-fg-2`, items `hover:text-foreground`, current `text-foreground font-medium`, separator `/` in `text-fg-4 text-xs`, gap 8px. The **first crumb starts exactly on the gutter**, with no padding or hover fill.
   - Right cluster: search trigger, run-activity indicator, notifications bell (accent dot badge), `+ New ▾` secondary small button. **No user avatar here** (removed, see §8.2): the single user menu lives in the sidebar footer row (§8.4), so workspace scope (top-left) and personal scope (bottom-left) never compete with a second menu in the top bar.
@@ -886,13 +886,8 @@ Row recipe: §5.5 `SidebarMenuButton` (30px tall, 16px icon in `text-fg-4`, `fon
 │ WORKSPACE                               ⌄       │
 │  Threads · Projects · Agents · Harnesses        │
 │  Runs · Views · More ▸                          │
-│                                                 │
-│ FAVORITES                        [FolderPlus] + │
-│ AGENTS (captain-style, threads nested)        + │
-│ TEAMS                                         + │
 ├ FOOTER  px-2 pt-1.5 pb-2 border-t ──────────────┤
-│ usage meter card                                │
-│ Invite people · Help & docs · What's new ●      │
+│ Settings                                  G S   │
 │ (YM) Yuzu Malik  · Acme          ⌃             │  ← user menu (8.4)
 └─────────────────────────────────────────────────┘
 ```
@@ -925,54 +920,22 @@ Row recipe: §5.5 `SidebarMenuButton` (30px tall, 16px icon in `text-fg-4`, `fon
 
 **More** opens a popover (§5.12) holding: Members `users`, Automations `workflow`, Repositories `git-branch`, Machines `server`, Integrations `plug`, Analytics `chart-no-axes-column`. A separator follows, then "Customize sidebar…" `sliders-horizontal`.
 
-#### FAVORITES
-- Shown only when the user has at least one favorite.
-- The header has two hover buttons: `FolderPlus` (new folder) and `+`.
-- Each item uses its entity glyph: a thread uses the `StatusIcon` plus a mono key, a project its tinted tile, a view `layers`, an agent its agent-avatar square.
-- On hover, a 22px `X` replaces the right-hand meta.
-- Folders use `folder` / `folder-open` and are collapsible.
-- Drag-reorder shows a 2px `bg-brand` drop line.
-- Mock: `★ HND-42 Fix OAuth refresh loop` (running dot), `▣ Web app` project, `Layers My open PRs`, `📁 Launch week` folder (2).
-
-#### AGENTS (Capy "Captains" pattern, collapsible, header hover `+` = "Create agent")
-- Row: agent avatar (rounded-md tinted square, harness hue), name, then on the right either an accent unread pill or the count of live runs in `text-fg-3`.
-- Status overlay: a 6px dot at the bottom-right of the avatar with a `0 0 0 2px var(--sidebar)` ring. Green = idle/online, amber pulse = running, red = error, gray = offline.
-- Expanded rows show up to 5 child threads (`SidebarMenuSub`). Each child has the `StatusIcon`, a truncated title, and a relative time (`now`, `4m`, `2h`) in `text-2xs text-fg-3`. A "Show all (14)" row follows.
-- Hover actions: `…` (Pause agent, Open runs, Configure, Copy ID) and `+` (New thread for this agent).
-- Mock agents:
-  - Claude Code · `web-builder` (orange): running, 2 threads.
-  - Codex · `api-worker` (teal): unread pill 1.
-  - Cursor · `ui-polish` (blue): idle.
-  - Devin · `migrations` (violet): error.
-
-#### TEAMS (Linear "Your teams")
-- Team row: 18px tinted tile (§5.5 project recipe), name, and a `ChevronRight` that rotates when open.
-- Hover actions: `…` (Team settings, Copy link, Leave team, Hide from sidebar).
-- Children: Triage `inbox` (count), Threads `messages-square`, Projects `folder-kanban`, Runs `history`, Views `layers`.
-- Mock: Platform (indigo, open), Growth (rose), Infra (teal).
+The sidebar has no Favorites, Agents or Teams sections. Agents are reached through the **Agents** link in the Workspace group (`G G`), with no nested agent threads. Favorites and team trees are out of scope for now.
 
 #### Footer (`border-t`)
-1. **Usage meter card**
-   - Container: `mx-0.5 mb-1.5 rounded-lg border bg-background px-2.5 py-2 hover:border-border-strong`. Clicking it opens Settings → Usage.
-   - Row 1: `gauge` 14px + "Agent minutes" `text-xs text-fg-2`, with `1,240 / 2,000` at `ml-auto text-xs tabular-nums text-fg-3`.
-   - Row 2: a usage meter (`h-1.5 rounded-[3px]`). Fill is `bg-primary`, `bg-amber` at ≥80% and `bg-red` at ≥95%.
-   - Row 3: "Pro trial · 9 days left" `text-2xs text-fg-3`, with an `Upgrade` link (`text-primary text-2xs font-medium`) on the right.
-   - Secondary line, toggled from the meter's `…`: "Tokens 18.4M · $212.40 this cycle".
-2. **Invite people**: `user-plus`. Opens the invite dialog.
-3. **Help & docs**: `circle-help`. Opens the help popover upward: Docs `book-open`, Keyboard shortcuts `keyboard` (`?`), What's new `sparkles`, Status page `radio`, Contact support `life-buoy`, Send feedback `message-square-heart`, Join community `users-round`.
-4. **What's new**: shown only when unread. A dismissible single row with `sparkles` + "What's new" and an accent dot. Hovering shows a 1-line teaser.
-5. **User row**: see 8.4.
+1. **Settings**: `settings` icon, label "Settings", `G` `S` hint on the right. Links to `/settings` and is active on any `/settings/*` route.
+2. **User row**: see 8.4.
+
+There is no usage meter, Invite people, Help & docs or What's new in the sidebar until billing and a real changelog exist. Keyboard shortcuts stay on `?` and in the command palette.
 
 #### Behaviour
-- **Collapsed rail (52px):** show icons only. The workspace tile stays, and Search and New thread stack below it. Group headers become `border-t` separators. Unread pills become a 6px accent dot on the icon's top-right. The usage card becomes a 20px circular progress ring with a tooltip. The user row shows only the avatar.
-- **Keyboard:** pressing `G` shows a 1.2s "go to…" hint toast listing the letters. `[` collapses or expands the sidebar. `Alt F` favorites the current item. `O F` opens favorites. `O A` opens an agent. `⌘1`–`⌘9` jumps to favorites 1–9.
-- **Right-click on any item:** Open in new tab · Copy link · Add to favorites · Hide from sidebar · Show badge as: Count / Dot / None · Customize sidebar…
+- **Collapsed rail (52px):** show icons only. The workspace tile stays, and Search and New thread stack below it. Group headers become `border-t` separators. Unread pills become a 6px accent dot on the icon's top-right. The user row shows only the avatar.
+- **Keyboard:** pressing `G` shows a 1.2s "go to…" hint toast listing the letters. `[` collapses or expands the sidebar.
+- **Right-click on any item:** Open in new tab · Copy link · Hide from sidebar · Show badge as: Count / Dot / None · Customize sidebar…
 - **Customize sidebar dialog** (§5.15, sm 420px):
   - Lists every item with a drag handle and a visibility select (Show / In "More" / Hide).
   - Badge style is set per section.
-  - Toggles: "Show agent threads in sidebar" and "Show usage meter".
 - **Hover and active states** come from §5.5: the active item is a raised white chip in light mode, `sidebar-accent` in dark. Hover-only actions use `opacity-0 group-hover:opacity-100 focus-visible:opacity-100`.
-- **Drag targets:** dragging a thread onto an agent row reassigns it, with a `brand-line` ring on the target. Dragging onto Favorites pins it.
 
 ### 8.4 User menu (footer row → `DropdownMenu`, `side="top" align="start"`, w-[260px])
 
@@ -1062,11 +1025,11 @@ Log out of Acme Robotics               log-out
 |---|---|
 | SUGGESTIONS | New thread `C` · Hand off selected thread to… `H` · Resume last run · Review next in queue `R` |
 | NAVIGATION | Go to Inbox `G I` · My threads `G M` · Needs review `G R` · Active runs `G A` · Threads `G T` · Projects `G P` · Agents `G G` · Harnesses `G H` · Runs `G U` · Views `G V` · Settings `G S` |
-| AGENTS | Open agent… `O A` · Pause all my agents · Create agent · Connect harness… |
+| AGENTS | Pause all my agents · Create agent · Connect harness… |
 | RECENT THREADS | the last 5 visited threads, with the mono key on the right |
-| WORKSPACE | Switch workspace… `⌘⌃1–9` · Invite people · Billing & usage · Copy workspace URL |
+| WORKSPACE | Switch workspace… `⌘⌃1–9` · Members · Copy workspace URL |
 | PREFERENCES | Theme: System / Light / Dark · Toggle sidebar `[` · Compact density · Change badge style |
-| HELP | Keyboard shortcuts `?` · Docs · What's new · Contact support |
+| HELP | Keyboard shortcuts `?` |
 
 - Scope pills: All · Threads · Projects · Agents · Runs · Commands.
 - Typing a key (`HND-42`) jumps straight to that thread. Typing `>` switches to commands-only mode and `@` scopes to agents.
@@ -1113,3 +1076,62 @@ Log out of Acme Robotics               log-out
 **Below the fold (optional):** a 3-up feature row of §5.6 cards: "Threads, not tickets" `messages-square` · "Any harness" `terminal-square` · "Review queue" `git-pull-request`. Then a logo strip in `text-fg-4` monochrome.
 
 **Dark mode:** same structure. The frame uses `bg-sunken` and the ring-only `shadow-pop` (dark). The primary button keeps its dark text on the light accent (§2.2).
+
+---
+
+## 10. Settings (from reference)
+
+> Read from the reference's `src/pages/settings.js`, `src/styles/pages/settings.css`, `shell.css` (`.sitem`), `components.css` (`.toggle`, `.seg`, `.select`) and `responsive.css`, and checked on the live site. Handoff keeps the structure and trims the IA (no Billing, Language, Teams or Notifications groups for now).
+
+### 10.1 Layout: an inner settings panel, not a Linear-style replacement
+
+- The **main app sidebar stays** exactly as it is (Settings is a normal route under the shell; the top-bar breadcrumb reads `Settings`, then `Settings / Members` on sub-pages). There is **no "back to app" nav** and the sidebar is not swapped out. Settings gets a **second, inner nav column inside the content area**.
+- Container: `grid h-full grid-cols-[220px_minmax(0,1fr)]` (§4.1).
+- **Settings nav column:** `border-r bg-background px-2.5 py-5 overflow-y-auto`. Group headers are the eyebrow recipe (`text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3 px-2 pt-3.5 pb-1`, first one `pt-0`). Items reuse the sidebar row recipe (§5.5): `h-7.5 w-full gap-[9px] px-2 rounded-md text-base font-[450] text-fg-2`, 15px icon in `text-fg-4`, hover `bg-surface-3 text-foreground`, active = **raised white chip** in light (`bg-background font-medium shadow-[0_1px_2px_rgba(0,0,0,.05),0_0_0_1px_var(--border)]`) and `bg-surface-3` with no shadow in dark. Items are `<Link>`s (one route per section) so each page is deep-linkable.
+- **Body column:** `overflow-y-auto`. Inner wrapper `.set-in`: `max-w-[720px] px-10 pt-8 pb-20` (not centred; it hugs the nav).
+- **Page header:** `h1 text-xl font-semibold tracking-[-0.015em] mb-1` + lead paragraph `text-fg-2 text-base mb-6`. No page-level actions row; actions sit inside sections.
+- **Responsive (< 900px):** the grid collapses to one column (`grid-rows-[auto_minmax(0,1fr)]`); the nav becomes a **horizontal scroll strip** `flex gap-1 overflow-x-auto px-3 py-2 border-b border-r-0 scrollbar-none`, group headers hidden, items `w-auto shrink-0`. Body padding becomes `px-4 pt-5 pb-24`.
+
+### 10.2 Nav groups (Handoff IA)
+
+| Group | Items (Lucide) | Route |
+|---|---|---|
+| Account | Profile `user`, Preferences `sliders-horizontal`, Appearance `palette`, Security `shield-check` | `/settings/profile`, `/settings/preferences`, `/settings/appearance`, `/settings/security` |
+| Workspace | General `building-2`, Members `users`, Permissions `shield` | `/settings/workspace`, `/settings/members`, `/settings/permissions` |
+
+`/settings` redirects to `/settings/profile`. `G S` and the user-menu "Preferences" / workspace-menu "Workspace settings" entries deep-link into the matching page.
+
+### 10.3 Building blocks
+
+| Block | Recipe |
+|---|---|
+| **Section** (`.sblock`) | `mt-7`; `h2 text-base font-semibold pb-2 mb-1 border-b border-border`. First section on a page has `mt-0`. A danger section titles its `h2` in `text-red`. |
+| **Row** (`.srow`) | `grid grid-cols-[minmax(0,1fr)_auto] gap-6 items-center py-3.5 border-b border-divider`. Left: title `text-base font-medium` + optional description `text-sm text-fg-2 mt-0.5`. Right: the control (`flex items-center gap-2`). Below 640px the grid stacks (`grid-cols-1 gap-2`) with the control left-aligned. |
+| **Form block** | Vertical fields `flex flex-col gap-3.5 max-w-[440px]`; field = label `text-sm font-medium` + 30px input + hint `text-xs text-fg-3`; a primary "Save changes" button at the end. Prefixed URL inputs join a `bg-surface-2 text-fg-2` prefix cell to the input (`rounded-r-none` / `rounded-l-none`, shared border). |
+| **Toggle** | shadcn `Switch` per §5.2: 30×18 track `bg-border-strong`, checked `bg-primary`, 14px white thumb, 12px travel with the spring curve. |
+| **Select** | §5.2 Select trigger, `w-auto min-w-[180px]`, 12px chevron in `fg-4`. |
+| **Segmented** (`.seg`) | §5.3 track `p-0.5 gap-0.5 rounded-md bg-surface-3`; items `h-6 px-[9px] rounded-[5px] text-xs font-medium`; "on" item `bg-background shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_var(--border)]`. Used for 2-way choices (Comfortable / Compact). |
+| **Theme cards** | `grid grid-cols-3 gap-3`; card `border rounded-lg p-2 flex flex-col gap-2 text-left hover:border-border-strong`, selected `border-primary shadow-[0_0_0_3px_var(--brand-soft)]`. Preview is an 84px `rounded-md` mini shell (30% sidebar + main) drawn with 5px bars in the target theme's colours; System shows light and dark side by side. Footer row: 14px sun/moon/monitor icon + label `text-sm font-medium`, selected adds a `circle-check` in `text-primary` at the right. |
+| **Swatches** | `flex flex-wrap gap-2`; swatch `size-[26px] rounded-full bg-[var(--c)] shadow-[0_0_0_1px_rgba(0,0,0,.08)] hover:scale-[1.08]`; selected `shadow-[0_0_0_2px_var(--background),0_0_0_4px_var(--c)]` + a 13px white check. 22px variant for workspace / avatar colours. |
+| **Panel list** (members) | `rounded-xl border overflow-hidden`; rows `min-h-[52px] px-3.5 gap-2.5 flex items-center border-t border-divider first:border-t-0`: 26px avatar, name `font-medium` + email `text-xs text-fg-3`, optional `Invited` amber badge, role as a **pill button** (§5.2, `bordered`, chevron 12px) that opens a role menu; Owner shows a crown pill without a menu; trailing `…` icon-sm button (hover-revealed). |
+| **Permissions table** (`.perm-t`) | Inside a `rounded-xl border overflow-x-auto` panel, `min-w-[560px] text-sm`; `th` `text-xs font-medium text-fg-2`, cells `py-[9px] px-2 border-b border-divider text-center`, first column left-aligned with `pl-3.5`. Allowed = 15px `check` in `text-green`, denied = 15px `minus` in `text-fg-4`. Workspace-wide toggles (e.g. "Members can invite guests") are plain rows above the table. |
+| **Danger zone** | A section with a red `h2` and one row: "Delete workspace" + description "…This cannot be undone." and a `destructive-ghost` button with a `border border-[color-mix(in_srgb,var(--red)_35%,transparent)]`. Confirm in an `AlertDialog`. |
+| **Alert** | §5.18 alert (`ok` variant with `circle-check`) for "Password updated" style confirmations. |
+
+### 10.4 Pages (what each one holds)
+
+- **Appearance:** Theme cards (Light / Dark / System) → *Accent color* row with 6 swatches (indigo `#4B5BD6`, blue `#2F6CD4`, violet `#7348CC`, teal `#1A7F7A`, rose `#B93D68`, graphite `#34332F`; dark values from §2.1) → *Density* section: Sidebar density and Task/thread display segmented (Comfortable / Compact), Motion select (Follow system / Reduce motion). Everything applies instantly on the client and is saved to the account (Convex `userPreferences`); localStorage only caches the last values for a flash-free first paint and is replaced when another account signs in.
+- **Preferences:** rows with selects/toggles: Open on launch (Home / Inbox / My threads), Open threads in (Side panel / Full page), Start week on, Date & time format, Confirm before deleting, keyboard-shortcut hints toggle; a *Notifications* section of toggles (mentions, assignments, agent questions, run failures, daily digest).
+- **Workspace › General:** workspace icon (uploaded image, else the coloured letter tile) with Upload / Remove, Workspace name, Workspace URL (prefixed, live availability hint), Save; *Danger zone* (Leave; Delete for owners; the personal workspace shows a note instead).
+- **Workspace › Members:** lead "N people have access to {workspace}", actions row (`Invite member` primary + `UserPlus`), panel list with role pills, pending invites with `Invited` badge and Resend / Cancel.
+- **Workspace › Permissions:** the *Role permissions* matrix (Owner locked; Admin / Member / Guest editable by `role:manage`) with Save / Discard, then a "Your access" note. Workspace-wide toggles are not built yet.
+- **State:** every page is backed by the server (Better Auth organizations, Convex `userPreferences`); there is no mock state in settings.
+
+---
+
+## 11. Brand (Handoff extension)
+
+- **Mark:** an "H" built from two strands whose crossbar steps down half-way, so the left strand hands the thread to the right one. It reads as a plain H at 16px and as a handoff from 24px up. Geometry lives once in `apps/web/src/components/brand/logo.tsx` (`LOGO_MARK_PATH`, 24×24 grid, round-capped strokes at width 3.2, `currentColor`). Never redraw it; import it.
+- **Components:** `LogoMark` (bare glyph, `size` px, inherits text colour), `LogoTile` (the §6 brand tile: `bg-foreground` square, `rounded-[28%]`, mark in `text-fg-inv`, default 22px) and `Logo` (tile + "Handoff AI" wordmark, Geist `font-semibold tracking-[-0.01em]`, wordmark scales with `size`; `wordmark={false}` keeps an sr-only name). Use `Logo` in the landing nav and auth pages, `LogoTile` where a 22px tile is called for, `LogoMark` inline next to text.
+- **Colour:** the mark is always monochrome. Light: tile `#1d1c1a` / mark `#ffffff`; dark: tile `#eceae5` / mark `#151514` (the `text` / `text-inv` pair). No brand indigo in the mark; indigo stays reserved for the uses in §7.
+- **Assets** (`apps/web/public/`, generated from the same path; regenerate all of them together if the geometry changes): `favicon.svg` (flips tile/mark with `prefers-color-scheme`), `favicon.ico` (16/32/48), `apple-touch-icon.png` (180, solid square; iOS rounds it), `icon-192.png` / `icon-512.png` (rounded tile, transparent corners), `icon-maskable-512.png` (solid, mark inside the 80% safe zone), `og-image.png` (1200×630: lockup, "Hand off the work. Keep the thread." in Geist 600 at `-0.03em`, subline in `text-2`, harness strip in `text-4`).

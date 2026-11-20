@@ -18,8 +18,14 @@ import {
   WorkspaceTile,
 } from "#/components/entity-avatars.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
-import type { MockThread, ThreadStatus } from "#/lib/mock-data.ts";
-import { agents, currentWorkspace, harnessHue } from "#/lib/mock-data.ts";
+import type { EntityColor, MockThread, ThreadStatus } from "#/lib/mock-data.ts";
+import { agents, harnessHue } from "#/lib/mock-data.ts";
+
+// Marketing illustration only (the real app shows the active workspace).
+const currentWorkspace: { color: EntityColor; name: string } = {
+  name: "Acme Robotics",
+  color: "indigo",
+};
 
 // Static, scaled-down mock of the app shell for the landing hero frame
 // (DESIGN.md 9). Uses the same tokens as the real shell; nothing is interactive.

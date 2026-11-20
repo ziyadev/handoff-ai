@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftRightIcon,
@@ -18,9 +19,10 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { Presence } from "#/components/entity-avatars.tsx";
-import { UserAvatar, WorkspaceTile } from "#/components/entity-avatars.tsx";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import { notBuiltYet } from "#/components/nav-items.ts";
+import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,10 +38,14 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
-import type { Workspace } from "#/lib/mock-data.ts";
-import { currentWorkspace, workspaces } from "#/lib/mock-data.ts";
 import type { ThemePreference } from "#/lib/theme.ts";
 import { useThemePreference } from "#/lib/theme.ts";
+import type { WorkspaceListItem } from "#/lib/workspace.ts";
+import {
+  setActiveWorkspace,
+  useCan,
+  workspacesQuery,
+} from "#/lib/workspace.ts";
 
 export interface UserMenuUser {
   email: string;
@@ -78,24 +84,26 @@ const themeOptions: {
   { value: "dark", label: "Dark", icon: MoonIcon },
 ];
 
-const openProfile = () => notBuiltYet("Profile");
-const openNotifications = () => notBuiltYet("Notification settings");
 const openDocs = () => notBuiltYet("Docs");
 const openChangelog = () => notBuiltYet("Changelog");
-const openInvite = () => notBuiltYet("Invite people");
 const openStatus = () => notBuiltYet("Set status");
-const switchWorkspace = (name: string) => notBuiltYet(`Switch to ${name}`);
 
-const WorkspaceItem = ({ workspace }: { workspace: Workspace }) => {
-  const select = useCallback(
-    () => switchWorkspace(workspace.name),
-    [workspace.name]
-  );
+const WorkspaceItem = ({ workspace }: { workspace: WorkspaceListItem }) => {
+  const select = useCallback(() => {
+    if (!workspace.isActive) {
+      setActiveWorkspace(workspace.id);
+    }
+  }, [workspace.id, workspace.isActive]);
   return (
     <DropdownMenuItem onSelect={select}>
-      <WorkspaceTile color={workspace.color} name={workspace.name} size={18} />
+      <WorkspaceIcon
+        id={workspace.id}
+        logo={workspace.logo}
+        name={workspace.name}
+        size={18}
+      />
       <span className="truncate">{workspace.name}</span>
-      {workspace.id === currentWorkspace.id ? (
+      {workspace.isActive ? (
         <DropdownMenuShortcut>Current</DropdownMenuShortcut>
       ) : null}
     </DropdownMenuItem>
@@ -105,6 +113,8 @@ const WorkspaceItem = ({ workspace }: { workspace: Workspace }) => {
 // DESIGN.md 8.4: footer trigger row + 260px menu opening upward.
 export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
   const { preference, setPreference } = useThemePreference();
+  const { data: workspaces } = useQuery(workspacesQuery);
+  const canInvite = useCan("member:invite");
   const [presence, setPresence] = useState<Presence>("online");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -190,16 +200,14 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
 
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={openProfile}>
-              <UserIcon />
-              Profile
-              <DropdownMenuShortcut>
-                <Kbd>G</Kbd>
-                <Kbd>P</Kbd>
-              </DropdownMenuShortcut>
+            <DropdownMenuItem asChild>
+              <Link to="/settings/profile">
+                <UserIcon />
+                Profile
+              </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link to="/settings">
+              <Link to="/settings/preferences">
                 <Settings2Icon />
                 Preferences
                 <DropdownMenuShortcut>
@@ -208,9 +216,11 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
                 </DropdownMenuShortcut>
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={openNotifications}>
-              <BellIcon />
-              Notifications
+            <DropdownMenuItem asChild>
+              <Link to="/settings/preferences">
+                <BellIcon />
+                Notifications
+              </Link>
             </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
@@ -271,15 +281,19 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
                 Switch workspace
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="w-[220px]">
-                {workspaces.map((workspace) => (
+                {(workspaces ?? []).map((workspace) => (
                   <WorkspaceItem key={workspace.id} workspace={workspace} />
                 ))}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuItem onSelect={openInvite}>
-              <UserPlusIcon />
-              Invite people
-            </DropdownMenuItem>
+            {canInvite ? (
+              <DropdownMenuItem asChild>
+                <Link search={{ invite: true }} to="/settings/members">
+                  <UserPlusIcon />
+                  Invite people
+                </Link>
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator />

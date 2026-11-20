@@ -44,7 +44,7 @@ const renderEmail = ({
 </div></body></html>`;
 };
 
-type EmailKind = "verificationEmail" | "passwordResetEmail";
+type EmailKind = "verificationEmail" | "passwordResetEmail" | "invitationEmail";
 
 const sendAuthEmail = async (
   ctx: ActionCtx,
@@ -92,11 +92,37 @@ export const sendVerificationEmail = async (
     subject: "Verify your email for Handoff",
     html: renderEmail({
       heading: "Confirm your email",
-      body: "Confirm this address to finish setting up your Handoff account. The link expires in 1 hour.",
+      // Also sent for "change email" (to the new address), so keep it generic.
+      body: "Confirm this address for your Handoff account. The link expires in 1 hour. If you didn't ask for this, ignore this email.",
       cta: "Verify email",
       url,
     }),
   });
+
+export const sendInvitationEmail = async (
+  ctx: ActionCtx,
+  {
+    to,
+    url,
+    workspaceName,
+    inviterName,
+  }: { inviterName: string; to: string; url: string; workspaceName: string }
+) => {
+  const workspace = escapeHtml(workspaceName);
+  const inviter = escapeHtml(inviterName);
+  return await sendAuthEmail(ctx, {
+    kind: "invitationEmail",
+    to,
+    url,
+    subject: `${inviterName} invited you to ${workspaceName} on Handoff`,
+    html: renderEmail({
+      heading: `Join ${workspace} on Handoff`,
+      body: `${inviter} invited you to the ${workspace} workspace. The invitation expires in 7 days. Sign in or create an account with this email address to accept it.`,
+      cta: "View invitation",
+      url,
+    }),
+  });
+};
 
 export const sendResetPasswordEmail = async (
   ctx: ActionCtx,

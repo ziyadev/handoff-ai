@@ -13,6 +13,7 @@ export const env = createEnv({
   runtimeEnv: {
     VITE_CONVEX_URL: import.meta.env.VITE_CONVEX_URL,
     VITE_CONVEX_SITE_URL: import.meta.env.VITE_CONVEX_SITE_URL,
+    VITE_SITE_URL: import.meta.env.VITE_SITE_URL,
   },
   emptyStringAsUndefined: true,
 });

@@ -1,0 +1,35 @@
+<svg
+  height="32"
+  viewBox="0 0 32 32"
+  width="32"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <title>Handoff AI</title>
+  <style>
+  .tile {
+    fill: #1d1c1a;
+  }
+  .mark {
+    stroke: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    .tile {
+      fill: #eceae5;
+    }
+    .mark {
+      stroke: #151514;
+    }
+  }
+  </style>
+  <rect class="tile" height="32" rx="9" width="32" />
+  <g transform="translate(3.5 3.5) scale(1.04)">
+    <path
+      class="mark"
+      d="M5 3.5v17M19 3.5v17M5 9h5c1.1 0 2 .9 2 2v2c0 1.1.9 2 2 2h5"
+      fill="none"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="3.2"
+    />
+  </g>
+</svg>

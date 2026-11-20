@@ -1,9 +1,11 @@
-import betterAuth from "@convex-dev/better-auth/convex.config";
 import migrations from "@convex-dev/migrations/convex.config.js";
 import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
+// Better Auth installed locally (own schema with the organization plugin's
+// tables), see convex/betterAuth and README "Better Auth schema".
+import betterAuth from "./betterAuth/convex.config";
 
 // Typed, push-time-validated deployment env vars (read them via
 // `import { env } from "./_generated/server"`). Set per deployment with
