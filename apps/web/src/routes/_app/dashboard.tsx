@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { AppPage } from "#/components/app-page.tsx";
@@ -10,19 +9,24 @@ import {
   HarnessAlert,
 } from "#/components/home/harness-alert.tsx";
 import { HomeSummary } from "#/components/home/home-summary.tsx";
-import { LiveRunsCard } from "#/components/home/live-runs-card.tsx";
+import { LiveSessionsCard } from "#/components/home/live-sessions-card.tsx";
+import { LiveThreadsCard } from "#/components/home/live-threads-card.tsx";
 import { NeedsYouCard } from "#/components/home/needs-you-card.tsx";
 import { PulseCard } from "#/components/home/pulse-card.tsx";
-import { RecentThreadsCard } from "#/components/home/recent-threads-card.tsx";
+import { SignalsCard } from "#/components/home/signals-card.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import { useHomePreferences } from "#/lib/home-preferences.ts";
+import { harnessStatus } from "#/lib/mock-data.ts";
 import {
-  harnessStatus,
-  homePulse,
-  liveRuns,
-  recentThreads,
-  reviewQueue,
-} from "#/lib/mock-data.ts";
+  liveSessions,
+  liveThreads,
+  needsYou,
+  setupSteps,
+  signalsToday,
+  weekPulse,
+} from "#/lib/mock-home.ts";
+// MOCK: dev-only console.assert checks that the mocks agree with each other.
+import "#/lib/mock-consistency.ts";
 import { seo } from "#/lib/seo.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
@@ -47,7 +51,6 @@ export const Route = createFileRoute("/_app/dashboard")({
 
 const MORNING_END = 12;
 const AFTERNOON_END = 18;
-const MIN_TEAM = 2;
 
 const subscribeNoop = () => () => undefined;
 const greetingNow = () => {
@@ -62,34 +65,38 @@ const greetingNow = () => {
 };
 const greetingServer = () => "Welcome back";
 
-// Rows come from lib/mock-data.ts (sample data) until the threads backend
-// exists; each card takes its rows as props so the swap is local to here.
+// MOCK: rows come from lib/mock-home.ts until threads, sessions and signals
+// have a backend; each card takes its rows as props so the swap stays here.
 const summaryCounts = {
-  needsReview: reviewQueue.filter((item) => item.status === "review").length,
-  failed: reviewQueue.filter((item) => item.status === "failed").length,
-  running: liveRuns.filter((run) => run.state === "running").length,
+  approvals: needsYou.filter((item) => item.kind === "approval").length,
+  liveThreads: liveThreads.length,
+  liveSessions: liveSessions.filter((session) => session.state === "running")
+    .length,
   brokenHarnesses: brokenHarnesses(harnessStatus).length,
 };
 
+// Two columns from 1100px (DESIGN.md 4.2); one column below, ordered by
+// urgency: Needs you, Live threads, Live sessions, Signals, This week.
 const HomeGrid = ({ onCompose }: { onCompose: () => void }) => (
-  <div className="wide:grid wide:grid-cols-[1.55fr_1fr] wide:items-start flex flex-col gap-4">
-    <div className="max-wide:contents animate-rise-in flex flex-col gap-4 [animation-delay:70ms]">
-      <div className="max-wide:order-1">
-        <NeedsYouCard items={reviewQueue} />
+  <div className="wide:grid wide:grid-cols-[1.55fr_1fr] wide:items-start flex min-w-0 flex-col gap-4">
+    <div className="max-wide:contents animate-rise-in flex min-w-0 flex-col gap-4 [animation-delay:70ms]">
+      <div className="max-wide:order-1 min-w-0">
+        <NeedsYouCard items={needsYou} />
       </div>
-      <div className="max-wide:order-3">
-        <RecentThreadsCard onCompose={onCompose} threads={recentThreads} />
+      <div className="max-wide:order-2 min-w-0">
+        <LiveThreadsCard onCompose={onCompose} threads={liveThreads} />
+      </div>
+      <div className="max-wide:order-4 min-w-0">
+        <SignalsCard signals={signalsToday} />
       </div>
     </div>
-    <div className="max-wide:contents animate-rise-in flex flex-col gap-4 [animation-delay:100ms]">
-      <div className="max-wide:order-2">
-        <LiveRunsCard runs={liveRuns} />
+    <div className="max-wide:contents animate-rise-in flex min-w-0 flex-col gap-4 [animation-delay:100ms]">
+      <div className="max-wide:order-3 min-w-0">
+        <LiveSessionsCard sessions={liveSessions} />
       </div>
-      {homePulse.threadsTotal > 0 ? (
-        <div className="max-wide:order-4">
-          <PulseCard pulse={homePulse} />
-        </div>
-      ) : null}
+      <div className="max-wide:order-5 min-w-0">
+        <PulseCard pulse={weekPulse} />
+      </div>
     </div>
   </div>
 );
@@ -106,7 +113,6 @@ function HomePage() {
   const navigate = Route.useNavigate();
   const composerRef = useRef<ComposerHandle | null>(null);
   const [prefs, patchPrefs] = useHomePreferences();
-  const { data: members } = useQuery(membersQuery);
 
   const focusComposer = useCallback(() => composerRef.current?.focus(), []);
   const dismissSetup = useCallback(
@@ -123,21 +129,14 @@ function HomePage() {
     }
   }, [compose, navigate]);
 
-  const firstRun = recentThreads.length === 0;
-  const steps = {
-    harnessConnected: harnessStatus.some(
-      (harness) => harness.state === "connected"
-    ),
-    hasThread: recentThreads.length > 0,
-    hasTeammate: (members?.members.length ?? 0) >= MIN_TEAM,
-  };
+  const firstRun = liveThreads.length === 0 && needsYou.length === 0;
   const showSetup = !prefs.gettingStartedDismissed;
 
   return (
     <AppPage
       subtitle={
         firstRun ? (
-          "Connect a harness to hand off your first thread."
+          "Connect a harness and a signal source, then hand off your first problem."
         ) : (
           <HomeSummary counts={summaryCounts} />
         )
@@ -150,11 +149,7 @@ function HomePage() {
       </div>
       <div className="mt-4 flex flex-col gap-4">
         {showSetup ? (
-          <GettingStartedCard
-            onCompose={focusComposer}
-            onDismiss={dismissSetup}
-            steps={steps}
-          />
+          <GettingStartedCard onDismiss={dismissSetup} steps={setupSteps} />
         ) : null}
         {firstRun && showSetup ? null : <HomeGrid onCompose={focusComposer} />}
       </div>

@@ -64,6 +64,9 @@ import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
 import { counts, liveRuns, notifications } from "#/lib/mock-data.ts";
+import { useOrchestratorBySlug } from "#/lib/mock-orchestrator-store.ts";
+import { sessionById } from "#/lib/mock-sessions.ts";
+import { threadFixture } from "#/lib/mock-thread-details/index.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
@@ -95,11 +98,36 @@ const isAppPath = (pathname: string): pathname is AppPath =>
   pathname in pageTitle;
 
 // DESIGN.md 8.6: crumbs start on the gutter; below 640px only the page shows.
-// Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1).
+// Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1); thread pages
+// get a "Threads" crumb and the (mock) thread key; a session workspace gets
+// "Threads / HND-88 / Fixer", the thread crumb linking back to the thread.
+const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
+const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
+// An orchestrator detail page gets "Orchestrators / Security".
+const ORCHESTRATOR_PATH = /^\/orchestrators\/(?<slug>[^/]+)/u;
+
+const crumbTitle = (pathname: string, threadId: string | undefined) => {
+  if (threadId !== undefined) {
+    return threadFixture(threadId)?.detail.key ?? "Not found";
+  }
+  return isAppPath(pathname) ? pageTitle[pathname] : "Home";
+};
+
 const TopBreadcrumbs = () => {
   const { pathname } = useLocation();
-  const title = isAppPath(pathname) ? pageTitle[pathname] : "Home";
   const inSettings = pathname.startsWith("/settings/");
+  const threadId = THREAD_PATH.exec(pathname)?.groups?.id;
+  const inThread = threadId !== undefined;
+  const sessionId = SESSION_PATH.exec(pathname)?.groups?.id;
+  const session = sessionId ? sessionById(sessionId) : undefined;
+  const orchestratorSlug = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
+  const orchestrator = useOrchestratorBySlug(orchestratorSlug ?? "");
+  const inOrchestrator = orchestratorSlug !== undefined;
+  const title =
+    session?.agent ??
+    (inOrchestrator
+      ? (orchestrator?.name ?? "Not found")
+      : crumbTitle(pathname, threadId));
   const { workspace } = useActiveWorkspace();
 
   return (
@@ -116,6 +144,41 @@ const TopBreadcrumbs = () => {
             <BreadcrumbItem className="max-sm:hidden">
               <BreadcrumbLink asChild>
                 <Link to="/settings/profile">Settings</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
+        {inOrchestrator ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link to="/orchestrators">Orchestrators</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
+        {inThread || session ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link to="/threads">Threads</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
+        {session ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link
+                  params={{ threadId: session.thread.id }}
+                  to="/threads/$threadId"
+                >
+                  {session.thread.key}
+                </Link>
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="max-sm:hidden" />
@@ -352,7 +415,7 @@ const mobileTabs: {
 }[] = [
   { label: "Inbox", icon: InboxIcon, to: "/inbox" },
   { label: "My threads", icon: CircleUserIcon, to: "/my-threads" },
-  { label: "Runs", icon: ActivityIcon, to: "/runs", live: true },
+  { label: "Sessions", icon: ActivityIcon, to: "/sessions", live: true },
   { label: "Agents", icon: BotIcon, to: "/agents" },
 ];
 

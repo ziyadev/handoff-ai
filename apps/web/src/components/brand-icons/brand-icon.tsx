@@ -68,7 +68,7 @@ const Fallback = ({
   <span
     {...a11y(label)}
     className={cn(
-      "bg-muted text-fg-3 grid shrink-0 place-items-center rounded-[4px] font-semibold",
+      "bg-muted text-fg-3 grid shrink-0 place-items-center rounded-sm font-semibold",
       className
     )}
     style={{
