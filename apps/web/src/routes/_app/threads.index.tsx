@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppPage } from "#/components/app-page.tsx";
-import { ThreadsView } from "#/components/threads-view.tsx";
+import { NewThreadButton, ThreadsView } from "#/components/threads-view.tsx";
 import { seo } from "#/lib/seo.ts";
 
-export const Route = createFileRoute("/_app/threads")({
+export const Route = createFileRoute("/_app/threads/")({
   head: () => ({ meta: seo({ title: "Threads" }) }),
   component: ThreadsPage,
 });
@@ -11,7 +11,8 @@ export const Route = createFileRoute("/_app/threads")({
 function ThreadsPage() {
   return (
     <AppPage
-      subtitle="Work handed off to AI agents across harnesses."
+      actions={<NewThreadButton />}
+      subtitle="Every problem gets a thread: signals, agents and the people who need to weigh in."
       title="Threads"
     >
       <ThreadsView />

@@ -1,17 +1,18 @@
+import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
-import type { AppPath } from "#/components/nav-items.ts";
 
 export interface SummaryCounts {
+  approvals: number;
   brokenHarnesses: number;
-  failed: number;
-  needsReview: number;
-  running: number;
+  liveSessions: number;
+  liveThreads: number;
 }
 
 interface SummaryPart {
+  count: number;
   label: string;
-  to: AppPath;
+  to: LinkProps["to"];
 }
 
 const plural = (count: number, one: string, many: string) =>
@@ -20,28 +21,26 @@ const plural = (count: number, one: string, many: string) =>
 const summaryParts = (counts: SummaryCounts): SummaryPart[] =>
   [
     {
-      count: counts.needsReview,
-      label: `${counts.needsReview} need${plural(counts.needsReview, "s", "")} review`,
-      to: "/review" as const,
+      count: counts.approvals,
+      label: `${counts.approvals} ${plural(counts.approvals, "approval", "approvals")} waiting`,
+      to: "/inbox" as const,
     },
     {
-      count: counts.failed,
-      label: `${counts.failed} failed`,
-      to: "/runs" as const,
+      count: counts.liveThreads,
+      label: `${counts.liveThreads} live ${plural(counts.liveThreads, "thread", "threads")}`,
+      to: "/threads" as const,
     },
     {
-      count: counts.running,
-      label: `${counts.running} running`,
-      to: "/runs" as const,
+      count: counts.liveSessions,
+      label: `${counts.liveSessions} ${plural(counts.liveSessions, "session", "sessions")} running`,
+      to: "/sessions" as const,
     },
     {
       count: counts.brokenHarnesses,
       label: `${counts.brokenHarnesses} ${plural(counts.brokenHarnesses, "harness needs", "harnesses need")} attention`,
       to: "/harnesses" as const,
     },
-  ]
-    .filter((part) => part.count > 0)
-    .map(({ label, to }) => ({ label, to }));
+  ].filter((part) => part.count > 0);
 
 // DESIGN.md 12: the page subtitle is a sentence of real counts, each a link.
 export const HomeSummary = ({ counts }: { counts: SummaryCounts }) => {

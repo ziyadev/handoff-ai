@@ -43,9 +43,9 @@ const MiniRow = ({
 }) => (
   <div
     className={cn(
-      "text-sidebar-foreground flex h-6 items-center gap-2 rounded-[5px] px-1.5 text-[11px]",
+      "text-sidebar-foreground rounded-pill flex h-6 items-center gap-2 px-1.5 text-[11px]",
       active &&
-        "bg-background text-foreground dark:bg-sidebar-accent font-medium shadow-[0_1px_2px_rgba(0,0,0,.05),0_0_0_1px_var(--border)] dark:shadow-none"
+        "bg-background text-foreground dark:bg-sidebar-accent shadow-card font-medium dark:shadow-none"
     )}
   >
     <Icon className="text-fg-4 size-3" />
@@ -227,7 +227,7 @@ export const LandingPreview = () => (
         <span>{currentWorkspace.name}</span>
         <span className="text-fg-4 text-[9px]">/</span>
         <span className="text-foreground font-medium">Needs review</span>
-        <span className="bg-sunken ml-auto h-4 w-24 rounded-[4px] border max-sm:hidden" />
+        <span className="bg-sunken ml-auto h-4 w-24 rounded-sm border max-sm:hidden" />
       </div>
       <div className="max-nav:grid-cols-1 grid min-h-0 grid-cols-[minmax(0,1fr)_200px]">
         <div className="min-w-0 overflow-hidden px-3 pt-1">
@@ -273,7 +273,7 @@ export const LandingPreview = () => (
             </div>
           ))}
         </div>
-        <div className="bg-background max-nav:hidden flex flex-col gap-2 border-l px-3 pt-2 shadow-[-18px_0_40px_-24px_rgba(0,0,0,.25)]">
+        <div className="bg-background max-nav:hidden shadow-pop flex flex-col gap-2 border-l px-3 pt-2">
           <div className="text-fg-3 flex items-center gap-1.5 text-[9px]">
             <span className="bg-blue size-1.5 rounded-[2px]" />
             Web app <span className="font-mono">HND-42</span>

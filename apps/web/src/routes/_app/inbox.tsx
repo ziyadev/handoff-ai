@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { InboxIcon } from "lucide-react";
 import { AppPage } from "#/components/app-page.tsx";
-import { EmptyState } from "#/components/empty-state.tsx";
+import { InboxView } from "#/components/inbox/inbox-view.tsx";
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/inbox")({
@@ -11,12 +10,11 @@ export const Route = createFileRoute("/_app/inbox")({
 
 function InboxPage() {
   return (
-    <AppPage title="Inbox">
-      <EmptyState
-        description="Mentions, agent questions, run failures and review requests will show up here."
-        icon={InboxIcon}
-        title="You're all caught up"
-      />
+    <AppPage
+      subtitle="Approvals, questions from agents, PRs to review and runs that need a decision."
+      title="Inbox"
+    >
+      <InboxView />
     </AppPage>
   );
 }

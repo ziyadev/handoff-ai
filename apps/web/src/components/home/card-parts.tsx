@@ -1,8 +1,8 @@
+import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { AppPath } from "#/components/nav-items.ts";
 
 interface CompactEmptyProps {
   children?: ReactNode;
@@ -32,7 +32,13 @@ export const CompactEmpty = ({
 );
 
 // DESIGN.md 5.7 footer-row recipe: "+N more" under a capped list.
-export const MoreRow = ({ count, to }: { count: number; to: AppPath }) =>
+export const MoreRow = ({
+  count,
+  to,
+}: {
+  count: number;
+  to: LinkProps["to"];
+}) =>
   count > 0 ? (
     <Link
       className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground flex h-7.5 items-center border-t px-3.5 text-sm transition-colors"
@@ -45,4 +51,11 @@ export const MoreRow = ({ count, to }: { count: number; to: AppPath }) =>
 /** Count next to a card title. */
 export const CardCount = ({ value }: { value: number }) => (
   <span className="text-fg-3 text-base font-normal tabular-nums">{value}</span>
+);
+
+/** Thread key in mono (DESIGN.md 5.8). */
+export const ThreadKey = ({ value }: { value: string }) => (
+  <span className="text-fg-3 shrink-0 font-mono text-[11px] whitespace-nowrap">
+    {value}
+  </span>
 );

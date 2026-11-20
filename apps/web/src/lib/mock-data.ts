@@ -50,6 +50,7 @@ export interface Counts {
   members: number;
   myThreads: number;
   needsReview: number;
+  newSignals: number;
   onlineAgents: number;
 }
 
@@ -57,6 +58,7 @@ export const counts: Counts = {
   inbox: 4,
   myThreads: 12,
   needsReview: 3,
+  newSignals: 7,
   activeRuns: 5,
   onlineAgents: 8,
   members: 12,

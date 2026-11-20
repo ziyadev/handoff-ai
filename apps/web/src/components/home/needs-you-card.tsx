@@ -1,13 +1,21 @@
 import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
-import { CircleCheckIcon, RotateCcwIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import {
+  AtSignIcon,
+  CircleCheckIcon,
+  GitPullRequestIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
 import {
   CardCount,
   CompactEmpty,
   MoreRow,
+  ThreadKey,
 } from "#/components/home/card-parts.tsx";
-import { notBuiltYet } from "#/components/nav-items.ts";
-import { StatusIcon } from "#/components/status-icon.tsx";
+import { AgentFace } from "#/components/home/home-avatars.tsx";
+import { MessageBody } from "#/components/thread/thread-parts.tsx";
+import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Card,
@@ -15,63 +23,108 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
-import type { ReviewItem } from "#/lib/mock-data.ts";
+import type { NeedsYouItem, NeedsYouKind } from "#/lib/mock-home.ts";
 
 const MAX_ROWS = 5;
-const MINUTES_PER_HOUR = 60;
-const MINUTES_PER_DAY = 1440;
 
-const formatWaiting = (minutes: number) => {
-  if (minutes < MINUTES_PER_HOUR) {
-    return `${minutes}m`;
-  }
-  if (minutes < MINUTES_PER_DAY) {
-    return `${Math.round(minutes / MINUTES_PER_HOUR)}h`;
-  }
-  return `${Math.round(minutes / MINUTES_PER_DAY)}d`;
+interface KindMeta {
+  action: string;
+  icon: LucideIcon;
+  label: string;
+  variant: "brand" | "default";
+}
+
+const kindMeta: Record<NeedsYouKind, KindMeta> = {
+  approval: {
+    label: "Approval",
+    icon: ShieldCheckIcon,
+    variant: "brand",
+    action: "Decide",
+  },
+  pr: {
+    label: "Review PR",
+    icon: GitPullRequestIcon,
+    variant: "default",
+    action: "Open PR",
+  },
+  mention: {
+    label: "Mention",
+    icon: AtSignIcon,
+    variant: "default",
+    action: "Reply",
+  },
 };
 
-const waitingTone = (minutes: number) => {
-  if (minutes >= MINUTES_PER_DAY) {
-    return "text-red";
+/** Approvals first (they block agents), then PRs, then mentions. */
+const kindOrder: NeedsYouKind[] = ["approval", "pr", "mention"];
+const sortNeedsYou = (items: NeedsYouItem[]) =>
+  [...items].sort(
+    (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind)
+  );
+
+const FromAvatar = ({ from }: { from: NeedsYouItem["from"] }) => {
+  if (from.color) {
+    return <UserAvatar color={from.color} name={from.name} size={20} />;
   }
-  if (minutes >= MINUTES_PER_HOUR) {
-    return "text-amber";
-  }
+  return (
+    <AgentFace
+      agent={{ name: from.name, harness: from.harness, state: "needs-you" }}
+    />
+  );
 };
 
-/** Failed first, then reviews, oldest first. */
-export const sortReviewQueue = (items: ReviewItem[]) =>
-  [...items].sort((a, b) => {
-    if (a.status !== b.status) {
-      return a.status === "failed" ? -1 : 1;
-    }
-    return b.waitingMinutes - a.waitingMinutes;
-  });
-
-const retryRun = () => notBuiltYet("Retry run");
-
-const RowMeta = ({ item }: { item: ReviewItem }) => (
-  <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
-    {item.pr ? (
-      <span className="shrink-0 tabular-nums">
-        PR #{item.pr.number} ·{" "}
-        <span className="text-green">+{item.pr.additions}</span>{" "}
-        <span className="text-red">−{item.pr.deletions}</span>
-      </span>
-    ) : (
-      <span className="truncate">Failed · {item.reason}</span>
-    )}
-    <span className="shrink-0">{item.harness}</span>
-    <span className={cn("shrink-0", waitingTone(item.waitingMinutes))}>
-      {formatWaiting(item.waitingMinutes)}
-    </span>
+const PrDelta = ({ pr }: { pr: NonNullable<NeedsYouItem["pr"]> }) => (
+  <span className="shrink-0 tabular-nums max-sm:hidden">
+    #{pr.number} <span className="text-green">+{pr.additions}</span>{" "}
+    <span className="text-red">−{pr.deletions}</span>
   </span>
 );
 
-// DESIGN.md 12: reviews and failed runs, the things that need a human.
-export const NeedsYouCard = ({ items }: { items: ReviewItem[] }) => {
-  const sorted = sortReviewQueue(items);
+const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
+  const meta = kindMeta[item.kind];
+  const Icon = meta.icon;
+  return (
+    <li className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
+      <Link
+        className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        params={{ threadId: item.threadId }}
+        to="/threads/$threadId"
+      >
+        <span className="mt-px">
+          <FromAvatar from={item.from} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-base font-[450]">
+            <MessageBody body={item.text} />
+          </span>
+          <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
+            <Badge className="shrink-0" variant={meta.variant}>
+              <Icon aria-hidden="true" />
+              {meta.label}
+            </Badge>
+            <ThreadKey value={item.threadKey} />
+            <span className="truncate">{item.from.name}</span>
+            {item.pr ? <PrDelta pr={item.pr} /> : null}
+          </span>
+        </span>
+        <span className="text-fg-3 shrink-0 text-xs tabular-nums">
+          {item.time}
+        </span>
+      </Link>
+      <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-sm:hidden">
+        <Button asChild size="sm" variant="secondary">
+          <Link params={{ threadId: item.threadId }} to="/threads/$threadId">
+            {meta.action}
+          </Link>
+        </Button>
+      </span>
+    </li>
+  );
+};
+
+// DESIGN.md 12: approvals, PRs to review and @mentions waiting on you.
+export const NeedsYouCard = ({ items }: { items: NeedsYouItem[] }) => {
+  const sorted = sortNeedsYou(items);
   const visible = sorted.slice(0, MAX_ROWS);
 
   return (
@@ -82,13 +135,13 @@ export const NeedsYouCard = ({ items }: { items: ReviewItem[] }) => {
         </CardTitle>
         <CardAction>
           <Button asChild size="sm" variant="ghost">
-            <Link to="/review">Open queue</Link>
+            <Link to="/inbox">Open inbox</Link>
           </Button>
         </CardAction>
       </CardHeader>
       {visible.length === 0 ? (
         <CompactEmpty
-          description="Reviews and failed runs land here."
+          description="Approvals, PRs to review and mentions land here."
           icon={CircleCheckIcon}
           iconClassName="text-green"
           title="You're all caught up"
@@ -96,44 +149,11 @@ export const NeedsYouCard = ({ items }: { items: ReviewItem[] }) => {
       ) : (
         <ul className="flex flex-col">
           {visible.map((item) => (
-            <li
-              className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors"
-              key={item.key}
-            >
-              <Link
-                className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
-                to="/review"
-              >
-                <StatusIcon status={item.status} />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="text-fg-3 shrink-0 font-mono text-[11px]">
-                      {item.key}
-                    </span>
-                    <span className="truncate text-base font-[450]">
-                      {item.title}
-                    </span>
-                  </span>
-                  <RowMeta item={item} />
-                </span>
-              </Link>
-              <span className="flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-sm:hidden">
-                {item.status === "failed" ? (
-                  <Button onClick={retryRun} size="sm" variant="secondary">
-                    <RotateCcwIcon />
-                    Retry
-                  </Button>
-                ) : (
-                  <Button asChild size="sm" variant="secondary">
-                    <Link to="/review">Review</Link>
-                  </Button>
-                )}
-              </span>
-            </li>
+            <NeedsYouRow item={item} key={item.id} />
           ))}
         </ul>
       )}
-      <MoreRow count={sorted.length - visible.length} to="/review" />
+      <MoreRow count={sorted.length - visible.length} to="/inbox" />
     </Card>
   );
 };

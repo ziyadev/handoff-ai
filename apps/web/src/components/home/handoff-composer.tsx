@@ -30,9 +30,9 @@ import {
   ComposerFooter,
   ComposerFrame,
   ComposerHeader,
+  ComposerSubmit,
   ComposerTextarea,
   ContextChip,
-  SendButton,
 } from "#/components/composer/composer-frame.tsx";
 import type {
   Effort,
@@ -52,7 +52,6 @@ import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
-import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   Sheet,
   SheetContent,
@@ -411,20 +410,13 @@ const ComposerForm = ({
               value={modelId}
             />
           ) : null}
-          <span className="ml-auto flex items-center gap-2 pl-2">
-            <span className="text-fg-3 flex items-center gap-1 text-xs max-md:hidden">
-              <Kbd>↵</Kbd>
-              {handOffLabel.toLowerCase()}
-              <Kbd className="ml-1.5">⇧↵</Kbd>
-              new line
-            </span>
-            <SendButton
-              disabled={!hasText}
-              label={sendLabel}
-              loading={sending}
-              onClick={onHandOff}
-            />
-          </span>
+          <ComposerSubmit
+            action={handOffLabel.toLowerCase()}
+            disabled={!hasText}
+            label={sendLabel}
+            loading={sending}
+            onClick={onHandOff}
+          />
         </ComposerFooter>
       </ComposerFrame>
       {mode === "inline" && open ? (
@@ -484,7 +476,7 @@ const MobileComposer = ({
       </button>
       <Sheet onOpenChange={onOpenChange} open={open}>
         <SheetContent
-          className="max-h-[92vh] gap-0 rounded-t-[14px] p-0"
+          className="max-h-[92vh] gap-0 rounded-t-2xl p-0"
           side="bottom"
         >
           <SheetHeader className="px-4 pt-3.5 pb-2">

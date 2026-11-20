@@ -56,7 +56,7 @@ export const RunRow = ({ run, className }: RunRowProps) => (
         Stop
       </Button>
       <Button asChild size="xs" variant="secondary">
-        <Link to="/runs">Open</Link>
+        <Link to="/sessions">Open</Link>
       </Button>
     </div>
   </li>

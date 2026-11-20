@@ -2,6 +2,9 @@ import { cn } from "cn";
 import { ArrowUpIcon, PaperclipIcon, PlusIcon, XIcon } from "lucide-react";
 import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ContextUsage } from "#/components/composer/context-ring.tsx";
+import { ContextRing } from "#/components/composer/context-ring.tsx";
+import { PermissionModePicker } from "#/components/composer/permission-mode-picker.tsx";
 import type { ComposerAttachment } from "#/components/composer/use-attachments.ts";
 import {
   fileExtension,
@@ -232,7 +235,7 @@ export const AttachmentChip = ({
       </span>
       <button
         aria-label={`Remove ${file.name}`}
-        className="text-fg-3 hover:text-foreground hover:bg-surface-2 absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center rounded-[5px] outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        className="text-fg-3 hover:text-foreground hover:bg-surface-2 rounded-pill absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
         onClick={remove}
         onMouseDown={keepFocus}
         type="button"
@@ -271,7 +274,7 @@ export const ContextChip = ({
     </span>
     <button
       aria-label={removeLabel}
-      className="text-fg-3 hover:text-foreground hover:bg-surface-2 absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center rounded-[5px] outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      className="text-fg-3 hover:text-foreground hover:bg-surface-2 rounded-pill absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
       onClick={onRemove}
       onMouseDown={keepFocus}
       type="button"
@@ -279,6 +282,35 @@ export const ContextChip = ({
       <XIcon className="size-3" />
     </button>
   </li>
+);
+
+interface ComposerToolButtonProps {
+  children: ReactNode;
+  label: string;
+  onClick: () => void;
+}
+
+/** Ghost round `icon-sm` footer control (attach, mention…) with a tooltip. */
+export const ComposerToolButton = ({
+  children,
+  label,
+  onClick,
+}: ComposerToolButtonProps) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <Button
+        aria-label={label}
+        className="rounded-full"
+        onClick={onClick}
+        onMouseDown={keepFocus}
+        size="icon-sm"
+        variant="ghost"
+      >
+        {children}
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent>{label}</TooltipContent>
+  </Tooltip>
 );
 
 interface AttachButtonProps {
@@ -303,21 +335,9 @@ export const AttachButton = ({ accept, onFiles }: AttachButtonProps) => {
 
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            aria-label="Attach files"
-            className="rounded-full"
-            onClick={open}
-            onMouseDown={keepFocus}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Attach files</TooltipContent>
-      </Tooltip>
+      <ComposerToolButton label="Attach files" onClick={open}>
+        <PlusIcon className="size-4" />
+      </ComposerToolButton>
       <input
         accept={accept}
         aria-hidden="true"
@@ -338,7 +358,32 @@ interface SendButtonProps {
   label: string;
   loading?: boolean;
   onClick: () => void;
+  /** Keyboard hint shown in the tooltip, e.g. "↵ send · ⇧↵ new line". */
+  shortcut?: string;
 }
+
+interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
+  /** Verb for the ↵ shortcut in the send tooltip, e.g. "hand off" or "send". */
+  action: string;
+  /** Thread/session context usage; shows the ring next to send. */
+  contextUsage?: ContextUsage;
+  /** Hides the permission-mode picker (it is on by default). */
+  hidePermissionMode?: boolean;
+}
+
+/** Right end of the footer: permission mode, optional context ring, send. */
+export const ComposerSubmit = ({
+  action,
+  contextUsage,
+  hidePermissionMode = false,
+  ...send
+}: ComposerSubmitProps) => (
+  <span className="ml-auto flex items-center gap-1 pl-2">
+    {hidePermissionMode ? null : <PermissionModePicker />}
+    {contextUsage ? <ContextRing usage={contextUsage} /> : null}
+    <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
+  </span>
+);
 
 /** 30px circular primary send; spinner while sending (DESIGN.md 5.1 loading). */
 export const SendButton = ({
@@ -346,6 +391,7 @@ export const SendButton = ({
   label,
   loading = false,
   onClick,
+  shortcut,
 }: SendButtonProps) => (
   <Tooltip>
     <TooltipTrigger asChild>
@@ -364,6 +410,11 @@ export const SendButton = ({
         )}
       </Button>
     </TooltipTrigger>
-    <TooltipContent>{label}</TooltipContent>
+    <TooltipContent>
+      {label}
+      {shortcut ? (
+        <span className="text-fg-inv/70 ml-1.5 font-mono">{shortcut}</span>
+      ) : null}
+    </TooltipContent>
   </Tooltip>
 );
