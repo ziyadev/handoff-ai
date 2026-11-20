@@ -12,6 +12,10 @@ import { getModelsForHarness } from "#/lib/models.ts";
 // (Claude Code, Codex CLI, Gemini CLI, OpenCode providers). Codex Cloud is
 // OpenAI's hosted agent (https://developers.openai.com/codex/cloud). This file
 // can move to the backend as-is; the UI reads it through harnesses.ts.
+//
+// Phase 1 (docs/harness-auth-plan.md): only Claude and Codex can connect, by
+// signing in to the vendor's own CLI in a Handoff container. Everything else
+// is coming soon. UI copy says "Claude" / "Claude Agent", not "Claude Code".
 
 const claude = getModelsForHarness("claude-code");
 const openai = getModelsForHarness("codex");
@@ -92,13 +96,13 @@ const runnerRequirement =
 export const harnessDefinitions: readonly HarnessDefinition[] = [
   {
     id: "claude-code",
-    name: "Claude Code",
+    name: "Claude Agent",
     vendor: "Anthropic",
     icon: "claude-code",
     description:
       "Anthropic's agentic coder. Runs on your machine or in a sandbox.",
     overview:
-      "Claude Code reads the thread, plans, edits files and runs commands until the task is done. Run it through the Handoff runner on your own machine, or in a cloud sandbox that opens a pull request when it finishes.",
+      "Claude reads the thread, plans, edits files and runs commands until the task is done. Run it through the Handoff runner on your own machine, or in a cloud sandbox that opens a pull request when it finishes.",
     runtimes: ["local", "cloud"],
     availability: "available",
     models: claude,
@@ -112,30 +116,16 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     ],
     authMethods: [
       {
-        kind: "oauth",
+        kind: "claude-paste",
         label: "Sign in with Claude",
         provider: "Claude",
-        plan: "Claude Max",
-        description: "Use your Claude Pro or Max subscription.",
+        description:
+          "Use your Claude Pro or Max plan. You sign in on claude.ai, and the login stays in your own Handoff workspace.",
         recommended: true,
-      },
-      {
-        kind: "api-key",
-        label: "Anthropic API key",
-        envVar: "ANTHROPIC_API_KEY",
-        keyPrefix: "sk-ant-",
-        keyUrl: "https://console.anthropic.com/settings/keys",
-        description: "Pay per token through the Anthropic Console.",
-      },
-      {
-        kind: "cli",
-        label: "Link the Claude CLI",
-        description: "Reuse a machine where `claude` is already signed in.",
       },
     ],
     requirements: [
-      "Claude Pro or Max plan, or an Anthropic API key",
-      `Local runs: ${runnerRequirement} and the Claude Code CLI`,
+      "A Claude Pro or Max plan",
       "Cloud runs: a GitHub repository",
     ],
     permissions: [
@@ -143,7 +133,8 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
       ...cloudPermissions,
       billing("Anthropic"),
     ],
-    repoAccess: true,
+    // Phase 1 connects the account only; repository access comes later.
+    repoAccess: false,
     docsUrl: "https://docs.claude.com/en/docs/claude-code/overview",
     packageName: "@ai-sdk/harness-claude-code",
     sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/claude-code",
@@ -156,7 +147,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     icon: "codex",
     description: "OpenAI's open-source coding agent, running in your terminal.",
     overview:
-      "Codex CLI runs locally through the Handoff runner, working in your checkout with the sandbox and approval mode you choose. Sign in with ChatGPT to use your plan, or bring an OpenAI API key.",
+      "Codex CLI runs locally through the Handoff runner, working in your checkout with the sandbox and approval mode you choose. Sign in with ChatGPT to use your plan.",
     runtimes: ["local"],
     availability: "available",
     models: openai,
@@ -169,31 +160,17 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     ],
     authMethods: [
       {
-        kind: "oauth",
+        kind: "device-code",
         label: "Sign in with ChatGPT",
         provider: "ChatGPT",
-        plan: "ChatGPT Pro",
-        description: "Use your ChatGPT Plus, Pro, Business or Enterprise plan.",
+        description:
+          "Use your ChatGPT Plus, Pro, Business or Enterprise plan with a one-time device code.",
         recommended: true,
-      },
-      {
-        kind: "api-key",
-        label: "OpenAI API key",
-        envVar: "OPENAI_API_KEY",
-        keyPrefix: "sk-",
-        keyUrl: "https://platform.openai.com/api-keys",
-        description: "Pay per token through the OpenAI Platform.",
-      },
-      {
-        kind: "cli",
-        label: "Link the Codex CLI",
-        description: "Reuse a machine where `codex` is already signed in.",
       },
     ],
     requirements: [
-      runnerRequirement,
-      "Codex CLI 0.60 or later (npm i -g @openai/codex)",
-      "A ChatGPT plan or an OpenAI API key",
+      "A ChatGPT Plus, Pro, Business or Enterprise plan",
+      "Device code login turned on in your ChatGPT security settings",
     ],
     permissions: [...localPermissions, billing("OpenAI")],
     repoAccess: false,
@@ -211,7 +188,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Codex Cloud runs each thread in its own OpenAI-hosted container with your repository preloaded, then proposes a pull request. Good for many small tasks at once; nothing runs on your machine.",
     runtimes: ["cloud"],
-    availability: "available",
+    availability: "coming-soon",
     models: openai,
     features: ["sandbox", "pull-requests", "streaming-logs", "reasoning"],
     authMethods: [
@@ -243,7 +220,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Gemini CLI brings Gemini models to your terminal. Sign in with a Google account for the free tier, or use a Gemini API key for higher limits.",
     runtimes: ["local"],
-    availability: "available",
+    availability: "coming-soon",
     models: gemini,
     features: ["local-files", "streaming-logs", "mcp", "web-search"],
     authMethods: [
@@ -290,7 +267,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Runs the Cursor CLI agent in a sandbox with your repository checked out. Model access follows your Cursor account settings, so threads can use any model your plan includes.",
     runtimes: ["cloud"],
-    availability: "available",
+    availability: "coming-soon",
     models: getModelsForHarness("cursor"),
     features: ["sandbox", "pull-requests", "streaming-logs", "mcp"],
     authMethods: [
@@ -323,7 +300,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Runs the GitHub Copilot CLI in a sandbox using your Copilot seat. Installing the GitHub App grants repository access and Copilot requests in one step.",
     runtimes: ["cloud"],
-    availability: "available",
+    availability: "coming-soon",
     models: [claude[1], openai[0], gemini[0]].filter(
       (model): model is ModelOption => model !== undefined
     ),
@@ -368,7 +345,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "OpenCode is a provider-agnostic agent. Point it at Anthropic, OpenAI or the Vercel AI Gateway and pick the model per thread. Runs locally or in a sandbox.",
     runtimes: ["local", "cloud"],
-    availability: "available",
+    availability: "coming-soon",
     models: [
       ...claude.slice(0, 2),
       ...openai.slice(0, 2),
@@ -411,7 +388,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Grok Build runs inside a sandbox and talks to Handoff over the Agent Client Protocol. Bring an xAI API key.",
     runtimes: ["cloud"],
-    availability: "available",
+    availability: "coming-soon",
     models: grok,
     features: ["sandbox", "pull-requests", "streaming-logs"],
     authMethods: [
@@ -441,7 +418,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Runs the Cline agent through the Handoff runner with the model provider of your choice.",
     runtimes: ["local"],
-    availability: "available",
+    availability: "coming-soon",
     models: [...claude.slice(0, 2), ...openai.slice(0, 1)],
     features: ["local-files", "streaming-logs", "mcp"],
     authMethods: [
@@ -475,7 +452,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Point Handoff at any ACP-compatible agent binary on a runner machine. Handoff streams its session updates into the thread like any other harness.",
     runtimes: ["local"],
-    availability: "available",
+    availability: "coming-soon",
     models: [],
     features: ["local-files", "streaming-logs"],
     authMethods: [

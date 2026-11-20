@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleXIcon,
+  ExternalLinkIcon,
   TimerOffIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +23,10 @@ import {
 import { DefaultModelSelect } from "#/components/harnesses/default-model-select.tsx";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { AuthMethodIcon, Spinner } from "#/components/harnesses/harness-ui.tsx";
+import {
+  ClaudePasteStep,
+  DeviceCodeStep,
+} from "#/components/harnesses/live-login-steps.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
@@ -33,7 +38,7 @@ import type {
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { authMethodLabel } from "#/lib/harness-types.ts";
-import { harnessClient } from "#/lib/harnesses.ts";
+import { previewHarnessClient } from "#/lib/harnesses-mock.ts";
 
 type Step =
   | { name: "method" }
@@ -45,7 +50,8 @@ type Step =
       account: HarnessAccount;
       repositories: RepoSelection;
     }
-  | { name: "success"; connection: HarnessConnection }
+  /** null: a live sign-in; the connection arrives through `harness`. */
+  | { name: "success"; connection: HarnessConnection | null }
   | { name: "error"; method: HarnessAuthMethod; failure: StepFailure };
 
 type StageId = "method" | "auth" | "repos" | "done";
@@ -153,7 +159,6 @@ const VerifyStep = ({
   onFailed: (failure: StepFailure) => void;
   repositories: RepoSelection;
 }) => {
-  const viewer = useCurrentUser();
   const checks = verifyChecks(harness);
   const [completed, setCompleted] = useState(0);
   const input = useRef({
@@ -161,7 +166,6 @@ const VerifyStep = ({
     method,
     account,
     repositories,
-    viewer,
     onConnected,
     onFailed,
   });
@@ -171,11 +175,10 @@ const VerifyStep = ({
     const { current } = input;
     const total = verifyChecks(current.harness).length;
     // The real connect runs while the checklist animates; both must finish.
-    const connecting = harnessClient.connect({
+    const connecting = previewHarnessClient.connect({
       harnessId: current.harness.id,
       authMethod: current.method.kind,
       account: current.account,
-      connectedBy: current.viewer.name,
       defaultModelId:
         current.harness.connection?.defaultModelId ??
         current.harness.models[0]?.id,
@@ -252,12 +255,21 @@ const VerifyStep = ({
 
 // ---- Success / error -----------------------------------------------------------
 
+const accountSummary = (connection: HarnessConnection) =>
+  [
+    connection.account.email ?? connection.account.name,
+    connection.account.plan,
+    authMethodLabel[connection.authMethod],
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 const SuccessStep = ({
   harness,
   connection,
   onDone,
 }: {
-  connection: HarnessConnection;
+  connection: HarnessConnection | null;
   harness: HarnessWithConnection;
   onDone: () => void;
 }) => (
@@ -269,12 +281,11 @@ const SuccessStep = ({
       <p className="text-md font-semibold tracking-[-0.01em]">
         {harness.name} is connected
       </p>
-      <p className="text-fg-2 mt-1 text-sm">
-        {connection.account.email ?? connection.account.name} ·{" "}
-        {connection.account.plan} · {authMethodLabel[connection.authMethod]}
-      </p>
+      {connection ? (
+        <p className="text-fg-2 mt-1 text-sm">{accountSummary(connection)}</p>
+      ) : null}
     </div>
-    {harness.models.length > 0 ? (
+    {connection && harness.models.length > 0 ? (
       <div className="flex items-center gap-2 text-sm">
         <span className="text-fg-2">Default model</span>
         <DefaultModelSelect connection={connection} harness={harness} />
@@ -300,7 +311,14 @@ const failureCopy: Record<
   cancelled: { icon: CircleXIcon, title: "Sign-in cancelled" },
   denied: { icon: CircleXIcon, title: "Access was denied" },
   timeout: { icon: TimerOffIcon, title: "Sign-in timed out" },
+  expired: { icon: TimerOffIcon, title: "Sign-in expired" },
   "invalid-key": { icon: CircleAlertIcon, title: "Credentials rejected" },
+  "invalid-code": { icon: CircleAlertIcon, title: "Code not accepted" },
+  busy: { icon: CircleAlertIcon, title: "A sign-in is already running" },
+  "device-code-disabled": {
+    icon: CircleAlertIcon,
+    title: "Device code login is off",
+  },
   network: { icon: CircleAlertIcon, title: "Couldn't connect" },
 };
 
@@ -331,6 +349,18 @@ const ErrorStep = ({
         </p>
       </div>
       <div className="mt-1 flex flex-wrap justify-center gap-2">
+        {failure.help ? (
+          <Button asChild variant="secondary">
+            <a
+              href={failure.help.href}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              {failure.help.label}
+              <ExternalLinkIcon />
+            </a>
+          </Button>
+        ) : null}
         {onChooseAnother ? (
           <Button onClick={onChooseAnother} variant="ghost">
             Choose another method
@@ -351,15 +381,37 @@ const AuthBody = ({
   method,
   loginHint,
   onAuthenticated,
+  onConnected,
   onFailed,
 }: {
   harness: HarnessWithConnection;
   loginHint: string;
   method: HarnessAuthMethod;
   onAuthenticated: (account: HarnessAccount) => void;
+  /** Live sign-ins: the backend already stored the connection. */
+  onConnected: () => void;
   onFailed: (failure: StepFailure) => void;
 }) => {
-  if (method.kind === "api-key") {
+  const { kind } = method;
+  if (kind === "claude-paste") {
+    return (
+      <ClaudePasteStep
+        harness={harness}
+        onConnected={onConnected}
+        onFailed={onFailed}
+      />
+    );
+  }
+  if (kind === "device-code") {
+    return (
+      <DeviceCodeStep
+        harness={harness}
+        onConnected={onConnected}
+        onFailed={onFailed}
+      />
+    );
+  }
+  if (kind === "api-key") {
     return (
       <ApiKeyStep
         harness={harness}
@@ -368,7 +420,7 @@ const AuthBody = ({
       />
     );
   }
-  if (method.kind === "cli") {
+  if (kind === "cli") {
     return (
       <CliStep
         harness={harness}
@@ -381,7 +433,7 @@ const AuthBody = ({
     <AuthorizeStep
       harness={harness}
       loginHint={loginHint || undefined}
-      method={{ ...method, kind: method.kind }}
+      method={{ ...method, kind }}
       onAuthenticated={onAuthenticated}
       onFailed={onFailed}
     />
@@ -455,6 +507,15 @@ export const ConnectFlow = ({
     (connection: HarnessConnection) => setStep({ name: "success", connection }),
     []
   );
+  const liveConnected = useCallback(
+    () =>
+      setStep((current) =>
+        current.name === "auth"
+          ? { name: "success", connection: null }
+          : current
+      ),
+    []
+  );
   const retry = useCallback(() => {
     setAttempt((value) => value + 1);
     setStep((current) =>
@@ -485,6 +546,7 @@ export const ConnectFlow = ({
             loginHint={viewer.email}
             method={step.method}
             onAuthenticated={authenticated}
+            onConnected={liveConnected}
             onFailed={failed}
           />
         );
@@ -510,7 +572,7 @@ export const ConnectFlow = ({
       case "success":
         return (
           <SuccessStep
-            connection={step.connection}
+            connection={step.connection ?? harness.connection}
             harness={harness}
             onDone={onExit}
           />

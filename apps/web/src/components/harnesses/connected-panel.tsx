@@ -25,12 +25,15 @@ import {
 } from "#/components/ui/alert.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
   HarnessConnection,
+  HarnessHealth,
+  HarnessUsage,
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { authMethodLabel, isHarnessError } from "#/lib/harness-types.ts";
-import { harnessClient } from "#/lib/harnesses.ts";
+import { useHarnessClient } from "#/lib/harnesses.ts";
 
 const PERCENT = 100;
 
@@ -43,8 +46,7 @@ const repoSummary = (repositories: HarnessConnection["repositories"]) => {
     : `${repositories.length} repositories`;
 };
 
-const UsageStrip = ({ connection }: { connection: HarnessConnection }) => {
-  const { usage } = connection;
+const UsageStrip = ({ usage }: { usage: HarnessUsage }) => {
   const cells = [
     { icon: PlayIcon, label: "Runs", value: String(usage.runs7d) },
     {
@@ -86,6 +88,28 @@ const UsageStrip = ({ connection }: { connection: HarnessConnection }) => {
   );
 };
 
+const healthLabel: Record<
+  Exclude<HarnessHealth, "auth-expired">,
+  { dot: string; label: string }
+> = {
+  healthy: { dot: "bg-green", label: "Healthy" },
+  degraded: { dot: "bg-amber", label: "Degraded" },
+  error: { dot: "bg-red", label: "Failing" },
+};
+
+const HealthPill = ({ health }: { health: HarnessHealth }) => {
+  if (health === "auth-expired") {
+    return null;
+  }
+  const { dot, label } = healthLabel[health];
+  return (
+    <span className="text-fg-2 flex shrink-0 items-center gap-1.5 text-xs">
+      <span className={`${dot} size-1.5 rounded-full`} />
+      {label}
+    </span>
+  );
+};
+
 interface ConnectedPanelProps {
   canManage: boolean;
   harness: HarnessWithConnection & { connection: HarnessConnection };
@@ -99,6 +123,8 @@ export const ConnectedPanel = ({
   onReconnect,
 }: ConnectedPanelProps) => {
   const { connection } = harness;
+  const client = useHarnessClient();
+  const viewer = useCurrentUser();
   const modelId = useId();
   const [testing, setTesting] = useState(false);
   const expired = connection.health === "auth-expired";
@@ -106,8 +132,15 @@ export const ConnectedPanel = ({
   const test = useCallback(async () => {
     setTesting(true);
     try {
-      const { latencyMs } = await harnessClient.testConnection(harness.id);
-      toast.success(`${harness.name} is reachable · ${latencyMs} ms`);
+      const { ok, account: checked } = await client.testConnection(harness.id);
+      if (ok) {
+        const who = checked?.email ? ` as ${checked.email}` : "";
+        toast.success(`${harness.name} is signed in${who}`);
+      } else {
+        toast.error(
+          `${harness.name} is no longer signed in. Reconnect to keep runs going.`
+        );
+      }
     } catch (error) {
       toast.error(
         isHarnessError(error) ? error.message : "Connection test failed."
@@ -115,13 +148,20 @@ export const ConnectedPanel = ({
     } finally {
       setTesting(false);
     }
-  }, [harness.id, harness.name]);
+  }, [client, harness.id, harness.name]);
 
   const disconnect = useCallback(async () => {
-    await harnessClient.disconnect(harness.id);
+    try {
+      await client.disconnect(harness.id);
+    } catch (error) {
+      toast.error(
+        isHarnessError(error) ? error.message : "Couldn't disconnect."
+      );
+      return false;
+    }
     toast.success(`${harness.name} disconnected`);
     return true;
-  }, [harness.id, harness.name]);
+  }, [client, harness.id, harness.name]);
 
   const { account } = connection;
   return (
@@ -145,20 +185,16 @@ export const ConnectedPanel = ({
         </Alert>
       ) : null}
       <div className="flex items-center gap-3 px-3.5 py-3">
-        <UserAvatar name={account.name} size={36} />
+        <UserAvatar image={viewer.image} name={viewer.name} size={36} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-medium">{account.name}</p>
+          <p className="truncate text-base font-medium">
+            {account.email ?? account.name}
+          </p>
           <p className="text-fg-3 truncate text-xs">
-            {account.email ? `${account.email} · ` : ""}
-            {account.plan}
+            {account.plan ?? `${harness.vendor} account`}
           </p>
         </div>
-        {expired ? null : (
-          <span className="text-fg-2 flex shrink-0 items-center gap-1.5 text-xs">
-            <span className="bg-green size-1.5 rounded-full" />
-            Healthy
-          </span>
-        )}
+        <HealthPill health={connection.health} />
       </div>
       <dl className="border-divider grid grid-cols-[132px_minmax(0,1fr)] gap-y-0.5 border-t px-3.5 py-2.5 text-sm max-sm:grid-cols-[112px_minmax(0,1fr)]">
         <dt className="text-fg-2 flex h-7.5 items-center">Signed in with</dt>
@@ -167,8 +203,12 @@ export const ConnectedPanel = ({
           {authMethodLabel[connection.authMethod]}
         </dd>
         <dt className="text-fg-2 flex h-7.5 items-center">Connected</dt>
-        <dd className="flex h-7.5 min-w-0 items-center truncate">
-          {formatDate(connection.connectedAt)} by {connection.connectedBy}
+        <dd className="flex h-7.5 min-w-0 items-center gap-1.5">
+          <span className="shrink-0">
+            {formatDate(connection.connectedAt)} by
+          </span>
+          <UserAvatar image={viewer.image} name={viewer.name} size={18} />
+          <span className="truncate">{viewer.name}</span>
         </dd>
         {harness.repoAccess ? (
           <>
@@ -199,9 +239,11 @@ export const ConnectedPanel = ({
           {formatRelative(connection.lastCheckedAt)}
         </dd>
       </dl>
-      <div className="border-divider border-t px-3.5 py-3">
-        <UsageStrip connection={connection} />
-      </div>
+      {connection.usage ? (
+        <div className="border-divider border-t px-3.5 py-3">
+          <UsageStrip usage={connection.usage} />
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
         <Button disabled={testing} onClick={test} variant="secondary">
           {testing ? <Spinner /> : <ActivityIcon />}

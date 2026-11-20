@@ -7,12 +7,24 @@ import type { ModelOption } from "#/lib/models.ts";
 export type HarnessRuntime = "local" | "cloud";
 
 /**
+ * Live (Phase 1, backed by Convex + the harness runtime):
+ * - `claude-paste`: the vendor CLI's sign-in runs in a Handoff container; the
+ *   user signs in to Claude in a popup and pastes the code it shows back.
+ * - `device-code`: same, with the CLI's device code (Codex + ChatGPT).
+ *
+ * Not live yet (drawn by the preview client in harnesses-mock.ts):
  * - `oauth`: subscription sign-in through the vendor (ChatGPT, Claude, Google).
  * - `api-key`: a vendor API key, validated server-side and stored encrypted.
  * - `cli`: the vendor CLI is already signed in; `handoff login` links it.
  * - `github`: a GitHub App installation (repo access + Copilot seat).
  */
-export type AuthMethodKind = "oauth" | "api-key" | "cli" | "github";
+export type AuthMethodKind =
+  | "claude-paste"
+  | "device-code"
+  | "oauth"
+  | "api-key"
+  | "cli"
+  | "github";
 
 export type HarnessAvailability = "available" | "coming-soon";
 
@@ -43,7 +55,7 @@ export interface HarnessAuthMethod {
   label: string;
   /** oauth/github: the plan shown once connected ("ChatGPT Pro"). */
   plan?: string;
-  /** oauth/github: who you sign in with ("ChatGPT", "GitHub"). */
+  /** Who you sign in with ("Claude", "ChatGPT", "GitHub"). */
   provider?: string;
   recommended?: boolean;
 }
@@ -80,12 +92,13 @@ export interface HarnessDefinition {
   vendor: string;
 }
 
-export type HarnessHealth = "healthy" | "auth-expired" | "error";
+export type HarnessHealth = "healthy" | "degraded" | "auth-expired" | "error";
 
 export interface HarnessAccount {
   email?: string;
+  /** Display label: the email when the vendor reports one. */
   name: string;
-  plan: string;
+  plan?: string;
 }
 
 export interface HarnessUsage {
@@ -101,7 +114,6 @@ export interface HarnessConnection {
   authMethod: AuthMethodKind;
   /** epoch ms */
   connectedAt: number;
-  connectedBy: string;
   defaultModelId?: string;
   harnessId: string;
   health: HarnessHealth;
@@ -109,7 +121,8 @@ export interface HarnessConnection {
   lastCheckedAt: number;
   /** `"all"` or the full names (`owner/repo`) the agent may use. */
   repositories: "all" | readonly string[];
-  usage: HarnessUsage;
+  /** Only the preview client reports usage; live connections have none yet. */
+  usage?: HarnessUsage;
 }
 
 export type HarnessStatus = "connected" | "available" | "coming-soon";
@@ -141,6 +154,52 @@ export interface AuthorizationRequest {
   url: string;
 }
 
+// ---- Live sign-in (docs/harness-auth-contract.md) ---------------------------
+
+/** Harnesses with a live backend in Phase 1. */
+export const LIVE_HARNESS_IDS = ["claude-code", "codex"] as const;
+export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
+
+export const isLiveHarnessId = (id: string): id is LiveHarnessId =>
+  (LIVE_HARNESS_IDS as readonly string[]).includes(id);
+
+export type LoginStatus =
+  | "starting"
+  | "awaiting-user"
+  | "verifying"
+  | "connected"
+  | "error"
+  | "expired"
+  | "cancelled";
+
+/** Error codes the runtime reports; anything else is shown as-is. */
+export type LoginErrorCode =
+  | "device_code_disabled"
+  | "invalid_code"
+  | "timeout"
+  | "busy"
+  | "internal";
+
+export interface LoginAttempt {
+  /** Claude: open this, sign in, paste the code it shows back. */
+  authorizeUrl?: string;
+  error?: { code: string; message: string };
+  /** epoch ms */
+  expiresAt: number;
+  harnessId: string;
+  id: string;
+  status: LoginStatus;
+  /** Codex: the one-time code to enter at `verificationUrl`. */
+  userCode?: string;
+  verificationUrl?: string;
+}
+
+export const isLoginFinished = (status: LoginStatus) =>
+  status === "connected" ||
+  status === "error" ||
+  status === "expired" ||
+  status === "cancelled";
+
 /** Scheme the mock client uses; such URLs are drawn in-app, not opened. */
 export const MOCK_URL_PREFIX = "mock://authorize/";
 export const isMockAuthorizationUrl = (url: string) =>
@@ -148,15 +207,23 @@ export const isMockAuthorizationUrl = (url: string) =>
 
 export type HarnessErrorCode =
   | "invalid-key"
+  | "invalid-code"
   | "cancelled"
   | "denied"
   | "timeout"
+  | "expired"
+  | "busy"
+  | "device-code-disabled"
   | "network";
 
 export class HarnessError extends Error {
   readonly code: HarnessErrorCode;
-  constructor(code: HarnessErrorCode, message: string) {
-    super(message);
+  constructor(
+    code: HarnessErrorCode,
+    message: string,
+    options?: { cause?: unknown }
+  ) {
+    super(message, options);
     this.name = "HarnessError";
     this.code = code;
   }
@@ -168,17 +235,43 @@ export const isHarnessError = (error: unknown): error is HarnessError =>
 export interface ConnectInput {
   account: HarnessAccount;
   authMethod: AuthMethodKind;
-  connectedBy: string;
   defaultModelId?: string;
   harnessId: string;
   repositories: "all" | readonly string[];
 }
 
 /**
- * Everything the UI needs from a backend. Long-running calls take an
- * `AbortSignal` and reject with `HarnessError("cancelled")` when aborted.
+ * The live backend (Convex `api.harnesses.*`). Connections themselves are a
+ * reactive query read by `useHarnesses`; this covers the calls.
  */
 export interface HarnessClient {
+  cancelLogin: (attemptId: string) => Promise<void>;
+  disconnect: (harnessId: string) => Promise<void>;
+  /** Starts the vendor CLI's sign-in in a container; resolves to its id. */
+  startLogin: (harnessId: string) => Promise<string>;
+  /** Claude only: the `code#state` the user pasted. */
+  submitClaudeCode: (attemptId: string, code: string) => Promise<void>;
+  testConnection: (
+    harnessId: string
+  ) => Promise<{ account?: { email?: string; plan?: string }; ok: boolean }>;
+  /**
+   * Calls `onChange` with the attempt now and on every change (null once it
+   * no longer exists), or `onError` if it can't be read. Returns unsubscribe.
+   */
+  watchLogin: (
+    attemptId: string,
+    onChange: (attempt: LoginAttempt | null) => void,
+    onError: (error: HarnessError) => void
+  ) => () => void;
+}
+
+/**
+ * Sign-in methods without a backend yet (OAuth popup, API key, CLI link,
+ * GitHub App). No available harness offers them in Phase 1; the steps stay so
+ * they can be switched on per harness. Long-running calls take an
+ * `AbortSignal` and reject with `HarnessError("cancelled")` when aborted.
+ */
+export interface PreviewHarnessClient {
   /** Starts a vendor (oauth) or GitHub App sign-in. */
   authorize: (
     harnessId: string,
@@ -186,13 +279,10 @@ export interface HarnessClient {
     options: { loginHint?: string }
   ) => Promise<AuthorizationRequest>;
   connect: (input: ConnectInput) => Promise<HarnessConnection>;
-  disconnect: (harnessId: string) => Promise<void>;
-  getConnections: () => Readonly<Record<string, HarnessConnection>>;
   listRepositories: (harnessId: string) => Promise<HarnessRepository[]>;
-  setDefaultModel: (harnessId: string, modelId: string) => Promise<void>;
+  /** True when sign-in windows are drawn in-app (`mock://` URLs), not popups. */
+  simulatesSignInWindow: boolean;
   startCliLogin: (harnessId: string) => Promise<CliLoginSession>;
-  subscribe: (onChange: () => void) => () => void;
-  testConnection: (harnessId: string) => Promise<{ latencyMs: number }>;
   validateApiKey: (harnessId: string, key: string) => Promise<HarnessAccount>;
   /** Resolves once the user finished the popup (approve) or rejects (deny). */
   waitForAuthorization: (
@@ -212,6 +302,8 @@ export const runtimeLabel: Record<HarnessRuntime, string> = {
 };
 
 export const authMethodLabel: Record<AuthMethodKind, string> = {
+  "claude-paste": "Claude sign-in",
+  "device-code": "ChatGPT device code",
   oauth: "Subscription sign-in",
   "api-key": "API key",
   cli: "CLI login",

@@ -1,6 +1,12 @@
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
-import { KeyRoundIcon, LogInIcon, TerminalSquareIcon } from "lucide-react";
+import {
+  ClipboardPasteIcon,
+  KeyRoundIcon,
+  LogInIcon,
+  MonitorSmartphoneIcon,
+  TerminalSquareIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { AuthMethodKind } from "#/lib/harness-types.ts";
@@ -38,6 +44,8 @@ export const SheetSection = ({
 );
 
 const methodIcon: Record<Exclude<AuthMethodKind, "github">, LucideIcon> = {
+  "claude-paste": ClipboardPasteIcon,
+  "device-code": MonitorSmartphoneIcon,
   oauth: LogInIcon,
   "api-key": KeyRoundIcon,
   cli: TerminalSquareIcon,

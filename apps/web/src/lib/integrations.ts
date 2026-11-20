@@ -8,6 +8,12 @@ import { useConvex } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useCallback, useMemo } from "react";
+import {
+  closePopup,
+  navigatePopup,
+  openBlankPopup,
+  openPopupAt,
+} from "#/lib/auth-popup.ts";
 import { integrationDefinitions } from "#/lib/integration-catalog.ts";
 import type {
   IntegrationClient,
@@ -38,42 +44,17 @@ export const integrationConnectionsQuery = convexQuery(
 // ---- Client ---------------------------------------------------------------------
 
 const POPUP_NAME = "handoff-integration-auth";
-const POPUP_WIDTH = 520;
-const POPUP_HEIGHT = 720;
-
-const popupFeatures = () => {
-  const left = Math.max(
-    0,
-    window.screenX + (window.outerWidth - POPUP_WIDTH) / 2
-  );
-  const top = Math.max(
-    0,
-    window.screenY + (window.outerHeight - POPUP_HEIGHT) / 2
-  );
-  return `popup=yes,width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top}`;
-};
 
 /**
- * Opens the sign-in popup. Call it synchronously in the click handler (popup
- * blockers only allow windows opened by a user gesture), then hand it to
- * `authorize`. Null when the browser blocked it.
- *
- * The handle is only used to point the window at the vendor. Vendors send
- * Cross-Origin-Opener-Policy, which severs it as soon as the window navigates
- * (`closed` then reads true while the user is still signing in), so it is
- * never used to detect a cancel: the sign-in's status in Convex is.
+ * Opens the sign-in popup. Call it synchronously in the click handler, then
+ * hand it to `authorize`. Null when the browser blocked it. See
+ * `openBlankPopup`.
  */
-export const openAuthPopup = (): Window | null => {
-  const popup = window.open("about:blank", POPUP_NAME, popupFeatures());
-  if (popup) {
-    popup.document.title = "Connecting…";
-  }
-  return popup;
-};
+export const openAuthPopup = (): Window | null => openBlankPopup(POPUP_NAME);
 
 /** Opens (or reopens) the sign-in window at an authorization URL. */
 export const reopenAuthPopup = (url: string): boolean =>
-  window.open(url, POPUP_NAME, popupFeatures()) !== null;
+  openPopupAt(POPUP_NAME, url);
 
 const messageOf = (error: unknown, fallback: string) => {
   if (!(error instanceof ConvexError)) {
@@ -100,12 +81,6 @@ const refreshFailed = (error: unknown) =>
     { cause: error }
   );
 
-const closePopup = (popup: Window | null) => {
-  if (popup && !popup.closed) {
-    popup.close();
-  }
-};
-
 type AuthFailureReason = "cancelled" | "denied" | "expired" | "failed";
 
 const failureCode: Record<AuthFailureReason, IntegrationErrorCode> = {
@@ -129,12 +104,9 @@ const createIntegrationClient = (
           readOnly: input.readOnly,
         }
       );
-      // Still same-origin about:blank here, so `closed` is reliable: a window
-      // the user already closed (or a blocked one) means "offer a button".
-      const opened = popup !== null && !popup.closed;
-      if (opened) {
-        popup.location.href = url;
-      }
+      // A window the user already closed (or a blocked one) means "offer a
+      // button".
+      const opened = navigatePopup(popup, url);
       return { id: requestId, url, opened };
     } catch (error) {
       closePopup(popup);

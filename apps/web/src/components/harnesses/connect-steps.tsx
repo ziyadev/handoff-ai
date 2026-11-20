@@ -28,6 +28,12 @@ import { Checkbox } from "#/components/ui/checkbox.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import {
+  closePopup,
+  navigatePopup,
+  openBlankPopup,
+  openPopupAt,
+} from "#/lib/auth-popup.ts";
 import type {
   AuthorizationRequest,
   CliLoginSession,
@@ -37,20 +43,26 @@ import type {
   HarnessErrorCode,
 } from "#/lib/harness-types.ts";
 import { isHarnessError, isMockAuthorizationUrl } from "#/lib/harness-types.ts";
-import { harnessClient } from "#/lib/harnesses.ts";
+import { previewHarnessClient } from "#/lib/harnesses-mock.ts";
+
+// Steps for the sign-in methods without a live backend (API key, OAuth popup,
+// CLI link) plus the shared pieces. Claude and Codex sign in through
+// live-login-steps.tsx.
 
 /** How long a sign-in window or CLI code may stay pending. */
 const AUTH_TIMEOUT_MS = 120_000;
 const COPIED_RESET_MS = 2000;
 const TICK_MS = 1000;
-const POPUP_FEATURES = "popup,width=520,height=680";
+const POPUP_NAME = "handoff-harness-auth";
 
 export interface StepFailure {
   code: HarnessErrorCode;
+  /** A page that fixes the problem (e.g. vendor security settings). */
+  help?: { href: string; label: string };
   message: string;
 }
 
-const toFailure = (error: unknown): StepFailure =>
+export const toFailure = (error: unknown): StepFailure =>
   isHarnessError(error)
     ? { code: error.code, message: error.message }
     : { code: "network", message: "Something went wrong. Try again." };
@@ -135,7 +147,10 @@ export const ApiKeyStep = ({
       setPending(true);
       setError(null);
       try {
-        const account = await harnessClient.validateApiKey(harness.id, key);
+        const account = await previewHarnessClient.validateApiKey(
+          harness.id,
+          key
+        );
         onAuthenticated(account);
       } catch (caught) {
         setError(toFailure(caught).message);
@@ -226,7 +241,7 @@ export const ApiKeyStep = ({
 
 // ---- OAuth / GitHub App --------------------------------------------------------
 
-const HandshakeArt = ({
+export const HandshakeArt = ({
   harness,
   waiting,
 }: {
@@ -256,7 +271,7 @@ const HandshakeArt = ({
   </div>
 );
 
-const useCountdown = (deadline: number | null) => {
+export const useCountdown = (deadline: number | null) => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (deadline === null) {
@@ -300,20 +315,33 @@ export const AuthorizeStep = ({
     []
   );
 
+  // Opens the popup synchronously in the click (popup blockers only allow
+  // windows opened by a user gesture), then points it at the vendor once the
+  // URL is known. The simulated client draws its window in-app instead.
   const start = useCallback(async () => {
+    const popup = previewHarnessClient.simulatesSignInWindow
+      ? null
+      : openBlankPopup(POPUP_NAME);
     setOpening(true);
     const abort = new AbortController();
     controller.current = abort;
     timedOut.current = false;
     try {
-      const next = await harnessClient.authorize(harness.id, method.kind, {
-        loginHint,
-      });
-      if (!isMockAuthorizationUrl(next.url)) {
-        window.open(next.url, "handoff-auth", POPUP_FEATURES);
+      let next: AuthorizationRequest;
+      try {
+        next = await previewHarnessClient.authorize(harness.id, method.kind, {
+          loginHint,
+        });
+      } catch (caught) {
+        closePopup(popup);
+        throw caught;
+      }
+      const inApp = isMockAuthorizationUrl(next.url);
+      if (inApp) {
+        closePopup(popup);
       }
       setRequest(next);
-      setWindowOpen(true);
+      setWindowOpen(inApp || navigatePopup(popup, next.url));
       setDeadline(Date.now() + AUTH_TIMEOUT_MS);
       setOpening(false);
       const timer = setTimeout(() => {
@@ -321,7 +349,7 @@ export const AuthorizeStep = ({
         abort.abort();
       }, AUTH_TIMEOUT_MS);
       try {
-        const account = await harnessClient.waitForAuthorization(
+        const account = await previewHarnessClient.waitForAuthorization(
           next,
           abort.signal
         );
@@ -348,7 +376,7 @@ export const AuthorizeStep = ({
   const closeWindow = useCallback(() => setWindowOpen(false), []);
   const reopenWindow = useCallback(() => {
     if (request && !isMockAuthorizationUrl(request.url)) {
-      window.open(request.url, "handoff-auth", POPUP_FEATURES);
+      openPopupAt(POPUP_NAME, request.url);
     }
     setWindowOpen(true);
   }, [request]);
@@ -414,7 +442,13 @@ export const AuthorizeStep = ({
 
 // ---- CLI ---------------------------------------------------------------------
 
-const CopyButton = ({ text }: { text: string }) => {
+export const CopyButton = ({
+  text,
+  label = "Copy command",
+}: {
+  label?: string;
+  text: string;
+}) => {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) {
@@ -433,7 +467,7 @@ const CopyButton = ({ text }: { text: string }) => {
   }, [text]);
   return (
     <Button
-      aria-label={copied ? "Copied" : "Copy command"}
+      aria-label={copied ? "Copied" : label}
       className="shrink-0"
       onClick={copy}
       size="sm"
@@ -466,12 +500,15 @@ export const CliStep = ({
     let active = true;
     const run = async () => {
       try {
-        const next = await harnessClient.startCliLogin(harness.id);
+        const next = await previewHarnessClient.startCliLogin(harness.id);
         if (!active) {
           return;
         }
         setSession(next);
-        const account = await harnessClient.waitForCli(next, abort.signal);
+        const account = await previewHarnessClient.waitForCli(
+          next,
+          abort.signal
+        );
         if (active) {
           done.current.onAuthenticated(account);
         }
@@ -565,7 +602,7 @@ export const ReposStep = ({
 }) => {
   const { data: repos, isPending } = useQuery({
     queryKey: ["harness-repositories", harness.id],
-    queryFn: () => harnessClient.listRepositories(harness.id),
+    queryFn: () => previewHarnessClient.listRepositories(harness.id),
   });
   const [mode, setMode] = useState<"all" | "selected">(
     initial && initial !== "all" ? "selected" : "all"

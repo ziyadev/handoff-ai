@@ -4,20 +4,18 @@ import type {
   AuthorizationRequest,
   CliLoginSession,
   HarnessAccount,
-  HarnessClient,
   HarnessConnection,
   HarnessRepository,
-  HarnessUsage,
+  PreviewHarnessClient,
 } from "#/lib/harness-types.ts";
 import { HarnessError, MOCK_URL_PREFIX } from "#/lib/harness-types.ts";
-import { createLocalStore } from "#/lib/local-store.ts";
 
-// MOCK harness backend. Front-end only: connections live in localStorage (per
-// browser, not per workspace) and every network call is a timed fake so the
-// flows can be demoed end to end. Replace with a Convex-backed HarnessClient;
-// nothing outside this file (and `mock-auth-window.tsx`) knows it is fake.
+// MOCK client for the sign-in methods that have no backend yet (OAuth popup,
+// API key, CLI link, GitHub App). Every call is a timed fake. No available
+// harness offers these methods in Phase 1 (Claude and Codex sign in through
+// the live client in harnesses.ts), so this only backs the preview steps.
+// Nothing outside this file (and `mock-auth-window.tsx`) knows it is fake.
 
-const STORAGE_KEY = "handoff.mock.harnesses.v1";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
@@ -28,9 +26,6 @@ const DELAY = {
   cliApproved: 7000,
   repos: 700,
   connect: 450,
-  test: 900,
-  disconnect: 500,
-  setModel: 150,
 } as const;
 
 const CLI_CODE_TTL = 10 * MINUTE;
@@ -56,25 +51,6 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     );
   });
 
-/** Small deterministic hash so mock numbers stay stable per harness. */
-const hash = (text: string): number => {
-  let value = 0;
-  for (const char of text) {
-    value = (value * 31 + char.charCodeAt(0)) % 9973;
-  }
-  return value;
-};
-
-const mockUsage = (harnessId: string): HarnessUsage => {
-  const seed = hash(harnessId);
-  return {
-    runs7d: 12 + (seed % 60),
-    minutes7d: 90 + (seed % 400),
-    successRate: 0.78 + (seed % 20) / 100,
-    spendUsd7d: Math.round((8 + (seed % 90)) * 100) / 100,
-  };
-};
-
 const randomId = () => Math.random().toString(36).slice(2, 10);
 
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
@@ -88,77 +64,6 @@ const randomCode = () => {
     code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
   }
   return code;
-};
-
-// ---- Persistent state -------------------------------------------------------
-
-interface MockState {
-  connections: Record<string, HarnessConnection>;
-}
-
-const seed = (
-  harnessId: string,
-  authMethod: AuthMethodKind,
-  account: HarnessAccount,
-  daysAgo: number,
-  extra: Partial<HarnessConnection> = {}
-): HarnessConnection => {
-  const connectedAt = Date.now() - daysAgo * DAY;
-  return {
-    harnessId,
-    authMethod,
-    account,
-    connectedAt,
-    connectedBy: "Workspace owner",
-    defaultModelId: getHarnessDefinitionFromCatalog(harnessId)?.models[0]?.id,
-    repositories: "all",
-    health: "healthy",
-    lastCheckedAt: Date.now() - 2 * MINUTE,
-    usage: mockUsage(harnessId),
-    ...extra,
-  };
-};
-
-// Demo seed: one healthy harness and one that needs re-authorising.
-const defaults: MockState = {
-  connections: {
-    "claude-code": seed(
-      "claude-code",
-      "oauth",
-      { name: "Platform team", email: "platform@acme.dev", plan: "Claude Max" },
-      6
-    ),
-    "codex-cloud": seed(
-      "codex-cloud",
-      "oauth",
-      { name: "Acme Engineering", plan: "ChatGPT Business" },
-      21,
-      { health: "auth-expired", repositories: ["acme/web", "acme/api"] }
-    ),
-  },
-};
-
-const validate = (raw: unknown): Partial<MockState> => {
-  if (
-    typeof raw === "object" &&
-    raw !== null &&
-    "connections" in raw &&
-    typeof raw.connections === "object" &&
-    raw.connections !== null
-  ) {
-    return { connections: raw.connections as MockState["connections"] };
-  }
-  return {};
-};
-
-const store = createLocalStore<MockState>(STORAGE_KEY, defaults, validate);
-
-const updateConnections = (
-  update: (
-    connections: Record<string, HarnessConnection>
-  ) => Record<string, HarnessConnection>
-) => {
-  store.set({ connections: update({ ...store.get().connections }) });
 };
 
 // ---- Simulated authorization window ----------------------------------------
@@ -216,9 +121,8 @@ const accountFor = (harnessId: string, kind: AuthMethodKind, hint?: string) => {
 
 // ---- Client -----------------------------------------------------------------
 
-export const mockHarnessClient: HarnessClient = {
-  subscribe: store.subscribe,
-  getConnections: () => store.get().connections,
+export const previewHarnessClient: PreviewHarnessClient = {
+  simulatesSignInWindow: true,
 
   validateApiKey: async (harnessId, rawKey) => {
     await sleep(DELAY.validateKey);
@@ -335,57 +239,11 @@ export const mockHarnessClient: HarnessClient = {
 
   connect: async (input) => {
     await sleep(DELAY.connect);
-    const connection: HarnessConnection = {
+    return {
       ...input,
       connectedAt: Date.now(),
       health: "healthy",
       lastCheckedAt: Date.now(),
-      usage: mockUsage(input.harnessId),
-    };
-    updateConnections((connections) => ({
-      ...connections,
-      [input.harnessId]: connection,
-    }));
-    return connection;
-  },
-
-  disconnect: async (harnessId) => {
-    await sleep(DELAY.disconnect);
-    updateConnections((connections) => {
-      const { [harnessId]: _removed, ...rest } = connections;
-      return rest;
-    });
-  },
-
-  testConnection: async (harnessId) => {
-    await sleep(DELAY.test);
-    const connection = store.get().connections[harnessId];
-    if (!connection) {
-      throw new HarnessError("network", "This harness is not connected.");
-    }
-    if (connection.health === "auth-expired") {
-      throw new HarnessError(
-        "invalid-key",
-        "Authorisation expired. Reconnect to keep runs going."
-      );
-    }
-    updateConnections((connections) => ({
-      ...connections,
-      [harnessId]: { ...connection, lastCheckedAt: Date.now() },
-    }));
-    return { latencyMs: 120 + (hash(harnessId + Date.now()) % 140) };
-  },
-
-  setDefaultModel: async (harnessId, modelId) => {
-    await sleep(DELAY.setModel);
-    updateConnections((connections) => {
-      const connection = connections[harnessId];
-      return connection
-        ? {
-            ...connections,
-            [harnessId]: { ...connection, defaultModelId: modelId },
-          }
-        : connections;
-    });
+    } satisfies HarnessConnection;
   },
 };

@@ -13,7 +13,7 @@ import type {
   HarnessDefinition,
 } from "#/lib/harness-types.ts";
 import { modelById } from "#/lib/harness-types.ts";
-import { harnessClient } from "#/lib/harnesses.ts";
+import { setDefaultModel } from "#/lib/harnesses.ts";
 
 export const DefaultModelSelect = ({
   harness,
@@ -28,8 +28,8 @@ export const DefaultModelSelect = ({
 }) => {
   const current = modelById(harness, connection.defaultModelId);
   const change = useCallback(
-    async (modelId: string) => {
-      await harnessClient.setDefaultModel(harness.id, modelId);
+    (modelId: string) => {
+      setDefaultModel(harness.id, modelId);
       const model = modelById(harness, modelId);
       toast.success(
         `New ${harness.name} threads use ${model?.name ?? modelId}`
