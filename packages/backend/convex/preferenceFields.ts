@@ -19,8 +19,33 @@ export const THREAD_OPEN_MODES = ["drawer", "full"] as const;
 export const WEEK_STARTS = ["monday", "sunday", "saturday"] as const;
 export const DATE_FORMATS = ["MMM d", "d/M", "M/d", "yyyy-MM-dd"] as const;
 export const TIME_FORMATS = ["12", "24"] as const;
-export const THEMES = ["system", "light", "dark"] as const;
+/** Theme presets (DESIGN.md "Themes"); `handoff` is the default. */
+export const THEMES = [
+  "handoff",
+  "graphite",
+  "paper",
+  "contrast",
+  "cloud",
+  "midnight",
+  "terminal",
+] as const;
+/** Light / dark / system. Stored as `theme` before theme presets existed. */
+export const MODES = ["system", "light", "dark"] as const;
+/** Corner radius scale (`data-radius`); unset follows the theme. */
+export const RADII = ["none", "sharp", "default", "soft"] as const;
+/** Font pairing (`data-font`); unset follows the theme. */
+export const FONTS = [
+  "geist",
+  "inter",
+  "plex",
+  "public-sans",
+  "manrope",
+  "jetbrains",
+  "system",
+] as const;
+/** `theme` = the preset's own primary (default); the rest override it. */
 export const ACCENTS = [
+  "theme",
   "indigo",
   "blue",
   "violet",
@@ -31,7 +56,7 @@ export const ACCENTS = [
 export const DENSITIES = ["comfortable", "compact"] as const;
 export const MOTIONS = ["system", "reduce"] as const;
 
-export const preferenceFields = {
+const settingsFields = {
   // Preferences
   homeView: v.optional(literals(HOME_VIEWS)),
   openThreadsIn: v.optional(literals(THREAD_OPEN_MODES)),
@@ -46,9 +71,38 @@ export const preferenceFields = {
   notifyRunFailures: v.optional(v.boolean()),
   notifyDigest: v.optional(v.boolean()),
   // Appearance
-  theme: v.optional(literals(THEMES)),
+  mode: v.optional(literals(MODES)),
   accent: v.optional(literals(ACCENTS)),
   density: v.optional(literals(DENSITIES)),
   sidebarDensity: v.optional(literals(DENSITIES)),
   motion: v.optional(literals(MOTIONS)),
+};
+
+/** Preferences as the app reads them (api.preferences.get). */
+export const preferenceFields = {
+  ...settingsFields,
+  theme: v.optional(literals(THEMES)),
+  radius: v.optional(literals(RADII)),
+  font: v.optional(literals(FONTS)),
+};
+
+/**
+ * Arguments of api.preferences.update: `null` clears a per-theme override
+ * (`radius`, `font`) so it follows the theme again.
+ */
+export const preferenceUpdateFields = {
+  ...settingsFields,
+  theme: v.optional(literals(THEMES)),
+  radius: v.optional(v.union(literals(RADII), v.null())),
+  font: v.optional(v.union(literals(FONTS), v.null())),
+};
+
+/**
+ * Stored shape (schema.ts). `theme` also accepts the legacy mode values
+ * written before presets existed; api.preferences.get normalizes them and
+ * migrations:appearanceThemeToMode rewrites them.
+ */
+export const storedPreferenceFields = {
+  ...preferenceFields,
+  theme: v.optional(v.union(literals(THEMES), literals(MODES))),
 };

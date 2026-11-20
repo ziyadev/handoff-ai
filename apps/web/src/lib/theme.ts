@@ -1,15 +1,18 @@
 import { useCallback, useSyncExternalStore } from "react";
+import type { ThemeId } from "#/lib/themes.ts";
+import { isDarkOnly, THEMES } from "#/lib/themes.ts";
+
+// Mode (light / dark / system): the `dark` class on <html>. The theme preset
+// (`data-theme`, lib/appearance.ts) can force dark: dark-only presets
+// (Midnight, Terminal) keep `.dark` on while the stored mode is preserved, so
+// switching back to a two-mode preset restores it. The no-flash init script
+// for both lives in lib/appearance.ts.
 
 export type Theme = "light" | "dark";
 export type ThemePreference = Theme | "system";
 
-const THEME_STORAGE_KEY = "handoff-theme";
-const SYSTEM_QUERY = "(prefers-color-scheme: dark)";
-
-// Runs in <head> before paint so the stored (or system) theme applies without
-// a flash. Kept dependency-free: next-themes renders a <script> from a React
-// component, which React 19 warns about on the client.
-export const themeInitScript = `(function(){try{var t=localStorage.getItem("${THEME_STORAGE_KEY}");var d=t==="dark"||t==="light"?t==="dark":window.matchMedia("${SYSTEM_QUERY}").matches;document.documentElement.classList.toggle("dark",d);}catch(e){}})();`;
+export const THEME_STORAGE_KEY = "handoff-theme";
+export const SYSTEM_QUERY = "(prefers-color-scheme: dark)";
 
 const subscribeToClass = (onChange: () => void) => {
   const observer = new MutationObserver(onChange);
@@ -39,12 +42,30 @@ const readPreference = (): ThemePreference => {
 
 const getServerPreference = (): ThemePreference => "system";
 
-const applyPreference = (next: ThemePreference) => {
+const currentPresetForcesDark = () => {
+  const preset = document.documentElement.dataset.theme;
+  return (
+    (THEMES as readonly (string | undefined)[]).includes(preset) &&
+    isDarkOnly(preset as ThemeId)
+  );
+};
+
+/** Sets the `dark` class from a mode preference and the current preset. */
+const applyModeClass = (preference: ThemePreference) => {
   const dark =
-    next === "system"
+    currentPresetForcesDark() ||
+    (preference === "system"
       ? window.matchMedia(SYSTEM_QUERY).matches
-      : next === "dark";
+      : preference === "dark");
   document.documentElement.classList.toggle("dark", dark);
+};
+
+const preferenceListeners = new Set<() => void>();
+
+/** Re-applies the stored mode, e.g. after the theme preset changed. */
+export const syncModeClass = () => applyModeClass(readPreference());
+
+const applyPreference = (next: ThemePreference) => {
   try {
     if (next === "system") {
       localStorage.removeItem(THEME_STORAGE_KEY);
@@ -54,22 +75,27 @@ const applyPreference = (next: ThemePreference) => {
   } catch {
     // Storage can be unavailable (private mode); the class still applies.
   }
+  applyModeClass(next);
+  // The class may not change (forced dark); still notify preference readers.
+  for (const listener of preferenceListeners) {
+    listener();
+  }
 };
 
-// Preference changes are signalled through the class mutation (applyPreference
-// always toggles the class), plus system changes while in "system" mode.
+// Preference changes are signalled through the class mutation and the direct
+// listeners above, plus system changes while in "system" mode.
 const subscribeToPreference = (onChange: () => void) => {
   const unsubscribeClass = subscribeToClass(onChange);
+  preferenceListeners.add(onChange);
   const mql = window.matchMedia(SYSTEM_QUERY);
   const onSystemChange = () => {
-    if (readPreference() === "system") {
-      document.documentElement.classList.toggle("dark", mql.matches);
-    }
+    syncModeClass();
     onChange();
   };
   mql.addEventListener("change", onSystemChange);
   return () => {
     unsubscribeClass();
+    preferenceListeners.delete(onChange);
     mql.removeEventListener("change", onSystemChange);
   };
 };

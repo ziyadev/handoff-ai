@@ -164,8 +164,8 @@ const SessionsSkeleton = () => (
       >
         <Skeleton className="size-8 rounded-lg" />
         <div className="flex flex-1 flex-col gap-1.5">
-          <Skeleton className="h-3.5 w-40 rounded-[5px]" />
-          <Skeleton className="h-3 w-64 max-w-full rounded-[5px]" />
+          <Skeleton className="rounded-pill h-3.5 w-40" />
+          <Skeleton className="rounded-pill h-3 w-64 max-w-full" />
         </div>
       </li>
     ))}

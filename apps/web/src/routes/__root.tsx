@@ -1,5 +1,7 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import { ConvexBetterAuthProvider } from "@convex-dev/better-auth/react";
 import type { ConvexQueryClient } from "@convex-dev/react-query";
 import { TanStackDevtools } from "@tanstack/react-devtools";
@@ -13,6 +15,7 @@ import {
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import type { ReactNode } from "react";
+import { DevAgentation } from "#/components/dev-agentation.tsx";
 import { Toaster } from "#/components/ui/sonner.tsx";
 import { TooltipProvider } from "#/components/ui/tooltip.tsx";
 import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools.tsx";
@@ -20,7 +23,6 @@ import { appearanceInitScript } from "#/lib/appearance.ts";
 import { authClient } from "#/lib/auth-client.ts";
 import { getAuthToken } from "#/lib/auth-functions.ts";
 import { seo } from "#/lib/seo.ts";
-import { themeInitScript } from "#/lib/theme.ts";
 import appCss from "#/styles.css?url";
 
 interface RouterContext {
@@ -51,12 +53,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/site.webmanifest" },
     ],
-    // Applies the stored/system theme and appearance (accent, density) before
-    // first paint (no flash).
-    scripts: [
-      { children: themeInitScript },
-      { children: appearanceInitScript },
-    ],
+    // Applies the cached theme preset, mode, radius, accent and density
+    // before first paint (no flash). See lib/appearance.ts.
+    scripts: [{ children: appearanceInitScript }],
   }),
   // Per the Convex Better Auth TanStack Start guide: read the session token on
   // the server, use it for SSR Convex queries, and expose auth state to every
@@ -114,23 +113,15 @@ function RootDocument({ children }: { children: ReactNode }) {
     // The theme script toggles `class="dark"` before hydration.
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* DESIGN.md `bg` token (light / dark). Rendered here, not via head():
-            the router dedupes metas by name, which would drop one of the two. */}
-        <meta
-          content="#fbfaf8"
-          media="(prefers-color-scheme: light)"
-          name="theme-color"
-        />
-        <meta
-          content="#1a1a19"
-          media="(prefers-color-scheme: dark)"
-          name="theme-color"
-        />
+        {/* The theme preset's `--app-bg`: the init script and
+            lib/appearance.ts update it to the active theme and mode. */}
+        <meta content="#f5f7f9" name="theme-color" suppressHydrationWarning />
         <HeadContent />
       </head>
       <body>
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster position="bottom-right" />
+        <DevAgentation />
         <TanStackDevtools
           config={{ position: "bottom-right" }}
           plugins={[

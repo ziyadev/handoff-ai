@@ -35,7 +35,7 @@ export const LinkedAccounts = () => {
   });
 
   if (isPending) {
-    return <Skeleton className="my-3 h-8 w-64 rounded-[5px]" />;
+    return <Skeleton className="rounded-pill my-3 h-8 w-64" />;
   }
   if (error) {
     return (

@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { preferenceFields } from "./preferenceFields";
+import { storedPreferenceFields } from "./preferenceFields";
 
 // App tables. Better Auth's tables (user, session, organization, member,
 // invitation, organizationRole, ...) live in the local betterAuth component
@@ -31,7 +31,7 @@ export default defineSchema({
   // caches appearance in localStorage only for a flash-free first paint).
   userPreferences: defineTable({
     userId: v.string(),
-    ...preferenceFields,
+    ...storedPreferenceFields,
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
 });

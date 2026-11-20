@@ -1,13 +1,39 @@
+import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { authComponent } from "./auth";
-import { preferenceFields } from "./preferenceFields";
+import type { THEMES } from "./preferenceFields";
+import {
+  MODES,
+  preferenceFields,
+  preferenceUpdateFields,
+} from "./preferenceFields";
 
 // Personal preferences and appearance (Settings > Preferences / Appearance),
 // keyed by Better Auth user id. Reactive: every open tab and device follows.
 
 const preferencesValidator = v.object(preferenceFields);
+
+type Mode = (typeof MODES)[number];
+
+const isLegacyMode = (theme: string | undefined): theme is Mode =>
+  (MODES as readonly (string | undefined)[]).includes(theme);
+
+/**
+ * Rows written before theme presets stored light/dark/system in `theme`:
+ * read them as the Handoff preset in that mode.
+ */
+export const normalizeTheme = (
+  row: Pick<Doc<"userPreferences">, "mode" | "theme">
+): { mode?: Mode; theme?: (typeof THEMES)[number] } => {
+  const { theme, mode } = row;
+  if (isLegacyMode(theme)) {
+    return { theme: "handoff", mode: mode ?? theme };
+  }
+  return { theme, mode };
+};
 
 const findRow = async (ctx: QueryCtx | MutationCtx, userId: string) =>
   await ctx.db
@@ -19,7 +45,7 @@ const findRow = async (ctx: QueryCtx | MutationCtx, userId: string) =>
 export const get = query({
   args: {},
   returns: v.union(v.null(), preferencesValidator),
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<Infer<typeof preferencesValidator> | null> => {
     const user = await authComponent.safeGetAuthUser(ctx);
     if (!user) {
       return null;
@@ -29,16 +55,25 @@ export const get = query({
       return {};
     }
     const { _id, _creationTime, userId, updatedAt, ...stored } = row;
-    return stored;
+    const { theme, mode } = normalizeTheme(row);
+    return { ...stored, theme, mode };
   },
 });
 
-/** Merges the given fields into the signed-in user's preferences. */
+/**
+ * Merges the given fields into the signed-in user's preferences. `null` for
+ * `radius` / `font` clears the override so it follows the theme again.
+ */
 export const update = mutation({
-  args: preferenceFields,
+  args: preferenceUpdateFields,
   returns: v.null(),
-  handler: async (ctx, patch) => {
+  handler: async (ctx, { radius, font, ...fields }) => {
     const user = await authComponent.getAuthUser(ctx);
+    const patch = {
+      ...fields,
+      ...(radius === undefined ? {} : { radius: radius ?? undefined }),
+      ...(font === undefined ? {} : { font: font ?? undefined }),
+    };
     const row = await findRow(ctx, user._id);
     if (row) {
       await ctx.db.patch("userPreferences", row._id, {

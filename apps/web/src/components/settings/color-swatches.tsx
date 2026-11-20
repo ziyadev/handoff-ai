@@ -4,9 +4,13 @@ import type { CSSProperties } from "react";
 import { useCallback } from "react";
 
 export interface SwatchOption<V extends string> {
-  /** CSS colour for the swatch. */
+  /** CSS background for the swatch (a colour, or a gradient with `ring`). */
   color: string;
+  /** Unavailable: rendered dimmed, not selectable; `label` explains why. */
+  disabled?: boolean;
   label: string;
+  /** Ring colour when selected, if `color` is not a plain colour. */
+  ring?: string;
   value: V;
 }
 
@@ -29,15 +33,24 @@ const Swatch = <V extends string>({
   );
   return (
     <button
+      aria-disabled={option.disabled}
       aria-label={option.label}
       aria-pressed={selected}
       className={cn(
-        "focus-visible:outline-ring grid place-items-center rounded-full bg-[var(--c)] text-white shadow-[0_0_0_1px_rgba(0,0,0,.08)] transition-transform hover:scale-[1.08] focus-visible:outline-2 focus-visible:outline-offset-2",
+        "focus-visible:outline-ring grid place-items-center rounded-full text-white shadow-[0_0_0_1px_rgba(0,0,0,.08)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 [&_svg]:drop-shadow-[0_0_1px_rgba(0,0,0,.6)]",
+        option.disabled
+          ? "cursor-not-allowed opacity-35"
+          : "hover:scale-[1.08]",
         selected && "shadow-[0_0_0_2px_var(--background),0_0_0_4px_var(--c)]"
       )}
-      onClick={select}
+      onClick={option.disabled ? undefined : select}
       style={
-        { "--c": option.color, width: size, height: size } as CSSProperties
+        {
+          "--c": option.ring ?? option.color,
+          background: option.color,
+          width: size,
+          height: size,
+        } as CSSProperties
       }
       title={option.label}
       type="button"

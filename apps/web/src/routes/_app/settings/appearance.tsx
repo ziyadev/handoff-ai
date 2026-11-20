@@ -1,14 +1,30 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
-import { CircleCheckIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
-import { useCallback } from "react";
+import {
+  ChevronRightIcon,
+  CircleCheckIcon,
+  MonitorIcon,
+  MoonIcon,
+  RotateCcwIcon,
+  SunIcon,
+} from "lucide-react";
+import type { ChangeEvent, ReactNode } from "react";
+import { useCallback, useEffect } from "react";
+import { toast } from "sonner";
+import type { SwatchOption } from "#/components/settings/color-swatches.tsx";
 import { ColorSwatches } from "#/components/settings/color-swatches.tsx";
 import {
   SettingsPage,
   SettingsRow,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
+import { Button } from "#/components/ui/button.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "#/components/ui/collapsible.tsx";
 import {
   Select,
   SelectContent,
@@ -22,72 +38,148 @@ import type { Accent, Density, Motion } from "#/lib/appearance.ts";
 import {
   ACCENTS,
   accentSwatch,
+  resolveAppearance,
   useAppearanceSettings,
 } from "#/lib/appearance.ts";
+import { loadFont } from "#/lib/fonts.ts";
 import { seo } from "#/lib/seo.ts";
 import type { Theme, ThemePreference } from "#/lib/theme.ts";
 import { useTheme, useThemePreference } from "#/lib/theme.ts";
+import type { FontId, RadiusId, ThemeId, ThemePreset } from "#/lib/themes.ts";
+import {
+  FONTS,
+  fontLabel,
+  isDarkOnly,
+  RADII,
+  radiusLabel,
+  THEME_PRESETS,
+  THEMES,
+} from "#/lib/themes.ts";
 
 export const Route = createFileRoute("/_app/settings/appearance")({
   head: () => ({ meta: seo({ title: "Appearance" }) }),
   component: AppearancePage,
 });
 
-// Mini-shell preview colours (DESIGN.md 2.1 light / dark surfaces).
-const previewPalette: Record<
-  Theme,
-  { accent: string; bar: string; bg: string; side: string; text: string }
-> = {
-  light: {
-    bg: "#fbfaf8",
-    side: "#f2f1ee",
-    text: "#1d1c1a",
-    bar: "#e3e1dc",
-    accent: "#4b5bd6",
-  },
-  dark: {
-    bg: "#1d1d1c",
-    side: "#151514",
-    text: "#eceae5",
-    bar: "#333230",
-    accent: "#8e9af3",
-  },
+/** CSS font stacks for previewing each pairing by name (Font select). */
+const fontStack: Record<FontId, string> = {
+  geist: '"Geist Variable", ui-sans-serif, sans-serif',
+  inter: '"Inter Variable", ui-sans-serif, sans-serif',
+  plex: '"IBM Plex Sans Variable", ui-sans-serif, sans-serif',
+  "public-sans": '"Public Sans Variable", ui-sans-serif, sans-serif',
+  manrope: '"Manrope Variable", ui-sans-serif, sans-serif',
+  jetbrains: '"JetBrains Mono Variable", ui-monospace, monospace',
+  system: "ui-sans-serif, system-ui, sans-serif",
 };
 
-const ThemePreview = ({ theme }: { theme: Theme }) => {
-  const c = previewPalette[theme];
-  return (
-    <div className="grid min-w-0 grid-cols-[30%_1fr]">
-      <div
-        className="flex flex-col gap-1 px-1.5 py-2 [&>i]:block [&>i]:h-[5px] [&>i]:rounded-[3px]"
-        style={{ background: c.side }}
-      >
-        <i style={{ background: c.bar, width: "70%" }} />
-        <i style={{ background: c.accent, width: "55%" }} />
-        <i style={{ background: c.bar, width: "80%" }} />
-        <i style={{ background: c.bar, width: "60%" }} />
-      </div>
-      <div
-        className="flex flex-col gap-[5px] p-2.5 [&>i]:block [&>i]:h-[5px] [&>i]:rounded-[3px]"
-        style={{ background: c.bg }}
-      >
-        <i style={{ background: c.text, width: "45%", height: 7 }} />
-        <i style={{ background: c.bar }} />
-        <i style={{ background: c.bar, width: "80%" }} />
-        <i
-          style={{
-            background: c.accent,
-            width: "30%",
-            height: 10,
-            marginTop: 4,
-          }}
-        />
-      </div>
+const prefetchAllFonts = () => {
+  for (const font of FONTS) {
+    loadFont(font);
+  }
+};
+
+// Live mini shell (DESIGN.md "Themes" > Gallery): a `[data-theme]` subtree, so
+// the CSS cascade paints it with the preset's real colour, radius and font
+// tokens. No hand-written palette; avoid `dark:` utilities inside (they follow
+// <html>, not this subtree).
+const ThemePreview = ({
+  preset,
+  mode,
+}: {
+  mode: Theme;
+  preset: ThemePreset;
+}) => (
+  <div
+    className={cn(
+      "bg-app-bg text-foreground grid h-24 grid-cols-[28%_1fr] overflow-hidden rounded-md border font-sans transition-transform group-hover:-translate-y-px",
+      mode === "dark" && "dark"
+    )}
+    data-font={preset.font}
+    data-radius={preset.radius}
+    data-theme={preset.id}
+  >
+    <div className="bg-sidebar flex flex-col gap-1.5 border-r px-1.5 py-2 [&>i]:block [&>i]:h-[5px] [&>i]:rounded-xs">
+      <i className="bg-fg-4 w-[70%]" />
+      <i className="bg-primary w-[55%]" />
+      <i className="bg-sidebar-accent w-[80%]" />
+      <i className="bg-sidebar-accent w-[60%]" />
     </div>
+    <div className="bg-background m-1.5 flex min-w-0 flex-col gap-1.5 rounded-md p-2 shadow-(--shadow-card)">
+      <div className="flex items-baseline gap-1.5">
+        <span className="text-[11px] leading-none font-semibold">Aa</span>
+        <span className="text-fg-3 font-mono text-[10px] leading-none">
+          0x1F
+        </span>
+        <span className="bg-green/15 text-green rounded-pill ml-auto px-1.5 text-[9px] leading-[14px] font-medium">
+          Done
+        </span>
+      </div>
+      <i className="bg-fg-2 block h-[5px] w-[75%] rounded-xs" />
+      <i className="bg-border-strong block h-[5px] w-[55%] rounded-xs" />
+      <span className="bg-primary text-primary-foreground mt-auto w-fit rounded-md px-2 text-[9px] leading-[16px] font-medium">
+        Hand off
+      </span>
+    </div>
+  </div>
+);
+
+const ThemeCard = ({
+  preset,
+  mode,
+  selected,
+  onSelect,
+}: {
+  mode: Theme;
+  onSelect: (theme: ThemeId) => void;
+  preset: ThemePreset;
+  selected: boolean;
+}) => {
+  const darkOnly = isDarkOnly(preset.id);
+  const handleChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      if (event.target.checked) {
+        onSelect(preset.id);
+      }
+    },
+    [onSelect, preset.id]
+  );
+  const ModeIcon = darkOnly ? MoonIcon : SunIcon;
+  return (
+    <label
+      className={cn(
+        "group has-focus-visible:outline-ring hover:border-border-strong flex cursor-pointer flex-col gap-2 rounded-lg border p-2 transition-[border-color,box-shadow] has-focus-visible:outline-2 has-focus-visible:outline-offset-2",
+        selected && "border-primary shadow-[0_0_0_3px_var(--brand-soft)]"
+      )}
+    >
+      <input
+        aria-label={`${preset.name} theme: ${preset.tagline}`}
+        checked={selected}
+        className="sr-only"
+        name="theme"
+        onChange={handleChange}
+        type="radio"
+        value={preset.id}
+      />
+      <ThemePreview mode={darkOnly ? "dark" : mode} preset={preset} />
+      <span className="flex items-center gap-1.5 px-0.5 text-sm font-medium">
+        <ModeIcon aria-hidden className="text-fg-3 size-3.5" />
+        {preset.name}
+        {selected ? (
+          <CircleCheckIcon
+            aria-hidden
+            className="text-primary ml-auto size-[15px]"
+          />
+        ) : null}
+      </span>
+      <span className="text-fg-3 -mt-1.5 px-0.5 text-xs">
+        {fontLabel[preset.font]} · {radiusLabel[preset.radius]} ·{" "}
+        {darkOnly ? "Dark only" : "Light + Dark"}
+      </span>
+    </label>
   );
 };
 
-const themeOptions: {
+const modeOptions: {
   icon: LucideIcon;
   label: string;
   value: ThemePreference;
@@ -96,53 +188,6 @@ const themeOptions: {
   { value: "dark", label: "Dark", icon: MoonIcon },
   { value: "system", label: "System", icon: MonitorIcon },
 ];
-
-// DESIGN.md 10.3 theme cards: 84px mini-shell preview + icon label row.
-const ThemeCard = ({
-  option,
-  selected,
-  onSelect,
-}: {
-  onSelect: (value: ThemePreference) => void;
-  option: (typeof themeOptions)[number];
-  selected: boolean;
-}) => {
-  const select = useCallback(
-    () => onSelect(option.value),
-    [onSelect, option.value]
-  );
-  const preview =
-    option.value === "system" ? (
-      <div className="grid grid-cols-2">
-        <ThemePreview theme="light" />
-        <ThemePreview theme="dark" />
-      </div>
-    ) : (
-      <ThemePreview theme={option.value} />
-    );
-  return (
-    <button
-      aria-pressed={selected}
-      className={cn(
-        "hover:border-border-strong flex flex-col gap-2 rounded-lg border p-2 text-left transition-[border-color,box-shadow]",
-        selected && "border-primary shadow-[0_0_0_3px_var(--brand-soft)]"
-      )}
-      onClick={select}
-      type="button"
-    >
-      <div className="h-[84px] overflow-hidden rounded-md border border-[rgba(128,128,128,0.2)] [&>*]:h-full [&>*>*]:h-full">
-        {preview}
-      </div>
-      <span className="flex items-center gap-1.5 text-sm font-medium">
-        <option.icon className="text-fg-2 size-3.5" />
-        {option.label}
-        {selected ? (
-          <CircleCheckIcon className="text-primary ml-auto size-[15px]" />
-        ) : null}
-      </span>
-    </button>
-  );
-};
 
 const densityLabel: Record<Density, string> = {
   comfortable: "Comfortable",
@@ -182,22 +227,134 @@ const DensitySegment = ({
   );
 };
 
+/** 14px square outline drawn with that radius preset's `--radius-sm`. */
+const RadiusGlyph = ({ radius }: { radius: RadiusId }) => (
+  <span
+    aria-hidden
+    className="size-3.5 rounded-sm border-[1.5px] border-current"
+    data-radius={radius}
+  />
+);
+
 const accentLabel = (accent: Accent) =>
-  accent.charAt(0).toUpperCase() + accent.slice(1);
+  accent === "theme"
+    ? "Theme default"
+    : accent.charAt(0).toUpperCase() + accent.slice(1);
+
+/** Row-level reset, shown only when the row overrides the theme. */
+const ResetButton = ({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) => (
+  <Button
+    aria-label={`Reset ${label} to the theme default`}
+    onClick={onClick}
+    size="xs"
+    variant="ghost"
+  >
+    <RotateCcwIcon />
+    Reset
+  </Button>
+);
+
+const OverrideRow = ({
+  title,
+  description,
+  overridden,
+  onReset,
+  htmlFor,
+  children,
+}: {
+  children: ReactNode;
+  description: string;
+  htmlFor?: string;
+  onReset: () => void;
+  overridden: boolean;
+  title: string;
+}) => (
+  <SettingsRow description={description} htmlFor={htmlFor} title={title}>
+    {overridden ? <ResetButton label={title} onClick={onReset} /> : null}
+    {children}
+  </SettingsRow>
+);
 
 function AppearancePage() {
-  const { theme } = useTheme();
+  const { theme: mode } = useTheme();
   const { preference, setPreference } = useThemePreference();
-  const { appearance, setAppearance } = useAppearanceSettings();
+  const { appearance, setAppearance, selectTheme } = useAppearanceSettings();
+  const { preset, font, radius } = resolveAppearance(appearance);
+  const darkOnly = isDarkOnly(preset.id);
+  const accentLocked = preset.id === "contrast";
 
-  const accentOptions = ACCENTS.map((accent) => ({
-    value: accent,
-    label: accentLabel(accent),
-    color: accentSwatch[accent][theme],
-  }));
+  // Real previews: fetch the other pairings once the page is idle.
+  useEffect(() => {
+    const id = window.setTimeout(prefetchAllFonts, 400);
+    return () => window.clearTimeout(id);
+  }, []);
 
+  const onSelectTheme = useCallback(
+    (theme: ThemeId) => {
+      const previous = selectTheme(theme);
+      toast(`Theme set to ${THEME_PRESETS[theme].name}`, {
+        id: "appearance-theme",
+        action: {
+          label: "Undo",
+          onClick: () => setAppearance(previous),
+        },
+      });
+    },
+    [selectTheme, setAppearance]
+  );
+
+  const handleMode = useCallback(
+    (next: string) => {
+      if (next === "light" || next === "dark" || next === "system") {
+        setPreference(next);
+      }
+    },
+    [setPreference]
+  );
+
+  const setFont = useCallback(
+    (next: string) => {
+      const value = FONTS.find((item) => item === next);
+      setAppearance({ font: value === preset.font ? undefined : value });
+    },
+    [setAppearance, preset.font]
+  );
+  const setRadius = useCallback(
+    (next: string) => {
+      const value = RADII.find((item) => item === next);
+      if (value) {
+        setAppearance({
+          radius: value === preset.radius ? undefined : value,
+        });
+      }
+    },
+    [setAppearance, preset.radius]
+  );
   const setAccent = useCallback(
     (accent: Accent) => setAppearance({ accent }),
+    [setAppearance]
+  );
+  const resetFont = useCallback(
+    () => setAppearance({ font: undefined }),
+    [setAppearance]
+  );
+  const resetRadius = useCallback(
+    () => setAppearance({ radius: undefined }),
+    [setAppearance]
+  );
+  const resetAccent = useCallback(
+    () => setAppearance({ accent: "theme" }),
+    [setAppearance]
+  );
+  const resetAll = useCallback(
+    () =>
+      setAppearance({ font: undefined, radius: undefined, accent: "theme" }),
     [setAppearance]
   );
   const setSidebarDensity = useCallback(
@@ -217,38 +374,164 @@ function AppearancePage() {
     [setAppearance]
   );
 
+  const swatchMode: Theme = darkOnly ? "dark" : mode;
+  const themePrimary = preset.primary[swatchMode] ?? preset.primary.dark ?? "";
+  const accentOptions: SwatchOption<Accent>[] = ACCENTS.map((accent) => {
+    if (accent === "theme") {
+      const light = preset.primary.light ?? themePrimary;
+      const dark = preset.primary.dark ?? themePrimary;
+      return {
+        value: accent,
+        label: `Theme default (${preset.name})`,
+        color: `linear-gradient(135deg, ${light} 50%, ${dark} 50%)`,
+        ring: themePrimary,
+      };
+    }
+    return {
+      value: accent,
+      label: accentLocked
+        ? "High contrast keeps its own accent"
+        : accentLabel(accent),
+      color: accentSwatch[accent][swatchMode],
+      disabled: accentLocked,
+    };
+  });
+
+  const overridden =
+    appearance.font !== undefined ||
+    appearance.radius !== undefined ||
+    appearance.accent !== "theme";
+
   return (
     <SettingsPage
       description="Customize how Handoff looks. Saved to your account."
       title="Appearance"
     >
       <SettingsSection title="Theme">
-        <fieldset className="m-0 mt-3 grid grid-cols-3 gap-3 border-0 p-0 max-sm:grid-cols-1">
+        <fieldset className="m-0 mt-3 grid grid-cols-3 gap-3 border-0 p-0 max-[1100px]:grid-cols-2 max-sm:grid-cols-1">
           <legend className="sr-only">Theme</legend>
-          {themeOptions.map((option) => (
+          {THEMES.map((id) => (
             <ThemeCard
-              key={option.value}
-              onSelect={setPreference}
-              option={option}
-              selected={preference === option.value}
+              key={id}
+              mode={mode}
+              onSelect={onSelectTheme}
+              preset={THEME_PRESETS[id]}
+              selected={appearance.theme === id}
             />
           ))}
         </fieldset>
-      </SettingsSection>
-
-      <SettingsSection title="Accent color">
         <SettingsRow
-          description="Used for primary buttons, focus rings, and selection."
-          title="Accent"
+          className="mt-2"
+          description={
+            darkOnly
+              ? `${preset.name} is dark only.`
+              : "Light, dark, or follow your system."
+          }
+          title="Mode"
         >
-          <ColorSwatches
-            label="Accent color"
-            onChange={setAccent}
-            options={accentOptions}
-            value={appearance.accent}
-          />
+          <ToggleGroup
+            aria-label="Mode"
+            disabled={darkOnly}
+            onValueChange={handleMode}
+            type="single"
+            value={darkOnly ? "dark" : preference}
+          >
+            {modeOptions.map((option) => (
+              <ToggleGroupItem key={option.value} value={option.value}>
+                <option.icon />
+                {option.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </SettingsRow>
       </SettingsSection>
+
+      <Collapsible className="group/customize mt-7" defaultOpen={overridden}>
+        <div className="flex items-center gap-3 border-b pb-2">
+          <CollapsibleTrigger className="hover:text-foreground flex items-center gap-1.5 text-base font-semibold">
+            <ChevronRightIcon className="text-fg-3 size-4 transition-transform group-data-[state=open]/customize:rotate-90" />
+            Customize this theme
+          </CollapsibleTrigger>
+          {overridden ? (
+            <Button
+              className="ml-auto"
+              onClick={resetAll}
+              size="xs"
+              variant="link"
+            >
+              Reset to theme defaults
+            </Button>
+          ) : null}
+        </div>
+        <CollapsibleContent>
+          <OverrideRow
+            description={`Theme default: ${fontLabel[preset.font]}.`}
+            htmlFor="appearance-font"
+            onReset={resetFont}
+            overridden={appearance.font !== undefined}
+            title="Font"
+          >
+            <Select
+              onOpenChange={prefetchAllFonts}
+              onValueChange={setFont}
+              value={font}
+            >
+              <SelectTrigger className="min-w-[180px]" id="appearance-font">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" position="popper">
+                <SelectGroup>
+                  {FONTS.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      <span style={{ fontFamily: fontStack[item] }}>
+                        {fontLabel[item]}
+                        {item === preset.font ? " (theme)" : ""}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </OverrideRow>
+          <OverrideRow
+            description={`Theme default: ${radiusLabel[preset.radius]}.`}
+            onReset={resetRadius}
+            overridden={appearance.radius !== undefined}
+            title="Corners"
+          >
+            <ToggleGroup
+              aria-label="Corners"
+              onValueChange={setRadius}
+              type="single"
+              value={radius}
+            >
+              {RADII.map((item) => (
+                <ToggleGroupItem key={item} value={item}>
+                  <RadiusGlyph radius={item} />
+                  {radiusLabel[item]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </OverrideRow>
+          <OverrideRow
+            description={
+              accentLocked
+                ? "High contrast keeps its own accent."
+                : "Used for primary buttons, focus rings, and selection."
+            }
+            onReset={resetAccent}
+            overridden={appearance.accent !== "theme"}
+            title="Accent"
+          >
+            <ColorSwatches
+              label="Accent color"
+              onChange={setAccent}
+              options={accentOptions}
+              value={accentLocked ? "theme" : appearance.accent}
+            />
+          </OverrideRow>
+        </CollapsibleContent>
+      </Collapsible>
 
       <SettingsSection title="Density">
         <SettingsRow
@@ -262,7 +545,11 @@ function AppearancePage() {
           />
         </SettingsRow>
         <SettingsRow
-          description="Row height in lists and card padding on boards."
+          description={
+            preset.density === "compact"
+              ? `Row height in lists and card padding on boards. ${preset.name} suggests Compact.`
+              : "Row height in lists and card padding on boards."
+          }
           title="Thread display"
         >
           <DensitySegment
