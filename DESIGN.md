@@ -2,8 +2,8 @@
 
 > **Source of truth.** This design language is copied from **Gr8r Studio**
 > (live: https://gr8r-taskmanagement.vercel.app/, repo: https://github.com/gr8rstudio/gr8r-studio).
-> Every token below was read from the repo's `src/styles/*.css` and checked against the live
-> site with `getComputedStyle` (they match). Where Handoff AI needs something the reference does
+> Layout, components and motion were read from the reference; the colour, font and radius tokens were
+> since replaced by the theme system in §2 and §14 (cooler, crisper, preset-based). Where Handoff AI needs something the reference does
 > not have (agents, harnesses, runs), it is marked **[Handoff extension]** and built from existing tokens only.
 >
 > Stack: **React (TanStack Start) + Tailwind CSS v4 + shadcn/ui + lucide-react**.
@@ -14,8 +14,8 @@
 ## 1. Design principles
 
 1. **Calm and dense.** The base font size is **13.5px**, controls are **30px** tall, and rows are **40px** tall. This is a Linear-class tool for people who live in it all day, so fit more on screen and keep the chrome quiet.
-2. **Warm neutrals, one accent.** All greys are slightly warm (hue ~85°, a little stone or paper). There is one indigo accent (`#4b5bd6` light, `#8e9af3` dark) used for the primary action, focus, selection, counts and progress. Status and label colours are muted and mid-saturation. Nothing is neon.
-3. **Dark mode is redefined, not inverted.** Dark mode uses a near-black warm charcoal (`#1a1a19`/`#1d1d1c`). The accent gets lighter and the semantic colours get pastel. Card shadows collapse into 1px rings.
+2. **Cool neutrals, one accent.** In the default Handoff theme all greys are cool (hue 250–262, very low chroma). There is one indigo accent (`#3855bf` light, `#8097f5` dark) used for the primary action, focus, selection, counts and progress. Status and label colours are muted and mid-saturation. Nothing is neon. Other looks are theme presets (§14), never one-off colours.
+3. **Dark mode is redefined, not inverted.** Dark mode is genuinely dark (content `#121417`, sidebar `#0d0e11`, body `#0b0c0f`) with clear steps between the three. The accent gets lighter and the semantic colours get brighter. Card shadows collapse into 1px rings.
 4. **Borders over shadows.** Surfaces are separated by 1px hairlines (`border`, plus a fainter `divider` between rows). Shadows are reserved for floating things: popovers, the command palette, dialogs, toasts and dragged cards.
 5. **One horizontal edge.** A single `--gutter` (24px, or 16px below 900px) aligns the breadcrumb, page header, toolbar, list checkbox column, table first column and board padding. Never indent content off that line.
 6. **Hover reveals.** Secondary actions such as row drag handles, card quick actions, column header actions and group "+" buttons stay hidden or at 55–60% opacity until hover. The resting UI stays clean.
@@ -26,369 +26,71 @@
 
 ## 2. Color tokens
 
-### 2.1 Raw palette (from `tokens.css`)
+### 2.1 Raw palette (Handoff theme, the default)
+
+These are the **Handoff** preset's values. Every other preset (§14) defines the same token set with its own values; components only ever use the tokens. Hex is the sRGB rendering for reference; `styles.css` ships OKLCH.
 
 | Role | Light | Dark | Notes |
 |---|---|---|---|
-| `bg` (app body) | `#fbfaf8` | `#1a1a19` | Behind everything; rarely visible |
-| `bg-side` (sidebar) | `#f4f3f0` | `#151514` | Sidebar is **darker** than content in dark mode and **greyer** in light mode |
-| `surface` (main content, cards, popovers) | `#ffffff` | `#1d1d1c` | Main area background |
-| `surface-2` (hover, secondary fill) | `#f6f5f2` | `#252524` | Row hover, ghost button hover, menu item highlight |
-| `surface-3` (pressed, track, seg bg) | `#eeede9` | `#2d2d2b` | Sidebar item hover, segmented-control track, progress track |
-| `sunken` (wells) | `#f7f6f3` | `#181817` | Kanban column bg, search field bg, palette footer, sub-rows |
-| `overlay` (scrim) | `rgba(24,22,19,.28)` | `rgba(0,0,0,.55)` | |
-| `border` | `#e9e7e2` | `#2c2b29` | Default hairline |
-| `border-strong` | `#dad7d0` | `#3a3936` | Inputs, secondary buttons, hover borders, scrollbar thumb |
-| `divider` | `#f0eeea` | `#252523` | Between rows inside a list/panel |
-| `text` | `#1d1c1a` | `#eceae5` | Primary text |
-| `text-2` | `#57544e` | `#b5b2ab` | Secondary text, descriptions, nav items |
-| `text-3` | `#6b6760` | `#9a968f` | Meta, counts, placeholders, column headers |
-| `text-4` | `#8c8880` | `#6f6c66` | Icons at rest, separators, disabled hints |
-| `text-inv` | `#ffffff` | `#151514` | Text on `text`-coloured fills (toasts, tooltips, bulk bar) |
-| `accent` | `#4b5bd6` | `#8e9af3` | Brand indigo |
-| `on-accent` | `#ffffff` | `#12131c` | Text on accent (dark mode uses **dark** text on the light accent) |
-| `accent-soft` | accent @ 10% | same | Selection bg, focus ring halo, chips, mentions |
-| `accent-line` | accent @ 38% | same | Chip border, drag-over border |
+| `app-bg` (app body) | `#f5f7f9` | `#0b0c0f` | Behind everything; also `<meta name="theme-color">` |
+| `sidebar` | `#f1f4f6` | `#0d0e11` | Sidebar is **darker** than content in dark mode and **greyer** in light mode |
+| `background` (main content, cards) | `#ffffff` | `#121417` | Main area background |
+| `popover` | `#ffffff` | `#18191d` | Dark popovers sit one step above `background` so menus lift off panels |
+| `surface-2` (hover, secondary fill) | `#f0f3f5` | `#1c1e21` | Row hover, ghost button hover, menu item highlight (`secondary` / `muted` / `accent`) |
+| `surface-3` (pressed, track, seg bg) | `#e5e8eb` | `#25282c` | Sidebar item hover (`sidebar-accent`), segmented-control track, progress track |
+| `sunken` (wells) | `#f5f7f9` | `#0e0f12` | Kanban column bg, search field bg, palette footer, sub-rows |
+| `overlay` (scrim) | `rgba(14,17,27,.32)` | `rgba(0,0,0,.6)` | |
+| `border` | `#dbdee2` | `#25282c` | Default hairline (at least 1.3:1 light, 1.2:1 dark on `background`) |
+| `border-strong` (= `input`) | `#c3c8cc` | `#383b40` | Inputs, secondary buttons, hover borders, scrollbar thumb |
+| `divider` | `#e9ebee` | `#1c1e21` | Between rows inside a list/panel |
+| `foreground` (text) | `#0d0f15` | `#e6e8eb` | Primary text |
+| `fg-2` (= `muted-foreground`) | `#494d55` | `#a7abb1` | Secondary text, descriptions, nav items |
+| `fg-3` | `#656971` | `#888c94` | Meta, counts, placeholders, column headers |
+| `fg-4` | `#8e929a` | `#5f636a` | Icons at rest, separators, disabled hints |
+| `fg-inv` | `#ffffff` | `#0b0c0f` | Text on `foreground`-coloured fills (toasts, tooltips, bulk bar) |
+| `primary` (= `brand`, `ring`) | `#3855bf` | `#8097f5` | Brand indigo, `oklch(0.49 0.17 268)` / `oklch(0.7 0.14 272)` |
+| `primary-foreground` | `#ffffff` | `#06091c` | Text on primary (dark mode uses **dark** text on the light accent) |
+| `brand-soft` | primary @ 10% | same | Selection bg, focus ring halo, chips, mentions (`color-mix(in oklch, …)`) |
+| `brand-line` | primary @ 38% | same | Chip border, drag-over border |
+| `destructive` / `-foreground` | `#ba3630` / `#ffffff` | `#ef7f72` / `#180806` | Destructive button fill and its text |
 
-Semantic hues:
+Neutrals are **cool** (hue 250–262, chroma at most 0.014). Never reintroduce warm stone greys into Handoff; warmth belongs to the Paper preset.
+
+Semantic hues (also `chart-2…5` = green, amber, violet, teal; `chart-1` = primary):
 
 | Name | Light | Dark |
 |---|---|---|
-| green | `#25754b` | `#5cba86` |
-| amber | `#8f5e0e` | `#d8a443` |
-| red | `#b23c30` | `#e57d70` |
-| blue | `#3570c4` | `#72a5ea` |
-| violet | `#7652c2` | `#a98deb` |
-| teal | `#1e8580` | `#58c0b6` |
-| rose | `#bc4270` | `#e68aab` |
-| orange | `#c0612b` | `#e3925f` |
-| gray | `#8a867e` | `#8f8b84` |
+| green | `#1b7548` | `#56c086` |
+| amber | `#9c6400` | `#e6ac3d` |
+| red | `#ba3630` | `#ef7f72` |
+| blue | `#306dc4` | `#74aaf2` |
+| violet | `#7550c2` | `#b094f5` |
+| teal | `#16827d` | `#5ac6bc` |
+| rose | `#bb4271` | `#ea8daf` |
+| orange | `#c2612b` | `#ea9764` |
+| gray | `#7d8086` | `#898c92` |
 
-Soft fills: `green-soft` = green @ 11%, `amber-soft` = amber @ 12%, `red-soft` = red @ 10% (`color-mix(in srgb, X N%, transparent)`).
+Status tokens are derived: `st-backlog` = `fg-4`, `st-todo` = `fg-3`, `st-progress` = amber, `st-review` = violet, `st-done` = green.
 
-Alternate accents (Settings → appearance in the reference; optional for us):
-blue `#2f6cd4`/`#74a7f0`, violet `#7348cc`/`#ae93f0`, teal `#1a7f7a`/`#5cc4ba`, rose `#b93d68`/`#ec8dae`, graphite `#34332f`/`#d9d6cf`.
+Soft fills: `green-soft` = green @ 11%, `amber-soft` = amber @ 12%, `red-soft` = red @ 10% (`color-mix(in oklch, X N%, transparent)` or Tailwind `bg-green/10`).
 
-### 2.2 Ready-to-paste `src/styles/globals.css` (Tailwind v4 + shadcn)
+Accent overrides (Settings → Appearance → Customize, §14.4): Theme (default, the preset's own primary), indigo, blue, violet, teal, rose, graphite.
+
+### 2.2 How `apps/web/src/styles.css` is organised (Tailwind v4 + shadcn)
 
 > Naming collision: in shadcn, **`accent` means the neutral hover fill**. The brand indigo is **`primary`**.
 > The brand accent is also exposed as `--brand` / `bg-brand` for clarity.
 
-```css
-@import "tailwindcss";
-@import "tw-animate-css";
+`styles.css` implements this section and §14; never paste token values into components. Its layers, in order:
 
-@custom-variant dark (&:is(.dark *));
+1. **Theme-independent runtime tokens** on `:root`: the radius scale (`--radius-xs…2xl`, `--radius-pill`), font faces (`--font-sans-face`, `--font-mono-face`, `--font-features`, `--font-weight-book`) and layout (`--sidebar-width` 252px, `--sidebar-width-icon` 52px, `--sidebar-row` 30px, `--topbar-h` 46px, `--row-h` 40px, `--card-pad` 10px, `--gutter` 24px).
+2. **Theme blocks**, one per preset × mode, each defining **every** colour, elevation and `color-scheme` token (the shadcn set, the extended neutrals above, the hues, status, `pc-mix`, `shadow-*`, `brand*`). Handoff is `:root, [data-theme="handoff"]` + `.dark, [data-theme="handoff"].dark`; other presets are `[data-theme="x"]` + `[data-theme="x"].dark`; dark-only presets use one block for both selectors. Selectors are attribute-only (not `:root`-only) so any `[data-theme]` subtree, such as the Appearance gallery previews, renders with that theme's real tokens. Derived tokens (`--ring`, `--chart-1`, `--sidebar-primary`, `--brand`, `--brand-soft`, `--st-*`, `--chart-2…5`) are written as `var()` inside each block so they follow the block and accent overrides.
+3. **`[data-radius]`** and **`[data-font]`** blocks (§3.1, §3.4).
+4. **`@theme inline`** maps every token to a Tailwind utility (`--color-surface-2: var(--surface-2)` → `bg-surface-2`, `--radius-md: var(--radius-md)` → `rounded-md`, `--radius-pill` → `rounded-pill`, `--shadow-card` → `shadow-card`, `--font-sans: var(--font-sans-face), ui-sans-serif, …` → `font-sans`), plus the dense type scale (§3.2), `--font-weight-book` (450), motion easings and the 640 / 900 / 1100 breakpoints (`sm`, `nav`, `wide`).
+5. **Base layer**: borders default to `border-border`; body is `bg-app-bg text-foreground font-sans text-base antialiased` with the rendering settings in §3.1 and `overflow: hidden` (the shell scrolls its own regions); `::selection` brand @ 22%; caret `--brand`; `:focus-visible` 2px `--ring` outline, offset 1px, `--radius-sm`; thin scrollbars with a `border-strong` thumb; `kbd` recipe. Utilities: `scrollbar-none`, `tabular`.
+6. **Appearance attributes** on `<html>` (§14.3): accent overrides, `[data-density="compact"]` (`--row-h` 34px, `--card-pad` 8px), `[data-sidebar-density="compact"]` (`--sidebar-row` 26px), `[data-motion="reduce"]`.
 
-/* ---------- LIGHT ---------- */
-:root {
-  --radius: 0.5rem; /* 8px */
-
-  --background: oklch(1 0 0);                       /* #ffffff  surface (main content) */
-  --foreground: oklch(0.227 0.004 84.6);            /* #1d1c1a  text */
-  --card: oklch(1 0 0);                             /* #ffffff */
-  --card-foreground: oklch(0.227 0.004 84.6);       /* #1d1c1a */
-  --popover: oklch(1 0 0);                          /* #ffffff */
-  --popover-foreground: oklch(0.227 0.004 84.6);    /* #1d1c1a */
-  --primary: oklch(0.530 0.188 272.6);              /* #4b5bd6  accent indigo */
-  --primary-foreground: oklch(1 0 0);               /* #ffffff  on-accent */
-  --secondary: oklch(0.970 0.004 91.4);             /* #f6f5f2  surface-2 */
-  --secondary-foreground: oklch(0.227 0.004 84.6);  /* #1d1c1a */
-  --muted: oklch(0.970 0.004 91.4);                 /* #f6f5f2  surface-2 */
-  --muted-foreground: oklch(0.447 0.010 84.6);      /* #57544e  text-2 */
-  --accent: oklch(0.970 0.004 91.4);                /* #f6f5f2  hover fill (NOT brand) */
-  --accent-foreground: oklch(0.227 0.004 84.6);     /* #1d1c1a */
-  --destructive: oklch(0.524 0.156 29.2);           /* #b23c30  red */
-  --destructive-foreground: oklch(1 0 0);           /* #ffffff */
-  --border: oklch(0.928 0.007 88.6);                /* #e9e7e2 */
-  --input: oklch(0.880 0.010 87.5);                 /* #dad7d0  border-strong (inputs use the strong border) */
-  --ring: oklch(0.530 0.188 272.6);                 /* #4b5bd6  accent */
-
-  --chart-1: oklch(0.530 0.188 272.6);              /* #4b5bd6 accent */
-  --chart-2: oklch(0.503 0.102 156.4);              /* #25754b green */
-  --chart-3: oklch(0.523 0.107 72.2);               /* #8f5e0e amber */
-  --chart-4: oklch(0.533 0.168 294.9);              /* #7652c2 violet */
-  --chart-5: oklch(0.560 0.089 190.0);              /* #1e8580 teal */
-
-  --sidebar: oklch(0.964 0.004 91.4);               /* #f4f3f0  bg-side */
-  --sidebar-foreground: oklch(0.447 0.010 84.6);    /* #57544e  text-2 (items at rest) */
-  --sidebar-primary: oklch(0.530 0.188 272.6);      /* #4b5bd6 */
-  --sidebar-primary-foreground: oklch(1 0 0);       /* #ffffff */
-  --sidebar-accent: oklch(0.946 0.005 95.1);        /* #eeede9  surface-3 (item hover) */
-  --sidebar-accent-foreground: oklch(0.227 0.004 84.6); /* #1d1c1a */
-  --sidebar-border: oklch(0.928 0.007 88.6);        /* #e9e7e2 */
-  --sidebar-ring: oklch(0.530 0.188 272.6);         /* #4b5bd6 */
-
-  /* ---- extended neutrals (not in stock shadcn) ---- */
-  --app-bg: oklch(0.985 0.003 84.6);                /* #fbfaf8  body */
-  --surface-2: oklch(0.970 0.004 91.4);             /* #f6f5f2 */
-  --surface-3: oklch(0.946 0.005 95.1);             /* #eeede9 */
-  --sunken: oklch(0.973 0.004 91.4);                /* #f7f6f3 */
-  --border-strong: oklch(0.880 0.010 87.5);         /* #dad7d0 */
-  --divider: oklch(0.950 0.006 84.6);               /* #f0eeea */
-  --fg-2: oklch(0.447 0.010 84.6);                  /* #57544e */
-  --fg-3: oklch(0.515 0.012 81.8);                  /* #6b6760 */
-  --fg-4: oklch(0.628 0.013 84.6);                  /* #8c8880 */
-  --fg-inv: oklch(1 0 0);                           /* #ffffff */
-  --overlay: rgba(24, 22, 19, 0.28);
-  --brand: var(--primary);
-  --brand-soft: color-mix(in srgb, var(--brand) 10%, transparent);
-  --brand-line: color-mix(in srgb, var(--brand) 38%, transparent);
-
-  /* ---- semantic hues ---- */
-  --green: oklch(0.503 0.102 156.4);                /* #25754b */
-  --amber: oklch(0.523 0.107 72.2);                 /* #8f5e0e */
-  --red: oklch(0.524 0.156 29.2);                   /* #b23c30 */
-  --blue: oklch(0.549 0.145 257.7);                 /* #3570c4 */
-  --violet: oklch(0.533 0.168 294.9);               /* #7652c2 */
-  --teal: oklch(0.560 0.089 190.0);                 /* #1e8580 */
-  --rose: oklch(0.561 0.162 0.5);                   /* #bc4270 */
-  --orange: oklch(0.597 0.139 47.3);                /* #c0612b */
-  --gray: oklch(0.621 0.013 84.6);                  /* #8a867e */
-
-  /* ---- work-item status ---- */
-  --st-backlog: oklch(0.700 0.012 84.6);            /* #a29e96 */
-  --st-todo: oklch(0.574 0.013 84.6);               /* #7c7870 */
-  --st-progress: oklch(0.679 0.138 75.8);           /* #c88a14 */
-  --st-review: oklch(0.533 0.168 294.9);            /* #7652c2 */
-  --st-done: oklch(0.549 0.110 156.3);              /* #2e8456 */
-
-  /* project-icon tint strength (dark mode lightens it toward text) */
-  --pc-mix: 100%;
-
-  /* ---- elevation ---- */
-  --shadow-xs: 0 1px 2px rgba(28, 25, 20, 0.05);
-  --shadow-card: 0 1px 2px rgba(28, 25, 20, 0.04), 0 0 0 1px var(--border);
-  --shadow-pop: 0 12px 32px -8px rgba(28, 25, 20, 0.16), 0 2px 6px -2px rgba(28, 25, 20, 0.06), 0 0 0 1px var(--border);
-  --shadow-drag: 0 16px 36px -10px rgba(28, 25, 20, 0.28), 0 0 0 1px var(--border-strong);
-
-  /* ---- layout ---- */
-  --sidebar-width: 252px;
-  --sidebar-width-icon: 52px;
-  --sidebar-row: 30px;
-  --topbar-h: 46px;
-  --row-h: 40px;
-  --card-pad: 10px;
-  --gutter: 24px;
-
-  color-scheme: light;
-}
-
-/* ---------- DARK ---------- */
-.dark {
-  --background: oklch(0.230 0.002 0);               /* #1d1d1c  surface */
-  --foreground: oklch(0.937 0.007 88.6);            /* #eceae5 */
-  --card: oklch(0.230 0.002 0);                     /* #1d1d1c */
-  --card-foreground: oklch(0.937 0.007 88.6);
-  --popover: oklch(0.230 0.002 0);                  /* #1d1d1c */
-  --popover-foreground: oklch(0.937 0.007 88.6);
-  --primary: oklch(0.714 0.130 276.7);              /* #8e9af3 */
-  --primary-foreground: oklch(0.190 0.018 279.6);   /* #12131c  dark text on light accent */
-  --secondary: oklch(0.264 0.002 0);                /* #252524 */
-  --secondary-foreground: oklch(0.937 0.007 88.6);
-  --muted: oklch(0.264 0.002 0);                    /* #252524 */
-  --muted-foreground: oklch(0.764 0.010 87.5);      /* #b5b2ab  text-2 */
-  --accent: oklch(0.264 0.002 0);                   /* #252524  hover fill */
-  --accent-foreground: oklch(0.937 0.007 88.6);
-  --destructive: oklch(0.702 0.131 28.3);           /* #e57d70 */
-  --destructive-foreground: oklch(0.195 0.002 0);   /* #151514 */
-  --border: oklch(0.289 0.004 84.6);                /* #2c2b29 */
-  --input: oklch(0.345 0.005 91.5);                 /* #3a3936 */
-  --ring: oklch(0.714 0.130 276.7);                 /* #8e9af3 */
-
-  --chart-1: oklch(0.714 0.130 276.7);              /* #8e9af3 */
-  --chart-2: oklch(0.717 0.119 157.3);              /* #5cba86 */
-  --chart-3: oklch(0.750 0.128 80.0);               /* #d8a443 */
-  --chart-4: oklch(0.706 0.137 296.5);              /* #a98deb */
-  --chart-5: oklch(0.744 0.098 186.8);              /* #58c0b6 */
-
-  --sidebar: oklch(0.195 0.002 0);                  /* #151514 */
-  --sidebar-foreground: oklch(0.764 0.010 87.5);    /* #b5b2ab */
-  --sidebar-primary: oklch(0.714 0.130 276.7);      /* #8e9af3 */
-  --sidebar-primary-foreground: oklch(0.190 0.018 279.6);
-  --sidebar-accent: oklch(0.296 0.004 106.6);       /* #2d2d2b  hover AND active in dark */
-  --sidebar-accent-foreground: oklch(0.937 0.007 88.6);
-  --sidebar-border: oklch(0.289 0.004 84.6);        /* #2c2b29 */
-  --sidebar-ring: oklch(0.714 0.130 276.7);
-
-  --app-bg: oklch(0.217 0.002 0);                   /* #1a1a19 */
-  --surface-2: oklch(0.264 0.002 0);                /* #252524 */
-  --surface-3: oklch(0.296 0.004 106.6);            /* #2d2d2b */
-  --sunken: oklch(0.209 0.002 0);                   /* #181817 */
-  --border-strong: oklch(0.345 0.005 91.5);         /* #3a3936 */
-  --divider: oklch(0.264 0.004 106.6);              /* #252523 */
-  --fg-2: oklch(0.764 0.010 87.5);                  /* #b5b2ab */
-  --fg-3: oklch(0.674 0.011 81.8);                  /* #9a968f */
-  --fg-4: oklch(0.532 0.010 84.6);                  /* #6f6c66 */
-  --fg-inv: oklch(0.195 0.002 0);                   /* #151514 */
-  --overlay: rgba(0, 0, 0, 0.55);
-
-  --green: oklch(0.717 0.119 157.3);                /* #5cba86 */
-  --amber: oklch(0.750 0.128 80.0);                 /* #d8a443 */
-  --red: oklch(0.702 0.131 28.3);                   /* #e57d70 */
-  --blue: oklch(0.714 0.115 256.2);                 /* #72a5ea */
-  --violet: oklch(0.706 0.137 296.5);               /* #a98deb */
-  --teal: oklch(0.744 0.098 186.8);                 /* #58c0b6 */
-  --rose: oklch(0.739 0.118 357.4);                 /* #e68aab */
-  --orange: oklch(0.732 0.119 52.1);                /* #e3925f */
-  --gray: oklch(0.638 0.011 81.8);                  /* #8f8b84 */
-
-  --st-backlog: oklch(0.532 0.010 84.6);            /* #6f6c66 */
-  --st-todo: oklch(0.716 0.011 87.5);               /* #a6a39c */
-  --st-progress: oklch(0.750 0.128 80.0);           /* #d8a443 */
-  --st-review: oklch(0.706 0.137 296.5);            /* #a98deb */
-  --st-done: oklch(0.717 0.119 157.3);              /* #5cba86 */
-
-  --pc-mix: 72%;
-
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-card: 0 0 0 1px var(--border);           /* dark: ring only, no drop */
-  --shadow-pop: 0 16px 40px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-strong);
-  --shadow-drag: 0 18px 40px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-strong);
-
-  color-scheme: dark;
-}
-
-/* ---------- Tailwind theme mapping ---------- */
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-
-  --color-app-bg: var(--app-bg);
-  --color-surface-2: var(--surface-2);
-  --color-surface-3: var(--surface-3);
-  --color-sunken: var(--sunken);
-  --color-border-strong: var(--border-strong);
-  --color-divider: var(--divider);
-  --color-fg-2: var(--fg-2);
-  --color-fg-3: var(--fg-3);
-  --color-fg-4: var(--fg-4);
-  --color-fg-inv: var(--fg-inv);
-  --color-overlay: var(--overlay);
-  --color-brand: var(--brand);
-  --color-brand-soft: var(--brand-soft);
-  --color-brand-line: var(--brand-line);
-  --color-green: var(--green);
-  --color-amber: var(--amber);
-  --color-red: var(--red);
-  --color-blue: var(--blue);
-  --color-violet: var(--violet);
-  --color-teal: var(--teal);
-  --color-rose: var(--rose);
-  --color-orange: var(--orange);
-  --color-gray: var(--gray);
-  --color-st-backlog: var(--st-backlog);
-  --color-st-todo: var(--st-todo);
-  --color-st-progress: var(--st-progress);
-  --color-st-review: var(--st-review);
-  --color-st-done: var(--st-done);
-
-  /* radius: xs 4 · sm 4 · md 6 · lg 8 · xl 10 · 2xl 12 */
-  --radius-xs: 4px;
-  --radius-sm: 4px;
-  --radius-md: 6px;   /* buttons, inputs, nav items, menu items */
-  --radius-lg: 8px;   /* kanban cards, toasts, alerts */
-  --radius-xl: 10px;  /* panels/cards, popovers, kanban columns */
-  --radius-2xl: 12px; /* dialogs, command palette, full drawer */
-
-  --shadow-xs: var(--shadow-xs);
-  --shadow-card: var(--shadow-card);
-  --shadow-pop: var(--shadow-pop);
-  --shadow-drag: var(--shadow-drag);
-
-  /* fonts */
-  --font-sans: "Geist", "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Geist Mono", "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  /* dense type scale (overrides Tailwind defaults on purpose) */
-  --text-2xs: 11px;    --text-2xs--line-height: 1.35;
-  --text-xs: 12px;     --text-xs--line-height: 1.4;
-  --text-sm: 12.5px;   --text-sm--line-height: 1.45;
-  --text-base: 13.5px; --text-base--line-height: 1.45;
-  --text-md: 14.5px;   --text-md--line-height: 1.4;
-  --text-lg: 16px;     --text-lg--line-height: 1.35;
-  --text-xl: 19px;     --text-xl--line-height: 1.3;
-  --text-2xl: 23px;    --text-2xl--line-height: 1.2;
-
-  --font-weight-book: 450;
-
-  /* motion */
-  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --default-transition-duration: 140ms;
-  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
-
-  /* breakpoints matching the reference (it uses max-width queries at 640 / 900 / 1100) */
-  --breakpoint-sm: 640px;
-  --breakpoint-nav: 900px;   /* sidebar docks at >= 900 */
-  --breakpoint-wide: 1100px; /* two-column dashboard at >= 1100 */
-}
-
-@layer base {
-  * { @apply border-border outline-ring/50; }
-  html, body { height: 100%; }
-  body {
-    @apply bg-app-bg text-foreground font-sans text-base antialiased;
-    font-feature-settings: "ss01", "cv11";
-    overflow: hidden; /* the app shell scrolls its own regions */
-  }
-  ::selection { background: color-mix(in srgb, var(--brand) 22%, transparent); }
-  input, textarea, [contenteditable] { caret-color: var(--brand); }
-  :focus { outline: none; }
-  :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
-
-  /* scrollbars: thin, rounded, transparent track */
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb {
-    background: var(--border-strong); border-radius: 10px;
-    border: 3px solid transparent; background-clip: padding-box;
-  }
-  ::-webkit-scrollbar-thumb:hover { background-color: var(--fg-4); }
-
-  kbd {
-    @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-xs border border-border bg-background px-[5px] font-mono text-[11px] leading-none text-fg-2;
-    border-bottom-width: 1.5px;
-  }
-}
-
-@utility scrollbar-none {
-  scrollbar-width: none;
-  &::-webkit-scrollbar { display: none; }
-}
-@utility tabular { font-variant-numeric: tabular-nums; }
-```
+Theme colours are authored in OKLCH and contrast-checked (§14.5). To change a value, change it here (or in §14) first, then update the block in `styles.css`.
 
 ### 2.3 Semantic colour usage
 
@@ -430,12 +132,12 @@ blue `#2f6cd4`/`#74a7f0`, violet `#7348cc`/`#ae93f0`, teal `#1a7f7a`/`#5cc4ba`, 
 
 ### 3.1 Fonts
 
-- **Geist** (UI) at weights 400 / 450 / 500 / 600. **Geist Mono** (task keys, kbd, file extensions, codes) at weight 400.
-- The reference loads Google Fonts `Geist:wght@400;500;600` + `Geist Mono:wght@400`. We want the **variable** font so weight **450** renders properly (the reference asks for 450 but only loads static 400/500/600, so it falls back to 400).
-  - Preferred: `npm i @fontsource-variable/geist @fontsource-variable/geist-mono` and `import "@fontsource-variable/geist"; import "@fontsource-variable/geist-mono";` in the root route. The font stack above includes `"Geist Variable"`.
-  - Alternative: Google Fonts `family=Geist:wght@100..900&family=Geist+Mono:wght@400..500&display=swap` with `preconnect`.
-- Global `font-feature-settings: "ss01", "cv11"` and `-webkit-font-smoothing: antialiased`.
-- Use `tabular-nums` for counts, dates, percentages and stats.
+- Each theme picks a pairing through `data-font` (§14.2): `--font-sans-face` / `--font-mono-face` feed `font-sans` / `font-mono`, followed by the system fallback stack. Handoff (and Midnight) use **Geist Variable** (UI, weights 400 / 450 / 500 / 600) and **Geist Mono Variable** (task keys, kbd, file extensions, codes, weight 400).
+- All faces are **self-hosted** from Fontsource packages in `apps/web` (never Google Fonts, never the root `package.json`): `@fontsource-variable/{geist,geist-mono,inter,ibm-plex-sans,jetbrains-mono,public-sans,manrope}` and static `@fontsource/{ibm-plex-mono,dm-mono}` (400 + 500). Variable fonts are required so weight **450** (`--font-weight-book`) renders; JetBrains Mono uses 400 instead.
+- Geist is imported statically in `__root.tsx` (default theme, zero swap). Every other pairing is a dynamic import in `lib/fonts.ts` (`loadFont(id)`), so Vite ships it as its own CSS chunk, loaded only when a theme or override needs it. `data-font` switches only after the faces have loaded (one swap from Geist, never invisible or fallback text); the Appearance page prefetches the pairings for its previews.
+- Font features per pairing (`--font-features`, applied as `font-feature-settings` on body): Geist `"cv11"`; Inter `"cv11", "ss01"` (open digits); IBM Plex Sans, Public Sans, Manrope `normal`; JetBrains Mono `"zero", "liga" 0, "calt" 0` (slashed zero, no ligatures). Never enable `ss01` on Geist (it opens the friendly alternates).
+- **Rendering** (every theme, base layer): body `antialiased` (`-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale`), `text-rendering: optimizeLegibility`, `font-optical-sizing: auto`, `font-synthesis: none` (no faux bold or italic); html `text-size-adjust: 100%`.
+- **Tabular numbers** only through the `tabular` utility (`font-variant-numeric: tabular-nums`): counts, dates, percentages, stats, timers, table numbers. Never globally.
 - Mono text: `font-mono text-[11px] text-fg-3` (task key), or `0.92em` with `tracking-[-0.01em]` inline.
 
 ### 3.2 Type scale
@@ -464,32 +166,42 @@ Body line-height is 1.45. Long-form text (descriptions, comments) uses 1.55–1.
 
 ### 3.4 Radius
 
-| Use | Value | Tailwind |
-|---|---|---|
-| Checkbox, kbd, xs icon button, tooltip-ish | 4–5px | `rounded-xs` / `rounded-[5px]` |
-| Buttons, inputs, nav items, menu items, segmented, chips | 6px | `rounded-md` |
-| Badges / labels / status pills | 5px | `rounded-[5px]` |
-| Kanban card, toast, alert, rich-text box, comment box | 8px | `rounded-lg` |
-| Panels/cards, stats strip, popover/menu, kanban column, project card | 10px | `rounded-xl` |
-| Dialog, command palette, full-screen drawer | 12px | `rounded-2xl` |
-| Mobile bottom sheet | 14px top corners | `rounded-t-[14px]` |
-| Avatars, toggles, reactions, palette scope pills | full | `rounded-full` |
-| Workspace logo tile | 6px (brand tile 28%) | `rounded-md` |
-| Project icon | 7px (28px) / 9px (36px) / 5px (18px in sidebar) | arbitrary |
+Radii are runtime tokens: `data-radius` on `<html>` (or any subtree) picks a scale, and the Tailwind utilities read it. Never hard-code `rounded-[Npx]` for UI chrome; pick the token by role.
+
+| Token / utility | none | sharp | **default** (Handoff) | soft |
+|---|---|---|---|---|
+| `rounded-xs` | 0 | 2px | 3px | 5px |
+| `rounded-sm` | 0 | 3px | 4px | 6px |
+| `rounded-md` | 0 | 4px | 6px | 8px |
+| `rounded-lg` | 0 | 5px | 7px | 10px |
+| `rounded-xl` | 0 | 6px | 8px | 12px |
+| `rounded-2xl` | 0 | 8px | 10px | 16px |
+| `rounded-pill` | 2px | 4px | 5px | 999px |
+
+| Use | Utility |
+|---|---|
+| kbd, xs icon button, tiny bars | `rounded-xs` |
+| Checkbox, small chips, focus outline | `rounded-sm` |
+| Buttons, inputs, nav items, menu items, segmented track, chips, workspace logo tile | `rounded-md` |
+| Badges / labels / status pills, segmented items, tooltips, skeletons | `rounded-pill` |
+| Kanban card, toast, alert, rich-text box, comment box | `rounded-lg` |
+| Panels/cards, stats strip, popover/menu, kanban column, project card | `rounded-xl` |
+| Dialog, command palette, full-screen drawer, mobile bottom sheet (top corners: `rounded-t-2xl`) | `rounded-2xl` |
+| Avatars, toggles, reactions, palette scope pills, swatches | `rounded-full` (shape, not theme-dependent) |
+| Brand logo tile | `rounded-[28%]` (brand geometry, not theme-dependent) |
 
 ### 3.5 Shadows
 
+Shadows are theme tokens (each preset tints them; dark modes collapse cards to a 1px ring). Use the utilities, not arbitrary `rgba()` shadows.
+
 | Token | Use |
 |---|---|
-| `shadow-xs` | Secondary button |
-| `shadow-card` | Kanban card (light: tiny drop + 1px ring; dark: 1px ring only) |
-| `shadow-pop` | Popovers, dropdowns, command palette, dialogs, toasts, bulk-action bar, mobile sidebar |
+| `shadow-xs` | Secondary button, switch thumb |
+| `shadow-card` | Kanban card, active sidebar item, segmented "on" item (light: tiny drop + 1px ring; dark: 1px ring only) |
+| `shadow-pop` | Popovers, dropdowns, command palette, dialogs, toasts, bulk-action bar, mobile sidebar, side drawers |
 | `shadow-drag` | Card being dragged (also `rotate-[1.5deg]`) |
 | Kanban card hover | `0 2px 6px -2px rgba(0,0,0,.08), 0 0 0 1px var(--border-strong)` |
 | Project card hover | `0 4px 12px -6px rgba(0,0,0,.1)` + `border-border-strong` |
-| Side drawer | `-18px 0 40px -24px rgba(0,0,0,.25)` |
-| Active sidebar item (light) | `0 1px 2px rgba(0,0,0,.05), 0 0 0 1px var(--border)` (none in dark) |
-| Segmented "on" | `0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--border)` |
 | Focus halo on inputs | `0 0 0 3px var(--brand-soft)` + `border-ring` |
 
 ### 3.6 Motion
@@ -611,7 +323,7 @@ On the dashboard header: `Invite member` (secondary + `UserPlus`), `New project`
 ### 5.3 Segmented control (`ToggleGroup`) — e.g. "Upcoming 6 | Overdue 1 | Completed 1"
 
 Track: `inline-flex gap-0.5 p-0.5 rounded-md bg-surface-3`.
-Item: `h-6 px-[9px] rounded-[5px] text-xs font-medium text-fg-2 hover:text-foreground inline-flex items-center gap-[5px] data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_var(--border)]`. Counts sit inside the item in `text-fg-3`.
+Item: `h-6 px-[9px] rounded-pill text-xs font-medium text-fg-2 hover:text-foreground inline-flex items-center gap-[5px] data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-card`. Counts sit inside the item in `text-fg-3`.
 
 ### 5.4 Tabs (view switcher)
 
@@ -628,7 +340,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
   - **Dark:** `dark:bg-sidebar-accent dark:shadow-none`.
   - Icon: `[&>svg]:text-fg-2`.
 - Count (`SidebarMenuBadge`): `ml-auto text-2xs text-fg-3 tabular-nums`. Unread count (Inbox): `min-w-4 h-4 px-1 rounded-full bg-primary text-primary-foreground text-2xs font-semibold grid place-items-center`.
-- Project item: an 18px tinted icon tile (`rounded-[5px] bg-[color-mix(in_srgb,var(--c)_16%,transparent)]`, icon colour `color-mix(in srgb, var(--c) var(--pc-mix), var(--foreground))`), the name, a hover-only star, and a 6px status dot on the right that is replaced by hover actions (`…`, `+`) on hover.
+- Project item: an 18px tinted icon tile (`rounded-pill bg-[color-mix(in_srgb,var(--c)_16%,transparent)]`, icon colour `color-mix(in srgb, var(--c) var(--pc-mix), var(--foreground))`), the name, a hover-only star, and a 6px status dot on the right that is replaced by hover actions (`…`, `+`) on hover.
 - Sub-items (Board / List / Timeline / Files): `SidebarMenuSub` = `ml-2 pl-3.5 border-l border-sidebar-border`, same button recipe.
 - Collapsed rail: icons centred, labels/counts hidden, groups separated by `mt-2.5 pt-2.5 border-t`. Tooltips on the right (`side="right"`).
 - **[Handoff extension]** Suggested nav: Home, Inbox, My Threads, Favorites, Notifications · WORKSPACE: Overview, Projects, Threads, Agents, Harnesses, Runs/Activity, Members · PROJECTS tree (Board, List, Timeline, Files).
@@ -680,10 +392,10 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 
 ### 5.9 Badges, labels, status pills
 
-- **Badge (neutral):** `inline-flex items-center gap-[5px] h-5 px-[7px] rounded-[5px] border border-border bg-surface-2 text-xs font-medium text-fg-2 whitespace-nowrap`.
+- **Badge (neutral):** `inline-flex items-center gap-[5px] h-5 px-[7px] rounded-pill border border-border bg-surface-2 text-xs font-medium text-fg-2 whitespace-nowrap`.
 - **Tinted badges:** `border-transparent text-{c} bg-[color-mix(in_srgb,var(--{c})_11%,transparent)]` for green, amber, red (10%), violet and brand (`bg-brand-soft text-brand`). An optional leading 6px `bg-current` round dot.
-- **Label pill:** `inline-flex items-center gap-[5px] h-5 pl-1.5 pr-[7px] rounded-[5px] border bg-background text-xs text-fg-2` + `<i class="size-1.5 rounded-[2px] bg-[var(--c)]">`. Colour comes only from the tiny square.
-- **Project status pill:** `inline-flex items-center gap-[5px] h-5 px-[7px] rounded-[5px] border text-xs font-medium` + a 6px round dot in the status colour. In the project header it works as a dropdown with a chevron.
+- **Label pill:** `inline-flex items-center gap-[5px] h-5 pl-1.5 pr-[7px] rounded-pill border bg-background text-xs text-fg-2` + `<i class="size-1.5 rounded-[2px] bg-[var(--c)]">`. Colour comes only from the tiny square.
+- **Project status pill:** `inline-flex items-center gap-[5px] h-5 px-[7px] rounded-pill border text-xs font-medium` + a 6px round dot in the status colour. In the project header it works as a dropdown with a chevron.
 - **Filter chip (active filter):** `h-6.5 pl-2 pr-1 rounded-md text-xs bg-brand-soft border border-brand-line` + a key in `font-medium text-fg-2` + a value + an 18px × button.
 - **Reaction:** `h-[22px] px-[7px] rounded-full border text-xs bg-background hover:bg-surface-2`. Your own reaction: `border-brand-line bg-brand-soft`.
 - **Mention:** `text-brand font-medium bg-brand-soft px-[3px] rounded-[4px]`.
@@ -716,7 +428,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 
 ### 5.13 Tooltip
 
-`bg-foreground text-fg-inv text-[11px] font-medium leading-none px-[7px] py-[5px] rounded-[5px]`, no arrow, 6px offset below (right of the collapsed rail), `delayDuration={350}`, 120ms fade.
+`bg-foreground text-fg-inv text-[11px] font-medium leading-none px-[7px] py-[5px] rounded-pill`, no arrow, 6px offset below (right of the collapsed rail), `delayDuration={350}`, 120ms fade.
 
 ### 5.14 Command palette (shadcn `Command` in `CommandDialog`)
 
@@ -759,14 +471,14 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 ### 5.18 Empty, loading and error states
 
 - Empty: `flex flex-col items-center text-center px-6 py-14 gap-1.5`. Glyph is a lucide icon at 22px in `text-fg-4` (no illustration and no circle behind it). Title `text-md font-semibold`. Body `text-sm text-fg-2 max-w-[340px] mb-2.5`. Optional button (secondary or primary sm). The compact version is `py-7 px-4`. The error variant uses a `text-red` glyph.
-- Skeleton: the shimmer gradient (§3.6) with `rounded-[5px]`. Match real row heights.
+- Skeleton: the shimmer gradient (§3.6) with `rounded-pill`. Match real row heights.
 - Full-page states (404, offline): centred `max-w-[420px]`, a mono code `text-xs text-fg-3 tracking-[0.08em]`, an H1 `text-xl font-semibold`, a paragraph in `text-fg-2`, then actions.
 - Alert: `flex gap-2.5 px-3 py-2.5 rounded-lg border text-sm bg-background` with variants warn (`bg-amber-soft`, amber icon), danger, info (`bg-brand-soft`) and ok. Tinted variants drop the border.
 - Offline bar: `px-3.5 py-[7px] bg-amber-soft text-sm border-b` with an amber icon.
 
 ### 5.19 Toasts (`sonner`)
 
-Inverted: `bg-foreground text-fg-inv rounded-lg shadow-pop min-h-10 pl-3 pr-2 py-2 gap-2.5 text-sm max-w-[400px]`, bottom-right at `20px`. The icon is green for success and red for errors. The action button is `text-fg-inv font-semibold px-2 py-[3px] rounded-[5px] hover:bg-[color-mix(in_srgb,var(--fg-inv)_14%,transparent)]` (e.g. "Undo"). Enter with the spring `toastIn` and exit with `toastOut`. Configure `<Toaster position="bottom-right" toastOptions={{ unstyled: true, classNames: {...} }} />`.
+Inverted: `bg-foreground text-fg-inv rounded-lg shadow-pop min-h-10 pl-3 pr-2 py-2 gap-2.5 text-sm max-w-[400px]`, bottom-right at `20px`. The icon is green for success and red for errors. The action button is `text-fg-inv font-semibold px-2 py-[3px] rounded-pill hover:bg-[color-mix(in_srgb,var(--fg-inv)_14%,transparent)]` (e.g. "Undo"). Enter with the spring `toastIn` and exit with `toastOut`. Configure `<Toaster position="bottom-right" toastOptions={{ unstyled: true, classNames: {...} }} />`.
 
 ### 5.20 Calendar and timeline (brief)
 
@@ -820,7 +532,7 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 - Don't confuse shadcn `accent` (neutral hover) with the brand. The brand is `primary` / `brand`.
 - Don't use solid saturated fills for status/priority/labels. Use no coloured row backgrounds, no gradients and no glows. The only solid coloured chips are the urgent priority square, the unread count and file-extension tags.
 - Don't add drop shadows to panels, stats or tables. Don't round more than 12px, except pills/avatars.
-- Don't use pure black or pure grey. Every neutral is warm (hue ~85°). Don't invert light values to make dark ones; use the dark table.
+- Don't add neutrals outside the theme tokens (Handoff is cool hue 250–262; Graphite and High contrast are the only zero-chroma presets). Don't invert light values to make dark ones; every preset defines its dark block.
 - Don't use the stock shadcn sizes (`h-9`/`h-10` inputs, `text-sm` = 14px, Card `py-6 gap-6 shadow-sm`, Dialog centred with `rounded-lg`, a filled-pill Tabs list).
 - Don't use the brand colour for the active tab underline. It is `foreground`.
 - Don't show scrollbars in the sidebar, kanban columns or inbox list. Elsewhere, use the thin rounded scrollbar.
@@ -1109,11 +821,11 @@ Log out of Acme Robotics               log-out
 | **Section** (`.sblock`) | `mt-7`; `h2 text-base font-semibold pb-2 mb-1 border-b border-border`. First section on a page has `mt-0`. A danger section titles its `h2` in `text-red`. |
 | **Row** (`.srow`) | `grid grid-cols-[minmax(0,1fr)_auto] gap-6 items-center py-3.5 border-b border-divider`. Left: title `text-base font-medium` + optional description `text-sm text-fg-2 mt-0.5`. Right: the control (`flex items-center gap-2`). Below 640px the grid stacks (`grid-cols-1 gap-2`) with the control left-aligned. |
 | **Form block** | Vertical fields `flex flex-col gap-3.5 max-w-[440px]`; field = label `text-sm font-medium` + 30px input + hint `text-xs text-fg-3`; a primary "Save changes" button at the end. Prefixed URL inputs join a `bg-surface-2 text-fg-2` prefix cell to the input (`rounded-r-none` / `rounded-l-none`, shared border). |
-| **Toggle** | shadcn `Switch` per §5.2: 30×18 track `bg-border-strong`, checked `bg-primary`, 14px white thumb, 12px travel with the spring curve. |
+| **Toggle** | shadcn `Switch` per §5.2: 30×18 track `bg-border-strong`, checked `bg-primary`, 14px `bg-background` thumb (`bg-primary-foreground` when checked), 12px travel with the spring curve. |
 | **Select** | §5.2 Select trigger, `w-auto min-w-[180px]`, 12px chevron in `fg-4`. |
-| **Segmented** (`.seg`) | §5.3 track `p-0.5 gap-0.5 rounded-md bg-surface-3`; items `h-6 px-[9px] rounded-[5px] text-xs font-medium`; "on" item `bg-background shadow-[0_1px_2px_rgba(0,0,0,.08),0_0_0_1px_var(--border)]`. Used for 2-way choices (Comfortable / Compact). |
-| **Theme cards** | `grid grid-cols-3 gap-3`; card `border rounded-lg p-2 flex flex-col gap-2 text-left hover:border-border-strong`, selected `border-primary shadow-[0_0_0_3px_var(--brand-soft)]`. Preview is an 84px `rounded-md` mini shell (30% sidebar + main) drawn with 5px bars in the target theme's colours; System shows light and dark side by side. Footer row: 14px sun/moon/monitor icon + label `text-sm font-medium`, selected adds a `circle-check` in `text-primary` at the right. |
-| **Swatches** | `flex flex-wrap gap-2`; swatch `size-[26px] rounded-full bg-[var(--c)] shadow-[0_0_0_1px_rgba(0,0,0,.08)] hover:scale-[1.08]`; selected `shadow-[0_0_0_2px_var(--background),0_0_0_4px_var(--c)]` + a 13px white check. 22px variant for workspace / avatar colours. |
+| **Segmented** (`.seg`) | §5.3 track `p-0.5 gap-0.5 rounded-md bg-surface-3`; items `h-6 px-[9px] rounded-pill text-xs font-medium`; "on" item `bg-background shadow-card`. Used for 2-way choices (Comfortable / Compact). |
+| **Theme cards** | The Appearance theme gallery, §14.4: native radio cards with a live `[data-theme]` mini-shell preview (real tokens, no hex palettes). |
+| **Swatches** | `flex flex-wrap gap-2`; swatch `size-[26px] rounded-full` with `background: var(--c)` (or a gradient + ring colour for the split Theme swatch), `shadow-[0_0_0_1px_rgba(0,0,0,.08)] hover:scale-[1.08]`; a disabled swatch is `aria-disabled` at 35% opacity; selected `shadow-[0_0_0_2px_var(--background),0_0_0_4px_var(--c)]` + a 13px white check. 22px variant for workspace / avatar colours. |
 | **Panel list** (members) | `rounded-xl border overflow-hidden`; rows `min-h-[52px] px-3.5 gap-2.5 flex items-center border-t border-divider first:border-t-0`: 26px avatar, name `font-medium` + email `text-xs text-fg-3`, optional `Invited` amber badge, role as a **pill button** (§5.2, `bordered`, chevron 12px) that opens a role menu; Owner shows a crown pill without a menu; trailing `…` icon-sm button (hover-revealed). |
 | **Permissions table** (`.perm-t`) | Inside a `rounded-xl border overflow-x-auto` panel, `min-w-[560px] text-sm`; `th` `text-xs font-medium text-fg-2`, cells `py-[9px] px-2 border-b border-divider text-center`, first column left-aligned with `pl-3.5`. Allowed = 15px `check` in `text-green`, denied = 15px `minus` in `text-fg-4`. Workspace-wide toggles (e.g. "Members can invite guests") are plain rows above the table. |
 | **Danger zone** | A section with a red `h2` and one row: "Delete workspace" + description "…This cannot be undone." and a `destructive-ghost` button with a `border border-[color-mix(in_srgb,var(--red)_35%,transparent)]`. Confirm in an `AlertDialog`. |
@@ -1121,7 +833,7 @@ Log out of Acme Robotics               log-out
 
 ### 10.4 Pages (what each one holds)
 
-- **Appearance:** Theme cards (Light / Dark / System) → *Accent color* row with 6 swatches (indigo `#4B5BD6`, blue `#2F6CD4`, violet `#7348CC`, teal `#1A7F7A`, rose `#B93D68`, graphite `#34332F`; dark values from §2.1) → *Density* section: Sidebar density and Task/thread display segmented (Comfortable / Compact), Motion select (Follow system / Reduce motion). Everything applies instantly on the client and is saved to the account (Convex `userPreferences`); localStorage only caches the last values for a flash-free first paint and is replaced when another account signs in.
+- **Appearance:** see §14.4: Theme gallery (7 presets) + Mode row → *Customize this theme* (Font, Corners, Accent with resets) → *Density* section: Sidebar density and Thread display segmented (Comfortable / Compact), Motion select (Follow system / Reduce motion). Everything applies instantly on the client and is saved to the account (Convex `userPreferences`); localStorage only caches the last values for a flash-free first paint and is replaced when another account signs in.
 - **Preferences:** rows with selects/toggles: Open on launch (Home / Inbox / My threads), Open threads in (Side panel / Full page), Start week on, Date & time format, Confirm before deleting, keyboard-shortcut hints toggle; a *Notifications* section of toggles (mentions, assignments, agent questions, run failures, daily digest).
 - **Workspace › General:** workspace icon (uploaded image, else the coloured letter tile) with Upload / Remove, Workspace name, Workspace URL (prefixed, live availability hint), Save; *Danger zone* (Leave; Delete for owners; the personal workspace shows a note instead).
 - **Workspace › Members:** lead "N people have access to {workspace}", actions row (`Invite member` primary + `UserPlus`), panel list with role pills, pending invites with `Invited` badge and Resend / Cancel.
@@ -1134,7 +846,7 @@ Log out of Acme Robotics               log-out
 
 - **Mark:** an "H" built from two strands whose crossbar steps down half-way, so the left strand hands the thread to the right one. It reads as a plain H at 16px and as a handoff from 24px up. Geometry lives once in `apps/web/src/components/brand/logo.tsx` (`LOGO_MARK_PATH`, 24×24 grid, round-capped strokes at width 3.2, `currentColor`). Never redraw it; import it.
 - **Components:** `LogoMark` (bare glyph, `size` px, inherits text colour), `LogoTile` (the §6 brand tile: `bg-foreground` square, `rounded-[28%]`, mark in `text-fg-inv`, default 22px) and `Logo` (tile + "Handoff AI" wordmark, Geist `font-semibold tracking-[-0.01em]`, wordmark scales with `size`; `wordmark={false}` keeps an sr-only name). Use `Logo` in the landing nav and auth pages, `LogoTile` where a 22px tile is called for, `LogoMark` inline next to text.
-- **Colour:** the mark is always monochrome. Light: tile `#1d1c1a` / mark `#ffffff`; dark: tile `#eceae5` / mark `#151514` (the `text` / `text-inv` pair). No brand indigo in the mark; indigo stays reserved for the uses in §7.
+- **Colour:** the mark is always monochrome. The tile is `bg-foreground` with the mark in `text-fg-inv` (the `foreground` / `fg-inv` pair of the active theme). No brand indigo in the mark; indigo stays reserved for the uses in §7.
 - **Assets** (`apps/web/public/`, generated from the same path; regenerate all of them together if the geometry changes): `favicon.svg` (flips tile/mark with `prefers-color-scheme`), `favicon.ico` (16/32/48), `apple-touch-icon.png` (180, solid square; iOS rounds it), `icon-192.png` / `icon-512.png` (rounded tile, transparent corners), `icon-maskable-512.png` (solid, mark inside the 80% safe zone), `og-image.png` (1200×630: lockup, "Hand off the work. Keep the thread." in Geist 600 at `-0.03em`, subline in `text-2`, harness strip in `text-4`).
 
 ---
@@ -1162,16 +874,18 @@ References studied: Codex web (chatgpt.com/codex), Grok, Claude.ai, ChatGPT/v0, 
 │ ┌ body: bg-background rounded-xl, ring 1px border ───────────────────────┐ │
 │ │ textarea text-md leading-1.45, 3–10 lines then scrolls                 │ │
 │ └────────────────────────────────────────────────────────────────────────┘ │
-│ footer: (+) [project ▾] [agent ▾] [model · effort ▾]     ↵ hand off  (↑)  │
+│ footer: (+) [project ▾] [agent ▾] [model · effort ▾]  [◇ Ask ▾] (◔) (↑)  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Frame:** `bg-surface-2 border rounded-2xl p-1` (12px, the radius cap). Focus lives on the frame and stays quiet: `focus-within:border-border-strong focus-within:shadow-[0_6px_20px_-12px_rgba(0,0,0,0.25)]` (a firmer border plus a soft lift — no brand-coloured halo; the large frame made the §3.5 input halo look heavy). No resting shadow.
 - **Body:** `bg-background rounded-xl` with the §3.5 segmented-"on" lift `0 1px 2px rgba(0,0,0,.06), 0 0 0 1px var(--border)` (ring only in dark, where the body reads as an inset well against `surface-2`). Textarea is borderless, `px-3.5 pt-3 pb-2`, `field-sizing-content`, `min-h` 3 lines / `max-h` 10 lines (`lh` units), then scrolls. Placeholder mentions paste/drop.
 - **Header (dynamic):** collapses to zero height when empty; opens with a `grid-template-rows 0fr → 1fr` + opacity transition (200ms ease-out-quint), chips enter with `popIn`. Chips are 40px `rounded-lg bg-background` with a 1px `border` ring: a 32px `rounded-md` lead (image thumbnail `object-cover`, or a `bg-sunken` tile with the mono extension, or a status glyph for a thread), a `text-sm font-medium` name over a `text-2xs text-fg-3` meta (size, or mono thread key), and a 20px `×` button (`aria-label="Remove …"`). Thread keys typed in the text (`HND-42`) that match a known thread appear as chips; removing one hides the chip without editing the text.
-- **Footer:** `min-h-9 gap-0.5`, everything on the frame surface. Left: attach `+` (ghost `icon-sm`, `rounded-full`, tooltip, opens a hidden multi-file input), then §5.2 pill pickers: project (tinted tile), agent (harness brand icon), model (provider brand icon + name, `· effort` on ≥ md). Model menu is a §5.12 `DropdownMenu`: harness heading, model radio items from `lib/models.ts`, separator, Effort (Low / Medium / High). Hidden when the harness has no models. Right: `↵ hand off ⇧↵ new line` kbd hint (`text-xs text-fg-3`, hidden < md) and the **send button**: 30px `rounded-full` primary with an `ArrowUp` (2.2 stroke), labelled "Hand off to <agent>", disabled at `opacity-45` while empty, 14px spinner while pending.
+- **Footer:** `min-h-9 gap-0.5`, everything on the frame surface. Left: attach `+` (ghost `icon-sm`, `rounded-full`, tooltip, opens a hidden multi-file input), then §5.2 pill pickers: project (tinted tile), agent (harness brand icon), model (provider brand icon + name, `· effort` on ≥ md). Model menu is a §5.12 `DropdownMenu`: harness heading, model radio items from `lib/models.ts`, separator, Effort (Low / Medium / High). Hidden when the harness has no models. Right (`ml-auto gap-1`): the **permission-mode picker**, the **context ring** (threads and sessions only), then the **send button**: 30px `rounded-full` primary with an `ArrowUp` (2.2 stroke), labelled "Hand off to <agent>"; its tooltip carries the shortcuts after the label in mono at 70% (`↵ hand off · ⇧↵ new line`). No kbd hint text in the footer. Send is disabled at `opacity-45` while empty, 14px spinner while pending.
 - **Files:** attach button, paste into the textarea, or drag onto the frame. Dragging shows an overlay: `border-[1.5px] border-dashed border-brand-line bg-brand-soft rounded-2xl` with a "Drop files to attach" label on `bg-background`. Max 10, duplicates skipped, client-side only (object-URL previews) until uploads have a backend.
-- **Keys:** ↵ runs the highlighted result (Hand off by default), ⌘↵ / Ctrl↵ always hands off, ⇧↵ new line, ↑↓ move through results, Esc closes results then blurs. Frame controls keep textarea focus on mousedown.
+- **Permission mode** (`composer/permission-mode-picker.tsx`, in every composer): how much the agent may do without asking, modelled on Claude Code's permission modes. A compact §5.2-style trigger (`h-6.5 rounded-md px-[7px] text-sm text-fg-2`, 14px Lucide icon + short label, label hidden < md, `ChevronDown` in `fg-4`), tooltip with the full mode name, `aria-label="Permission mode: …"`. Menu is a §5.12 `DropdownMenu` (`w-[300px]`, align end) with a "Permission mode" label and radio items (icon, `font-medium` label, one-line `text-xs text-fg-3` description, check on the selected one): **Ask before edits** (default, `ShieldCheck`), **Auto-accept edits** (`FilePenLine`), **Plan mode** (`ListChecks`), then a separator and **Bypass permissions** (`ShieldAlert`) in `text-red` with a warning description. While Bypass is selected the trigger itself turns `bg-red/10 text-red`. Mock state: the last choice is saved per user in localStorage (`handoff:permission-mode:<email>`); pass `value` / `onChange` to control it.
+- **Context ring** (`composer/context-ring.tsx`, thread and session composers only, never Home): a 16px SVG progress ring (2px stroke, `border-strong` track, round cap) in a 26px round ghost button left of send. Colour by usage: `fg-2` below 70%, `amber` from 70%, `red` from 90%. Hover or focus opens a rich tooltip (`bg-popover shadow-pop rounded-xl p-3 w-64`): "Context" with `84.2k / 200k · 42%` (mono, same tone), a `<dl>` breakdown (System & tools, Conversation, Files & attachments; mono counts plus a 48px bar), the model name resolved from `lib/models.ts`, and "Compacts automatically near the limit." Data comes in through a `ContextUsage` prop (`limit`, `model`, `breakdown`); `MOCK_CONTEXT_USAGE` fills in until a backend reports usage.
+- **Keys:** ↵ runs the highlighted result (Hand off by default), ⌘↵ / Ctrl↵ always hands off, ⇧↵ new line, ↑↓ move through results, Esc closes results then blurs. Frame controls keep textarea focus on mousedown. The shortcuts are discoverable from the send button's tooltip.
 - **Inline results** keep the §12 dropdown (`absolute top-[calc(100%+6px)]`) under the frame; in the phone sheet they render inside the body under the textarea.
 - **Phones:** the trigger is a 40px `rounded-2xl bg-surface-2` field with a 26px circular primary send glyph and a paperclip count; the sheet holds the full composer (`mx-3 mb-3`).
 
@@ -1187,3 +901,51 @@ Route `/harnesses`. Code: `apps/web/src/components/harnesses/`; data behind `lib
 - **Connected panel** (`rounded-xl border bg-card`): warn alert when authorization expired (with Reconnect), account row (36px avatar, name, email · plan, Healthy dot), a §5.16 property `<dl>` (signed in with, connected date + by, repositories, default model select, last checked), a "Last 7 days" KPI strip (1px gaps over `bg-border`, **Sample data** badge while mocked) and actions: Test connection, Reconnect, Disconnect (§10.3 danger button + `AlertDialog`).
 - **Permissions.** Without `harness:manage` the page shows an `info` alert, Connect is disabled with a lock note, and Reconnect / Disconnect / the model select are hidden or disabled; Test connection stays available.
 
+---
+
+## 14. Themes
+
+Seven presets, selected per user in Settings → Appearance and saved to the account. A preset owns every colour, elevation and `color-scheme` token (§2), plus a default font pairing, radius scale and density. Components never branch on the theme: they use tokens, and the tokens change.
+
+### 14.1 Presets
+
+| Preset (`data-theme`) | Character | Font (`data-font`) | Radius (`data-radius`) | Modes | Density |
+|---|---|---|---|---|---|
+| **Handoff** (`handoff`, default) | Crisp cool neutrals, one indigo | Geist + Geist Mono (`geist`) | default | light + dark | comfortable |
+| Graphite (`graphite`) | Zero-chroma black on white | Inter + JetBrains Mono (`inter`) | sharp | light + dark | comfortable |
+| Paper (`paper`) | Warm stock and ink, terracotta primary | IBM Plex Sans + Plex Mono (`plex`) | soft | light + dark | comfortable |
+| High contrast (`contrast`) | AAA text, strong borders, saturated states | Public Sans + JetBrains Mono (`public-sans`) | sharp | light + dark | comfortable |
+| Cloud (`cloud`) | Soft, rounded, airy blue | Manrope + DM Mono (`manrope`) | soft | light + dark | comfortable |
+| Midnight (`midnight`) | Blue-black, focused | Geist + Geist Mono (`geist`) | default | **dark only** | comfortable |
+| Terminal (`terminal`) | Monospace everywhere, phosphor green | JetBrains Mono (`jetbrains`) | none | **dark only** | compact |
+
+Manifest (JS side: names, defaults, modes, `app-bg` / `primary` hex for theme-color and the accent swatch): `apps/web/src/lib/themes.ts`. Colours: the `[data-theme]` blocks in `styles.css`.
+
+Rules every preset follows (keep them when adding one): `card` = `background` (light); dark `popover` is one step (+0.02–0.025 L) above `background`; `secondary` = `muted` = `accent` = `surface-2`; `muted-foreground` = `sidebar-foreground` = `fg-2`; `sidebar-accent` = `surface-3`; `input` = `border-strong`; `ring` = `sidebar-primary` = `chart-1` = `brand` = `primary`; `chart-2…5` = green, amber, violet, teal; dark card shadows are ring-only. Dark content surfaces sit at L 0.13–0.24 with at least 1.15:1 between `app-bg` / `sidebar` / `background`.
+
+### 14.2 Fonts and radius
+
+- Fonts: §3.1. `data-font` defaults to the preset's pairing; the user can override it (Geist, Inter, IBM Plex Sans, Public Sans, Manrope, JetBrains Mono, System).
+- Radius: §3.4. `data-radius` defaults to the preset's scale; the user can override it (None, Sharp, Default, Soft).
+
+### 14.3 Attributes, persistence, no flash
+
+`<html data-theme data-radius data-font data-accent data-density data-sidebar-density data-motion class="dark?">`.
+
+- **Mode** (`class="dark"`, light / dark / system) is `lib/theme.ts` (localStorage `handoff-theme`, user menu "Mode", palette "Mode: …"). Dark-only presets force `.dark`; the stored mode is preserved and comes back on a two-mode preset. Every `dark:` utility keeps working because `@custom-variant dark` still keys off `.dark`.
+- **Everything else** is `lib/appearance.ts`. Source of truth: Convex `userPreferences` fields `theme`, `mode`, `font?`, `radius?`, `accent`, `density`, `sidebarDensity`, `motion` (`api.preferences.update` takes `null` for `font` / `radius` to clear an override). localStorage `handoff-appearance` caches the same shape for first paint and is replaced when another account signs in. Local writes are shielded from older server echoes until their own echo arrives.
+- **Init script** (`appearanceInitScript`, the only theme script in `<head>`): before first paint it reads both caches, sets every attribute, toggles `.dark` (forced for dark-only presets) and sets `<meta name="theme-color">` to the preset's `app-bg`. A non-default font is applied after hydration once loaded (§3.1). Never add a second theme script or set these attributes elsewhere.
+- Legacy rows that stored light/dark/system in `theme` are read as Handoff in that mode; `migrations:appearanceThemeToMode` rewrites them (and maps the old default accent indigo to `theme`).
+
+### 14.4 Appearance page (`/settings/appearance`)
+
+1. **Theme** section: a gallery `grid grid-cols-3 gap-3 max-[1100px]:grid-cols-2 max-sm:grid-cols-1` of native radio cards (`<label>` + `sr-only` `<input type="radio" name="theme">`, so arrow keys move the selection). Card: `rounded-lg border p-2`; hover `border-border-strong` and the preview lifts `-translate-y-px`; selected `border-primary shadow-[0_0_0_3px_var(--brand-soft)]` + `circle-check` in `text-primary`. The preview is a **live 96px mini shell**: a `div[data-theme][data-radius][data-font]` (plus `.dark` in the current mode, always for dark-only presets) drawn with token utilities (sidebar bars + one `bg-primary` bar, "Aa" in the preset's sans at 11px/600, mono "0x1F", `fg-2` / `border-strong` text bars, a `bg-primary` button, a `green` pill). No hex palettes; no `dark:` utilities inside (they follow `<html>`). Footer: sun or moon glyph + name `text-sm font-medium`, metadata `text-xs text-fg-3` "Font · Radius · Light + Dark" or "Dark only". Selecting a preset clears font / radius overrides, resets the accent to Theme, applies the preset's density only where the user had kept the previous preset's density, and shows a toast "Theme set to X" with **Undo**.
+2. **Mode** row under the gallery: segmented Light / Dark / System; disabled with "X is dark only." for dark-only presets.
+3. **Customize this theme** (collapsible, open when anything is overridden): Font select (each item in its own face; "(theme)" marks the default), Corners segmented (None / Sharp / Default / Soft with a 14px radius glyph), Accent swatches (first swatch Theme = split circle of the preset's light / dark primary; on High contrast the other swatches are disabled: "High contrast keeps its own accent"). An overridden row shows a ghost **Reset**; the header shows **Reset to theme defaults**.
+4. **Density** section: Sidebar density, Thread display (hint when the preset suggests Compact), Motion.
+
+The command palette has "Change theme: X" for every preset and "Mode: Light / Dark / System".
+
+### 14.5 Contrast floor (checked for every preset × mode)
+
+Body text (`foreground`, `fg-2`) at least 4.5:1 on `background` and `sidebar`; `fg-3` / `fg-4` at least 3:1; text on `primary` / `destructive` at least 4.5:1; `primary` as link text at least 3:1; `border-strong` at least 1.5:1 and `border` at least 1.2:1 on `background`. High contrast: body text at least 7:1 (AAA). Accent overrides keep these floors (dark-mode variants are lighter, with dark `primary-foreground`).

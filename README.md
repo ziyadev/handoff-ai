@@ -408,7 +408,9 @@ Run a workspace script from the root with `bun run --filter @handoff/web <script
 - **MCP servers (`.mcp.json`, auto-loaded by Claude Code):**
   - `shadcn`: `npx shadcn@latest mcp` (browse/add registry components).
   - `convex`: `npx -y convex@latest mcp start --project-dir packages/backend` (tables, data, function specs, logs; needs the deployment linked in first run).
-    Both need Node/`npx` on `PATH`.
+  - `agentation`: `npx -y agentation-mcp server` (see below).
+    All need Node/`npx` on `PATH`.
+- **Agentation (dev only):** a visual feedback toolbar. In `bun dev`, a small toolbar appears at the bottom of the page; click elements, add notes, and the annotations (selectors, source hints, your comment) can be copied as markdown or sent straight to the agent. It is rendered by `apps/web/src/components/dev-agentation.tsx`, gated by `import.meta.env.DEV` and lazy-loaded, so it is not in production bundles. To send annotations to Claude Code, approve the `agentation` MCP server from `.mcp.json` (it runs a local server on port 4747 that the toolbar connects to), then ask the agent to handle pending annotations (e.g. `watch_annotations`). Check it with `npx agentation-mcp doctor`. Desktop only.
 
 ## Conventions
 
