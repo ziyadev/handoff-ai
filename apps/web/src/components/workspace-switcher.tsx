@@ -48,7 +48,6 @@ interface WorkspaceSwitcherProps {
 }
 
 const openBilling = () => notBuiltYet("Billing & usage");
-const openIntegrations = () => notBuiltYet("Integrations");
 const downloadApp = () => notBuiltYet("Download desktop app");
 
 const WorkspaceRow = ({ workspace }: { workspace: WorkspaceListItem }) => {
@@ -151,9 +150,11 @@ export const WorkspaceSwitcher = ({
                 Harnesses & runners
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={openIntegrations}>
-              <PlugIcon />
-              Integrations
+            <DropdownMenuItem asChild>
+              <Link to="/mcps">
+                <PlugIcon />
+                MCPs
+              </Link>
             </DropdownMenuItem>
           </DropdownMenuGroup>
 

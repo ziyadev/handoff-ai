@@ -285,7 +285,7 @@ const ReviewStep = ({
           description={
             canManage
               ? "Agents in any member's thread can call it, with this account."
-              : "Only members who can manage integrations can share one."
+              : "Only members who can manage MCP servers can share one."
           }
           disabled={!canManage}
           icon={UsersIcon}

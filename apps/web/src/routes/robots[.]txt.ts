@@ -21,6 +21,7 @@ export const Route = createFileRoute("/robots.txt")({
             "Disallow: /repositories",
             "Disallow: /agents",
             "Disallow: /harnesses",
+            "Disallow: /mcps",
             "Disallow: /integrations",
             "Disallow: /orchestrator",
             "Disallow: /settings",

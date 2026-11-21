@@ -263,8 +263,8 @@ const ConnectedRow = ({
           "hover:bg-surface-2 focus-visible:bg-surface-2 group min-h-14 px-4 py-2.5 transition-colors outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)]"
         )}
         resetScroll={false}
-        search={{ integration: integration.id }}
-        to="/integrations"
+        search={{ mcp: integration.id }}
+        to="/mcps"
       >
         <span className="flex min-w-0 items-center gap-3">
           <IntegrationTile icon={integration.icon} size={32} />
@@ -326,14 +326,14 @@ export const ConnectedTable = ({
         "border-divider bg-sunken h-[34px] border-b px-4 max-md:hidden"
       )}
     >
-      <span className={headCell}>Integration</span>
+      <span className={headCell}>MCP server</span>
       <span className={headCell}>Account</span>
       <span className={headCell}>Health</span>
       <span className={headCell}>Tools on</span>
       <span className={headCell}>Last used</span>
       <span />
     </div>
-    <ul aria-label="Connected integrations">
+    <ul aria-label="Connected MCP servers">
       {integrations.map((integration, index) => (
         <ConnectedRow
           index={index}

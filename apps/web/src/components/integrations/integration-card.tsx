@@ -72,8 +72,8 @@ export const IntegrationCard = ({
             <Link
               className="outline-none after:absolute after:inset-0 after:rounded-xl"
               resetScroll={false}
-              search={{ integration: integration.id }}
-              to="/integrations"
+              search={{ mcp: integration.id }}
+              to="/mcps"
             >
               {integration.name}
             </Link>
@@ -108,8 +108,8 @@ export const IntegrationCard = ({
                 "focus-visible:border-ring opacity-100 focus-visible:opacity-100 focus-visible:shadow-[0_0_0_3px_var(--brand-soft)] sm:opacity-0 sm:group-hover:opacity-100"
               )}
               resetScroll={false}
-              search={{ integration: integration.id, connect: true }}
-              to="/integrations"
+              search={{ mcp: integration.id, connect: true }}
+              to="/mcps"
             >
               <PlusIcon aria-hidden="true" className="size-3.5" />
             </Link>

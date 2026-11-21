@@ -23,6 +23,7 @@ import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppHarnessesRouteImport } from './routes/_app/harnesses'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppIntegrationsRouteImport } from './routes/_app/integrations'
+import { Route as AppMcpsRouteImport } from './routes/_app/mcps'
 import { Route as AppMyThreadsRouteImport } from './routes/_app/my-threads'
 import { Route as AppOrchestratorRouteImport } from './routes/_app/orchestrator'
 import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
@@ -112,6 +113,11 @@ const AppInboxRoute = AppInboxRouteImport.update({
 const AppIntegrationsRoute = AppIntegrationsRouteImport.update({
   id: '/integrations',
   path: '/integrations',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppMcpsRoute = AppMcpsRouteImport.update({
+  id: '/mcps',
+  path: '/mcps',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMyThreadsRoute = AppMyThreadsRouteImport.update({
@@ -235,6 +241,7 @@ export interface FileRoutesByFullPath {
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
   '/integrations': typeof AppIntegrationsRoute
+  '/mcps': typeof AppMcpsRoute
   '/my-threads': typeof AppMyThreadsRoute
   '/orchestrator': typeof AppOrchestratorRoute
   '/repositories': typeof AppRepositoriesRoute
@@ -271,6 +278,7 @@ export interface FileRoutesByTo {
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
   '/integrations': typeof AppIntegrationsRoute
+  '/mcps': typeof AppMcpsRoute
   '/my-threads': typeof AppMyThreadsRoute
   '/orchestrator': typeof AppOrchestratorRoute
   '/repositories': typeof AppRepositoriesRoute
@@ -308,6 +316,7 @@ export interface FileRoutesById {
   '/_app/harnesses': typeof AppHarnessesRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/integrations': typeof AppIntegrationsRoute
+  '/_app/mcps': typeof AppMcpsRoute
   '/_app/my-threads': typeof AppMyThreadsRoute
   '/_app/orchestrator': typeof AppOrchestratorRoute
   '/_app/repositories': typeof AppRepositoriesRoute
@@ -346,6 +355,7 @@ export interface FileRouteTypes {
     | '/harnesses'
     | '/inbox'
     | '/integrations'
+    | '/mcps'
     | '/my-threads'
     | '/orchestrator'
     | '/repositories'
@@ -382,6 +392,7 @@ export interface FileRouteTypes {
     | '/harnesses'
     | '/inbox'
     | '/integrations'
+    | '/mcps'
     | '/my-threads'
     | '/orchestrator'
     | '/repositories'
@@ -418,6 +429,7 @@ export interface FileRouteTypes {
     | '/_app/harnesses'
     | '/_app/inbox'
     | '/_app/integrations'
+    | '/_app/mcps'
     | '/_app/my-threads'
     | '/_app/orchestrator'
     | '/_app/repositories'
@@ -553,6 +565,13 @@ declare module '@tanstack/react-router' {
       path: '/integrations'
       fullPath: '/integrations'
       preLoaderRoute: typeof AppIntegrationsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/mcps': {
+      id: '/_app/mcps'
+      path: '/mcps'
+      fullPath: '/mcps'
+      preLoaderRoute: typeof AppMcpsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/my-threads': {
@@ -737,6 +756,7 @@ interface AppRouteChildren {
   AppHarnessesRoute: typeof AppHarnessesRoute
   AppInboxRoute: typeof AppInboxRoute
   AppIntegrationsRoute: typeof AppIntegrationsRoute
+  AppMcpsRoute: typeof AppMcpsRoute
   AppMyThreadsRoute: typeof AppMyThreadsRoute
   AppOrchestratorRoute: typeof AppOrchestratorRoute
   AppRepositoriesRoute: typeof AppRepositoriesRoute
@@ -756,6 +776,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppHarnessesRoute: AppHarnessesRoute,
   AppInboxRoute: AppInboxRoute,
   AppIntegrationsRoute: AppIntegrationsRoute,
+  AppMcpsRoute: AppMcpsRoute,
   AppMyThreadsRoute: AppMyThreadsRoute,
   AppOrchestratorRoute: AppOrchestratorRoute,
   AppRepositoriesRoute: AppRepositoriesRoute,

@@ -36,7 +36,7 @@ export type AppPath =
   | "/repositories"
   | "/agents"
   | "/harnesses"
-  | "/integrations"
+  | "/mcps"
   | "/orchestrators"
   | "/settings"
   | SettingsPath;
@@ -63,19 +63,19 @@ export const workspaceNav: NavItem[] = [
   { label: "Threads", icon: MessagesSquareIcon, to: "/threads", goKey: "t" },
   { label: "Signals", icon: RadioIcon, to: "/signals", goKey: "a" },
   { label: "Sessions", icon: SquareTerminalIcon, to: "/sessions", goKey: "e" },
+];
+
+export const configureNav: NavItem[] = [
+  { label: "Agent roles", icon: BotIcon, to: "/agents", goKey: "g" },
+  { label: "Harnesses", icon: CpuIcon, to: "/harnesses", goKey: "h" },
+  { label: "MCPs", icon: PlugIcon, to: "/mcps", goKey: "n" },
+  { label: "Orchestrators", icon: LogoMark, to: "/orchestrators", goKey: "o" },
   {
     label: "Repositories",
     icon: FolderGit2Icon,
     to: "/repositories",
     goKey: "r",
   },
-];
-
-export const configureNav: NavItem[] = [
-  { label: "Agent roles", icon: BotIcon, to: "/agents", goKey: "g" },
-  { label: "Harnesses", icon: CpuIcon, to: "/harnesses", goKey: "h" },
-  { label: "Integrations", icon: PlugIcon, to: "/integrations", goKey: "n" },
-  { label: "Orchestrators", icon: LogoMark, to: "/orchestrators", goKey: "o" },
 ];
 
 export const settingsNav: NavItem = {
@@ -104,7 +104,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/repositories": "Repositories",
   "/agents": "Agent roles",
   "/harnesses": "Harnesses",
-  "/integrations": "Integrations",
+  "/mcps": "MCPs",
   "/orchestrators": "Orchestrators",
   "/settings": "Settings",
   "/settings/profile": "Profile",

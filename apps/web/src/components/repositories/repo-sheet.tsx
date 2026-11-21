@@ -375,7 +375,8 @@ const SetupForm = ({
           {canManage ? null : (
             <p className="text-fg-3 flex items-center gap-1.5 text-xs">
               <LockIcon aria-hidden="true" className="size-3" />
-              Only members who can manage integrations can change the setup.
+              Only members who can manage MCPs and repositories can change the
+              setup.
             </p>
           )}
         </div>

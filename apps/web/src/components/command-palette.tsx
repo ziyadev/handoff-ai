@@ -194,10 +194,10 @@ export const usePaletteGroups = ({
             run: () => navigate({ to: "/harnesses" }),
           },
           {
-            id: "connect-integration",
-            label: "Connect integration…",
+            id: "connect-mcp",
+            label: "Connect MCP server…",
             icon: PlugIcon,
-            run: () => navigate({ to: "/integrations" }),
+            run: () => navigate({ to: "/mcps" }),
           },
         ],
       },

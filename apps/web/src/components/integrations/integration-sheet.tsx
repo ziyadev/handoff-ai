@@ -231,15 +231,15 @@ const RelatedIntegrations = ({
     return null;
   }
   return (
-    <SheetSection title="Related integrations">
+    <SheetSection title="Related MCP servers">
       <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {related.map((item) => (
           <li key={item.id}>
             <Link
               className="hover:border-border-strong hover:bg-surface-2 focus-visible:border-ring flex items-center gap-2.5 rounded-lg border p-2.5 transition-colors outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
               resetScroll={false}
-              search={{ integration: item.id }}
-              to="/integrations"
+              search={{ mcp: item.id }}
+              to="/mcps"
             >
               <IntegrationTile icon={item.icon} size={28} />
               <span className="min-w-0 flex-1">
@@ -402,7 +402,7 @@ const SheetBody = ({
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"
         >
           <SheetClose className="hover:text-foreground shrink-0 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
-            Integrations
+            MCPs
           </SheetClose>
           <span aria-hidden="true" className="text-fg-4">
             /
@@ -460,7 +460,7 @@ const SheetBody = ({
 interface IntegrationSheetProps {
   /** From `?connect=true`: open straight into the connect flow. */
   connecting: boolean;
-  /** From `?integration=`; undefined closes the sheet. */
+  /** From `?mcp=`; undefined closes the sheet. */
   integrationId: string | undefined;
   onClose: () => void;
   onConnectChange: (next: boolean) => void;

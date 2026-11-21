@@ -124,10 +124,10 @@ export const GettingStartedCard = ({
           title="Connect a harness"
         />
         <StepRow
-          action={<LinkAction label="Connect" to="/integrations" />}
+          action={<LinkAction label="Connect" to="/mcps" />}
           done={steps.sentryConnected}
           hint="Sentry alerts open threads on their own"
-          title="Connect an integration"
+          title="Connect an MCP server"
         />
         <StepRow
           action={
