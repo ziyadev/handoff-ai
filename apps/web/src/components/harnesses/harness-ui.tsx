@@ -45,6 +45,7 @@ export const SheetSection = ({
 
 const methodIcon: Record<Exclude<AuthMethodKind, "github">, LucideIcon> = {
   "claude-paste": ClipboardPasteIcon,
+  token: KeyRoundIcon,
   "device-code": MonitorSmartphoneIcon,
   oauth: LogInIcon,
   "api-key": KeyRoundIcon,

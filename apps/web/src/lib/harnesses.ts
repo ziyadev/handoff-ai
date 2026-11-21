@@ -22,10 +22,11 @@ import type {
 import { HarnessError, isLiveHarnessId } from "#/lib/harness-types.ts";
 import { createLocalStore } from "#/lib/local-store.ts";
 
-// Harnesses: the coding agents Handoff hands threads to. Connections and
-// sign-ins live in Convex (`api.harnesses.*`, see
-// docs/harness-auth-contract.md): reads are a reactive query, a sign-in is an
-// attempt row the UI watches while the vendor's CLI runs in a container.
+// Harnesses: the coding agents Handoff hands threads to. Connections live in
+// Convex (`api.harnesses.*`, see docs/harness-auth-contract.md): reads are a
+// reactive query; each harness is connected with one static token (pasted,
+// or for Claude created in-app: a sign-in is an attempt row the UI watches
+// while `claude setup-token` runs in a container).
 // Components use the hooks below.
 //
 // Static facts (names, auth methods, models, docs) live in harness-catalog.ts,
@@ -43,6 +44,7 @@ export const harnessConnectionsQuery = convexQuery(
 /** Contract error codes (snake_case) to the UI's failure codes. */
 const contractCode: Record<string, HarnessErrorCode> = {
   busy: "busy",
+  invalid_token: "invalid-key",
   device_code_disabled: "device-code-disabled",
   invalid_code: "invalid-code",
   timeout: "timeout",
@@ -112,9 +114,12 @@ const toAttempt = (row: AttemptRow): LoginAttempt => ({
 
 const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
   startLogin: async (harnessId) => {
+    if (harnessId !== "claude-code") {
+      throw new HarnessError("network", "Only Claude has an in-app sign-in.");
+    }
     try {
       const { attemptId } = await convex.action(api.harnesses.startLogin, {
-        harnessId: liveId(harnessId),
+        harnessId,
       });
       return attemptId;
     } catch (error) {
@@ -159,6 +164,17 @@ const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
     await convex.action(api.harnesses.cancelLogin, {
       attemptId: attemptId as AttemptId,
     });
+  },
+
+  connectWithToken: async (harnessId, token) => {
+    try {
+      return await convex.action(api.harnesses.connectWithToken, {
+        harnessId: liveId(harnessId),
+        token,
+      });
+    } catch (error) {
+      throw toHarnessError(error, "Couldn't check the token. Try again.");
+    }
   },
 
   disconnect: async (harnessId) => {
@@ -229,6 +245,7 @@ export const setDefaultModel = (harnessId: string, modelId: string) => {
 
 interface ConnectionRow {
   accountEmail?: string;
+  accountLabel?: string;
   connectedAt: number;
   harnessId: string;
   health: "ok" | "degraded" | "failing";
@@ -247,8 +264,9 @@ const healthOf = (row: ConnectionRow): HarnessHealth => {
   return row.health === "degraded" ? "degraded" : "healthy";
 };
 
-const liveMethodOf = (definition: HarnessDefinition): AuthMethodKind =>
-  definition.authMethods[0]?.kind ?? "oauth";
+/** Every live connection is one stored token, however it was obtained. */
+const liveMethodOf = (_definition: HarnessDefinition): AuthMethodKind =>
+  "token";
 
 const toConnection = (
   definition: HarnessDefinition,
@@ -258,7 +276,8 @@ const toConnection = (
   harnessId: row.harnessId,
   authMethod: liveMethodOf(definition),
   account: {
-    name: row.accountEmail ?? `${definition.vendor} account`,
+    name:
+      row.accountLabel ?? row.accountEmail ?? `${definition.vendor} account`,
     email: row.accountEmail,
     plan: row.plan,
   },

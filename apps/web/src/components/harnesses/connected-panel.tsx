@@ -177,9 +177,12 @@ export const ConnectedPanel = ({
             ? ""
             : ` in ${formatDuration(result.durationMs)}`;
         toast.success(`${harness.name} answered a test prompt${took}`);
-      } else if (result.error?.code === "not_logged_in") {
+      } else if (
+        result.error?.code === "not_logged_in" ||
+        result.error?.code === "invalid_token"
+      ) {
         toast.error(
-          `${harness.name} is no longer signed in. Reconnect to keep runs going.`
+          `${harness.name}'s token no longer works. Reconnect to keep runs going.`
         );
       } else {
         toast.error(result.error?.message ?? "Connection test failed.");
@@ -302,7 +305,7 @@ export const ConnectedPanel = ({
         <span className="ml-auto max-sm:ml-0">
           <ConfirmAction
             confirmLabel="Disconnect"
-            description={`Threads assigned to ${harness.name} stop picking up work, and its stored credentials are deleted. You can reconnect at any time.`}
+            description={`Threads assigned to ${harness.name} stop picking up work, and its stored token is deleted from Handoff. You can reconnect at any time.`}
             onConfirm={disconnect}
             title={`Disconnect ${harness.name}?`}
             triggerLabel="Disconnect"

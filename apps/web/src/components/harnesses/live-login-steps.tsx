@@ -37,10 +37,11 @@ import type {
 import { HarnessError } from "#/lib/harness-types.ts";
 import { harnessErrorCodeOf, useHarnessClient } from "#/lib/harnesses.ts";
 
-// Live sign-in for Claude (paste the code back) and Codex (device code). The
-// vendor's own CLI runs in a Handoff container; these steps start it, watch
-// the attempt in Convex and finish when the backend reports `connected`.
-// Contract: docs/harness-auth-contract.md.
+// Live sign-in for Claude (paste the code back; `claude setup-token` runs in
+// a Handoff container and the 1-year token it prints is stored encrypted)
+// and Codex (device code; parked, coming soon). These steps start the CLI,
+// watch the attempt in Convex and finish when the backend reports
+// `connected`. Contract: docs/harness-auth-contract.md.
 
 const POPUP_NAME = "handoff-claude-sign-in";
 /** Grace after `expiresAt` before the UI gives up on a silent backend. */
@@ -241,7 +242,7 @@ const useLoginAttempt = (
 
 // ---- Shared pieces ---------------------------------------------------------------
 
-const StepNumber = ({ n }: { n: number }) => (
+export const StepNumber = ({ n }: { n: number }) => (
   <span className="bg-surface-2 text-fg-2 grid size-5 shrink-0 place-items-center rounded-full border text-[11px] font-semibold">
     {n}
   </span>
@@ -330,7 +331,7 @@ const CODE_REJECTED =
 
 const claudeStatusLabel = (status: LoginStatus | undefined) => {
   if (status === "verifying") {
-    return "Checking the code with Claude…";
+    return "Checking the code and creating your token…";
   }
   if (status === "awaiting-user") {
     return "Waiting for your code…";
@@ -504,9 +505,13 @@ export const ClaudePasteStep = ({
               Open Claude sign-in
               <ExternalLinkIcon />
             </Button>
-            <p className="text-fg-3 flex items-center gap-1.5 text-xs">
-              <ShieldCheckIcon aria-hidden="true" className="size-3" />
-              Handoff never sees your Claude password or token.
+            <p className="text-fg-3 flex max-w-[360px] items-start gap-1.5 text-left text-xs">
+              <ShieldCheckIcon
+                aria-hidden="true"
+                className="mt-px size-3 shrink-0"
+              />
+              Handoff never sees your password. It keeps the Claude token
+              (encrypted) so your agents can run; disconnect to delete it.
             </p>
           </div>
         }
@@ -514,7 +519,8 @@ export const ClaudePasteStep = ({
         title="Sign in with Claude"
       >
         Use your Claude Pro or Max plan. A Claude window opens: sign in there,
-        then copy the code it shows you back here.
+        then copy the code it shows you back here. Handoff then gets a 1-year
+        Claude token for your agents.
       </Intro>
     );
   }

@@ -27,10 +27,12 @@ import {
   ClaudePasteStep,
   DeviceCodeStep,
 } from "#/components/harnesses/live-login-steps.tsx";
+import { TokenStep } from "#/components/harnesses/token-step.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
+  ConnectionTestResult,
   HarnessAccount,
   HarnessAuthMethod,
   HarnessConnection,
@@ -51,7 +53,12 @@ type Step =
       repositories: RepoSelection;
     }
   /** null: a live sign-in; the connection arrives through `harness`. */
-  | { name: "success"; connection: HarnessConnection | null }
+  | {
+      name: "success";
+      connection: HarnessConnection | null;
+      /** Live token connects: the test prompt that validated it. */
+      test?: ConnectionTestResult;
+    }
   | { name: "error"; method: HarnessAuthMethod; failure: StepFailure };
 
 type StageId = "method" | "auth" | "repos" | "done";
@@ -264,14 +271,31 @@ const accountSummary = (connection: HarnessConnection) =>
     .filter(Boolean)
     .join(" · ");
 
+const MS_PER_SECOND = 1000;
+
+const testSummary = (test: ConnectionTestResult) => {
+  const took =
+    test.durationMs === undefined
+      ? ""
+      : ` in ${(test.durationMs / MS_PER_SECOND).toFixed(1)}s`;
+  if (test.ok) {
+    return `Answered a test prompt${took}.`;
+  }
+  return test.error?.code === "rate_limited"
+    ? "Token works, but the plan's usage limit is reached right now."
+    : `Test prompt didn't pass${took}.`;
+};
+
 const SuccessStep = ({
   harness,
   connection,
+  test,
   onDone,
 }: {
   connection: HarnessConnection | null;
   harness: HarnessWithConnection;
   onDone: () => void;
+  test?: ConnectionTestResult;
 }) => (
   <div className="flex flex-col items-center gap-4 py-4 text-center">
     <span className="text-green grid size-12 animate-[pop-check_420ms_var(--ease-spring)_both] place-items-center rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)]">
@@ -283,6 +307,16 @@ const SuccessStep = ({
       </p>
       {connection ? (
         <p className="text-fg-2 mt-1 text-sm">{accountSummary(connection)}</p>
+      ) : null}
+      {test ? (
+        <p className="text-fg-3 mt-1 flex items-center justify-center gap-1.5 text-xs">
+          {test.ok ? (
+            <CheckIcon aria-hidden="true" className="text-green size-3" />
+          ) : (
+            <CircleAlertIcon aria-hidden="true" className="text-amber size-3" />
+          )}
+          {testSummary(test)}
+        </p>
       ) : null}
     </div>
     {connection && harness.models.length > 0 ? (
@@ -389,10 +423,15 @@ const AuthBody = ({
   method: HarnessAuthMethod;
   onAuthenticated: (account: HarnessAccount) => void;
   /** Live sign-ins: the backend already stored the connection. */
-  onConnected: () => void;
+  onConnected: (test?: ConnectionTestResult) => void;
   onFailed: (failure: StepFailure) => void;
 }) => {
   const { kind } = method;
+  if (kind === "token") {
+    return (
+      <TokenStep harness={harness} method={method} onConnected={onConnected} />
+    );
+  }
   if (kind === "claude-paste") {
     return (
       <ClaudePasteStep
@@ -508,10 +547,10 @@ export const ConnectFlow = ({
     []
   );
   const liveConnected = useCallback(
-    () =>
+    (test?: ConnectionTestResult) =>
       setStep((current) =>
         current.name === "auth"
-          ? { name: "success", connection: null }
+          ? { name: "success", connection: null, test }
           : current
       ),
     []
@@ -575,6 +614,7 @@ export const ConnectFlow = ({
             connection={step.connection ?? harness.connection}
             harness={harness}
             onDone={onExit}
+            test={step.test}
           />
         );
       default:

@@ -13,9 +13,10 @@ import { getModelsForHarness } from "#/lib/models.ts";
 // OpenAI's hosted agent (https://developers.openai.com/codex/cloud). This file
 // can move to the backend as-is; the UI reads it through harnesses.ts.
 //
-// Phase 1 (docs/harness-auth-plan.md): only Claude and Codex can connect, by
-// signing in to the vendor's own CLI in a Handoff container. Everything else
-// is coming soon. UI copy says "Claude" / "Claude Agent", not "Claude Code".
+// Single-token model (docs/harness-auth-plan.md): Claude, GitHub Copilot and
+// Cursor connect once with one static token each (stored encrypted, injected
+// into every task container). Codex is parked (coming soon) and so is
+// everything else. UI copy says "Claude" / "Claude Agent", not "Claude Code".
 
 const claude = getModelsForHarness("claude-code");
 const openai = getModelsForHarness("codex");
@@ -120,8 +121,24 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
         label: "Sign in with Claude",
         provider: "Claude",
         description:
-          "Use your Claude Pro or Max plan. You sign in on claude.ai, and the login stays in your own Handoff workspace.",
+          "Use your Claude Pro or Max plan. Sign in on claude.ai and Handoff creates a long-lived Claude token for your agents.",
         recommended: true,
+      },
+      {
+        kind: "token",
+        label: "Paste a token",
+        provider: "Claude",
+        envVar: "CLAUDE_CODE_OAUTH_TOKEN",
+        keyPrefix: "sk-ant-oat01-",
+        keyUrl: "https://docs.claude.com/en/docs/claude-code/setup",
+        keyUrlLabel: "Install the Claude CLI",
+        description:
+          "Create a 1-year token on your own computer with claude setup-token and paste it here.",
+        steps: [
+          "On your computer, run `claude setup-token` in a terminal.",
+          "Sign in to Claude in the browser window it opens.",
+          "Copy the token it prints (it starts with sk-ant-oat) and paste it below.",
+        ],
       },
     ],
     requirements: [
@@ -149,7 +166,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Codex CLI runs locally through the Handoff runner, working in your checkout with the sandbox and approval mode you choose. Sign in with ChatGPT to use your plan.",
     runtimes: ["local"],
-    availability: "available",
+    availability: "coming-soon",
     models: openai,
     features: [
       "local-files",
@@ -267,25 +284,35 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     overview:
       "Runs the Cursor CLI agent in a sandbox with your repository checked out. Model access follows your Cursor account settings, so threads can use any model your plan includes.",
     runtimes: ["cloud"],
-    availability: "coming-soon",
+    availability: "available",
     models: getModelsForHarness("cursor"),
     features: ["sandbox", "pull-requests", "streaming-logs", "mcp"],
     authMethods: [
       {
-        kind: "api-key",
-        label: "Cursor user API key",
+        kind: "token",
+        label: "Cursor API key",
+        provider: "Cursor",
         envVar: "CURSOR_API_KEY",
-        keyUrl: "https://cursor.com/dashboard",
-        description: "Create one under Cursor dashboard → Integrations.",
+        keyUrl: "https://cursor.com/dashboard/api",
+        keyUrlLabel: "Open Cursor API keys",
+        description:
+          "A user API key from your Cursor dashboard. Runs use your Cursor plan.",
+        steps: [
+          "Open API Keys in your Cursor dashboard.",
+          "Create a new user API key and copy it.",
+          "Paste it below. Handoff checks it with a tiny test prompt.",
+        ],
+        recommended: true,
       },
     ],
     requirements: [
       "A Cursor plan with CLI access",
       "A Cursor user API key",
-      "GitHub repositories to work in",
+      "Cloud runs: a GitHub repository",
     ],
     permissions: [...cloudPermissions, billing("Cursor")],
-    repoAccess: true,
+    // Connects the account only; repository access comes later.
+    repoAccess: false,
     docsUrl: "https://cursor.com/docs/cli/overview",
     packageName: "@ai-sdk/harness-cursor",
     sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/cursor",
@@ -296,40 +323,43 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     name: "GitHub Copilot",
     vendor: "GitHub",
     icon: "copilot",
-    description: "Copilot's coding agent, authorised through a GitHub App.",
+    description: "GitHub Copilot CLI, run in a cloud sandbox on your seat.",
     overview:
-      "Runs the GitHub Copilot CLI in a sandbox using your Copilot seat. Installing the GitHub App grants repository access and Copilot requests in one step.",
+      "Runs the GitHub Copilot CLI in a sandbox using your Copilot plan. Connect it with a fine-grained GitHub token that can make Copilot requests; premium requests count against your plan.",
     runtimes: ["cloud"],
-    availability: "coming-soon",
+    availability: "available",
     models: [claude[1], openai[0], gemini[0]].filter(
       (model): model is ModelOption => model !== undefined
     ),
     features: ["sandbox", "pull-requests", "streaming-logs", "reasoning"],
     authMethods: [
       {
-        kind: "github",
-        label: "Install the GitHub App",
-        provider: "GitHub",
-        plan: "Copilot Business",
-        description: "Grants repo access and uses your Copilot seat.",
-        recommended: true,
-      },
-      {
-        kind: "api-key",
+        kind: "token",
         label: "Fine-grained token",
+        provider: "GitHub",
         envVar: "COPILOT_GITHUB_TOKEN",
         keyPrefix: "github_pat_",
-        keyUrl: "https://github.com/settings/personal-access-tokens/new",
+        // Prefills the name, a 1-year lifetime and the Copilot Requests permission.
+        keyUrl:
+          "https://github.com/settings/personal-access-tokens/new?name=Handoff%20Copilot&description=Copilot%20CLI%20for%20Handoff%20agents&expires_in=366&copilot_requests=write",
+        keyUrlLabel: "Create the token on GitHub",
         description:
-          "Needs the Copilot Requests permission. Classic tokens fail.",
+          "A fine-grained personal access token with the Copilot Requests permission. Classic tokens don't work.",
+        steps: [
+          "Open GitHub's new fine-grained token page (the link fills in the details).",
+          "Keep your personal account as the resource owner. Under Permissions → Account, check that Copilot Requests is added.",
+          "Generate the token, copy it (it starts with github_pat_) and paste it below.",
+        ],
+        recommended: true,
       },
     ],
     requirements: [
-      "A Copilot Pro, Business or Enterprise seat",
+      "A Copilot Free, Pro, Pro+, Business or Enterprise plan",
       "Organisation policy allowing Copilot CLI",
     ],
     permissions: [...cloudPermissions, billing("GitHub")],
-    repoAccess: true,
+    // Connects the account only; repository access comes later.
+    repoAccess: false,
     docsUrl: "https://docs.github.com/en/copilot",
     packageName: "@ai-sdk/harness-github-copilot",
     sourceUrl:

@@ -7,10 +7,16 @@ import type { ModelOption } from "#/lib/models.ts";
 export type HarnessRuntime = "local" | "cloud";
 
 /**
- * Live (Phase 1, backed by Convex + the harness runtime):
- * - `claude-paste`: the vendor CLI's sign-in runs in a Handoff container; the
- *   user signs in to Claude in a popup and pastes the code it shows back.
- * - `device-code`: same, with the CLI's device code (Codex + ChatGPT).
+ * Live (backed by Convex + the harness runtime; single-token model, see
+ * docs/harness-auth-plan.md): each harness is connected once with one static
+ * token, stored encrypted and injected into every task container.
+ * - `claude-paste`: `claude setup-token` runs in a Handoff container; the
+ *   user signs in to Claude in a popup and pastes the code it shows back,
+ *   and the 1-year token it prints is stored.
+ * - `token`: the user pastes the token (Claude `setup-token` output, a
+ *   fine-grained GitHub PAT, a Cursor API key); it is validated with a real
+ *   prompt before it is stored.
+ * - `device-code`: Codex + ChatGPT device code (parked, coming soon).
  *
  * Not live yet (drawn by the preview client in harnesses-mock.ts):
  * - `oauth`: subscription sign-in through the vendor (ChatGPT, Claude, Google).
@@ -20,6 +26,7 @@ export type HarnessRuntime = "local" | "cloud";
  */
 export type AuthMethodKind =
   | "claude-paste"
+  | "token"
   | "device-code"
   | "oauth"
   | "api-key"
@@ -49,8 +56,10 @@ export interface HarnessAuthMethod {
   envVar?: string;
   /** api-key: expected prefix, used for the placeholder and a quick check. */
   keyPrefix?: string;
-  /** api-key: where to create a key. */
+  /** api-key / token: where to create a key. */
   keyUrl?: string;
+  /** token: label of the `keyUrl` button ("Create a token"). */
+  keyUrlLabel?: string;
   kind: AuthMethodKind;
   label: string;
   /** oauth/github: the plan shown once connected ("ChatGPT Pro"). */
@@ -58,6 +67,8 @@ export interface HarnessAuthMethod {
   /** Who you sign in with ("Claude", "ChatGPT", "GitHub"). */
   provider?: string;
   recommended?: boolean;
+  /** token: short how-to steps shown above the input. */
+  steps?: readonly string[];
 }
 
 export interface HarnessPermission {
@@ -156,8 +167,12 @@ export interface AuthorizationRequest {
 
 // ---- Live sign-in (docs/harness-auth-contract.md) ---------------------------
 
-/** Harnesses with a live backend in Phase 1. */
-export const LIVE_HARNESS_IDS = ["claude-code", "codex"] as const;
+/** Harnesses that can be connected (each with one static token). */
+export const LIVE_HARNESS_IDS = [
+  "claude-code",
+  "github-copilot",
+  "cursor",
+] as const;
 export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
 
 export const isLiveHarnessId = (id: string): id is LiveHarnessId =>
@@ -242,13 +257,24 @@ export interface ConnectInput {
 
 /** Outcome of "Test connection" (`api.harnesses.testConnection`). */
 export interface ConnectionTestResult {
-  account?: { email?: string; plan?: string };
+  account?: { email?: string; label?: string; plan?: string };
   durationMs?: number;
-  /** Why the prompt failed: `not_logged_in`, `rate_limited`, `timeout`, `internal`. */
+  /**
+   * Why the prompt failed: `not_logged_in`, `invalid_token`, `forbidden`,
+   * `rate_limited`, `timeout`, `internal`.
+   */
   error?: { code: string; message: string };
   ok: boolean;
   /** What the harness replied (passes when it contains `HANDOFF_OK`). */
   reply?: string;
+}
+
+/** Outcome of pasting a token (`api.harnesses.connectWithToken`). */
+export interface TokenConnectResult {
+  account?: { email?: string; label?: string; plan?: string };
+  /** False: the token was rejected; `test.error` says why. */
+  connected: boolean;
+  test: ConnectionTestResult;
 }
 
 /**
@@ -257,8 +283,13 @@ export interface ConnectionTestResult {
  */
 export interface HarnessClient {
   cancelLogin: (attemptId: string) => Promise<void>;
+  /** Validates a pasted token with a real prompt; stores it if it works. */
+  connectWithToken: (
+    harnessId: string,
+    token: string
+  ) => Promise<TokenConnectResult>;
   disconnect: (harnessId: string) => Promise<void>;
-  /** Starts the vendor CLI's sign-in in a container; resolves to its id. */
+  /** Starts Claude's in-app sign-in in a container; resolves to its id. */
   startLogin: (harnessId: string) => Promise<string>;
   /** Claude only: the `code#state` the user pasted. */
   submitClaudeCode: (attemptId: string, code: string) => Promise<void>;
@@ -313,6 +344,7 @@ export const runtimeLabel: Record<HarnessRuntime, string> = {
 
 export const authMethodLabel: Record<AuthMethodKind, string> = {
   "claude-paste": "Claude sign-in",
+  token: "Access token",
   "device-code": "ChatGPT device code",
   oauth: "Subscription sign-in",
   "api-key": "API key",
