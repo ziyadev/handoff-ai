@@ -275,6 +275,8 @@ Set per deployment from `packages/backend` with `bunx convex env set NAME value`
 | `GITHUB_APP_CLIENT_ID`           | no       | GitHub App OAuth client id                                                                                                            |
 | `GITHUB_APP_CLIENT_SECRET`       | no       | GitHub App OAuth client secret                                                                                                        |
 | `GITHUB_APP_PRIVATE_KEY`         | no       | GitHub App private key, PEM or base64-encoded PEM                                                                                     |
+| `GITHUB_APP_WEBHOOK_SECRET`      | no       | GitHub App webhook secret (`POST /signals/github`). Set by `bun run setup:github-app`; unset = GitHub signals disabled                |
+| `SIGNALS_PUBLIC_URL`             | no       | Public origin for signal ingest URLs (vendors can't reach localhost). Set by `bun run dev --tunnel`; prod: unset (`CONVEX_SITE_URL`)  |
 
 `CONVEX_URL`/`CONVEX_SITE_URL` are built in; don't set them. Copy env vars between deployments without printing them: `bunx convex env list --include-values > file` (keep the file private, delete it after), then `bunx convex env set --from-file file` against the other deployment.
 
@@ -290,7 +292,34 @@ bun run setup:github-app --print           # print `convex env set` commands (pr
 
 It starts a temporary server on `127.0.0.1`, opens it in your browser (the URL is also printed), and posts the manifest to GitHub. Log in to GitHub, confirm the app name, and the script receives the redirect, exchanges the code for credentials, sets `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` (values go through stdin, never printed), then prints the app URL and the install URL. It gives up after 10 minutes.
 
-Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:3000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--print`, `--help`. For production pass the real `--site-url`/`--web-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and has webhooks disabled.
+Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:3000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--public-url <url>` (public origin for the App webhook, see [Signals](#signals-vendor-webhooks)), `--update-webhook`, `--print`, `--help`. For production pass the real `--site-url`/`--web-url`/`--public-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and subscribes to the `workflow_run` and `issues` webhook events (signals). The webhook (`<public-url>/signals/github`, secret stored as `GITHUB_APP_WEBHOOK_SECRET`) is only active when created with `--public-url`: GitHub can't reach localhost.
+
+An App created before signals existed has no webhook events: create a new one (`bun run setup:github-app --public-url <url>`), or in the App settings subscribe to "Workflow run" and "Issues", tick "Active" under Webhook, then run `bun run setup:github-app --update-webhook --public-url <url>` (sets the URL, JSON payloads and the secret).
+
+### Signals (vendor webhooks)
+
+Signals are inbound events (errors, failed CI and deploys, issues, alerts) delivered to `POST <public-url>/signals/in/<publicId>` (one URL + secret per source) or, for GitHub, to the App webhook `POST <public-url>/signals/github`. Design: [`docs/signals-design.md`](./docs/signals-design.md); adapters (verify + normalize + auto-setup) live in `packages/backend/convex/signalVendors/`.
+
+| Source  | Setup                                                                                                                         | Verification                                                                |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Webhook | Copy URL + secret                                                                                                             | `Authorization: Bearer` or `X-Handoff-Signature: t=..,v1=..`                |
+| PostHog | Auto: host + project id + personal API key (scope `hog_function:write`); creates one hog function                             | `Authorization: Bearer` (sent from the function's encrypted secret headers) |
+| Sentry  | Internal integration: paste our URL as Webhook URL, paste its Client Secret back                                              | `Sentry-Hook-Signature` (HMAC-SHA256)                                       |
+| GitHub  | The GitHub App (above), events `workflow_run` + `issues`                                                                      | `X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`                      |
+| Vercel  | Auto: access token (+ team); Vercel returns the signing secret                                                                | `x-vercel-signature` (HMAC-SHA1)                                            |
+| Linear  | Auto: API key with workspace admin (+ team key); our secret goes to `webhookCreate`                                           | `Linear-Signature` (HMAC-SHA256) + `webhookTimestamp` within 60s            |
+| Grafana | Webhook contact point: our URL; secret as HMAC secret (timestamp header `X-Grafana-Alerting-Timestamp`) or Bearer credentials | `X-Grafana-Alerting-Signature` (HMAC-SHA256 of `ts:body`)                   |
+
+Vendors can't reach `127.0.0.1`, so locally the default stack is tunnel-free and auto-setup is disabled. For real vendor deliveries:
+
+```sh
+bun run dev --tunnel        # + cloudflared quick tunnel to :3211, sets SIGNALS_PUBLIC_URL (removed on exit); needs cloudflared on PATH
+bun run setup:github-app --update-webhook --public-url https://<name>.trycloudflare.com   # GitHub: re-point the App webhook (the URL changes every run)
+```
+
+Sources created while the tunnel is up keep that URL; after a restart reconnect them (auto-setup sources) or update the URL in the vendor.
+
+Tests: `bun test` in `packages/backend` (adapter signature vectors and fixtures in `tests/fixtures/signals`), and `bun scripts/signals-e2e.ts` with `bun run dev` running: it seeds a throwaway `e2e-signals` workspace through the localhost-only `signalVendors/devSeed:seed`, posts signed fixtures for all 7 kinds and checks 202 / duplicate / 401 / 413 / 429 and the stored decisions (`bunx convex data signals`). It sets a temporary `GITHUB_APP_WEBHOOK_SECRET` when none is set and removes it afterwards. No vendor is contacted.
 
 ## Auth
 
@@ -398,26 +427,28 @@ bunx convex run migrations:runAll --prod                         # production, a
 
 ## Scripts reference
 
-| Where   | Script                | What it does                                                | Devbox equivalent        |
-| ------- | --------------------- | ----------------------------------------------------------- | ------------------------ |
-| root    | `bun run dev`         | `scripts/dev.ts`: local Convex + web + Worker, one terminal | `devbox run dev`         |
-| root    | `bun run dev:web`     | web only                                                    |                          |
-| root    | `bun run dev:backend` | Convex only                                                 | `devbox run dev:backend` |
-| root    | `bun run dev:runtime` | Harness runtime (`alchemy dev`, needs Docker)               |                          |
-| root    | `bun run build`       | `build` in all workspaces (only web defines one)            | `devbox run build`       |
-| root    | `bun run typecheck`   | `tsc --noEmit` in web and backend                           |                          |
-| root    | `bun run check`       | `ultracite check` (Biome lint + format check)               | `devbox run check`       |
-| root    | `bun run fix`         | `ultracite fix` (auto-fix)                                  | `devbox run fix`         |
-| web     | `dev`                 | `bun --bun vite dev --port 3000`                            |                          |
-| web     | `build`               | `bun --bun vite build` (output in `apps/web/.output`)       |                          |
-| web     | `generate-routes`     | `bun --bun vite build` (regenerates `routeTree.gen.ts`)     |                          |
-| web     | `preview`             | `bun --bun vite preview`                                    |                          |
-| web     | `start`               | `bun .output/server/index.mjs` (run the production build)   |                          |
-| web     | `typecheck`           | `tsc --noEmit`                                              |                          |
-| backend | `dev`                 | `convex dev`                                                |                          |
-| backend | `setup`               | `convex dev --until-success` (first run / account linking)  |                          |
-| backend | `typecheck`           | `tsc --noEmit -p convex`                                    |                          |
-| devbox  | `setup`               | `bun install`                                               | `devbox run setup`       |
+| Where   | Script                       | What it does                                                | Devbox equivalent        |
+| ------- | ---------------------------- | ----------------------------------------------------------- | ------------------------ |
+| root    | `bun run dev`                | `scripts/dev.ts`: local Convex + web + Worker, one terminal | `devbox run dev`         |
+| root    | `bun run dev --tunnel`       | same + cloudflared tunnel, sets `SIGNALS_PUBLIC_URL`        |                          |
+| root    | `bun scripts/signals-e2e.ts` | signal ingestion e2e against the running local stack        |                          |
+| root    | `bun run dev:web`            | web only                                                    |                          |
+| root    | `bun run dev:backend`        | Convex only                                                 | `devbox run dev:backend` |
+| root    | `bun run dev:runtime`        | Harness runtime (`alchemy dev`, needs Docker)               |                          |
+| root    | `bun run build`              | `build` in all workspaces (only web defines one)            | `devbox run build`       |
+| root    | `bun run typecheck`          | `tsc --noEmit` in web and backend                           |                          |
+| root    | `bun run check`              | `ultracite check` (Biome lint + format check)               | `devbox run check`       |
+| root    | `bun run fix`                | `ultracite fix` (auto-fix)                                  | `devbox run fix`         |
+| web     | `dev`                        | `bun --bun vite dev --port 3000`                            |                          |
+| web     | `build`                      | `bun --bun vite build` (output in `apps/web/.output`)       |                          |
+| web     | `generate-routes`            | `bun --bun vite build` (regenerates `routeTree.gen.ts`)     |                          |
+| web     | `preview`                    | `bun --bun vite preview`                                    |                          |
+| web     | `start`                      | `bun .output/server/index.mjs` (run the production build)   |                          |
+| web     | `typecheck`                  | `tsc --noEmit`                                              |                          |
+| backend | `dev`                        | `convex dev`                                                |                          |
+| backend | `setup`                      | `convex dev --until-success` (first run / account linking)  |                          |
+| backend | `typecheck`                  | `tsc --noEmit -p convex`                                    |                          |
+| devbox  | `setup`                      | `bun install`                                               | `devbox run setup`       |
 
 Run a workspace script from the root with `bun run --filter @handoff/web <script>`.
 

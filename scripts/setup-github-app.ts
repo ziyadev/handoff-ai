@@ -8,9 +8,15 @@
  * the Convex deployment of packages/backend. Secrets are never printed, except
  * with --print (which exists for production deployments).
  *
+ * The App webhook (POST <public-url>/signals/github, events `workflow_run` and
+ * `issues`) feeds signals. GitHub can't reach localhost, so it is only
+ * activated with --public-url (e.g. the `bun run dev --tunnel` URL); its
+ * secret becomes GITHUB_APP_WEBHOOK_SECRET. `--update-webhook` re-points an
+ * existing App's webhook (a quick tunnel's URL changes on every run).
+ *
  * Run `bun scripts/setup-github-app.ts --help` for the flags.
  */
-import { randomBytes } from "node:crypto";
+import { createSign, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { argv, serve, spawn } from "bun";
@@ -24,6 +30,14 @@ const NAME_SUFFIX_LENGTH = 4;
 const STATE_BYTES = 16;
 const TRAILING_SLASHES = /\/+$/u;
 const LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/u;
+const WEBHOOK_PATH = "/signals/github";
+// Inactive placeholder while there is no public URL (never delivered to).
+const PLACEHOLDER_WEBHOOK_URL = "https://example.com/handoff-github-webhook";
+const WEBHOOK_SECRET_BYTES = 32;
+const JWT_BACKDATE_SECONDS = 60;
+const JWT_TTL_SECONDS = 9 * 60;
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
+const ESCAPED_NEWLINE = /\\n/gu;
 
 const HELP = `Create a GitHub App via the App Manifest flow and store its credentials
 as Convex env vars (GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID,
@@ -36,6 +50,14 @@ Options:
                     Default ${DEFAULT_CONVEX_SITE_URL}
   --web-url <url>   Web app origin (SITE_URL). Default ${DEFAULT_SITE_URL}
   --org <login>     Create the app under a GitHub organization
+  --public-url <url>
+                    Public origin GitHub can reach (e.g. the URL printed by
+                    \`bun run dev --tunnel\`). Activates the App webhook at
+                    <public-url>${WEBHOOK_PATH} (events workflow_run, issues).
+                    Without it the webhook is created inactive
+  --update-webhook  Don't create an app: point the existing App's webhook
+                    (GITHUB_APP_ID / _PRIVATE_KEY on Convex) at --public-url
+                    and set GITHUB_APP_WEBHOOK_SECRET if missing
   --name <name>     App name (globally unique). Default "Handoff AI (dev xxxx)"
   --print           Print "bunx convex env set" commands instead of setting
                     the vars (for production). WARNING: prints secrets
@@ -48,6 +70,8 @@ interface Options {
   name: string;
   org?: string;
   print: boolean;
+  publicUrl?: string;
+  updateWebhook: boolean;
   webUrl: string;
 }
 
@@ -58,6 +82,7 @@ interface AppCredentials {
   id: number;
   pem: string;
   slug: string;
+  webhook_secret?: string | null;
 }
 
 const fail = (message: string): never => {
@@ -84,7 +109,9 @@ const parseOptions = (): Options | null => {
       name: { type: "string" },
       org: { type: "string" },
       print: { type: "boolean" },
+      "public-url": { type: "string" },
       "site-url": { type: "string" },
+      "update-webhook": { type: "boolean" },
       "web-url": { type: "string" },
     },
     strict: true,
@@ -96,6 +123,19 @@ const parseOptions = (): Options | null => {
   if (org !== undefined && !LOGIN_PATTERN.test(org)) {
     fail(`--org is not a valid GitHub login: "${org}"`);
   }
+  const publicUrl =
+    values["public-url"] === undefined
+      ? undefined
+      : normalizeUrl("--public-url", values["public-url"]);
+  if (publicUrl !== undefined && !isPublicHttps(publicUrl)) {
+    fail(
+      `--public-url must be a public https origin GitHub can reach, got "${publicUrl}"`
+    );
+  }
+  const updateWebhook = values["update-webhook"] ?? false;
+  if (updateWebhook && publicUrl === undefined) {
+    fail("--update-webhook needs --public-url");
+  }
   return {
     convexSiteUrl: normalizeUrl(
       "--site-url",
@@ -106,12 +146,23 @@ const parseOptions = (): Options | null => {
       `Handoff AI (dev ${randomBytes(NAME_SUFFIX_LENGTH).toString("hex").slice(0, NAME_SUFFIX_LENGTH)})`,
     org,
     print: values.print ?? false,
+    publicUrl,
+    updateWebhook,
     webUrl: normalizeUrl("--web-url", values["web-url"] ?? DEFAULT_SITE_URL),
   };
 };
 
+/** `https://` and not a loopback host: GitHub refuses to deliver elsewhere. */
+export const isPublicHttps = (value: string): boolean => {
+  const url = new URL(value);
+  return url.protocol === "https:" && !LOCAL_HOSTS.has(url.hostname);
+};
+
+export const webhookUrl = (publicUrl: string): string =>
+  `${publicUrl}${WEBHOOK_PATH}`;
+
 export const buildManifest = (
-  options: Pick<Options, "convexSiteUrl" | "name" | "webUrl">,
+  options: Pick<Options, "convexSiteUrl" | "name" | "publicUrl" | "webUrl">,
   port: number
 ) => ({
   name: options.name,
@@ -122,19 +173,20 @@ export const buildManifest = (
   setup_url: `${options.convexSiteUrl}/github/setup`,
   setup_on_update: true,
   request_oauth_on_install: true,
-  hook_attributes: {
-    url: "https://example.com/handoff-github-webhook",
-    active: false,
-  },
+  // Signals (docs/signals-design.md): failed workflow runs and issues.
+  hook_attributes: options.publicUrl
+    ? { url: webhookUrl(options.publicUrl), active: true }
+    : { url: PLACEHOLDER_WEBHOOK_URL, active: false },
   default_permissions: {
     contents: "write",
     pull_requests: "write",
     metadata: "read",
     issues: "write",
     checks: "read",
+    // `workflow_run` needs Actions read, `issues` needs Issues read.
     actions: "read",
   },
-  default_events: [],
+  default_events: ["workflow_run", "issues"],
 });
 
 const escapeHtml = (value: string): string =>
@@ -193,7 +245,10 @@ const isAppCredentials = (value: unknown): value is AppCredentials => {
     typeof v.client_id === "string" &&
     typeof v.client_secret === "string" &&
     typeof v.pem === "string" &&
-    typeof v.html_url === "string"
+    typeof v.html_url === "string" &&
+    (v.webhook_secret === undefined ||
+      v.webhook_secret === null ||
+      typeof v.webhook_secret === "string")
   );
 };
 
@@ -340,6 +395,98 @@ const setConvexEnv = async (
   }
 };
 
+const runConvexEnvGet = async (name: string): Promise<string | undefined> => {
+  const proc = spawn(["bunx", "convex", "env", "get", name], {
+    cwd: BACKEND_DIR,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const [stdout, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    proc.exited,
+  ]);
+  const value = stdout.trim();
+  return exitCode === 0 && value !== "" ? value : undefined;
+};
+
+const base64Url = (value: Buffer | string): string =>
+  Buffer.from(value).toString("base64url");
+
+/** RS256 App JWT (GitHub accepts PKCS#1 PEMs; Convex may hold base64 of the PEM). */
+const appJwt = (appId: string, privateKey: string): string => {
+  const raw = privateKey.trim().replace(ESCAPED_NEWLINE, "\n");
+  const pem = raw.startsWith("-----")
+    ? raw
+    : Buffer.from(raw, "base64").toString("utf8");
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64Url(
+    JSON.stringify({
+      iat: now - JWT_BACKDATE_SECONDS,
+      exp: now + JWT_TTL_SECONDS,
+      iss: appId,
+    })
+  );
+  const signature = createSign("RSA-SHA256")
+    .update(`${header}.${payload}`)
+    .sign(pem);
+  return `${header}.${payload}.${base64Url(signature)}`;
+};
+
+/** PATCH /app/hook/config: URL, JSON payloads and the signing secret. */
+const updateHookConfig = async (
+  jwt: string,
+  config: { secret: string; url?: string }
+): Promise<void> => {
+  const response = await fetch(`${GITHUB_API}/app/hook/config`, {
+    method: "PATCH",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${jwt}`,
+      "content-type": "application/json",
+      "user-agent": "handoff-setup-github-app",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify({ content_type: "json", ...config }),
+  });
+  if (!response.ok) {
+    const detail = (await response.text())
+      .replaceAll(config.secret, "[redacted]")
+      .slice(0, 300);
+    fail(
+      `GitHub rejected the webhook config (HTTP ${response.status}): ${detail}`
+    );
+  }
+};
+
+const newWebhookSecret = (): string =>
+  randomBytes(WEBHOOK_SECRET_BYTES).toString("hex");
+
+/** --update-webhook: re-point the existing App's webhook at --public-url. */
+const updateWebhook = async (publicUrl: string): Promise<void> => {
+  const [appId, privateKey, existingSecret] = await Promise.all([
+    runConvexEnvGet("GITHUB_APP_ID"),
+    runConvexEnvGet("GITHUB_APP_PRIVATE_KEY"),
+    runConvexEnvGet("GITHUB_APP_WEBHOOK_SECRET"),
+  ]);
+  if (!(appId && privateKey)) {
+    return fail(
+      "GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY aren't set on the Convex deployment. Run `bun run setup:github-app` first."
+    );
+  }
+  const secret = existingSecret ?? newWebhookSecret();
+  const url = webhookUrl(publicUrl);
+  await updateHookConfig(appJwt(appId, privateKey), { url, secret });
+  console.log(`Webhook URL set to ${url}`);
+  if (!existingSecret) {
+    await setConvexEnv({ GITHUB_APP_WEBHOOK_SECRET: secret }, "");
+  }
+  console.log(
+    'If the App was created without --public-url, tick "Active" under Webhook in the App settings once.'
+  );
+};
+
 /** Single-quote a value for a POSIX shell. */
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", `'\\''`)}'`;
@@ -367,15 +514,35 @@ const main = async (): Promise<void> => {
     return;
   }
 
+  if (options.updateWebhook && options.publicUrl) {
+    await updateWebhook(options.publicUrl);
+    return;
+  }
+
   const formAction = options.org
     ? `https://github.com/organizations/${options.org}/settings/apps/new`
     : "https://github.com/settings/apps/new";
   console.log(`App name: ${options.name}`);
   console.log(`Convex site URL: ${options.convexSiteUrl}`);
   console.log(`Web URL: ${options.webUrl}`);
+  console.log(
+    options.publicUrl
+      ? `Webhook: ${webhookUrl(options.publicUrl)}`
+      : "Webhook: inactive (no --public-url; GitHub can't reach localhost)"
+  );
 
   const app = await runManifestFlow(options, formAction);
   console.log(`\nCreated GitHub App "${app.slug}": ${app.html_url}`);
+
+  // GitHub generates a webhook secret for active hooks; otherwise set ours so
+  // the webhook is signed once it's activated.
+  let webhookSecret = app.webhook_secret ?? undefined;
+  if (!webhookSecret) {
+    webhookSecret = newWebhookSecret();
+    await updateHookConfig(appJwt(String(app.id), app.pem), {
+      secret: webhookSecret,
+    });
+  }
 
   const vars = {
     GITHUB_APP_ID: String(app.id),
@@ -383,6 +550,7 @@ const main = async (): Promise<void> => {
     GITHUB_APP_CLIENT_ID: app.client_id,
     GITHUB_APP_CLIENT_SECRET: app.client_secret,
     GITHUB_APP_PRIVATE_KEY: app.pem,
+    GITHUB_APP_WEBHOOK_SECRET: webhookSecret,
   };
   const privateKeyBase64 = Buffer.from(app.pem).toString("base64");
 
@@ -396,6 +564,13 @@ const main = async (): Promise<void> => {
   console.log(
     `\nInstall the app on your account or org:\n  https://github.com/apps/${app.slug}/installations/new`
   );
+  if (!options.publicUrl) {
+    console.log(
+      "\nSignals: the App webhook is inactive. With a public URL (`bun run dev --tunnel`), run\n" +
+        "  bun run setup:github-app --update-webhook --public-url <url>\n" +
+        'then tick "Active" under Webhook in the App settings.'
+    );
+  }
 };
 
 if (import.meta.main) {

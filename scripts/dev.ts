@@ -10,6 +10,11 @@
  * restarted a few times when it dies right after starting: the local backend
  * binary sometimes panics while calibrating its clock on some CPUs (see
  * README "Troubleshooting").
+ *
+ * `bun run dev --tunnel` (opt-in) also starts a cloudflared quick tunnel to
+ * the Convex HTTP actions (:3211) and sets SIGNALS_PUBLIC_URL on the local
+ * deployment, so vendors (PostHog, Vercel, Linear, GitHub, ...) can deliver
+ * signals; it is removed again on exit. Needs `cloudflared` on PATH.
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
@@ -39,13 +44,24 @@ const SHUTDOWN_GRACE_MS = 10_000;
 const PORT_PROBE_TIMEOUT_MS = 500;
 const LOCAL_DEPLOYMENT = /^CONVEX_DEPLOYMENT=(?<value>\S+)/mu;
 const LINE_BREAK = /\r?\n$/u;
+const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/u;
+const CONVEX_SITE_ORIGIN = "http://127.0.0.1:3211";
+const ENV_SET_ATTEMPTS = 10;
+const BACKEND_WAIT_ATTEMPTS = 40;
+const ENV_SET_RETRY_MS = 3000;
+const ENV_REMOVE_TIMEOUT_MS = 8000;
+const useTunnel = process.argv.slice(2).includes("--tunnel");
 
 interface ProcessSpec {
   args: string[];
   color: string;
+  /** Executable (default `bun`). */
+  command?: string;
   cwd: string;
   env?: Record<string, string>;
   name: string;
+  /** Sees every output line (stdout and stderr). */
+  onLine?: (line: string) => void;
 }
 
 const SPECS: ProcessSpec[] = [
@@ -73,6 +89,81 @@ const SPECS: ProcessSpec[] = [
     args: ["run", "dev"],
   },
 ];
+
+let tunnelUrl: string | null = null;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const backendDir = join(ROOT, "packages/backend");
+
+/** `convex env set SIGNALS_PUBLIC_URL`, retried while the backend starts. */
+const setPublicUrl = async (url: string): Promise<void> => {
+  // Only once `convex dev` has the backend up: `convex env set` would
+  // otherwise start a second local backend on the same port.
+  for (let attempt = 1; attempt <= BACKEND_WAIT_ATTEMPTS; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling
+    if (shuttingDown || (await portInUse(3210, "127.0.0.1"))) {
+      break;
+    }
+    await sleep(ENV_SET_RETRY_MS);
+  }
+  for (let attempt = 1; attempt <= ENV_SET_ATTEMPTS; attempt += 1) {
+    if (shuttingDown) {
+      return;
+    }
+    const result = spawnSync(
+      "bunx",
+      ["convex", "env", "set", "SIGNALS_PUBLIC_URL", url],
+      { cwd: backendDir, stdio: "ignore" }
+    );
+    if (result.status === 0) {
+      say(`Tunnel ${url} -> ${CONVEX_SITE_ORIGIN}; SIGNALS_PUBLIC_URL set.`);
+      say(
+        "Vendor webhooks can reach signals now. GitHub App: bun run setup:github-app --update-webhook --public-url " +
+          url
+      );
+      return;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: retry with a delay
+    await sleep(ENV_SET_RETRY_MS);
+  }
+  say(
+    "Couldn't set SIGNALS_PUBLIC_URL on the local deployment (convex env set failed)."
+  );
+};
+
+/** Drops the tunnel URL so a stale one doesn't outlive the tunnel. */
+const clearPublicUrl = (): void => {
+  if (!tunnelUrl) {
+    return;
+  }
+  spawnSync("bunx", ["convex", "env", "remove", "SIGNALS_PUBLIC_URL"], {
+    cwd: backendDir,
+    stdio: "ignore",
+    timeout: ENV_REMOVE_TIMEOUT_MS,
+  });
+  tunnelUrl = null;
+};
+
+const TUNNEL_SPEC: ProcessSpec = {
+  name: "tunnel",
+  color: "\u001B[34m",
+  command: "cloudflared",
+  cwd: ROOT,
+  args: ["tunnel", "--no-autoupdate", "--url", CONVEX_SITE_ORIGIN],
+  onLine: (line) => {
+    const url = TUNNEL_URL.exec(line)?.[0];
+    if (url && url !== tunnelUrl) {
+      tunnelUrl = url;
+      setPublicUrl(url).catch(() => undefined);
+    }
+  },
+};
+
+if (useTunnel) {
+  SPECS.push(TUNNEL_SPEC);
+}
 
 const NAME_WIDTH = Math.max(...SPECS.map((spec) => spec.name.length));
 
@@ -119,6 +210,14 @@ const preflight = async (): Promise<void> => {
       fail(`${file} is missing (README > First run).`);
     }
   }
+  if (
+    useTunnel &&
+    spawnSync("cloudflared", ["--version"], { stdio: "ignore" }).status !== 0
+  ) {
+    fail(
+      "--tunnel needs cloudflared on PATH (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)."
+    );
+  }
   if (spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0) {
     fail(
       "Docker isn't reachable (`docker info` failed). Start the Docker daemon: the harness Worker runs its containers there."
@@ -164,7 +263,9 @@ const shutdown = (code: number): void => {
   }
   shuttingDown = true;
   exitCode = code;
-  say("Stopping convex, web and worker...");
+  // Before convex stops: the env var lives on the local backend.
+  clearPublicUrl();
+  say(`Stopping ${SPECS.map((spec) => spec.name).join(", ")}...`);
   for (const child of children.values()) {
     signalGroup(child, "SIGINT");
   }
@@ -179,7 +280,8 @@ const shutdown = (code: number): void => {
 const pipeLines = (
   stream: NodeJS.ReadableStream | null,
   prefix: string,
-  out: NodeJS.WriteStream
+  out: NodeJS.WriteStream,
+  onLine?: (line: string) => void
 ): void => {
   if (!stream) {
     return;
@@ -190,12 +292,13 @@ const pipeLines = (
   });
   lines.on("line", (line) => {
     out.write(`${prefix}${line.replace(LINE_BREAK, "")}\n`);
+    onLine?.(line);
   });
 };
 
 const start = (spec: ProcessSpec, restarts = 0): void => {
   const startedAt = Date.now();
-  const child = spawn("bun", spec.args, {
+  const child = spawn(spec.command ?? "bun", spec.args, {
     cwd: spec.cwd,
     // Own process group, so shutdown reaches grandchildren too and the
     // terminal's Ctrl-C only reaches this script (which then stops the rest).
@@ -209,8 +312,8 @@ const start = (spec: ProcessSpec, restarts = 0): void => {
   });
   children.set(spec.name, child);
   const prefix = prefixFor(spec.name, spec.color);
-  pipeLines(child.stdout, prefix, process.stdout);
-  pipeLines(child.stderr, prefix, process.stderr);
+  pipeLines(child.stdout, prefix, process.stdout, spec.onLine);
+  pipeLines(child.stderr, prefix, process.stderr, spec.onLine);
 
   child.on("error", (error) => {
     say(`${spec.name} failed to start: ${error.message}`);
@@ -252,5 +355,5 @@ for (const spec of SPECS) {
   start(spec);
 }
 say(
-  "Web http://localhost:3000 | Convex http://127.0.0.1:3210 (site :3211) | Worker http://localhost:1337 | Ctrl-C stops all"
+  `Web http://localhost:3000 | Convex http://127.0.0.1:3210 (site :3211) | Worker http://localhost:1337${useTunnel ? " | tunnel: waiting for URL" : ""} | Ctrl-C stops all`
 );
