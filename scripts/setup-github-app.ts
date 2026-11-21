@@ -1,0 +1,410 @@
+/**
+ * `bun run setup:github-app`: create a GitHub App through GitHub's App
+ * Manifest flow and store its credentials as Convex env vars.
+ *
+ * Starts a temporary local server that posts the manifest to GitHub, receives
+ * the redirect with the one-time code, converts it into the app credentials and
+ * sets GITHUB_APP_ID / _SLUG / _CLIENT_ID / _CLIENT_SECRET / _PRIVATE_KEY on
+ * the Convex deployment of packages/backend. Secrets are never printed, except
+ * with --print (which exists for production deployments).
+ *
+ * Run `bun scripts/setup-github-app.ts --help` for the flags.
+ */
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { argv, serve, spawn } from "bun";
+
+const BACKEND_DIR = join(import.meta.dirname, "../packages/backend");
+const DEFAULT_SITE_URL = "http://localhost:3000";
+const DEFAULT_CONVEX_SITE_URL = "http://127.0.0.1:3211";
+const TIMEOUT_MS = 10 * 60 * 1000;
+const GITHUB_API = "https://api.github.com";
+const NAME_SUFFIX_LENGTH = 4;
+const STATE_BYTES = 16;
+const TRAILING_SLASHES = /\/+$/u;
+const LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/u;
+
+const HELP = `Create a GitHub App via the App Manifest flow and store its credentials
+as Convex env vars (GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID,
+GITHUB_APP_CLIENT_SECRET, GITHUB_APP_PRIVATE_KEY).
+
+Usage: bun scripts/setup-github-app.ts [options]
+
+Options:
+  --site-url <url>  Convex HTTP actions origin (CONVEX_SITE_URL).
+                    Default ${DEFAULT_CONVEX_SITE_URL}
+  --web-url <url>   Web app origin (SITE_URL). Default ${DEFAULT_SITE_URL}
+  --org <login>     Create the app under a GitHub organization
+  --name <name>     App name (globally unique). Default "Handoff AI (dev xxxx)"
+  --print           Print "bunx convex env set" commands instead of setting
+                    the vars (for production). WARNING: prints secrets
+  -h, --help        Show this help
+
+The flow times out after 10 minutes.`;
+
+interface Options {
+  convexSiteUrl: string;
+  name: string;
+  org?: string;
+  print: boolean;
+  webUrl: string;
+}
+
+interface AppCredentials {
+  client_id: string;
+  client_secret: string;
+  html_url: string;
+  id: number;
+  pem: string;
+  slug: string;
+}
+
+const fail = (message: string): never => {
+  throw new Error(message);
+};
+
+const normalizeUrl = (flag: string, value: string): string => {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return fail(`${flag} must be an http(s) URL, got "${value}"`);
+    }
+    return value.replace(TRAILING_SLASHES, "");
+  } catch {
+    return fail(`${flag} is not a valid URL: "${value}"`);
+  }
+};
+
+const parseOptions = (): Options | null => {
+  const { values } = parseArgs({
+    args: argv.slice(2),
+    options: {
+      help: { type: "boolean", short: "h" },
+      name: { type: "string" },
+      org: { type: "string" },
+      print: { type: "boolean" },
+      "site-url": { type: "string" },
+      "web-url": { type: "string" },
+    },
+    strict: true,
+  });
+  if (values.help) {
+    return null;
+  }
+  const { org } = values;
+  if (org !== undefined && !LOGIN_PATTERN.test(org)) {
+    fail(`--org is not a valid GitHub login: "${org}"`);
+  }
+  return {
+    convexSiteUrl: normalizeUrl(
+      "--site-url",
+      values["site-url"] ?? DEFAULT_CONVEX_SITE_URL
+    ),
+    name:
+      values.name ??
+      `Handoff AI (dev ${randomBytes(NAME_SUFFIX_LENGTH).toString("hex").slice(0, NAME_SUFFIX_LENGTH)})`,
+    org,
+    print: values.print ?? false,
+    webUrl: normalizeUrl("--web-url", values["web-url"] ?? DEFAULT_SITE_URL),
+  };
+};
+
+export const buildManifest = (
+  options: Pick<Options, "convexSiteUrl" | "name" | "webUrl">,
+  port: number
+) => ({
+  name: options.name,
+  url: options.webUrl,
+  public: false,
+  redirect_url: `http://127.0.0.1:${port}/callback`,
+  callback_urls: [`${options.convexSiteUrl}/github/setup`],
+  setup_url: `${options.convexSiteUrl}/github/setup`,
+  setup_on_update: true,
+  request_oauth_on_install: true,
+  hook_attributes: {
+    url: "https://example.com/handoff-github-webhook",
+    active: false,
+  },
+  default_permissions: {
+    contents: "write",
+    pull_requests: "write",
+    metadata: "read",
+    issues: "write",
+    checks: "read",
+    actions: "read",
+  },
+  default_events: [],
+});
+
+const escapeHtml = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+
+export const buildFormPage = (
+  action: string,
+  manifest: unknown,
+  state: string
+): string => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Create GitHub App</title></head>
+<body>
+<p>Redirecting to GitHub to create the app...</p>
+<form id="manifest-form" method="post" action="${escapeHtml(action)}">
+<input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">
+<input type="hidden" name="state" value="${escapeHtml(state)}">
+<noscript><button type="submit">Continue to GitHub</button></noscript>
+</form>
+<script>document.getElementById("manifest-form").submit();</script>
+</body>
+</html>`;
+
+const messagePage = (title: string, body: string): Response =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8" } }
+  );
+
+const openBrowser = (url: string): void => {
+  const command = process.platform === "darwin" ? "open" : "xdg-open";
+  try {
+    spawn([command, url], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    }).unref();
+  } catch {
+    // No opener available; the URL is printed for the user.
+  }
+};
+
+const isAppCredentials = (value: unknown): value is AppCredentials => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === "number" &&
+    typeof v.slug === "string" &&
+    typeof v.client_id === "string" &&
+    typeof v.client_secret === "string" &&
+    typeof v.pem === "string" &&
+    typeof v.html_url === "string"
+  );
+};
+
+const convertManifestCode = async (code: string): Promise<AppCredentials> => {
+  const response = await fetch(
+    `${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`,
+    {
+      method: "POST",
+      headers: {
+        accept: "application/vnd.github+json",
+        "user-agent": "handoff-setup-github-app",
+        "x-github-api-version": "2022-11-28",
+      },
+    }
+  );
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    return fail(
+      `GitHub rejected the manifest code (HTTP ${response.status}): ${detail}`
+    );
+  }
+  const body: unknown = await response.json();
+  if (!isAppCredentials(body)) {
+    return fail("GitHub returned an unexpected conversion response");
+  }
+  return body;
+};
+
+/** Runs the local manifest server until GitHub redirects back with a code. */
+const runManifestFlow = (
+  options: Options,
+  formAction: string
+): Promise<AppCredentials> => {
+  const state = randomBytes(STATE_BYTES).toString("hex");
+  let settled = false;
+
+  return new Promise<AppCredentials>((resolve, reject) => {
+    const finish = (action: () => void) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      // Let the final response flush before closing.
+      setTimeout(() => server.stop(), 100);
+      action();
+    };
+
+    const timer = setTimeout(() => {
+      finish(() =>
+        reject(
+          new Error(
+            "Timed out after 10 minutes waiting for GitHub. Run the script again."
+          )
+        )
+      );
+    }, TIMEOUT_MS);
+
+    const handleCallback = async (url: URL): Promise<Response> => {
+      const code = url.searchParams.get("code");
+      if (url.searchParams.get("state") !== state || !code) {
+        return new Response("Invalid or missing state/code", { status: 400 });
+      }
+      try {
+        const credentials = await convertManifestCode(code);
+        finish(() => resolve(credentials));
+        return messagePage(
+          "Done",
+          "The GitHub App was created. You can close this tab and return to the terminal."
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        finish(() => reject(new Error(message)));
+        return messagePage("Failed", message);
+      }
+    };
+
+    const server = serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const url = new URL(request.url);
+        if (request.method === "GET" && url.pathname === "/") {
+          const manifest = buildManifest(options, server.port ?? 0);
+          return new Response(buildFormPage(formAction, manifest, state), {
+            headers: { "content-type": "text/html; charset=utf-8" },
+          });
+        }
+        if (request.method === "GET" && url.pathname === "/callback") {
+          return handleCallback(url);
+        }
+        return new Response("Not found", { status: 404 });
+      },
+    });
+
+    const localUrl = `http://127.0.0.1:${server.port}/`;
+    console.log(`Open this URL to create the GitHub App:\n  ${localUrl}`);
+    console.log("Waiting for GitHub (times out in 10 minutes)...");
+    openBrowser(localUrl);
+  });
+};
+
+const runConvexEnvSet = async (
+  name: string,
+  value: string
+): Promise<{ ok: boolean; stderr: string }> => {
+  // The value goes through stdin: it never appears in the process list, and a
+  // PEM starting with "-----" is not mistaken for a CLI flag.
+  const proc = spawn(["bunx", "convex", "env", "set", name], {
+    cwd: BACKEND_DIR,
+    stdin: new Blob([value]),
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { ok: exitCode === 0, stderr: stderr.trim() };
+};
+
+const setConvexEnv = async (
+  vars: Record<string, string>,
+  privateKeyBase64: string
+): Promise<void> => {
+  for (const [name, value] of Object.entries(vars)) {
+    // Sequential on purpose: concurrent `convex env set` calls race on the local backend.
+    // biome-ignore lint/performance/noAwaitInLoops: see above
+    let result = await runConvexEnvSet(name, value);
+    if (!result.ok && name === "GITHUB_APP_PRIVATE_KEY") {
+      console.log(
+        "Convex rejected the multi-line PEM; storing it base64-encoded instead."
+      );
+      result = await runConvexEnvSet(name, privateKeyBase64);
+    }
+    if (!result.ok) {
+      // Convex error output does not echo the value, but trim it defensively.
+      const detail = result.stderr
+        .replaceAll(value, "[redacted]")
+        .slice(0, 500);
+      fail(`"convex env set ${name}" failed:\n${detail}`);
+    }
+    console.log(`  set ${name}`);
+  }
+};
+
+/** Single-quote a value for a POSIX shell. */
+const shellQuote = (value: string): string =>
+  `'${value.replaceAll("'", `'\\''`)}'`;
+
+const printCommands = (
+  vars: Record<string, string>,
+  privateKeyBase64: string
+): void => {
+  console.log(
+    "\nWARNING: the commands below contain secrets. Do not share or log them.\n" +
+      "Run them from packages/backend against the target deployment (add --prod).\n" +
+      "GITHUB_APP_PRIVATE_KEY is base64-encoded (the backend accepts PEM or base64).\n"
+  );
+  for (const [name, value] of Object.entries(vars)) {
+    const printed =
+      name === "GITHUB_APP_PRIVATE_KEY" ? privateKeyBase64 : value;
+    console.log(`bunx convex env set ${name} ${shellQuote(printed)}`);
+  }
+};
+
+const main = async (): Promise<void> => {
+  const options = parseOptions();
+  if (options === null) {
+    console.log(HELP);
+    return;
+  }
+
+  const formAction = options.org
+    ? `https://github.com/organizations/${options.org}/settings/apps/new`
+    : "https://github.com/settings/apps/new";
+  console.log(`App name: ${options.name}`);
+  console.log(`Convex site URL: ${options.convexSiteUrl}`);
+  console.log(`Web URL: ${options.webUrl}`);
+
+  const app = await runManifestFlow(options, formAction);
+  console.log(`\nCreated GitHub App "${app.slug}": ${app.html_url}`);
+
+  const vars = {
+    GITHUB_APP_ID: String(app.id),
+    GITHUB_APP_SLUG: app.slug,
+    GITHUB_APP_CLIENT_ID: app.client_id,
+    GITHUB_APP_CLIENT_SECRET: app.client_secret,
+    GITHUB_APP_PRIVATE_KEY: app.pem,
+  };
+  const privateKeyBase64 = Buffer.from(app.pem).toString("base64");
+
+  if (options.print) {
+    printCommands(vars, privateKeyBase64);
+  } else {
+    console.log("Setting Convex env vars (packages/backend):");
+    await setConvexEnv(vars, privateKeyBase64);
+  }
+
+  console.log(
+    `\nInstall the app on your account or org:\n  https://github.com/apps/${app.slug}/installations/new`
+  );
+};
+
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(
+      `\nError: ${error instanceof Error ? error.message : String(error)}`
+    );
+    process.exit(1);
+  }
+}

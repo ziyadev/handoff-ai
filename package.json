@@ -30,6 +30,7 @@
     "dev:runtime": "bun run --filter @handoff/runtime dev",
     "dev:web": "bun run --filter @handoff/web dev",
     "fix": "ultracite fix",
+    "setup:github-app": "bun scripts/setup-github-app.ts",
     "test:e2e:harness": "bun --env-file=packages/runtime/.env test ./packages/runtime/e2e/harness.e2e.ts --timeout 200000",
     "typecheck": "bun run --filter '@handoff/*' typecheck"
   },

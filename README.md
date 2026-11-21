@@ -270,8 +270,27 @@ Set per deployment from `packages/backend` with `bunx convex env set NAME value`
 | `SERVICE_SECRET`                 | no       | Bearer secret shared with the Worker: same value as `SERVICE_SECRET` in `packages/runtime/.env`. Needed with `HARNESS_WORKER_URL`     |
 | `INTEGRATIONS_ENC_KEY`           | no       | base64 of 32 random bytes; encrypts integration credentials. Needed to connect integrations                                           |
 | `GITHUB_MCP_CLIENT_ID`/`_SECRET` | no       | GitHub OAuth app for the GitHub MCP integration (callback `<CONVEX_SITE_URL>/integrations/oauth/callback`)                            |
+| `GITHUB_APP_ID`                  | no       | GitHub App id (string). Set by `bun run setup:github-app`; needed for repository access                                               |
+| `GITHUB_APP_SLUG`                | no       | GitHub App slug; builds the install URL `https://github.com/apps/<slug>/installations/new`                                            |
+| `GITHUB_APP_CLIENT_ID`           | no       | GitHub App OAuth client id                                                                                                            |
+| `GITHUB_APP_CLIENT_SECRET`       | no       | GitHub App OAuth client secret                                                                                                        |
+| `GITHUB_APP_PRIVATE_KEY`         | no       | GitHub App private key, PEM or base64-encoded PEM                                                                                     |
 
 `CONVEX_URL`/`CONVEX_SITE_URL` are built in; don't set them. Copy env vars between deployments without printing them: `bunx convex env list --include-values > file` (keep the file private, delete it after), then `bunx convex env set --from-file file` against the other deployment.
+
+### GitHub App (repositories)
+
+One command creates a GitHub App through GitHub's [App Manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) and stores its credentials on the Convex deployment of `packages/backend` (run it with the local backend up):
+
+```sh
+bun run setup:github-app                   # personal account, local defaults
+bun run setup:github-app --org my-org      # create it under an organization
+bun run setup:github-app --print           # print `convex env set` commands (production); prints secrets
+```
+
+It starts a temporary server on `127.0.0.1`, opens it in your browser (the URL is also printed), and posts the manifest to GitHub. Log in to GitHub, confirm the app name, and the script receives the redirect, exchanges the code for credentials, sets `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` (values go through stdin, never printed), then prints the app URL and the install URL. It gives up after 10 minutes.
+
+Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:3000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--print`, `--help`. For production pass the real `--site-url`/`--web-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and has webhooks disabled.
 
 ## Auth
 
