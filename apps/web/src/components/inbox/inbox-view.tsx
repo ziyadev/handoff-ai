@@ -1,90 +1,186 @@
 import { CheckCheckIcon, InboxIcon } from "lucide-react";
-import { useState } from "react";
+import type { KeyboardEvent } from "react";
+import { useCallback } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { InboxPreview } from "#/components/inbox/inbox-preview.tsx";
-import { InboxRow } from "#/components/inbox/inbox-row.tsx";
+import { InboxRow, InboxRowsSkeleton } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
 import { useInbox } from "#/components/inbox/use-inbox.ts";
 import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import type { InboxItem, InboxKind } from "#/lib/mock-inbox.ts";
-import { INBOX_KINDS, inboxKindLabel } from "#/lib/mock-inbox.ts";
+import type { InboxFilter } from "#/lib/inbox.ts";
+import { INBOX_PAGE_SIZE } from "#/lib/inbox.ts";
 
-type Tab = "all" | InboxKind;
+const FILTERS: { label: string; value: InboxFilter }[] = [
+  { value: "all", label: "All" },
+  { value: "unread", label: "Unread" },
+  { value: "approvals", label: "Approvals" },
+  { value: "mentions", label: "Mentions" },
+  { value: "reviews", label: "Reviews" },
+  { value: "failures", label: "Failed" },
+  { value: "archived", label: "Archived" },
+];
 
-const tabLabel: Record<Tab, string> = {
-  all: "All",
-  approval: "Approvals",
-  mention: "Mentions",
-  review: "Reviews",
-  failure: "Failed",
+const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
+  all: {
+    title: "You're all caught up",
+    description:
+      "Approvals, mentions, PRs to review and failed runs will show up here.",
+  },
+  unread: {
+    title: "Nothing unread",
+    description: "New approvals, mentions, reviews and failures land here.",
+  },
+  approvals: {
+    title: "No approvals",
+    description: "When an agent asks before acting, it shows up here.",
+  },
+  mentions: {
+    title: "No mentions",
+    description: "Messages that @mention you in a thread show up here.",
+  },
+  reviews: {
+    title: "No PRs to review",
+    description: "PRs opened or marked ready on your threads show up here.",
+  },
+  failures: {
+    title: "No failures",
+    description: "Failed runs and threads you're on show up here.",
+  },
+  archived: {
+    title: "Nothing archived",
+    description: "Archived items stay here until you move them back.",
+  },
 };
 
-const TABS: Tab[] = ["all", ...INBOX_KINDS];
+const ARROW_STEP: Record<string, number> = {
+  ArrowDown: 1,
+  ArrowUp: -1,
+  j: 1,
+  k: -1,
+};
 
-const InboxGroup = ({
-  kind,
-  items,
-  inbox,
-}: {
-  inbox: InboxController;
-  items: InboxItem[];
-  kind: InboxKind;
-}) => {
-  const headingId = `inbox-${kind}`;
-  return (
-    <section aria-labelledby={headingId}>
-      {/* DESIGN.md 5.17 day-header recipe, used here as the group header. */}
-      <h2
-        className="text-fg-3 flex items-center gap-2 px-3.5 pt-3.5 pb-1 text-xs font-semibold tracking-[0.06em] uppercase"
-        id={headingId}
-      >
-        {inboxKindLabel[kind]}
-        <span className="tabular-nums">{items.length}</span>
-      </h2>
-      <ul>
-        {items.map((item) => {
-          const isSelected = inbox.selected?.id === item.id;
-          return (
-            <li className="border-divider border-t" key={item.id}>
-              <InboxRow
-                item={item}
-                onSelect={inbox.select}
-                resolution={inbox.resolutions[item.id]}
-                selected={isSelected}
-              />
-              {isSelected ? (
-                <div className="border-divider bg-background nav:hidden border-t px-3.5 py-4">
-                  <InboxPreview inbox={inbox} item={item} />
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+const InboxList = ({ inbox }: { inbox: InboxController }) => {
+  const { items, select, selected } = inbox;
+
+  // ↑/↓ (or j/k) move between rows and open them.
+  const keyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      const step = ARROW_STEP[event.key];
+      if (step === undefined || event.metaKey || event.ctrlKey) {
+        return;
+      }
+      const index = items.findIndex((item) => item._id === selected?._id);
+      const next = items[Math.min(items.length - 1, Math.max(0, index + step))];
+      if (!next) {
+        return;
+      }
+      event.preventDefault();
+      select(next);
+      event.currentTarget
+        .closest("ul")
+        ?.querySelector<HTMLElement>(`[data-inbox-row="${next._id}"]`)
+        ?.focus();
+    },
+    [items, select, selected]
   );
+
+  return (
+    <ul aria-label="Inbox">
+      {items.map((item) => {
+        const isSelected = selected?._id === item._id;
+        return (
+          <li
+            className="border-divider border-t first:border-t-0"
+            key={item._id}
+          >
+            <InboxRow
+              item={item}
+              onKeyDown={keyDown}
+              onSelect={select}
+              selected={isSelected}
+            />
+            {isSelected ? (
+              <div className="border-divider bg-background nav:hidden border-t px-3.5 py-4">
+                <InboxPreview inbox={inbox} item={item} />
+              </div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
+
+const tabCount = (
+  filter: InboxFilter,
+  counts: InboxController["counts"]
+): number | undefined => {
+  if (!counts || filter === "archived") {
+    return;
+  }
+  const byFilter: Record<Exclude<InboxFilter, "archived">, number> = {
+    all: counts.unread,
+    unread: counts.unread,
+    approvals: counts.byKind.approval,
+    mentions: counts.byKind.mention,
+    reviews: counts.byKind.review,
+    failures: counts.byKind.failure,
+  };
+  return byFilter[filter] || undefined;
 };
 
 export const InboxView = () => {
   const inbox = useInbox();
-  const [tab, setTab] = useState<Tab>("all");
+  const { filter, changeFilter, counts, items, status, loadMore } = inbox;
+  const more = useCallback(() => loadMore(INBOX_PAGE_SIZE), [loadMore]);
 
-  const tabs: FilterTabOption<Tab>[] = TABS.map((value) => ({
-    value,
-    label: tabLabel[value],
-    count: inbox.items.filter(
-      (item) => item.unread && (value === "all" || item.kind === value)
-    ).length,
+  const tabs: FilterTabOption<InboxFilter>[] = FILTERS.map((option) => ({
+    ...option,
+    count: tabCount(option.value, counts),
   }));
-  const kinds = tab === "all" ? INBOX_KINDS : [tab];
-  const groups = kinds
-    .map((kind) => ({
-      kind,
-      items: inbox.items.filter((item) => item.kind === kind),
-    }))
-    .filter((group) => group.items.length > 0);
+  const loading = status === "LoadingFirstPage";
+  const shown = inbox.selected ?? items[0] ?? null;
+
+  let body = (
+    <div className="nav:grid nav:grid-cols-[minmax(0,380px)_minmax(0,1fr)] overflow-hidden rounded-xl border">
+      <div className="nav:max-h-[calc(100dvh-220px)] nav:overflow-y-auto nav:border-r bg-background scrollbar-none">
+        <InboxList inbox={inbox} />
+        {status === "CanLoadMore" || status === "LoadingMore" ? (
+          <div className="border-divider border-t p-2">
+            <Button
+              className="w-full"
+              disabled={status === "LoadingMore"}
+              onClick={more}
+              size="sm"
+              variant="ghost"
+            >
+              {status === "LoadingMore" ? "Loading…" : "Load more"}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      <div className="max-nav:hidden nav:max-h-[calc(100dvh-220px)] overflow-y-auto px-6 py-5">
+        {shown ? <InboxPreview inbox={inbox} item={shown} /> : null}
+      </div>
+    </div>
+  );
+  if (loading) {
+    body = (
+      <div className="overflow-hidden rounded-xl border">
+        <InboxRowsSkeleton />
+      </div>
+    );
+  } else if (items.length === 0) {
+    body = (
+      <EmptyState
+        description={emptyCopy[filter].description}
+        icon={InboxIcon}
+        title={emptyCopy[filter].title}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -92,14 +188,14 @@ export const InboxView = () => {
         <div className="min-w-0 flex-1">
           <FilterTabs
             label="Inbox filter"
-            onChange={setTab}
+            onChange={changeFilter}
             options={tabs}
-            value={tab}
+            value={filter}
           />
         </div>
         <Button
           className="mb-1 shrink-0"
-          disabled={inbox.unreadCount === 0}
+          disabled={!counts || counts.unread === 0}
           onClick={inbox.markAllRead}
           size="sm"
           variant="ghost"
@@ -108,37 +204,7 @@ export const InboxView = () => {
           <span className="max-sm:sr-only">Mark all read</span>
         </Button>
       </div>
-      {groups.length === 0 ? (
-        <EmptyState
-          description="Approvals, mentions, reviews and failed runs will show up here."
-          icon={InboxIcon}
-          title="You're all caught up"
-        />
-      ) : (
-        <div className="nav:grid nav:grid-cols-[minmax(0,380px)_minmax(0,1fr)] overflow-hidden rounded-xl border">
-          <div className="nav:max-h-[calc(100dvh-220px)] nav:overflow-y-auto nav:border-r bg-background scrollbar-none">
-            {groups.map((group) => (
-              <InboxGroup
-                inbox={inbox}
-                items={group.items}
-                key={group.kind}
-                kind={group.kind}
-              />
-            ))}
-          </div>
-          <div className="max-nav:hidden nav:max-h-[calc(100dvh-220px)] overflow-y-auto px-6 py-5">
-            {inbox.selected ? (
-              <InboxPreview inbox={inbox} item={inbox.selected} />
-            ) : (
-              <EmptyState
-                description="Pick an item to see the details and act on it."
-                icon={InboxIcon}
-                title="Nothing selected"
-              />
-            )}
-          </div>
-        </div>
-      )}
+      {body}
     </div>
   );
 };

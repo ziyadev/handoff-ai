@@ -1,214 +1,185 @@
 import { Link } from "@tanstack/react-router";
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   ArrowUpRightIcon,
   CheckIcon,
   GitPullRequestIcon,
   MailIcon,
-  RotateCcwIcon,
-  Undo2Icon,
+  TerminalIcon,
   XIcon,
 } from "lucide-react";
-import type { ChangeEvent, FormEvent } from "react";
+import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
-import { toast } from "sonner";
-import {
-  actionText,
-  ResolutionBadge,
-  threadFor,
-} from "#/components/inbox/inbox-row.tsx";
-import type {
-  InboxController,
-  Reply,
-  Resolution,
-} from "#/components/inbox/use-inbox.ts";
+import { StateBadge } from "#/components/inbox/inbox-row.tsx";
+import type { InboxController } from "#/components/inbox/use-inbox.ts";
+import { InlineMarkdown } from "#/components/markdown.tsx";
 import {
   MessageBody,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
+import {
+  ChangeDiff,
+  useCanApprove,
+} from "#/components/thread/timeline-cards.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import type {
-  ApprovalItem,
-  FailureItem,
-  InboxItem,
-  MentionItem,
-  ReviewItem,
-} from "#/lib/mock-inbox.ts";
-import type { ChecksState } from "#/lib/mock-thread.ts";
-import { formatAgo } from "#/lib/mock-threads.ts";
-import { useParticipant, useViewer } from "#/lib/viewer.ts";
+import type { InboxView } from "#/lib/inbox.ts";
+import { actionText, actorParticipant, threadLinkOf } from "#/lib/inbox.ts";
+import { useNow } from "#/lib/signals.ts";
+import { formatAgoAt, threadParam } from "#/lib/threads.ts";
 
-const checksBadge: Record<
-  ChecksState,
-  { label: string; variant: "green" | "amber" | "red" }
-> = {
+type Detail<K extends NonNullable<InboxView["detail"]>["kind"]> = Extract<
+  NonNullable<InboxView["detail"]>,
+  { kind: K }
+>;
+
+const checksBadge = {
   passing: { label: "Checks passing", variant: "green" },
   running: { label: "Checks running", variant: "amber" },
   failing: { label: "Checks failing", variant: "red" },
-};
+} as const;
 
-const ResolvedRow = ({
-  resolution,
-  onUndo,
-}: {
-  onUndo: () => void;
-  resolution: Resolution;
-}) => {
-  const viewer = useViewer();
-  return (
-    <div className="flex items-center gap-2 text-sm">
-      <ResolutionBadge resolution={resolution} />
-      <span className="text-fg-3">by {viewer.firstName}, just now</span>
-      <Button className="ml-auto" onClick={onUndo} size="sm" variant="ghost">
-        <Undo2Icon />
-        Undo
-      </Button>
-    </div>
-  );
-};
+const prStateLabel = {
+  draft: "Draft",
+  open: "Open",
+  merged: "Merged",
+  closed: "Closed",
+} as const;
 
-interface KindProps<T extends InboxItem> {
+interface BodyProps<D> {
+  detail: D;
   inbox: InboxController;
-  item: T;
+  item: InboxView;
 }
 
-const ApprovalBody = ({ item, inbox }: KindProps<ApprovalItem>) => {
-  const resolution = inbox.resolutions[item.id];
-  const approve = useCallback(
-    () => inbox.resolve(item.id, "approved"),
-    [inbox, item.id]
+const ApprovalBody = ({
+  item,
+  detail,
+  inbox,
+}: BodyProps<Detail<"approval">>) => {
+  const now = useNow();
+  const [busy, setBusy] = useState(false);
+  const { answer } = inbox;
+  const respond = useCallback(
+    async (approved: boolean) => {
+      if (!item.activityId) {
+        return;
+      }
+      setBusy(true);
+      await answer(item.activityId, approved);
+      setBusy(false);
+    },
+    [answer, item.activityId]
   );
-  const deny = useCallback(
-    () => inbox.resolve(item.id, "denied"),
-    [inbox, item.id]
-  );
-  const undo = useCallback(
-    () => inbox.resolve(item.id, null),
-    [inbox, item.id]
-  );
+  const approve = useCallback(() => respond(true), [respond]);
+  const deny = useCallback(() => respond(false), [respond]);
+  const canApprove = useCanApprove(detail.change);
 
   return (
     <>
       <p className="text-md font-semibold tracking-[-0.01em]">
-        <MessageBody body={item.question} />
+        <MessageBody body={detail.question} />
       </p>
-      <p className="text-fg-2 text-base leading-[1.55]">
-        <MessageBody body={item.detail} />
-      </p>
-      {resolution ? (
-        <ResolvedRow onUndo={undo} resolution={resolution} />
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          <Button onClick={approve}>
-            <CheckIcon />
-            Approve
-          </Button>
-          <Button onClick={deny} variant="secondary">
+      {detail.detail ? (
+        <p className="text-fg-2 text-base leading-[1.55]">
+          <MessageBody body={detail.detail} />
+        </p>
+      ) : null}
+      {detail.change ? <ChangeDiff change={detail.change} /> : null}
+      {detail.state === "pending" ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canApprove ? (
+            <Button disabled={busy} onClick={approve}>
+              <CheckIcon />
+              Approve
+            </Button>
+          ) : null}
+          <Button disabled={busy} onClick={deny} variant="secondary">
             <XIcon />
             Deny
           </Button>
+          {canApprove ? null : (
+            <span className="text-fg-3 text-xs">
+              Needs someone with {detail.change?.capability} to approve
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-sm">
+          <StateBadge item={item} />
+          {detail.resolvedByName ? (
+            <span className="text-fg-3">
+              by {detail.resolvedByName}
+              {detail.resolvedAt === undefined
+                ? null
+                : `, ${formatAgoAt(detail.resolvedAt, now)}`}
+            </span>
+          ) : null}
         </div>
       )}
     </>
   );
 };
 
-const ReplyBubble = ({ reply }: { reply: Reply }) => {
-  const author = useParticipant(reply.authorId);
-  return (
-    <li className="flex gap-2.5">
-      <ParticipantAvatar participant={author} size={22} />
-      <div className="min-w-0">
-        <p className="text-sm font-semibold">{author?.name}</p>
-        <p className="text-base leading-[1.55]">
-          <MessageBody body={reply.text} />
-        </p>
-      </div>
-    </li>
-  );
-};
-
-const SuggestionButton = ({
-  text,
-  onPick,
-}: {
-  onPick: (text: string) => void;
-  text: string;
-}) => {
-  const pick = useCallback(() => onPick(text), [onPick, text]);
-  return (
-    <button
-      className="bg-background hover:bg-surface-2 h-[22px] rounded-full border px-[7px] text-xs transition-colors"
-      onClick={pick}
-      type="button"
-    >
-      {text}
-    </button>
-  );
-};
-
-const MentionBody = ({ item, inbox }: KindProps<MentionItem>) => {
+const MentionBody = ({ item, detail, inbox }: BodyProps<Detail<"mention">>) => {
   const [draft, setDraft] = useState("");
-  const thread = inbox.replies[item.id] ?? [];
+  const [sending, setSending] = useState(false);
+  const { reply } = inbox;
 
   const change = useCallback(
     (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
     []
   );
-  const send = useCallback(
-    (text: string) => {
-      if (!text.trim()) {
-        return;
-      }
-      inbox.reply(item, text.trim());
+  const send = useCallback(async () => {
+    const text = draft.trim();
+    if (!text || sending) {
+      return;
+    }
+    setSending(true);
+    const sent = await reply(item, text);
+    setSending(false);
+    if (sent) {
       setDraft("");
-    },
-    [inbox, item]
-  );
+    }
+  }, [draft, item, reply, sending]);
   const submit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      send(draft);
+      send();
     },
-    [draft, send]
+    [send]
+  );
+  const keyDown = useCallback(
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        send();
+      }
+    },
+    [send]
   );
 
   return (
     <>
-      <p className="text-base leading-[1.6]">
-        <MessageBody body={item.body} />
+      <p className="text-base leading-[1.6] whitespace-pre-wrap">
+        <MessageBody body={detail.body} />
       </p>
-      {thread.length > 0 ? (
-        <ul className="border-divider flex flex-col gap-3 border-t pt-3">
-          {thread.map((reply) => (
-            <ReplyBubble key={reply.id} reply={reply} />
-          ))}
-        </ul>
-      ) : null}
-      {thread.length === 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {item.suggestions.map((suggestion) => (
-            <SuggestionButton
-              key={suggestion}
-              onPick={send}
-              text={suggestion}
-            />
-          ))}
-        </div>
-      ) : null}
       <form
         className="border-border-strong focus-within:border-ring rounded-lg border px-2.5 py-2 transition-[border-color,box-shadow] focus-within:shadow-[0_0_0_3px_var(--brand-soft)]"
         onSubmit={submit}
       >
         <textarea
-          aria-label="Reply"
+          aria-label={`Reply in ${item.thread.key}`}
           className="placeholder:text-fg-3 min-h-12 w-full resize-none bg-transparent text-base leading-[1.55] outline-none"
           onChange={change}
-          placeholder="Reply in the thread…"
+          onKeyDown={keyDown}
+          placeholder={`Reply in ${item.thread.key}…`}
           value={draft}
         />
-        <div className="flex justify-end">
-          <Button disabled={!draft.trim()} size="sm" type="submit">
+        <div className="flex items-center justify-end gap-2">
+          <span className="text-fg-3 text-xs max-sm:hidden">⌘↵ to send</span>
+          <Button disabled={!draft.trim() || sending} size="sm" type="submit">
             Send
           </Button>
         </div>
@@ -217,22 +188,8 @@ const MentionBody = ({ item, inbox }: KindProps<MentionItem>) => {
   );
 };
 
-const ReviewBody = ({ item, inbox }: KindProps<ReviewItem>) => {
-  const resolution = inbox.resolutions[item.id];
-  const approve = useCallback(
-    () => inbox.resolve(item.id, "approved"),
-    [inbox, item.id]
-  );
-  const undo = useCallback(
-    () => inbox.resolve(item.id, null),
-    [inbox, item.id]
-  );
-  const openDiff = useCallback(
-    () => toast(`Opening PR #${item.number} on GitHub isn't wired up (mock)`),
-    [item.number]
-  );
-  const checks = checksBadge[item.checks.state];
-
+const ReviewBody = ({ detail }: { detail: Detail<"review"> }) => {
+  const checks = checksBadge[detail.checks.state];
   return (
     <>
       <div className="flex items-start gap-2">
@@ -240,139 +197,188 @@ const ReviewBody = ({ item, inbox }: KindProps<ReviewItem>) => {
           aria-hidden="true"
           className="text-green mt-1 size-4 shrink-0"
         />
-        <p className="text-md font-semibold tracking-[-0.01em]">{item.title}</p>
+        <p className="text-md font-semibold tracking-[-0.01em]">
+          <InlineMarkdown text={detail.title} />
+        </p>
       </div>
       <div className="text-fg-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+        <Badge>
+          {prStateLabel[detail.state]} · #{detail.number}
+        </Badge>
         <span className="max-w-full truncate font-mono text-[11px]">
-          {item.branch}
+          {detail.branch}
         </span>
         <span className="tabular-nums">
-          <span className="text-green">+{item.additions}</span>{" "}
-          <span className="text-red">−{item.deletions}</span> · {item.files}{" "}
+          <span className="text-green">+{detail.additions}</span>{" "}
+          <span className="text-red">−{detail.deletions}</span> · {detail.files}{" "}
           files
         </span>
-        <Badge variant={checks.variant}>
-          {checks.label} {item.checks.done}/{item.checks.total}
-        </Badge>
+        {detail.checks.total > 0 ? (
+          <Badge variant={checks.variant}>
+            {checks.label} {detail.checks.done}/{detail.checks.total}
+          </Badge>
+        ) : null}
       </div>
-      <p className="text-fg-2 text-base leading-[1.55]">{item.summary}</p>
-      {resolution ? (
-        <ResolvedRow onUndo={undo} resolution={resolution} />
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          <Button onClick={approve}>
-            <CheckIcon />
-            Approve PR
-          </Button>
-          <Button onClick={openDiff} variant="secondary">
+      <div className="flex flex-wrap gap-1.5">
+        <Button asChild>
+          <a href={detail.url} rel="noopener noreferrer" target="_blank">
             <ArrowUpRightIcon />
-            View diff
-          </Button>
-        </div>
-      )}
-    </>
-  );
-};
-
-const FailureBody = ({ item, inbox }: KindProps<FailureItem>) => {
-  const resolution = inbox.resolutions[item.id];
-  const retry = useCallback(
-    () => inbox.resolve(item.id, "retried"),
-    [inbox, item.id]
-  );
-  const undo = useCallback(
-    () => inbox.resolve(item.id, null),
-    [inbox, item.id]
-  );
-  const isFailed = item.variant === "failed";
-
-  return (
-    <>
-      <div className="flex items-center gap-2">
-        <Badge variant={isFailed ? "red" : "amber"}>
-          {isFailed ? "Failed" : "Stalled"}
-        </Badge>
-        <p className="text-base font-medium">{item.reason}</p>
+            Review on GitHub
+          </a>
+        </Button>
       </div>
-      <pre className="bg-sunken text-fg-2 overflow-x-auto rounded-lg border p-3 font-mono text-xs leading-[1.6] whitespace-pre-wrap">
-        {item.tail}
-      </pre>
-      {resolution ? (
-        <ResolvedRow onUndo={undo} resolution={resolution} />
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          <Button onClick={retry}>
-            <RotateCcwIcon />
-            {isFailed ? "Retry with more memory" : "Bump priority"}
-          </Button>
-        </div>
-      )}
     </>
   );
 };
 
-const KindBody = ({ item, inbox }: KindProps<InboxItem>) => {
-  if (item.kind === "approval") {
-    return <ApprovalBody inbox={inbox} item={item} />;
+const FailureBody = ({
+  item,
+  detail,
+}: {
+  detail: Detail<"failure">;
+  item: InboxView;
+}) => (
+  <>
+    <div className="flex items-start gap-2">
+      {item.resolvedAt === undefined ? (
+        <Badge variant="red">Failed</Badge>
+      ) : (
+        <StateBadge item={item} />
+      )}
+      <p className="text-base font-medium">{detail.reason}</p>
+    </div>
+    {detail.tail ? (
+      <pre className="bg-sunken text-fg-2 max-h-64 overflow-auto rounded-lg border p-3 font-mono text-xs leading-[1.6] whitespace-pre-wrap">
+        {detail.tail}
+      </pre>
+    ) : null}
+    {detail.sessionAgentKey ? (
+      <div className="flex flex-wrap gap-1.5">
+        <Button asChild variant="secondary">
+          <Link
+            params={{ threadId: threadParam(item.thread.key) }}
+            search={{ session: detail.sessionAgentKey, run: item.sessionId }}
+            to="/threads/$threadId"
+          >
+            <TerminalIcon />
+            Open session
+          </Link>
+        </Button>
+      </div>
+    ) : null}
+  </>
+);
+
+/** The row's own text, when its timeline entry is gone. */
+const FallbackBody = ({ item }: { item: InboxView }) => (
+  <>
+    <p className="text-md font-semibold tracking-[-0.01em]">
+      <InlineMarkdown text={item.title} />
+    </p>
+    {item.preview ? (
+      <p className="text-fg-2 text-base leading-[1.55]">
+        <InlineMarkdown text={item.preview} />
+      </p>
+    ) : null}
+  </>
+);
+
+const KindBody = ({
+  item,
+  inbox,
+}: {
+  inbox: InboxController;
+  item: InboxView;
+}) => {
+  const { detail } = item;
+  switch (detail?.kind) {
+    case "approval":
+      return <ApprovalBody detail={detail} inbox={inbox} item={item} />;
+    case "mention":
+      return (
+        <MentionBody detail={detail} inbox={inbox} item={item} key={item._id} />
+      );
+    case "review":
+      return <ReviewBody detail={detail} />;
+    case "failure":
+      return <FailureBody detail={detail} item={item} />;
+    default:
+      return <FallbackBody item={item} />;
   }
-  if (item.kind === "mention") {
-    return <MentionBody inbox={inbox} item={item} key={item.id} />;
-  }
-  if (item.kind === "review") {
-    return <ReviewBody inbox={inbox} item={item} />;
-  }
-  return <FailureBody inbox={inbox} item={item} />;
 };
 
 /** Right pane on desktop, inline under the selected row on phones. */
-export const InboxPreview = ({ item, inbox }: KindProps<InboxItem>) => {
-  const author = useParticipant(item.authorId);
-  const thread = threadFor(item);
-  const markUnread = useCallback(
-    () => inbox.setRead(item.id, false),
-    [inbox, item.id]
+export const InboxPreview = ({
+  item,
+  inbox,
+}: {
+  inbox: InboxController;
+  item: InboxView;
+}) => {
+  const now = useNow();
+  const { markUnread, archive, unarchive } = inbox;
+  const unread = useCallback(() => markUnread(item), [item, markUnread]);
+  const toggleArchive = useCallback(
+    () => (item.archivedAt === undefined ? archive(item) : unarchive(item)),
+    [archive, item, unarchive]
   );
+  const link = threadLinkOf(item);
+  const archived = item.archivedAt !== undefined;
 
   return (
     <article className="animate-rise-in flex flex-col gap-3.5">
       <header className="flex flex-wrap items-center gap-2">
-        {thread ? (
-          <Link
-            className="text-fg-2 hover:text-foreground flex min-w-0 items-center gap-2 text-sm"
-            params={{ threadId: thread.id }}
-            to="/threads/$threadId"
-          >
-            <span className="text-fg-3 shrink-0 font-mono text-[11px]">
-              {thread.key}
-            </span>
-            <span className="truncate">{thread.title}</span>
-          </Link>
-        ) : null}
+        <Link
+          className="text-fg-2 hover:text-foreground flex min-w-0 items-center gap-2 text-sm"
+          hash={link.hash}
+          params={link.params}
+          to={link.to}
+        >
+          <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+            {item.thread.key}
+          </span>
+          <span className="truncate">{item.thread.title}</span>
+        </Link>
         <div className="ml-auto flex gap-1">
+          {archived ? null : (
+            <Button
+              aria-label="Mark as unread"
+              onClick={unread}
+              size="icon-sm"
+              title="Mark as unread"
+              variant="ghost"
+            >
+              <MailIcon />
+            </Button>
+          )}
           <Button
-            aria-label="Mark as unread"
-            onClick={markUnread}
+            aria-label={archived ? "Move back to inbox" : "Archive"}
+            onClick={toggleArchive}
             size="icon-sm"
-            title="Mark as unread"
+            title={archived ? "Move back to inbox" : "Archive"}
             variant="ghost"
           >
-            <MailIcon />
+            {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
           </Button>
-          {thread ? (
-            <Button asChild size="sm" variant="secondary">
-              <Link params={{ threadId: thread.id }} to="/threads/$threadId">
-                Open thread
-              </Link>
-            </Button>
-          ) : null}
+          <Button asChild size="sm" variant="secondary">
+            <Link hash={link.hash} params={link.params} to={link.to}>
+              Open thread
+            </Link>
+          </Button>
         </div>
       </header>
       <div className="flex items-center gap-2.5">
-        <ParticipantAvatar participant={author} size={26} />
+        <ParticipantAvatar
+          participant={actorParticipant(item.actor)}
+          size={26}
+        />
         <p className="text-sm">
-          <span className="font-medium">{author?.name}</span>{" "}
+          <span className="font-medium">{item.actor.name}</span>{" "}
           <span className="text-fg-2">{actionText(item)}</span>
-          <span className="text-fg-3"> · {formatAgo(item.minutesAgo)}</span>
+          <span className="text-fg-3">
+            {" "}
+            · {formatAgoAt(item.createdAt, now)}
+          </span>
         </p>
       </div>
       <KindBody inbox={inbox} item={item} />

@@ -1,0 +1,118 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type {
+  InboxActor,
+  InboxFilter,
+  InboxView,
+} from "@handoff/backend/convex/inboxModel";
+import { usePaginatedQuery } from "convex/react";
+import type { Participant } from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
+import { colorFor, harnessName, threadParam } from "#/lib/threads.ts";
+
+// The viewer's inbox from Convex (api.inbox.*; rows are written by the thread
+// runtime, see packages/backend/convex/inboxNotify.ts). Reads are live
+// subscriptions; approve/deny and replies reuse api.threads.resolveApproval
+// and api.threads.sendMessage.
+
+export type {
+  InboxActor,
+  InboxFilter,
+  InboxKind,
+  InboxView,
+} from "@handoff/backend/convex/inboxModel";
+export type InboxItemId = Id<"inboxItems">;
+
+export const INBOX_PAGE_SIZE = 25;
+export const INBOX_RECENT = 8;
+/** Badges show "99+" past this (the backend counts up to 100). */
+export const BADGE_MAX = 99;
+
+export const inboxCountsQuery = convexQuery(api.inbox.counts, {});
+export const recentInboxQuery = convexQuery(api.inbox.list, {
+  filter: "all",
+  paginationOpts: { numItems: INBOX_RECENT, cursor: null },
+});
+
+/** One filter of the inbox, newest first; `loadMore` pages on. */
+export const useInboxFeed = (filter: InboxFilter) =>
+  usePaginatedQuery(
+    api.inbox.list,
+    { filter },
+    { initialNumItems: INBOX_PAGE_SIZE }
+  );
+
+export const badgeText = (count: number): string =>
+  count > BADGE_MAX ? `${BADGE_MAX}+` : String(count);
+
+/** "asks for approval", "mentioned you", ... after the actor's name. */
+export const actionText = (item: InboxView): string => {
+  switch (item.kind) {
+    case "approval":
+      return "asks for approval";
+    case "mention":
+      return "mentioned you";
+    case "review": {
+      const number =
+        item.detail?.kind === "review" ? ` #${item.detail.number}` : "";
+      return item.preview.startsWith("Ready for review")
+        ? `marked PR${number} ready for review`
+        : `opened PR${number}`;
+    }
+    default:
+      return item.sessionId ? "failed" : "moved the thread to Failed";
+  }
+};
+
+/** The thread page, scrolled to the entry the item points at. */
+export const threadLinkOf = (item: InboxView) => ({
+  to: "/threads/$threadId" as const,
+  params: { threadId: threadParam(item.thread.key) },
+  hash: item.activityId ? `activity-${item.activityId}` : undefined,
+});
+
+export const isPendingApproval = (item: InboxView): boolean =>
+  item.detail?.kind === "approval" && item.detail.state === "pending";
+
+/** The row's actor as a thread participant, for `ParticipantAvatar`. */
+export const actorParticipant = (actor: InboxActor): Participant => {
+  if (actor.kind === "human") {
+    const isYou = actor.isYou === true;
+    return {
+      kind: "human",
+      id: isYou ? YOU_ID : actor.key,
+      name: actor.name,
+      handle: "",
+      image: actor.image,
+      isYou,
+      color: colorFor(actor.userId ?? actor.key),
+    };
+  }
+  const base = {
+    id: actor.key,
+    handle: actor.key,
+    name: actor.name,
+    cost: 0,
+    lastActive: "—",
+    model: "",
+    role: "",
+    status: "working" as const,
+  };
+  if (actor.kind === "worker") {
+    return {
+      ...base,
+      kind: "worker",
+      orchestratorId: actor.key,
+      harness: actor.harnessId ? harnessName(actor.harnessId) : undefined,
+    };
+  }
+  // Orchestrators keep their tile; system rows use the lead's Handoff mark.
+  return {
+    ...base,
+    kind: "orchestrator",
+    orchestratorId: actor.key,
+    isLead: actor.kind === "system" ? true : (actor.isLead ?? false),
+    icon: actor.icon,
+  };
+};

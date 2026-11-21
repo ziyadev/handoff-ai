@@ -1,89 +1,142 @@
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { useQuery } from "@tanstack/react-query";
+import { useMutation } from "convex/react";
 import { useCallback, useMemo, useState } from "react";
-import type { InboxItem } from "#/lib/mock-inbox.ts";
-import { mockInbox } from "#/lib/mock-inbox.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
+import { toast } from "sonner";
+import type { InboxFilter, InboxItemId, InboxView } from "#/lib/inbox.ts";
+import { inboxCountsQuery, useInboxFeed } from "#/lib/inbox.ts";
+import { threadErrorMessage } from "#/lib/threads.ts";
 
-export type Resolution = "approved" | "denied" | "retried";
+// The /inbox page state: one live, paginated filter of the viewer's inbox,
+// the selected row (opening it marks it read) and the actions on a row.
 
-export interface Reply {
-  authorId: string;
-  id: string;
-  text: string;
-}
-
-/** Canned acknowledgement from the agent after you answer it (mock). */
-const ACK = "Thanks, continuing with that. I'll post an update in the thread.";
-
-// MOCK: all inbox interactions stay in local state for the page's lifetime.
 export const useInbox = () => {
-  const [items, setItems] = useState<InboxItem[]>(mockInbox);
-  const [selectedId, setSelectedId] = useState<string | null>(
-    mockInbox[0]?.id ?? null
-  );
-  const [resolutions, setResolutions] = useState<Record<string, Resolution>>(
-    {}
-  );
-  const [replies, setReplies] = useState<Record<string, Reply[]>>({});
+  const [filter, setFilter] = useState<InboxFilter>("all");
+  const [selectedId, setSelectedId] = useState<InboxItemId | null>(null);
+  const feed = useInboxFeed(filter);
+  const { data: counts } = useQuery(inboxCountsQuery);
 
-  const setRead = useCallback((id: string, read: boolean) => {
-    setItems((current) =>
-      current.map((item) =>
-        item.id === id ? { ...item, unread: !read } : item
-      )
-    );
+  const markReadMutation = useMutation(api.inbox.markRead);
+  const markUnreadMutation = useMutation(api.inbox.markUnread);
+  const markAllReadMutation = useMutation(api.inbox.markAllRead);
+  const archiveMutation = useMutation(api.inbox.archive);
+  const unarchiveMutation = useMutation(api.inbox.unarchive);
+  const resolveApproval = useMutation(api.threads.resolveApproval);
+  const sendMessage = useMutation(api.threads.sendMessage);
+
+  const items = feed.results;
+  const selected = useMemo(
+    () => items.find((item) => item._id === selectedId) ?? null,
+    [items, selectedId]
+  );
+
+  const changeFilter = useCallback((next: InboxFilter) => {
+    setFilter(next);
+    setSelectedId(null);
   }, []);
 
   const select = useCallback(
-    (id: string) => {
-      setSelectedId(id);
-      setRead(id, true);
-    },
-    [setRead]
-  );
-
-  const markAllRead = useCallback(() => {
-    setItems((current) => current.map((item) => ({ ...item, unread: false })));
-  }, []);
-
-  const resolve = useCallback((id: string, resolution: Resolution | null) => {
-    setResolutions((current) => {
-      if (resolution) {
-        return { ...current, [id]: resolution };
+    (item: InboxView) => {
+      setSelectedId(item._id);
+      if (item.readAt === undefined && item.archivedAt === undefined) {
+        markReadMutation({ id: item._id }).catch(() => {
+          // Read state is best effort; the row stays unread.
+        });
       }
-      return Object.fromEntries(
-        Object.entries(current).filter(([key]) => key !== id)
-      );
-    });
-  }, []);
-
-  const reply = useCallback((item: InboxItem, text: string) => {
-    const stamp = Date.now();
-    setReplies((current) => ({
-      ...current,
-      [item.id]: [
-        ...(current[item.id] ?? []),
-        { id: `${stamp}-you`, authorId: YOU_ID, text },
-        { id: `${stamp}-ack`, authorId: item.authorId, text: ACK },
-      ],
-    }));
-  }, []);
-
-  const selected = useMemo(
-    () => items.find((item) => item.id === selectedId) ?? null,
-    [items, selectedId]
+    },
+    [markReadMutation]
   );
-  const unreadCount = items.filter((item) => item.unread).length;
+
+  const markUnread = useCallback(
+    async (item: InboxView) => {
+      try {
+        await markUnreadMutation({ id: item._id });
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't mark it unread."));
+      }
+    },
+    [markUnreadMutation]
+  );
+
+  const markAllRead = useCallback(async () => {
+    try {
+      const { remaining } = await markAllReadMutation({});
+      if (remaining) {
+        await markAllReadMutation({});
+      }
+    } catch (error) {
+      toast.error(threadErrorMessage(error, "Couldn't mark everything read."));
+    }
+  }, [markAllReadMutation]);
+
+  const unarchive = useCallback(
+    async (item: InboxView) => {
+      try {
+        await unarchiveMutation({ id: item._id });
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't restore it."));
+      }
+    },
+    [unarchiveMutation]
+  );
+
+  const archive = useCallback(
+    async (item: InboxView) => {
+      try {
+        await archiveMutation({ id: item._id });
+        setSelectedId((current) => (current === item._id ? null : current));
+        toast("Archived", {
+          action: { label: "Undo", onClick: () => unarchive(item) },
+        });
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't archive it."));
+      }
+    },
+    [archiveMutation, unarchive]
+  );
+
+  const answer = useCallback(
+    async (activityId: Id<"threadActivities">, approve: boolean) => {
+      try {
+        await resolveApproval({ activityId, approve });
+        return true;
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't answer the approval."));
+        return false;
+      }
+    },
+    [resolveApproval]
+  );
+
+  const reply = useCallback(
+    async (item: InboxView, body: string) => {
+      try {
+        await sendMessage({ threadId: item.thread._id, body });
+        toast.success(`Replied in ${item.thread.key}`);
+        return true;
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't send the reply."));
+        return false;
+      }
+    },
+    [sendMessage]
+  );
 
   return {
+    filter,
+    changeFilter,
     items,
+    status: feed.status,
+    loadMore: feed.loadMore,
+    counts,
     selected,
-    resolutions,
-    replies,
-    unreadCount,
     select,
-    setRead,
+    markUnread,
     markAllRead,
-    resolve,
+    archive,
+    unarchive,
+    answer,
     reply,
   };
 };
