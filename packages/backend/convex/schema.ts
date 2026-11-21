@@ -1,6 +1,12 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  githubInstallationFields,
+  githubSetupRequestFields,
+  repositoryFields,
+  repositorySecretFields,
+} from "./githubModel";
+import {
   attemptErrorValidator,
   attemptStatusValidator,
   connectionHealthValidator,
@@ -218,4 +224,21 @@ export default defineSchema({
     ])
     .index("by_routeToOrchestratorId", ["routeToOrchestratorId"])
     .index("by_assignRoleId", ["assignRoleId"]),
+  // GitHub App installations, setup state and workspace repositories (githubModel.ts).
+  githubInstallations: defineTable(githubInstallationFields).index(
+    "by_organizationId_and_installationId",
+    ["organizationId", "installationId"]
+  ),
+  githubSetupRequests: defineTable(githubSetupRequestFields).index("by_state", [
+    "state",
+  ]),
+  repositories: defineTable(repositoryFields)
+    .index("by_organizationId_and_githubRepoId", [
+      "organizationId",
+      "githubRepoId",
+    ])
+    .index("by_installationId", ["installationId"]),
+  repositorySecrets: defineTable(repositorySecretFields)
+    .index("by_repositoryId_and_name", ["repositoryId", "name"])
+    .index("by_organizationId", ["organizationId"]),
 });

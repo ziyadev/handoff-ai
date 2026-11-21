@@ -1,6 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { authComponent, createAuth } from "./auth";
+import { GITHUB_SETUP_PATH, handleGithubSetup } from "./githubApp";
 import {
   HARNESS_CALLBACK_PATH,
   handleHarnessCallback,
@@ -18,6 +19,13 @@ http.route({
   path: CALLBACK_PATH,
   method: "GET",
   handler: httpAction(handleOAuthCallback),
+});
+
+// GitHub App post-install redirect (Setup URL + OAuth callback URL).
+http.route({
+  path: GITHUB_SETUP_PATH,
+  method: "GET",
+  handler: httpAction(handleGithubSetup),
 });
 
 // Harness login progress from the runtime Worker (bearer SERVICE_SECRET).

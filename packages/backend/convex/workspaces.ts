@@ -3,6 +3,7 @@ import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { authComponent, createAuth, ensureDefaultWorkspace } from "./auth";
+import { deleteWorkspaceGithub } from "./githubCleanup";
 import { deleteWorkspaceHarnesses } from "./harnessCleanup";
 import { deleteWorkspaceIntegrations } from "./integrationCleanup";
 import type { PermissionMap } from "./permissions";
@@ -495,6 +496,7 @@ export const deleteWorkspaceData = internalMutation({
     await deleteIcons(ctx, organizationId);
     await deleteWorkspaceIntegrations(ctx, organizationId);
     await deleteWorkspaceHarnesses(ctx, organizationId);
+    await deleteWorkspaceGithub(ctx, organizationId);
     await deleteWorkspaceTeam(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,

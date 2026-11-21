@@ -1,0 +1,641 @@
+import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
+import { githubAppConfig, installationManageUrl } from "./github";
+import {
+  deleteInstallationRepositories,
+  deleteRepository,
+} from "./githubCleanup";
+import {
+  githubAccountTypeValidator,
+  repositorySelectionValidator,
+  sandboxSizeValidator,
+} from "./githubModel";
+import { encryptSecret, INTEGRATION_KEY_VERSION } from "./integrationCrypto";
+import { hasCapability } from "./permissions";
+import { requirePermission, resolveActive } from "./workspaces";
+
+// Workspace repositories (GitHub). Reads are open to every member; connecting
+// GitHub and adding/removing/editing repositories needs `integration:manage`.
+// GitHub calls live in githubApp.ts (actions); this file is the data layer.
+
+const MAX_INSTALLATIONS = 50;
+const MAX_REPOSITORIES = 500;
+const MAX_COMMAND_LENGTH = 500;
+const SETUP_REQUEST_TTL_MS = 15 * 60 * 1000;
+const MANAGE: { integration: ["manage"] } = { integration: ["manage"] };
+const MAX_ALLOWED_ROLES = 50;
+const MAX_SECRETS_PER_REPO = 100;
+const MAX_SECRET_ROWS = 4000;
+const MAX_SECRET_NAME_LENGTH = 64;
+const MAX_SECRET_VALUE_LENGTH = 16_384;
+const SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/u;
+// Set by the sandbox itself (git auth, harness tokens, shell basics).
+const RESERVED_SECRET_NAMES = new Set([
+  "HOME",
+  "PATH",
+  "PWD",
+  "SHELL",
+  "USER",
+  "WORKDIR",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "OPENAI_API_KEY",
+  "COPILOT_GITHUB_TOKEN",
+  "CURSOR_API_KEY",
+]);
+
+const secretView = v.object({
+  _id: v.id("repositorySecrets"),
+  name: v.string(),
+  updatedAt: v.number(),
+});
+
+const installationView = v.object({
+  _id: v.id("githubInstallations"),
+  accountLogin: v.string(),
+  accountType: githubAccountTypeValidator,
+  accountAvatarUrl: v.union(v.string(), v.null()),
+  repositorySelection: repositorySelectionValidator,
+  suspended: v.boolean(),
+  manageUrl: v.string(),
+  connectedAt: v.number(),
+});
+
+const repositoryView = v.object({
+  _id: v.id("repositories"),
+  installationId: v.id("githubInstallations"),
+  githubRepoId: v.number(),
+  owner: v.string(),
+  name: v.string(),
+  fullName: v.string(),
+  description: v.union(v.string(), v.null()),
+  defaultBranch: v.string(),
+  private: v.boolean(),
+  language: v.union(v.string(), v.null()),
+  htmlUrl: v.string(),
+  pushedAt: v.union(v.number(), v.null()),
+  addedAt: v.number(),
+  installCommand: v.union(v.string(), v.null()),
+  testCommand: v.union(v.string(), v.null()),
+  sandboxSize: sandboxSizeValidator,
+  allowedRoleIds: v.array(v.id("agentRoles")),
+  secrets: v.array(secretView),
+});
+
+const toInstallationView = (row: Doc<"githubInstallations">) => ({
+  _id: row._id,
+  accountLogin: row.accountLogin,
+  accountType: row.accountType,
+  accountAvatarUrl: row.accountAvatarUrl ?? null,
+  repositorySelection: row.repositorySelection,
+  suspended: row.suspendedAt !== undefined,
+  manageUrl: installationManageUrl(row),
+  connectedAt: row.connectedAt,
+});
+
+const toRepositoryView = (
+  row: Doc<"repositories">,
+  secrets: Doc<"repositorySecrets">[]
+) => ({
+  _id: row._id,
+  installationId: row.installationId,
+  githubRepoId: row.githubRepoId,
+  owner: row.owner,
+  name: row.name,
+  fullName: row.fullName,
+  description: row.description ?? null,
+  defaultBranch: row.defaultBranch,
+  private: row.private,
+  language: row.language ?? null,
+  htmlUrl: row.htmlUrl,
+  pushedAt: row.pushedAt ?? null,
+  addedAt: row.addedAt,
+  installCommand: row.installCommand ?? null,
+  testCommand: row.testCommand ?? null,
+  sandboxSize: row.sandboxSize,
+  allowedRoleIds: row.allowedRoleIds ?? [],
+  secrets: secrets
+    .map((secret) => ({
+      _id: secret._id,
+      name: secret.name,
+      updatedAt: secret.updatedAt,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name)),
+});
+
+/** Everything the Repositories page needs, or null without an active workspace. */
+export const overview = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      configured: v.boolean(),
+      canManage: v.boolean(),
+      installations: v.array(installationView),
+      repositories: v.array(repositoryView),
+    })
+  ),
+  handler: async (ctx) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return null;
+    }
+    const organizationId = current.access.organization.id;
+    const installations = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_INSTALLATIONS);
+    const repositories = await ctx.db
+      .query("repositories")
+      .withIndex("by_organizationId_and_githubRepoId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_REPOSITORIES);
+    const secretRows = await ctx.db
+      .query("repositorySecrets")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_SECRET_ROWS);
+    const secretsByRepo = new Map<
+      Id<"repositories">,
+      Doc<"repositorySecrets">[]
+    >();
+    for (const row of secretRows) {
+      const list = secretsByRepo.get(row.repositoryId) ?? [];
+      list.push(row);
+      secretsByRepo.set(row.repositoryId, list);
+    }
+    return {
+      configured: githubAppConfig() !== null,
+      canManage: hasCapability(current.permissions, "integration:manage"),
+      installations: installations
+        .sort((a, b) => a.connectedAt - b.connectedAt)
+        .map(toInstallationView),
+      repositories: repositories
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        .map((row) => toRepositoryView(row, secretsByRepo.get(row._id) ?? [])),
+    };
+  },
+});
+
+const requireRepository = async (
+  ctx: MutationCtx,
+  repositoryId: Id<"repositories">
+) => {
+  const current = await requirePermission(ctx, MANAGE);
+  const row = await ctx.db.get("repositories", repositoryId);
+  if (!row || row.organizationId !== current.access.organization.id) {
+    throw new ConvexError("Repository not found.");
+  }
+  return row;
+};
+
+const cleanCommand = (value: string | null) => {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed.length > MAX_COMMAND_LENGTH) {
+    throw new ConvexError(
+      `Commands can be at most ${MAX_COMMAND_LENGTH} characters.`
+    );
+  }
+  return trimmed === "" ? undefined : trimmed;
+};
+
+/** Sandbox setup used when an agent run clones this repository. */
+export const updateSettings = mutation({
+  args: {
+    repositoryId: v.id("repositories"),
+    installCommand: v.union(v.string(), v.null()),
+    testCommand: v.union(v.string(), v.null()),
+    sandboxSize: sandboxSizeValidator,
+    // Empty = any agent role may work on the repository.
+    allowedRoleIds: v.array(v.id("agentRoles")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const row = await requireRepository(ctx, args.repositoryId);
+    const allowedRoleIds = [...new Set(args.allowedRoleIds)];
+    if (allowedRoleIds.length > MAX_ALLOWED_ROLES) {
+      throw new ConvexError(`Pick at most ${MAX_ALLOWED_ROLES} roles.`);
+    }
+    const roles = await Promise.all(
+      allowedRoleIds.map((id) => ctx.db.get("agentRoles", id))
+    );
+    for (const role of roles) {
+      if (
+        !role ||
+        role.organizationId !== row.organizationId ||
+        role.archivedAt !== undefined
+      ) {
+        throw new ConvexError("One of the selected roles no longer exists.");
+      }
+    }
+    await ctx.db.patch("repositories", row._id, {
+      installCommand: cleanCommand(args.installCommand),
+      testCommand: cleanCommand(args.testCommand),
+      sandboxSize: args.sandboxSize,
+      allowedRoleIds: allowedRoleIds.length > 0 ? allowedRoleIds : undefined,
+      updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
+/** Removes a repository from the workspace (nothing changes on GitHub). */
+export const remove = mutation({
+  args: { repositoryId: v.id("repositories") },
+  returns: v.null(),
+  handler: async (ctx, { repositoryId }) => {
+    const row = await requireRepository(ctx, repositoryId);
+    await deleteRepository(ctx, row._id);
+    return null;
+  },
+});
+
+const validateSecretName = (raw: string) => {
+  const name = raw.trim();
+  if (!SECRET_NAME.test(name) || name.length > MAX_SECRET_NAME_LENGTH) {
+    throw new ConvexError(
+      "Use UPPER_SNAKE_CASE names: letters, digits and underscores, not starting with a digit."
+    );
+  }
+  if (RESERVED_SECRET_NAMES.has(name) || name.startsWith("HANDOFF_")) {
+    throw new ConvexError(
+      `${name} is set by the sandbox and can't be overridden.`
+    );
+  }
+  return name;
+};
+
+/**
+ * Creates or replaces an environment secret for agent runs on a repository.
+ * An action because encryption needs real randomness (integrationCrypto.ts).
+ */
+export const setSecret = action({
+  args: {
+    repositoryId: v.id("repositories"),
+    name: v.string(),
+    value: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const name = validateSecretName(args.name);
+    if (args.value.length === 0) {
+      throw new ConvexError("Enter a value.");
+    }
+    if (args.value.length > MAX_SECRET_VALUE_LENGTH) {
+      throw new ConvexError("That value is too long (16 KB max).");
+    }
+    const valueEnc = await encryptSecret(args.value);
+    await ctx.runMutation(internal.repositories.saveSecret, {
+      repositoryId: args.repositoryId,
+      name,
+      valueEnc,
+    });
+    return null;
+  },
+});
+
+export const saveSecret = internalMutation({
+  args: {
+    repositoryId: v.id("repositories"),
+    name: v.string(),
+    valueEnc: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const row = await requireRepository(ctx, args.repositoryId);
+    const current = await requirePermission(ctx, MANAGE);
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("repositorySecrets")
+      .withIndex("by_repositoryId_and_name", (q) =>
+        q.eq("repositoryId", row._id).eq("name", args.name)
+      )
+      .unique();
+    if (existing) {
+      await ctx.db.patch("repositorySecrets", existing._id, {
+        valueEnc: args.valueEnc,
+        keyVersion: INTEGRATION_KEY_VERSION,
+        updatedBy: current.userId,
+        updatedAt: now,
+      });
+      return null;
+    }
+    const count = await ctx.db
+      .query("repositorySecrets")
+      .withIndex("by_repositoryId_and_name", (q) =>
+        q.eq("repositoryId", row._id)
+      )
+      .take(MAX_SECRETS_PER_REPO);
+    if (count.length >= MAX_SECRETS_PER_REPO) {
+      throw new ConvexError(
+        `A repository can have at most ${MAX_SECRETS_PER_REPO} secrets.`
+      );
+    }
+    await ctx.db.insert("repositorySecrets", {
+      organizationId: row.organizationId,
+      repositoryId: row._id,
+      name: args.name,
+      valueEnc: args.valueEnc,
+      keyVersion: INTEGRATION_KEY_VERSION,
+      updatedBy: current.userId,
+      updatedAt: now,
+    });
+    return null;
+  },
+});
+
+export const removeSecret = mutation({
+  args: { secretId: v.id("repositorySecrets") },
+  returns: v.null(),
+  handler: async (ctx, { secretId }) => {
+    const current = await requirePermission(ctx, MANAGE);
+    const row = await ctx.db.get("repositorySecrets", secretId);
+    if (!row || row.organizationId !== current.access.organization.id) {
+      throw new ConvexError("Secret not found.");
+    }
+    await ctx.db.delete("repositorySecrets", secretId);
+    return null;
+  },
+});
+
+/**
+ * Unlinks a GitHub account from the workspace and removes its repositories.
+ * The App stays installed on GitHub (uninstall it from manageUrl).
+ */
+export const disconnectInstallation = mutation({
+  args: { installationId: v.id("githubInstallations") },
+  returns: v.null(),
+  handler: async (ctx, { installationId }) => {
+    const current = await requirePermission(ctx, MANAGE);
+    const row = await ctx.db.get("githubInstallations", installationId);
+    if (!row || row.organizationId !== current.access.organization.id) {
+      throw new ConvexError("GitHub account not found.");
+    }
+    await deleteInstallationRepositories(ctx, row._id);
+    await ctx.db.delete("githubInstallations", row._id);
+    return null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Internal: used by githubApp.ts actions and the /github/setup HTTP action.
+
+export const viewer = internalQuery({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      userId: v.string(),
+      organizationId: v.string(),
+      canManage: v.boolean(),
+    })
+  ),
+  handler: async (ctx) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return null;
+    }
+    return {
+      userId: current.userId,
+      organizationId: current.access.organization.id,
+      canManage: hasCapability(current.permissions, "integration:manage"),
+    };
+  },
+});
+
+/** The workspace's installations plus the GitHub repo ids it has already added. */
+export const workspaceState = internalQuery({
+  args: { organizationId: v.string() },
+  returns: v.object({
+    installations: v.array(
+      v.object({
+        _id: v.id("githubInstallations"),
+        installationId: v.number(),
+        accountLogin: v.string(),
+        accountType: githubAccountTypeValidator,
+        accountAvatarUrl: v.union(v.string(), v.null()),
+        suspended: v.boolean(),
+      })
+    ),
+    addedRepoIds: v.array(v.number()),
+  }),
+  handler: async (ctx, { organizationId }) => {
+    const installations = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_INSTALLATIONS);
+    const repositories = await ctx.db
+      .query("repositories")
+      .withIndex("by_organizationId_and_githubRepoId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_REPOSITORIES);
+    return {
+      installations: installations.map((row) => ({
+        _id: row._id,
+        installationId: row.installationId,
+        accountLogin: row.accountLogin,
+        accountType: row.accountType,
+        accountAvatarUrl: row.accountAvatarUrl ?? null,
+        suspended: row.suspendedAt !== undefined,
+      })),
+      addedRepoIds: repositories.map((row) => row.githubRepoId),
+    };
+  },
+});
+
+export const createSetupRequest = internalMutation({
+  args: { state: v.string(), organizationId: v.string(), userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const id = await ctx.db.insert("githubSetupRequests", {
+      ...args,
+      expiresAt: Date.now() + SETUP_REQUEST_TTL_MS,
+    });
+    await ctx.scheduler.runAfter(
+      SETUP_REQUEST_TTL_MS,
+      internal.repositories.expireSetupRequest,
+      { id }
+    );
+    return null;
+  },
+});
+
+/** One-shot: returns the request's workspace and user and deletes it (null if unknown or expired). */
+export const consumeSetupRequest = internalMutation({
+  args: { state: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({ organizationId: v.string(), userId: v.string() })
+  ),
+  handler: async (ctx, { state }) => {
+    const row = await ctx.db
+      .query("githubSetupRequests")
+      .withIndex("by_state", (q) => q.eq("state", state))
+      .unique();
+    if (!row) {
+      return null;
+    }
+    await ctx.db.delete("githubSetupRequests", row._id);
+    if (row.expiresAt < Date.now()) {
+      return null;
+    }
+    return { organizationId: row.organizationId, userId: row.userId };
+  },
+});
+
+export const expireSetupRequest = internalMutation({
+  args: { id: v.id("githubSetupRequests") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db.get("githubSetupRequests", id);
+    if (row) {
+      await ctx.db.delete("githubSetupRequests", id);
+    }
+    return null;
+  },
+});
+
+const installationFieldsArgs = {
+  installationId: v.number(),
+  accountLogin: v.string(),
+  accountType: githubAccountTypeValidator,
+  accountAvatarUrl: v.optional(v.string()),
+  repositorySelection: repositorySelectionValidator,
+  suspendedAt: v.optional(v.number()),
+};
+
+/** Links (or refreshes) a verified installation to a workspace. */
+export const saveInstallation = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    ...installationFieldsArgs,
+  },
+  returns: v.id("githubInstallations"),
+  handler: async (ctx, { organizationId, userId, ...fields }) => {
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("installationId", fields.installationId)
+      )
+      .unique();
+    if (existing) {
+      await ctx.db.patch("githubInstallations", existing._id, {
+        ...fields,
+        updatedAt: now,
+      });
+      return existing._id;
+    }
+    return await ctx.db.insert("githubInstallations", {
+      organizationId,
+      ...fields,
+      connectedBy: userId,
+      connectedAt: now,
+      updatedAt: now,
+    });
+  },
+});
+
+/** Refreshes account metadata / suspension seen while talking to GitHub. */
+export const refreshInstallation = internalMutation({
+  args: { id: v.id("githubInstallations"), ...installationFieldsArgs },
+  returns: v.null(),
+  handler: async (ctx, { id, ...fields }) => {
+    const row = await ctx.db.get("githubInstallations", id);
+    if (row) {
+      await ctx.db.replace("githubInstallations", id, {
+        ...row,
+        ...fields,
+        updatedAt: Date.now(),
+      });
+    }
+    return null;
+  },
+});
+
+const repoArgs = v.object({
+  githubRepoId: v.number(),
+  owner: v.string(),
+  name: v.string(),
+  fullName: v.string(),
+  description: v.optional(v.string()),
+  defaultBranch: v.string(),
+  private: v.boolean(),
+  language: v.optional(v.string()),
+  htmlUrl: v.string(),
+  cloneUrl: v.string(),
+  pushedAt: v.optional(v.number()),
+});
+
+/** Inserts repositories verified against GitHub; refreshes metadata of ones already added. */
+export const insertRepositories = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    installationId: v.id("githubInstallations"),
+    repos: v.array(repoArgs),
+  },
+  returns: v.number(),
+  handler: async (ctx, { organizationId, userId, installationId, repos }) => {
+    const installation = await ctx.db.get(
+      "githubInstallations",
+      installationId
+    );
+    if (!installation || installation.organizationId !== organizationId) {
+      throw new ConvexError("GitHub account not found.");
+    }
+    const now = Date.now();
+    const results = await Promise.all(
+      repos.map(async (repo) => {
+        const existing = await ctx.db
+          .query("repositories")
+          .withIndex("by_organizationId_and_githubRepoId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("githubRepoId", repo.githubRepoId)
+          )
+          .first();
+        if (existing) {
+          await ctx.db.patch("repositories", existing._id, {
+            ...repo,
+            installationId,
+            updatedAt: now,
+          });
+          return 0;
+        }
+        await ctx.db.insert("repositories", {
+          organizationId,
+          installationId,
+          ...repo,
+          addedBy: userId,
+          addedAt: now,
+          updatedAt: now,
+          sandboxSize: "medium",
+        });
+        return 1;
+      })
+    );
+    return results.reduce<number>((sum, value) => sum + value, 0);
+  },
+});

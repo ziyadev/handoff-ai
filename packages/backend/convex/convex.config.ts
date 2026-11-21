@@ -40,6 +40,16 @@ const app = defineApp({
     // registration). Callback URL: <CONVEX_SITE_URL>/integrations/oauth/callback.
     GITHUB_MCP_CLIENT_ID: v.optional(v.string()),
     GITHUB_MCP_CLIENT_SECRET: v.optional(v.string()),
+    // GitHub App for workspace repositories (create one with
+    // `bun run setup:github-app`). Setup + callback URL:
+    // <CONVEX_SITE_URL>/github/setup, "Request user authorization (OAuth)
+    // during installation" on. All five unset = repositories are disabled.
+    // The private key may be the PEM itself or base64 of the PEM.
+    GITHUB_APP_ID: v.optional(v.string()),
+    GITHUB_APP_SLUG: v.optional(v.string()),
+    GITHUB_APP_CLIENT_ID: v.optional(v.string()),
+    GITHUB_APP_CLIENT_SECRET: v.optional(v.string()),
+    GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
     // Harness runtime Worker (packages/runtime) base URL, e.g. the
     // `alchemy dev` URL locally. Unset = harness sign-in is disabled.
     HARNESS_WORKER_URL: v.optional(v.string()),
