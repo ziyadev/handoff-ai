@@ -2,6 +2,8 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import { HARNESS_DEFAULT_MODEL } from "./harnessModels";
+import { DEFAULT_ORCHESTRATOR_MODEL } from "./orchestratorModels";
 import type { RuleMatch } from "./signalModel";
 import type {
   ApprovalGate,
@@ -78,7 +80,7 @@ const escalationsWith = (
 
 /** Defaults for a specialist created from the UI (`orchestrators.create`). */
 export const SPECIALIST_DEFAULTS = {
-  modelId: "claude-sonnet-5-5",
+  modelId: DEFAULT_ORCHESTRATOR_MODEL,
   perThreadCapUsd: 3,
   monthlyCapUsd: 200,
   warnAtPercent: 80,
@@ -149,7 +151,7 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       "Triages every signal, opens the thread, plans the work and delegates it. Hands specialist work to the right orchestrator, reviews what comes back and owns the final merge. Always the one who talks to people.",
     scope: ["Triage", "Planning", "Budget", "Final merge"],
     autonomy: "ask",
-    modelId: "claude-opus-5-5",
+    modelId: DEFAULT_ORCHESTRATOR_MODEL,
     perThreadCapUsd: 10,
     monthlyCapUsd: 2000,
     warnAtPercent: 80,
@@ -233,7 +235,7 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       "Audits risky changes before they merge: vulnerabilities, CVEs in dependencies, leaked secrets and anything touching auth or payments. Reports findings with severity and a file reference. Never merges, never rotates keys without a human.",
     scope: ["Vulnerabilities", "CVEs", "Secrets", "Auth and payments diffs"],
     autonomy: "ask",
-    modelId: "claude-opus-5-5",
+    modelId: DEFAULT_ORCHESTRATOR_MODEL,
     perThreadCapUsd: 3,
     monthlyCapUsd: 400,
     warnAtPercent: 80,
@@ -280,7 +282,7 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       "Owns the path to production: deploy checklists, changelogs and rollbacks. Watches error rates after every deploy and proposes a rollback with evidence when a release goes bad. Rollbacks always wait for a human yes.",
     scope: ["Deploys", "Rollbacks", "Changelogs", "Feature flags"],
     autonomy: "suggest",
-    modelId: "claude-sonnet-5-5",
+    modelId: DEFAULT_ORCHESTRATOR_MODEL,
     perThreadCapUsd: 4,
     monthlyCapUsd: 250,
     warnAtPercent: 75,
@@ -319,7 +321,7 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       "Keeps the test suite honest: investigates flaky tests, catches regressions on preview builds and runs end-to-end smoke tests. Adds regression tests for fixed bugs. Never edits production code.",
     scope: ["Flaky tests", "Regressions", "End-to-end", "Coverage"],
     autonomy: "autonomous",
-    modelId: "claude-sonnet-5-5",
+    modelId: DEFAULT_ORCHESTRATOR_MODEL,
     perThreadCapUsd: 2,
     monthlyCapUsd: 150,
     warnAtPercent: 80,
@@ -353,10 +355,13 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
   },
 ];
 
-/** Codex roles of the mock, remapped while Codex is parked. */
+/**
+ * Codex roles of the mock, remapped while Codex is parked. Cursor runs its
+ * own default model: it rejects catalog ids it doesn't know (harnessModels.ts).
+ */
 const CODEX_STAND_IN = {
   harnessId: "cursor",
-  modelId: "gpt-6.2-sol",
+  modelId: HARNESS_DEFAULT_MODEL,
 } as const;
 
 const DEFAULT_ROLES: readonly SeedRole[] = [
@@ -383,7 +388,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Turns a diagnosis into a minimal, tested fix and opens a pull request.",
     ...CODEX_STAND_IN,
     instructions:
-      "Keep the diff small. Add a failing test first, then make it pass. Run the full test suite before pushing. Open the PR as a draft and link the thread.",
+      "Keep the diff small. Add a failing test first, then make it pass. Run the full test suite before you commit. Handoff pushes the branch and opens the draft PR.",
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
     budgetPerSessionUsd: 6,

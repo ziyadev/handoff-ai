@@ -29,6 +29,7 @@ import { adapterFor } from "./signalVendors/index";
 import type { VendorAdapter, VendorRequest } from "./signalVendors/types";
 import { NormalizeError } from "./signalVendors/types";
 import { webhookAdapter } from "./signalVendors/webhook";
+import { parseCiEvent } from "./threadCi";
 
 // Ingestion (docs/signals-design.md section 3):
 // 1. HTTP action (`handleSignalDelivery`, `handleGithubDelivery`): size check
@@ -264,6 +265,19 @@ export const groupAction = (
 const maxSeverity = (a: Severity, b: Severity): Severity =>
   SEVERITY_RANK[a] >= SEVERITY_RANK[b] ? a : b;
 
+/** Matched rules that open a thread (threadDispatch.fromSignal). */
+const OPENS_THREAD = new Set(["open-thread", "hand-off", "notify"]);
+export const opensThread = (decision: Doc<"signals">["decision"]) =>
+  decision.kind === "matched" &&
+  decision.action !== undefined &&
+  OPENS_THREAD.has(decision.action);
+
+const scheduleDispatch = async (ctx: MutationCtx, signalId: Id<"signals">) => {
+  await ctx.scheduler.runAfter(0, internal.threadDispatch.fromSignal, {
+    signalId,
+  });
+};
+
 const statusFor = (action: string | undefined) =>
   action === "ignore" ? ("ignored" as const) : ("open" as const);
 const dispatchFor = (action: string | undefined) =>
@@ -300,6 +314,9 @@ const incrementSignal = async (
     }
   }
   await ctx.db.patch("signals", latest._id, patch);
+  if (patch.decision && opensThread(patch.decision) && !latest.threadId) {
+    await scheduleDispatch(ctx, latest._id);
+  }
   return latest._id;
 };
 
@@ -316,7 +333,7 @@ const createSignal = async (
     { event: normalized, occurrences: 1 },
     Date.now()
   );
-  return await ctx.db.insert("signals", {
+  const signalId = await ctx.db.insert("signals", {
     ...normalized,
     organizationId: source.organizationId,
     sourceId: source._id,
@@ -329,6 +346,10 @@ const createSignal = async (
     decision,
     dispatch: dispatchFor(decision.action),
   });
+  if (opensThread(decision)) {
+    await scheduleDispatch(ctx, signalId);
+  }
+  return signalId;
 };
 
 const processEvent = async (ctx: MutationCtx, eventId: Id<"signalEvents">) => {
@@ -530,6 +551,26 @@ export const handleSignalDelivery = async (
 };
 
 /**
+ * Thread CI routing (threadCi.ts): runs and PR events on a session's work
+ * branch. Best effort: a failure here never changes the signal response.
+ */
+const routeCiToThreads = async (
+  ctx: Pick<ActionCtx, "runMutation">,
+  eventName: string | null,
+  payload: unknown
+) => {
+  const event = parseCiEvent(eventName, payload);
+  if (!event) {
+    return;
+  }
+  try {
+    await ctx.runMutation(internal.threadCi.onGithubEvent, { event });
+  } catch (error) {
+    console.warn("signals: thread CI routing failed", error);
+  }
+};
+
+/**
  * POST /signals/github: the GitHub App webhook (one endpoint and env secret
  * for every workspace), routed to each workspace's GitHub source by
  * `installation.id`. 404 until the `github` adapter and its secret exist.
@@ -558,6 +599,11 @@ export const handleGithubDelivery = async (
   if (!parsed) {
     return failure(400, "invalid_body", "Body must be JSON.");
   }
+  await routeCiToThreads(
+    ctx,
+    request.headers.get("x-github-event"),
+    parsed.value
+  );
   const installationId = adapter.app.installationId(parsed.value);
   if (installationId === null) {
     return reply(202, { status: "ignored" });

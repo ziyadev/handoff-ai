@@ -7,6 +7,8 @@ import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
 import schema from "./schema";
 import { seedMatchFor } from "./teamSeed";
+import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
+import { MAX_HUMAN_USERS, MAX_TIMELINE } from "./threadModel";
 
 // Data migrations for app tables (component tables, e.g. Better Auth's, are
 // owned by their components). Usage: README "Migrations".
@@ -65,6 +67,30 @@ export const seededRuleMatches = migrations.define({
   },
 });
 
+// Threads: Handoff (not the worker) pushes the branch and opens the draft PR,
+// so the seeded Fixer wording that told workers to push / open the PR made
+// them report "I can't push". Rewords roles still carrying that sentence.
+const OLD_FIXER_PUBLISHING =
+  "Run the full test suite before pushing. Open the PR as a draft and link the thread.";
+const NEW_FIXER_PUBLISHING =
+  "Run the full test suite before you commit. Handoff pushes the branch and opens the draft PR.";
+export const fixerPublishingWording = migrations.define({
+  table: "agentRoles",
+  migrateOne: (_ctx, doc) => {
+    if (!doc.instructions.includes(OLD_FIXER_PUBLISHING)) {
+      return;
+    }
+    return {
+      instructions: doc.instructions.replace(
+        OLD_FIXER_PUBLISHING,
+        NEW_FIXER_PUBLISHING
+      ),
+      revision: doc.revision + 1,
+      updatedAt: Date.now(),
+    };
+  },
+});
+
 // Signals: existing workspaces' admin role gets the new `signal:manage`
 // capability (owners have every statement; new workspaces get it from
 // DEFAULT_ROLE_CAPABILITIES). Organization roles live in the Better Auth
@@ -91,10 +117,44 @@ export const grantSignalManage = internalMutation({
   },
 });
 
+// Threads: backfill `humanUserIds` ("My threads") from each thread's creator
+// and the people its timeline involves (authors, actors, approvers,
+// @mentions), oldest first. Threads that already have it are skipped.
+export const threadHumanUsers = migrations.define({
+  table: "threads",
+  migrateOne: async (ctx, doc) => {
+    if (doc.humanUserIds !== undefined) {
+      return;
+    }
+    const agents = await threadAgents(ctx, doc._id);
+    const members = await workspaceMembers(
+      ctx,
+      doc.organizationId,
+      agents.map((agent) => agent.key)
+    );
+    const userByHandle = new Map(
+      members.map((member) => [member.handle, member.userId])
+    );
+    const activities = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", doc._id))
+      .take(MAX_TIMELINE);
+    const ids = new Set<string>(doc.createdBy ? [doc.createdBy] : []);
+    for (const activity of activities) {
+      for (const id of involvedUsers(activity, userByHandle)) {
+        ids.add(id);
+      }
+    }
+    return { humanUserIds: [...ids].slice(0, MAX_HUMAN_USERS) };
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
   internal.migrations.exampleNoop,
   internal.migrations.appearanceThemeToMode,
   internal.migrations.seededRuleMatches,
+  internal.migrations.fixerPublishingWording,
+  internal.migrations.threadHumanUsers,
 ]);

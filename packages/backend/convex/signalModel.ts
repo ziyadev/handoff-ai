@@ -146,6 +146,13 @@ export const signalSourceSecretFields = {
    */
   integrationConnectionId: v.optional(v.id("integrationConnections")),
   keyVersion: v.number(),
+  /**
+   * One-time reveal of a secret created by an agent (Handoff tools never put
+   * a secret in a tool result): SHA-256 hex of the reveal token, and when it
+   * stops working. Cleared once used.
+   */
+  revealTokenHash: v.optional(v.string()),
+  revealExpiresAt: v.optional(v.number()),
 };
 
 // ---- Normalized events -----------------------------------------------------------
@@ -241,9 +248,13 @@ export const signalStatusValidator = v.union(
 );
 export type SignalStatus = Infer<typeof signalStatusValidator>;
 
-/** `pending`: waiting for the (future) orchestrator runtime. */
+/**
+ * `pending`: waiting for a thread (no rule matched yet, or dispatch is
+ * queued); `dispatched`: a thread was opened for it (`threadId`).
+ */
 export const dispatchValidator = v.union(
   v.literal("pending"),
+  v.literal("dispatched"),
   v.literal("none")
 );
 export type Dispatch = Infer<typeof dispatchValidator>;
@@ -393,6 +404,8 @@ export const signalFields = {
   payloadExcerpt: v.string(),
   decision: decisionValidator,
   dispatch: dispatchValidator,
+  /** The thread opened for it (threadDispatch.ts). */
+  threadId: v.optional(v.id("threads")),
 };
 
 /** Append-only delivery log (TTL 7 days). */
@@ -430,6 +443,7 @@ const signalViewFields = {
   statusChangedBy: v.optional(v.string()),
   decision: decisionValidator,
   dispatch: dispatchValidator,
+  threadId: v.optional(v.id("threads")),
 };
 /** A row of `signals.list` (no payload). */
 export const signalViewValidator = v.object(signalViewFields);

@@ -31,7 +31,8 @@ export const signalReader = async (
   };
 };
 
-const enforce = async (
+/** Rate limits a signal write for `actor` (shared with the Handoff tools). */
+export const enforceSignalLimit = async (
   ctx: MutationCtx,
   name: "signalSourceWrite" | "signalTest" | "signalTriage",
   actor: SignalActor
@@ -62,7 +63,7 @@ export const requireSignalManager = async (
   limit: "signalSourceWrite" | "signalTest" = "signalSourceWrite"
 ): Promise<SignalActor> => {
   const actor = actorOf(await requirePermission(ctx, SIGNAL_MANAGE));
-  await enforce(ctx, limit, actor);
+  await enforceSignalLimit(ctx, limit, actor);
   return actor;
 };
 
@@ -71,6 +72,6 @@ export const requireSignalTriager = async (
   ctx: MutationCtx
 ): Promise<SignalActor> => {
   const actor = actorOf(await requirePermission(ctx, THREAD_CREATE));
-  await enforce(ctx, "signalTriage", actor);
+  await enforceSignalLimit(ctx, "signalTriage", actor);
   return actor;
 };

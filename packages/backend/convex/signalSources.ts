@@ -1,7 +1,8 @@
+import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { ActionCtx, MutationCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import {
   action,
   env,
@@ -21,7 +22,11 @@ import { viewConnection } from "./integrations";
 import { accessTokenFor, canRefresh } from "./integrationTokens";
 import { hasCapability } from "./permissions";
 import type { SignalActor } from "./signalAccess";
-import { requireSignalManager, signalReader } from "./signalAccess";
+import {
+  enforceSignalLimit,
+  requireSignalManager,
+  signalReader,
+} from "./signalAccess";
 import { removeSource } from "./signalCleanup";
 import type { IngestResult } from "./signalIngest";
 import { ingestUrl, SIGNALS_IN_PREFIX, TEST_HEADER } from "./signalIngest";
@@ -119,7 +124,7 @@ const checkSecret = (secret: string): string => {
 const defaultSecret = (kind: SignalSourceKind): string | null =>
   VENDOR_SECRET_KINDS.includes(kind) ? null : generateSecret();
 
-const toView = (doc: Doc<"signalSources">): SignalSourceView => ({
+export const toView = (doc: Doc<"signalSources">): SignalSourceView => ({
   _id: doc._id,
   _creationTime: doc._creationTime,
   kind: doc.kind,
@@ -134,8 +139,8 @@ const toView = (doc: Doc<"signalSources">): SignalSourceView => ({
   createdBy: doc.createdBy,
 });
 
-const requireOwnedSource = async (
-  ctx: MutationCtx,
+export const requireOwnedSource = async (
+  ctx: QueryCtx | MutationCtx,
   actor: SignalActor,
   id: Id<"signalSources">
 ): Promise<Doc<"signalSources">> => {
@@ -146,7 +151,10 @@ const requireOwnedSource = async (
   return source;
 };
 
-const findSecret = async (ctx: MutationCtx, sourceId: Id<"signalSources">) =>
+const findSecret = async (
+  ctx: QueryCtx | MutationCtx,
+  sourceId: Id<"signalSources">
+) =>
   await ctx.db
     .query("signalSourceSecrets")
     .withIndex("by_sourceId", (q) => q.eq("sourceId", sourceId))
@@ -218,67 +226,103 @@ const initialStatus = async (
   return hasSecret ? "active" : "needs-setup";
 };
 
+const insertSourceArgs = {
+  kind: signalSourceKindValidator,
+  name: v.string(),
+  config: sourceConfigValidator,
+  publicId: v.string(),
+  mode: setupModeValidator,
+  signingSecretEnc: v.optional(v.string()),
+  secretHint: v.optional(v.string()),
+  apiTokenEnc: v.optional(v.string()),
+  integrationConnectionId: v.optional(v.id("integrationConnections")),
+};
+const insertSourceValidator = v.object(insertSourceArgs);
+type InsertSource = Infer<typeof insertSourceValidator> & {
+  revealExpiresAt?: number;
+  revealTokenHash?: string;
+};
+
+/** Inserts a source (+ its encrypted secrets); the caller checked access. */
+const insertSourceRow = async (
+  ctx: MutationCtx,
+  actor: SignalActor,
+  args: InsertSource
+): Promise<Id<"signalSources">> => {
+  const existing = await ctx.db
+    .query("signalSources")
+    .withIndex("by_organizationId_and_kind", (q) =>
+      q.eq("organizationId", actor.organizationId)
+    )
+    .take(MAX_SOURCES);
+  if (existing.length >= MAX_SOURCES) {
+    throw signalError(
+      "limit",
+      `A workspace can have up to ${MAX_SOURCES} sources.`
+    );
+  }
+  if (args.mode === "app" && existing.some((row) => row.kind === args.kind)) {
+    throw signalError(
+      "invalid",
+      `${SOURCE_KIND_LABELS[args.kind]} is already connected.`
+    );
+  }
+  const id = await ctx.db.insert("signalSources", {
+    organizationId: actor.organizationId,
+    kind: args.kind,
+    name: checkName(args.name),
+    publicId: args.publicId,
+    status: await initialStatus(
+      ctx,
+      actor.organizationId,
+      args.mode,
+      args.signingSecretEnc !== undefined
+    ),
+    setup: { mode: args.mode },
+    config: checkSourceConfig(args.config),
+    secretHint: args.secretHint,
+    createdBy: actor.userId,
+  });
+  if (args.signingSecretEnc !== undefined) {
+    await ctx.db.insert("signalSourceSecrets", {
+      organizationId: actor.organizationId,
+      sourceId: id,
+      signingSecretEnc: args.signingSecretEnc,
+      apiTokenEnc: args.apiTokenEnc,
+      integrationConnectionId: args.integrationConnectionId,
+      keyVersion: INTEGRATION_KEY_VERSION,
+      revealTokenHash: args.revealTokenHash,
+      revealExpiresAt: args.revealExpiresAt,
+    });
+  }
+  return id;
+};
+
 /** Inserts a source (+ its encrypted secrets) for `signal:manage` members. */
 export const insertSource = internalMutation({
+  args: insertSourceArgs,
+  returns: v.id("signalSources"),
+  handler: async (ctx, args) =>
+    await insertSourceRow(ctx, await requireSignalManager(ctx), args),
+});
+
+/**
+ * Handoff tools: inserts a manual source for an actor the tool layer already
+ * checked (`signal:manage`), with a one-time reveal token for its secret.
+ */
+export const insertSourceAs = internalMutation({
   args: {
-    kind: signalSourceKindValidator,
-    name: v.string(),
-    config: sourceConfigValidator,
-    publicId: v.string(),
-    mode: setupModeValidator,
-    signingSecretEnc: v.optional(v.string()),
-    secretHint: v.optional(v.string()),
-    apiTokenEnc: v.optional(v.string()),
-    integrationConnectionId: v.optional(v.id("integrationConnections")),
+    organizationId: v.string(),
+    userId: v.string(),
+    source: insertSourceValidator,
+    revealTokenHash: v.string(),
+    revealExpiresAt: v.number(),
   },
   returns: v.id("signalSources"),
-  handler: async (ctx, args) => {
-    const actor = await requireSignalManager(ctx);
-    const existing = await ctx.db
-      .query("signalSources")
-      .withIndex("by_organizationId_and_kind", (q) =>
-        q.eq("organizationId", actor.organizationId)
-      )
-      .take(MAX_SOURCES);
-    if (existing.length >= MAX_SOURCES) {
-      throw signalError(
-        "limit",
-        `A workspace can have up to ${MAX_SOURCES} sources.`
-      );
-    }
-    if (args.mode === "app" && existing.some((row) => row.kind === args.kind)) {
-      throw signalError(
-        "invalid",
-        `${SOURCE_KIND_LABELS[args.kind]} is already connected.`
-      );
-    }
-    const id = await ctx.db.insert("signalSources", {
-      organizationId: actor.organizationId,
-      kind: args.kind,
-      name: checkName(args.name),
-      publicId: args.publicId,
-      status: await initialStatus(
-        ctx,
-        actor.organizationId,
-        args.mode,
-        args.signingSecretEnc !== undefined
-      ),
-      setup: { mode: args.mode },
-      config: checkSourceConfig(args.config),
-      secretHint: args.secretHint,
-      createdBy: actor.userId,
-    });
-    if (args.signingSecretEnc !== undefined) {
-      await ctx.db.insert("signalSourceSecrets", {
-        organizationId: actor.organizationId,
-        sourceId: id,
-        signingSecretEnc: args.signingSecretEnc,
-        apiTokenEnc: args.apiTokenEnc,
-        integrationConnectionId: args.integrationConnectionId,
-        keyVersion: INTEGRATION_KEY_VERSION,
-      });
-    }
-    return id;
+  handler: async (ctx, { organizationId, userId, source, ...reveal }) => {
+    const actor = { organizationId, userId };
+    await enforceSignalLimit(ctx, "signalSourceWrite", actor);
+    return await insertSourceRow(ctx, actor, { ...source, ...reveal });
   },
 });
 
@@ -371,23 +415,51 @@ export const saveSetup = internalMutation({
   },
 });
 
+const testTargetValidator = v.object({
+  kind: signalSourceKindValidator,
+  publicId: v.string(),
+  signingSecretEnc: v.union(v.string(), v.null()),
+});
+export interface TestTarget {
+  kind: SignalSourceKind;
+  publicId: string;
+  signingSecretEnc: string | null;
+}
+
+const testTargetOf = async (
+  ctx: MutationCtx,
+  actor: SignalActor,
+  id: Id<"signalSources">
+): Promise<TestTarget> => {
+  const source = await requireOwnedSource(ctx, actor, id);
+  const secret = await findSecret(ctx, source._id);
+  return {
+    kind: source.kind,
+    publicId: source.publicId,
+    signingSecretEnc: secret?.signingSecretEnc ?? null,
+  };
+};
+
 /** What `sendTest` needs (rate limited as `signalTest`). */
 export const prepareTest = internalMutation({
   args: { id: v.id("signalSources") },
-  returns: v.object({
-    kind: signalSourceKindValidator,
-    publicId: v.string(),
-    signingSecretEnc: v.union(v.string(), v.null()),
-  }),
-  handler: async (ctx, { id }) => {
-    const actor = await requireSignalManager(ctx, "signalTest");
-    const source = await requireOwnedSource(ctx, actor, id);
-    const secret = await findSecret(ctx, source._id);
-    return {
-      kind: source.kind,
-      publicId: source.publicId,
-      signingSecretEnc: secret?.signingSecretEnc ?? null,
-    };
+  returns: testTargetValidator,
+  handler: async (ctx, { id }) =>
+    await testTargetOf(ctx, await requireSignalManager(ctx, "signalTest"), id),
+});
+
+/** Handoff tools: `prepareTest` for an actor the tool layer already checked. */
+export const prepareTestAs = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    id: v.id("signalSources"),
+  },
+  returns: testTargetValidator,
+  handler: async (ctx, { organizationId, userId, id }) => {
+    const actor = { organizationId, userId };
+    await enforceSignalLimit(ctx, "signalTest", actor);
+    return await testTargetOf(ctx, actor, id);
   },
 });
 
@@ -465,6 +537,20 @@ export const teardownVendor = internalAction({
 
 // ---- Public writes ------------------------------------------------------------------
 
+const REVEAL_TTL_MS = 15 * 60 * 1000;
+const REVEAL_TOKEN_BYTES = 24;
+
+/** SHA-256 hex (reveal tokens are stored hashed). */
+const sha256Hex = async (value: string): Promise<string> => {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value)
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+};
+
 /**
  * Creates a source. Returns its ingest URL and the generated signing secret,
  * shown once. Sentry: omit `signingSecret` (the source is `needs-setup`
@@ -515,6 +601,107 @@ export const create = action({
   },
 });
 
+export interface RevealableSource {
+  id: Id<"signalSources">;
+  revealExpiresAt: number;
+  /** Web link where a `signal:manage` member sees the secret once. */
+  revealUrl: string;
+  url: string | null;
+}
+
+/**
+ * Handoff tools (`sources_create_webhook`): creates a manual source with a
+ * generated secret that never leaves the backend in a tool result. The
+ * secret is stored encrypted with a one-time reveal token (15 min); the
+ * result carries the ingest URL and the reveal link. The caller checked
+ * `signal:manage`.
+ */
+export const createSourceWithReveal = async (
+  ctx: ActionCtx,
+  actor: SignalActor,
+  args: { config: SourceConfig; kind: SignalSourceKind; name: string }
+): Promise<RevealableSource> => {
+  if (args.kind === "github" || VENDOR_SECRET_KINDS.includes(args.kind)) {
+    throw signalError(
+      "invalid",
+      `${SOURCE_KIND_LABELS[args.kind]} sources are set up from Signals > Sources.`
+    );
+  }
+  const config = checkSourceConfig(args.config);
+  const publicId = randomToken(PUBLIC_ID_BYTES);
+  const secret = generateSecret();
+  const revealToken = randomToken(REVEAL_TOKEN_BYTES);
+  const revealExpiresAt = Date.now() + REVEAL_TTL_MS;
+  const id: Id<"signalSources"> = await ctx.runMutation(
+    internal.signalSources.insertSourceAs,
+    {
+      organizationId: actor.organizationId,
+      userId: actor.userId,
+      source: {
+        kind: args.kind,
+        name: args.name,
+        config,
+        publicId,
+        mode: "manual",
+        signingSecretEnc: await encrypt(secret),
+        secretHint: hintOf(secret),
+      },
+      revealTokenHash: await sha256Hex(revealToken),
+      revealExpiresAt,
+    }
+  );
+  const site = env.SITE_URL.replace(TRAILING_SLASHES, "");
+  const params = new URLSearchParams({ source: id, token: revealToken });
+  return {
+    id,
+    url: ingestUrl(args.kind, publicId),
+    revealUrl: `${site}/signals/reveal?${params.toString()}`,
+    revealExpiresAt,
+  };
+};
+
+/** Consumes a reveal token (one use, unexpired) and returns the encrypted secret. */
+export const consumeReveal = internalMutation({
+  args: { id: v.id("signalSources"), tokenHash: v.string() },
+  returns: v.string(),
+  handler: async (ctx, { id, tokenHash }) => {
+    const actor = await requireSignalManager(ctx);
+    const source = await requireOwnedSource(ctx, actor, id);
+    const secret = await findSecret(ctx, source._id);
+    const valid =
+      secret?.revealTokenHash !== undefined &&
+      secret.revealTokenHash === tokenHash &&
+      (secret.revealExpiresAt ?? 0) > Date.now();
+    if (!(valid && secret)) {
+      throw signalError(
+        "not_found",
+        "This reveal link has expired or was already used. Rotate the secret to get a new one."
+      );
+    }
+    await ctx.db.patch("signalSourceSecrets", secret._id, {
+      revealTokenHash: undefined,
+      revealExpiresAt: undefined,
+    });
+    return secret.signingSecretEnc;
+  },
+});
+
+/**
+ * Shows a secret an agent created once (the reveal link from
+ * `sources_create_webhook`). `signal:manage`; the token works one time.
+ */
+export const revealSecret = action({
+  args: { id: v.id("signalSources"), token: v.string() },
+  returns: v.object({ secret: v.string() }),
+  handler: async (ctx, { id, token }) => {
+    const signingSecretEnc: string = await ctx.runMutation(
+      internal.signalSources.consumeReveal,
+      { id, tokenHash: await sha256Hex(token) }
+    );
+    return { secret: await decryptSecret(signingSecretEnc) };
+  },
+});
+
 /** New generated signing secret for a manual source (shown once). */
 export const rotateSecret = action({
   args: { id: v.id("signalSources") },
@@ -550,6 +737,21 @@ export const setSigningSecret = action({
   },
 });
 
+/** Pauses or resumes a source (no-op when unchanged); the caller checked access. */
+export const setSourceStatus = async (
+  ctx: MutationCtx,
+  source: Doc<"signalSources">,
+  status: "active" | "paused"
+): Promise<void> => {
+  if (source.status === status) {
+    return;
+  }
+  if (source.status === "needs-setup" && status === "active") {
+    throw signalError("invalid", "Finish setting up this source first.");
+  }
+  await ctx.db.patch("signalSources", source._id, { status });
+};
+
 /** Pause (deliveries are answered 202 and dropped) or resume a source. */
 export const setStatus = mutation({
   args: {
@@ -560,13 +762,7 @@ export const setStatus = mutation({
   handler: async (ctx, { id, status }) => {
     const actor = await requireSignalManager(ctx);
     const source = await requireOwnedSource(ctx, actor, id);
-    if (source.status === status) {
-      return null;
-    }
-    if (source.status === "needs-setup" && status === "active") {
-      throw signalError("invalid", "Finish setting up this source first.");
-    }
-    await ctx.db.patch("signalSources", id, { status });
+    await setSourceStatus(ctx, source, status);
     return null;
   },
 });
@@ -595,55 +791,68 @@ const testPayload = (id: Id<"signalSources">) => ({
 /**
  * Posts a signed synthetic event to the source's own ingest route (the same
  * path vendors use) and returns what the route answered. GitHub sources have
+ * no per-source route: the event is ingested directly. Shared by `sendTest`
+ * and the Handoff tools.
+ */
+export const deliverTest = async (
+  ctx: ActionCtx,
+  id: Id<"signalSources">,
+  target: TestTarget
+): Promise<{ body: string; status: number }> => {
+  const body = JSON.stringify(testPayload(id));
+  const now = Date.now();
+  if (target.kind === "github") {
+    const result: IngestResult = await ctx.runMutation(
+      internal.signalIngest.ingest,
+      {
+        sourceId: id,
+        deliveryId: `test:${randomToken(9)}`,
+        events: [{ ...testPayload(id), severity: "info", occurredAt: now }],
+        payloadExcerpt: body,
+        test: true,
+      }
+    );
+    const status = result.status === "accepted" ? 202 : 200;
+    return { status, body: JSON.stringify(result) };
+  }
+  if (!target.signingSecretEnc) {
+    throw signalError("invalid", "Finish setting up this source first.");
+  }
+  const secret = await decryptSecret(target.signingSecretEnc);
+  const base = env.CONVEX_SITE_URL.replace(TRAILING_SLASHES, "");
+  const response = await fetch(
+    `${base}${SIGNALS_IN_PREFIX}${target.publicId}`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-handoff-signature": await signWebhookBody(secret, body, now),
+        [TEST_HEADER]: "1",
+        [IDEMPOTENCY_HEADER]: `test:${randomToken(9)}`,
+      },
+      body,
+    }
+  );
+  return {
+    status: response.status,
+    body: (await response.text()).slice(0, RESPONSE_EXCERPT),
+  };
+};
+
+/**
+ * Posts a signed synthetic event to the source's own ingest route (the same
+ * path vendors use) and returns what the route answered. GitHub sources have
  * no per-source route: the event is ingested directly.
  */
 export const sendTest = action({
   args: { id: v.id("signalSources") },
   returns: sendTestResultValidator,
   handler: async (ctx, { id }): Promise<{ body: string; status: number }> => {
-    const target: {
-      kind: SignalSourceKind;
-      publicId: string;
-      signingSecretEnc: string | null;
-    } = await ctx.runMutation(internal.signalSources.prepareTest, { id });
-    const body = JSON.stringify(testPayload(id));
-    const now = Date.now();
-    if (target.kind === "github") {
-      const result: IngestResult = await ctx.runMutation(
-        internal.signalIngest.ingest,
-        {
-          sourceId: id,
-          deliveryId: `test:${randomToken(9)}`,
-          events: [{ ...testPayload(id), severity: "info", occurredAt: now }],
-          payloadExcerpt: body,
-          test: true,
-        }
-      );
-      const status = result.status === "accepted" ? 202 : 200;
-      return { status, body: JSON.stringify(result) };
-    }
-    if (!target.signingSecretEnc) {
-      throw signalError("invalid", "Finish setting up this source first.");
-    }
-    const secret = await decryptSecret(target.signingSecretEnc);
-    const base = env.CONVEX_SITE_URL.replace(TRAILING_SLASHES, "");
-    const response = await fetch(
-      `${base}${SIGNALS_IN_PREFIX}${target.publicId}`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-handoff-signature": await signWebhookBody(secret, body, now),
-          [TEST_HEADER]: "1",
-          [IDEMPOTENCY_HEADER]: `test:${randomToken(9)}`,
-        },
-        body,
-      }
+    const target: TestTarget = await ctx.runMutation(
+      internal.signalSources.prepareTest,
+      { id }
     );
-    return {
-      status: response.status,
-      body: (await response.text()).slice(0, RESPONSE_EXCERPT),
-    };
+    return await deliverTest(ctx, id, target);
   },
 });
 

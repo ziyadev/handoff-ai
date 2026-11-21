@@ -4,10 +4,16 @@ import {
 } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import type { SignalActor } from "./signalAccess";
 import { requireSignalTriager, signalReader } from "./signalAccess";
-import type { SignalDetail, SignalStats, SignalView } from "./signalModel";
+import type {
+  SignalDetail,
+  SignalStats,
+  SignalStatus,
+  SignalView,
+} from "./signalModel";
 import {
   MAX_SOURCES,
   STATS_CAP,
@@ -19,6 +25,8 @@ import {
   signalStatusValidator,
   signalViewValidator,
 } from "./signalModel";
+import { openThreadForSignal } from "./threadDispatch";
+import { threadKey } from "./threadModel";
 
 // The signal feed (docs/signals-design.md section 4). Reads: any member of
 // the active workspace. Triage (`setStatus`): `thread:create`.
@@ -226,24 +234,59 @@ export const stats = query({
   },
 });
 
+/** A signal of the actor's workspace, or `not_found`. */
+export const requireOwnedSignal = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  id: Id<"signals">
+): Promise<Doc<"signals">> => {
+  const doc = await ctx.db.get("signals", id);
+  if (!doc || doc.organizationId !== organizationId) {
+    throw signalError("not_found", "Signal not found.");
+  }
+  return doc;
+};
+
+/** Triage a signal (no-op when unchanged). Shared by `setStatus` and the tools. */
+export const setSignalStatus = async (
+  ctx: MutationCtx,
+  actor: SignalActor,
+  doc: Doc<"signals">,
+  status: SignalStatus
+): Promise<void> => {
+  if (doc.status === status) {
+    return;
+  }
+  await ctx.db.patch("signals", doc._id, {
+    status,
+    statusChangedAt: Date.now(),
+    statusChangedBy: actor.userId,
+  });
+};
+
 /** Triage: open / acknowledged / ignored / resolved. */
 export const setStatus = mutation({
   args: { id: v.id("signals"), status: signalStatusValidator },
   returns: v.null(),
   handler: async (ctx, { id, status }) => {
     const actor = await requireSignalTriager(ctx);
-    const doc = await ctx.db.get("signals", id);
-    if (!doc || doc.organizationId !== actor.organizationId) {
-      throw signalError("not_found", "Signal not found.");
-    }
-    if (doc.status === status) {
-      return null;
-    }
-    await ctx.db.patch("signals", id, {
-      status,
-      statusChangedAt: Date.now(),
-      statusChangedBy: actor.userId,
-    });
+    const doc = await requireOwnedSignal(ctx, actor.organizationId, id);
+    await setSignalStatus(ctx, actor, doc, status);
     return null;
+  },
+});
+
+/**
+ * Opens a thread from a signal by hand (e.g. one no rule matched), or returns
+ * the signal's existing thread. `thread:create`.
+ */
+export const openThread = mutation({
+  args: { signalId: v.id("signals") },
+  returns: v.object({ threadId: v.id("threads"), key: v.string() }),
+  handler: async (ctx, { signalId }) => {
+    const actor = await requireSignalTriager(ctx);
+    const doc = await requireOwnedSignal(ctx, actor.organizationId, signalId);
+    const thread = await openThreadForSignal(ctx, doc, actor.userId);
+    return { threadId: thread._id, key: threadKey(thread.number) };
   },
 });
