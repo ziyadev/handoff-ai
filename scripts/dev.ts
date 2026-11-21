@@ -12,9 +12,11 @@
  * README "Troubleshooting").
  *
  * `bun run dev --tunnel` (opt-in) also starts a cloudflared quick tunnel to
- * the Convex HTTP actions (:3211) and sets SIGNALS_PUBLIC_URL on the local
- * deployment, so vendors (PostHog, Vercel, Linear, GitHub, ...) can deliver
- * signals; it is removed again on exit. Needs `cloudflared` on PATH.
+ * the Convex HTTP actions (:3211) and sets SIGNALS_PUBLIC_URL and
+ * MCP_PUBLIC_URL on the local deployment, so vendors (PostHog, Vercel,
+ * Linear, GitHub, ...) can deliver signals and external MCP clients can reach
+ * /mcp; both are removed again on exit. Needs `cloudflared` on PATH. (Worker
+ * containers reach /mcp without a tunnel: http://host.docker.internal:3211.)
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
@@ -97,7 +99,16 @@ const sleep = (ms: number): Promise<void> =>
 
 const backendDir = join(ROOT, "packages/backend");
 
-/** `convex env set SIGNALS_PUBLIC_URL`, retried while the backend starts. */
+/** Deployment env vars that follow the tunnel URL. */
+const TUNNEL_ENV_VARS = ["SIGNALS_PUBLIC_URL", "MCP_PUBLIC_URL"] as const;
+
+const setEnv = (name: string, url: string): boolean =>
+  spawnSync("bunx", ["convex", "env", "set", name, url], {
+    cwd: backendDir,
+    stdio: "ignore",
+  }).status === 0;
+
+/** `convex env set` of TUNNEL_ENV_VARS, retried while the backend starts. */
 const setPublicUrl = async (url: string): Promise<void> => {
   // Only once `convex dev` has the backend up: `convex env set` would
   // otherwise start a second local backend on the same port.
@@ -112,13 +123,10 @@ const setPublicUrl = async (url: string): Promise<void> => {
     if (shuttingDown) {
       return;
     }
-    const result = spawnSync(
-      "bunx",
-      ["convex", "env", "set", "SIGNALS_PUBLIC_URL", url],
-      { cwd: backendDir, stdio: "ignore" }
-    );
-    if (result.status === 0) {
-      say(`Tunnel ${url} -> ${CONVEX_SITE_ORIGIN}; SIGNALS_PUBLIC_URL set.`);
+    if (TUNNEL_ENV_VARS.every((name) => setEnv(name, url))) {
+      say(
+        `Tunnel ${url} -> ${CONVEX_SITE_ORIGIN}; ${TUNNEL_ENV_VARS.join(" and ")} set.`
+      );
       say(
         "Vendor webhooks can reach signals now. GitHub App: bun run setup:github-app --update-webhook --public-url " +
           url
@@ -129,7 +137,7 @@ const setPublicUrl = async (url: string): Promise<void> => {
     await sleep(ENV_SET_RETRY_MS);
   }
   say(
-    "Couldn't set SIGNALS_PUBLIC_URL on the local deployment (convex env set failed)."
+    `Couldn't set ${TUNNEL_ENV_VARS.join(" / ")} on the local deployment (convex env set failed).`
   );
 };
 
@@ -138,11 +146,13 @@ const clearPublicUrl = (): void => {
   if (!tunnelUrl) {
     return;
   }
-  spawnSync("bunx", ["convex", "env", "remove", "SIGNALS_PUBLIC_URL"], {
-    cwd: backendDir,
-    stdio: "ignore",
-    timeout: ENV_REMOVE_TIMEOUT_MS,
-  });
+  for (const name of TUNNEL_ENV_VARS) {
+    spawnSync("bunx", ["convex", "env", "remove", name], {
+      cwd: backendDir,
+      stdio: "ignore",
+      timeout: ENV_REMOVE_TIMEOUT_MS,
+    });
+  }
   tunnelUrl = null;
 };
 

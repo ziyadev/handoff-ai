@@ -8,7 +8,7 @@
  * the Convex deployment of packages/backend. Secrets are never printed, except
  * with --print (which exists for production deployments).
  *
- * The App webhook (POST <public-url>/signals/github, events `workflow_run` and
+ * The App webhook (POST <public-url>/signals/github, events `workflow_run`, `check_suite`, `pull_request` and
  * `issues`) feeds signals. GitHub can't reach localhost, so it is only
  * activated with --public-url (e.g. the `bun run dev --tunnel` URL); its
  * secret becomes GITHUB_APP_WEBHOOK_SECRET. `--update-webhook` re-points an
@@ -53,7 +53,7 @@ Options:
   --public-url <url>
                     Public origin GitHub can reach (e.g. the URL printed by
                     \`bun run dev --tunnel\`). Activates the App webhook at
-                    <public-url>${WEBHOOK_PATH} (events workflow_run, issues).
+                    <public-url>${WEBHOOK_PATH} (events workflow_run, issues, check_suite, pull_request).
                     Without it the webhook is created inactive
   --update-webhook  Don't create an app: point the existing App's webhook
                     (GITHUB_APP_ID / _PRIVATE_KEY on Convex) at --public-url
@@ -183,10 +183,13 @@ export const buildManifest = (
     metadata: "read",
     issues: "write",
     checks: "read",
-    // `workflow_run` needs Actions read, `issues` needs Issues read.
+    // `workflow_run` needs Actions read, `issues` needs Issues read,
+    // `check_suite` needs Checks read, `pull_request` needs Pull requests.
     actions: "read",
   },
-  default_events: ["workflow_run", "issues"],
+  // check_suite + pull_request route CI and PR state back to threads
+  // (docs/threads-runtime-design.md, "GitHub").
+  default_events: ["workflow_run", "issues", "check_suite", "pull_request"],
 });
 
 const escapeHtml = (value: string): string =>
