@@ -2,7 +2,6 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
   ActivityIcon,
-  BellIcon,
   BotIcon,
   ChevronDownIcon,
   CircleUserIcon,
@@ -20,7 +19,8 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AppSidebar } from "#/components/app-sidebar.tsx";
 import { CommandPalette } from "#/components/command-palette.tsx";
-import { UserAvatar } from "#/components/entity-avatars.tsx";
+import { ConnectionBar } from "#/components/connection-bar.tsx";
+import { InboxBell } from "#/components/inbox/inbox-bell.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
 import { notBuiltYet, pageTitle } from "#/components/nav-items.ts";
@@ -63,10 +63,10 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import { counts, liveRuns, notifications } from "#/lib/mock-data.ts";
-import { sessionById } from "#/lib/mock-sessions.ts";
-import { threadFixture } from "#/lib/mock-thread-details/index.ts";
+import { counts, liveRuns } from "#/lib/mock-data.ts";
+import { useSessionDetail } from "#/lib/sessions.ts";
 import { useOrchestratorBySlug } from "#/lib/team.ts";
+import { keyFromParam } from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
@@ -99,7 +99,7 @@ const isAppPath = (pathname: string): pathname is AppPath =>
 
 // DESIGN.md 8.6: crumbs start on the gutter; below 640px only the page shows.
 // Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1); thread pages
-// get a "Threads" crumb and the (mock) thread key; a session workspace gets
+// get a "Threads" crumb and the thread key; a session workspace gets
 // "Threads / HND-88 / Fixer", the thread crumb linking back to the thread.
 const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
 const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
@@ -108,7 +108,7 @@ const ORCHESTRATOR_PATH = /^\/orchestrators\/(?<slug>[^/]+)/u;
 
 const crumbTitle = (pathname: string, threadId: string | undefined) => {
   if (threadId !== undefined) {
-    return threadFixture(threadId)?.detail.key ?? "Not found";
+    return keyFromParam(threadId) ?? "Not found";
   }
   return isAppPath(pathname) ? pageTitle[pathname] : "Home";
 };
@@ -128,7 +128,8 @@ const TopBreadcrumbs = () => {
   const threadId = THREAD_PATH.exec(pathname)?.groups?.id;
   const inThread = threadId !== undefined;
   const sessionId = SESSION_PATH.exec(pathname)?.groups?.id;
-  const session = sessionId ? sessionById(sessionId) : undefined;
+  const { session: sessionDetail } = useSessionDetail(sessionId);
+  const session = sessionDetail ?? undefined;
   const orchestratorSlug = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
   const { orchestrator, isPending: orchestratorPending } =
     useOrchestratorBySlug(orchestratorSlug ?? "");
@@ -202,7 +203,6 @@ const TopBreadcrumbs = () => {
   );
 };
 
-const markAllRead = () => notBuiltYet("Mark all read");
 const newProject = () => notBuiltYet("New project");
 const newAgent = () => notBuiltYet("New agent");
 const newView = () => notBuiltYet("New view");
@@ -248,80 +248,6 @@ const RunActivity = () => {
             <RunRow key={run.id} run={run} />
           ))}
         </ul>
-      </PopoverContent>
-    </Popover>
-  );
-};
-
-const NotificationsBell = () => {
-  const unread = notifications.filter((item) => item.unread).length;
-
-  return (
-    <Popover>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label={`Notifications, ${unread} unread`}
-              className="relative"
-              size="icon"
-              variant="ghost"
-            >
-              <BellIcon className="size-4" />
-              {unread > 0 && (
-                <span className="bg-primary ring-background absolute top-1.5 right-1.5 size-1.5 rounded-full ring-2" />
-              )}
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">Notifications</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-[360px] p-0">
-        <div className="border-divider flex items-center gap-2 border-b px-3.5 py-2.5">
-          <span className="text-base font-semibold">Inbox</span>
-          <span className="text-fg-3 text-xs tabular-nums">
-            {unread} unread
-          </span>
-          <Button
-            className="ml-auto"
-            onClick={markAllRead}
-            size="xs"
-            variant="ghost"
-          >
-            Mark all read
-          </Button>
-        </div>
-        <ul className="flex flex-col">
-          {notifications.map((item) => (
-            <li
-              className={cn(
-                "border-divider hover:bg-surface-2 flex items-start gap-3 border-t px-3.5 py-[11px] first:border-t-0",
-                item.unread &&
-                  "bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]"
-              )}
-              key={item.id}
-            >
-              <UserAvatar color={item.color} name={item.initials} size={22} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="truncate font-medium">{item.title}</span>
-                  <span className="text-fg-3 ml-auto shrink-0 text-xs">
-                    {item.time}
-                  </span>
-                </div>
-                <p className="text-fg-2 line-clamp-2 text-sm">{item.body}</p>
-              </div>
-              {item.unread ? (
-                <span className="bg-primary mt-1.5 size-1.5 shrink-0 rounded-full" />
-              ) : null}
-            </li>
-          ))}
-        </ul>
-        <div className="border-divider border-t px-3.5 py-2">
-          <Button asChild className="w-full" size="sm" variant="ghost">
-            <Link to="/inbox">Open inbox</Link>
-          </Button>
-        </div>
       </PopoverContent>
     </Popover>
   );
@@ -411,7 +337,7 @@ const TopBar = ({
       <SearchIcon className="size-4" />
     </Button>
     <RunActivity />
-    <NotificationsBell />
+    <InboxBell />
     <NewMenu onNewThread={onNewThread} />
     <ThemeToggle />
   </header>
@@ -509,6 +435,7 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
       />
       <SidebarInset className="min-h-0 min-w-0">
         <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+        <ConnectionBar />
         <div className="min-h-0 flex-1 overflow-auto">{children}</div>
         <MobileTabBar />
       </SidebarInset>

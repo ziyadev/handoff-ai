@@ -35,6 +35,7 @@ import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_ap
 import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.index'
 import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
+import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings/members'
 import { Route as AppSettingsPermissionsRouteImport } from './routes/_app/settings/permissions'
@@ -42,6 +43,7 @@ import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settin
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
 import { Route as AppSettingsWorkspaceRouteImport } from './routes/_app/settings/workspace'
+import { Route as AppSignalsRevealRouteImport } from './routes/_app/signals_.reveal'
 import { Route as AppThreadsIndexRouteImport } from './routes/_app/threads.index'
 import { Route as AppThreadsThreadIdRouteImport } from './routes/_app/threads.$threadId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -176,6 +178,11 @@ const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsApiTokensRoute = AppSettingsApiTokensRouteImport.update({
+  id: '/api-tokens',
+  path: '/api-tokens',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   id: '/appearance',
   path: '/appearance',
@@ -210,6 +217,11 @@ const AppSettingsWorkspaceRoute = AppSettingsWorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
   getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSignalsRevealRoute = AppSignalsRevealRouteImport.update({
+  id: '/signals_/reveal',
+  path: '/signals/reveal',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppThreadsIndexRoute = AppThreadsIndexRouteImport.update({
   id: '/threads/',
@@ -250,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -257,6 +270,7 @@ export interface FileRoutesByFullPath {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/orchestrators/': typeof AppOrchestratorsIndexRoute
@@ -286,6 +300,7 @@ export interface FileRoutesByTo {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -293,6 +308,7 @@ export interface FileRoutesByTo {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/orchestrators': typeof AppOrchestratorsIndexRoute
@@ -325,6 +341,7 @@ export interface FileRoutesById {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/settings/permissions': typeof AppSettingsPermissionsRoute
@@ -332,6 +349,7 @@ export interface FileRoutesById {
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
   '/_app/settings/workspace': typeof AppSettingsWorkspaceRoute
+  '/_app/signals_/reveal': typeof AppSignalsRevealRoute
   '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
@@ -364,6 +382,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/orchestrators/$orchestratorId'
     | '/sessions/$sessionId'
+    | '/settings/api-tokens'
     | '/settings/appearance'
     | '/settings/members'
     | '/settings/permissions'
@@ -371,6 +390,7 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/security'
     | '/settings/workspace'
+    | '/signals/reveal'
     | '/threads/$threadId'
     | '/api/auth/$'
     | '/orchestrators/'
@@ -400,6 +420,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/orchestrators/$orchestratorId'
     | '/sessions/$sessionId'
+    | '/settings/api-tokens'
     | '/settings/appearance'
     | '/settings/members'
     | '/settings/permissions'
@@ -407,6 +428,7 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/security'
     | '/settings/workspace'
+    | '/signals/reveal'
     | '/threads/$threadId'
     | '/api/auth/$'
     | '/orchestrators'
@@ -438,6 +460,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/_app/orchestrators/$orchestratorId'
     | '/_app/sessions/$sessionId'
+    | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
     | '/_app/settings/members'
     | '/_app/settings/permissions'
@@ -445,6 +468,7 @@ export interface FileRouteTypes {
     | '/_app/settings/profile'
     | '/_app/settings/security'
     | '/_app/settings/workspace'
+    | '/_app/signals_/reveal'
     | '/_app/threads/$threadId'
     | '/api/auth/$'
     | '/_app/orchestrators/'
@@ -651,6 +675,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/api-tokens': {
+      id: '/_app/settings/api-tokens'
+      path: '/api-tokens'
+      fullPath: '/settings/api-tokens'
+      preLoaderRoute: typeof AppSettingsApiTokensRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/appearance': {
       id: '/_app/settings/appearance'
       path: '/appearance'
@@ -700,6 +731,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsWorkspaceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/signals_/reveal': {
+      id: '/_app/signals_/reveal'
+      path: '/signals/reveal'
+      fullPath: '/signals/reveal'
+      preLoaderRoute: typeof AppSignalsRevealRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/threads/': {
       id: '/_app/threads/'
       path: '/threads'
@@ -725,6 +763,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppSettingsRouteChildren {
+  AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
   AppSettingsPermissionsRoute: typeof AppSettingsPermissionsRoute
@@ -736,6 +775,7 @@ interface AppSettingsRouteChildren {
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
   AppSettingsPermissionsRoute: AppSettingsPermissionsRoute,
@@ -764,6 +804,7 @@ interface AppRouteChildren {
   AppSignalsRoute: typeof AppSignalsRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
+  AppSignalsRevealRoute: typeof AppSignalsRevealRoute
   AppThreadsThreadIdRoute: typeof AppThreadsThreadIdRoute
   AppOrchestratorsIndexRoute: typeof AppOrchestratorsIndexRoute
   AppSessionsIndexRoute: typeof AppSessionsIndexRoute
@@ -784,6 +825,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSignalsRoute: AppSignalsRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,
+  AppSignalsRevealRoute: AppSignalsRevealRoute,
   AppThreadsThreadIdRoute: AppThreadsThreadIdRoute,
   AppOrchestratorsIndexRoute: AppOrchestratorsIndexRoute,
   AppSessionsIndexRoute: AppSessionsIndexRoute,

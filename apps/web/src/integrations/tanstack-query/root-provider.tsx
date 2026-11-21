@@ -7,9 +7,14 @@ import { convexUrl } from "#/lib/convex.ts";
 // queryKeyHashFn/queryFn. Created per router (per request on the server).
 // `expectAuth: true` holds Convex queries until the auth token is set, which
 // gives a seamless authenticated first render.
+// `initialAuthTokenReuse: true` keeps the server-rendered token once Convex
+// accepts it (a refresh is scheduled before it expires) instead of fetching a
+// fresh one straight away: that extra fetch re-ran every query on a second
+// Authenticate, and when it failed it cleared auth and stalled the page.
 export function getContext() {
   const convexQueryClient = new ConvexQueryClient(convexUrl, {
     expectAuth: true,
+    initialAuthTokenReuse: true,
   });
 
   const queryClient: QueryClient = new QueryClient({

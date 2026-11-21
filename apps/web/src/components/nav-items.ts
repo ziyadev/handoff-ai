@@ -23,7 +23,8 @@ export type SettingsPath =
   | "/settings/security"
   | "/settings/workspace"
   | "/settings/members"
-  | "/settings/permissions";
+  | "/settings/permissions"
+  | "/settings/api-tokens";
 
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
@@ -114,6 +115,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/workspace": "General",
   "/settings/members": "Members",
   "/settings/permissions": "Permissions",
+  "/settings/api-tokens": "API tokens",
 };
 
 /** Placeholder action for things that don't exist yet. */

@@ -1,5 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-
 import {
   ArrowLeftRightIcon,
   HandIcon,
@@ -41,11 +41,11 @@ import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
 import type { ThreadStatus } from "#/lib/mock-data.ts";
-import { recentThreads } from "#/lib/mock-data.ts";
 import { useOrchestrators } from "#/lib/mock-orchestrator-store.ts";
-import { mockSessionList } from "#/lib/mock-sessions.ts";
+import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
+import { threadListQuery, threadParam } from "#/lib/threads.ts";
 
 // The palette's entries live in one source (DESIGN.md 8.7) so the global ⌘K
 // dialog and the Home composer's inline results (DESIGN.md 12) never drift.
@@ -87,6 +87,8 @@ interface PaletteActions {
 }
 
 /** Every palette entry, grouped. Item `run` handlers don't close anything. */
+const RECENT_THREADS = 8;
+
 export const usePaletteGroups = ({
   onNewThread,
   onOpenShortcuts,
@@ -96,6 +98,8 @@ export const usePaletteGroups = ({
   const { selectTheme } = useAppearanceSettings();
   const { toggleSidebar } = useSidebar();
   const orchestrators = useOrchestrators();
+  const { sessions } = useWorkspaceSessions();
+  const { data: threads } = useQuery(threadListQuery);
 
   return useMemo(
     () => [
@@ -204,16 +208,14 @@ export const usePaletteGroups = ({
       {
         id: "sessions",
         heading: "Session workspaces",
-        items: mockSessionList
-          .filter((session) =>
-            ["running", "waiting", "paused"].includes(session.state)
-          )
+        items: sessions
+          .filter((session) => isLive(session.state))
           .map((session) => ({
             id: `workspace-${session.id}`,
             label: `Open session workspace: ${session.agent}`,
             icon: Maximize2Icon,
             meta: session.thread.key,
-            search: `${session.role} ${session.thread.title} ${session.repo}`,
+            search: `${session.role} ${session.thread.title} ${session.branch ?? ""}`,
             run: () =>
               navigate({
                 to: "/sessions/$sessionId",
@@ -224,13 +226,17 @@ export const usePaletteGroups = ({
       {
         id: "threads",
         heading: "Recent threads",
-        items: recentThreads.map((thread) => ({
+        items: (threads ?? []).slice(0, RECENT_THREADS).map((thread) => ({
           id: `thread-${thread.key}`,
           label: thread.title,
           meta: thread.key,
           status: thread.status,
-          search: thread.key,
-          run: () => navigate({ to: "/threads" }),
+          search: `${thread.key} ${thread.repoFullName ?? ""}`,
+          run: () =>
+            navigate({
+              to: "/threads/$threadId",
+              params: { threadId: threadParam(thread.key) },
+            }),
         })),
       },
       {
@@ -324,7 +330,9 @@ export const usePaletteGroups = ({
       orchestrators,
       onOpenShortcuts,
       selectTheme,
+      sessions,
       setPreference,
+      threads,
       toggleSidebar,
     ]
   );

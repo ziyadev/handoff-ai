@@ -5,9 +5,9 @@
 import { useMemo } from "react";
 import type { DisplayUser } from "#/lib/auth-user.ts";
 import { useCurrentUser } from "#/lib/auth-user.ts";
-import type { HumanParticipant, Participant } from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
 import { participantById } from "#/lib/mock-threads.ts";
+import type { HumanParticipant, Participant } from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 export interface Viewer {
   firstName: string;

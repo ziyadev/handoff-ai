@@ -1,11 +1,10 @@
-// MOCK: dev-only sanity checks that the hand-written mocks (home, inbox,
+// MOCK: dev-only sanity checks that the hand-written mocks (home,
 // signals, decisions) agree with the thread fixtures in
 // lib/mock-thread-details/. Each failed rule logs a console.assert message;
 // nothing throws. Imported for its side effect in development only.
 
 import type { ThreadStatus } from "#/lib/mock-data.ts";
 import { needsYou, signalsToday } from "#/lib/mock-home.ts";
-import { mockInbox } from "#/lib/mock-inbox.ts";
 import { recentDecisions } from "#/lib/mock-orchestrator.ts";
 import { orchestratorById } from "#/lib/mock-orchestrators.ts";
 import { mockSignals } from "#/lib/mock-signals.ts";
@@ -101,9 +100,6 @@ const checkReferences = (): void => {
     if (signal.threadId) {
       assertThreadRef(`signalsToday ${signal.id}`, signal.threadId);
     }
-  }
-  for (const item of mockInbox) {
-    assertThreadRef(`inbox ${item.id}`, item.threadId, item.authorId);
   }
   for (const signal of mockSignals) {
     const { thread, routedTo } = signal.decision;

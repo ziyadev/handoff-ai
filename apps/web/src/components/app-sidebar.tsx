@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
@@ -42,7 +43,12 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
+import { badgeText, inboxCountsQuery } from "#/lib/inbox.ts";
 import { counts } from "#/lib/mock-data.ts";
+import { isLive } from "#/lib/sessions.ts";
+import { signalStatsQuery } from "#/lib/signals.ts";
+import { threadListQuery, workspaceSessionsQuery } from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
 interface AppSidebarProps extends UserMenuProps {
   onNewThread: () => void;
@@ -55,12 +61,43 @@ type Badge =
   | { kind: "live"; value: number }
   | { kind: "alert" };
 
-const badgeFor: Partial<Record<NavItem["to"], Badge>> = {
-  "/inbox": { kind: "unread", value: counts.inbox },
-  "/my-threads": { kind: "count", value: counts.myThreads },
-  "/signals": { kind: "count", value: counts.newSignals },
-  "/sessions": { kind: "live", value: counts.activeRuns },
-  "/harnesses": counts.harnessDisconnected ? { kind: "alert" } : undefined,
+type Badges = Partial<Record<NavItem["to"], Badge>>;
+
+const CLOSED_THREADS = new Set(["done", "failed", "cancelled"]);
+
+/**
+ * Sidebar counts: open threads you opened, open signals and running
+ * sessions and the inbox are live (Convex); the harness alert is still mock.
+ */
+const useBadges = (): Badges => {
+  const { data: threads } = useQuery(threadListQuery);
+  const { data: sessions } = useQuery(workspaceSessionsQuery);
+  const { data: stats } = useQuery(signalStatsQuery);
+  const { data: members } = useQuery(membersQuery);
+  const { data: inbox } = useQuery(inboxCountsQuery);
+  const viewerId = members?.members.find((member) => member.isViewer)?.userId;
+  const mine = (threads ?? []).filter(
+    (thread) =>
+      viewerId !== undefined &&
+      thread.createdBy === viewerId &&
+      !CLOSED_THREADS.has(thread.status)
+  ).length;
+  const live = (sessions ?? []).filter((session) =>
+    isLive(session.state)
+  ).length;
+  return {
+    "/inbox":
+      inbox && inbox.unread > 0
+        ? { kind: "unread", value: inbox.unread }
+        : undefined,
+    "/my-threads": mine > 0 ? { kind: "count", value: mine } : undefined,
+    "/signals":
+      stats && stats.open > 0
+        ? { kind: "count", value: stats.open }
+        : undefined,
+    "/sessions": { kind: "live", value: live },
+    "/harnesses": counts.harnessDisconnected ? { kind: "alert" } : undefined,
+  };
 };
 
 const NavBadge = ({ badge }: { badge: Badge }) => {
@@ -68,7 +105,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
     case "unread":
       return (
         <span className="bg-primary text-2xs text-primary-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
-          {badge.value}
+          {badgeText(badge.value)}
         </span>
       );
     case "count":
@@ -129,7 +166,7 @@ const shortcutTooltip = (item: NavItem) => ({
 
 const NavEntry = ({ item }: { item: NavItem }) => {
   const { pathname } = useLocation();
-  const badge = badgeFor[item.to];
+  const badge = useBadges()[item.to];
 
   return (
     <SidebarMenuItem>
