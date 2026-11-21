@@ -21,6 +21,7 @@ import { withCleanEnv } from "./claude.ts";
 import type { Parsed } from "./repo-prep-spec.ts";
 import { AGENT_HOME, WORKDIR } from "./repo-prep-spec.ts";
 import { isToken, parseRunnerRef } from "./run-spec.ts";
+import { parseHistorySeed } from "./transcript-spec.ts";
 import type { Owner } from "./types.ts";
 
 export const CLAUDE_CONFIG_DIR = `${AGENT_HOME}/.claude`;
@@ -52,6 +53,8 @@ export interface RemoteControlStartInput extends Owner {
   driverUserId: string;
   /** Fresh installation token (the end of Remote Control pushes with it). */
   gitToken?: string;
+  /** Session history summary, for a conversation that must start over. */
+  historySeed?: string;
   /** Shown in the claude.ai session list. */
   name: string;
   runnerName: string;
@@ -91,7 +94,11 @@ export const parseRemoteControlStart = (
   if (!ref.ok) {
     return ref;
   }
-  const { driverUserId, name, gitToken } = body as Record<string, unknown>;
+  const { driverUserId, name, gitToken, historySeed } = body as Record<
+    string,
+    unknown
+  >;
+  const seed = parseHistorySeed(historySeed);
   const validDriver =
     typeof driverUserId === "string" &&
     driverUserId.length > 0 &&
@@ -111,6 +118,7 @@ export const parseRemoteControlStart = (
       driverUserId,
       name: remoteControlName(name),
       ...(token.value ? { gitToken: token.value } : {}),
+      ...(seed ? { historySeed: seed } : {}),
     },
   };
 };
@@ -412,7 +420,9 @@ export const remoteControlEnv = (
  */
 export const launchCommand = (
   cliSessionId: string | undefined,
-  name: string
+  name: string,
+  /** A new conversation's first prompt (the session history summary). */
+  initialPrompt?: string
 ): string[] => {
   if (cliSessionId !== undefined && !CLI_SESSION_ID.test(cliSessionId)) {
     throw new Error("Invalid CLI session id.");
@@ -435,6 +445,7 @@ export const launchCommand = (
       "--remote-control",
       remoteControlName(name),
       "--dangerously-skip-permissions",
+      ...(initialPrompt && !cliSessionId ? ["--", initialPrompt] : []),
     ]),
   ];
 };

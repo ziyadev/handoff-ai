@@ -150,6 +150,16 @@ import {
 import type { TurnSummary } from "./run-stream.ts";
 import { createTurnParser, headAndTail, turnCommand } from "./run-stream.ts";
 import { CONFLICTING_ENV } from "./tokens.ts";
+import {
+  conversationPlan,
+  isCliSessionId,
+  seededPrompt,
+  transcriptArchiveCommand,
+  transcriptChangedCommand,
+  transcriptKey,
+  transcriptPresentCommand,
+  transcriptRestoreCommand,
+} from "./transcript-spec.ts";
 import type {
   Account,
   Owner,
@@ -203,6 +213,9 @@ const RC_PANE_TAIL = 600;
 const RC_LEASE = RC_LEASE_KEY;
 const RC_LEASE_SLACK_MS = 10 * 60 * 1000;
 const RC_COMMIT_PROMPT = "Remote Control session";
+/** The first prompt of a new Remote Control conversation with history. */
+const RC_SEED_INSTRUCTION =
+  "Reply with one short line saying you have this context, then wait for the person's instructions.";
 /** A turn waits this long for someone else's Claude login refresh. */
 const CLAUDE_WAIT_MS = 90_000;
 const CLAUDE_WAIT_POLL_MS = 5000;
@@ -256,11 +269,18 @@ interface SessionState {
   cliCostUsd?: number;
   cliSessionId?: string;
   /**
+   * The session had a CLI conversation that couldn't be restored: the next
+   * one starts with `historySeed` (cleared once a new one exists).
+   */
+  conversationLost?: boolean;
+  /**
    * A Remote Control login file may be in the container: nothing else runs
    * until it is deleted (`prepare` deletes it first).
    */
   credentialsOnDisk?: boolean;
   harnessId: TokenHarnessId;
+  /** Convex's summary of the session, for a conversation that restarts. */
+  historySeed?: string;
   /** The running turn's prompt (off the queue), until the turn ends. */
   inFlight?: InFlightTurn;
   instance: PrepInstance;
@@ -432,12 +452,14 @@ const suspendedState = (
     ...rest
   } = current;
   const kept = snapshot?.transcripts === true;
+  // Claude Code's transcript is also in R2: the next start restores it.
+  const keepId = kept || current.harnessId === "claude-code";
   return {
     ...rest,
     status: "suspended",
     ready: false,
-    ...(kept && cliSessionId ? { cliSessionId } : {}),
-    ...(kept && cliCostUsd !== undefined ? { cliCostUsd } : {}),
+    ...(keepId && cliSessionId ? { cliSessionId } : {}),
+    ...(keepId && cliCostUsd !== undefined ? { cliCostUsd } : {}),
     queue: queueAfterSuspend({
       harnessId: current.harnessId,
       queue: current.queue,
@@ -708,8 +730,12 @@ export class RunSession {
   /** Seals a fresh git token / MCP servers a request brought. */
   private async storeSecrets(
     state: SessionState,
-    input: { gitToken?: string; mcpServers?: McpServer[] }
+    input: { gitToken?: string; historySeed?: string; mcpServers?: McpServer[] }
   ): Promise<void> {
+    if (input.historySeed) {
+      const { historySeed } = input;
+      this.update((current) => ({ ...current, historySeed }));
+    }
     if (!(input.gitToken || input.mcpServers)) {
       return;
     }
@@ -809,7 +835,10 @@ export class RunSession {
    * clones the work branch and starts a new CLI conversation.
    */
   private reopen(state: SessionState): SessionState {
-    const kept = state.suspendSnapshot?.transcripts === true;
+    // Claude Code's transcript is also in R2: the next start restores it.
+    const kept =
+      state.suspendSnapshot?.transcripts === true ||
+      state.harnessId === "claude-code";
     const next =
       this.update((current) => {
         const {
@@ -1303,9 +1332,20 @@ export class RunSession {
       await runWithTimeout(container, killCommand(), {
         timeoutMs: RC_COMMAND_TIMEOUT_MS,
       });
+      const latestState = this.load();
+      const seed =
+        !cliSessionId &&
+        (latestState?.conversationLost === true ||
+          (latestState?.turns ?? 0) > 0)
+          ? latestState?.historySeed
+          : undefined;
       const launch = await runWithTimeout(
         container,
-        launchCommand(cliSessionId, rc.name),
+        launchCommand(
+          cliSessionId,
+          rc.name,
+          seed ? seededPrompt(seed, RC_SEED_INSTRUCTION) : undefined
+        ),
         {
           env: remoteControlEnv(secrets.env, CONFLICTING_ENV),
           timeoutMs: RC_COMMAND_TIMEOUT_MS,
@@ -1443,7 +1483,7 @@ export class RunSession {
       return;
     }
     this.update((current) => {
-      const { cliCostUsd: _other, ...rest } = current;
+      const { cliCostUsd: _other, conversationLost: _found, ...rest } = current;
       return { ...rest, cliSessionId: id };
     });
   }
@@ -1523,6 +1563,7 @@ export class RunSession {
       return;
     }
     holdInMemory(container);
+    await this.saveTranscript(container, true);
     const state = this.load();
     if (state?.remoteControl) {
       try {
@@ -1634,6 +1675,7 @@ export class RunSession {
       const container = getContainer(this.ctx);
       if (container.running) {
         await quitRemoteControl(container);
+        await this.saveTranscript(container);
       }
       const returned = await this.returnCredentials(container, state, rc);
       credentialsLost = returned.lost;
@@ -2090,6 +2132,8 @@ export class RunSession {
         signal,
         secretList
       );
+      // Kept after every turn: a dead container loses at most the next one.
+      await this.saveTranscript(getContainer(this.ctx));
       if (signal.aborted) {
         return "aborted";
       }
@@ -2273,8 +2317,13 @@ export class RunSession {
     if (!resumed) {
       await this.checkoutRepo(container, state, secrets, clean);
     }
-    const keepConversation = resumed && state.suspendSnapshot?.transcripts;
-    // A fresh container has no CLI history unless the suspend saved it.
+    // The CLI conversation: from the snapshot, else from R2; a new one
+    // (seeded with the session's history) only when neither has it.
+    const keepConversation = await this.restoreConversation(
+      container,
+      state,
+      resumed && state.suspendSnapshot?.transcripts === true
+    );
     const ready = this.update((current) => {
       const {
         cliSessionId,
@@ -2282,11 +2331,13 @@ export class RunSession {
         suspendSnapshot: _restored,
         ...rest
       } = current;
+      const lost = cliSessionId !== undefined && !keepConversation;
       return {
         ...rest,
         ready: true,
         ...(keepConversation && cliSessionId ? { cliSessionId } : {}),
         ...(keepConversation && cliCostUsd !== undefined ? { cliCostUsd } : {}),
+        ...(lost ? { conversationLost: true } : {}),
       };
     });
     // Restored: drop it. A suspend that just began (it aborts first, then
@@ -2297,6 +2348,128 @@ export class RunSession {
     if (ready && !ready.startedNotified) {
       this.update((current) => ({ ...current, startedNotified: true }));
       this.post(ready, { event: "started" });
+    }
+  }
+
+  /**
+   * Whether the session's CLI conversation is in this fresh container:
+   * restored with the snapshot, or (Claude Code) from its R2 transcript.
+   */
+  private async restoreConversation(
+    container: Container,
+    state: SessionState,
+    fromSnapshot: boolean
+  ): Promise<boolean> {
+    const id = state.cliSessionId;
+    if (state.harnessId !== "claude-code" || !isCliSessionId(id)) {
+      return fromSnapshot;
+    }
+    const present = async (): Promise<boolean> => {
+      const check = await runWithTimeout(
+        container,
+        transcriptPresentCommand(id),
+        { timeoutMs: TRANSCRIPTS_TIMEOUT_MS }
+      );
+      return check.exitCode === 0 && !check.timedOut;
+    };
+    const inContainer = await present();
+    let inStore = false;
+    if (!inContainer) {
+      const object = await this.env.REPO_SNAPSHOTS.get(
+        transcriptKey(state, id)
+      );
+      inStore = object !== null;
+      if (object) {
+        const restored = await runWithTimeout(
+          container,
+          transcriptRestoreCommand(),
+          {
+            env: { HOME: AGENT_HOME },
+            stdin: object.body,
+            timeoutMs: TRANSCRIPTS_TIMEOUT_MS,
+          }
+        );
+        if (restored.exitCode !== 0 || restored.timedOut) {
+          logWarning(
+            `run transcript restore failed (exit ${restored.exitCode}):`,
+            cleanLog(restored.stderr, [], LOG_TAIL)
+          );
+        }
+      }
+    }
+    const plan = conversationPlan({
+      cliSessionId: id,
+      hadConversation: true,
+      inContainer,
+      inStore,
+    });
+    return plan === "resume" || (plan === "restore" && (await present()));
+  }
+
+  /**
+   * Uploads the session's current CLI transcript to R2 (Claude Code only;
+   * transcript paths only, never credentials). `onlyIfChanged`: skipped
+   * when nothing changed since the last upload. Best effort.
+   */
+  private async saveTranscript(
+    container: Container,
+    onlyIfChanged = false
+  ): Promise<void> {
+    const state = this.load();
+    const id = state?.cliSessionId;
+    if (
+      !(
+        state &&
+        state.harnessId === "claude-code" &&
+        isCliSessionId(id) &&
+        container.running
+      )
+    ) {
+      return;
+    }
+    const key = transcriptKey(state, id);
+    try {
+      if (onlyIfChanged) {
+        const changed = await runWithTimeout(
+          container,
+          transcriptChangedCommand(id),
+          { timeoutMs: TRANSCRIPTS_TIMEOUT_MS }
+        );
+        if (changed.stdout.trim() !== "changed") {
+          return;
+        }
+      }
+      const paths = await transcriptPaths(container, state);
+      if (paths.length === 0) {
+        return;
+      }
+      const result = await runStreaming<StagedUpload>(
+        container,
+        transcriptArchiveCommand(id, paths),
+        {
+          stderr: "pipe",
+          timeoutMs: TRANSCRIPTS_TIMEOUT_MS,
+          consume: (stdout) =>
+            stageMultipartUpload(this.env.REPO_SNAPSHOTS, key, stdout),
+        }
+      );
+      const upload = result.value;
+      if (
+        result.timedOut ||
+        result.exitCode !== 0 ||
+        result.consumeError !== undefined ||
+        !upload
+      ) {
+        await upload?.abort();
+        logWarning(
+          `run transcript upload failed (exit ${result.exitCode}):`,
+          cleanLog(result.stderrTail, [], LOG_TAIL)
+        );
+        return;
+      }
+      await upload.complete();
+    } catch (error) {
+      logWarning("run transcript upload failed:", errorMessage(error));
     }
   }
 
@@ -2446,9 +2619,16 @@ export class RunSession {
       secrets.mcpServers ?? [],
       secretList
     );
+    // A conversation that had to start over gets the session's history.
+    const firstOfNew =
+      !presetId &&
+      (state.conversationLost === true || turn > 1) &&
+      state.historySeed;
     const spec = turnCommand({
       harnessId: state.harnessId,
-      prompt,
+      prompt: firstOfNew
+        ? seededPrompt(state.historySeed ?? "", prompt)
+        : prompt,
       token,
       repoEnv: secrets.env,
       extraArgs: mcpArgs,
@@ -2494,10 +2674,11 @@ export class RunSession {
         : undefined;
     const costUsd = turnCostUsd(summary.costUsd, previousTotal);
     this.update((current) => {
-      const { cliCostUsd: _old, ...rest } = current;
+      const { cliCostUsd: _old, conversationLost, ...rest } = current;
       return {
         ...rest,
         ...(sessionId ? { cliSessionId: sessionId } : {}),
+        ...(conversationLost && !sessionId ? { conversationLost } : {}),
         ...(summary.costUsd === undefined
           ? {}
           : { cliCostUsd: summary.costUsd }),

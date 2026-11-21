@@ -20,6 +20,7 @@ import {
   WORKDIR,
 } from "./repo-prep-spec.ts";
 import { MAX_TOKEN_LENGTH } from "./tokens.ts";
+import { parseHistorySeed } from "./transcript-spec.ts";
 import type { Owner, TokenHarnessId } from "./types.ts";
 import { isTokenHarnessId } from "./types.ts";
 
@@ -59,6 +60,8 @@ export interface RunStartInput extends Owner {
 export interface RunMessageInput extends Owner {
   /** Optional fresh installation token (they expire after an hour). */
   gitToken?: string;
+  /** Session history summary, for a conversation that must start over. */
+  historySeed?: string;
   /** Fresh MCP servers (OAuth tokens expire); absent = keep the stored ones. */
   mcpServers?: McpServer[];
   runnerName: string;
@@ -77,6 +80,8 @@ export type RunSuspendInput = RunStopInput;
 export interface RunResumeInput extends RunStopInput {
   /** Optional fresh installation token (a fallback clone may need it). */
   gitToken?: string;
+  /** Session history summary, for a conversation that must start over. */
+  historySeed?: string;
 }
 
 /** Why a session was suspended: Convex asked, or 30 min without turns. */
@@ -377,7 +382,11 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
   if (!ref.ok) {
     return ref;
   }
-  const { text, gitToken, mcpServers } = body as Record<string, unknown>;
+  const { text, gitToken, mcpServers, historySeed } = body as Record<
+    string,
+    unknown
+  >;
+  const seed = parseHistorySeed(historySeed);
   if (!isPromptText(text)) {
     return fail(`text must be 1-${MAX_PROMPT_LENGTH} characters.`);
   }
@@ -396,6 +405,7 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
       text,
       ...(gitToken ? { gitToken } : {}),
       ...(servers ? { mcpServers: servers.value } : {}),
+      ...(seed ? { historySeed: seed } : {}),
     },
   };
 };
@@ -414,13 +424,18 @@ export const parseRunResume = (body: unknown): Parsed<RunResumeInput> => {
   if (!ref.ok) {
     return ref;
   }
-  const { gitToken } = body as Record<string, unknown>;
+  const { gitToken, historySeed } = body as Record<string, unknown>;
   if (gitToken !== undefined && !isToken(gitToken)) {
     return fail("Invalid gitToken.");
   }
+  const seed = parseHistorySeed(historySeed);
   return {
     ok: true,
-    value: { ...ref.value, ...(gitToken ? { gitToken } : {}) },
+    value: {
+      ...ref.value,
+      ...(gitToken ? { gitToken } : {}),
+      ...(seed ? { historySeed: seed } : {}),
+    },
   };
 };
 

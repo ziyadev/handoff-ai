@@ -65,6 +65,9 @@ let mutations: string[];
 const actionCtx = () => ({
   runQuery: (ref: never, args: unknown) => {
     const name = getFunctionName(ref);
+    if (name === "threadRuns:historySeedFor") {
+      return handlerOf(threadRuns.historySeedFor)({ db }, args);
+    }
     if (name !== "threadRuns:runHandle") {
       throw new Error(`unexpected query ${name}`);
     }

@@ -454,6 +454,8 @@ export const messageRunRequest = async (
   run: {
     /** Fresh installation token (they expire); absent = keep the session's. */
     gitToken?: string;
+    /** Session history, for a conversation that has to start over. */
+    historySeed?: string;
     /** Fresh MCP servers (tokens expire); absent = keep the session's. */
     mcpServers?: WorkerMcpServer[];
     runnerName: string;
@@ -491,6 +493,8 @@ export const startRemoteControlRequest = async (
     driverUserId: string;
     /** Fresh installation token for the push after Remote Control. */
     gitToken?: string;
+    /** Session history, for a conversation that has to start over. */
+    historySeed?: string;
     name: string;
     runnerName: string;
     sessionId: string;
@@ -533,7 +537,12 @@ export const isDefiniteRefusal = (error: unknown): boolean =>
 /** Brings a suspended session's container back (`resumed` callback). */
 export const resumeRunRequest = async (
   identity: WorkerIdentity,
-  run: { gitToken?: string; runnerName: string; sessionId: string }
+  run: {
+    gitToken?: string;
+    historySeed?: string;
+    runnerName: string;
+    sessionId: string;
+  }
 ): Promise<void> => {
   await callWorker("POST", "/run/resume", { ...identity, ...run });
 };

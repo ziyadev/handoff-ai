@@ -46,6 +46,7 @@ import type * as harnessModels from "../harnessModels.js";
 import type * as harnessProtocol from "../harnessProtocol.js";
 import type * as harnessWorker from "../harnessWorker.js";
 import type * as harnesses from "../harnesses.js";
+import type * as historySeed from "../historySeed.js";
 import type * as home from "../home.js";
 import type * as homeModel from "../homeModel.js";
 import type * as http from "../http.js";
@@ -179,6 +180,7 @@ declare const fullApi: ApiFromModules<{
   harnessProtocol: typeof harnessProtocol;
   harnessWorker: typeof harnessWorker;
   harnesses: typeof harnesses;
+  historySeed: typeof historySeed;
   home: typeof home;
   homeModel: typeof homeModel;
   http: typeof http;

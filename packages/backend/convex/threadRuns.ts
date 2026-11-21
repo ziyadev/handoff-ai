@@ -30,6 +30,8 @@ import {
   WorkerError,
   workerConfigured,
 } from "./harnessWorker";
+import type { SeedItem } from "./historySeed";
+import { buildHistorySeed } from "./historySeed";
 import { notifyPrReady } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
 import { endRemoteControl, failSession } from "./sessions";
@@ -484,6 +486,64 @@ export const runHandle = internalQuery({
   },
 });
 
+/** Transcript items a history seed looks at (newest). */
+const SEED_ITEMS = 200;
+
+/**
+ * The session's history summary (historySeed.ts), sent with every start
+ * of an existing session: the runtime uses it only when the worker's CLI
+ * conversation can't be restored and a new one starts.
+ */
+export const historySeedFor = internalQuery({
+  args: { sessionId: v.id("sessions") },
+  returns: v.string(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const thread = session
+      ? await ctx.db.get("threads", session.threadId)
+      : null;
+    if (!(session && thread)) {
+      return "";
+    }
+    const items = await ctx.db
+      .query("sessionItems")
+      .withIndex("by_sessionId_and_seq", (q) => q.eq("sessionId", sessionId))
+      .order("desc")
+      .take(SEED_ITEMS);
+    const lastDriven = session.driverCommits?.at(-1)?.sha;
+    const lastCommit = session.ci?.headSha ?? lastDriven;
+    return buildHistorySeed({
+      agentKey: session.agentKey,
+      task: session.task,
+      threadKey: threadKey(thread.number),
+      threadTitle: thread.title,
+      items: items.reverse().map(toSeedItem),
+      ...(session.branch ? { branch: session.branch } : {}),
+      ...(session.prUrl ? { prUrl: session.prUrl } : {}),
+      ...(lastCommit ? { lastCommit } : {}),
+    });
+  },
+});
+
+const toSeedItem = (item: Doc<"sessionItems">): SeedItem => {
+  switch (item.type) {
+    case "message":
+      return { type: "message", authorId: item.authorId, text: item.text };
+    case "tool-call":
+      return { type: "tool-call", tool: item.tool, command: item.command };
+    case "tool-result":
+      return {
+        type: "tool-result",
+        output: item.output,
+        ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+      };
+    case "thought":
+      return { type: "thought", text: item.text };
+    default:
+      return { type: "review" };
+  }
+};
+
 /** A follow-up the runtime refused: tell the thread, flag the agent. */
 export const noteDeliveryFailure = internalMutation({
   args: { sessionId: v.id("sessions"), error: v.string() },
@@ -559,6 +619,10 @@ export const messageRun = internalAction({
         workerMcpForSession(ctx, sessionId),
         freshGitToken(sessionId, handle.git),
       ]);
+      const historySeed: string = await ctx.runQuery(
+        internal.threadRuns.historySeedFor,
+        { sessionId }
+      );
       await messageRunRequest(
         { organizationId: handle.organizationId, userId: handle.runAsUserId },
         {
@@ -567,6 +631,7 @@ export const messageRun = internalAction({
           text,
           mcpServers,
           ...(gitToken ? { gitToken } : {}),
+          ...(historySeed ? { historySeed } : {}),
         }
       );
     } catch (error) {
@@ -673,12 +738,17 @@ export const resumeRun = internalAction({
     }
     try {
       const gitToken = await freshGitToken(sessionId, handle.git);
+      const historySeed: string = await ctx.runQuery(
+        internal.threadRuns.historySeedFor,
+        { sessionId }
+      );
       await resumeRunRequest(
         { organizationId: handle.organizationId, userId: handle.runAsUserId },
         {
           runnerName: handle.runnerName,
           sessionId,
           ...(gitToken ? { gitToken } : {}),
+          ...(historySeed ? { historySeed } : {}),
         }
       );
     } catch (error) {
@@ -828,6 +898,10 @@ export const startRemoteControlRun = internalAction({
     }
     try {
       const gitToken = await freshGitToken(sessionId, handle.git);
+      const historySeed: string = await ctx.runQuery(
+        internal.threadRuns.historySeedFor,
+        { sessionId }
+      );
       await startRemoteControlRequest(
         { organizationId: handle.organizationId, userId: handle.runAsUserId },
         {
@@ -836,6 +910,7 @@ export const startRemoteControlRun = internalAction({
           driverUserId,
           name,
           ...(gitToken ? { gitToken } : {}),
+          ...(historySeed ? { historySeed } : {}),
         }
       );
     } catch (error) {

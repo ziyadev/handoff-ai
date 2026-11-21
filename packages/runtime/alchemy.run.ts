@@ -19,6 +19,12 @@ import type {
 const DAY_S = 24 * 60 * 60;
 /** Suspended sessions older than this resume from a fresh clone instead. */
 const SESSION_SNAPSHOT_MAX_AGE_S = 30 * DAY_S;
+/**
+ * Worker CLI transcripts (`session-transcripts/v1/...`), rewritten after
+ * every turn: kept this long after the last write (the conversation a
+ * restarted session reattaches to).
+ */
+const SESSION_TRANSCRIPT_MAX_AGE_S = 180 * DAY_S;
 
 export const Harness = Cloudflare.Container("Harness", {
   schedulingPolicy: "durable_object",
@@ -41,8 +47,8 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
       containers: [Harness],
     }),
     // Repository sandbox snapshots (zstd tars of /home/agent), newest only.
-    // Also suspended run sessions (`session-snapshots/v1/...`): deleted on
-    // stop or resume; the age rule catches ones a lost stop left behind.
+    // Also run sessions' workspaces (`session-snapshots/v1/...`, 30 days)
+    // and their CLI transcripts (`session-transcripts/v1/...`, 180 days).
     REPO_SNAPSHOTS: Cloudflare.R2.Bucket("RepoSnapshots", {
       lifecycleRules: [
         {
@@ -50,6 +56,16 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
           prefix: "session-snapshots/",
           deleteObjectsTransition: {
             condition: { type: "Age", maxAge: SESSION_SNAPSHOT_MAX_AGE_S },
+          },
+          abortMultipartUploadsTransition: {
+            condition: { type: "Age", maxAge: DAY_S },
+          },
+        },
+        {
+          id: "expire-session-transcripts",
+          prefix: "session-transcripts/",
+          deleteObjectsTransition: {
+            condition: { type: "Age", maxAge: SESSION_TRANSCRIPT_MAX_AGE_S },
           },
           abortMultipartUploadsTransition: {
             condition: { type: "Age", maxAge: DAY_S },
