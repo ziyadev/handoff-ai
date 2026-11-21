@@ -1,123 +1,98 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
 import { useCallback } from "react";
-import { toast } from "sonner";
 import { z } from "zod";
-import { RoleCard } from "#/components/agent-roles/role-card.tsx";
+import {
+  RoleCard,
+  RoleCardSkeleton,
+} from "#/components/agent-roles/role-card.tsx";
+import { TeamAvatar } from "#/components/agent-roles/role-parts.tsx";
 import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
 import { AppPage } from "#/components/app-page.tsx";
 import { LogoTile } from "#/components/brand/logo.tsx";
-import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
-import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import type { AgentRole } from "#/lib/mock-agent-roles.ts";
-import { NEW_ROLE_ID } from "#/lib/mock-agent-roles.ts";
-import {
-  saveRole,
-  useAgentRoles,
-  useOrchestrators,
-} from "#/lib/mock-orchestrator-store.ts";
-import type { Orchestrator } from "#/lib/mock-orchestrators.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { seo } from "#/lib/seo.ts";
+import {
+  agentRolesQuery,
+  orchestratorsQuery,
+  useAgentRoles,
+  useCanManageTeam,
+  useOrchestrators,
+} from "#/lib/team.ts";
+import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
+import { NEW_ROLE_ID } from "#/lib/team-types.ts";
+import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/agents")({
-  // `?role=<id>` opens the role sheet (deep-linkable); `?role=new` creates
-  // one, and `&owner=<orchestrator id>` puts it on that orchestrator's team.
+  // `?role=<slug>` opens the role sheet (deep-linkable); `?role=new` creates
+  // one, and `&owner=<orchestrator slug>` puts it on that orchestrator's team.
   validateSearch: z.object({
     role: z.string().optional(),
     owner: z.string().optional(),
   }),
+  // Preload so the page (and its edit controls) paint without a flash.
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(orchestratorsQuery),
+      context.queryClient.ensureQueryData(agentRolesQuery),
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+    ]),
   head: () => ({ meta: seo({ title: "Agent roles" }) }),
   component: AgentRolesPage,
 });
 
-const PERCENT = 100;
+const SKELETON_GROUPS = [3, 2] as const;
 
-const weekSummary = (roles: AgentRole[]) => {
-  const sessions = roles.reduce(
-    (sum, role) => sum + role.stats.sessionsThisWeek,
-    0
-  );
-  const spend = roles.reduce(
-    (sum, role) => sum + role.stats.sessionsThisWeek * role.stats.avgCost,
-    0
-  );
-  const succeeded = roles.reduce(
-    (sum, role) =>
-      sum + (role.stats.sessionsThisWeek * role.stats.successRate) / PERCENT,
-    0
-  );
-  const rate = sessions > 0 ? Math.round((succeeded / sessions) * PERCENT) : 0;
-  return { sessions, spend, rate };
-};
-
-const resolveRole = (roles: AgentRole[], param: string | undefined) => {
+const resolveRole = (
+  roles: readonly AgentRoleView[],
+  param: string | undefined
+) => {
   if (!param) {
     return;
   }
   if (param === NEW_ROLE_ID) {
     return null;
   }
-  return roles.find((role) => role.id === param);
+  return roles.find((role) => role.slug === param);
 };
 
-const OrchestratorNote = ({ roles }: { roles: AgentRole[] }) => {
-  const { sessions, spend, rate } = weekSummary(roles);
-  return (
-    <div className="bg-sunken mb-7 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3.5 py-3">
-      <div className="flex min-w-0 flex-1 basis-[280px] items-center gap-2.5">
-        <LogoTile size={26} />
-        <p className="text-fg-2 min-w-0 text-sm">
-          Every{" "}
-          <Link
-            className="text-foreground font-medium underline-offset-3 hover:underline"
-            to="/orchestrators"
-          >
-            orchestrator
-          </Link>{" "}
-          has its own team. It picks one of its roles each time it delegates,
-          and the role decides the worker's harness, model, tools and
-          guardrails.
-        </p>
-      </div>
-      <dl className="text-fg-3 flex gap-4 text-xs">
-        <div>
-          <dt>Sessions this week</dt>
-          <dd className="text-foreground text-base font-semibold tabular-nums">
-            {sessions}
-          </dd>
-        </div>
-        <div>
-          <dt>Success rate</dt>
-          <dd className="text-foreground text-base font-semibold tabular-nums">
-            {rate}%
-          </dd>
-        </div>
-        <div>
-          <dt>Spend</dt>
-          <dd className="text-foreground text-base font-semibold tabular-nums">
-            {formatUsd(spend)}
-          </dd>
-        </div>
-      </dl>
+const OrchestratorNote = () => (
+  <div className="bg-sunken mb-7 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3.5 py-3">
+    <div className="flex min-w-0 flex-1 basis-[280px] items-center gap-2.5">
+      <LogoTile size={26} />
+      <p className="text-fg-2 min-w-0 text-sm">
+        Every{" "}
+        <Link
+          className="text-foreground font-medium underline-offset-3 hover:underline"
+          to="/orchestrators"
+        >
+          orchestrator
+        </Link>{" "}
+        has its own team. It picks one of its roles each time it delegates, and
+        the role decides the worker's harness, model, tools and guardrails.
+      </p>
     </div>
-  );
-};
+    <p className="text-fg-3 text-xs">No activity yet</p>
+  </div>
+);
 
 const TeamGroup = ({
+  canManage,
   orchestrator,
   roles,
   offset,
 }: {
+  canManage: boolean;
   offset: number;
-  orchestrator: Orchestrator;
-  roles: AgentRole[];
+  orchestrator: OrchestratorView;
+  roles: AgentRoleView[];
 }) => {
-  const headingId = `team-${orchestrator.id}`;
+  const headingId = `team-${orchestrator.slug}`;
   return (
     <section aria-labelledby={headingId} className="mb-7 last:mb-0">
       <div className="group mb-2.5 flex items-center gap-2">
-        <OrchestratorAvatar orchestratorId={orchestrator.id} size={18} />
+        <TeamAvatar orchestrator={orchestrator} size={18} />
         <h2 className="text-sm font-semibold" id={headingId}>
           {orchestrator.name}'s team
         </h2>
@@ -128,21 +103,23 @@ const TeamGroup = ({
           </span>
         ) : null}
         <span className="ml-auto flex items-center gap-1">
-          <Button
-            asChild
-            className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
-            size="sm"
-            variant="ghost"
-          >
-            <Link
-              resetScroll={false}
-              search={{ role: NEW_ROLE_ID, owner: orchestrator.id }}
-              to="/agents"
+          {canManage ? (
+            <Button
+              asChild
+              className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
+              size="sm"
+              variant="ghost"
             >
-              <PlusIcon />
-              Add role
-            </Link>
-          </Button>
+              <Link
+                resetScroll={false}
+                search={{ role: NEW_ROLE_ID, owner: orchestrator.slug }}
+                to="/agents"
+              >
+                <PlusIcon />
+                Add role
+              </Link>
+            </Button>
+          ) : null}
           <Button
             asChild
             className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100"
@@ -162,7 +139,7 @@ const TeamGroup = ({
       {roles.length > 0 ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">
           {roles.map((role, index) => (
-            <RoleCard index={index + offset} key={role.id} role={role} />
+            <RoleCard index={index + offset} key={role._id} role={role} />
           ))}
         </div>
       ) : (
@@ -174,12 +151,56 @@ const TeamGroup = ({
   );
 };
 
+const TeamsSkeleton = () => (
+  <div aria-busy="true">
+    <span className="sr-only">Loading agent roles</span>
+    {SKELETON_GROUPS.map((count, group) => (
+      // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
+      <div className="mb-7" key={group}>
+        <div className="mb-2.5 flex h-7 items-center gap-2">
+          <Skeleton className="size-[18px] rounded-md" />
+          <Skeleton className="rounded-pill h-3.5 w-32" />
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">
+          {Array.from({ length: count }, (_, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
+            <RoleCardSkeleton key={index} />
+          ))}
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+/** Lead first, then specialists; roles whose team is gone show on the lead's. */
+const groupByTeam = (
+  orchestrators: readonly OrchestratorView[],
+  roles: readonly AgentRoleView[]
+) => {
+  const known = new Set(orchestrators.map((item) => item._id));
+  let offset = 0;
+  return orchestrators.map((orchestrator) => {
+    const team = roles.filter(
+      (role) =>
+        role.orchestratorId === orchestrator._id ||
+        (orchestrator.isLead && !known.has(role.orchestratorId))
+    );
+    const group = { orchestrator, roles: team, offset };
+    offset += team.length;
+    return group;
+  });
+};
+
 function AgentRolesPage() {
   const { role: roleParam, owner } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const roles = useAgentRoles();
-  const orchestrators = useOrchestrators();
+  const { orchestrators, isPending: orchestratorsPending } = useOrchestrators();
+  const { roles, isPending: rolesPending } = useAgentRoles();
+  const canManage = useCanManageTeam();
+  const isPending = orchestratorsPending || rolesPending;
   const selected = resolveRole(roles, roleParam);
+  // A new role needs `agent:manage`; others only get the read-only sheet.
+  const sheetRole = selected === null && !canManage ? undefined : selected;
 
   const closeSheet = useCallback(
     () => navigate({ search: {}, resetScroll: false }),
@@ -189,60 +210,44 @@ function AgentRolesPage() {
     () => navigate({ search: { role: NEW_ROLE_ID }, resetScroll: false }),
     [navigate]
   );
-  const onSave = useCallback(
-    (next: AgentRole) => {
-      saveRole(next);
-      toast.success(
-        selected === null ? `Created ${next.name}` : `Saved ${next.name}`
-      );
-      closeSheet();
-    },
-    [closeSheet, selected]
-  );
 
-  // Lead first, then specialists in their own order; roles whose
-  // orchestrator is gone fall back to the lead's team.
-  const known = new Set(orchestrators.map((item) => item.id));
   const lead = orchestrators.find((item) => item.isLead);
-  const teamOf = (orchestrator: Orchestrator) =>
-    roles.filter(
-      (role) =>
-        role.orchestratorId === orchestrator.id ||
-        (orchestrator.isLead && !known.has(role.orchestratorId))
-    );
-  const groups = orchestrators.map((orchestrator) => ({
-    orchestrator,
-    roles: teamOf(orchestrator),
-  }));
-  const offsets = groups.map((_, index) =>
-    groups.slice(0, index).reduce((sum, group) => sum + group.roles.length, 0)
-  );
+  const ownerId =
+    orchestrators.find((item) => item.slug === owner)?._id ?? lead?._id;
 
   return (
     <AppPage
       actions={
-        <Button onClick={newRole}>
-          <PlusIcon />
-          New role
-        </Button>
+        canManage ? (
+          <Button disabled={isPending} onClick={newRole}>
+            <PlusIcon />
+            New role
+          </Button>
+        ) : null
       }
       subtitle="Reusable worker templates each orchestrator hands work to."
       title="Agent roles"
     >
-      <OrchestratorNote roles={roles} />
-      {groups.map((group, index) => (
-        <TeamGroup
-          key={group.orchestrator.id}
-          offset={offsets[index] ?? 0}
-          orchestrator={group.orchestrator}
-          roles={group.roles}
-        />
-      ))}
+      <OrchestratorNote />
+      {isPending ? (
+        <TeamsSkeleton />
+      ) : (
+        groupByTeam(orchestrators, roles).map((group) => (
+          <TeamGroup
+            canManage={canManage}
+            key={group.orchestrator._id}
+            offset={group.offset}
+            orchestrator={group.orchestrator}
+            roles={group.roles}
+          />
+        ))
+      )}
       <RoleSheet
-        defaultOwner={owner ?? lead?.id}
+        canManage={canManage}
+        defaultOwnerId={ownerId}
         onClose={closeSheet}
-        onSave={onSave}
-        role={selected}
+        orchestrators={orchestrators}
+        role={isPending ? undefined : sheetRole}
       />
     </AppPage>
   );

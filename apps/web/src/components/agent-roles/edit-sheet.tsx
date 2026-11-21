@@ -16,13 +16,19 @@ interface EditSheetProps {
   crumb: string;
   /** Short, screen-reader description of the sheet. */
   description: string;
+  /** Left side of the footer (e.g. an Archive button). */
+  footerStart?: ReactNode;
   /** Id of the `<SheetForm>` inside `children`; the footer submits it. */
   formId: string;
   /** Icon shown before the title crumb. */
   icon?: ReactNode;
   onClose: () => void;
   open: boolean;
+  /** View only: the footer has a single Close button. */
+  readOnly?: boolean;
   submitLabel: string;
+  /** Disables the submit button while a save is in flight. */
+  submitting?: boolean;
   title: string;
 }
 
@@ -40,6 +46,9 @@ export const EditSheet = ({
   description,
   submitLabel,
   children,
+  footerStart,
+  readOnly = false,
+  submitting = false,
 }: EditSheetProps) => {
   const onOpenChange = useCallback(
     (next: boolean) => {
@@ -84,12 +93,15 @@ export const EditSheet = ({
           {children}
         </div>
         <div className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3">
+          {footerStart ? <div className="mr-auto">{footerStart}</div> : null}
           <SheetClose asChild>
-            <Button variant="secondary">Cancel</Button>
+            <Button variant="secondary">{readOnly ? "Close" : "Cancel"}</Button>
           </SheetClose>
-          <Button form={formId} type="submit">
-            {submitLabel}
-          </Button>
+          {readOnly ? null : (
+            <Button disabled={submitting} form={formId} type="submit">
+              {submitLabel}
+            </Button>
+          )}
         </div>
       </SheetContent>
     </Sheet>
@@ -101,8 +113,11 @@ export const SheetForm = ({
   id,
   onSubmit,
   children,
+  disabled = false,
 }: {
   children: ReactNode;
+  /** Read-only: disables every control inside. */
+  disabled?: boolean;
   id: string;
   onSubmit: () => void;
 }) => {
@@ -115,7 +130,12 @@ export const SheetForm = ({
   );
   return (
     <form className="flex flex-col" id={id} onSubmit={submit}>
-      {children}
+      <fieldset
+        className="flex min-w-0 flex-col border-0 p-0"
+        disabled={disabled}
+      >
+        {children}
+      </fieldset>
     </form>
   );
 };

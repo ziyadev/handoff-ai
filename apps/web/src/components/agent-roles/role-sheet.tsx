@@ -9,9 +9,11 @@ import {
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
 import {
+  harnessName,
   modelsFor,
   PermissionIcon,
   RoleAvatar,
+  TeamAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
 import {
   HarnessIcon,
@@ -19,7 +21,7 @@ import {
   ProviderIcon,
 } from "#/components/brand-icons/brand-icon.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
-import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
@@ -31,40 +33,90 @@ import {
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
+import { harnessIconId } from "#/lib/models.ts";
+import {
+  isConflict,
+  messageOf,
+  useArchiveAgentRole,
+  useCreateAgentRole,
+  useUpdateAgentRole,
+} from "#/lib/team.ts";
 import type {
-  AgentRole,
+  AgentRoleInput,
+  AgentRolePatch,
+  AgentRoleView,
   ApprovalGate,
-  PermissionLevel,
-  RoleIntegration,
-} from "#/lib/mock-agent-roles.ts";
+  OrchestratorId,
+  OrchestratorView,
+  RoleHarnessId,
+  RolePermission,
+} from "#/lib/team-types.ts";
 import {
   approvalGates,
   approvalInfo,
-  emptyRole,
+  emptyRoleInput,
   integrationInfo,
   permissionInfo,
   permissionLevels,
-  roleHarnesses,
+  roleHarnessIds,
   roleIntegrations,
-} from "#/lib/mock-agent-roles.ts";
-import type { HarnessName } from "#/lib/mock-data.ts";
-import {
-  uniqueRoleId,
-  useOrchestrators,
-} from "#/lib/mock-orchestrator-store.ts";
-import { harnessIdFromName } from "#/lib/models.ts";
+} from "#/lib/team-types.ts";
 
-const NON_SLUG = /[^a-z0-9]+/gu;
-const EDGE_DASHES = /^-|-$/gu;
+const MAX_BUDGET_USD = 1_000_000;
 
-const toggleIn = <T,>(list: T[], item: T, on: boolean) =>
+const toggleIn = <T,>(list: readonly T[], item: T, on: boolean): T[] =>
   on ? [...list, item] : list.filter((value) => value !== item);
 
-const slugify = (name: string) =>
-  name.trim().toLowerCase().replace(NON_SLUG, "-").replace(EDGE_DASHES, "");
+const isRoleHarness = (value: string): value is RoleHarnessId =>
+  roleHarnessIds.some((harness) => harness === value);
 
-const isHarness = (value: string): value is HarnessName =>
-  roleHarnesses.some((harness) => harness === value);
+const inputOf = (role: AgentRoleView): AgentRoleInput => ({
+  orchestratorId: role.orchestratorId,
+  name: role.name,
+  purpose: role.purpose,
+  instructions: role.instructions,
+  harnessId: role.harnessId,
+  modelId: role.modelId,
+  integrationIds: role.integrationIds,
+  permission: role.permission,
+  budgetPerSessionUsd: role.budgetPerSessionUsd,
+  approvals: role.approvals,
+});
+
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
+
+/** Only the fields the draft changed (`agentRoles.update`: omit = keep). */
+const patchOf = (base: AgentRoleInput, draft: AgentRoleInput) => {
+  const patch: AgentRolePatch = {};
+  for (const key of Object.keys(draft) as (keyof AgentRoleInput)[]) {
+    const before = base[key];
+    const after = draft[key];
+    const changed =
+      Array.isArray(before) && Array.isArray(after)
+        ? !sameList(before, after)
+        : before !== after;
+    if (changed) {
+      (patch as Record<string, unknown>)[key] = after;
+    }
+  }
+  return patch;
+};
+
+/** A user-facing problem with the draft, or null when it can be saved. */
+const draftProblem = (draft: AgentRoleInput): string | null => {
+  if (!draft.name.trim()) {
+    return "Give the role a name";
+  }
+  if (!draft.modelId) {
+    return "Choose a model";
+  }
+  const budget = draft.budgetPerSessionUsd;
+  if (!Number.isFinite(budget) || budget < 0 || budget > MAX_BUDGET_USD) {
+    return "Set a budget per session of $0 or more";
+  }
+  return null;
+};
 
 const PermissionOption = ({
   level,
@@ -73,19 +125,19 @@ const PermissionOption = ({
   onSelect,
 }: {
   checked: boolean;
-  level: PermissionLevel;
+  level: RolePermission;
   name: string;
-  onSelect: (level: PermissionLevel) => void;
+  onSelect: (level: RolePermission) => void;
 }) => {
   const select = useCallback(() => onSelect(level), [level, onSelect]);
   return (
     <label
       className={cn(
         "flex cursor-pointer flex-col gap-1 rounded-lg border p-2.5 transition-colors",
-        "has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
+        "has-[:disabled]:cursor-default has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
         checked
           ? "border-brand-line bg-brand-soft"
-          : "hover:bg-surface-2 hover:border-border-strong"
+          : "hover:bg-surface-2 hover:border-border-strong has-[:disabled]:hover:bg-transparent"
       )}
     >
       <span className="flex items-center gap-1.5 text-sm font-medium">
@@ -111,8 +163,8 @@ const PermissionPicker = ({
   value,
   onChange,
 }: {
-  onChange: (value: PermissionLevel) => void;
-  value: PermissionLevel;
+  onChange: (value: RolePermission) => void;
+  value: RolePermission;
 }) => {
   const name = useId();
   return (
@@ -131,23 +183,30 @@ const PermissionPicker = ({
   );
 };
 
+type UpdateDraft = (patch: Partial<AgentRoleInput>) => void;
+
 const RunsOnFields = ({
   draft,
   update,
 }: {
-  draft: AgentRole;
-  update: (patch: Partial<AgentRole>) => void;
+  draft: AgentRoleInput;
+  update: UpdateDraft;
 }) => {
   const id = useId();
   const setHarness = useCallback(
     (value: string) => {
-      if (!isHarness(value)) {
+      if (!isRoleHarness(value)) {
         return;
       }
-      const [first] = modelsFor(value);
-      update({ harness: value, modelId: first?.id ?? "" });
+      // Keep the model when the new harness offers it too.
+      const models = modelsFor(value);
+      const keep = models.some((model) => model.id === draft.modelId);
+      update({
+        harnessId: value,
+        modelId: keep ? draft.modelId : (models[0]?.id ?? ""),
+      });
     },
-    [update]
+    [draft.modelId, update]
   );
   const setModel = useCallback(
     (modelId: string) => update({ modelId }),
@@ -156,15 +215,15 @@ const RunsOnFields = ({
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <FormField htmlFor={`${id}-harness`} label="Harness">
-        <Select onValueChange={setHarness} value={draft.harness}>
+        <Select onValueChange={setHarness} value={draft.harnessId}>
           <SelectTrigger className="w-full" id={`${id}-harness`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {roleHarnesses.map((harness) => (
+            {roleHarnessIds.map((harness) => (
               <SelectItem key={harness} value={harness}>
-                <HarnessIcon harness={harnessIdFromName(harness)} size={14} />
-                {harness}
+                <HarnessIcon harness={harnessIconId(harness)} size={14} />
+                {harnessName(harness)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -176,7 +235,7 @@ const RunsOnFields = ({
             <SelectValue placeholder="Choose a model" />
           </SelectTrigger>
           <SelectContent position="popper">
-            {modelsFor(draft.harness).map((model) => (
+            {modelsFor(draft.harnessId).map((model) => (
               <SelectItem key={model.id} value={model.id}>
                 <ProviderIcon provider={model.provider} size={14} />
                 {model.name}
@@ -190,14 +249,15 @@ const RunsOnFields = ({
 };
 
 const OwnerField = ({
+  orchestrators,
   value,
   onChange,
 }: {
   onChange: (orchestratorId: string) => void;
+  orchestrators: readonly OrchestratorView[];
   value: string;
 }) => {
   const id = useId();
-  const orchestrators = useOrchestrators();
   return (
     <FormField
       hint="Only this orchestrator delegates to the role. Handoff can still borrow it when it recalls a hand-off."
@@ -210,8 +270,8 @@ const OwnerField = ({
         </SelectTrigger>
         <SelectContent position="popper">
           {orchestrators.map((orchestrator) => (
-            <SelectItem key={orchestrator.id} value={orchestrator.id}>
-              <OrchestratorAvatar orchestratorId={orchestrator.id} size={16} />
+            <SelectItem key={orchestrator._id} value={orchestrator._id}>
+              <TeamAvatar orchestrator={orchestrator} size={16} />
               {orchestrator.name}
               {orchestrator.isLead ? (
                 <span className="text-fg-3">(lead)</span>
@@ -226,10 +286,12 @@ const OwnerField = ({
 
 const RoleForm = ({
   draft,
+  orchestrators,
   update,
 }: {
-  draft: AgentRole;
-  update: (patch: Partial<AgentRole>) => void;
+  draft: AgentRoleInput;
+  orchestrators: readonly OrchestratorView[];
+  update: UpdateDraft;
 }) => {
   const id = useId();
   const setText =
@@ -237,19 +299,23 @@ const RoleForm = ({
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       update({ [key]: event.target.value });
   const setBudget = (event: ChangeEvent<HTMLInputElement>) =>
-    update({ budgetPerSession: Number(event.target.value) });
+    update({ budgetPerSessionUsd: event.target.valueAsNumber });
   const setPermission = useCallback(
-    (permission: PermissionLevel) => update({ permission }),
+    (permission: RolePermission) => update({ permission }),
     [update]
   );
-  const setIntegration = (key: RoleIntegration) => (on: boolean) =>
-    update({ integrations: toggleIn(draft.integrations, key, on) });
+  const setIntegration = (key: string) => (on: boolean) =>
+    update({ integrationIds: toggleIn(draft.integrationIds, key, on) });
   const setApproval = (key: ApprovalGate) => (on: boolean) =>
     update({ approvals: toggleIn(draft.approvals, key, on) });
   const setOwner = useCallback(
-    (orchestratorId: string) => update({ orchestratorId }),
+    (orchestratorId: string) =>
+      update({ orchestratorId: orchestratorId as OrchestratorId }),
     [update]
   );
+  const budget = Number.isFinite(draft.budgetPerSessionUsd)
+    ? draft.budgetPerSessionUsd
+    : 0;
 
   return (
     <>
@@ -259,12 +325,14 @@ const RoleForm = ({
           <Input
             aria-label="Role name"
             className="h-9 text-lg font-semibold"
+            maxLength={64}
             onChange={setText("name")}
             placeholder="Role name, e.g. Investigator"
             value={draft.name}
           />
           <Input
             aria-label="Purpose"
+            maxLength={500}
             onChange={setText("purpose")}
             placeholder="One line: when the orchestrator should pick this role"
             value={draft.purpose}
@@ -273,7 +341,11 @@ const RoleForm = ({
       </header>
 
       <SheetSection title="Team">
-        <OwnerField onChange={setOwner} value={draft.orchestratorId} />
+        <OwnerField
+          onChange={setOwner}
+          orchestrators={orchestrators}
+          value={draft.orchestratorId}
+        />
       </SheetSection>
 
       <SheetSection title="Instructions">
@@ -281,6 +353,7 @@ const RoleForm = ({
           aria-describedby={`${id}-instructions-hint`}
           aria-label="Instructions"
           className="min-h-[132px] text-base leading-[1.55]"
+          maxLength={8000}
           onChange={setText("instructions")}
           placeholder="How this worker should approach a task, what to report back and what it must never do."
           value={draft.instructions}
@@ -300,7 +373,7 @@ const RoleForm = ({
       </SheetSection>
 
       <SheetSection
-        meta={`${draft.integrations.length} of ${roleIntegrations.length}`}
+        meta={`${draft.integrationIds.length} of ${roleIntegrations.length}`}
         title="Tools and MCP servers"
       >
         <ul className="overflow-hidden rounded-xl border">
@@ -308,7 +381,7 @@ const RoleForm = ({
             <ToggleRow
               control={
                 <Switch
-                  checked={draft.integrations.includes(key)}
+                  checked={draft.integrationIds.includes(key)}
                   id={`${id}-int-${key}`}
                   onCheckedChange={setIntegration(key)}
                 />
@@ -329,7 +402,7 @@ const RoleForm = ({
 
       <SheetSection title="Guardrails">
         <FormField
-          hint={`The session stops and reports back once it spends ${formatUsd(draft.budgetPerSession || 0)}.`}
+          hint={`The session stops and reports back once it spends ${formatUsd(budget)}.`}
           htmlFor={`${id}-budget`}
           label="Max budget per session"
         >
@@ -344,11 +417,16 @@ const RoleForm = ({
               className="pl-6 tabular-nums"
               id={`${id}-budget`}
               inputMode="decimal"
-              min={0.5}
+              max={MAX_BUDGET_USD}
+              min={0}
               onChange={setBudget}
               step={0.5}
               type="number"
-              value={draft.budgetPerSession}
+              value={
+                Number.isFinite(draft.budgetPerSessionUsd)
+                  ? draft.budgetPerSessionUsd
+                  : ""
+              }
             />
           </div>
         </FormField>
@@ -375,88 +453,203 @@ const RoleForm = ({
   );
 };
 
-const RoleEditor = ({
-  formId,
-  role,
-  onSave,
-  defaultOwner,
-}: {
-  defaultOwner: string | undefined;
+interface RoleEditorProps {
+  canManage: boolean;
+  defaultOwnerId: OrchestratorId;
   formId: string;
-  onSave: (role: AgentRole) => void;
-  role: AgentRole | null;
-}) => {
-  const [draft, setDraft] = useState<AgentRole>(
-    () =>
-      role ?? {
-        ...emptyRole(),
-        orchestratorId: defaultOwner ?? emptyRole().orchestratorId,
-      }
+  /** A save hit a newer revision than `staleRevision` (the one it edited). */
+  onConflict: (staleRevision: number) => void;
+  onDone: () => void;
+  orchestrators: readonly OrchestratorView[];
+  role: AgentRoleView | null;
+  setSubmitting: (submitting: boolean) => void;
+}
+
+const RoleEditor = ({
+  canManage,
+  defaultOwnerId,
+  formId,
+  onConflict,
+  onDone,
+  orchestrators,
+  role,
+  setSubmitting,
+}: RoleEditorProps) => {
+  // The role as it was when editing started: saves send its revision and
+  // only the fields that differ from it.
+  const [base] = useState(() => role);
+  const [draft, setDraft] = useState<AgentRoleInput>(() =>
+    role ? inputOf(role) : emptyRoleInput(defaultOwnerId)
   );
-  const update = useCallback(
-    (patch: Partial<AgentRole>) =>
-      setDraft((current) => ({ ...current, ...patch })),
+  const createRole = useCreateAgentRole();
+  const updateRole = useUpdateAgentRole();
+  const update = useCallback<UpdateDraft>(
+    (patch) => setDraft((current) => ({ ...current, ...patch })),
     []
   );
-  const submit = useCallback(() => {
+
+  const save = useCallback(async () => {
     const name = draft.name.trim();
-    if (!name) {
-      toast.error("Give the role a name");
+    const next = { ...draft, name };
+    if (!base) {
+      await createRole(next);
+      toast.success(`Created ${name}`);
       return;
     }
-    onSave({ ...draft, name, id: draft.id || uniqueRoleId(slugify(name)) });
-  }, [draft, onSave]);
+    const patch = patchOf(inputOf(base), next);
+    if (Object.keys(patch).length > 0) {
+      await updateRole({
+        id: base._id,
+        expectedRevision: base.revision,
+        patch,
+      });
+      toast.success(`Saved ${name}`);
+    }
+  }, [base, createRole, draft, updateRole]);
+
+  const submit = useCallback(async () => {
+    const problem = draftProblem(draft);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await save();
+      onDone();
+    } catch (error) {
+      toast.error(
+        messageOf(
+          error,
+          base
+            ? "Couldn't save the role. Try again."
+            : "Couldn't create the role. Try again."
+        )
+      );
+      if (base && isConflict(error)) {
+        onConflict(base.revision);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }, [base, draft, onConflict, onDone, save, setSubmitting]);
+
   return (
-    <SheetForm id={formId} onSubmit={submit}>
-      <RoleForm draft={draft} update={update} />
+    <SheetForm disabled={!canManage} id={formId} onSubmit={submit}>
+      <RoleForm draft={draft} orchestrators={orchestrators} update={update} />
     </SheetForm>
   );
 };
 
-interface RoleSheetProps {
-  /** Orchestrator a new role belongs to (`?owner=` on /agents). */
-  defaultOwner?: string;
-  onClose: () => void;
-  onSave: (role: AgentRole) => void;
-  /** `undefined` closes the sheet, `null` opens a blank role. */
-  role: AgentRole | null | undefined;
-}
-
-/** `?role=<id>` detail and edit drawer; `?role=new` creates a role. */
-export const RoleSheet = ({
+const ArchiveRole = ({
   role,
   onClose,
-  onSave,
-  defaultOwner,
+}: {
+  onClose: () => void;
+  role: AgentRoleView;
+}) => {
+  const archiveRole = useArchiveAgentRole();
+  const confirm = useCallback(async () => {
+    try {
+      await archiveRole({ id: role._id });
+    } catch (error) {
+      toast.error(messageOf(error, "Couldn't archive the role. Try again."));
+      return false;
+    }
+    onClose();
+    toast.success(`Archived ${role.name}`);
+    return true;
+  }, [archiveRole, onClose, role._id, role.name]);
+  return (
+    <ConfirmAction
+      confirmLabel="Archive role"
+      description={`${role.name} stops being offered to its orchestrator. Rules that started it no longer pick a role.`}
+      onConfirm={confirm}
+      title={`Archive ${role.name}?`}
+      triggerLabel="Archive"
+    />
+  );
+};
+
+interface RoleSheetProps {
+  /** Whether the viewer may edit (`agent:manage`); else the sheet is read-only. */
+  canManage: boolean;
+  /** Orchestrator a new role belongs to (`?owner=` on /agents, else the lead). */
+  defaultOwnerId: OrchestratorId | undefined;
+  onClose: () => void;
+  orchestrators: readonly OrchestratorView[];
+  /** `undefined` closes the sheet, `null` opens a blank role. */
+  role: AgentRoleView | null | undefined;
+}
+
+/** `?role=<slug>` detail and edit drawer; `?role=new` creates a role. */
+export const RoleSheet = ({
+  canManage,
+  defaultOwnerId,
+  onClose,
+  orchestrators,
+  role,
 }: RoleSheetProps) => {
   const formId = useId();
+  const [submitting, setSubmitting] = useState(false);
+  // Bumped on a conflict: the editor restarts from the latest saved role,
+  // once the newer revision has arrived (it can lag the error).
+  const [resets, setResets] = useState(0);
+  const [staleRevision, setStaleRevision] = useState<number | null>(null);
+  const onConflict = useCallback(
+    (revision: number) => setStaleRevision(revision),
+    []
+  );
   // Keep the last role rendered while the sheet animates closed.
   const [shown, setShown] = useState(role);
   if (role !== undefined && role !== shown) {
     setShown(role);
   }
+  if (staleRevision !== null && shown && shown.revision !== staleRevision) {
+    setStaleRevision(null);
+    setResets((count) => count + 1);
+  }
   const isNew = shown === null;
+  const readOnly = !canManage;
+  const owner = defaultOwnerId ?? orchestrators[0]?._id;
+  const canRender = shown !== undefined && owner !== undefined;
+  const title = isNew ? "New role" : (shown?.name ?? "");
 
   return (
     <EditSheet
       crumb="Agent roles"
-      description="Edit how this worker role runs: instructions, harness, model, tools and guardrails."
+      description={
+        readOnly
+          ? "How this worker role runs: instructions, harness, model, tools and guardrails."
+          : "Edit how this worker role runs: instructions, harness, model, tools and guardrails."
+      }
+      footerStart={
+        shown && canManage ? (
+          <ArchiveRole onClose={onClose} role={shown} />
+        ) : null
+      }
       formId={formId}
       icon={shown ? <RoleAvatar role={shown} size={16} /> : null}
       onClose={onClose}
       open={role !== undefined}
+      readOnly={readOnly}
       submitLabel={isNew ? "Create role" : "Save changes"}
-      title={isNew ? "New role" : (shown?.name ?? "")}
+      submitting={submitting}
+      title={title}
     >
-      {shown === undefined ? null : (
+      {canRender ? (
         <RoleEditor
-          defaultOwner={defaultOwner}
+          canManage={canManage}
+          defaultOwnerId={owner}
           formId={formId}
-          key={shown?.id ?? "new"}
-          onSave={onSave}
+          key={`${shown?._id ?? "new"}:${resets}`}
+          onConflict={onConflict}
+          onDone={onClose}
+          orchestrators={orchestrators}
           role={shown}
+          setSubmitting={setSubmitting}
         />
-      )}
+      ) : null}
     </EditSheet>
   );
 };

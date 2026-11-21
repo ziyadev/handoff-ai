@@ -12,9 +12,11 @@ export interface ModelOption {
 }
 
 export interface HarnessInfo {
-  id: HarnessId;
+  /** Brand icon id when it differs from `id` (`<HarnessIcon harness=... />`). */
+  icon?: HarnessId;
+  id: HarnessId | "github-copilot";
   models: readonly ModelOption[];
-  name: HarnessName;
+  name: HarnessName | "GitHub Copilot";
 }
 
 const m = (provider: string, id: string, name: string): ModelOption => ({
@@ -46,8 +48,27 @@ const geminiModels = [
   m("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
 ] as const;
 
+// Models GitHub Copilot CLI can run, per GitHub's supported-models reference
+// (https://docs.github.com/en/copilot/reference/ai-models/supported-models).
+const copilotModels = [
+  claudeModels[0],
+  claudeModels[1],
+  claudeModels[2],
+  openaiModels[0],
+  openaiModels[1],
+  openaiModels[2],
+  m("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
+] as const;
+
 export const harnessCatalog: readonly HarnessInfo[] = [
   { id: "claude-code", name: "Claude Code", models: claudeModels },
+  {
+    id: "github-copilot",
+    icon: "copilot",
+    name: "GitHub Copilot",
+    models: copilotModels,
+  },
+  // Parked on roles; the harness catalog and session mocks still use it.
   { id: "codex", name: "Codex", models: openaiModels },
   {
     id: "cursor",
@@ -79,6 +100,17 @@ export const getModelsForHarness = (id: string): readonly ModelOption[] =>
 export const getDefaultModel = (id: string): ModelOption | undefined =>
   getModelsForHarness(id)[0];
 
-/** Maps a mock-data harness display name ("Claude Code") to its icon id. */
-export const harnessIdFromName = (name: string): HarnessId =>
-  harnessCatalog.find((harness) => harness.name === name)?.id ?? "custom";
+const iconOf = (harness: HarnessInfo): HarnessId =>
+  harness.icon ?? (harness.id as HarnessId);
+
+/** Brand icon id of a harness id ("github-copilot" -> "copilot"). */
+export const harnessIconId = (id: string): string => {
+  const harness = catalogById.get(id);
+  return harness ? iconOf(harness) : id;
+};
+
+/** Maps a harness display name ("Claude Code") to its icon id. */
+export const harnessIdFromName = (name: string): HarnessId => {
+  const harness = harnessCatalog.find((item) => item.name === name);
+  return harness ? iconOf(harness) : "custom";
+};

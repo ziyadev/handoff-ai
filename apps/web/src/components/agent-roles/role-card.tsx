@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
+  harnessName,
   IntegrationList,
   modelName,
   PermissionBadge,
@@ -8,14 +9,11 @@ import {
 } from "#/components/agent-roles/role-parts.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
-import type { AgentRole } from "#/lib/mock-agent-roles.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { AgentRoleView } from "#/lib/team-types.ts";
 
-const Stat = ({ label, value }: { label: string; value: string }) => (
-  <div className="flex min-w-0 flex-col gap-0.5">
-    <dt className="text-fg-3 truncate text-xs">{label}</dt>
-    <dd className="text-base font-semibold tabular-nums">{value}</dd>
-  </div>
-);
+const MAX_STAGGER = 8;
+const STAGGER_MS = 30;
 
 /** DESIGN.md 5.6 project card, as a link that opens the role sheet. */
 export const RoleCard = ({
@@ -23,7 +21,7 @@ export const RoleCard = ({
   index,
 }: {
   index: number;
-  role: AgentRole;
+  role: AgentRoleView;
 }) => (
   <Link
     className={cn(
@@ -32,8 +30,8 @@ export const RoleCard = ({
       "focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
     )}
     resetScroll={false}
-    search={{ role: role.id }}
-    style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
+    search={{ role: role.slug }}
+    style={{ animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms` }}
     to="/agents"
   >
     <div className="flex items-start gap-3">
@@ -41,32 +39,47 @@ export const RoleCard = ({
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-base font-semibold">{role.name}</h3>
         <p className="text-fg-3 truncate text-xs">
-          {modelName(role.harness, role.modelId)}
+          {modelName(role.harnessId, role.modelId)}
         </p>
       </div>
       <PermissionBadge permission={role.permission} />
     </div>
     <p className="text-fg-2 line-clamp-2 min-h-[2lh] text-sm">{role.purpose}</p>
     <div className="flex flex-wrap items-center gap-2">
-      <HarnessPill name={role.harness} />
+      <HarnessPill name={harnessName(role.harnessId)} />
       <span className="ml-auto">
-        <IntegrationList integrations={role.integrations} />
+        <IntegrationList integrationIds={role.integrationIds} />
       </span>
     </div>
-    <dl className="border-divider mt-auto grid grid-cols-3 gap-2 border-t pt-2.5">
-      <Stat label="Sessions / wk" value={String(role.stats.sessionsThisWeek)} />
-      <Stat
-        label="Success"
-        value={
-          role.stats.sessionsThisWeek > 0 ? `${role.stats.successRate}%` : "—"
-        }
-      />
-      <Stat
-        label="Avg cost"
-        value={
-          role.stats.sessionsThisWeek > 0 ? formatUsd(role.stats.avgCost) : "—"
-        }
-      />
-    </dl>
+    <div className="border-divider text-fg-3 mt-auto flex gap-2.5 border-t pt-2.5 text-xs">
+      <span>No activity yet</span>
+      <span className="ml-auto tabular-nums">
+        Up to {formatUsd(role.budgetPerSessionUsd)} / session
+      </span>
+    </div>
   </Link>
+);
+
+/** Placeholder with the card's real height while roles load. */
+export const RoleCardSkeleton = () => (
+  <div
+    aria-hidden="true"
+    className="bg-card flex flex-col gap-3 rounded-xl border p-3.5"
+  >
+    <div className="flex items-start gap-3">
+      <Skeleton className="size-9 rounded-xl" />
+      <div className="flex flex-1 flex-col gap-1.5 pt-0.5">
+        <Skeleton className="rounded-pill h-3.5 w-32" />
+        <Skeleton className="rounded-pill h-3 w-24" />
+      </div>
+    </div>
+    <div className="flex flex-col gap-1.5">
+      <Skeleton className="rounded-pill h-3 w-full" />
+      <Skeleton className="rounded-pill h-3 w-2/3" />
+    </div>
+    <Skeleton className="rounded-pill h-5 w-28" />
+    <div className="border-divider mt-auto border-t pt-2.5">
+      <Skeleton className="rounded-pill h-3 w-36" />
+    </div>
+  </div>
 );
