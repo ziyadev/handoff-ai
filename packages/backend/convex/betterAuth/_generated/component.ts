@@ -2548,6 +2548,17 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         null,
         Name
       >;
+      grantToRoles: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          cursor: string | null;
+          grants: Record<string, Array<string>>;
+          roles: Array<string>;
+        },
+        { continueCursor: string; isDone: boolean; updated: number },
+        Name
+      >;
       invitationPreview: FunctionReference<
         "query",
         "internal",

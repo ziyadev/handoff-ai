@@ -393,6 +393,77 @@ export const seedRoles = mutation({
   },
 });
 
+const GRANT_BATCH = 100;
+
+const mergeGrants = (
+  json: string,
+  grants: Record<string, string[]>
+): string | null => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+  const current = parsed as Record<string, unknown>;
+  let changed = false;
+  const next: Record<string, unknown> = { ...current };
+  for (const [resource, actions] of Object.entries(grants)) {
+    const existing = Array.isArray(current[resource])
+      ? (current[resource] as unknown[]).filter(
+          (item): item is string => typeof item === "string"
+        )
+      : [];
+    const missing = actions.filter((action) => !existing.includes(action));
+    if (missing.length > 0) {
+      next[resource] = [...existing, ...missing];
+      changed = true;
+    }
+  }
+  return changed ? JSON.stringify(next) : null;
+};
+
+/**
+ * Adds statements to every workspace's dynamic role named in `roles` (a new
+ * capability for existing workspaces). One page per call; idempotent.
+ */
+export const grantToRoles = mutation({
+  args: {
+    roles: v.array(v.string()),
+    grants: v.record(v.string(), v.array(v.string())),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: v.object({
+    updated: v.number(),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, { roles, grants, cursor }) => {
+    const page = await ctx.db
+      .query("organizationRole")
+      .paginate({ cursor, numItems: GRANT_BATCH });
+    let updated = 0;
+    for (const row of page.page) {
+      const permission = roles.includes(row.role)
+        ? mergeGrants(row.permission, grants)
+        : null;
+      if (permission !== null) {
+        // biome-ignore lint/performance/noAwaitInLoops: one small page.
+        await ctx.db.patch(row._id, { permission, updatedAt: Date.now() });
+        updated += 1;
+      }
+    }
+    return {
+      updated,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});
+
 const deleteByOrganization = async (
   ctx: MutationCtx,
   organizationId: string

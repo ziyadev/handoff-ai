@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import type { RuleMatch } from "./signalModel";
 import type {
   ApprovalGate,
   Autonomy,
@@ -95,6 +96,8 @@ interface SeedRule {
   assignRole?: string;
   condition: string;
   enabled: boolean;
+  /** Machine-checkable form of `condition`, when one can express it. */
+  match?: RuleMatch;
   /** Orchestrator slug. */
   routeTo?: string;
   source: SignalSource;
@@ -158,6 +161,12 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       {
         source: "sentry",
         condition: "New issue with more than 100 events in production",
+        match: {
+          all: [
+            { field: "environment", op: "eq", value: "production" },
+            { field: "occurrences", op: "gte", value: 100 },
+          ],
+        },
         action: "open-thread",
         assignRole: "investigator",
         enabled: true,
@@ -172,6 +181,13 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       {
         source: "github",
         condition: "CI fails on main twice in a row",
+        match: {
+          all: [
+            { field: "kind", op: "eq", value: "ci.failed" },
+            { field: "attr", key: "branch", op: "eq", value: "main" },
+            { field: "occurrences", op: "gte", value: 2 },
+          ],
+        },
         action: "open-thread",
         assignRole: "fixer",
         enabled: true,
@@ -192,6 +208,11 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
       {
         source: "any",
         condition: "Environment is staging or preview",
+        match: {
+          all: [
+            { field: "environment", op: "in", value: ["staging", "preview"] },
+          ],
+        },
         action: "ignore",
         enabled: true,
       },
@@ -471,6 +492,25 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     approvals: [],
   },
 ];
+
+const ruleKey = (source: string, condition: string) =>
+  `${source}\n${condition}`;
+
+/** Seeded rules' `match` by source + condition (backfill of already-seeded workspaces). */
+const SEED_MATCHES = new Map(
+  DEFAULT_ORCHESTRATORS.flatMap((orchestrator) =>
+    orchestrator.rules.flatMap((rule) =>
+      rule.match ? [[ruleKey(rule.source, rule.condition), rule.match]] : []
+    )
+  ) as [string, RuleMatch][]
+);
+
+/** The seed's `match` for a rule still worded as seeded, if it has one. */
+export const seedMatchFor = (rule: {
+  condition: string;
+  source: string;
+}): RuleMatch | undefined =>
+  SEED_MATCHES.get(ruleKey(rule.source, rule.condition));
 
 export const DEFAULT_TEAM = {
   orchestrators: DEFAULT_ORCHESTRATORS,

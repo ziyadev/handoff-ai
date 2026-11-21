@@ -222,8 +222,14 @@ export const ingest = internalMutation({
     const isStale =
       source.lastEventAt === undefined ||
       now - source.lastEventAt >= LAST_EVENT_THROTTLE_MS;
-    if (isStale) {
-      await ctx.db.patch("signalSources", source._id, { lastEventAt: now });
+    // A verified delivery proves the vendor side is set up (GitHub sources
+    // created before the App was installed, for instance).
+    const isNowSetUp = source.status === "needs-setup";
+    if (isStale || isNowSetUp) {
+      await ctx.db.patch("signalSources", source._id, {
+        lastEventAt: now,
+        ...(isNowSetUp ? { status: "active" as const } : {}),
+      });
     }
     await ctx.scheduler.runAfter(0, internal.signalIngest.process, {
       eventIds,

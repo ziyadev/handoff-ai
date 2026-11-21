@@ -1,8 +1,12 @@
 import { Migrations } from "@convex-dev/migrations";
+import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
+import { internalMutation } from "./_generated/server";
+import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
 import schema from "./schema";
+import { seedMatchFor } from "./teamSeed";
 
 // Data migrations for app tables (component tables, e.g. Better Auth's, are
 // owned by their components). Usage: README "Migrations".
@@ -45,9 +49,52 @@ export const appearanceThemeToMode = migrations.define({
   },
 });
 
+// Signals: give seeded routing rules that can be expressed as conditions
+// their `match` (rules still worded as seeded and without one).
+export const seededRuleMatches = migrations.define({
+  table: "orchestratorRules",
+  migrateOne: (_ctx, doc) => {
+    if (doc.match !== undefined) {
+      return;
+    }
+    const match = seedMatchFor(doc);
+    if (!match) {
+      return;
+    }
+    return { match, revision: doc.revision + 1, updatedAt: Date.now() };
+  },
+});
+
+// Signals: existing workspaces' admin role gets the new `signal:manage`
+// capability (owners have every statement; new workspaces get it from
+// DEFAULT_ROLE_CAPABILITIES). Organization roles live in the Better Auth
+// component, so this pages through them itself. Idempotent.
+// Run: bunx convex run migrations:grantSignalManage
+export const grantSignalManage = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({ updated: v.number(), isDone: v.boolean() }),
+  handler: async (ctx, { cursor }) => {
+    const result = await ctx.runMutation(
+      components.betterAuth.workspace.grantToRoles,
+      {
+        roles: ["admin"],
+        grants: permissionsFromCapabilities(["signal:manage"]),
+        cursor: cursor ?? null,
+      }
+    );
+    if (!result.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.grantSignalManage, {
+        cursor: result.continueCursor,
+      });
+    }
+    return { updated: result.updated, isDone: result.isDone };
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
   internal.migrations.exampleNoop,
   internal.migrations.appearanceThemeToMode,
+  internal.migrations.seededRuleMatches,
 ]);

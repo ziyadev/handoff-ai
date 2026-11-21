@@ -81,6 +81,93 @@ const indexFields = (table: string, index: string): string[] => {
   return found.fields;
 };
 
+type FilterExpr = (doc: Doc) => unknown;
+interface FilterBuilder {
+  and: (...items: unknown[]) => FilterExpr;
+  eq: (a: unknown, b: unknown) => FilterExpr;
+  field: (name: string) => FilterExpr;
+  neq: (a: unknown, b: unknown) => FilterExpr;
+  or: (...items: unknown[]) => FilterExpr;
+}
+
+const evaluate = (item: unknown, doc: Doc): unknown =>
+  typeof item === "function" ? (item as FilterExpr)(doc) : item;
+
+const filterBuilder: FilterBuilder = {
+  field: (name) => (doc) => doc[name],
+  eq: (a, b) => (doc) =>
+    compareValues(evaluate(a, doc), evaluate(b, doc)) === 0,
+  neq: (a, b) => (doc) =>
+    compareValues(evaluate(a, doc), evaluate(b, doc)) !== 0,
+  and:
+    (...items) =>
+    (doc) =>
+      items.every((item) => Boolean(evaluate(item, doc))),
+  or:
+    (...items) =>
+    (doc) =>
+      items.some((item) => Boolean(evaluate(item, doc))),
+};
+
+/** The chainable query result (order/filter/take/first/unique/paginate/iterate). */
+const queryResult = (results: () => Doc[]) => {
+  const self = {
+    order: (direction: "asc" | "desc") =>
+      queryResult(() =>
+        direction === "desc" ? results().reverse() : results()
+      ),
+    filter: (build: (q: FilterBuilder) => unknown) => {
+      const predicate = build(filterBuilder);
+      return queryResult(() =>
+        results().filter((doc) => Boolean(evaluate(predicate, doc)))
+      );
+    },
+    take: (n: number) => Promise.resolve(results().slice(0, n)),
+    first: () => Promise.resolve(results()[0] ?? null),
+    unique: () => {
+      const docs = results();
+      if (docs.length > 1) {
+        throw new Error("unique: more than one document");
+      }
+      return Promise.resolve(docs[0] ?? null);
+    },
+    collect: () => Promise.resolve(results()),
+    // Cursor = number of rows already returned.
+    paginate: ({
+      cursor,
+      numItems,
+    }: {
+      cursor: string | null;
+      numItems: number;
+    }) => {
+      const docs = results();
+      const start = cursor ? Number(cursor) : 0;
+      const end = start + numItems;
+      return Promise.resolve({
+        page: docs.slice(start, end),
+        isDone: end >= docs.length,
+        continueCursor: String(Math.min(end, docs.length)),
+      });
+    },
+    [Symbol.asyncIterator]: () => {
+      const docs = results();
+      let next = 0;
+      return {
+        next: () => {
+          const value = docs[next];
+          next += 1;
+          return Promise.resolve(
+            value === undefined
+              ? { done: true as const, value: undefined }
+              : { done: false as const, value }
+          );
+        },
+      };
+    },
+  };
+  return self;
+};
+
 export class FakeDb {
   readonly tables = new Map<string, Map<string, Doc>>();
   private counter = 0;
@@ -184,27 +271,7 @@ export class FakeDb {
           },
         };
         build(builder);
-        const results = () => scan(index, conditions);
-        return {
-          take: (n: number) => Promise.resolve(results().slice(0, n)),
-          first: () => Promise.resolve(results()[0] ?? null),
-          collect: () => Promise.resolve(results()),
-          [Symbol.asyncIterator]: () => {
-            const docs = results();
-            let next = 0;
-            return {
-              next: () => {
-                const value = docs[next];
-                next += 1;
-                return Promise.resolve(
-                  value === undefined
-                    ? { done: true as const, value: undefined }
-                    : { done: false as const, value }
-                );
-              },
-            };
-          },
-        };
+        return queryResult(() => scan(index, conditions));
       },
     };
   }
