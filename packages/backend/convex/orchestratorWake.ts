@@ -49,7 +49,7 @@ const IDLE_STATE: OrchestratorState = { running: false, pendingWakes: 0 };
 /** Event kinds that wait for a pause in the conversation. */
 const HELD_KINDS: ReadonlySet<string> = new Set(["human-message"]);
 /** Quiet time after the latest human message before the turn starts. */
-export const HUMAN_WAKE_DEBOUNCE_MS = 3500;
+export const HUMAN_WAKE_DEBOUNCE_MS = 1500;
 /** Longest hold after the first held message, typing or not. */
 export const HOLD_MAX_MS = 30_000;
 
