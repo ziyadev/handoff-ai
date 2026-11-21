@@ -64,9 +64,9 @@ import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
 import { counts, liveRuns, notifications } from "#/lib/mock-data.ts";
-import { useOrchestratorBySlug } from "#/lib/mock-orchestrator-store.ts";
 import { sessionById } from "#/lib/mock-sessions.ts";
 import { threadFixture } from "#/lib/mock-thread-details/index.ts";
+import { useOrchestratorBySlug } from "#/lib/team.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
@@ -113,6 +113,15 @@ const crumbTitle = (pathname: string, threadId: string | undefined) => {
   return isAppPath(pathname) ? pageTitle[pathname] : "Home";
 };
 
+// Neutral placeholder while the Convex query loads; "Not found" only once it
+// resolved with no match.
+const orchestratorCrumb = (name: string | undefined, isPending: boolean) => {
+  if (isPending) {
+    return "…";
+  }
+  return name ?? "Not found";
+};
+
 const TopBreadcrumbs = () => {
   const { pathname } = useLocation();
   const inSettings = pathname.startsWith("/settings/");
@@ -121,12 +130,13 @@ const TopBreadcrumbs = () => {
   const sessionId = SESSION_PATH.exec(pathname)?.groups?.id;
   const session = sessionId ? sessionById(sessionId) : undefined;
   const orchestratorSlug = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
-  const orchestrator = useOrchestratorBySlug(orchestratorSlug ?? "");
+  const { orchestrator, isPending: orchestratorPending } =
+    useOrchestratorBySlug(orchestratorSlug ?? "");
   const inOrchestrator = orchestratorSlug !== undefined;
   const title =
     session?.agent ??
     (inOrchestrator
-      ? (orchestrator?.name ?? "Not found")
+      ? orchestratorCrumb(orchestrator?.name, orchestratorPending)
       : crumbTitle(pathname, threadId));
   const { workspace } = useActiveWorkspace();
 
