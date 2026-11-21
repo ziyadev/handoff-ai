@@ -2,7 +2,7 @@
  * HarnessLogin Worker: the HTTP API from `docs/harness-auth-contract.md`.
  * Only Convex calls it (bearer `SERVICE_SECRET`).
  */
-import { codexProbeName } from "./codex-probe.ts";
+import { connectWithToken, testConnection } from "./connections.ts";
 import type { Env } from "./env.ts";
 import {
   badRequest,
@@ -11,11 +11,13 @@ import {
   readBody,
   respond,
 } from "./http.ts";
+import { deleteLegacyClaudeHome } from "./legacy-home.ts";
 import { logWarning } from "./redact.ts";
-import { errorMessage, ok, userKey } from "./types.ts";
+import type { HarnessId } from "./types.ts";
+import { errorMessage, isTokenHarnessId, ok, userKey } from "./types.ts";
 
-export { ClaudeHome } from "./claude-home.ts";
 export { LoginSession } from "./login-session.ts";
+export { TaskRunner } from "./runner.ts";
 export { UserVault } from "./vault.ts";
 
 const ATTEMPT_PATH = /^\/login\/(?<id>[^/]+)(?:\/(?<action>code|cancel))?$/u;
@@ -23,53 +25,73 @@ const ATTEMPT_PATH = /^\/login\/(?<id>[^/]+)(?:\/(?<action>code|cancel))?$/u;
 const notFound = (): Response =>
   errorResponse(404, "not_found", "No such route.");
 
-/** POST /login/start */
+const parked = (harnessId: HarnessId): Response =>
+  errorResponse(
+    400,
+    "parked",
+    `${harnessId} can't be connected right now (coming soon).`
+  );
+
+/** POST /login/start (Claude `setup-token` only). */
 const startLogin = async (request: Request, env: Env): Promise<Response> => {
   const body = await readBody(request, ["harnessId", "attemptId"]);
   if (!body.ok) {
     return badRequest(body.message);
   }
   const { owner, harnessId, attemptId } = body.value;
+  if (harnessId !== "claude-code") {
+    return harnessId === "codex"
+      ? parked(harnessId)
+      : badRequest(`${harnessId} connects with a token, not a login.`);
+  }
   const session = env.LOGIN.getByName(attemptId);
   return respond(await session.start(owner, harnessId, attemptId));
 };
 
-/** POST /connection/status | /test | /restart | /disconnect */
+/** POST /connection/token: validate a pasted token with a real prompt, store it. */
+const tokenRoute = async (request: Request, env: Env): Promise<Response> => {
+  const body = await readBody(request, ["harnessId", "token"]);
+  if (!body.ok) {
+    return badRequest(body.message);
+  }
+  const { owner, harnessId, token } = body.value;
+  if (!isTokenHarnessId(harnessId)) {
+    return parked(harnessId);
+  }
+  return respond(await connectWithToken(env, owner, harnessId, token));
+};
+
+/** POST /connection/status | /test | /disconnect */
 const connection = async (
   request: Request,
   env: Env,
   action: string
 ): Promise<Response> => {
+  if (action === "token") {
+    return tokenRoute(request, env);
+  }
   const body = await readBody(request, ["harnessId"]);
   if (!body.ok) {
     return badRequest(body.message);
   }
   const { owner, harnessId } = body.value;
-  const home = env.CLAUDE_HOME.getByName(userKey(owner));
   const vault = env.VAULT.getByName(userKey(owner));
-  const isClaude = harnessId === "claude-code";
   if (action === "status") {
-    const status = isClaude
-      ? await home.status(owner)
-      : await vault.connection("codex");
-    return respond(ok(status));
+    // Metadata only (no container): a stored token = connected.
+    return respond(ok(await vault.connection(harnessId)));
   }
-  if (action === "test") {
-    const result = isClaude
-      ? await home.test(owner)
-      : await env.LOGIN.getByName(codexProbeName(owner)).testCodex(owner);
-    return respond(ok(result));
-  }
-  if (action === "restart") {
-    // Codex has no long-lived container: each run gets a fresh one.
-    if (isClaude) {
-      await home.restart();
+  if (action === "disconnect") {
+    // Codex stays here so its parked auth.json can still be deleted.
+    await vault.deleteCredential(harnessId);
+    if (harnessId === "claude-code") {
+      await deleteLegacyClaudeHome(env, owner);
     }
     return respond(ok({ ok: true }));
   }
-  if (action === "disconnect") {
-    await (isClaude ? home.disconnect(owner) : vault.deleteCredential("codex"));
-    return respond(ok({ ok: true }));
+  if (action === "test") {
+    return isTokenHarnessId(harnessId)
+      ? respond(ok(await testConnection(env, owner, harnessId)))
+      : parked(harnessId);
   }
   return notFound();
 };

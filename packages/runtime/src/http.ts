@@ -37,9 +37,11 @@ export interface Body {
   code: string;
   harnessId: HarnessId;
   owner: Owner;
+  /** `/connection/token` only. Never logged or echoed. */
+  token: string;
 }
 
-type Field = "attemptId" | "code" | "harnessId";
+type Field = "attemptId" | "code" | "harnessId" | "token";
 
 type BodyResult<F extends Field> =
   | { ok: true; value: Pick<Body, F | "owner"> }

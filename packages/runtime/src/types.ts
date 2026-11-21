@@ -1,7 +1,24 @@
 /** Shared shapes from `docs/harness-auth-contract.md`. Keep them in sync. */
 
-export const HARNESS_IDS = ["claude-code", "codex"] as const;
+/** Every harness the runtime knows (`codex` is parked: disconnect only). */
+export const HARNESS_IDS = [
+  "claude-code",
+  "codex",
+  "github-copilot",
+  "cursor",
+] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
+
+/** Harnesses connected with one static token, injected per task container. */
+export const TOKEN_HARNESS_IDS = [
+  "claude-code",
+  "github-copilot",
+  "cursor",
+] as const;
+export type TokenHarnessId = (typeof TOKEN_HARNESS_IDS)[number];
+
+export const isTokenHarnessId = (id: string): id is TokenHarnessId =>
+  (TOKEN_HARNESS_IDS as readonly string[]).includes(id);
 
 export type AttemptStatus =
   | "starting"
@@ -23,11 +40,14 @@ export type ErrorCode =
   | "bad_request"
   | "busy"
   | "device_code_disabled"
+  | "forbidden"
   | "internal"
   | "invalid_code"
   | "invalid_state"
+  | "invalid_token"
   | "not_found"
   | "not_logged_in"
+  | "parked"
   | "rate_limited"
   | "timeout"
   | "unauthorized";
@@ -39,6 +59,8 @@ export interface ApiError {
 
 export interface Account {
   email?: string;
+  /** Account name when the vendor has no email for us (GitHub login). */
+  label?: string;
   plan?: string;
 }
 
@@ -63,6 +85,17 @@ export interface ConnectionTest {
   reply?: string;
 }
 
+/**
+ * `POST /connection/token`: the token is validated with a real prompt and
+ * stored only when that passes (or the plan's limit was hit, which proves
+ * the token works). Never contains the token.
+ */
+export interface TokenConnect {
+  account?: Account;
+  connected: boolean;
+  test: ConnectionTest;
+}
+
 /** Who a request acts for; derived server-side by Convex. */
 export interface Owner {
   organizationId: string;
@@ -85,7 +118,7 @@ export const fail = <T>(
 export const isTerminal = (status: AttemptStatus): boolean =>
   TERMINAL_STATUSES.includes(status);
 
-/** `UserVault` / `ClaudeHome` Durable Object name for a user. */
+/** `UserVault` Durable Object name for a user. */
 export const userKey = ({ organizationId, userId }: Owner): string =>
   `${organizationId}:${userId}`;
 

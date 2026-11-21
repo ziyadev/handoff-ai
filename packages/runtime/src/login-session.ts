@@ -3,20 +3,26 @@
  * Convex `harnessLoginAttempts` id). Owns the attempt row, the expiry alarm
  * and the Worker -> Convex callbacks.
  *
- * - Codex: runs `codex app-server` in this DO's own throwaway container,
- *   encrypts the resulting `auth.json` into `UserVault`, destroys the container.
- * - Claude: drives `claude auth login` inside the user's `ClaudeHome`
- *   container; the credentials never leave it.
+ * Both drivers run in this DO's own throwaway container, destroyed when the
+ * attempt ends:
+ *
+ * - Claude: drives `claude setup-token` in a PTY (paste `<code>#<state>`),
+ *   captures the 1-year token it prints, encrypts it into `UserVault` at
+ *   once (never logged, never sent to Convex). Single-token model, see
+ *   docs/harness-auth-plan.md.
+ * - Codex (parked, unreachable: the Worker refuses Codex logins): runs
+ *   `codex app-server`, encrypts the resulting `auth.json` into `UserVault`.
  *
  * The instance named `codexProbeName(owner)` instead runs that user's Codex
- * connection tests (`testCodex`), one at a time, in its own container.
+ * connection tests (`testCodex`; parked too).
  */
 import { DurableObject } from "cloudflare:workers";
 import { sendCallback } from "./callback.ts";
-import { normalizePasteCode } from "./claude.ts";
+import { ClaudeLogin, normalizePasteCode } from "./claude.ts";
 import type { LoginOutcome } from "./codex.ts";
 import { CodexLogin, codexError, parseCodexAuth } from "./codex.ts";
 import { probeCodex } from "./codex-probe.ts";
+import { storeToken } from "./connections.ts";
 import { ensureStarted, getContainer, holdInMemory } from "./container.ts";
 import type { Env } from "./env.ts";
 import { probeError } from "./probe.ts";
@@ -54,9 +60,21 @@ const internalError = (message: string): ApiError => ({
   message,
 });
 
+const invalidCode = (message: string): ApiError => ({
+  code: "invalid_code",
+  message,
+});
+
+type ClaudeSubmit =
+  | { kind: "connected" }
+  | { kind: "retry"; error: ApiError; authorizeUrl: string }
+  | { kind: "failed"; error: ApiError };
+
 export class LoginSession extends DurableObject<Env> {
   /** Live `codex app-server` for this attempt (memory only). */
   private codex?: CodexLogin;
+  /** Live `claude setup-token` PTY for this attempt (memory only). */
+  private claude?: ClaudeLogin;
   private callbacks: Promise<void> = Promise.resolve();
   /** Codex probes queue here: one `auth.json` stream per user. */
   private probes: Promise<unknown> = Promise.resolve();
@@ -104,7 +122,7 @@ export class LoginSession extends DurableObject<Env> {
       return ok(
         harnessId === "codex"
           ? await this.startCodex()
-          : await this.startClaude(owner, attemptId)
+          : await this.startClaude()
       );
     } catch (error) {
       logWarning(`${harnessId} login start failed:`, errorMessage(error));
@@ -147,16 +165,12 @@ export class LoginSession extends DurableObject<Env> {
       );
     }
     this.update({ status: "verifying", error: undefined });
-    const result = await this.home(owner).submitCode(
-      owner,
-      attempt.attemptId,
-      pasted
-    );
+    const result = await this.pasteClaudeCode(owner, pasted);
     if (this.load()?.attempt.status !== "verifying") {
       return this.get(); // Cancelled or expired meanwhile.
     }
     if (result.kind === "connected") {
-      return ok(await this.finish("connected", { account: result.account }));
+      return ok(await this.finish("connected", { account: {} }));
     }
     if (result.kind === "retry") {
       return ok(
@@ -213,7 +227,7 @@ export class LoginSession extends DurableObject<Env> {
       });
       return;
     }
-    if (!(await this.isAlive(stored))) {
+    if (!this.isAlive(stored)) {
       await this.finish("error", {
         error: internalError("The login was interrupted. Try again."),
       });
@@ -278,13 +292,73 @@ export class LoginSession extends DurableObject<Env> {
     }
   }
 
-  private async startClaude(owner: Owner, attemptId: string): Promise<Attempt> {
-    const authorizeUrl = await this.home(owner).beginLogin(owner, attemptId);
+  private async spawnClaude(): Promise<string> {
+    this.claude?.close();
+    const container = getContainer(this.ctx);
+    await ensureStarted(container);
+    holdInMemory(container);
+    this.claude = await ClaudeLogin.spawn(container);
+    return this.claude.authorizeUrl;
+  }
+
+  private async startClaude(): Promise<Attempt> {
+    const authorizeUrl = await this.spawnClaude();
     return this.update({ status: "awaiting-user", authorizeUrl });
   }
 
+  /**
+   * Pastes the code into the same PTY. On success the token goes straight
+   * into the vault; only the verdict leaves this method.
+   */
+  private async pasteClaudeCode(
+    owner: Owner,
+    code: string
+  ): Promise<ClaudeSubmit> {
+    const driver = this.claude;
+    if (!driver?.alive) {
+      return {
+        kind: "failed",
+        error: internalError("The sign-in process is gone. Start again."),
+      };
+    }
+    try {
+      const outcome = await driver.submit(code);
+      if (outcome.kind === "ok") {
+        await storeToken(this.env, owner, "claude-code", outcome.token);
+        return { kind: "connected" };
+      }
+      if (outcome.kind === "incomplete") {
+        return {
+          kind: "retry",
+          error: invalidCode("Paste the full code, including the # part."),
+          authorizeUrl: driver.authorizeUrl,
+        };
+      }
+      if (outcome.kind === "timeout") {
+        return {
+          kind: "failed",
+          error: { code: "timeout", message: "Claude did not answer in time." },
+        };
+      }
+      // PKCE state is per process: a retry needs a fresh `setup-token`
+      // and a new authorize URL.
+      const authorizeUrl = await this.spawnClaude();
+      return {
+        kind: "retry",
+        error: invalidCode(`Claude rejected the code: ${outcome.reason}`),
+        authorizeUrl,
+      };
+    } catch (error) {
+      logWarning("claude submit failed:", errorMessage(error));
+      return {
+        kind: "failed",
+        error: internalError("Claude sign-in failed."),
+      };
+    }
+  }
+
   /** False when this instance lost the live process (e.g. a restart). */
-  private async isAlive({ attempt, owner }: Stored): Promise<boolean> {
+  private isAlive({ attempt }: Stored): boolean {
     if (attempt.status === "starting") {
       return true;
     }
@@ -294,7 +368,7 @@ export class LoginSession extends DurableObject<Env> {
     if (attempt.status !== "awaiting-user") {
       return true;
     }
-    return await this.home(owner).isLoginAlive(attempt.attemptId);
+    return this.claude?.alive === true;
   }
 
   /** Moves to a terminal status once, then tears everything down. */
@@ -321,15 +395,13 @@ export class LoginSession extends DurableObject<Env> {
         attempt.harnessId,
         attempt.attemptId
       );
-      if (attempt.harnessId === "codex") {
-        this.codex?.close();
-        this.codex = undefined;
-        const container = getContainer(this.ctx);
-        if (container.running) {
-          await container.destroy();
-        }
-      } else {
-        await this.home(owner).endLogin(attempt.attemptId);
+      this.codex?.close();
+      this.codex = undefined;
+      this.claude?.close();
+      this.claude = undefined;
+      const container = getContainer(this.ctx);
+      if (container.running) {
+        await container.destroy();
       }
     } catch (error) {
       logWarning("login teardown failed:", errorMessage(error));
@@ -338,10 +410,6 @@ export class LoginSession extends DurableObject<Env> {
 
   private vault(owner: Owner) {
     return this.env.VAULT.getByName(userKey(owner));
-  }
-
-  private home(owner: Owner) {
-    return this.env.CLAUDE_HOME.getByName(userKey(owner));
   }
 
   private load(): Stored | undefined {

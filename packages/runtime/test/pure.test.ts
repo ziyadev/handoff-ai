@@ -3,7 +3,7 @@ import {
   classifyPasteOutput,
   extractAuthorizeUrl,
   normalizePasteCode,
-  parseAuthStatus,
+  withCleanEnv,
 } from "../src/claude.ts";
 import { codexError, decodeJwtPayload, parseCodexAuth } from "../src/codex.ts";
 import { OutputBuffer } from "../src/container.ts";
@@ -13,10 +13,14 @@ import {
   importKek,
   toBase64,
 } from "../src/crypto.ts";
-import { redact } from "../src/redact.ts";
+import { redact, redactSecret } from "../src/redact.ts";
+import { probeCommand, probeEnv } from "../src/token-probe.ts";
+import { extractSetupToken, normalizeToken, TOKEN_ENV } from "../src/tokens.ts";
 
 const ESC = "\u001b";
 const BEL = "\u0007";
+const CLAUDE_TOKEN =
+  "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-AA";
 const AUTHORIZE_URL =
   "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=abc_DEF-123&code_challenge_method=S256&state=xyz";
 
@@ -51,9 +55,11 @@ describe("claude", () => {
   });
 
   test("classifies the CLI's answer to a paste", () => {
-    expect(
-      classifyPasteOutput("Signing in…\r\nLogin successful.\r\n", false)
-    ).toEqual({ kind: "ok" });
+    const success = `${ESC}[2GYour${ESC}[7GOAuth token (valid for 1 year):\r\n\r\n${ESC}[2G${CLAUDE_TOKEN}\r\n\r\n${ESC}[2GStore this token securely.`;
+    expect(classifyPasteOutput(success, false)).toEqual({
+      kind: "ok",
+      token: CLAUDE_TOKEN,
+    });
     expect(
       classifyPasteOutput(
         "That doesn't look like the full code. Copy all of it",
@@ -62,24 +68,88 @@ describe("claude", () => {
     ).toEqual({ kind: "incomplete" });
     expect(
       classifyPasteOutput(
-        "Couldn't log in: That code wasn't accepted.\r\n",
-        true
+        `${ESC}[31m✘ OAuth error: That code wasn't accepted.${ESC}[39m\r\n\r\nPress Enter to retry`,
+        false
       )
     ).toEqual({ kind: "rejected", reason: "That code wasn't accepted." });
-    expect(classifyPasteOutput("Signing in…", false)).toBeUndefined();
+    expect(classifyPasteOutput("Finishing sign-in…", false)).toBeUndefined();
     expect(classifyPasteOutput("", true)?.kind).toBe("rejected");
   });
+});
 
-  test("parses claude auth status", () => {
-    expect(parseAuthStatus('{"loggedIn":false,"authMethod":"none"}')).toEqual({
-      loggedIn: false,
+describe("setup-token", () => {
+  test("extracts the token after the success marker", () => {
+    const output = `Your OAuth token (valid for 1 year):\r\n${CLAUDE_TOKEN}\r\nStore it.`;
+    expect(extractSetupToken(output)).toBe(CLAUDE_TOKEN);
+  });
+
+  test("waits for the whole token (PTY chunks split it)", () => {
+    const partial = `Your OAuth token (valid for 1 year):\r\n${CLAUDE_TOKEN.slice(0, 40)}`;
+    expect(extractSetupToken(partial)).toBeUndefined();
+  });
+
+  test("ignores a token-shaped string before the marker", () => {
+    expect(extractSetupToken(`${CLAUDE_TOKEN}\r\n`)).toBeUndefined();
+  });
+});
+
+describe("tokens", () => {
+  test("accepts a Claude setup-token and strips paste noise", () => {
+    expect(normalizeToken("claude-code", `  ${CLAUDE_TOKEN}\r\n`)).toEqual({
+      ok: true,
+      token: CLAUDE_TOKEN,
     });
-    expect(
-      parseAuthStatus(
-        '{"loggedIn":true,"authMethod":"claude.ai","email":"a@b.co","subscriptionType":"max"}'
-      )
-    ).toEqual({ loggedIn: true, account: { email: "a@b.co", plan: "max" } });
-    expect(parseAuthStatus("not json")).toEqual({ loggedIn: false });
+    const wrapped = `${CLAUDE_TOKEN.slice(0, 50)}\n${CLAUDE_TOKEN.slice(50)}`;
+    expect(normalizeToken("claude-code", wrapped)).toEqual({
+      ok: true,
+      token: CLAUDE_TOKEN,
+    });
+  });
+
+  test("rejects the wrong shapes, without echoing them", () => {
+    const cases = [
+      ["claude-code", "sk-ant-api03-notASubscriptionTokenAtAll1234"],
+      ["claude-code", "sk-ant-oat01-short"],
+      ["github-copilot", "ghp_classicclassicclassicclassic1234"],
+      ["github-copilot", "gho_oauthoauthoauthoauthoauth1234"],
+      ["cursor", "github_pat_11AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+      ["cursor", "short"],
+      ["cursor", "has.dots/and+slashes=not-a-cursor-key"],
+      ["cursor", ""],
+    ] as const;
+    for (const [harness, token] of cases) {
+      const result = normalizeToken(harness, token);
+      expect(result.ok).toBe(false);
+      if (!result.ok && token.length > 0) {
+        expect(result.message).not.toContain(token);
+      }
+    }
+    expect(normalizeToken("cursor", "x".repeat(600)).ok).toBe(false);
+  });
+
+  test("accepts a fine-grained PAT and a Cursor key", () => {
+    const pat = "github_pat_11ABCDEFG0abcdefghijklmn_opqrstuvwxyz0123456789";
+    expect(normalizeToken("github-copilot", pat)).toEqual({
+      ok: true,
+      token: pat,
+    });
+    const key = `key_${"a1".repeat(32)}`;
+    expect(normalizeToken("cursor", key)).toEqual({ ok: true, token: key });
+  });
+
+  test("injects the token as its CLI's env var and keeps it set", () => {
+    const env = probeEnv("github-copilot", "github_pat_x");
+    expect(env[TOKEN_ENV["github-copilot"]]).toBe("github_pat_x");
+    const cmd = probeCommand("github-copilot");
+    expect(cmd).toContain("GH_TOKEN");
+    expect(cmd).not.toContain("COPILOT_GITHUB_TOKEN");
+    expect(probeCommand("cursor")).not.toContain("CURSOR_API_KEY");
+    expect(probeCommand("claude-code")).not.toContain(
+      "CLAUDE_CODE_OAUTH_TOKEN"
+    );
+    expect(withCleanEnv(["claude", "setup-token"])).toContain(
+      "CLAUDE_CODE_OAUTH_TOKEN"
+    );
   });
 });
 
@@ -163,6 +233,24 @@ describe("redact", () => {
     expect(clean).not.toContain("sk-ant-oat01");
     expect(clean).not.toContain("eyJ");
     expect(clean).toContain("end");
+  });
+
+  test("hides GitHub and Cursor tokens", () => {
+    const text =
+      "pat github_pat_11ABCDEFG0abcdefghijklmn gho_abcdefghijklmnop ghp_abcdefghijklmnop key_0123456789abcdef0123 ok";
+    const clean = redact(text);
+    expect(clean).not.toContain("github_pat_");
+    expect(clean).not.toContain("gho_");
+    expect(clean).not.toContain("ghp_");
+    expect(clean).not.toContain("key_0123");
+    expect(clean).toContain("ok");
+  });
+
+  test("hides an exact secret of any shape", () => {
+    expect(redactSecret("a SeCrEt-Value-99 b", "SeCrEt-Value-99")).toBe(
+      "a [redacted] b"
+    );
+    expect(redactSecret("short abc", "abc")).toBe("short abc");
   });
 });
 

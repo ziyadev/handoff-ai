@@ -4,8 +4,11 @@ import {
   PROBE_TOKEN,
   parseClaudeOutput,
   parseCodexOutput,
+  parseCopilotOutput,
+  parseCursorOutput,
   probeResult,
 } from "../src/probe.ts";
+import { parseCursorStatus } from "../src/token-probe.ts";
 
 const claudeJson = (fields: Record<string, unknown>): string =>
   JSON.stringify({ type: "result", subtype: "success", ...fields });
@@ -30,7 +33,7 @@ describe("parseClaudeOutput", () => {
     });
     const outcome = parseClaudeOutput(stdout, "", 0);
     expect(outcome.reply).toBeUndefined();
-    expect(classifyFailure(outcome.failure ?? "")).toBe("not_logged_in");
+    expect(classifyFailure(outcome.failure ?? "")).toBe("invalid_token");
   });
 
   test("adds the API status to failures", () => {
@@ -73,7 +76,7 @@ describe("parseCodexOutput", () => {
     );
     const outcome = parseCodexOutput(`${stdout}\nnot json`, "", 1);
     expect(outcome.failure).toBe("unexpected status 401 Unauthorized");
-    expect(classifyFailure(outcome.failure ?? "")).toBe("not_logged_in");
+    expect(classifyFailure(outcome.failure ?? "")).toBe("invalid_token");
   });
 
   test("uses stderr when there are no events", () => {
@@ -87,9 +90,26 @@ describe("classifyFailure", () => {
     ["429 Too Many Requests", "rate_limited"],
     [
       "Your access token could not be refreshed. Please log out and sign in again.",
-      "not_logged_in",
+      "invalid_token",
     ],
-    ["refresh_token_reused", "not_logged_in"],
+    ["refresh_token_reused", "invalid_token"],
+    [
+      "Failed to authenticate. API Error: 401 OAuth access token is invalid. (HTTP 401)",
+      "invalid_token",
+    ],
+    [
+      "Error: Authentication token found but could not be validated. Failed to fetch PAT user login (401): GitHub returned: Bad credentials",
+      "invalid_token",
+    ],
+    [
+      "Warning: The provided API key is invalid. The API key was loaded from the CURSOR_API_KEY environment variable.",
+      "invalid_token",
+    ],
+    ["API Error: 403 permission_error (HTTP 403)", "forbidden"],
+    [
+      "You are not authorized to use Copilot. Ask your admin for a seat.",
+      "forbidden",
+    ],
     ["connection reset by peer", "internal"],
   ])("%s -> %s", (text, code) => {
     expect(classifyFailure(text)).toBe(code);
@@ -123,7 +143,85 @@ describe("probeResult", () => {
       },
       10
     );
-    expect(result.error?.code).toBe("not_logged_in");
+    expect(result.error?.code).toBe("invalid_token");
     expect(result.error?.message).not.toContain("sk-ant-oat01");
+  });
+});
+
+describe("parseCopilotOutput", () => {
+  test("stdout is the reply with --silent", () => {
+    expect(parseCopilotOutput(`${PROBE_TOKEN}\n`, "", 0)).toEqual({
+      reply: PROBE_TOKEN,
+    });
+  });
+
+  test("a failed run reports stderr", () => {
+    const stderr =
+      "Error: Authentication token found but could not be validated.\n  Failed to fetch PAT user login (401): GitHub returned: Bad credentials";
+    const outcome = parseCopilotOutput("", stderr, 1);
+    expect(outcome.reply).toBeUndefined();
+    expect(classifyFailure(outcome.failure ?? "")).toBe("invalid_token");
+  });
+
+  test("an empty answer is a failure", () => {
+    expect(parseCopilotOutput("", "", 0).failure).toBe("copilot exited 0.");
+  });
+});
+
+describe("parseCursorOutput", () => {
+  test("reads the result object", () => {
+    const stdout = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: PROBE_TOKEN,
+    });
+    expect(parseCursorOutput(stdout, "", 0)).toEqual({ reply: PROBE_TOKEN });
+  });
+
+  test("an is_error result is a failure", () => {
+    const stdout = JSON.stringify({ is_error: true, result: "Rate limited" });
+    expect(parseCursorOutput(stdout, "", 1)).toEqual({
+      failure: "Rate limited",
+    });
+  });
+
+  test("plain text errors are failures", () => {
+    const outcome = parseCursorOutput(
+      "\u001b[33m⚠ Warning: The provided API key is invalid.\u001b[0m",
+      "",
+      1
+    );
+    expect(classifyFailure(outcome.failure ?? "")).toBe("invalid_token");
+  });
+
+  test("reads the email from status --format json", () => {
+    expect(
+      parseCursorStatus(
+        JSON.stringify({ isAuthenticated: true, email: "dev@example.com" })
+      )
+    ).toEqual({ email: "dev@example.com" });
+    expect(
+      parseCursorStatus(JSON.stringify({ isAuthenticated: false }))
+    ).toBeUndefined();
+    expect(parseCursorStatus("nope")).toBeUndefined();
+  });
+});
+
+describe("probeResult secrets", () => {
+  test("scrubs the exact token a run used, whatever its shape", () => {
+    const secret = "opaque-secret-value-123456";
+    const result = probeResult(
+      { failure: `echoed ${secret} back`, reply: `x ${secret}` },
+      5,
+      undefined,
+      secret
+    );
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  test("strips ANSI colours from messages", () => {
+    const result = probeResult({ failure: "\u001b[33mbad key\u001b[0m" }, 5);
+    expect(result.error?.message).not.toContain("\u001b");
   });
 });

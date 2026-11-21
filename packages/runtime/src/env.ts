@@ -1,5 +1,5 @@
-import type { ClaudeHome } from "./claude-home.ts";
 import type { LoginSession } from "./login-session.ts";
+import type { TaskRunner } from "./runner.ts";
 import type { UserVault } from "./vault.ts";
 
 /**
@@ -8,12 +8,12 @@ import type { UserVault } from "./vault.ts";
  * call each other through their stubs.)
  */
 export interface Env {
-  CLAUDE_HOME: DurableObjectNamespace<ClaudeHome>;
-  /** Encrypted per-user Claude home archives (`home-store.ts`). */
+  /** Legacy Claude home archives; only ever deleted (`legacy-home.ts`). */
   CLAUDE_HOMES: R2Bucket;
   CONVEX_SITE_URL: string;
   CRED_KEY: string;
   LOGIN: DurableObjectNamespace<LoginSession>;
+  RUNNER: DurableObjectNamespace<TaskRunner>;
   SERVICE_SECRET: string;
   VAULT: DurableObjectNamespace<UserVault>;
 }

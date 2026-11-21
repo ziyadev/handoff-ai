@@ -1,40 +1,39 @@
 /**
- * Claude Code `claude auth login` driven through a PTY (bundle 2.1.329).
- * Policy: we never read, capture or store the Claude token. The CLI writes
- * its credentials into the per-user home inside the user's container.
+ * Claude `claude setup-token` driven through a PTY (bundle 2.1.329): the
+ * same sign-in screens as `claude auth login` (authorize URL, paste
+ * `<code>#<state>`), but it ends by printing a 1-year, inference-only OAuth
+ * token instead of writing a login to disk. We capture that token, encrypt
+ * it into `UserVault` and inject it as `CLAUDE_CODE_OAUTH_TOKEN` into every
+ * task container (docs/harness-auth-plan.md, "Single-token model"). It never
+ * refreshes, so parallel containers can't log each other out.
  */
-import { OutputBuffer, pump, runCommand, runWithTimeout } from "./container.ts";
-import type { ProbeOutcome } from "./probe.ts";
-import { PROBE_PROMPT, PROBE_TIMEOUT_MS, parseClaudeOutput } from "./probe.ts";
-import type { Account } from "./types.ts";
+import { OutputBuffer, pump, runCommand } from "./container.ts";
+import { CONFLICTING_ENV, extractSetupToken } from "./tokens.ts";
 
-export const CLAUDE_HOME = "/home/claude";
+const LOGIN_HOME = "/home/claude";
 const PTY_SIZE = { cols: 500, rows: 50 } as const;
 const PASTE_SUBMIT_DELAY_MS = 300;
 const URL_TIMEOUT_MS = 45_000;
 const VERIFY_TIMEOUT_MS = 60_000;
 
-/** Vars that would make login a no-op or take the wrong path. */
-const UNSET_VARS = [
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "BROWSER",
-  "DISPLAY",
-];
-
 const CLAUDE_ENV = {
-  HOME: CLAUDE_HOME,
-  CLAUDE_CONFIG_DIR: `${CLAUDE_HOME}/.claude`,
+  HOME: LOGIN_HOME,
+  CLAUDE_CONFIG_DIR: `${LOGIN_HOME}/.claude`,
   TERM: "xterm-256color",
   CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: "1",
   DISABLE_AUTOUPDATER: "1",
 };
 
-const withCleanEnv = (cmd: string[]): string[] => [
+/**
+ * Prefixes a command with `env -u` for every conflicting credential var,
+ * except `keep` (the one var a run injects on purpose).
+ */
+export const withCleanEnv = (cmd: string[], keep?: string): string[] => [
   "env",
-  ...UNSET_VARS.flatMap((name) => ["-u", name]),
+  ...CONFLICTING_ENV.filter((name) => name !== keep).flatMap((name) => [
+    "-u",
+    name,
+  ]),
   ...cmd,
 ];
 
@@ -52,7 +51,6 @@ const WHITESPACE = /\s+/gu;
 const HAS_WHITESPACE = /\s/u;
 const LOGIN_FAILED = /(?:Couldn't log in|OAuth error):\s*(?<reason>[^\r\n]+)/u;
 const INCOMPLETE_CODE = /doesn't look like the full code/iu;
-const LOGIN_OK = /Login successful/u;
 
 export const stripAnsi = (text: string): string => text.replace(ANSI, "");
 
@@ -73,20 +71,25 @@ export const normalizePasteCode = (input: string): string | undefined => {
 };
 
 export type PasteOutcome =
-  | { kind: "ok" }
+  | { kind: "ok"; token: string }
   | { kind: "incomplete" }
   | { kind: "rejected"; reason: string }
   | { kind: "timeout" };
 
-/** Reads what the CLI printed after a paste; undefined = still working. */
+/**
+ * Reads what the CLI printed after a paste; undefined = still working.
+ * The token is only ever returned here, never logged.
+ */
 export const classifyPasteOutput = (
   output: string,
   exited: boolean
 ): PasteOutcome | undefined => {
-  const text = stripAnsi(output);
-  if (LOGIN_OK.test(text)) {
-    return { kind: "ok" };
+  const token = extractSetupToken(output);
+  if (token) {
+    return { kind: "ok", token };
   }
+  // Ink places words with cursor moves: keep them apart.
+  const text = output.replace(ANSI, " ");
   if (INCOMPLETE_CODE.test(text)) {
     return { kind: "incomplete" };
   }
@@ -97,150 +100,10 @@ export const classifyPasteOutput = (
   return exited ? { kind: "rejected", reason: "Login exited." } : undefined;
 };
 
-export interface ClaudeStatus {
-  account?: Account;
-  loggedIn: boolean;
-}
-
-/** Parses `claude auth status` JSON (`--json` is the default). */
-export const parseAuthStatus = (stdout: string): ClaudeStatus => {
-  try {
-    const status = JSON.parse(stdout) as Record<string, unknown>;
-    if (status.loggedIn !== true) {
-      return { loggedIn: false };
-    }
-    const email = typeof status.email === "string" ? status.email : undefined;
-    const plan =
-      typeof status.subscriptionType === "string"
-        ? status.subscriptionType
-        : undefined;
-    return { loggedIn: true, account: { email, plan } };
-  } catch {
-    return { loggedIn: false };
-  }
-};
-
-export const readAuthStatus = async (
-  container: Container
-): Promise<ClaudeStatus> => {
-  const { stdout } = await runCommand(
-    container,
-    withCleanEnv(["claude", "auth", "status", "--json"]),
-    CLAUDE_ENV
-  );
-  return parseAuthStatus(stdout);
-};
-
-export const logout = async (container: Container): Promise<void> => {
-  await runCommand(
-    container,
-    withCleanEnv(["claude", "auth", "logout"]),
-    CLAUDE_ENV
-  );
-};
-
-/**
- * `claude -p` for `/connection/test`: one turn, no tools, cheapest model, no
- * saved session. Runs in the user's home with the same env rules as login.
- */
-const PROBE_CMD = [
-  "claude",
-  "-p",
-  PROBE_PROMPT,
-  "--max-turns",
-  "1",
-  "--model",
-  "haiku",
-  "--tools",
-  "",
-  "--output-format",
-  "json",
-  "--no-session-persistence",
-];
-
-/** Sends the test prompt; "timeout" once `PROBE_TIMEOUT_MS` passes. */
-export const probeClaude = async (
-  container: Container
-): Promise<ProbeOutcome | "timeout"> => {
-  const result = await runWithTimeout(container, withCleanEnv(PROBE_CMD), {
-    env: CLAUDE_ENV,
-    cwd: CLAUDE_HOME,
-    timeoutMs: PROBE_TIMEOUT_MS,
-  });
-  if (result.timedOut) {
-    return "timeout";
-  }
-  return parseClaudeOutput(result.stdout, result.stderr, result.exitCode);
-};
-
-const HOME_DIR = ".claude";
-const ARCHIVE_TIMEOUT_MS = 60_000;
-
-const withTimeout = async <T>(
-  work: Promise<T>,
-  process: ExecProcess,
-  what: string
-): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      process.kill();
-      reject(new Error(`${what} timed out.`));
-    }, ARCHIVE_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([work, expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-/**
- * Packs the CLI home (`/home/claude/.claude`) as a gzipped tar, inside the
- * container. Opaque bytes: never parsed here. Undefined if there is no home.
- */
-export const archiveHome = async (
-  container: Container
-): Promise<Uint8Array<ArrayBuffer> | undefined> => {
-  const process = await container.exec(
-    ["sh", "-c", `test -d ${HOME_DIR} || exit 3; tar -czf - ${HOME_DIR}`],
-    { cwd: CLAUDE_HOME, stdout: "pipe", stderr: "ignore" }
-  );
-  const output = await withTimeout(process.output(), process, "Archiving");
-  if (output.exitCode === 3) {
-    return;
-  }
-  if (output.exitCode !== 0 || output.stdout.byteLength === 0) {
-    throw new Error(`tar exited ${output.exitCode}.`);
-  }
-  return new Uint8Array(output.stdout);
-};
-
-/** Unpacks an `archiveHome` archive into `/home/claude` of a fresh container. */
-export const restoreHome = async (
-  container: Container,
-  archive: Uint8Array<ArrayBuffer>
-): Promise<void> => {
-  const stdin = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(archive);
-      controller.close();
-    },
-  });
-  const process = await container.exec(
-    ["sh", "-c", `mkdir -p ${CLAUDE_HOME} && tar -xzf - -C ${CLAUDE_HOME}`],
-    { stdin, stdout: "ignore", stderr: "ignore" }
-  );
-  const exitCode = await withTimeout(process.exitCode, process, "Restoring");
-  if (exitCode !== 0) {
-    throw new Error(`tar exited ${exitCode}.`);
-  }
-};
-
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-/** One `claude auth login` process in a PTY. State/PKCE live in it. */
+/** One `claude setup-token` process in a PTY. State/PKCE live in it. */
 export class ClaudeLogin {
   readonly authorizeUrl: string;
   private readonly process: ExecProcess;
@@ -253,7 +116,7 @@ export class ClaudeLogin {
     authorizeUrl: string
   ) {
     if (!process.stdin) {
-      throw new Error("claude auth login has no stdin.");
+      throw new Error("claude setup-token has no stdin.");
     }
     this.process = process;
     this.output = output;
@@ -266,17 +129,17 @@ export class ClaudeLogin {
   }
 
   static async spawn(container: Container): Promise<ClaudeLogin> {
-    await runCommand(container, ["mkdir", "-p", `${CLAUDE_HOME}/.claude`]);
+    await runCommand(container, ["mkdir", "-p", `${LOGIN_HOME}/.claude`]);
     const process = await container.exec(
-      withCleanEnv(["claude", "auth", "login", "--claudeai"]),
-      { pty: PTY_SIZE, env: CLAUDE_ENV, stdin: "pipe" }
+      withCleanEnv(["claude", "setup-token"]),
+      { pty: PTY_SIZE, env: CLAUDE_ENV, stdin: "pipe", cwd: LOGIN_HOME }
     );
     const output = new OutputBuffer();
     pump(process.stdout, output).catch(() => undefined);
     const url = await output.wait(extractAuthorizeUrl, URL_TIMEOUT_MS);
     if (!url) {
       process.kill();
-      throw new Error("claude auth login printed no authorize URL.");
+      throw new Error("claude setup-token printed no authorize URL.");
     }
     return new ClaudeLogin(process, output, url);
   }
