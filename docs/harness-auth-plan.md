@@ -338,4 +338,14 @@ Codex is `availability: "coming-soon"` in the catalog, its connect flow is hidde
 
 - Worker: shape checks reject malformed tokens with 400 `invalid_token` before any container; well-shaped fake tokens are rejected by the vendors through the real CLIs (`invalid_token`: Claude "401 OAuth access token is invalid", GitHub "Bad credentials" from `/user`, Cursor "The provided API key is invalid") and nothing is stored; codex answers `parked`; `claude setup-token` in-app: authorize URL in ~1 s, a wrong code gives `invalid_code` with a new URL; cancel destroys the container.
 - Convex `harnessCleanup.switchToTokens` removed the old Claude and Codex rows (2/2) and their runtime credentials; the R2 bucket holds no Claude home any more.
-- Real tokens: see the E2E results in this section once the user has connected (`bun run test:e2e:harness`, 2 runs + 5 parallel runs per harness + negatives).
+- The user connected all three in the web app (Claude via the in-app sign-in, Copilot with a fine-grained PAT, Cursor with a user API key): Convex rows `connected`/`ok`, a token in `UserVault` for each (Copilot `account.label` = the GitHub login; Cursor's `status --format json` exposed no email, so no account label there).
+- Full E2E against those tokens (`bun run test:e2e:harness`), **26/26 green on the first run**, every run in its own fresh container:
+
+  | Harness        | Run 1               | Run 2               | 5 parallel runs               | After the parallel runs | Fake token                                          |
+  | -------------- | ------------------- | ------------------- | ----------------------------- | ----------------------- | --------------------------------------------------- |
+  | Claude         | `HANDOFF_OK` 4.4 s  | `HANDOFF_OK` 4.2 s  | 5/5 `HANDOFF_OK`, 4.7-5.1 s   | `HANDOFF_OK` 4.2 s      | `invalid_token` (401 OAuth access token is invalid) |
+  | GitHub Copilot | `HANDOFF_OK` 9.8 s  | `HANDOFF_OK` 8.9 s  | 5/5 `HANDOFF_OK`, 11.0-11.4 s | `HANDOFF_OK` 9.2 s      | `invalid_token` (GitHub: Bad credentials)           |
+  | Cursor         | `HANDOFF_OK` 11.4 s | `HANDOFF_OK` 10.4 s | 5/5 `HANDOFF_OK`, 10.8-11.7 s | `HANDOFF_OK` 9.9 s      | `invalid_token` (provided API key is invalid)       |
+
+  Also green: 401 without the service secret, `codex` -> 400 `parked`, unknown user -> `not_logged_in` (x3), malformed tokens -> 400 `invalid_token` without echoing them (x3), fake tokens not stored (x3), status connected (x3). Parallel safety holds: the same static token served 5 containers at once and kept working afterwards (no refresh, nothing rewritten).
+- Still unverified: anything on real Cloudflare (container cold starts, many parallel containers per account), a real `forbidden` (no Copilot seat / no Claude subscription) and `rate_limited` mapping.
