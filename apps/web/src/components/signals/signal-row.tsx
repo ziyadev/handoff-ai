@@ -1,38 +1,35 @@
 import { cn } from "cn";
 import { useCallback } from "react";
-import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
+  DecisionOutcome,
   SeverityBadge,
+  SignalStatusLabel,
   SourceIcon,
-  Sparkline,
-  TriageOutcome,
 } from "#/components/signals/signal-parts.tsx";
-import { orchestratorById } from "#/lib/mock-orchestrators.ts";
-import type { MockSignal } from "#/lib/mock-signals.ts";
-import { sourceLabel } from "#/lib/mock-signals.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { SignalId, SignalView } from "#/lib/signals.ts";
+import { formatAgo, formatCount, sourceLabel } from "#/lib/signals.ts";
 
 export const SIGNAL_GRID =
-  "@3xl:grid @3xl:grid-cols-[minmax(0,1fr)_118px_96px_minmax(180px,230px)] @3xl:items-center @3xl:gap-4";
+  "@3xl:grid @3xl:grid-cols-[minmax(0,1fr)_84px_96px_minmax(150px,200px)_112px] @3xl:items-center @3xl:gap-4";
 
-const numberFormat = new Intl.NumberFormat("en-US");
-
-export const formatCount = (value: number) => numberFormat.format(value);
-
-/** One signal: the title button stretches over the row, the thread link sits above it. */
+/** One signal: the title button stretches over the row. */
 export const SignalRow = ({
   signal,
   selected,
+  routeTo,
+  now,
   onOpen,
 }: {
-  onOpen: (id: string) => void;
+  now: number;
+  onOpen: (id: SignalId) => void;
+  /** Name of the specialist a `hand-off` decision routes to. */
+  routeTo?: string;
   selected: boolean;
-  signal: MockSignal;
+  signal: SignalView;
 }) => {
-  const open = useCallback(() => onOpen(signal.id), [onOpen, signal.id]);
-  const pending = signal.decision.kind === "pending";
-  const specialist = signal.decision.routedTo
-    ? orchestratorById(signal.decision.routedTo)
-    : undefined;
+  const open = useCallback(() => onOpen(signal._id), [onOpen, signal._id]);
+  const closed = signal.status === "ignored" || signal.status === "resolved";
   return (
     <li
       className={cn(
@@ -42,56 +39,87 @@ export const SignalRow = ({
       )}
     >
       <div className="flex min-w-0 items-start gap-3">
-        <SourceIcon source={signal.source} />
+        <SourceIcon kind={signal.source} />
         <div className="min-w-0 flex-1">
           <button
-            className="block w-full truncate text-left text-base font-[450] outline-none after:absolute after:inset-0 focus-visible:after:rounded-md focus-visible:after:shadow-[inset_0_0_0_2px_var(--ring)]"
+            className={cn(
+              "block w-full truncate text-left text-base font-[450] outline-none after:absolute after:inset-0 focus-visible:after:rounded-md focus-visible:after:shadow-[inset_0_0_0_2px_var(--ring)]",
+              closed && "text-fg-2"
+            )}
             onClick={open}
             type="button"
           >
-            {pending ? <span className="sr-only">Needs triage: </span> : null}
             {signal.title}
           </button>
           <p className="text-fg-3 mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <SeverityBadge severity={signal.severity} />
-            <span className="sr-only">{sourceLabel[signal.source]}</span>
-            <span className="font-mono text-[11px]">{signal.issueKey}</span>
-            <span className="max-sm:hidden">{signal.environment}</span>
-            {signal.grouped > 1 ? (
-              <span>{signal.grouped} alerts grouped</span>
+            <span className="max-w-[180px] truncate">
+              {signal.sourceName || sourceLabel(signal.source)}
+            </span>
+            <span className="font-mono text-[11px]">{signal.kind}</span>
+            {signal.environment ? (
+              <span className="max-sm:hidden">{signal.environment}</span>
             ) : null}
           </p>
         </div>
       </div>
 
       <div className="flex items-center gap-2 pl-[38px] text-xs @3xl:pl-0">
-        <Sparkline values={signal.trend} />
         <span className="text-fg-2 tabular-nums">
-          {formatCount(signal.events)}
-          <span className="text-fg-3"> events</span>
+          {formatCount(signal.occurrenceCount)}
+          <span className="text-fg-3">
+            {signal.occurrenceCount === 1 ? " event" : " events"}
+          </span>
         </span>
         <span className="text-fg-3 ml-auto tabular-nums @3xl:hidden">
-          {signal.lastSeen}
+          {formatAgo(signal.lastSeenAt, now)}
         </span>
       </div>
 
       <div className="text-xs leading-tight @max-3xl:hidden">
-        <p className="text-fg-2 tabular-nums">{signal.lastSeen}</p>
-        <p className="text-fg-3 tabular-nums">first {signal.firstSeen}</p>
+        <p className="text-fg-2 tabular-nums">
+          {formatAgo(signal.lastSeenAt, now)}
+        </p>
+        <p className="text-fg-3 tabular-nums">
+          first {formatAgo(signal.firstSeenAt, now)}
+        </p>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2 pl-[38px] @3xl:pl-0">
-        <TriageOutcome className="min-w-0" decision={signal.decision} />
-        {specialist ? (
-          <span
-            className="text-fg-3 inline-flex shrink-0 items-center gap-1 text-xs"
-            title={`Handed off to ${specialist.name}`}
-          >
-            <OrchestratorAvatar orchestratorId={specialist.id} size={14} />
-            <span className="@3xl:sr-only">{specialist.name}</span>
-          </span>
-        ) : null}
+      <div className="flex min-w-0 items-center gap-3 pl-[38px] @3xl:contents">
+        <DecisionOutcome
+          className="min-w-0"
+          decision={signal.decision}
+          routeTo={routeTo}
+        />
+        <SignalStatusLabel
+          className="ml-auto @3xl:ml-0"
+          status={signal.status}
+        />
       </div>
     </li>
   );
 };
+
+const SKELETON_ROWS = ["a", "b", "c", "d", "e"] as const;
+
+export const SignalRowsSkeleton = () => (
+  <ul
+    aria-label="Loading signals"
+    className="overflow-hidden rounded-xl border"
+  >
+    {SKELETON_ROWS.map((key) => (
+      <li
+        className="border-divider flex min-h-[58px] items-center gap-3 border-b px-3.5 last:border-b-0"
+        key={key}
+      >
+        <Skeleton className="size-[26px] rounded-md" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Skeleton className="rounded-pill h-3.5 w-[min(360px,70%)]" />
+          <Skeleton className="rounded-pill h-3 w-40" />
+        </div>
+        <Skeleton className="rounded-pill h-3 w-16 max-sm:hidden" />
+        <Skeleton className="rounded-pill h-3 w-24 max-sm:hidden" />
+      </li>
+    ))}
+  </ul>
+);

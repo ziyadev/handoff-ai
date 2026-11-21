@@ -13,12 +13,20 @@ import {
   RadioTowerIcon,
   Trash2Icon,
   UserCheckIcon,
+  WebhookIcon,
 } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import type { ClauseDraft } from "#/components/orchestrator/rule-conditions.tsx";
+import {
+  ConditionChips,
+  clauseDrafts,
+  matchFromDrafts,
+  RuleConditions,
+} from "#/components/orchestrator/rule-conditions.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
@@ -37,6 +45,7 @@ import type {
   OrchestratorView,
   RuleAction,
   RuleId,
+  RuleMatch,
   SignalSource,
 } from "#/lib/team-types.ts";
 import {
@@ -62,6 +71,8 @@ export interface RuleDraft {
   id?: RuleId;
   /** Stable React key (the id, or a temporary one for new rules). */
   key: string;
+  /** Conditions checked at ingest; without them the rule never auto-matches. */
+  match?: RuleMatch;
   routeToOrchestratorId?: OrchestratorId;
   source: SignalSource;
 }
@@ -101,12 +112,15 @@ const isAction = (value: string): value is RuleAction =>
 const ROW_ACTION =
   "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100";
 
-const SourceIcon = ({ source }: { source: SignalSource }) =>
-  source === "any" ? (
-    <RadioTowerIcon aria-hidden="true" className="text-fg-3 size-3.5" />
-  ) : (
-    <IntegrationIcon name={source} size={14} />
-  );
+const SourceIcon = ({ source }: { source: SignalSource }) => {
+  if (source === "any") {
+    return <RadioTowerIcon aria-hidden="true" className="text-fg-3 size-3.5" />;
+  }
+  if (source === "webhook") {
+    return <WebhookIcon aria-hidden="true" className="text-fg-2 size-3.5" />;
+  }
+  return <IntegrationIcon name={source} size={14} />;
+};
 
 const HandOffTarget = ({
   target,
@@ -281,6 +295,7 @@ const RuleRow = ({
           </span>
           {rule.condition}
         </label>
+        <ConditionChips match={rule.match} />
         <ActionChip context={context} rule={rule} />
       </div>
       {context.readOnly ? null : (
@@ -341,6 +356,9 @@ const RuleForm = ({
   const [target, setTarget] = useState<string>(
     initial?.routeToOrchestratorId ?? targets[0]?._id ?? ""
   );
+  const [clauses, setClauses] = useState<ClauseDraft[]>(() =>
+    clauseDrafts(initial?.match)
+  );
   const onSource = useCallback((value: string) => {
     if (isSource(value)) {
       setSource(value);
@@ -366,7 +384,13 @@ const RuleForm = ({
       toast.error("Pick the specialist to hand off to");
       return;
     }
+    const conditions = matchFromDrafts(clauses);
+    if ("error" in conditions) {
+      toast.error(conditions.error);
+      return;
+    }
     onSave({
+      match: conditions.match,
       source,
       condition: condition.trim(),
       action,
@@ -375,7 +399,17 @@ const RuleForm = ({
       routeToOrchestratorId:
         action === "hand-off" && routeTo ? routeTo._id : undefined,
     });
-  }, [action, condition, onSave, role, roles, source, target, targets]);
+  }, [
+    action,
+    clauses,
+    condition,
+    onSave,
+    role,
+    roles,
+    source,
+    target,
+    targets,
+  ]);
 
   return (
     <div className="bg-sunken border-divider flex flex-col gap-2.5 border-t px-3.5 py-3">
@@ -413,6 +447,7 @@ const RuleForm = ({
           value={condition}
         />
       </div>
+      <RuleConditions drafts={clauses} onChange={setClauses} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-fg-3 text-xs">Then</span>
         <Select onValueChange={onAction} value={action}>

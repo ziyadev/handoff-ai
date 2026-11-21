@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { useCallback } from "react";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { SourceGlyph } from "#/components/signals/signal-parts.tsx";
 import {
   Select,
   SelectContent,
@@ -9,34 +9,36 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import type {
-  SignalSeverity,
-  SignalSource,
-  TriageKind,
-} from "#/lib/mock-signals.ts";
-import { severityLabel, sourceLabel, triageLabel } from "#/lib/mock-signals.ts";
+  SignalFilters as Filters,
+  Severity,
+  SignalSourceKind,
+  SignalStatus,
+} from "#/lib/signals.ts";
+import {
+  severities,
+  severityLabel,
+  signalStatuses,
+  sourceLabel,
+  statusLabel,
+} from "#/lib/signals.ts";
 
-export type DecisionFilter = "all" | TriageKind;
-export type SeverityFilter = "all" | SignalSeverity;
+const ANY = "all";
 
-const SOURCES = Object.keys(sourceLabel) as SignalSource[];
-const DECISIONS = Object.keys(triageLabel) as TriageKind[];
-const SEVERITIES = Object.keys(severityLabel) as SignalSeverity[];
-
-const isDecision = (value: string): value is DecisionFilter =>
-  value === "all" || DECISIONS.includes(value as TriageKind);
-const isSeverity = (value: string): value is SeverityFilter =>
-  value === "all" || SEVERITIES.includes(value as SignalSeverity);
+const isStatus = (value: string): value is SignalStatus =>
+  signalStatuses.some((status) => status === value);
+const isSeverity = (value: string): value is Severity =>
+  severities.some((severity) => severity === value);
 
 const SourceChip = ({
-  source,
+  kind,
   pressed,
   onToggle,
 }: {
-  onToggle: (source: SignalSource) => void;
+  kind: SignalSourceKind;
+  onToggle: (kind: SignalSourceKind) => void;
   pressed: boolean;
-  source: SignalSource;
 }) => {
-  const toggle = useCallback(() => onToggle(source), [onToggle, source]);
+  const toggle = useCallback(() => onToggle(kind), [onToggle, kind]);
   return (
     <button
       aria-pressed={pressed}
@@ -49,94 +51,86 @@ const SourceChip = ({
       onClick={toggle}
       type="button"
     >
-      <IntegrationIcon name={source} size={12} />
-      {sourceLabel[source]}
+      <SourceGlyph kind={kind} size={12} />
+      {sourceLabel(kind)}
     </button>
   );
 };
 
 interface SignalFiltersProps {
-  decision: DecisionFilter;
-  onDecision: (value: DecisionFilter) => void;
-  onSeverity: (value: SeverityFilter) => void;
-  onSources: (update: (current: SignalSource[]) => SignalSource[]) => void;
-  severity: SeverityFilter;
-  sources: SignalSource[];
+  filters: Filters;
+  /** Source kinds that have a configured source (the chips shown). */
+  kinds: readonly SignalSourceKind[];
+  onChange: (next: Filters) => void;
 }
 
-/** Source chips (multi-select) plus decision and severity selects. */
+/** Source chips (single-select) plus status and severity selects. */
 export const SignalFilters = ({
-  decision,
-  severity,
-  sources,
-  onDecision,
-  onSeverity,
-  onSources,
+  filters,
+  kinds,
+  onChange,
 }: SignalFiltersProps) => {
   const toggleSource = useCallback(
-    (source: SignalSource) =>
-      onSources((current) =>
-        current.includes(source)
-          ? current.filter((item) => item !== source)
-          : [...current, source]
-      ),
-    [onSources]
+    (kind: SignalSourceKind) =>
+      onChange({
+        ...filters,
+        source: filters.source === kind ? undefined : kind,
+      }),
+    [filters, onChange]
   );
-  const changeDecision = useCallback(
-    (value: string) => {
-      if (isDecision(value)) {
-        onDecision(value);
-      }
-    },
-    [onDecision]
+  const changeStatus = useCallback(
+    (value: string) =>
+      onChange({ ...filters, status: isStatus(value) ? value : undefined }),
+    [filters, onChange]
   );
   const changeSeverity = useCallback(
-    (value: string) => {
-      if (isSeverity(value)) {
-        onSeverity(value);
-      }
-    },
-    [onSeverity]
+    (value: string) =>
+      onChange({ ...filters, severity: isSeverity(value) ? value : undefined }),
+    [filters, onChange]
   );
 
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <fieldset className="flex flex-wrap items-center gap-1 border-0 p-0">
-        <legend className="sr-only">Source</legend>
-        {SOURCES.map((source) => (
-          <SourceChip
-            key={source}
-            onToggle={toggleSource}
-            pressed={sources.includes(source)}
-            source={source}
-          />
-        ))}
-      </fieldset>
+      {kinds.length > 1 ? (
+        <fieldset className="flex flex-wrap items-center gap-1 border-0 p-0">
+          <legend className="sr-only">Source</legend>
+          {kinds.map((kind) => (
+            <SourceChip
+              key={kind}
+              kind={kind}
+              onToggle={toggleSource}
+              pressed={filters.source === kind}
+            />
+          ))}
+        </fieldset>
+      ) : null}
       <div className="nav:ml-auto flex gap-2">
-        <Select onValueChange={changeDecision} value={decision}>
-          <SelectTrigger aria-label="Triage decision" size="sm">
+        <Select onValueChange={changeStatus} value={filters.status ?? ANY}>
+          <SelectTrigger aria-label="Status" size="sm">
             <SelectValue>
-              {decision === "all" ? "Any decision" : triageLabel[decision]}
+              {filters.status ? statusLabel[filters.status] : "Any status"}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Any decision</SelectItem>
-            {DECISIONS.map((kind) => (
-              <SelectItem key={kind} value={kind}>
-                {triageLabel[kind]}
+            <SelectItem value={ANY}>Any status</SelectItem>
+            {signalStatuses.map((status) => (
+              <SelectItem key={status} value={status}>
+                {statusLabel[status]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <Select onValueChange={changeSeverity} value={severity}>
+        <Select onValueChange={changeSeverity} value={filters.severity ?? ANY}>
           <SelectTrigger aria-label="Severity" size="sm">
             <SelectValue>
-              {severity === "all" ? "Any severity" : severityLabel[severity]}
+              {filters.severity
+                ? severityLabel[filters.severity]
+                : "Any severity"}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Any severity</SelectItem>
-            {SEVERITIES.map((level) => (
+            <SelectItem value={ANY}>Any severity</SelectItem>
+            {severities.map((level) => (
               <SelectItem key={level} value={level}>
                 {severityLabel[level]}
               </SelectItem>

@@ -65,6 +65,7 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
     enabled: rule.enabled,
     assignRoleId: rule.assignRoleId,
     routeToOrchestratorId: rule.routeToOrchestratorId,
+    match: rule.match,
   })),
 });
 
@@ -88,6 +89,7 @@ const ruleInput = ({
   enabled,
   assignRoleId,
   routeToOrchestratorId,
+  match,
 }: RuleDraft): RuleInput => ({
   id,
   source,
@@ -97,6 +99,7 @@ const ruleInput = ({
   assignRoleId: action === "open-thread" ? assignRoleId : undefined,
   routeToOrchestratorId:
     action === "hand-off" ? routeToOrchestratorId : undefined,
+  match,
 });
 
 type PlainField = Exclude<

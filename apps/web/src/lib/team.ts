@@ -232,6 +232,7 @@ export const ruleInputOf = (rule: RuleView): RuleInput => ({
   enabled: rule.enabled,
   assignRoleId: rule.assignRoleId,
   routeToOrchestratorId: rule.routeToOrchestratorId,
+  match: rule.match,
 });
 
 // ---- Orchestrator mutations ---------------------------------------------------------------

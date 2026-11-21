@@ -1,30 +1,35 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRightIcon,
-  BellOffIcon,
+  BoxIcon,
   CalendarClockIcon,
+  CircleCheckIcon,
   ClockIcon,
+  ExternalLinkIcon,
+  EyeIcon,
   EyeOffIcon,
   FolderGit2Icon,
   GaugeIcon,
   LayersIcon,
-  MessageSquarePlusIcon,
+  RotateCcwIcon,
   ServerIcon,
+  TagIcon,
   XIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
+  DecisionOutcome,
   SeverityBadge,
+  SignalStatusLabel,
   SourceIcon,
-  Sparkline,
-  TriageOutcome,
 } from "#/components/signals/signal-parts.tsx";
-import { formatCount } from "#/components/signals/signal-row.tsx";
-import { StatusIcon } from "#/components/status-icon.tsx";
+import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Sheet,
@@ -33,15 +38,34 @@ import {
   SheetDescription,
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
-import { LEAD_ID, orchestratorById } from "#/lib/mock-orchestrators.ts";
-import type { MockSignal } from "#/lib/mock-signals.ts";
-import { sourceLabel } from "#/lib/mock-signals.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type {
+  RuleSnapshot,
+  SignalDetail,
+  SignalEventView,
+  SignalId,
+  SignalStatus,
+} from "#/lib/signals.ts";
+import {
+  formatAgo,
+  formatCount,
+  formatDateTime,
+  prettyPayload,
+  severityLabel,
+  signalErrorMessage,
+  signalQuery,
+  sourceLabel,
+  useCanTriageSignals,
+  useSetSignalStatus,
+} from "#/lib/signals.ts";
+import { orchestratorBySlugQuery, orchestratorsQuery } from "#/lib/team.ts";
+import type { OrchestratorView } from "#/lib/team-types.ts";
+import {
+  clauseText,
+  sourceLabel as ruleSourceLabel,
+} from "#/lib/team-types.ts";
 
-export interface SignalActions {
-  onIgnore: (id: string) => void;
-  onMute: (id: string) => void;
-  onOpenThread: (id: string) => void;
-}
+const NO_ACTIVITY = "No activity yet";
 
 const Property = ({
   icon: Icon,
@@ -65,219 +89,484 @@ const Property = ({
   </>
 );
 
-/** "→ [shield] Security · matched "CVE >= high"" under the lead's decision. */
-const RoutedTo = ({ signal }: { signal: MockSignal }) => {
-  const { routedRule, routedTo } = signal.decision;
-  const specialist = routedTo ? orchestratorById(routedTo) : undefined;
-  if (!specialist) {
-    return null;
-  }
-  return (
-    <p className="text-fg-2 mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-      <ArrowRightIcon
-        aria-hidden="true"
-        className="text-fg-4 size-3.5 shrink-0"
-        strokeWidth={1.8}
-      />
-      <span className="sr-only">Handed off to</span>
-      <Link
-        className="text-foreground hover:bg-surface-2 -mx-1 inline-flex items-center gap-1.5 rounded-sm px-1 font-medium"
-        params={{ orchestratorId: specialist.slug }}
-        to="/orchestrators/$orchestratorId"
-      >
-        <OrchestratorAvatar orchestratorId={specialist.id} size={16} />
-        {specialist.name}
-      </Link>
-      {routedRule ? (
-        <span className="text-fg-3 text-xs">
-          · matched &ldquo;{routedRule}&rdquo;
-        </span>
-      ) : null}
-    </p>
-  );
-};
+const Empty = ({ children = "None" }: { children?: ReactNode }) => (
+  <span className="text-fg-3">{children}</span>
+);
 
-const RelatedThread = ({ signal }: { signal: MockSignal }) => {
-  const { thread } = signal.decision;
-  if (!thread) {
+const OrchestratorLink = ({
+  orchestrator,
+  fallback,
+}: {
+  fallback?: string;
+  orchestrator: OrchestratorView | undefined;
+}) => {
+  if (!orchestrator) {
     return (
-      <p className="text-fg-3 text-sm">
-        No thread yet. Open one now to hand this to an agent.
-      </p>
+      <span className="text-foreground font-medium">
+        {fallback ?? "an archived orchestrator"}
+      </span>
     );
   }
   return (
     <Link
-      className="hover:bg-surface-2 hover:border-border-strong flex items-center gap-2.5 rounded-lg border px-3 py-2.5 transition-colors"
-      params={{ threadId: thread.id }}
-      to="/threads/$threadId"
+      className="text-foreground hover:bg-surface-2 -mx-1 inline-flex items-center gap-1.5 rounded-sm px-1 font-medium"
+      params={{ orchestratorId: orchestrator.slug }}
+      to="/orchestrators/$orchestratorId"
     >
-      <StatusIcon status="progress" />
-      <span className="text-fg-3 shrink-0 font-mono text-[11px]">
-        {thread.key}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-base font-[450]">
-        {thread.title}
-      </span>
+      <OrchestratorAvatar
+        icon={orchestrator.icon}
+        isLead={orchestrator.isLead}
+        size={16}
+      />
+      {orchestrator.name}
     </Link>
   );
 };
 
-const SignalActionBar = ({
-  signal,
-  onIgnore,
-  onMute,
-  onOpenThread,
-}: SignalActions & { signal: MockSignal }) => {
-  const { decision, id } = signal;
-  const openThread = useCallback(() => onOpenThread(id), [id, onOpenThread]);
-  const ignore = useCallback(() => onIgnore(id), [id, onIgnore]);
-  const mute = useCallback(() => onMute(id), [id, onMute]);
+/** Rules of the lead that could apply but have no machine-checkable match. */
+const CandidateRules = ({
+  lead,
+  ruleIds,
+}: {
+  lead: OrchestratorView | undefined;
+  ruleIds: readonly string[];
+}) => {
+  const { data } = useQuery({
+    ...orchestratorBySlugQuery(lead?.slug ?? ""),
+    enabled: lead !== undefined,
+  });
+  const rules = useMemo(() => {
+    const ids = new Set(ruleIds);
+    return (data?.rules ?? []).filter((rule) => ids.has(rule._id));
+  }, [data, ruleIds]);
+  if (rules.length === 0) {
+    return (
+      <p className="text-fg-3 mt-1.5 text-sm">
+        {ruleIds.length} {ruleIds.length === 1 ? "rule" : "rules"} without
+        conditions could apply. The orchestrator decides once it runs.
+      </p>
+    );
+  }
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
-      <Button
-        disabled={decision.kind === "ignored"}
-        onClick={ignore}
-        size="sm"
-        variant="ghost"
-      >
-        <EyeOffIcon />
-        Ignore
-      </Button>
-      <Button onClick={mute} size="sm" variant="ghost">
-        <BellOffIcon />
-        Mute similar
-      </Button>
-      {decision.thread ? (
-        <Button asChild className="ml-auto" size="sm" variant="secondary">
-          <Link
-            params={{ threadId: decision.thread.id }}
-            to="/threads/$threadId"
-          >
-            Go to {decision.thread.key}
-          </Link>
-        </Button>
-      ) : (
-        <Button className="ml-auto" onClick={openThread} size="sm">
-          <MessageSquarePlusIcon />
-          Open thread now
-        </Button>
-      )}
+    <div className="mt-2">
+      <p className="text-fg-2 text-sm">
+        Rules without conditions that could apply. The orchestrator decides once
+        it runs:
+      </p>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {rules.map((rule) => (
+          <li className="text-fg-2 text-sm" key={rule._id}>
+            <span className="text-fg-3">{ruleSourceLabel[rule.source]}: </span>
+            {rule.condition}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 };
 
-const SignalBody = ({
-  signal,
-  ...actions
-}: SignalActions & { signal: MockSignal }) => (
-  <>
-    <div className="flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-4">
-      <SourceIcon size={20} source={signal.source} />
-      <span className="text-fg-2 text-sm">{sourceLabel[signal.source]}</span>
-      <span aria-hidden="true" className="text-fg-4 text-xs">
-        /
+const MatchedRule = ({ snapshot }: { snapshot: RuleSnapshot }) => (
+  <div className="bg-sunken mt-2.5 rounded-lg border px-3 py-2.5 text-sm">
+    <p>
+      <span className="text-fg-3">
+        Matched {ruleSourceLabel[snapshot.source]} rule:{" "}
       </span>
-      <span className="text-fg-3 min-w-0 truncate font-mono text-[11px]">
-        {signal.issueKey}
-      </span>
-      <SheetClose asChild>
-        <Button
-          aria-label="Close signal"
-          className="ml-auto"
-          size="icon-sm"
-          variant="ghost"
-        >
-          <XIcon />
-        </Button>
-      </SheetClose>
-    </div>
-
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-8 max-sm:px-4">
-      <SheetTitle className="text-xl leading-[1.3] font-semibold tracking-[-0.018em] [overflow-wrap:anywhere]">
-        {signal.title}
-      </SheetTitle>
-      <SheetDescription className="text-fg-2 mt-1 text-sm">
-        {signal.subject}
-      </SheetDescription>
-
-      <dl className="mt-4 grid grid-cols-[112px_minmax(0,1fr)] gap-y-0.5 text-sm">
-        <Property icon={GaugeIcon} label="Severity">
-          <SeverityBadge severity={signal.severity} />
-        </Property>
-        <Property icon={ServerIcon} label="Environment">
-          {signal.environment}
-        </Property>
-        <Property icon={FolderGit2Icon} label="Repository">
-          <span className="truncate font-mono text-xs">{signal.repo}</span>
-        </Property>
-        <Property icon={LayersIcon} label="Events">
-          <Sparkline values={signal.trend} />
-          <span className="tabular-nums">{formatCount(signal.events)}</span>
-          <span className="text-fg-3 truncate text-xs">
-            · {signal.grouped} {signal.grouped === 1 ? "alert" : "alerts"}{" "}
-            grouped
-          </span>
-        </Property>
-        <Property icon={CalendarClockIcon} label="First seen">
-          <span className="tabular-nums">{signal.firstSeen}</span>
-        </Property>
-        <Property icon={ClockIcon} label="Last seen">
-          <span className="tabular-nums">{signal.lastSeen}</span>
-        </Property>
-      </dl>
-
-      <SheetSection title="Triage">
-        <div className="flex gap-2.5">
-          <OrchestratorAvatar orchestratorId={LEAD_ID} size={22} />
-          <div className="min-w-0 flex-1">
-            <p className="flex flex-wrap items-center gap-x-2 text-sm">
-              <span className="font-semibold">Handoff</span>
-              <TriageOutcome decision={signal.decision} />
-            </p>
-            <RoutedTo signal={signal} />
-            <ol className="text-fg-2 marker:text-fg-4 mt-2 flex list-decimal flex-col gap-1.5 pl-4 text-sm leading-[1.55]">
-              {signal.reasoning.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-          </div>
-        </div>
-      </SheetSection>
-
-      <SheetSection title="Related thread">
-        <RelatedThread signal={signal} />
-      </SheetSection>
-
-      <SheetSection meta="webhook excerpt" title="Raw payload">
-        <pre className="bg-sunken text-fg-2 overflow-x-auto rounded-lg border p-3 font-mono text-xs leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
-          {signal.payload}
-        </pre>
-      </SheetSection>
-    </div>
-
-    <SignalActionBar signal={signal} {...actions} />
-  </>
+      {snapshot.condition}
+    </p>
+    {snapshot.match && snapshot.match.all.length > 0 ? (
+      <ul className="mt-1.5 flex flex-wrap gap-1">
+        {snapshot.match.all.map((clause, index) => (
+          <li
+            className="bg-background rounded-pill text-fg-2 inline-flex h-5 items-center border px-1.5 font-mono text-[11px]"
+            // biome-ignore lint/suspicious/noArrayIndexKey: a frozen snapshot
+            key={index}
+          >
+            {clauseText(clause)}
+          </li>
+        ))}
+      </ul>
+    ) : null}
+  </div>
 );
+
+const UnmatchedNote = ({
+  lead,
+  ruleIds,
+}: {
+  lead: OrchestratorView | undefined;
+  ruleIds: readonly string[];
+}) =>
+  ruleIds.length > 0 ? (
+    <CandidateRules lead={lead} ruleIds={ruleIds} />
+  ) : (
+    <p className="text-fg-3 mt-1.5 text-sm">
+      None of the lead&rsquo;s rules apply to this signal. It&rsquo;s logged and
+      left for you.
+    </p>
+  );
+
+const RoutingDecision = ({
+  signal,
+  orchestrators,
+}: {
+  orchestrators: OrchestratorView[];
+  signal: SignalDetail;
+}) => {
+  const { decision, decisionNames } = signal;
+  const byId = (id: string | undefined) =>
+    id ? orchestrators.find((item) => item._id === id) : undefined;
+  const owner =
+    byId(decision.orchestratorId) ?? orchestrators.find((item) => item.isLead);
+  const routeTo = byId(decision.routeToOrchestratorId);
+  const snapshot = decision.ruleSnapshot;
+  return (
+    <div className="flex gap-2.5">
+      <OrchestratorAvatar
+        icon={owner?.icon ?? "logo"}
+        isLead={owner?.isLead ?? true}
+        size={22}
+      />
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 text-sm">
+          <span className="font-semibold">
+            {decisionNames.orchestrator ?? owner?.name ?? "Handoff"}
+          </span>
+          <DecisionOutcome
+            decision={decision}
+            routeTo={decisionNames.routeToOrchestrator ?? routeTo?.name}
+          />
+        </p>
+        {decision.action === "hand-off" ? (
+          <p className="text-fg-2 mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
+            <ArrowRightIcon
+              aria-hidden="true"
+              className="text-fg-4 size-3.5 shrink-0"
+              strokeWidth={1.8}
+            />
+            <span className="sr-only">Handed off to</span>
+            <OrchestratorLink
+              fallback={decisionNames.routeToOrchestrator}
+              orchestrator={routeTo}
+            />
+          </p>
+        ) : null}
+        {decision.action === "open-thread" ? (
+          <p className="text-fg-2 mt-1.5 text-sm">
+            {decisionNames.assignRole
+              ? `Starts with ${decisionNames.assignRole}.`
+              : "The orchestrator picks the role."}
+          </p>
+        ) : null}
+        {snapshot ? <MatchedRule snapshot={snapshot} /> : null}
+        {decision.kind === "unmatched" ? (
+          <UnmatchedNote
+            lead={owner}
+            ruleIds={decision.candidateRuleIds ?? []}
+          />
+        ) : null}
+        <p className="text-fg-3 mt-2 text-xs">
+          Decided {formatAgo(decision.decidedAt)}
+          {signal.dispatch === "pending"
+            ? " · waiting for the orchestrator to pick it up"
+            : null}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+const eventStateLabel: Record<SignalEventView["state"], string> = {
+  queued: "Queued",
+  created: "Opened this signal",
+  grouped: "Grouped",
+  dropped: "Dropped",
+};
+
+const RecentEvents = ({ events }: { events: SignalEventView[] }) => {
+  if (events.length === 0) {
+    return <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>;
+  }
+  return (
+    <ol className="overflow-hidden rounded-lg border">
+      {events.map((event) => (
+        <li
+          className="border-divider flex min-h-9 items-center gap-2.5 border-t px-3 py-1.5 text-sm first:border-t-0"
+          key={event._id}
+        >
+          <span
+            className="text-fg-3 w-[104px] shrink-0 text-xs tabular-nums"
+            title={formatDateTime(event.receivedAt)}
+          >
+            {formatAgo(event.receivedAt)}
+          </span>
+          <span className="min-w-0 flex-1 truncate">{event.title}</span>
+          {event.test ? <Badge>Test</Badge> : null}
+          <span className="text-fg-3 shrink-0 text-xs max-sm:hidden">
+            {severityLabel[event.severity]} · {eventStateLabel[event.state]}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+};
+
+const statusToast: Record<SignalStatus, string> = {
+  open: "Signal reopened.",
+  acknowledged: "Signal acknowledged.",
+  ignored: "Signal ignored. New events won't reopen it.",
+  resolved: "Signal resolved. A new event opens a fresh one.",
+};
+
+const SignalActionBar = ({ signal }: { signal: SignalDetail }) => {
+  const setStatus = useSetSignalStatus();
+  const set = useCallback(
+    async (next: SignalStatus) => {
+      try {
+        await setStatus({ id: signal._id, status: next });
+        toast(statusToast[next]);
+      } catch (error) {
+        toast.error(
+          signalErrorMessage(error, "Couldn't update the signal. Try again.")
+        );
+      }
+    },
+    [setStatus, signal._id]
+  );
+  const acknowledge = useCallback(() => set("acknowledged"), [set]);
+  const ignore = useCallback(() => set("ignored"), [set]);
+  const resolve = useCallback(() => set("resolved"), [set]);
+  const reopen = useCallback(() => set("open"), [set]);
+  const { status } = signal;
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
+      {status === "open" ? null : (
+        <Button onClick={reopen} size="sm" variant="ghost">
+          <RotateCcwIcon />
+          Reopen
+        </Button>
+      )}
+      {status === "ignored" ? null : (
+        <Button onClick={ignore} size="sm" variant="ghost">
+          <EyeOffIcon />
+          Ignore
+        </Button>
+      )}
+      <span className="ml-auto flex gap-2">
+        {status === "open" ? (
+          <Button onClick={acknowledge} size="sm" variant="secondary">
+            <EyeIcon />
+            Acknowledge
+          </Button>
+        ) : null}
+        {status === "resolved" ? null : (
+          <Button onClick={resolve} size="sm">
+            <CircleCheckIcon />
+            Resolve
+          </Button>
+        )}
+      </span>
+    </div>
+  );
+};
+
+const SignalBody = ({ signal }: { signal: SignalDetail }) => {
+  const { data: orchestrators = [] } = useQuery(orchestratorsQuery);
+  const canTriage = useCanTriageSignals();
+  const payload = useMemo(
+    () => prettyPayload(signal.payloadExcerpt),
+    [signal.payloadExcerpt]
+  );
+  const attributes = Object.entries(signal.attributes);
+  return (
+    <>
+      <div className="flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-4">
+        <SourceIcon kind={signal.source} size={20} />
+        <span className="text-fg-2 min-w-0 truncate text-sm">
+          {signal.sourceName || sourceLabel(signal.source)}
+        </span>
+        <span aria-hidden="true" className="text-fg-4 text-xs">
+          /
+        </span>
+        <span className="text-fg-3 min-w-0 truncate font-mono text-[11px]">
+          {signal.externalId ?? signal.kind}
+        </span>
+        <SheetClose asChild>
+          <Button
+            aria-label="Close signal"
+            className="ml-auto"
+            size="icon-sm"
+            variant="ghost"
+          >
+            <XIcon />
+          </Button>
+        </SheetClose>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-8 max-sm:px-4">
+        <SheetTitle className="text-xl leading-[1.3] font-semibold tracking-[-0.018em] [overflow-wrap:anywhere]">
+          {signal.title}
+        </SheetTitle>
+        <SheetDescription className="text-fg-2 mt-1 text-sm whitespace-pre-line">
+          {signal.summary ??
+            signal.subject ??
+            `${sourceLabel(signal.source)} signal`}
+        </SheetDescription>
+
+        <dl className="mt-4 grid grid-cols-[112px_minmax(0,1fr)] gap-y-0.5 text-sm">
+          <Property icon={CircleCheckIcon} label="Status">
+            <SignalStatusLabel status={signal.status} />
+          </Property>
+          <Property icon={GaugeIcon} label="Severity">
+            <SeverityBadge severity={signal.severity} />
+          </Property>
+          <Property icon={TagIcon} label="Kind">
+            <span className="font-mono text-xs">{signal.kind}</span>
+          </Property>
+          <Property icon={ServerIcon} label="Environment">
+            {signal.environment ?? <Empty />}
+          </Property>
+          <Property icon={BoxIcon} label="Subject">
+            {signal.subject ? (
+              <span className="truncate">{signal.subject}</span>
+            ) : (
+              <Empty />
+            )}
+          </Property>
+          <Property icon={FolderGit2Icon} label="Repository">
+            {signal.repo ? (
+              <span className="truncate font-mono text-xs">{signal.repo}</span>
+            ) : (
+              <Empty />
+            )}
+          </Property>
+          <Property icon={LayersIcon} label="Events">
+            <span className="tabular-nums">
+              {formatCount(signal.occurrenceCount)}
+            </span>
+            <span className="text-fg-3 truncate text-xs">
+              · trend: {NO_ACTIVITY.toLowerCase()}
+            </span>
+          </Property>
+          <Property icon={CalendarClockIcon} label="First seen">
+            <span className="tabular-nums">
+              {formatDateTime(signal.firstSeenAt)}
+            </span>
+          </Property>
+          <Property icon={ClockIcon} label="Last seen">
+            <span className="tabular-nums">
+              {formatDateTime(signal.lastSeenAt)}
+            </span>
+          </Property>
+          {signal.url ? (
+            <Property icon={ExternalLinkIcon} label="Link">
+              <a
+                className="text-brand truncate underline-offset-3 hover:underline"
+                href={signal.url}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                Open in {sourceLabel(signal.source)}
+              </a>
+            </Property>
+          ) : null}
+        </dl>
+
+        <SheetSection title="Routing">
+          <RoutingDecision orchestrators={orchestrators} signal={signal} />
+        </SheetSection>
+
+        <SheetSection title="Reasoning">
+          <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>
+        </SheetSection>
+
+        <SheetSection title="Related thread">
+          <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>
+        </SheetSection>
+
+        <SheetSection
+          meta={
+            signal.recentEvents.length > 0
+              ? `last ${signal.recentEvents.length}`
+              : undefined
+          }
+          title="Recent events"
+        >
+          <RecentEvents events={signal.recentEvents} />
+        </SheetSection>
+
+        {attributes.length > 0 ? (
+          <SheetSection title="Attributes">
+            <dl className="grid grid-cols-[minmax(96px,auto)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+              {attributes.map(([key, value]) => (
+                <div className="contents" key={key}>
+                  <dt className="text-fg-3 font-mono text-xs leading-5">
+                    {key}
+                  </dt>
+                  <dd className="min-w-0 [overflow-wrap:anywhere]">
+                    {String(value)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </SheetSection>
+        ) : null}
+
+        <SheetSection meta="latest delivery" title="Raw payload">
+          {payload ? (
+            <pre className="bg-sunken text-fg-2 max-h-[360px] overflow-auto rounded-lg border p-3 font-mono text-xs leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap">
+              {payload}
+            </pre>
+          ) : (
+            <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>
+          )}
+        </SheetSection>
+      </div>
+
+      {canTriage ? <SignalActionBar signal={signal} /> : null}
+    </>
+  );
+};
+
+const SheetSkeleton = () => (
+  <div className="flex flex-col gap-3 px-6 pt-16">
+    <Skeleton className="rounded-pill h-5 w-3/4" />
+    <Skeleton className="rounded-pill h-3.5 w-1/2" />
+    <Skeleton className="rounded-pill mt-4 h-3.5 w-2/3" />
+    <Skeleton className="rounded-pill h-3.5 w-1/2" />
+    <Skeleton className="rounded-pill h-3.5 w-3/5" />
+  </div>
+);
+
+const MissingSignal = () => (
+  <div className="flex flex-col items-start gap-2 px-6 pt-16">
+    <SheetTitle className="text-md font-semibold">Signal not found</SheetTitle>
+    <SheetDescription className="text-fg-2 text-sm">
+      It was removed by retention, or belongs to another workspace.
+    </SheetDescription>
+  </div>
+);
+
+const LoadedSheet = ({ id }: { id: SignalId }) => {
+  const { data, isError } = useQuery(signalQuery(id));
+  if (data === undefined && !isError) {
+    return <SheetSkeleton />;
+  }
+  return data ? <SignalBody signal={data} /> : <MissingSignal />;
+};
 
 /** Right drawer (DESIGN.md 5.16) for one signal, driven by `?signal=`. */
 export const SignalSheet = ({
   signalId,
-  signals,
   onClose,
-  ...actions
-}: SignalActions & {
+}: {
   onClose: () => void;
-  signalId: string | undefined;
-  signals: MockSignal[];
+  signalId: SignalId | undefined;
 }) => {
   // Keep rendering the last signal while the sheet animates closed.
   const [shownId, setShownId] = useState(signalId);
   if (signalId && signalId !== shownId) {
     setShownId(signalId);
   }
-  const signal = signals.find((item) => item.id === shownId);
-  const open = Boolean(signalId) && signal !== undefined;
   const onOpenChange = useCallback(
     (next: boolean) => {
       if (!next) {
@@ -288,13 +577,13 @@ export const SignalSheet = ({
   );
 
   return (
-    <Sheet onOpenChange={onOpenChange} open={open}>
+    <Sheet onOpenChange={onOpenChange} open={Boolean(signalId)}>
       <SheetContent
         className="ease-drawer shadow-pop w-full gap-0 p-0 outline-none data-[state=closed]:duration-200 data-[state=open]:duration-[340ms] max-sm:border-l-0 sm:w-[min(620px,100vw)] sm:max-w-none"
         overlayClassName="bg-transparent"
         showCloseButton={false}
       >
-        {signal ? <SignalBody signal={signal} {...actions} /> : null}
+        {shownId ? <LoadedSheet id={shownId} /> : null}
       </SheetContent>
     </Sheet>
   );

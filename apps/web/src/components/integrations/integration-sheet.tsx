@@ -3,6 +3,7 @@ import {
   BellIcon,
   ExternalLinkIcon,
   PlusIcon,
+  RadioTowerIcon,
   ShieldAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -75,6 +76,19 @@ const ExternalLink = ({
   </a>
 );
 
+/** Vendors that can also send alerts in as signals (Signals > Sources). */
+const SIGNAL_VENDORS = new Set(["posthog", "sentry", "linear"]);
+
+const SendSignalsLink = ({ id }: { id: string }) =>
+  SIGNAL_VENDORS.has(id) ? (
+    <Button asChild variant="secondary">
+      <Link search={{ tab: "sources" }} to="/signals">
+        <RadioTowerIcon />
+        Send signals
+      </Link>
+    </Button>
+  ) : null;
+
 const HeroActions = ({
   integration,
   onConnect,
@@ -107,7 +121,12 @@ const HeroActions = ({
     );
   }
   if (integration.connection) {
-    return <div className="flex flex-wrap gap-2">{docs}</div>;
+    return (
+      <div className="flex flex-wrap gap-2">
+        {docs}
+        <SendSignalsLink id={integration.id} />
+      </div>
+    );
   }
   return (
     <div className="flex flex-wrap gap-2">
@@ -116,6 +135,7 @@ const HeroActions = ({
         Connect
       </Button>
       {docs}
+      <SendSignalsLink id={integration.id} />
     </div>
   );
 };

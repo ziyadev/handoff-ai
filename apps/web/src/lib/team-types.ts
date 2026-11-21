@@ -2,6 +2,12 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { LiveHarnessId } from "@handoff/backend/convex/harnessProtocol";
 import { LIVE_HARNESS_IDS } from "@handoff/backend/convex/harnessProtocol";
 import type {
+  MatchClause,
+  MatchField,
+  MatchOp,
+} from "@handoff/backend/convex/signalModel";
+import { MATCH_FIELDS } from "@handoff/backend/convex/signalModel";
+import type {
   AgentRoleView,
   ApprovalGate,
   Autonomy,
@@ -15,6 +21,12 @@ import type {
 // view types straight from the backend (packages/backend/convex/teamModel.ts)
 // plus the labels the UI shows for each enum. See docs/team-data-model.md.
 
+export type {
+  MatchClause,
+  MatchField,
+  MatchOp,
+  RuleMatch,
+} from "@handoff/backend/convex/signalModel";
 export type {
   AgentRolePatch,
   AgentRoleView,
@@ -191,13 +203,75 @@ export const autonomyInfo: Record<
 export const autonomyLevels = Object.keys(autonomyInfo) as Autonomy[];
 
 export const sourceLabel: Record<SignalSource, string> = {
+  any: "Any source",
   sentry: "Sentry",
   posthog: "PostHog",
   github: "GitHub",
-  any: "Any source",
+  vercel: "Vercel",
+  linear: "Linear",
+  grafana: "Grafana",
+  webhook: "Webhook",
 };
 
 export const signalSources = Object.keys(sourceLabel) as SignalSource[];
+
+// ---- Rule conditions (`match`, checked by the backend at ingest) ---------------------
+
+export const matchFieldLabel: Record<MatchField, string> = {
+  kind: "Kind",
+  severity: "Severity",
+  environment: "Environment",
+  title: "Title",
+  subject: "Subject",
+  repo: "Repository",
+  occurrences: "Occurrences",
+  attr: "Attribute",
+};
+
+export const matchFields: readonly MatchField[] = MATCH_FIELDS;
+
+export const matchOpLabel: Record<MatchOp, string> = {
+  eq: "is",
+  neq: "is not",
+  in: "is one of",
+  contains: "contains",
+  gte: "at least",
+  lte: "at most",
+  exists: "is set",
+};
+
+const TEXT_OPS: readonly MatchOp[] = ["eq", "neq", "in", "contains", "exists"];
+
+/** Operators that make sense for each field. */
+export const matchOpsFor: Record<MatchField, readonly MatchOp[]> = {
+  kind: ["eq", "neq", "in"],
+  severity: ["gte", "lte", "eq", "neq", "in"],
+  environment: TEXT_OPS,
+  title: ["contains", "eq", "neq"],
+  subject: TEXT_OPS,
+  repo: TEXT_OPS,
+  occurrences: ["gte", "lte", "eq"],
+  attr: [...TEXT_OPS, "gte", "lte"],
+};
+
+export { MAX_MATCH_CLAUSES } from "@handoff/backend/convex/signalModel";
+
+const valueText = (value: MatchClause["value"]): string => {
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+  return value === undefined ? "" : String(value);
+};
+
+/** `severity at least high`, `attr.labels contains bug`, `repo is set`. */
+export const clauseText = (clause: MatchClause): string => {
+  const field =
+    clause.field === "attr" ? `attr.${clause.key ?? "?"}` : clause.field;
+  const op = matchOpLabel[clause.op];
+  return clause.op === "exists"
+    ? `${field} ${op}`
+    : `${field} ${op} ${valueText(clause.value)}`;
+};
 
 export const actionLabel: Record<RuleAction, string> = {
   "open-thread": "Open thread",

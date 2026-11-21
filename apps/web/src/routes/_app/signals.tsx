@@ -1,199 +1,171 @@
+import {
+  SEVERITIES,
+  SIGNAL_SOURCE_KINDS,
+} from "@handoff/backend/convex/signalModel";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
-  EyeOffIcon,
-  LayersIcon,
-  MessageSquarePlusIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  HourglassIcon,
+  PlugZapIcon,
   RadioTowerIcon,
   SearchXIcon,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import { toast } from "sonner";
+import { useCallback, useMemo } from "react";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
-import type {
-  DecisionFilter,
-  SeverityFilter,
-} from "#/components/signals/signal-filters.tsx";
 import { SignalFilters } from "#/components/signals/signal-filters.tsx";
-import { SIGNAL_GRID, SignalRow } from "#/components/signals/signal-row.tsx";
+import {
+  SIGNAL_GRID,
+  SignalRow,
+  SignalRowsSkeleton,
+} from "#/components/signals/signal-row.tsx";
 import { SignalSheet } from "#/components/signals/signal-sheet.tsx";
+import { SignalSources } from "#/components/signals/signal-sources.tsx";
 import type { Stat } from "#/components/signals/stat-strip.tsx";
 import { StatStrip } from "#/components/signals/stat-strip.tsx";
+import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import type {
-  MockSignal,
-  SignalSource,
-  TriageDecision,
-} from "#/lib/mock-signals.ts";
-import { mockSignals, sourceLabel } from "#/lib/mock-signals.ts";
 import { seo } from "#/lib/seo.ts";
+import type {
+  SignalFilters as Filters,
+  SignalId,
+  SignalStats,
+} from "#/lib/signals.ts";
+import {
+  signalStatsQuery,
+  signalStatuses,
+  sourceKinds,
+  useNow,
+  useSignalFeed,
+  useSignalSources,
+} from "#/lib/signals.ts";
+import { orchestratorsQuery } from "#/lib/team.ts";
+
+type SignalsTab = "feed" | "sources";
 
 export const Route = createFileRoute("/_app/signals")({
   // `?signal=<id>` opens the detail sheet, so it deep-links and Back closes it.
-  validateSearch: z.object({ signal: z.string().optional() }),
+  // `?tab=sources` shows the sources; filters live in the URL too.
+  validateSearch: z.object({
+    tab: z.enum(["feed", "sources"]).optional().catch(undefined),
+    signal: z.string().optional(),
+    status: z.enum(signalStatuses).optional().catch(undefined),
+    source: z.enum(SIGNAL_SOURCE_KINDS).optional().catch(undefined),
+    severity: z.enum(SEVERITIES).optional().catch(undefined),
+  }),
   head: () => ({ meta: seo({ title: "Signals" }) }),
   component: SignalsPage,
 });
 
-/** MOCK: the next thread key the orchestrator would allocate. */
-const FIRST_NEW_THREAD = 93;
+const LOAD_MORE = 50;
 
-const isIgnored = (signal: MockSignal) =>
-  signal.decision.kind === "ignored" ||
-  signal.decision.kind === "below-threshold";
+/** "1,000+" when the backend stopped counting. */
+const countText = (value: number, capped: boolean) =>
+  capped && value >= 1000 ? `${value}+` : value;
 
-const buildStats = (signals: MockSignal[]): Stat[] => {
-  const count = (kind: TriageDecision["kind"]) =>
-    signals.filter((signal) => signal.decision.kind === kind).length;
-  const pending = count("pending");
-  const grouped = signals.reduce((sum, signal) => sum + signal.grouped, 0);
+const buildStats = (stats: SignalStats | undefined): Stat[] => {
+  if (!stats) {
+    return [
+      { icon: CircleDotIcon, label: "Open", value: "–", hint: " " },
+      {
+        icon: CircleDashedIcon,
+        label: "No rule matched",
+        value: "–",
+        hint: " ",
+      },
+      {
+        icon: HourglassIcon,
+        label: "Waiting to dispatch",
+        value: "–",
+        hint: " ",
+      },
+      { icon: PlugZapIcon, label: "Sources", value: "–", hint: " " },
+    ];
+  }
+  const urgent = stats.openBySeverity.critical + stats.openBySeverity.high;
+  const { sources } = stats;
   return [
     {
-      icon: RadioTowerIcon,
-      label: "Signals today",
-      value: signals.length,
-      hint: pending > 0 ? `${pending} waiting for triage` : "All triaged",
-      hintTone: pending > 0 ? "amber" : "green",
+      icon: CircleDotIcon,
+      label: "Open",
+      value: countText(stats.open, stats.capped),
+      hint: urgent > 0 ? `${urgent} critical or high` : "Nothing urgent",
+      hintTone: urgent > 0 ? "red" : "green",
     },
     {
-      icon: MessageSquarePlusIcon,
-      label: "Threads opened",
-      value: count("opened"),
-      hint: `${count("attached")} attached to existing`,
+      icon: CircleDashedIcon,
+      label: "No rule matched",
+      value: countText(stats.unmatchedOpen, stats.capped),
+      hint: "Open and left for you",
     },
     {
-      icon: EyeOffIcon,
-      label: "Ignored",
-      value: signals.filter(isIgnored).length,
-      hint: `${count("below-threshold")} below threshold`,
+      icon: HourglassIcon,
+      label: "Waiting to dispatch",
+      value: countText(stats.pendingDispatch, stats.capped),
+      hint: "For the orchestrator runtime",
     },
     {
-      icon: LayersIcon,
-      label: "Alerts grouped",
-      value: grouped,
-      hint: `into ${signals.length} signals`,
+      icon: PlugZapIcon,
+      label: "Sources",
+      value: sources.active,
+      hint:
+        sources.failing > 0
+          ? `${sources.failing} need attention`
+          : `${sources.total} connected`,
+      hintTone: sources.failing > 0 ? "amber" : "default",
     },
   ];
 };
 
-const useTriage = () => {
-  const [overrides, setOverrides] = useState<Record<string, TriageDecision>>(
-    {}
-  );
-  const [nextKey, setNextKey] = useState(FIRST_NEW_THREAD);
+const hasFilters = (filters: Filters) =>
+  Boolean(filters.status ?? filters.source ?? filters.severity);
 
-  const signals = useMemo(
+interface FeedProps {
+  filters: Filters;
+  onAddSource: () => void;
+  onFilters: (next: Filters) => void;
+  onOpen: (id: SignalId) => void;
+  selectedId: string | undefined;
+}
+
+const SignalFeed = ({
+  filters,
+  onFilters,
+  onOpen,
+  onAddSource,
+  selectedId,
+}: FeedProps) => {
+  const { results, status, loadMore } = useSignalFeed(filters);
+  const { sources } = useSignalSources();
+  const { data: orchestrators } = useQuery(orchestratorsQuery);
+  const now = useNow();
+  const kinds = useMemo(
     () =>
-      mockSignals.map((signal) => {
-        const decision = overrides[signal.id];
-        return decision ? { ...signal, decision } : signal;
-      }),
-    [overrides]
+      sourceKinds.filter(
+        (kind) =>
+          kind === filters.source ||
+          sources.some((source) => source.kind === kind)
+      ),
+    [filters.source, sources]
   );
-
-  const decide = useCallback(
-    (id: string, decision: TriageDecision) =>
-      setOverrides((current) => ({ ...current, [id]: decision })),
-    []
+  const nameOf = useCallback(
+    (id: string | undefined) =>
+      id ? orchestrators?.find((item) => item._id === id)?.name : undefined,
+    [orchestrators]
   );
+  const clearFilters = useCallback(() => onFilters({}), [onFilters]);
+  const more = useCallback(() => loadMore(LOAD_MORE), [loadMore]);
 
-  const openThread = useCallback(
-    (id: string) => {
-      const signal = mockSignals.find((item) => item.id === id);
-      if (!signal) {
-        return;
-      }
-      const key = `HND-${nextKey}`;
-      setNextKey((value) => value + 1);
-      decide(id, {
-        kind: "opened",
-        thread: { id: key.toLowerCase(), key, title: signal.title },
-      });
-      toast.success(`Opened ${key}. Handoff is planning the work.`);
-    },
-    [decide, nextKey]
-  );
-
-  const ignore = useCallback(
-    (id: string) => {
-      decide(id, { kind: "ignored", note: "by you" });
-      toast("Signal ignored. New events won't reopen it.");
-    },
-    [decide]
-  );
-
-  const mute = useCallback(
-    (id: string) => {
-      const signal = mockSignals.find((item) => item.id === id);
-      decide(id, { kind: "ignored", note: "muted for 7 days" });
-      toast(
-        `Muted similar ${signal ? sourceLabel[signal.source] : ""} signals for 7 days.`
-      );
-    },
-    [decide]
-  );
-
-  return { signals, openThread, ignore, mute };
-};
-
-/** Pending triage floats to the top; everything else keeps feed order. */
-const byUrgency = (a: MockSignal, b: MockSignal) =>
-  Number(b.decision.kind === "pending") - Number(a.decision.kind === "pending");
-
-function SignalsPage() {
-  const { signal: selectedId } = Route.useSearch();
-  const navigate = useNavigate({ from: Route.fullPath });
-  const { signals, openThread, ignore, mute } = useTriage();
-  const [sources, setSources] = useState<SignalSource[]>([]);
-  const [decision, setDecision] = useState<DecisionFilter>("all");
-  const [severity, setSeverity] = useState<SeverityFilter>("all");
-
-  const openSignal = useCallback(
-    (id: string) => navigate({ search: { signal: id }, resetScroll: false }),
-    [navigate]
-  );
-  const closeSheet = useCallback(
-    () => navigate({ search: {}, resetScroll: false }),
-    [navigate]
-  );
-  const clearFilters = useCallback(() => {
-    setSources([]);
-    setDecision("all");
-    setSeverity("all");
-  }, []);
-
-  const visible = useMemo(
-    () =>
-      signals
-        .filter(
-          (signal) =>
-            (sources.length === 0 || sources.includes(signal.source)) &&
-            (decision === "all" || signal.decision.kind === decision) &&
-            (severity === "all" || signal.severity === severity)
-        )
-        .sort(byUrgency),
-    [signals, sources, decision, severity]
-  );
-  const stats = useMemo(() => buildStats(signals), [signals]);
-
-  return (
-    <AppPage
-      subtitle="Alerts and events from your integrations, and what Handoff did with each."
-      title="Signals"
-    >
-      <StatStrip label="Today" stats={stats} />
-
-      <SignalFilters
-        decision={decision}
-        onDecision={setDecision}
-        onSeverity={setSeverity}
-        onSources={setSources}
-        severity={severity}
-        sources={sources}
-      />
-
-      {visible.length === 0 ? (
+  const filtered = hasFilters(filters);
+  const body = () => {
+    if (status === "LoadingFirstPage") {
+      return <SignalRowsSkeleton />;
+    }
+    if (results.length === 0 && filtered) {
+      return (
         <EmptyState
           description="No signals match these filters."
           icon={SearchXIcon}
@@ -203,7 +175,27 @@ function SignalsPage() {
             Clear filters
           </Button>
         </EmptyState>
-      ) : (
+      );
+    }
+    if (results.length === 0) {
+      return (
+        <EmptyState
+          description={
+            sources.length === 0
+              ? "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive."
+              : "Your sources are connected. Signals show up here the moment an event arrives."
+          }
+          icon={RadioTowerIcon}
+          title="No signals yet"
+        >
+          <Button onClick={onAddSource} size="sm" variant="secondary">
+            {sources.length === 0 ? "Add a source" : "View sources"}
+          </Button>
+        </EmptyState>
+      );
+    }
+    return (
+      <>
         <div className="@container overflow-hidden rounded-xl border">
           <div
             aria-hidden="true"
@@ -212,28 +204,139 @@ function SignalsPage() {
             <span className="pl-[38px]">Signal</span>
             <span>Events</span>
             <span>Last seen</span>
-            <span>Triage</span>
+            <span>Routing</span>
+            <span>Status</span>
           </div>
           <ul aria-label="Signals">
-            {visible.map((signal) => (
+            {results.map((signal) => (
               <SignalRow
-                key={signal.id}
-                onOpen={openSignal}
-                selected={signal.id === selectedId}
+                key={signal._id}
+                now={now}
+                onOpen={onOpen}
+                routeTo={nameOf(signal.decision.routeToOrchestratorId)}
+                selected={signal._id === selectedId}
                 signal={signal}
               />
             ))}
           </ul>
         </div>
+        {status === "CanLoadMore" || status === "LoadingMore" ? (
+          <div className="mt-3 flex justify-center">
+            <Button
+              disabled={status === "LoadingMore"}
+              onClick={more}
+              size="sm"
+              variant="secondary"
+            >
+              {status === "LoadingMore" ? "Loading…" : "Load more"}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+  };
+
+  return (
+    <>
+      <SignalFilters filters={filters} kinds={kinds} onChange={onFilters} />
+      {body()}
+    </>
+  );
+};
+
+function SignalsPage() {
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const { data: stats } = useQuery(signalStatsQuery);
+  const { sources } = useSignalSources();
+  const tab: SignalsTab = search.tab ?? "feed";
+  const filters: Filters = useMemo(
+    () => ({
+      status: search.status,
+      source: search.source,
+      severity: search.severity,
+    }),
+    [search.status, search.source, search.severity]
+  );
+
+  const setTab = useCallback(
+    (next: SignalsTab) =>
+      navigate({
+        search: (prev) => ({
+          ...prev,
+          tab: next === "feed" ? undefined : next,
+          signal: undefined,
+        }),
+        resetScroll: false,
+      }),
+    [navigate]
+  );
+  const showSources = useCallback(() => setTab("sources"), [setTab]);
+  const setFilters = useCallback(
+    (next: Filters) =>
+      navigate({
+        search: (prev) => ({ ...prev, ...next }),
+        resetScroll: false,
+        replace: true,
+      }),
+    [navigate]
+  );
+  const openSignal = useCallback(
+    (id: SignalId) =>
+      navigate({
+        search: (prev) => ({ ...prev, signal: id }),
+        resetScroll: false,
+      }),
+    [navigate]
+  );
+  const closeSheet = useCallback(
+    () =>
+      navigate({
+        search: (prev) => ({ ...prev, signal: undefined }),
+        resetScroll: false,
+      }),
+    [navigate]
+  );
+  const statCells = useMemo(() => buildStats(stats), [stats]);
+  const tabs = useMemo(
+    () => [
+      { value: "feed" as const, label: "Feed" },
+      { value: "sources" as const, label: "Sources", count: sources.length },
+    ],
+    [sources.length]
+  );
+
+  return (
+    <AppPage
+      subtitle="Alerts and events from your tools, and how Handoff routed each one."
+      title="Signals"
+    >
+      <StatStrip label="Signals" stats={statCells} />
+
+      <div className="mb-4">
+        <FilterTabs
+          label="Signals view"
+          onChange={setTab}
+          options={tabs}
+          value={tab}
+        />
+      </div>
+
+      {tab === "feed" ? (
+        <SignalFeed
+          filters={filters}
+          onAddSource={showSources}
+          onFilters={setFilters}
+          onOpen={openSignal}
+          selectedId={search.signal}
+        />
+      ) : (
+        <SignalSources />
       )}
 
       <SignalSheet
         onClose={closeSheet}
-        onIgnore={ignore}
-        onMute={mute}
-        onOpenThread={openThread}
-        signalId={selectedId}
-        signals={signals}
+        signalId={search.signal as SignalId | undefined}
       />
     </AppPage>
   );
