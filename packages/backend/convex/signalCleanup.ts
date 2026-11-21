@@ -26,13 +26,21 @@ export const removeSource = async (
     .withIndex("by_sourceId", (q) => q.eq("sourceId", source._id))
     .take(MAX_SECRETS);
   const apiTokenEnc = secrets.find((row) => row.apiTokenEnc)?.apiTokenEnc;
+  const integrationConnectionId = secrets.find(
+    (row) => row.integrationConnectionId
+  )?.integrationConnectionId;
   const { externalId } = source.setup;
-  if (source.setup.mode === "auto" && externalId && apiTokenEnc) {
+  if (
+    source.setup.mode === "auto" &&
+    externalId &&
+    (apiTokenEnc || integrationConnectionId)
+  ) {
     await ctx.scheduler.runAfter(0, internal.signalSources.teardownVendor, {
       kind: source.kind,
       config: source.config,
       externalId,
       apiTokenEnc,
+      integrationConnectionId,
     });
   }
   await Promise.all(

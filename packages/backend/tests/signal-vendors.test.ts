@@ -7,10 +7,12 @@ import { normalizeGithub } from "../convex/signalVendors/github";
 import { normalizeGrafana } from "../convex/signalVendors/grafana";
 import { adapterFor } from "../convex/signalVendors/index";
 import { normalizeLinear } from "../convex/signalVendors/linear";
+import { VendorHttpError } from "../convex/signalVendors/normalize";
 import { normalizePosthog } from "../convex/signalVendors/posthog";
 import {
   posthogApiHost,
   posthogFunctionBody,
+  posthogProjects,
 } from "../convex/signalVendors/posthogSetup";
 import { normalizeSentry } from "../convex/signalVendors/sentry";
 import type {
@@ -624,6 +626,61 @@ describe("auto-setup", () => {
     });
     expect(calls[1]?.init.method).toBe("PATCH");
     expect(calls[1]?.init.body).toBe(JSON.stringify({ deleted: true }));
+  });
+
+  const route = (routes: Record<string, [number, unknown]>) => {
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      calls.push({ url: String(url), init });
+      const [status, body] = routes[String(url)] ?? [401, { detail: "no" }];
+      return Promise.resolve(new Response(JSON.stringify(body), { status }));
+    }) as typeof fetch;
+  };
+  const EU_ORGS = "https://eu.posthog.com/api/organizations/?limit=200";
+  const US_ORGS = "https://us.posthog.com/api/organizations/?limit=200";
+
+  test("posthog sign-in finds the token's region and lists its projects", async () => {
+    route({
+      [EU_ORGS]: [200, { results: [{ id: "org-1", name: "Acme" }] }],
+      "https://eu.posthog.com/api/organizations/org-1/projects/?limit=200": [
+        200,
+        { results: [{ id: 42, name: "Web" }, { id: 43 }] },
+      ],
+    });
+    const result = await posthogProjects(API_TOKEN);
+    expect(result).toEqual({
+      host: "https://eu.posthog.com",
+      projects: [
+        { id: "42", name: "Web", organization: "Acme" },
+        { id: "43", name: "43", organization: "Acme" },
+      ],
+    });
+    expect(calls.map((call) => call.url)).toContain(US_ORGS);
+    expect(headerOf(0, "authorization")).toBe(`Bearer ${API_TOKEN}`);
+  });
+
+  test("posthog sign-in reports the home region's refusal", async () => {
+    route({ [US_ORGS]: [403, { detail: "missing scope organization:read" }] });
+    const error = await posthogProjects(API_TOKEN).catch(
+      (caught: unknown) => caught
+    );
+    expect(error).toBeInstanceOf(VendorHttpError);
+    expect((error as VendorHttpError).status).toBe(403);
+    expect((error as Error).message).toContain("missing scope");
+    expect((error as Error).message).not.toContain(API_TOKEN);
+  });
+
+  test("setup errors carry the status (401 = refresh and retry)", async () => {
+    stub(401, { detail: "token expired" });
+    const error = await adapter("posthog")
+      .setup?.({
+        apiToken: API_TOKEN,
+        config: { projectId: "12345" },
+        secret: SECRET,
+        url: URL_,
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(VendorHttpError);
+    expect((error as VendorHttpError).status).toBe(401);
   });
 
   test("setup errors never include the API key", async () => {

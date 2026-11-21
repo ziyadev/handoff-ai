@@ -140,6 +140,11 @@ export const signalSourceSecretFields = {
   signingSecretEnc: v.string(),
   /** Vendor API token for auto-setup/teardown (PostHog, Vercel, Linear). */
   apiTokenEnc: v.optional(v.string()),
+  /**
+   * Instead of an API token: the OAuth integration connection whose token set
+   * the source up (and removes it). Its tokens stay in integrationCredentials.
+   */
+  integrationConnectionId: v.optional(v.id("integrationConnections")),
   keyVersion: v.number(),
 };
 

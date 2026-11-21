@@ -397,6 +397,30 @@ export const useSendTestEvent = () => useAction(api.signalSources.sendTest);
 
 export const useConnectPosthog = () =>
   useAction(api.signalSources.connectPosthog);
+/** PostHog with the PostHog integration's OAuth sign-in instead of an API key. */
+export const useConnectPosthogWithIntegration = () =>
+  useAction(api.signalSources.connectPosthogWithIntegration);
+
+export interface PosthogProjectOptions {
+  /** API host of the account's cloud (US or EU). */
+  host: string;
+  projects: Array<{ id: string; name: string; organization: string }>;
+}
+
+/** Projects the signed-in PostHog account can reach (null connection: idle). */
+export const usePosthogProjects = (connectionId: string | null) => {
+  const listProjects = useAction(api.signalSources.posthogProjectOptions);
+  return useQuery({
+    queryKey: ["signals", "posthog-projects", connectionId],
+    queryFn: (): Promise<PosthogProjectOptions> =>
+      listProjects({
+        connectionId: connectionId as Id<"integrationConnections">,
+      }),
+    enabled: connectionId !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+};
 export const useConnectVercel = () =>
   useAction(api.signalSources.connectVercel);
 export const useConnectLinear = () =>

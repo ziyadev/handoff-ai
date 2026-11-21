@@ -9,6 +9,8 @@ import {
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import type { PosthogPick } from "#/components/signals/posthog-sign-in.tsx";
+import { PosthogSignIn } from "#/components/signals/posthog-sign-in.tsx";
 import { SourceIcon } from "#/components/signals/signal-parts.tsx";
 import {
   CopyField,
@@ -40,13 +42,14 @@ import {
   sourceLabel,
   useConnectLinear,
   useConnectPosthog,
+  useConnectPosthogWithIntegration,
   useConnectVercel,
   useCreateSource,
 } from "#/lib/signals.ts";
 
-// "Add source" (DESIGN.md 5.15): pick a kind, name it (and for PostHog,
-// Vercel and Linear either connect with an API key or set it up by hand),
-// then show the URL and secret once with the vendor's setup steps.
+// "Add source" (DESIGN.md 5.15): pick a kind, name it (PostHog: sign in and
+// pick a project, or an API key; Vercel and Linear: an API key; or set it up
+// by hand), then show the URL and secret once with the vendor's setup steps.
 
 type Mode = "auto" | "manual";
 
@@ -64,6 +67,9 @@ type Outcome =
       kind: SignalSourceKind;
       type: "auto";
     };
+
+/** Kinds whose auto-setup signs in with the vendor (OAuth) by default. */
+const SIGN_IN_KINDS: ReadonlySet<SignalSourceKind> = new Set(["posthog"]);
 
 const DIALOG_CLASS =
   "gap-0 p-0 max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[92vh] max-sm:max-w-full max-sm:rounded-t-[14px] max-sm:rounded-b-none";
@@ -308,6 +314,77 @@ const missingField = (
   values: Record<string, string>
 ) => fields.find((spec) => !(spec.optional || values[spec.key]?.trim()))?.label;
 
+/** Auto-setup inputs: vendor sign-in (with an API key fallback) or API key fields. */
+const AutoSetup = ({
+  kind,
+  fields,
+  values,
+  onValue,
+  pick,
+  onPick,
+  useApiKey,
+  onToggleApiKey,
+}: {
+  fields: readonly FieldSpec[];
+  kind: SignalSourceKind;
+  onPick: (pick: PosthogPick | null) => void;
+  onToggleApiKey: () => void;
+  onValue: (key: string, value: string) => void;
+  pick: PosthogPick | null;
+  useApiKey: boolean;
+  values: Record<string, string>;
+}) => {
+  const canSignIn = SIGN_IN_KINDS.has(kind);
+  return (
+    <>
+      {canSignIn && !useApiKey ? (
+        <PosthogSignIn onPick={onPick} pick={pick} />
+      ) : (
+        fields.map((spec) => (
+          <TextField
+            key={spec.key}
+            onChange={onValue}
+            spec={spec}
+            value={values[spec.key] ?? ""}
+          />
+        ))
+      )}
+      {canSignIn ? (
+        <Button
+          className="h-auto self-start p-0 text-xs"
+          onClick={onToggleApiKey}
+          type="button"
+          variant="link"
+        >
+          {useApiKey
+            ? `Sign in with ${sourceLabel(kind)} instead`
+            : "Use an API key instead"}
+        </Button>
+      ) : null}
+    </>
+  );
+};
+
+/** Why the form can't be submitted yet, or null. */
+const formProblem = (form: {
+  label: string;
+  missing: string | undefined;
+  name: string;
+  needsPick: boolean;
+}): string | null => {
+  if (!form.name) {
+    return "Give the source a name.";
+  }
+  if (form.missing) {
+    return `Fill in ${form.missing}.`;
+  }
+  return form.needsPick ? `Sign in to ${form.label} and pick a project.` : null;
+};
+
+/** The default name gets the project's name ("PostHog Web app"). */
+const signInName = (name: string, label: string, pick: PosthogPick) =>
+  name === label ? `${label} ${pick.projectName}` : name;
+
 const Configure = ({
   kind,
   localOnly,
@@ -328,10 +405,13 @@ const Configure = ({
     canAuto && !localOnly ? "auto" : "manual"
   );
   const [values, setValues] = useState<Record<string, string>>(DEFAULT_VALUES);
+  const [useApiKey, setUseApiKey] = useState(false);
+  const [pick, setPick] = useState<PosthogPick | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const create = useCreateSource();
   const connect = useConnect(kind);
+  const connectWithSignIn = useConnectPosthogWithIntegration();
   const onName = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setName(event.target.value),
     []
@@ -346,22 +426,43 @@ const Configure = ({
     setValues((current) => ({ ...current, [key]: value }));
     setError(null);
   }, []);
+  const onPick = useCallback((next: PosthogPick | null) => {
+    setPick(next);
+    setError(null);
+  }, []);
+  const toggleApiKey = useCallback(() => {
+    setUseApiKey((current) => !current);
+    setError(null);
+  }, []);
   const auto = canAuto && mode === "auto";
+  const signIn = auto && SIGN_IN_KINDS.has(kind) && !useApiKey;
+  const keyFields = auto && !signIn;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) {
-      setError("Give the source a name.");
-      return;
-    }
-    const missing = auto ? missingField(fields, values) : undefined;
-    if (missing) {
-      setError(`Fill in ${missing}.`);
+    const problem = formProblem({
+      name: trimmed,
+      label: info.label,
+      missing: keyFields ? missingField(fields, values) : undefined,
+      needsPick: signIn && !pick,
+    });
+    if (problem) {
+      setError(problem);
       return;
     }
     setPending(true);
     try {
+      if (signIn && pick) {
+        const result = await connectWithSignIn({
+          name: signInName(trimmed, info.label, pick),
+          connectionId: pick.connectionId,
+          host: pick.host,
+          projectId: pick.projectId,
+        });
+        onDone({ type: "auto", kind, error: result.error });
+        return;
+      }
       if (auto) {
         const result = await connect(trimmed, values);
         onDone({ type: "auto", kind, error: result.error });
@@ -409,24 +510,29 @@ const Configure = ({
               value={mode}
             >
               <ToggleGroupItem disabled={localOnly} value="auto">
-                Connect with API key
+                {SIGN_IN_KINDS.has(kind)
+                  ? "Connect automatically"
+                  : "Connect with API key"}
               </ToggleGroupItem>
               <ToggleGroupItem value="manual">Set up by hand</ToggleGroupItem>
             </ToggleGroup>
             {localOnly ? <LocalOnlyHint /> : null}
           </div>
         ) : null}
-        {auto
-          ? fields.map((spec) => (
-              <TextField
-                key={spec.key}
-                onChange={onValue}
-                spec={spec}
-                value={values[spec.key] ?? ""}
-              />
-            ))
-          : null}
-        {auto ? null : <p className="text-fg-3 text-xs">{manualHint(kind)}</p>}
+        {auto ? (
+          <AutoSetup
+            fields={fields}
+            kind={kind}
+            onPick={onPick}
+            onToggleApiKey={toggleApiKey}
+            onValue={onValue}
+            pick={pick}
+            useApiKey={useApiKey}
+            values={values}
+          />
+        ) : (
+          <p className="text-fg-3 text-xs">{manualHint(kind)}</p>
+        )}
         {error ? (
           <p className="text-red flex items-start gap-1 text-xs" role="alert">
             <CircleAlertIcon
@@ -447,7 +553,7 @@ const Configure = ({
           <ArrowLeftIcon />
           Back
         </Button>
-        <Button disabled={pending} type="submit">
+        <Button disabled={pending || (signIn && !pick)} type="submit">
           {pending ? <Spinner /> : null}
           {auto ? `Connect ${info.label}` : "Add source"}
         </Button>
@@ -516,8 +622,7 @@ const AutoResult = ({
         <span className="text-foreground font-medium">
           {sourceLabel(kind)} setup failed.
         </span>{" "}
-        {error} The source is saved with the error; remove it and try again with
-        a different key.
+        {error} The source is saved with the error; remove it and try again.
       </AlertDescription>
     </Alert>
   ) : (

@@ -96,6 +96,116 @@ export const posthogSetup = async (
   return { externalId: id, config: { host, projectId } };
 };
 
+// ---- Sign in with PostHog (OAuth) -------------------------------------------------
+//
+// The PostHog integration's OAuth token (oauth.posthog.com, the same grant the
+// PostHog MCP server uses) is a regular PostHog API token: PostHog's MCP server
+// calls the REST API with it. It is issued by the region-agnostic host, so the
+// home region is found the way PostHog's MCP proxy does it: ask both clouds,
+// only the home region knows the token (401 elsewhere, 403 when it knows the
+// token but a scope is missing).
+
+export const POSTHOG_CLOUD_HOSTS = [
+  "https://us.posthog.com",
+  "https://eu.posthog.com",
+] as const;
+const MAX_ORGANIZATIONS = 20;
+const PAGE_LIMIT = 200;
+
+export interface PosthogProject {
+  id: string;
+  name: string;
+  organization: string;
+}
+
+interface Named {
+  id: string;
+  name: string;
+}
+
+const namedList = (body: unknown): Named[] => {
+  const results = asRecord(body)?.results;
+  if (!Array.isArray(results)) {
+    return [];
+  }
+  return results.flatMap((item) => {
+    const record = asRecord(item);
+    const rawId = record?.id;
+    const id =
+      typeof rawId === "number" ? String(rawId) : asString(rawId)?.trim();
+    if (!id) {
+      return [];
+    }
+    return [{ id, name: asString(record?.name)?.trim() || id }];
+  });
+};
+
+const getJson = (url: string, apiToken: string) =>
+  fetch(url, { headers: { authorization: `Bearer ${apiToken}` } });
+
+/** The token's home cloud and its organizations. */
+const posthogHome = async (
+  apiToken: string
+): Promise<{ host: string; organizations: Named[] }> => {
+  const responses = await Promise.all(
+    POSTHOG_CLOUD_HOSTS.map(async (host) => ({
+      host,
+      response: await getJson(
+        `${host}/api/organizations/?limit=${PAGE_LIMIT}`,
+        apiToken
+      ),
+    }))
+  );
+  const home = responses.find(({ response }) => response.ok);
+  if (home) {
+    return {
+      host: home.host,
+      organizations: namedList(await home.response.json()),
+    };
+  }
+  const known = responses.find(({ response }) => response.status === 403);
+  const failed = known ?? responses[0];
+  if (!failed) {
+    throw new Error("PostHog didn't answer.");
+  }
+  throw await vendorError("PostHog", "organization lookup", failed.response);
+};
+
+/**
+ * Projects the token can reach, across its organizations, with the API host
+ * of the token's region (US or EU cloud).
+ */
+export const posthogProjects = async (
+  apiToken: string
+): Promise<{ host: string; projects: PosthogProject[] }> => {
+  const { host, organizations } = await posthogHome(apiToken);
+  const perOrganization = await Promise.all(
+    organizations.slice(0, MAX_ORGANIZATIONS).map(async (organization) => {
+      const response = await getJson(
+        `${host}/api/organizations/${encodeURIComponent(organization.id)}/projects/?limit=${PAGE_LIMIT}`,
+        apiToken
+      );
+      // A token limited to some projects can't list every organization.
+      if (!response.ok) {
+        return { error: response, projects: [] };
+      }
+      return {
+        error: null,
+        projects: namedList(await response.json()).map((project) => ({
+          ...project,
+          organization: organization.name,
+        })),
+      };
+    })
+  );
+  const projects = perOrganization.flatMap((entry) => entry.projects);
+  const firstError = perOrganization.find((entry) => entry.error)?.error;
+  if (projects.length === 0 && firstError) {
+    throw await vendorError("PostHog", "project lookup", firstError);
+  }
+  return { host, projects };
+};
+
 export const posthogTeardown = async (
   input: VendorTeardownInput
 ): Promise<void> => {

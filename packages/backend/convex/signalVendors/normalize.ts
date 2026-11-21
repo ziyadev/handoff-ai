@@ -67,6 +67,16 @@ export const firstOf = (
 
 const MAX_ERROR_DETAIL = 300;
 
+/** A failed vendor API call, with the HTTP status (401 = retry after a token refresh). */
+export class VendorHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "VendorHttpError";
+    this.status = status;
+  }
+}
+
 /**
  * An error for a failed vendor API call. Only the vendor's response text goes
  * in the message (trimmed), never the request: it carries the API token.
@@ -75,7 +85,7 @@ export const vendorError = async (
   vendor: string,
   action: string,
   response: Response
-): Promise<Error> => {
+): Promise<VendorHttpError> => {
   let detail = "";
   try {
     detail = (await response.text()).trim().slice(0, MAX_ERROR_DETAIL);
@@ -84,10 +94,11 @@ export const vendorError = async (
   }
   const hint =
     response.status === 401 || response.status === 403
-      ? " Check the API key and its permissions."
+      ? " Check the access and its permissions."
       : "";
-  return new Error(
-    `${vendor} ${action} failed (HTTP ${response.status}).${hint}${detail ? ` ${detail}` : ""}`
+  return new VendorHttpError(
+    `${vendor} ${action} failed (HTTP ${response.status}).${hint}${detail ? ` ${detail}` : ""}`,
+    response.status
   );
 };
 

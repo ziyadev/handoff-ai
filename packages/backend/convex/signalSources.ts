@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
@@ -7,6 +7,7 @@ import {
   env,
   internalAction,
   internalMutation,
+  internalQuery,
   mutation,
   query,
 } from "./_generated/server";
@@ -16,6 +17,9 @@ import {
   INTEGRATION_KEY_VERSION,
   randomToken,
 } from "./integrationCrypto";
+import { viewConnection } from "./integrations";
+import { accessTokenFor, canRefresh } from "./integrationTokens";
+import { hasCapability } from "./permissions";
 import type { SignalActor } from "./signalAccess";
 import { requireSignalManager, signalReader } from "./signalAccess";
 import { removeSource } from "./signalCleanup";
@@ -42,8 +46,14 @@ import {
   VENDOR_SECRET_KINDS,
 } from "./signalModel";
 import { adapterFor } from "./signalVendors/index";
+import { VendorHttpError } from "./signalVendors/normalize";
+import {
+  POSTHOG_CLOUD_HOSTS,
+  posthogProjects,
+} from "./signalVendors/posthogSetup";
 import { IDEMPOTENCY_HEADER, signWebhookBody } from "./signalVendors/webhook";
 import { checkName } from "./teamModel";
+import { resolveActive } from "./workspaces";
 
 // Signal sources (docs/signals-design.md sections 1 and 4): where signals
 // come from. Reads: any member. Writes: `signal:manage`. Secrets are
@@ -57,6 +67,7 @@ const ERROR_MAX = 500;
 const PUBLIC_ID_BYTES = 18;
 const SECRET_BYTES = 24;
 const HINT_LENGTH = 4;
+const HTTP_UNAUTHORIZED = 401;
 const TRAILING_SLASHES = /\/+$/u;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 
@@ -79,6 +90,18 @@ const encrypt = async (plaintext: string): Promise<string> => {
       "Secret storage isn't configured on this deployment (INTEGRATIONS_ENC_KEY)."
     );
   }
+};
+
+/** A user-facing message for a failed vendor call (ConvexError data or Error). */
+const failureMessage = (error: unknown, fallback: string): string => {
+  if (error instanceof ConvexError) {
+    const message = (error.data as { message?: unknown } | null)?.message;
+    if (typeof message === "string") {
+      return message;
+    }
+    return typeof error.data === "string" ? error.data : fallback;
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
 };
 
 const checkSecret = (secret: string): string => {
@@ -192,6 +215,7 @@ export const insertSource = internalMutation({
     signingSecretEnc: v.optional(v.string()),
     secretHint: v.optional(v.string()),
     apiTokenEnc: v.optional(v.string()),
+    integrationConnectionId: v.optional(v.id("integrationConnections")),
   },
   returns: v.id("signalSources"),
   handler: async (ctx, args) => {
@@ -236,6 +260,7 @@ export const insertSource = internalMutation({
         sourceId: id,
         signingSecretEnc: args.signingSecretEnc,
         apiTokenEnc: args.apiTokenEnc,
+        integrationConnectionId: args.integrationConnectionId,
         keyVersion: INTEGRATION_KEY_VERSION,
       });
     }
@@ -352,23 +377,71 @@ export const prepareTest = internalMutation({
   },
 });
 
+/** How an auto-setup source talks to the vendor: an API key or an OAuth connection. */
+type VendorAuth =
+  | { kind: "api-key"; token: string }
+  | { connectionId: Id<"integrationConnections">; kind: "integration" };
+
+/**
+ * Runs `call` with a vendor token. OAuth connections use the integration's
+ * token (refreshed when it is about to expire), and once more after a forced
+ * refresh when the vendor answers 401.
+ */
+const withVendorToken = async <T>(
+  ctx: ActionCtx,
+  auth: VendorAuth,
+  call: (token: string) => Promise<T>
+): Promise<T> => {
+  if (auth.kind === "api-key") {
+    return await call(auth.token);
+  }
+  const token = await accessTokenFor(ctx, auth.connectionId);
+  try {
+    return await call(token);
+  } catch (error) {
+    const unauthorized =
+      error instanceof VendorHttpError && error.status === HTTP_UNAUTHORIZED;
+    if (!(unauthorized && (await canRefresh(ctx, auth.connectionId)))) {
+      throw error;
+    }
+    return await call(
+      await accessTokenFor(ctx, auth.connectionId, { forceRefresh: true })
+    );
+  }
+};
+
 /** Removes what a vendor auto-setup created (best effort). */
 export const teardownVendor = internalAction({
   args: {
     kind: signalSourceKindValidator,
     config: sourceConfigValidator,
     externalId: v.string(),
-    apiTokenEnc: v.string(),
+    apiTokenEnc: v.optional(v.string()),
+    integrationConnectionId: v.optional(v.id("integrationConnections")),
   },
   returns: v.null(),
-  handler: async (_ctx, { kind, config, externalId, apiTokenEnc }) => {
+  handler: async (ctx, args) => {
+    const { kind, config, externalId, apiTokenEnc } = args;
     const adapter = adapterFor(kind);
-    if (!adapter?.teardown) {
+    const teardown = adapter?.teardown;
+    if (!teardown) {
       return null;
     }
     try {
-      const apiToken = await decryptSecret(apiTokenEnc);
-      await adapter.teardown({ apiToken, config, externalId });
+      let auth: VendorAuth;
+      if (apiTokenEnc) {
+        auth = { kind: "api-key", token: await decryptSecret(apiTokenEnc) };
+      } else if (args.integrationConnectionId) {
+        auth = {
+          kind: "integration",
+          connectionId: args.integrationConnectionId,
+        };
+      } else {
+        return null;
+      }
+      await withVendorToken(ctx, auth, (apiToken) =>
+        teardown({ apiToken, config, externalId })
+      );
     } catch (error) {
       console.warn("signals: vendor teardown failed", kind, externalId, error);
     }
@@ -583,7 +656,7 @@ const connectVendor = async (
   kind: SignalSourceKind,
   name: string | undefined,
   config: SourceConfig,
-  apiToken: string
+  auth: VendorAuth
 ): Promise<ConnectResult> => {
   const adapter = adapterFor(kind);
   const label = SOURCE_KIND_LABELS[kind];
@@ -601,15 +674,15 @@ const connectVendor = async (
       `${label} can't reach a localhost URL. Start the dev stack with a tunnel (SIGNALS_PUBLIC_URL).`
     );
   }
-  const token = apiToken.trim();
-  if (!token) {
+  const token = auth.kind === "api-key" ? auth.token.trim() : null;
+  if (token === "") {
     throw signalError("invalid", "An API key is required.");
   }
   const checkedConfig = checkSourceConfig(config);
   const secret = generateSecret();
   const [signingSecretEnc, apiTokenEnc] = await Promise.all([
     encrypt(secret),
-    encrypt(token),
+    token === null ? undefined : encrypt(token),
   ]);
   const id: Id<"signalSources"> = await ctx.runMutation(
     internal.signalSources.insertSource,
@@ -622,15 +695,17 @@ const connectVendor = async (
       signingSecretEnc,
       secretHint: hintOf(secret),
       apiTokenEnc,
+      integrationConnectionId:
+        auth.kind === "integration" ? auth.connectionId : undefined,
     }
   );
+  const { setup } = adapter;
   try {
-    const result = await adapter.setup({
-      apiToken: token,
-      config: checkedConfig,
-      secret,
-      url,
-    });
+    const result = await withVendorToken(
+      ctx,
+      token === null ? auth : { kind: "api-key", token },
+      (apiToken) => setup({ apiToken, config: checkedConfig, secret, url })
+    );
     await ctx.runMutation(internal.signalSources.saveSetup, {
       id,
       externalId: result.externalId,
@@ -644,8 +719,7 @@ const connectVendor = async (
     });
     return { id, status: "active" };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : `${label} setup failed.`;
+    const message = failureMessage(error, `${label} setup failed.`);
     await ctx.runMutation(internal.signalSources.saveSetup, {
       id,
       error: message,
@@ -664,7 +738,134 @@ export const connectPosthog = action({
   },
   returns: connectResultValidator,
   handler: async (ctx, { name, host, projectId, apiKey }) =>
-    await connectVendor(ctx, "posthog", name, { host, projectId }, apiKey),
+    await connectVendor(
+      ctx,
+      "posthog",
+      name,
+      { host, projectId },
+      { kind: "api-key", token: apiKey }
+    ),
+});
+
+// ---- Sign in with the vendor (OAuth integration) ---------------------------------------
+//
+// Instead of an API key, auto-setup can use the vendor's OAuth integration
+// connection (Integrations, integrationOAuth.ts): the source stores only the
+// connection id; tokens stay encrypted in integrationCredentials and are
+// refreshed there. PostHog: the integration's grant includes `project:read`,
+// `organization:read` and `hog_function:write`, and PostHog's API accepts it.
+
+/**
+ * An OAuth connection of `integrationId` that the viewer can see, when they
+ * may manage signal sources; null otherwise.
+ */
+export const usableConnection = internalQuery({
+  args: {
+    connectionId: v.id("integrationConnections"),
+    integrationId: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      health: v.union(v.literal("healthy"), v.literal("auth-expired")),
+    })
+  ),
+  handler: async (ctx, { connectionId, integrationId }) => {
+    const current = await resolveActive(ctx);
+    if (
+      !(current?.access && hasCapability(current.permissions, "signal:manage"))
+    ) {
+      return null;
+    }
+    const connection = (await viewConnection(ctx, connectionId))?.connection;
+    if (
+      connection?.integrationId !== integrationId ||
+      connection.authKind !== "oauth"
+    ) {
+      return null;
+    }
+    return { health: connection.health };
+  },
+});
+
+const requireConnection = async (
+  ctx: ActionCtx,
+  connectionId: Id<"integrationConnections">,
+  kind: SignalSourceKind
+): Promise<VendorAuth> => {
+  const label = SOURCE_KIND_LABELS[kind];
+  const found: { health: "healthy" | "auth-expired" } | null =
+    await ctx.runQuery(internal.signalSources.usableConnection, {
+      connectionId,
+      integrationId: kind,
+    });
+  if (!found) {
+    throw signalError("not_found", `${label} isn't connected. Sign in again.`);
+  }
+  if (found.health === "auth-expired") {
+    throw signalError(
+      "invalid",
+      `${label} authorization expired. Sign in again.`
+    );
+  }
+  return { kind: "integration", connectionId };
+};
+
+const posthogProjectValidator = v.object({
+  id: v.string(),
+  name: v.string(),
+  organization: v.string(),
+});
+
+/** PostHog projects the signed-in account can reach, and its cloud (US/EU). */
+export const posthogProjectOptions = action({
+  args: { connectionId: v.id("integrationConnections") },
+  returns: v.object({
+    host: v.string(),
+    projects: v.array(posthogProjectValidator),
+  }),
+  handler: async (ctx, { connectionId }) => {
+    const auth = await requireConnection(ctx, connectionId, "posthog");
+    try {
+      return await withVendorToken(ctx, auth, posthogProjects);
+    } catch (error) {
+      if (error instanceof ConvexError) {
+        throw error;
+      }
+      throw signalError(
+        "unavailable",
+        failureMessage(error, "Couldn't list your PostHog projects.")
+      );
+    }
+  },
+});
+
+/**
+ * PostHog with the PostHog integration's OAuth token: creates the error
+ * tracking destination in the picked project. `host` must be a PostHog cloud
+ * (from `posthogProjectOptions`), so the token never goes anywhere else.
+ */
+export const connectPosthogWithIntegration = action({
+  args: {
+    name: v.optional(v.string()),
+    connectionId: v.id("integrationConnections"),
+    host: v.string(),
+    projectId: v.string(),
+  },
+  returns: connectResultValidator,
+  handler: async (ctx, { name, connectionId, host, projectId }) => {
+    if (!(POSTHOG_CLOUD_HOSTS as readonly string[]).includes(host)) {
+      throw signalError("invalid", "Unknown PostHog region.");
+    }
+    const auth = await requireConnection(ctx, connectionId, "posthog");
+    return await connectVendor(
+      ctx,
+      "posthog",
+      name,
+      { host, projectId: projectId.trim() },
+      auth
+    );
+  },
 });
 
 /** Vercel: creates a team webhook for failed deployments. */
@@ -676,7 +877,10 @@ export const connectVercel = action({
   },
   returns: connectResultValidator,
   handler: async (ctx, { name, token, teamId }) =>
-    await connectVendor(ctx, "vercel", name, teamId ? { teamId } : {}, token),
+    await connectVendor(ctx, "vercel", name, teamId ? { teamId } : {}, {
+      kind: "api-key",
+      token,
+    }),
 });
 
 /** Linear: creates a webhook (admin API key) for issues. */
@@ -688,5 +892,8 @@ export const connectLinear = action({
   },
   returns: connectResultValidator,
   handler: async (ctx, { name, apiKey, teamId }) =>
-    await connectVendor(ctx, "linear", name, teamId ? { teamId } : {}, apiKey),
+    await connectVendor(ctx, "linear", name, teamId ? { teamId } : {}, {
+      kind: "api-key",
+      token: apiKey,
+    }),
 });
