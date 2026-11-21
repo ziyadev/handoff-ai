@@ -2,7 +2,28 @@
 
 Handoff AI is a Linear-like workspace for handing work off to AI agents. Each **thread** is a unit of work you hand to an agent running in one of several harnesses (Claude Code, Codex, Cursor, and others), track while it runs, and review when it comes back.
 
-**Status: early development.** Today the repo is a foundation: app shell, design system, command palette, auth, workspaces with roles/invitations, account + workspace settings, and Convex wiring with one placeholder `threads` table. The product features (threads, runs, agents) do not exist yet.
+**Status: early development, working end to end in local dev.** What exists:
+
+- **Threads** (`HND-<n>`): a timeline of messages, delegations, worker updates, approvals, PRs and CI; opened by hand, from a matched signal, or over MCP. Lists, "my threads", live typing/progress lines.
+- **Orchestrators**: LLM agents that run inside Convex (`@convex-dev/agent` + OpenRouter, default `z-ai/glm-5.3`). The lead delegates to worker roles, hands off to specialist orchestrators, asks for approvals, opens/merges PRs and reacts to CI ([docs/threads-runtime-design.md](./docs/threads-runtime-design.md)).
+- **Harness runs**: each worker runs Claude Code, GitHub Copilot or Cursor CLI in its own container (`packages/runtime`, Cloudflare Containers; local Docker in dev) on a work branch; people can take over a session and hand it back.
+- **Inbox**: approvals, mentions, review requests and failures per member.
+- **Handoff MCP** (`/mcp`): one tool registry for the orchestrator (`handoff_search_tools` / `handoff_call`), external agents (API tokens, Settings > API tokens) and workers (`report_result`, `post_progress`, `ask_orchestrator`) ([docs/handoff-mcp-design.md](./docs/handoff-mcp-design.md)).
+- Signals from vendor webhooks, workspace MCP integrations, auth, workspaces with roles/invitations, settings.
+
+Required for the agent features (Convex env, see [Convex env vars](#convex-env-vars)): `OPENROUTER_API_KEY` (orchestrator), `HARNESS_WORKER_URL` + `SERVICE_SECRET` (harness runs), the GitHub App vars (repositories). Workers reach `/mcp` locally without a tunnel (`http://host.docker.internal:3211`, or `HANDOFF_MCP_INTERNAL_URL`); external MCP clients need a public https URL (`MCP_PUBLIC_URL`, set by `bun run dev --tunnel`).
+
+### Connect Claude Code to Handoff MCP
+
+Create a token in Settings > API tokens (shown once), then from your project:
+
+```sh
+claude mcp add --transport http handoff <MCP_PUBLIC_URL or http://127.0.0.1:3211>/mcp \
+  --header "Authorization: Bearer hnd_..."
+claude mcp list   # handoff: ... (HTTP) - connected
+```
+
+Ask it things like "list the roles in Handoff" or "let fixer work on acme/api" (only writes the token's member may do; always-ask tools aren't offered over MCP).
 
 ## For AI agents (read this first)
 
@@ -257,26 +278,29 @@ Convex functions don't use `@handoff/env`: their vars are declared and validated
 
 Set per deployment from `packages/backend` with `bunx convex env set NAME value`; check with `bunx convex env list --names-only` (never print values). A push fails if a required one is missing or invalid.
 
-| Name                             | Required | Purpose                                                                                                                               |
-| -------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL`                       | yes      | Web app origin, Better Auth `baseURL` and base of email links. Dev: `http://localhost:3000`; prod: the real origin                    |
-| `BETTER_AUTH_SECRET`             | yes      | 32+ random bytes, base64. Signs/encrypts sessions and tokens. Different per deployment                                                |
-| `REQUIRE_EMAIL_VERIFICATION`     | no       | `true` = users must verify their email before signing in (set on production). Unset/`false` (dev default) = sign-up signs straight in |
-| `RESEND_API_KEY`                 | no       | Enables real email via Resend. Unset = dev mode: emails are not sent, links are logged (`bunx convex logs`)                           |
-| `RESEND_TEST_MODE`               | no       | `false` = deliver to real recipients. Unset/`true` = Resend test mode (only `delivered@resend.dev`-style test addresses)              |
-| `EMAIL_FROM`                     | no       | Sender, e.g. `Handoff <auth@yourdomain.com>` (verified Resend domain). Default `Handoff <onboarding@resend.dev>`                      |
-| `RESEND_WEBHOOK_SECRET`          | no       | Only if you add the Resend webhook route for delivery events                                                                          |
-| `HARNESS_WORKER_URL`             | no       | Harness Worker (`packages/runtime`) base URL. Dev: `http://localhost:1337` (`alchemy dev`). Unset = harness sign-in disabled          |
-| `SERVICE_SECRET`                 | no       | Bearer secret shared with the Worker: same value as `SERVICE_SECRET` in `packages/runtime/.env`. Needed with `HARNESS_WORKER_URL`     |
-| `INTEGRATIONS_ENC_KEY`           | no       | base64 of 32 random bytes; encrypts integration credentials. Needed to connect integrations                                           |
-| `GITHUB_MCP_CLIENT_ID`/`_SECRET` | no       | GitHub OAuth app for the GitHub MCP integration (callback `<CONVEX_SITE_URL>/integrations/oauth/callback`)                            |
-| `GITHUB_APP_ID`                  | no       | GitHub App id (string). Set by `bun run setup:github-app`; needed for repository access                                               |
-| `GITHUB_APP_SLUG`                | no       | GitHub App slug; builds the install URL `https://github.com/apps/<slug>/installations/new`                                            |
-| `GITHUB_APP_CLIENT_ID`           | no       | GitHub App OAuth client id                                                                                                            |
-| `GITHUB_APP_CLIENT_SECRET`       | no       | GitHub App OAuth client secret                                                                                                        |
-| `GITHUB_APP_PRIVATE_KEY`         | no       | GitHub App private key, PEM or base64-encoded PEM                                                                                     |
-| `GITHUB_APP_WEBHOOK_SECRET`      | no       | GitHub App webhook secret (`POST /signals/github`). Set by `bun run setup:github-app`; unset = GitHub signals disabled                |
-| `SIGNALS_PUBLIC_URL`             | no       | Public origin for signal ingest URLs (vendors can't reach localhost). Set by `bun run dev --tunnel`; prod: unset (`CONVEX_SITE_URL`)  |
+| Name                             | Required | Purpose                                                                                                                                                   |
+| -------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SITE_URL`                       | yes      | Web app origin, Better Auth `baseURL` and base of email links. Dev: `http://localhost:3000`; prod: the real origin                                        |
+| `BETTER_AUTH_SECRET`             | yes      | 32+ random bytes, base64. Signs/encrypts sessions and tokens. Different per deployment                                                                    |
+| `REQUIRE_EMAIL_VERIFICATION`     | no       | `true` = users must verify their email before signing in (set on production). Unset/`false` (dev default) = sign-up signs straight in                     |
+| `RESEND_API_KEY`                 | no       | Enables real email via Resend. Unset = dev mode: emails are not sent, links are logged (`bunx convex logs`)                                               |
+| `RESEND_TEST_MODE`               | no       | `false` = deliver to real recipients. Unset/`true` = Resend test mode (only `delivered@resend.dev`-style test addresses)                                  |
+| `EMAIL_FROM`                     | no       | Sender, e.g. `Handoff <auth@yourdomain.com>` (verified Resend domain). Default `Handoff <onboarding@resend.dev>`                                          |
+| `RESEND_WEBHOOK_SECRET`          | no       | Only if you add the Resend webhook route for delivery events                                                                                              |
+| `HARNESS_WORKER_URL`             | no       | Harness Worker (`packages/runtime`) base URL. Dev: `http://localhost:1337` (`alchemy dev`). Unset = harness sign-in disabled                              |
+| `SERVICE_SECRET`                 | no       | Bearer secret shared with the Worker: same value as `SERVICE_SECRET` in `packages/runtime/.env`. Needed with `HARNESS_WORKER_URL`                         |
+| `INTEGRATIONS_ENC_KEY`           | no       | base64 of 32 random bytes; encrypts integration credentials. Needed to connect integrations                                                               |
+| `GITHUB_MCP_CLIENT_ID`/`_SECRET` | no       | GitHub OAuth app for the GitHub MCP integration (callback `<CONVEX_SITE_URL>/integrations/oauth/callback`)                                                |
+| `GITHUB_APP_ID`                  | no       | GitHub App id (string). Set by `bun run setup:github-app`; needed for repository access                                                                   |
+| `GITHUB_APP_SLUG`                | no       | GitHub App slug; builds the install URL `https://github.com/apps/<slug>/installations/new`                                                                |
+| `GITHUB_APP_CLIENT_ID`           | no       | GitHub App OAuth client id                                                                                                                                |
+| `GITHUB_APP_CLIENT_SECRET`       | no       | GitHub App OAuth client secret                                                                                                                            |
+| `GITHUB_APP_PRIVATE_KEY`         | no       | GitHub App private key, PEM or base64-encoded PEM                                                                                                         |
+| `GITHUB_APP_WEBHOOK_SECRET`      | no       | GitHub App webhook secret (`POST /signals/github`). Set by `bun run setup:github-app`; unset = GitHub signals disabled                                    |
+| `SIGNALS_PUBLIC_URL`             | no       | Public origin for signal ingest URLs (vendors can't reach localhost). Set by `bun run dev --tunnel`; prod: unset (`CONVEX_SITE_URL`)                      |
+| `OPENROUTER_API_KEY`             | no       | OpenRouter key for the thread orchestrator. Unset = the orchestrator posts that it isn't configured and does nothing                                      |
+| `MCP_PUBLIC_URL`                 | no       | Public https origin of `/mcp` (Settings > API tokens shows it). Set by `bun run dev --tunnel`; unset = `SIGNALS_PUBLIC_URL`, then `CONVEX_SITE_URL`       |
+| `HANDOFF_MCP_INTERNAL_URL`       | no       | Origin worker containers use for `/mcp` when there's no https URL (http is fine). Unset in local dev = `http://host.docker.internal:3211`; `off` disables |
 
 `CONVEX_URL`/`CONVEX_SITE_URL` are built in; don't set them. Copy env vars between deployments without printing them: `bunx convex env list --include-values > file` (keep the file private, delete it after), then `bunx convex env set --from-file file` against the other deployment.
 
