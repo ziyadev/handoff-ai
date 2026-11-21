@@ -242,12 +242,25 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     // Better Auth's built-in limiter (per IP + path). Stored in the component's
     // rateLimit table: in-memory storage would be per-isolate on Convex.
     // Email sends are additionally limited per recipient in email.ts.
+    //
+    // Requests reach Convex through the web app's /api/auth proxy and its
+    // server functions, which carry no trusted client IP, so every caller
+    // shares one bucket per path. The session and Convex-token reads run on
+    // every page load (server render + client), on every token refresh and
+    // reconnect, so a shared 100/min bucket ran dry with a few open tabs: then
+    // every client got 429s for the rest of the window, Convex auth was
+    // cleared and pages sat on their skeletons for up to a minute. These reads
+    // need a valid session cookie and change nothing, so they are not limited.
     rateLimit: {
       enabled: true,
       storage: "database",
       window: 60,
       max: 100,
       customRules: {
+        "/get-session": false,
+        "/convex/token": false,
+        "/convex/jwks": false,
+        "/convex/.well-known/openid-configuration": false,
         "/sign-in/email": { window: 60, max: 10 },
         "/sign-up/email": { window: 60, max: 5 },
         "/request-password-reset": { window: 60, max: 3 },
