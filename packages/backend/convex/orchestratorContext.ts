@@ -26,10 +26,16 @@ import {
 } from "./threadCore";
 import type { ReasoningEffort, ThreadActivity } from "./threadModel";
 import { agentDisplayName, clipLine, threadKey } from "./threadModel";
+import type { GateDecision } from "./threadPermissions";
+import {
+  permissionGate,
+  planModeRefusal,
+  threadPermission,
+} from "./threadPermissions";
 
 // Reads (and two small writes) for the orchestrator runtime
-// (orchestratorAgent.ts): the per-turn context, tool gates (autonomy and
-// approvals), repository lookup, and the "not configured" / "out of budget"
+// (orchestratorAgent.ts): the per-turn context, tool gates (the thread's
+// permission mode, threadPermissions.ts, and approvals), repository lookup, and the "not configured" / "out of budget"
 // notes. Kept apart from threadOps.ts, which holds the tool effects.
 
 const MAX_ROLES = 50;
@@ -397,12 +403,12 @@ export const load = internalQuery({
         repoFullName: thread.repoFullName,
         budgetLimitUsd: thread.budgetLimitUsd,
         costUsd: thread.costUsd,
+        permission: threadPermission(thread, self),
       },
       lead: {
         key: selfAgent?.key ?? lead,
         name: self.name,
         charter: self.charter,
-        autonomy: self.autonomy,
         scope: self.scope,
       },
       specialist: selfAgent
@@ -496,21 +502,43 @@ export interface DelegateGate {
   /** An unused `delegate` approval (or a free-form one given after the last delegation). */
   approvalId: Id<"threadActivities"> | null;
   approved: boolean;
-  autonomy: Doc<"orchestrators">["autonomy"];
   pendingApproval: boolean;
+  /** What the thread's permission mode says about this delegation. */
+  policy: GateDecision;
+  /** Why it's refused (policy refuse). */
+  refusal?: string;
   repositoryId: Id<"repositories"> | null;
 }
 
-/** Autonomy check for `delegate` + the repository named by the model. */
+/** Whether a role (by slug) only reads; unknown roles count as editing. */
+const roleIsReadOnly = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  slug: string | undefined
+): Promise<boolean> => {
+  if (!slug) {
+    return false;
+  }
+  const role = await ctx.db
+    .query("agentRoles")
+    .withIndex("by_organizationId_and_slug", (q) =>
+      q.eq("organizationId", organizationId).eq("slug", slug.trim())
+    )
+    .first();
+  return role?.permission === "read-only";
+};
+
+/** Permission-mode check for `delegate` + the repository named by the model. */
 export const delegateGate = internalQuery({
   args: {
     threadId: v.id("threads"),
     repository: v.optional(v.string()),
     agentKey: v.optional(v.string()),
+    role: v.optional(v.string()),
   },
   handler: async (
     ctx,
-    { threadId, repository, agentKey }
+    { threadId, repository, agentKey, role }
   ): Promise<DelegateGate | null> => {
     const thread = await ctx.db.get("threads", threadId);
     const lead = thread
@@ -541,8 +569,20 @@ export const delegateGate = internalQuery({
         ? row.purpose.kind === "delegate"
         : row.state === "pending" || resolvedAfter(row, since)
     );
+    const readOnly = await roleIsReadOnly(ctx, thread.organizationId, role);
+    const policy = permissionGate(
+      threadPermission(thread, lead),
+      readOnly ? "delegate_read_only" : "delegate"
+    );
     return {
-      autonomy: lead.autonomy,
+      policy,
+      ...(policy === "refuse"
+        ? {
+            refusal: planModeRefusal(
+              "delegating to a role that can change code"
+            ),
+          }
+        : {}),
       approvalId: match.approvalId,
       approved: match.approvalId !== null,
       pendingApproval: match.pending,
@@ -563,13 +603,15 @@ export interface PullRequestGate {
   needsApproval: boolean;
   pendingApproval: boolean;
   prNumber?: number;
+  /** The role's `pr-ready` gate (team policy, applies in every mode). */
+  roleGate: boolean;
   sessionId: Id<"sessions">;
 }
 
 /**
  * Resolves `agentKey` to its session for `open_pull_request` and says
- * whether an approval is required first: always unless the lead is
- * autonomous, and whenever the role has the `pr-ready` gate.
+ * whether an approval is required first: as the thread's permission mode
+ * says (Plan mode refuses), and whenever the role has the `pr-ready` gate.
  */
 export const pullRequestGate = internalQuery({
   args: {
@@ -589,6 +631,17 @@ export const pullRequestGate = internalQuery({
       : null;
     if (!(thread && lead)) {
       return { error: "Thread not found." };
+    }
+    const policy = permissionGate(
+      threadPermission(thread, lead),
+      "pull_request"
+    );
+    if (policy === "refuse") {
+      return {
+        error: planModeRefusal(
+          forReady ? "marking a PR ready" : "opening a pull request"
+        ),
+      };
     }
     const key = agentKey.trim().replace(LEADING_AT, "");
     const agent = (await threadAgents(ctx, threadId)).find(
@@ -624,16 +677,61 @@ export const pullRequestGate = internalQuery({
       // Free-form approvals (older requests) still cover PRs.
       return row.state === "pending" || resolvedAfter(row, since);
     });
+    const roleGate = role?.approvals.includes("pr-ready") ?? false;
     return {
       sessionId: session._id,
       prNumber: session.prNumber,
-      needsApproval:
-        lead.autonomy !== "autonomous" ||
-        (role?.approvals.includes("pr-ready") ?? false),
+      needsApproval: policy === "approval" || roleGate,
+      roleGate,
       approvalId: match.approvalId,
       approved: match.approvalId !== null,
       pendingApproval: match.pending,
     };
+  },
+});
+
+/**
+ * Whether `message_worker` may reach `workerKey` under the thread's
+ * permission mode: Plan mode only lets read-only workers take messages
+ * (anything else could start edits). Null = go ahead, else the refusal.
+ */
+export const workerMessageGate = internalQuery({
+  args: {
+    threadId: v.id("threads"),
+    workerKey: v.string(),
+    actorKey: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { threadId, workerKey, actorKey }
+  ): Promise<string | null> => {
+    const thread = await ctx.db.get("threads", threadId);
+    const acting = thread
+      ? await actingOrchestrator(ctx, thread, actorKey)
+      : null;
+    if (!(thread && acting)) {
+      return null;
+    }
+    const agent = await findAgent(
+      ctx,
+      threadId,
+      workerKey.trim().replace(LEADING_AT, "")
+    );
+    const session = agent?.sessionId
+      ? await ctx.db.get("sessions", agent.sessionId)
+      : null;
+    const role = session
+      ? await ctx.db.get("agentRoles", session.roleId)
+      : null;
+    const policy = permissionGate(
+      threadPermission(thread, acting),
+      role?.permission === "read-only"
+        ? "message_read_only_worker"
+        : "message_worker"
+    );
+    return policy === "refuse"
+      ? planModeRefusal("messaging a worker that can change code")
+      : null;
   },
 });
 

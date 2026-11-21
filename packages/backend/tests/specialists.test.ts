@@ -431,12 +431,12 @@ describe("specialist context", () => {
         sourceLabel: "Manual",
         budgetLimitUsd: 10,
         costUsd: 1,
+        permission: { mode: "bypassPermissions", explicit: false },
       },
       lead: {
         key: "qa",
         name: "QA",
         charter: "Keeps tests honest.",
-        autonomy: "autonomous",
         scope: [],
       },
       specialist: {
@@ -501,12 +501,12 @@ describe("specialist context", () => {
         sourceLabel: "Sentry error",
         budgetLimitUsd: 10,
         costUsd: 0,
+        permission: { mode: "acceptEdits", explicit: false },
       },
       lead: {
         key: "handoff",
         name: "Handoff",
         charter: "Triage.",
-        autonomy: "ask",
         scope: [],
       },
       suggestedRole: { slug: "fixer", name: "Fixer", rule: "level = error" },

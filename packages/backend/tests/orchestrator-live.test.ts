@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createDraftCapture,
+  createDraftReporter,
   createLiveReporter,
   createTurnClock,
+  DRAFT_THROTTLE_MS,
   LIVE_LABEL_MAX,
   LIVE_THROTTLE_MS,
   liveLabelFor,
+  partialJsonStringField,
   shortLinkLabel,
 } from "../convex/orchestratorLive";
 
@@ -188,5 +192,121 @@ describe("turn clock", () => {
       clock.step();
     }
     expect(clock.timedOut()).toBe("turn");
+  });
+});
+
+describe("draft reply", () => {
+  test("reads a partial JSON string value, escapes and all", () => {
+    expect(partialJsonStringField("", "text")).toBeUndefined();
+    expect(partialJsonStringField('{"te', "text")).toBeUndefined();
+    expect(partialJsonStringField('{"text":', "text")).toBeUndefined();
+    expect(partialJsonStringField('{"text": "', "text")).toBe("");
+    expect(partialJsonStringField('{"text":"Hel', "text")).toBe("Hel");
+    expect(
+      partialJsonStringField('{"text":"a\\nb \\"q\\" \\u00e9', "text")
+    ).toBe('a\nb "q" é');
+    // A cut-off escape waits for the rest.
+    expect(partialJsonStringField('{"text":"ab\\', "text")).toBe("ab");
+    expect(partialJsonStringField('{"text":"ab\\u00', "text")).toBe("ab");
+    // Only the top-level key counts, not a value or a nested key.
+    expect(
+      partialJsonStringField(
+        '{"other":"text","x":{"text":"no"},"text":"yes',
+        "text"
+      )
+    ).toBe("yes");
+    expect(partialJsonStringField('{"text":"done"}', "text")).toBe("done");
+  });
+
+  test("writes are throttled, latest wins, and seal stops them", async () => {
+    let clock = 0;
+    const writes: string[] = [];
+    const reporter = createDraftReporter({
+      now: () => clock,
+      sleep: (ms) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    reporter.set("H");
+    reporter.set("He");
+    reporter.set("Hel");
+    await reporter.flush();
+    expect(writes).toEqual(["H", "Hel"]);
+    expect(clock).toBe(DRAFT_THROTTLE_MS);
+    reporter.set("Hel");
+    await reporter.flush();
+    expect(writes).toEqual(["H", "Hel"]);
+    await reporter.seal();
+    reporter.set("Hello");
+    await reporter.flush();
+    expect(writes).toEqual(["H", "Hel"]);
+    reporter.open();
+    reporter.set("");
+    await reporter.flush();
+    expect(writes).toEqual(["H", "Hel", ""]);
+  });
+
+  test("a draft never ends in half an emoji", async () => {
+    const writes: string[] = [];
+    const reporter = createDraftReporter({
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    // The pair's second half hasn't streamed in yet.
+    reporter.set(
+      partialJsonStringField('{"text":"Done \\ud83d', "text") ?? "missing"
+    );
+    await reporter.flush();
+    reporter.set(
+      partialJsonStringField('{"text":"Done \\ud83d\\ude80', "text") ?? ""
+    );
+    await reporter.flush();
+    expect(writes).toEqual(["Done ", "Done \u{1F680}"]);
+  });
+
+  test("captures a post_message body, else plain text, per step", async () => {
+    const writes: string[] = [];
+    let writing = 0;
+    let canShow = true;
+    const reporter = createDraftReporter({
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    const capture = createDraftCapture({
+      reporter,
+      canShow: () => canShow,
+      onWriting: () => {
+        writing += 1;
+      },
+    });
+    capture({ type: "start-step" });
+    capture({ type: "text-delta", id: "t", text: "Looking" });
+    await reporter.flush();
+    capture({ type: "tool-input-start", id: "c1", toolName: "post_message" });
+    capture({ type: "tool-input-delta", id: "c1", delta: '{"text":"On ' });
+    await reporter.flush();
+    capture({ type: "tool-input-delta", id: "c1", delta: 'it."}' });
+    capture({ type: "text-delta", id: "t", text: " ignored" });
+    await reporter.flush();
+    expect(writing).toBe(1);
+    expect(writes).toEqual(["Looking", "On", "On it."]);
+    canShow = false;
+    capture({ type: "start-step" });
+    capture({ type: "text-delta", id: "t", text: "Hidden" });
+    await reporter.flush();
+    expect(writes).toEqual(["Looking", "On", "On it.", ""]);
   });
 });

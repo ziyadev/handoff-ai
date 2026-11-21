@@ -8,7 +8,7 @@ import {
   internalQuery,
   query,
 } from "./_generated/server";
-import type { AttemptStatus, HarnessId } from "./harnessProtocol";
+import type { Account, AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
   accountValidator,
   attemptErrorValidator,
@@ -18,6 +18,7 @@ import {
   harnessIdValidator,
   healthOfTest,
   liveHarnessIdValidator,
+  loginModeValidator,
   sanitizeClaudeCode,
   sanitizeToken,
   TERMINAL_STATUSES,
@@ -31,6 +32,8 @@ import {
   connectionTestRequest,
   connectTokenRequest,
   disconnectRequest,
+  remoteControlLoginStatusRequest,
+  remoteControlLogoutRequest,
   startLoginRequest,
   submitCodeRequest,
   workerConfigured,
@@ -48,6 +51,17 @@ import { resolveActive } from "./workspaces";
 // returned. Claude can also get its token in-app (`startLogin` runs
 // `claude setup-token` in a Worker container; the Worker reports progress to
 // POST /harness/callback (harnessCallback.ts), which lands in `applyAttempt`).
+//
+// One Claude sign-in: `startLogin({ harnessId: "claude-code" })` runs the
+// full `claude auth login --claudeai` in a Worker container (same
+// `loginAttempt` / `submitClaudeCode` / `cancelLogin`). That claude.ai login
+// is the user's Claude credential for worker turns AND Remote Control (the
+// runtime hands turns only access tokens and serializes refreshes, see
+// packages/runtime/src/claude-credential.ts). The row records it as
+// `credentialKind: "full"`; rows from before (setup-tokens, pasted tokens)
+// read as `legacy` and keep working for turns. `claudeConnection` is the
+// one status. `remoteControlLogins` only keeps logins from the earlier
+// separate Remote Control sign-in readable until the user reconnects.
 
 const MAX_CONNECTIONS = 20;
 const MAX_OPEN_ATTEMPTS = 20;
@@ -93,8 +107,10 @@ const upsertConnection = async (
       | "accountEmail"
       | "accountLabel"
       | "connectedAt"
+      | "credentialKind"
       | "health"
       | "lastCheckedAt"
+      | "needsReconnect"
       | "plan"
       | "status"
     >
@@ -113,6 +129,145 @@ const upsertConnection = async (
     lastCheckedAt: now,
     health: "ok",
     ...fields,
+  });
+};
+
+const findRemoteControlLogin = async (
+  ctx: QueryCtx | MutationCtx,
+  key: { organizationId: string; userId: string }
+) =>
+  await ctx.db
+    .query("remoteControlLogins")
+    .withIndex("by_organizationId_and_userId", (q) =>
+      q.eq("organizationId", key.organizationId).eq("userId", key.userId)
+    )
+    .first();
+
+/** The one Claude connection, as the UI and Remote Control see it. */
+export const claudeConnectionView = v.object({
+  connected: v.boolean(),
+  /** `full` = claude.ai login; `legacy` = a setup-token from before. */
+  kind: v.union(v.literal("full"), v.literal("legacy"), v.null()),
+  subscriptionType: v.optional(v.string()),
+  /** The login is dead (refresh failed / rotated away): sign in again. */
+  needsReconnect: v.boolean(),
+  /** Legacy token: sign in once more to enable Continue in Claude. */
+  needsUpgrade: v.boolean(),
+  /** Continue in Claude can start under this login. */
+  remoteControlReady: v.boolean(),
+});
+export type ClaudeConnection = typeof claudeConnectionView.type;
+
+/**
+ * The user's Claude connection: the `claude-code` row (a full claude.ai
+ * login, or a legacy setup-token when `credentialKind` is absent), plus a
+ * login from the earlier separate Remote Control sign-in, which still
+ * enables Remote Control until the user reconnects.
+ */
+export const claudeConnectionOf = async (
+  ctx: QueryCtx | MutationCtx,
+  key: { organizationId: string; userId: string }
+): Promise<ClaudeConnection> => {
+  const [row, older] = await Promise.all([
+    findConnection(ctx, { ...key, harnessId: "claude-code" }),
+    findRemoteControlLogin(ctx, key),
+  ]);
+  const connected = row?.status === "connected";
+  const kind = connected ? (row.credentialKind ?? "legacy") : null;
+  const fullReady = kind === "full" && row?.needsReconnect !== true;
+  const olderReady =
+    older?.status === "connected" && older.needsReconnect !== true;
+  const needsReconnect =
+    (kind === "full" && row?.needsReconnect === true) ||
+    (kind !== "full" &&
+      older?.status === "connected" &&
+      older.needsReconnect === true);
+  const subscriptionType =
+    (kind === "full" ? row?.plan : undefined) ??
+    (older?.status === "connected" ? older.subscriptionType : undefined) ??
+    row?.plan;
+  return {
+    connected,
+    kind,
+    ...(subscriptionType ? { subscriptionType } : {}),
+    needsReconnect,
+    needsUpgrade: kind === "legacy",
+    remoteControlReady: fullReady || (kind !== "full" && olderReady),
+  };
+};
+
+/**
+ * Whether the user's Claude login can run Remote Control (sessions.ts): a
+ * full login that isn't dead (or an older Remote Control sign-in).
+ */
+export const hasRemoteControlLogin = async (
+  ctx: QueryCtx | MutationCtx,
+  key: { organizationId: string; userId: string }
+): Promise<boolean> => (await claudeConnectionOf(ctx, key)).remoteControlReady;
+
+/** The login may be dead (rotated and lost): ask for a new sign-in. */
+export const markRemoteControlReconnect = async (
+  ctx: MutationCtx,
+  key: { organizationId: string; userId: string }
+) => {
+  const main = await findConnection(ctx, { ...key, harnessId: "claude-code" });
+  if (main?.status === "connected" && main.credentialKind === "full") {
+    if (main.needsReconnect !== true) {
+      await ctx.db.patch("harnessConnections", main._id, {
+        needsReconnect: true,
+      });
+    }
+    return;
+  }
+  const row = await findRemoteControlLogin(ctx, key);
+  if (row?.status === "connected" && row.needsReconnect !== true) {
+    await ctx.db.patch("remoteControlLogins", row._id, {
+      needsReconnect: true,
+      updatedAt: Date.now(),
+    });
+  }
+};
+
+/** The earlier separate Remote Control sign-in is gone (one login now). */
+const closeOlderRemoteControlLogin = async (
+  ctx: MutationCtx,
+  key: { organizationId: string; userId: string }
+) => {
+  const older = await findRemoteControlLogin(ctx, key);
+  if (older && older.status !== "disconnected") {
+    await ctx.db.patch("remoteControlLogins", older._id, {
+      status: "disconnected",
+      updatedAt: Date.now(),
+    });
+  }
+};
+
+/** A login the Worker stored (or confirmed): metadata only. */
+const recordRemoteControlConnected = async (
+  ctx: MutationCtx,
+  key: { organizationId: string; userId: string },
+  account: Account | undefined
+) => {
+  const now = Date.now();
+  const existing = await findRemoteControlLogin(ctx, key);
+  const fields = {
+    status: "connected" as const,
+    subscriptionType: account?.plan,
+    expiresAt: account?.expiresAt,
+    needsReconnect: undefined,
+    updatedAt: now,
+  };
+  if (existing) {
+    await ctx.db.patch("remoteControlLogins", existing._id, {
+      ...fields,
+      connectedAt: existing.status === "connected" ? existing.connectedAt : now,
+    });
+    return;
+  }
+  await ctx.db.insert("remoteControlLogins", {
+    ...key,
+    ...fields,
+    connectedAt: now,
   });
 };
 
@@ -252,14 +407,22 @@ export const loginAttempt = query({
 
 /**
  * Starts the in-app Claude sign-in (`claude setup-token` in a Worker
- * container) and returns its attempt id; watch it with `loginAttempt`.
- * Worker failures (e.g. `busy`) land on the attempt as `status: "error"`
- * rather than being thrown.
+ * container; with `mode: "remote-control"` the full claude.ai login
+ * Remote Control needs) and returns its attempt id; watch it with
+ * `loginAttempt`, send the code with `submitClaudeCode`. Worker failures
+ * (e.g. `busy`) land on the attempt as `status: "error"` rather than being
+ * thrown.
  */
 export const startLogin = action({
-  args: { harnessId: v.literal("claude-code") },
+  args: {
+    harnessId: v.literal("claude-code"),
+    mode: v.optional(loginModeValidator),
+  },
   returns: v.object({ attemptId: v.id("harnessLoginAttempts") }),
   handler: async (ctx, { harnessId }) => {
+    // One Claude sign-in: always the full claude.ai login (`mode` is kept
+    // only so older clients' calls still validate).
+    const fullLogin = "remote-control" as const;
     const viewer = await requireViewer(ctx);
     requireWorker();
     await enforceLimit(ctx, "harnessLoginStart", viewer);
@@ -270,6 +433,7 @@ export const startLogin = action({
       organizationId: viewer.organizationId,
       userId: viewer.userId,
       harnessId,
+      mode: fullLogin,
     });
     // Free the Worker's per-user lock held by logins this one replaces.
     await Promise.all(
@@ -281,7 +445,8 @@ export const startLogin = action({
       const attempt = await startLoginRequest(
         viewer,
         harnessId,
-        created.attemptId
+        created.attemptId,
+        fullLogin
       );
       await applyFromWorker(ctx, viewer, attempt);
     } catch (error) {
@@ -414,6 +579,13 @@ export const disconnect = action({
   handler: async (ctx, { harnessId }) => {
     const viewer = await requireViewer(ctx);
     requireWorker();
+    if (harnessId === "claude-code") {
+      // One Claude login: Remote Control runs under it, so those end too.
+      await ctx.runMutation(internal.sessions.stopRemoteControlsOf, {
+        organizationId: viewer.organizationId,
+        userId: viewer.userId,
+      });
+    }
     try {
       await disconnectRequest(viewer, harnessId);
     } catch (error) {
@@ -424,6 +596,13 @@ export const disconnect = action({
       userId: viewer.userId,
       harnessId,
     });
+    if (harnessId === "claude-code") {
+      await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
+        organizationId: viewer.organizationId,
+        userId: viewer.userId,
+        connected: false,
+      });
+    }
     return null;
   },
 });
@@ -464,6 +643,127 @@ export const testConnection = action({
   },
 });
 
+const remoteControlLoginView = v.object({
+  connected: v.boolean(),
+  /** `pro`, `max`, ... as the CLI reports it. */
+  subscriptionType: v.optional(v.string()),
+  /** Refresh token expiry (ms), when known. */
+  expiresAt: v.optional(v.number()),
+  connectedAt: v.optional(v.number()),
+  /** Sign in again: a run may have rotated the login and lost it. */
+  needsReconnect: v.optional(v.boolean()),
+});
+
+/**
+ * The viewer's Remote Control login ("Continue in Claude"), metadata only.
+ * Sign in with `startLogin({ harnessId: "claude-code", mode:
+ * "remote-control" })`.
+ */
+export const remoteControlLogin = query({
+  args: {},
+  returns: remoteControlLoginView,
+  handler: async (ctx): Promise<typeof remoteControlLoginView.type> => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return { connected: false };
+    }
+    const status = await claudeConnectionOf(ctx, {
+      organizationId: current.access.organization.id,
+      userId: current.userId,
+    });
+    const connected = status.remoteControlReady || status.needsReconnect;
+    return {
+      connected,
+      ...(connected && status.subscriptionType
+        ? { subscriptionType: status.subscriptionType }
+        : {}),
+      ...(status.needsReconnect ? { needsReconnect: true } : {}),
+    };
+  },
+});
+
+/**
+ * The viewer's one Claude connection (Settings > Harnesses and Continue in
+ * Claude): `kind`, plan, `needsReconnect`, `needsUpgrade` (a legacy
+ * setup-token: sign in once more with `startLogin`), `remoteControlReady`.
+ */
+export const claudeConnection = query({
+  args: {},
+  returns: claudeConnectionView,
+  handler: async (ctx): Promise<ClaudeConnection> => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return {
+        connected: false,
+        kind: null,
+        needsReconnect: false,
+        needsUpgrade: false,
+        remoteControlReady: false,
+      };
+    }
+    return await claudeConnectionOf(ctx, {
+      organizationId: current.access.organization.id,
+      userId: current.userId,
+    });
+  },
+});
+
+/** Re-reads the Remote Control login from the runtime vault (no container). */
+export const refreshRemoteControlLogin = action({
+  args: {},
+  returns: remoteControlLoginView,
+  handler: async (ctx) => {
+    const viewer = await requireViewer(ctx);
+    requireWorker();
+    let status: Awaited<ReturnType<typeof remoteControlLoginStatusRequest>>;
+    try {
+      status = await remoteControlLoginStatusRequest(viewer);
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
+      organizationId: viewer.organizationId,
+      userId: viewer.userId,
+      connected: status.connected,
+      account: {
+        ...(status.subscriptionType ? { plan: status.subscriptionType } : {}),
+        ...(status.expiresAt === undefined
+          ? {}
+          : { expiresAt: status.expiresAt }),
+      },
+    });
+    return status;
+  },
+});
+
+/**
+ * Deletes the viewer's Remote Control login (the worker token stays) and
+ * ends any Remote Control running under it.
+ */
+export const disconnectRemoteControl = action({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const viewer = await requireViewer(ctx);
+    requireWorker();
+    await ctx.runMutation(internal.sessions.stopRemoteControlsOf, {
+      organizationId: viewer.organizationId,
+      userId: viewer.userId,
+    });
+    try {
+      await remoteControlLogoutRequest(viewer);
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
+      organizationId: viewer.organizationId,
+      userId: viewer.userId,
+      connected: false,
+    });
+    return null;
+  },
+});
+
 /** Re-check at most this often per connection (each check may boot a container). */
 const REFRESH_MIN_AGE_MS = 60_000;
 
@@ -500,6 +800,8 @@ export const refreshConnections = action({
           harnessId,
           connected: status.connected,
           account: status.account,
+          ...(status.kind ? { kind: status.kind } : {}),
+          ...(status.needsReconnect ? { needsReconnect: true } : {}),
         });
       })
     );
@@ -572,6 +874,7 @@ export const createAttempt = internalMutation({
     organizationId: v.string(),
     userId: v.string(),
     harnessId: harnessIdValidator,
+    mode: v.optional(loginModeValidator),
   },
   returns: v.object({
     attemptId: v.id("harnessLoginAttempts"),
@@ -588,7 +891,11 @@ export const createAttempt = internalMutation({
       )
       .order("desc")
       .take(MAX_OPEN_ATTEMPTS);
-    const superseded = open.filter((row) => !isTerminal(row.status));
+    // Only the same kind of login is replaced (a worker-token sign-in and
+    // a Remote Control sign-in can run side by side).
+    const superseded = open.filter(
+      (row) => !isTerminal(row.status) && row.mode === key.mode
+    );
     await Promise.all(
       superseded.map((row) =>
         patchAttempt(ctx, row, {
@@ -661,6 +968,32 @@ export const applyAttempt = internalMutation({
       authorizeUrl: args.authorizeUrl ?? row.authorizeUrl,
       error: args.error,
     });
+    if (args.status === "connected" && row.mode === "remote-control") {
+      // The one Claude credential (replaces a setup-token and the older
+      // separate Remote Control sign-in, which the runtime deleted).
+      const now = Date.now();
+      await upsertConnection(
+        ctx,
+        {
+          organizationId: row.organizationId,
+          userId: row.userId,
+          harnessId: row.harnessId,
+        },
+        {
+          status: "connected",
+          credentialKind: "full",
+          needsReconnect: undefined,
+          accountEmail: undefined,
+          accountLabel: undefined,
+          plan: args.account?.plan,
+          connectedAt: now,
+          lastCheckedAt: now,
+          health: "ok",
+        }
+      );
+      await closeOlderRemoteControlLogin(ctx, row);
+      return "ok";
+    }
     if (args.status === "connected") {
       const now = Date.now();
       const key = {
@@ -775,7 +1108,36 @@ export const recordTokenConnect = internalMutation({
       connectedAt: now,
       lastCheckedAt: now,
       health,
+      // A pasted Claude token is a setup-token: turns only.
+      ...(key.harnessId === "claude-code"
+        ? { credentialKind: "legacy" as const, needsReconnect: undefined }
+        : {}),
     });
+    return null;
+  },
+});
+
+/** Stores a Remote Control login check / sign-out (metadata only). */
+export const recordRemoteControlLogin = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    connected: v.boolean(),
+    account: v.optional(accountValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, { connected, account, ...key }) => {
+    if (connected) {
+      await recordRemoteControlConnected(ctx, key, account);
+      return null;
+    }
+    const existing = await findRemoteControlLogin(ctx, key);
+    if (existing && existing.status !== "disconnected") {
+      await ctx.db.patch("remoteControlLogins", existing._id, {
+        status: "disconnected",
+        updatedAt: Date.now(),
+      });
+    }
     return null;
   },
 });
@@ -809,17 +1171,33 @@ export const recordCheck = internalMutation({
     /** With `connected`: "degraded" only records an inconclusive check. */
     health: v.optional(connectionHealthValidator),
     account: v.optional(accountValidator),
+    /** Claude: the kind of login the runtime holds. */
+    kind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
+    /** Claude: the runtime found the login dead. */
+    needsReconnect: v.optional(v.boolean()),
   },
   returns: v.null(),
-  handler: async (ctx, { connected, health, account, ...key }) => {
+  handler: async (
+    ctx,
+    { connected, health, account, kind, needsReconnect, ...key }
+  ) => {
     const existing = await findConnection(ctx, key);
     const write = checkWrite(existing, { connected, health, account });
     const lastCheckedAt = Date.now();
+    const claude =
+      key.harnessId === "claude-code" && connected && kind
+        ? { credentialKind: kind, needsReconnect: needsReconnect || undefined }
+        : {};
     if (write.kind === "upsert") {
-      await upsertConnection(ctx, key, { ...write.fields, lastCheckedAt });
+      await upsertConnection(ctx, key, {
+        ...write.fields,
+        ...claude,
+        lastCheckedAt,
+      });
     } else if (write.kind === "patch" && existing) {
       await ctx.db.patch("harnessConnections", existing._id, {
         ...write.fields,
+        ...claude,
         lastCheckedAt,
       });
     }

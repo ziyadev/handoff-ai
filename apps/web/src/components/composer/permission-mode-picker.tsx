@@ -1,3 +1,4 @@
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -7,7 +8,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,20 +23,19 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { useCurrentUser } from "#/lib/auth-user.ts";
 
 // Composer permission-mode picker (DESIGN.md 12 Composer). Modes follow Claude
 // Code's permission modes (default / acceptEdits / plan / bypassPermissions,
-// https://code.claude.com/docs/en/permission-modes). Mock state: the last
-// choice is kept per user in localStorage until agents read it from a backend.
+// https://code.claude.com/docs/en/permission-modes). The value is the thread's
+// mode (threads.setPermissionMode); the orchestrator's tools enforce it
+// (packages/backend/convex/threadPermissions.ts).
 
 export const PERMISSION_MODES = [
   "default",
   "acceptEdits",
   "plan",
   "bypassPermissions",
-] as const;
-export type PermissionMode = (typeof PERMISSION_MODES)[number];
+] as const satisfies readonly PermissionMode[];
 
 interface ModeInfo {
   /** Destructive styling and a warning (bypass). */
@@ -51,71 +51,37 @@ export const permissionModeInfo: Record<PermissionMode, ModeInfo> = {
   default: {
     label: "Ask before edits",
     short: "Ask",
-    description: "Asks before editing files or running commands.",
+    description:
+      "Asks before delegating work, opening or merging PRs and changing tools.",
     icon: ShieldCheckIcon,
   },
   acceptEdits: {
     label: "Auto-accept edits",
     short: "Auto-edit",
-    description: "Edits files without asking; still asks before commands.",
+    description:
+      "Delegates and edits without asking; still asks before PRs, merges and tool changes.",
     icon: FilePenLineIcon,
   },
   plan: {
     label: "Plan mode",
     short: "Plan",
-    description: "Reads and proposes a plan; changes nothing until approved.",
+    description:
+      "Investigates read-only and proposes a plan; changes nothing until you switch modes.",
     icon: ListChecksIcon,
   },
   bypassPermissions: {
     label: "Bypass permissions",
     short: "Bypass",
-    description: "Never asks. Edits, commands and network run unchecked.",
+    description:
+      "Never asks. Delegates, opens and merges PRs and changes tools unchecked.",
     icon: ShieldAlertIcon,
     danger: true,
   },
 };
 
-const DEFAULT_MODE: PermissionMode = "default";
-const STORAGE_PREFIX = "handoff:permission-mode";
-
 const isPermissionMode = (value: unknown): value is PermissionMode =>
   typeof value === "string" &&
   (PERMISSION_MODES as readonly string[]).includes(value);
-
-const readMode = (key: string): PermissionMode => {
-  try {
-    const stored = window.localStorage.getItem(key);
-    return isPermissionMode(stored) ? stored : DEFAULT_MODE;
-  } catch {
-    return DEFAULT_MODE;
-  }
-};
-
-/** The viewer's last permission mode (mock, localStorage per user). */
-export const usePermissionMode = () => {
-  const { email } = useCurrentUser();
-  const key = `${STORAGE_PREFIX}:${email || "anon"}`;
-  const [mode, setModeState] = useState<PermissionMode>(DEFAULT_MODE);
-
-  // Read after mount so server and first client render match.
-  useEffect(() => {
-    setModeState(readMode(key));
-  }, [key]);
-
-  const setMode = useCallback(
-    (next: PermissionMode) => {
-      setModeState(next);
-      try {
-        window.localStorage.setItem(key, next);
-      } catch {
-        // Storage can be blocked; the choice still applies to this page.
-      }
-    },
-    [key]
-  );
-
-  return [mode, setMode] as const;
-};
 
 export type PermissionModePickerSize = "default" | "strip";
 
@@ -137,20 +103,17 @@ const neutralHover: Record<PermissionModePickerSize, string> = {
 interface PermissionModePickerProps {
   /** Shows the picker disabled with this tooltip (the mode isn't applied there). */
   disabledReason?: string;
-  /** Controlled value; omit to use the per-user mock state. */
   onChange?: (mode: PermissionMode) => void;
   size?: PermissionModePickerSize;
-  value?: PermissionMode;
+  value: PermissionMode;
 }
 
 export const PermissionModePicker = ({
   disabledReason,
   onChange,
   size = "default",
-  value,
+  value: mode,
 }: PermissionModePickerProps) => {
-  const [stored, setStored] = usePermissionMode();
-  const mode = value ?? stored;
   const info = permissionModeInfo[mode];
   const Icon = info.icon;
 
@@ -159,10 +122,9 @@ export const PermissionModePicker = ({
       if (!isPermissionMode(next)) {
         return;
       }
-      setStored(next);
       onChange?.(next);
     },
-    [onChange, setStored]
+    [onChange]
   );
 
   if (disabledReason) {

@@ -1,5 +1,9 @@
 import type { LivePhase } from "./threadModel";
-import { clipLine, THREAD_STATUS_LABELS } from "./threadModel";
+import {
+  checkOrchestratorMessage,
+  clipLine,
+  THREAD_STATUS_LABELS,
+} from "./threadModel";
 
 // Live progress of an orchestrator turn (`agentLive` rows, agentLive.ts): what the lead or
 // a specialist is doing right now, for people watching the thread. Labels come
@@ -13,6 +17,7 @@ export const LIVE_THROTTLE_MS = 1000;
 
 export const LIVE_START_LABEL = "Reading the thread";
 export const LIVE_THINKING_LABEL = "Thinking";
+export const LIVE_WRITING_LABEL = "Writing a message";
 
 /**
  * Wake kinds someone expects an answer to (a person wrote, approved, a worker
@@ -102,7 +107,7 @@ export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
   });
   switch (name) {
     case "post_message":
-      return { phase: "writing", label: "Writing a message" };
+      return { phase: "writing", label: LIVE_WRITING_LABEL };
     case "delegate":
       return tool(`Delegating to ${handle(field(input, "role"), "a worker")}`);
     case "message_worker":
@@ -282,5 +287,343 @@ export const createTurnClock = (options: {
       timers.clear(stepTimer);
       timers.clear(idleTimer);
     },
+  };
+};
+
+// ---- Draft reply (streaming) -----------------------------------------------------------
+
+/** Draft writes per agent are at least this far apart (latest value wins). */
+export const DRAFT_THROTTLE_MS = 140;
+/** A draft longer than this is cut (the post itself allows far less). */
+export const DRAFT_MAX = 1000;
+
+const JSON_ESCAPES: Readonly<Record<string, string>> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+const HEX4 = /^[0-9a-fA-F]{4}$/u;
+
+interface JsonString {
+  /** Index just past the closing quote; absent when the string is cut off. */
+  end?: number;
+  value: string;
+}
+
+/** Decodes the JSON string starting at `json[start]` (a quote), as far as it goes. */
+const readJsonString = (json: string, start: number): JsonString => {
+  let value = "";
+  let index = start + 1;
+  while (index < json.length) {
+    const char = json[index];
+    if (char === '"') {
+      return { value, end: index + 1 };
+    }
+    if (char !== "\\") {
+      value += char;
+      index += 1;
+      continue;
+    }
+    const code = json[index + 1];
+    if (code === undefined) {
+      break;
+    }
+    if (code === "u") {
+      const hex = json.slice(index + 2, index + 6);
+      if (!HEX4.test(hex)) {
+        break;
+      }
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 6;
+      continue;
+    }
+    value += JSON_ESCAPES[code] ?? code;
+    index += 2;
+  }
+  return { value };
+};
+
+const WHITESPACE = /\s/u;
+
+const skipWhitespace = (json: string, start: number): number => {
+  let index = start;
+  while (index < json.length && WHITESPACE.test(json[index] ?? "")) {
+    index += 1;
+  }
+  return index;
+};
+
+interface KeyMatch {
+  /** Where scanning goes on. */
+  next: number;
+  /** The key's (possibly partial) string value, when it is the key looked for. */
+  value?: string;
+}
+
+/** After a top-level key ending at `end`: its string value if it is `key`. */
+const matchKey = (
+  json: string,
+  end: number,
+  name: string,
+  key: string
+): KeyMatch => {
+  const colon = skipWhitespace(json, end);
+  if (json[colon] !== ":") {
+    return { next: end };
+  }
+  const valueAt = skipWhitespace(json, colon + 1);
+  if (name === key && json[valueAt] === '"') {
+    return { next: valueAt, value: readJsonString(json, valueAt).value };
+  }
+  return { next: colon + 1 };
+};
+
+const OPENERS = new Set(["{", "["]);
+const CLOSERS = new Set(["}", "]"]);
+
+interface ScanState {
+  depth: number;
+  /** At depth 1, the next string is a key. */
+  expectKey: boolean;
+}
+
+/** Nesting after one character outside strings. */
+const structural = (
+  char: string,
+  depth: number,
+  expectKey: boolean
+): ScanState => {
+  if (OPENERS.has(char)) {
+    return { depth: depth + 1, expectKey: char === "{" && depth === 0 };
+  }
+  if (CLOSERS.has(char)) {
+    return { depth: depth - 1, expectKey };
+  }
+  if (char === "," && depth === 1) {
+    return { depth, expectKey: true };
+  }
+  return { depth, expectKey };
+};
+
+/**
+ * The (possibly partial) string value of top-level key `key` in streamed,
+ * possibly incomplete JSON object text: `{"text":"Hel` → "Hel". Undefined
+ * until that value has started. Escapes are decoded; a cut-off escape is
+ * left out until the rest arrives.
+ */
+export const partialJsonStringField = (
+  json: string,
+  key: string
+): string | undefined => {
+  let depth = 0;
+  let expectKey = false;
+  let index = 0;
+  while (index < json.length) {
+    const char = json[index] ?? "";
+    if (char === '"') {
+      const token = readJsonString(json, index);
+      if (token.end === undefined) {
+        return;
+      }
+      index = token.end;
+      if (depth === 1 && expectKey) {
+        expectKey = false;
+        const match = matchKey(json, index, token.value, key);
+        if (match.value !== undefined) {
+          return match.value;
+        }
+        index = match.next;
+      }
+      continue;
+    }
+    ({ depth, expectKey } = structural(char, depth, expectKey));
+    index += 1;
+  }
+};
+
+const HIGH_SURROGATE_MIN = 0xd8_00;
+const HIGH_SURROGATE_MAX = 0xdb_ff;
+
+/**
+ * `text` cut to `max` UTF-16 units without a lone high surrogate at the end
+ * (an emoji cut in half by the limit or by a `\uD83D` escape whose pair
+ * hasn't streamed in yet), which isn't valid text to store.
+ */
+const clipDraft = (text: string, max: number): string => {
+  const clipped = text.slice(0, max);
+  const last = clipped.charCodeAt(clipped.length - 1);
+  return last >= HIGH_SURROGATE_MIN && last <= HIGH_SURROGATE_MAX
+    ? clipped.slice(0, -1)
+    : clipped;
+};
+
+/**
+ * Throttles one agent's draft writes: at most one write per
+ * DRAFT_THROTTLE_MS, only the latest value is written, unchanged values are
+ * skipped, and `flush` waits for the last one. `seal` stops writing (the
+ * message is about to post and clears the draft itself) until `open`.
+ */
+export const createDraftReporter = (options: {
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  write: (draft: string) => Promise<void>;
+}) => {
+  const now = options.now ?? Date.now;
+  const sleep =
+    options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let pending: string | null = null;
+  // What the row holds as far as we know; null = unknown (after a seal).
+  let written: string | null = "";
+  let sealed = false;
+  let lastAt = Number.NEGATIVE_INFINITY;
+  let draining = false;
+  let chain: Promise<void> = Promise.resolve();
+  const drain = async () => {
+    while (pending !== null) {
+      const wait = lastAt + DRAFT_THROTTLE_MS - now();
+      if (wait > 0) {
+        // biome-ignore lint/performance/noAwaitInLoops: writes are throttled one at a time
+        await sleep(wait);
+      }
+      const next: string | null = pending;
+      pending = null;
+      if (next === null || next === written) {
+        continue;
+      }
+      lastAt = now();
+      try {
+        await options.write(next);
+        written = next;
+      } catch {
+        // Best effort: a draft never fails a turn.
+        written = null;
+      }
+    }
+    draining = false;
+  };
+  return {
+    /** The latest draft ("" clears it); ignored while sealed. */
+    set: (draft: string) => {
+      if (sealed) {
+        return;
+      }
+      pending = clipDraft(draft, DRAFT_MAX);
+      if (!draining) {
+        draining = true;
+        chain = drain();
+      }
+    },
+    /** Waits until the latest draft is written. */
+    flush: () => chain,
+    /** Drops what's queued and stops writing until `open`. */
+    seal: async () => {
+      sealed = true;
+      pending = null;
+      await chain;
+      written = null;
+    },
+    open: () => {
+      sealed = false;
+    },
+    isSealed: () => sealed,
+  };
+};
+
+/** The few fields of a stream chunk (ai's TextStreamPart) a draft reads. */
+export interface DraftChunk {
+  delta?: string;
+  id?: string;
+  text?: string;
+  toolName?: string;
+  type: string;
+}
+
+/** A draft as people may see it: "" unless it could post as a message. */
+const shownDraft = (draft: string): string => {
+  if (!draft.trim()) {
+    return "";
+  }
+  try {
+    return checkOrchestratorMessage(draft);
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Turns a model stream's chunks into the turn's draft reply: the partial
+ * `text` of a `post_message` call (tool-input-start / tool-input-delta), or
+ * else the step's plain text (text-delta) for the trailing-text path. Each
+ * step (start-step) starts a fresh draft. `canShow` false (the turn already
+ * posted or reported) keeps it empty; `onWriting` runs when a post_message
+ * call starts streaming.
+ */
+export const createDraftCapture = (options: {
+  canShow: () => boolean;
+  onWriting: () => void;
+  reporter: ReturnType<typeof createDraftReporter>;
+}) => {
+  const { reporter } = options;
+  const inputs = new Map<string, string>();
+  let text = "";
+  const show = (draft: string) => {
+    reporter.set(options.canShow() ? shownDraft(draft) : "");
+  };
+  const startStep = () => {
+    inputs.clear();
+    text = "";
+    if (options.canShow()) {
+      reporter.open();
+    }
+    reporter.set("");
+  };
+  const addText = (delta: string | undefined) => {
+    // Text after a post_message started in this step never replaces it.
+    if (inputs.size === 0 && delta) {
+      text += delta;
+      show(text);
+    }
+  };
+  const startInput = (id: string | undefined, toolName: string | undefined) => {
+    if (toolName === "post_message" && id) {
+      inputs.set(id, "");
+      options.onWriting();
+    }
+  };
+  const addInput = (id: string | undefined, delta: string | undefined) => {
+    const json = id === undefined ? undefined : inputs.get(id);
+    if (id === undefined || json === undefined) {
+      return;
+    }
+    const next = `${json}${delta ?? ""}`;
+    inputs.set(id, next);
+    const body = partialJsonStringField(next, "text");
+    if (body !== undefined) {
+      show(body);
+    }
+  };
+  return (chunk: DraftChunk) => {
+    switch (chunk.type) {
+      case "start-step":
+        startStep();
+        return;
+      case "text-delta":
+        addText(chunk.text);
+        return;
+      case "tool-input-start":
+        startInput(chunk.id, chunk.toolName);
+        return;
+      case "tool-input-delta":
+        addInput(chunk.id, chunk.delta);
+        return;
+      default:
+        return;
+    }
   };
 };

@@ -2,17 +2,20 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { InboxFilter, InboxItemId, InboxView } from "#/lib/inbox.ts";
 import { inboxCountsQuery, useInboxFeed } from "#/lib/inbox.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 
 // The /inbox page state: one live, paginated filter of the viewer's inbox,
-// the selected row (opening it marks it read) and the actions on a row.
+// the selected row and the actions on a row. Opening a row marks it read only
+// once you move off it, so it doesn't vanish from the open view mid-read.
 
-export const useInbox = () => {
-  const [filter, setFilter] = useState<InboxFilter>("all");
+export const useInbox = (
+  filter: InboxFilter,
+  onFilterChange: (filter: InboxFilter) => void
+) => {
   const [selectedId, setSelectedId] = useState<InboxItemId | null>(null);
   const feed = useInboxFeed(filter);
   const { data: counts } = useQuery(inboxCountsQuery);
@@ -31,21 +34,36 @@ export const useInbox = () => {
     [items, selectedId]
   );
 
-  const changeFilter = useCallback((next: InboxFilter) => {
-    setFilter(next);
-    setSelectedId(null);
-  }, []);
+  const readLater = useRef<InboxView | null>(null);
+  const flushRead = useCallback(() => {
+    const item = readLater.current;
+    readLater.current = null;
+    if (item && item.readAt === undefined && item.archivedAt === undefined) {
+      markReadMutation({ id: item._id }).catch(() => {
+        // Read state is best effort; the row stays unread.
+      });
+    }
+  }, [markReadMutation]);
+
+  // Leaving the page counts as moving off the row.
+  useEffect(() => flushRead, [flushRead]);
+
+  const changeFilter = useCallback(
+    (next: InboxFilter) => {
+      flushRead();
+      onFilterChange(next);
+      setSelectedId(null);
+    },
+    [flushRead, onFilterChange]
+  );
 
   const select = useCallback(
     (item: InboxView) => {
+      flushRead();
       setSelectedId(item._id);
-      if (item.readAt === undefined && item.archivedAt === undefined) {
-        markReadMutation({ id: item._id }).catch(() => {
-          // Read state is best effort; the row stays unread.
-        });
-      }
+      readLater.current = item;
     },
-    [markReadMutation]
+    [flushRead]
   );
 
   const markUnread = useCallback(

@@ -19,14 +19,20 @@ import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { PrepInstance } from "./harnessWorker";
 import {
   attemptErrorOf,
+  isDefiniteRefusal,
   messageRunRequest,
+  resumeRunRequest,
+  startRemoteControlRequest,
   startRunRequest,
+  stopRemoteControlRequest,
   stopRunRequest,
+  suspendRunRequest,
+  WorkerError,
   workerConfigured,
 } from "./harnessWorker";
 import { notifyPrReady } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
-import { failSession } from "./sessions";
+import { endRemoteControl, failSession } from "./sessions";
 import {
   patchPrActivity,
   patchPrLinkState,
@@ -56,6 +62,8 @@ import { mcpPromptLine, workerMcpForSession } from "./workerMcp";
 // mutations here and in sessions.ts (the runtime callback).
 
 const MAX_SECRETS = 100;
+/** Fresh git token for the runtime while Remote Control runs (they last 1 h). */
+const RC_TOKEN_REFRESH_MS = 40 * 60_000;
 const MAX_CONNECTIONS = 200;
 const ERROR_MAX = 500;
 const PR_TITLE_MAX = 256;
@@ -591,6 +599,384 @@ export const stopRun = internalAction({
       console.warn("stopRun failed", sessionId, error);
     }
     return null;
+  },
+});
+
+/**
+ * POST /run/suspend (best effort: the session already reads `suspended`; a
+ * runtime that missed it still suspends after 30 min idle).
+ */
+export const suspendRun = internalAction({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const handle: RunHandle = await ctx.runQuery(
+      internal.threadRuns.runHandle,
+      { sessionId }
+    );
+    if (!handle) {
+      return null;
+    }
+    try {
+      await suspendRunRequest(
+        { organizationId: handle.organizationId, userId: handle.runAsUserId },
+        { runnerName: handle.runnerName, sessionId }
+      );
+    } catch (error) {
+      console.warn("suspendRun failed", sessionId, error);
+    }
+    return null;
+  },
+});
+
+/** The runtime refused a resume: back to `suspended`, the thread is told. */
+export const noteResumeFailure = internalMutation({
+  args: { sessionId: v.id("sessions"), error: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, error }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    if (session?.state !== "waiting") {
+      return null;
+    }
+    const thread = await ctx.db.get("threads", session.threadId);
+    if (!thread) {
+      return null;
+    }
+    const now = Date.now();
+    await ctx.db.patch("sessions", sessionId, {
+      state: "suspended",
+      suspendedAt: now,
+      suspendReason: session.suspendReason ?? "manual",
+      reopenPending: undefined,
+      updatedAt: now,
+    });
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "status",
+      text: `couldn't resume: ${clipLine(error, ERROR_MAX)}`,
+    });
+    return null;
+  },
+});
+
+/** POST /run/resume with a fresh git token (a fallback clone may need it). */
+export const resumeRun = internalAction({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const handle: RunHandle = await ctx.runQuery(
+      internal.threadRuns.runHandle,
+      { sessionId }
+    );
+    if (!handle) {
+      return null;
+    }
+    try {
+      const gitToken = await freshGitToken(sessionId, handle.git);
+      await resumeRunRequest(
+        { organizationId: handle.organizationId, userId: handle.runAsUserId },
+        {
+          runnerName: handle.runnerName,
+          sessionId,
+          ...(gitToken ? { gitToken } : {}),
+        }
+      );
+    } catch (error) {
+      await ctx.runMutation(internal.threadRuns.noteResumeFailure, {
+        sessionId,
+        error: attemptErrorOf(error).message,
+      });
+    }
+    return null;
+  },
+});
+
+// ---- Continue in Claude (Remote Control) ------------------------------------------------------
+
+/**
+ * The runtime refused (or never got) a Remote Control start/stop: the
+ * session's `remoteControl` ends with the error. `not_logged_in` means the
+ * vault has no claude.ai login for the driver: their login row is marked
+ * disconnected and the code reads `REMOTE_CONTROL_LOGIN_REQUIRED`.
+ */
+export const noteRemoteControlFailure = internalMutation({
+  args: {
+    sessionId: v.id("sessions"),
+    code: v.string(),
+    error: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, code, error }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const rc = session?.remoteControl;
+    if (!(session && rc)) {
+      return null;
+    }
+    const loginMissing = code === "not_logged_in";
+    if (loginMissing) {
+      const login = await ctx.db
+        .query("remoteControlLogins")
+        .withIndex("by_organizationId_and_userId", (q) =>
+          q.eq("organizationId", session.organizationId).eq("userId", rc.userId)
+        )
+        .first();
+      if (login?.status === "connected") {
+        await ctx.db.patch("remoteControlLogins", login._id, {
+          status: "disconnected",
+          updatedAt: Date.now(),
+        });
+      }
+    }
+    await endRemoteControl(ctx, session, {
+      reason: "error",
+      error,
+      errorCode: loginMissing ? "REMOTE_CONTROL_LOGIN_REQUIRED" : code,
+    });
+    return null;
+  },
+});
+
+/** Retries of an unanswered stop, then the person can stop again. */
+const RC_STOP_ATTEMPTS = 6;
+const RC_STOP_RETRY_MS = 30_000;
+/** A stop the runtime took: check again if no callback came by then. */
+const RC_STOP_CONFIRM_MS = 3 * 60_000;
+const RC_CONFIRM_CHECKS = 20;
+
+/**
+ * Start (or stop) didn't get a definite answer (timeout, unreachable,
+ * 5xx): Remote Control may be running, so it is not marked ended. It
+ * goes to `ending` and a stop reconciles with the runtime.
+ */
+export const noteRemoteControlUncertain = internalMutation({
+  args: { sessionId: v.id("sessions"), error: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, error }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const rc = session?.remoteControl;
+    if (!(session && rc) || rc.status === "ended" || rc.status === "error") {
+      return null;
+    }
+    await ctx.db.patch("sessions", sessionId, {
+      remoteControl: {
+        ...rc,
+        status: "ending",
+        error: clipLine(error, ERROR_MAX),
+      },
+      updatedAt: Date.now(),
+    });
+    await ctx.scheduler.runAfter(
+      RC_STOP_RETRY_MS,
+      internal.threadRuns.stopRemoteControlRun,
+      { sessionId, startedAt: rc.startedAt, attempt: 0 }
+    );
+    return null;
+  },
+});
+
+/** The runtime confirmed nothing runs: Remote Control is over here too. */
+export const confirmRemoteControlEnded = internalMutation({
+  args: { sessionId: v.id("sessions"), startedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, startedAt }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const rc = session?.remoteControl;
+    if (!(session && rc) || rc.startedAt !== startedAt) {
+      return null;
+    }
+    await endRemoteControl(ctx, session, {
+      reason: rc.error ? "error" : "stopped",
+      ...(rc.error ? { error: rc.error } : {}),
+    });
+    return null;
+  },
+});
+
+/** Still `ending` for this run (no callback yet)? */
+export const remoteControlPending = internalQuery({
+  args: { sessionId: v.id("sessions"), startedAt: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { sessionId, startedAt }) => {
+    const rc = (await ctx.db.get("sessions", sessionId))?.remoteControl;
+    return rc?.status === "ending" && rc.startedAt === startedAt;
+  },
+});
+
+/**
+ * POST /run/remote-control/start with a fresh git token. A definite
+ * refusal (4xx) ends `remoteControl` with it; no answer reconciles.
+ */
+export const startRemoteControlRun = internalAction({
+  args: {
+    sessionId: v.id("sessions"),
+    driverUserId: v.string(),
+    name: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, driverUserId, name }) => {
+    const handle: RunHandle = await ctx.runQuery(
+      internal.threadRuns.runHandle,
+      { sessionId }
+    );
+    if (!handle) {
+      await ctx.runMutation(internal.threadRuns.noteRemoteControlFailure, {
+        sessionId,
+        code: "unavailable",
+        error: "The session isn't running.",
+      });
+      return null;
+    }
+    try {
+      const gitToken = await freshGitToken(sessionId, handle.git);
+      await startRemoteControlRequest(
+        { organizationId: handle.organizationId, userId: handle.runAsUserId },
+        {
+          runnerName: handle.runnerName,
+          sessionId,
+          driverUserId,
+          name,
+          ...(gitToken ? { gitToken } : {}),
+        }
+      );
+    } catch (error) {
+      if (isDefiniteRefusal(error)) {
+        await ctx.runMutation(internal.threadRuns.noteRemoteControlFailure, {
+          sessionId,
+          code: error instanceof WorkerError ? error.code : "internal",
+          error: attemptErrorOf(error).message,
+        });
+      } else {
+        await ctx.runMutation(internal.threadRuns.noteRemoteControlUncertain, {
+          sessionId,
+          error: `Couldn't confirm Remote Control started: ${attemptErrorOf(error).message}`,
+        });
+      }
+    }
+    return null;
+  },
+});
+
+/**
+ * POST /run/remote-control/stop (fresh git token for the push after it),
+ * and the reconciliation behind it: Remote Control is only marked ended
+ * here when the runtime says nothing runs (or the runner is gone);
+ * otherwise its `remote-control-ended` callback ends it. No answer: retry
+ * with backoff; a stop it took but never reported is checked again.
+ */
+export const stopRemoteControlRun = internalAction({
+  args: {
+    sessionId: v.id("sessions"),
+    startedAt: v.number(),
+    attempt: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, startedAt, attempt }) => {
+    const pending: boolean = await ctx.runQuery(
+      internal.threadRuns.remoteControlPending,
+      { sessionId, startedAt }
+    );
+    if (!pending) {
+      return null;
+    }
+    const handle: RunHandle = await ctx.runQuery(
+      internal.threadRuns.runHandle,
+      { sessionId }
+    );
+    if (!handle) {
+      // No runner left: nothing can be running.
+      await ctx.runMutation(internal.threadRuns.confirmRemoteControlEnded, {
+        sessionId,
+        startedAt,
+      });
+      return null;
+    }
+    try {
+      const gitToken = await freshGitToken(sessionId, handle.git);
+      const { stopping } = await stopRemoteControlRequest(
+        { organizationId: handle.organizationId, userId: handle.runAsUserId },
+        {
+          runnerName: handle.runnerName,
+          sessionId,
+          ...(gitToken ? { gitToken } : {}),
+        }
+      );
+      if (stopping && attempt + 1 < RC_CONFIRM_CHECKS) {
+        await ctx.scheduler.runAfter(
+          RC_STOP_CONFIRM_MS,
+          internal.threadRuns.stopRemoteControlRun,
+          { sessionId, startedAt, attempt: attempt + 1 }
+        );
+      } else if (!stopping) {
+        await ctx.runMutation(internal.threadRuns.confirmRemoteControlEnded, {
+          sessionId,
+          startedAt,
+        });
+      }
+    } catch (error) {
+      if (isDefiniteRefusal(error)) {
+        // 404: the runtime has no such session (nothing runs there).
+        await ctx.runMutation(internal.threadRuns.confirmRemoteControlEnded, {
+          sessionId,
+          startedAt,
+        });
+        return null;
+      }
+      console.warn("stopRemoteControlRun failed", sessionId, error);
+      if (attempt + 1 < RC_STOP_ATTEMPTS) {
+        await ctx.scheduler.runAfter(
+          RC_STOP_RETRY_MS * 2 ** attempt,
+          internal.threadRuns.stopRemoteControlRun,
+          { sessionId, startedAt, attempt: attempt + 1 }
+        );
+      }
+      // Out of retries: it stays `ending`; stopping again retries.
+    }
+    return null;
+  },
+});
+
+/** Every 40 min while Remote Control runs: a fresh git token (via resume). */
+export const refreshRemoteControlToken = internalAction({
+  args: { sessionId: v.id("sessions"), startedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, startedAt }) => {
+    const live: boolean = await ctx.runQuery(
+      internal.threadRuns.remoteControlActive,
+      { sessionId, startedAt }
+    );
+    const handle: RunHandle = live
+      ? await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
+      : null;
+    if (!handle) {
+      return null;
+    }
+    try {
+      const gitToken = await freshGitToken(sessionId, handle.git);
+      if (gitToken) {
+        // Resume of a session that isn't suspended only stores the token.
+        await resumeRunRequest(
+          { organizationId: handle.organizationId, userId: handle.runAsUserId },
+          { runnerName: handle.runnerName, sessionId, gitToken }
+        );
+      }
+    } catch (error) {
+      console.warn("refreshRemoteControlToken failed", sessionId, error);
+    }
+    await ctx.scheduler.runAfter(
+      RC_TOKEN_REFRESH_MS,
+      internal.threadRuns.refreshRemoteControlToken,
+      { sessionId, startedAt }
+    );
+    return null;
+  },
+});
+
+export const remoteControlActive = internalQuery({
+  args: { sessionId: v.id("sessions"), startedAt: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { sessionId, startedAt }) => {
+    const rc = (await ctx.db.get("sessions", sessionId))?.remoteControl;
+    return rc?.status === "active" && rc.startedAt === startedAt;
   },
 });
 

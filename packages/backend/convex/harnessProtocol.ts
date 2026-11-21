@@ -95,6 +95,8 @@ export const attemptErrorValidator = v.object({
 
 export const accountValidator = v.object({
   email: v.optional(v.string()),
+  /** Remote Control login only: refresh token expiry (ms), when known. */
+  expiresAt: v.optional(v.number()),
   /** Account name when there is no email (GitHub login). */
   label: v.optional(v.string()),
   plan: v.optional(v.string()),
@@ -102,13 +104,22 @@ export const accountValidator = v.object({
 
 export interface Account {
   email?: string;
+  expiresAt?: number;
   label?: string;
   plan?: string;
 }
 
+/**
+ * Claude sign-in flavours: absent = `claude setup-token` (the worker token);
+ * `remote-control` = the full claude.ai login "Continue in Claude" needs.
+ */
+export const loginModeValidator = v.literal("remote-control");
+export type LoginMode = "remote-control";
+
 /** The Worker's `Attempt` (minus attemptId, which is passed separately). */
 export const workerAttemptFields = {
   harnessId: harnessIdValidator,
+  mode: v.optional(loginModeValidator),
   status: attemptStatusValidator,
   expiresAt: v.number(),
   verificationUrl: v.optional(v.string()),
@@ -130,6 +141,7 @@ export interface WorkerAttempt {
   error?: AttemptError;
   expiresAt: number;
   harnessId: HarnessId;
+  mode?: LoginMode;
   status: AttemptStatus;
   userCode?: string;
   verificationUrl?: string;
@@ -217,13 +229,17 @@ const accountOf = (value: unknown): Account | null => {
   const plan = optionalField(value.plan, (raw) =>
     boundedString(raw, MAX_PLAN_LENGTH)
   );
-  if (email === null || label === null || plan === null) {
+  const expiresAt = optionalField(value.expiresAt, (raw) =>
+    typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null
+  );
+  if (email === null || label === null || plan === null || expiresAt === null) {
     return null;
   }
   return {
     ...(email ? { email } : {}),
     ...(label ? { label } : {}),
     ...(plan ? { plan } : {}),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 };
 
@@ -250,7 +266,11 @@ export const parseAttempt = (value: unknown): WorkerAttempt | null => {
   );
   const account = optionalField(value.account, accountOf);
   const error = optionalField(value.error, errorOf);
+  const mode = optionalField(value.mode, (raw) =>
+    raw === "remote-control" ? raw : null
+  );
   if (
+    mode === null ||
     verificationUrl === null ||
     authorizeUrl === null ||
     userCode === null ||
@@ -262,6 +282,7 @@ export const parseAttempt = (value: unknown): WorkerAttempt | null => {
   return {
     attemptId,
     harnessId,
+    ...(mode ? { mode } : {}),
     status,
     expiresAt,
     verificationUrl,

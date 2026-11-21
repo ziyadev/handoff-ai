@@ -64,9 +64,17 @@ export const inboxItemFields = {
   resolvedAt: v.optional(v.number()),
 };
 
+/**
+ * Filters. `open` is the default to-do view: unread rows that still need
+ * something, plus approvals still pending (even once read). Kind filters
+ * narrow `open`. `read` and `archived` ("Done") are the hidden history;
+ * `all` is everything not archived. `unread` backs the badge counts.
+ */
 export const INBOX_FILTERS = [
+  "open",
   "all",
   "unread",
+  "read",
   "approvals",
   "mentions",
   "reviews",
@@ -75,8 +83,10 @@ export const INBOX_FILTERS = [
 ] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 export const inboxFilterValidator = v.union(
+  v.literal("open"),
   v.literal("all"),
   v.literal("unread"),
+  v.literal("read"),
   v.literal("approvals"),
   v.literal("mentions"),
   v.literal("reviews"),
@@ -242,7 +252,9 @@ export type InboxView = Infer<typeof inboxViewValidator>;
 export const inboxCountsValidator = v.object({
   unread: v.number(),
   approvalsPending: v.number(),
-  /** Unread rows per kind (tab counts). */
+  /** Rows in the default view: unread and unresolved, or still pending. */
+  open: v.number(),
+  /** Open rows per kind (tab counts). */
   byKind: v.object({
     approval: v.number(),
     mention: v.number(),

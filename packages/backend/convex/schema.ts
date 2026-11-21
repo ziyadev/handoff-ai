@@ -15,6 +15,7 @@ import {
   connectionHealthValidator,
   connectionStatusValidator,
   harnessIdValidator,
+  loginModeValidator,
 } from "./harnessProtocol";
 import { inboxItemFields } from "./inboxModel";
 import {
@@ -347,6 +348,12 @@ export default defineSchema({
     connectedAt: v.number(),
     lastCheckedAt: v.number(),
     health: connectionHealthValidator,
+    // Claude only: `full` = the claude.ai login (worker turns and Remote
+    // Control); absent or `legacy` = a setup-token from before (turns
+    // only; reconnect once to enable Remote Control).
+    credentialKind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
+    /** Claude only: the login is dead; sign in again. */
+    needsReconnect: v.optional(v.boolean()),
   }).index("by_organizationId_and_userId_and_harnessId", [
     "organizationId",
     "userId",
@@ -359,6 +366,8 @@ export default defineSchema({
     organizationId: v.string(),
     userId: v.string(),
     harnessId: harnessIdValidator,
+    /** Absent = `setup-token`; `remote-control` = full claude.ai login. */
+    mode: v.optional(loginModeValidator),
     status: attemptStatusValidator,
     verificationUrl: v.optional(v.string()),
     userCode: v.optional(v.string()),
@@ -372,6 +381,24 @@ export default defineSchema({
     "userId",
     "harnessId",
   ]),
+  // A member's full claude.ai login for "Continue in Claude" (Remote
+  // Control), stored encrypted in the runtime vault (separate from the
+  // `claude-code` setup-token workers use). Metadata only: no tokens.
+  remoteControlLogins: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    status: v.union(v.literal("connected"), v.literal("disconnected")),
+    subscriptionType: v.optional(v.string()),
+    /** Refresh token expiry (ms), when the CLI recorded one. */
+    expiresAt: v.optional(v.number()),
+    /**
+     * A Remote Control run may have rotated the login and it couldn't be
+     * read back: sign in again before the next one.
+     */
+    needsReconnect: v.optional(v.boolean()),
+    connectedAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_organizationId_and_userId", ["organizationId", "userId"]),
   // The team (docs/team-data-model.md): one lead orchestrator per workspace
   // plus specialists, each with its agent roles and routing rules. Field
   // validators live in teamModel.ts.

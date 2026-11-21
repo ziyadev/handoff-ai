@@ -1,9 +1,11 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import {
   DEFAULT_REASONING_EFFORT,
   TITLE_MAX,
 } from "@handoff/backend/convex/threadModel";
+import { permissionModeForAutonomy } from "@handoff/backend/convex/threadPermissions";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
@@ -99,8 +101,6 @@ const AUTO_REPO = "";
 /** Picker glyph size (matches the orchestrator avatars). */
 const REPO_ICON_SIZE = 16;
 const ATTACHMENTS_SOON = "Attachments coming soon";
-// Workers run without per-thread permission modes yet; say so on the picker.
-const PERMISSION_MODES_SOON = "Permission modes coming soon";
 const EFFORT_UNAVAILABLE = "This model runs without an effort level.";
 const PILL_LINK_CLASS =
   "border-border-strong text-fg-4 hover:text-fg-2 inline-flex h-6.5 items-center rounded-md border-[1.3px] border-dashed px-[7px] text-sm";
@@ -128,6 +128,8 @@ interface HandOffPick {
   effort: Effort;
   model: OrchestratorModelOption | undefined;
   orchestrator: OrchestratorView | undefined;
+  /** Picked in the composer; undefined = from the lead's autonomy. */
+  permissionMode: PermissionMode | undefined;
   repositoryId: string;
 }
 
@@ -140,7 +142,7 @@ interface HandOffPick {
 const threadArgs = (text: string, pick: HandOffPick) => {
   const trimmed = text.trim();
   const title = titleFrom(trimmed);
-  const { effort, model, orchestrator, repositoryId } = pick;
+  const { effort, model, orchestrator, permissionMode, repositoryId } = pick;
   return {
     title,
     brief: trimmed === title ? "" : trimmed,
@@ -151,6 +153,7 @@ const threadArgs = (text: string, pick: HandOffPick) => {
     orchestratorId: orchestrator?._id,
     modelId: model?.id,
     effort: model?.supportsEffort ? effort : undefined,
+    permissionMode,
   };
 };
 
@@ -268,11 +271,14 @@ interface ComposerState {
   data: ComposerData;
   effort: Effort;
   modelId: string;
+  /** What the new thread will enforce (picked, else from the lead's autonomy). */
+  permissionMode: PermissionMode;
   projectId: string;
   sending: boolean;
   setAgentId: (id: string) => void;
   setEffort: (effort: Effort) => void;
   setModelId: (id: string) => void;
+  setPermissionMode: (mode: PermissionMode) => void;
   setProjectId: (id: string) => void;
   setText: (text: string) => void;
   text: string;
@@ -398,11 +404,13 @@ const ComposerForm = ({
   onFocusComposer,
   onHandOff,
   onLeave,
+  permissionMode,
   projectId,
   sending,
   setAgentId,
   setEffort,
   setModelId,
+  setPermissionMode,
   setProjectId,
   setText,
   text,
@@ -549,7 +557,8 @@ const ComposerForm = ({
         footer={
           <ComposerStrip
             action={handOffLabel.toLowerCase()}
-            permissionModeDisabledReason={PERMISSION_MODES_SOON}
+            onPermissionModeChange={setPermissionMode}
+            permissionMode={permissionMode}
           >
             {orchestrator && models.length > 0 ? (
               <ModelPicker
@@ -635,7 +644,6 @@ const ComposerForm = ({
           <ComposerSubmit
             action={handOffLabel.toLowerCase()}
             disabled={!hasText || sending}
-            hidePermissionMode
             label={sendLabel}
             loading={sending}
             onClick={onHandOff}
@@ -756,6 +764,8 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const sendingRef = useRef(false);
   // Orchestrators have no effort setting; the runtime default applies.
   const [effort, setEffort] = useState<Effort>(DEFAULT_REASONING_EFFORT);
+  // Unset until picked: the thread then follows the lead's autonomy.
+  const [pickedMode, setPermissionMode] = useState<PermissionMode>();
   // Chosen model per orchestrator, so switching keeps each one's pick.
   const [modelByOrchestrator, setModelByOrchestrator] = useState<
     Record<string, string>
@@ -768,6 +778,8 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const orchestrator =
     data.orchestrators.find((item) => item._id === prefs.lastAgentId) ?? lead;
   const agentId = orchestrator?._id ?? "";
+  const permissionMode =
+    pickedMode ?? permissionModeForAutonomy(lead?.autonomy ?? "ask");
   const projectId = data.repositories.some(
     (repo) => repo._id === prefs.lastProjectId
   )
@@ -820,6 +832,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
           effort,
           model: data.models.find((model) => model.id === modelId),
           orchestrator,
+          permissionMode: pickedMode,
           repositoryId: projectId,
         })
       ));
@@ -848,6 +861,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     modelId,
     navigate,
     orchestrator,
+    pickedMode,
     projectId,
     text,
   ]);
@@ -877,11 +891,13 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     data,
     effort,
     modelId,
+    permissionMode,
     projectId,
     sending,
     setAgentId,
     setEffort,
     setModelId,
+    setPermissionMode,
     setProjectId,
     setText,
     text,

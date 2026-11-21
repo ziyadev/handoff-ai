@@ -28,8 +28,28 @@ export const RUN_EVENTS = [
   "turn-finished",
   "failed",
   "stopped",
+  "suspended",
+  "resumed",
+  "remote-control-started",
+  "remote-control-ended",
 ] as const;
 export type RunEventName = (typeof RUN_EVENTS)[number];
+
+const SUSPEND_REASONS = ["manual", "idle"] as const;
+export type SuspendReasonName = (typeof SUSPEND_REASONS)[number];
+
+/** Why Remote Control ended (`remote-control-ended`). */
+export const REMOTE_CONTROL_END_REASONS = [
+  "exited",
+  "stopped",
+  "timeout",
+  "error",
+  "session-ended",
+] as const;
+export type RemoteControlEndReason =
+  (typeof REMOTE_CONTROL_END_REASONS)[number];
+
+const MAX_URL = 2048;
 
 export const runItemValidator = v.union(
   v.object({ type: v.literal("thought"), text: v.string() }),
@@ -106,7 +126,27 @@ export const runEventArgs = {
     v.literal("items"),
     v.literal("turn-finished"),
     v.literal("failed"),
-    v.literal("stopped")
+    v.literal("stopped"),
+    v.literal("suspended"),
+    v.literal("resumed"),
+    v.literal("remote-control-started"),
+    v.literal("remote-control-ended")
+  ),
+  /** `suspended` only: manual (asked for) or idle (30 min watchdog). */
+  reason: v.optional(v.union(v.literal("manual"), v.literal("idle"))),
+  /** `remote-control-started` only: the claude.ai session URL. */
+  url: v.optional(v.string()),
+  /** `remote-control-ended` only: the rotated login couldn't be read back. */
+  credentialsLost: v.optional(v.boolean()),
+  /** `remote-control-ended` only: why. */
+  remoteControlReason: v.optional(
+    v.union(
+      v.literal("exited"),
+      v.literal("stopped"),
+      v.literal("timeout"),
+      v.literal("error"),
+      v.literal("session-ended")
+    )
   ),
   cliSessionId: v.optional(v.string()),
   items: v.optional(v.array(runItemValidator)),
@@ -116,12 +156,16 @@ export const runEventArgs = {
 
 export interface RunEvent {
   cliSessionId?: string;
+  credentialsLost?: boolean;
   error?: string;
   event: RunEventName;
   items?: RunItem[];
   organizationId: string;
+  reason?: SuspendReasonName;
+  remoteControlReason?: RemoteControlEndReason;
   result?: RunResult;
   sessionId: string;
+  url?: string;
   userId: string;
 }
 
@@ -242,6 +286,24 @@ const parseResult = (raw: unknown): RunResult | undefined => {
   return result;
 };
 
+/** A Remote Control session URL: https://claude.ai/code/... only. */
+export const isRemoteControlUrl = (value: unknown): value is string => {
+  if (typeof value !== "string" || value.length > MAX_URL) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "claude.ai" &&
+      url.pathname.startsWith("/code/") &&
+      url.pathname.length > "/code/".length
+    );
+  } catch {
+    return false;
+  }
+};
+
 /** Validates a run callback body; null if malformed. */
 export const parseRunEvent = (value: unknown): RunEvent | null => {
   if (!isRecord(value)) {
@@ -275,6 +337,25 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
   const error = clip(value.error, MAX_ERROR);
   if (error) {
     parsed.error = error;
+  }
+  const reason = event === "suspended" && oneOf(SUSPEND_REASONS, value.reason);
+  if (reason) {
+    parsed.reason = reason;
+  }
+  if (event === "remote-control-started") {
+    if (!isRemoteControlUrl(value.url)) {
+      return null; // Started without a usable URL: nothing to show.
+    }
+    parsed.url = value.url;
+  }
+  const rcReason =
+    event === "remote-control-ended" &&
+    oneOf(REMOTE_CONTROL_END_REASONS, value.remoteControlReason);
+  if (rcReason) {
+    parsed.remoteControlReason = rcReason;
+  }
+  if (event === "remote-control-ended" && value.credentialsLost === true) {
+    parsed.credentialsLost = true;
   }
   return parsed;
 };

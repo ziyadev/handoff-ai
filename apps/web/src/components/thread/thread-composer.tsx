@@ -1,3 +1,4 @@
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { cn } from "cn";
 import { AtSignIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent, Ref } from "react";
@@ -228,12 +229,15 @@ interface ThreadComposerProps {
   /** Context-window usage for the ring; sample numbers until a backend reports it. */
   contextUsage?: ContextUsage;
   handle?: Ref<ThreadComposerHandle>;
+  onPermissionModeChange?: (mode: PermissionMode) => void;
   /** Resolves false when the send failed, so the text can be restored. */
   onSend: (text: string) => Promise<boolean>;
   /** Called on each edit of the text (the caller throttles it). */
   onTyping?: () => void;
   /** Mentionable people (the viewer is left out). */
   people: HumanParticipant[];
+  /** The thread's enforced permission mode; undefined while loading. */
+  permissionMode?: PermissionMode;
 }
 
 /** Thread reply composer: the shared chat shell plus `@` mentions. */
@@ -241,9 +245,11 @@ export const ThreadComposer = ({
   agents,
   contextUsage,
   handle,
+  onPermissionModeChange,
   onSend,
   onTyping,
   people,
+  permissionMode,
 }: ThreadComposerProps) => {
   const [text, setText] = useState("");
   const [mention, setMention] = useState<MentionQuery | null>(null);
@@ -420,7 +426,14 @@ export const ThreadComposer = ({
   return (
     <ChatComposer
       action="send"
-      footer={<ComposerStrip action="send" contextUsage={contextUsage} />}
+      footer={
+        <ComposerStrip
+          action="send"
+          contextUsage={contextUsage}
+          onPermissionModeChange={onPermissionModeChange}
+          permissionMode={permissionMode}
+        />
+      }
       label="Message the thread"
       onChange={onChange}
       onKeyDown={onKeyDown}

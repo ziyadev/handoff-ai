@@ -294,7 +294,7 @@ describe("dedupe and resolution", () => {
     const counts = await run<{ approvalsPending: number; unread: number }>(
       inbox.counts
     );
-    expect(counts).toMatchObject({ approvalsPending: 0, unread: 0 });
+    expect(counts).toMatchObject({ approvalsPending: 0, unread: 0, open: 0 });
   });
 
   test("resolved rows never count as unread", async () => {
@@ -325,7 +325,7 @@ describe("own rows only", () => {
     await run(inbox.archive, { id: row?._id });
     expect(
       await run<{ approvalsPending: number; unread: number }>(inbox.counts)
-    ).toMatchObject({ unread: 0, approvalsPending: 0 });
+    ).toMatchObject({ unread: 0, approvalsPending: 0, open: 0 });
     await run(inbox.unarchive, { id: row?._id });
     await run(inbox.markUnread, { id: row?._id });
     const marked = await run<{ marked: number }>(inbox.markAllRead);
@@ -351,9 +351,12 @@ describe("viewing a thread", () => {
     );
     expect(danaApproval?.readAt).toBeNumber();
     expect(danaApproval?.resolvedAt).toBeUndefined();
+    // Read but still pending: it stays in the default (open) view.
     expect(
-      await run<{ approvalsPending: number; unread: number }>(inbox.counts)
-    ).toMatchObject({ approvalsPending: 1, unread: 0 });
+      await run<{ approvalsPending: number; open: number; unread: number }>(
+        inbox.counts
+      )
+    ).toMatchObject({ approvalsPending: 1, unread: 0, open: 1 });
   });
 
   test("a stale heartbeat no longer suppresses", async () => {

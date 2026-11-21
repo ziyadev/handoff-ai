@@ -15,9 +15,18 @@ import {
   ZapIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
+import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import { liveOf } from "#/components/thread/live-activity.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   ApprovalCard,
@@ -28,6 +37,7 @@ import {
   ReportCard,
   SignalCard,
 } from "#/components/thread/timeline-cards.tsx";
+import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type {
   Activity,
@@ -42,6 +52,7 @@ import type {
   ReportActivity,
   UpdateActivity,
 } from "#/lib/thread-types.ts";
+import { formatClock } from "#/lib/threads.ts";
 
 type ById = Map<string, Participant>;
 
@@ -96,6 +107,7 @@ const SendingHint = () => {
 const Authored = ({
   author,
   at,
+  avatar,
   byId,
   label,
   pending = false,
@@ -103,6 +115,8 @@ const Authored = ({
 }: {
   at: string;
   author: Participant | undefined;
+  /** Stands in for the author's avatar (a streaming reply's orb). */
+  avatar?: ReactNode;
   byId: ById;
   children: ReactNode;
   label?: string;
@@ -118,7 +132,7 @@ const Authored = ({
       )}
     >
       <div className="pt-px">
-        <ParticipantAvatar participant={author} size={24} />
+        {avatar ?? <ParticipantAvatar participant={author} size={24} />}
       </div>
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-1.5">
@@ -538,20 +552,160 @@ const TimelineItem = ({
   }
 };
 
+/** A gone draft stays this long, so a message landing a moment later replaces it in place. */
+const DRAFT_HOLD_MS = 800;
+/** Keeps a one-line body (and its caret) before the first characters land. */
+const EMPTY_LINE = "\u200B";
+
+interface DraftReply {
+  agent: AgentParticipant;
+  /** When the reply started streaming (epoch ms), for its time label. */
+  startedAt: number;
+  text: string;
+}
+
+interface HeldDraft extends DraftReply {
+  /** The last activity's key when the draft started; its message comes after. */
+  afterKey: string | undefined;
+  seenAt: number;
+}
+
+/** Orchestrators' replies streaming in right now (their live row's `draft`). */
+const liveDrafts = (byId: ById) => {
+  const drafts = new Map<string, { agent: AgentParticipant; text: string }>();
+  for (const participant of byId.values()) {
+    const agent = asAgent(participant);
+    const text = agent ? liveOf(agent)?.draft : undefined;
+    if (agent && text) {
+      drafts.set(agent.id, { agent, text });
+    }
+  }
+  return drafts;
+};
+
+/** An activity's stable key: an optimistic send keeps it when its real row replaces it. */
+const activityKey = (item: Activity) => item.clientKey ?? item.id;
+
+/**
+ * A message by `authorId` after the activity keyed `afterKey`, if one landed.
+ * When that activity is gone from the window, nothing counts as landed (an
+ * older message of the same author must never take the draft's place).
+ */
+const settledMessage = (
+  activities: readonly Activity[],
+  authorId: string,
+  afterKey: string | undefined
+) => {
+  const after = afterKey
+    ? activities.findIndex((item) => activityKey(item) === afterKey)
+    : -1;
+  if (afterKey && after === -1) {
+    return;
+  }
+  return activities
+    .slice(after + 1)
+    .find((item) => item.type === "message" && item.authorId === authorId);
+};
+
+/**
+ * The draft replies to show at the end of the timeline, and the messages
+ * that replaced one (they appear in place, without rising in). A draft that
+ * disappears is held DRAFT_HOLD_MS for its message, so the bubble never
+ * blinks out before the message renders.
+ */
+const useDraftReplies = (byId: ById, activities: readonly Activity[]) => {
+  const held = useRef(new Map<string, HeldDraft>());
+  const settled = useRef(new Set<string>());
+  const [, rerender] = useState(0);
+  const now = Date.now();
+  const current = liveDrafts(byId);
+  const last = activities.at(-1);
+  const lastKey = last ? activityKey(last) : undefined;
+  for (const [id, { agent, text }] of current) {
+    const previous = held.current.get(id);
+    held.current.set(id, {
+      agent,
+      text,
+      seenAt: now,
+      afterKey: previous ? previous.afterKey : lastKey,
+      startedAt: previous ? previous.startedAt : now,
+    });
+  }
+  let waitMs: number | undefined;
+  for (const [id, draft] of held.current) {
+    const message = settledMessage(activities, id, draft.afterKey);
+    if (message) {
+      settled.current.add(message.id);
+      held.current.delete(id);
+    } else if (!current.has(id)) {
+      const left = draft.seenAt + DRAFT_HOLD_MS - now;
+      if (left <= 0) {
+        held.current.delete(id);
+      } else {
+        waitMs = Math.min(waitMs ?? left, left);
+      }
+    }
+  }
+  useEffect(() => {
+    if (waitMs === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(() => rerender((n) => n + 1), waitMs);
+    return () => window.clearTimeout(timer);
+  }, [waitMs]);
+  return { drafts: [...held.current.values()], settled: settled.current };
+};
+
+/**
+ * An orchestrator's reply as it streams in: laid out exactly like its
+ * message will be (which replaces it in place), revealed smoothly, with a
+ * caret at the end. Screen readers get the finished message instead.
+ */
+const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => {
+  const text = useSmoothText(draft.text);
+  return (
+    <div aria-hidden="true">
+      <Authored
+        at={formatClock(draft.startedAt)}
+        author={draft.agent}
+        avatar={<AgentOrb mode="composing" name={draft.agent.name} />}
+        byId={byId}
+      >
+        <Markdown
+          className="draft-caret text-base leading-[1.55] [overflow-wrap:anywhere]"
+          text={text || EMPTY_LINE}
+        />
+      </Authored>
+    </div>
+  );
+};
+
 export const ThreadTimeline = ({
   activities,
   ...rest
 }: Omit<TimelineItemProps, "item"> & { activities: Activity[] }) => {
   const context = useMemo(() => handoffContext(activities), [activities]);
+  const { drafts, settled } = useDraftReplies(rest.byId, activities);
   return (
     <ol aria-label="Thread activity" className="flex flex-col">
       {activities.map((item) => (
         <li
-          className="animate-rise-in rounded-lg"
+          className={cn(
+            "rounded-lg",
+            !settled.has(item.id) && "animate-rise-in"
+          )}
           data-activity-id={item.id}
           key={item.clientKey ?? item.id}
         >
           <TimelineItem context={context} item={item} {...rest} />
+        </li>
+      ))}
+      {drafts.map((draft) => (
+        <li
+          className="animate-rise-in rounded-lg"
+          key={`draft:${draft.agent.id}`}
+        >
+          <DraftMessage byId={rest.byId} draft={draft} />
         </li>
       ))}
     </ol>

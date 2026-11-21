@@ -130,6 +130,19 @@ export const MAX_DECISIONS = 10;
 export const DECISION_KEY_MAX = 40;
 export const DECISION_TEXT_MAX = 280;
 
+/**
+ * A thread's permission mode (the composer's picker; threadPermissions.ts
+ * holds what each one allows). Unset = derived from the orchestrator's
+ * autonomy.
+ */
+export const permissionModeValidator = v.union(
+  v.literal("default"),
+  v.literal("acceptEdits"),
+  v.literal("plan"),
+  v.literal("bypassPermissions")
+);
+export type PermissionMode = Infer<typeof permissionModeValidator>;
+
 export const threadFields = {
   organizationId: v.string(),
   /** Per-workspace sequence; key = `HND-${number}`. */
@@ -160,6 +173,8 @@ export const threadFields = {
    * key, newest last, capped at MAX_DECISIONS; shown in its context.
    */
   decisions: v.optional(v.array(decisionValidator)),
+  /** Set from the composer; unset = derived from the orchestrator's autonomy. */
+  permissionMode: v.optional(permissionModeValidator),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
@@ -270,6 +285,11 @@ export const agentLiveFields = {
   organizationId: v.string(),
   agentKey: v.string(),
   live: liveValidator,
+  /**
+   * The reply being written right now (a streaming `post_message` body or
+   * plain text), cleared when the message posts or the turn ends.
+   */
+  draft: v.optional(v.string()),
 };
 
 // ---- Activities (timeline) -------------------------------------------------------
@@ -633,11 +653,17 @@ export const threadLinkFields = {
 
 // ---- Sessions -----------------------------------------------------------------------
 
+/**
+ * `suspended`: the runtime saved the workspace and CLI conversation to R2
+ * and freed the container (a person paused it, or 30 min idle). Not
+ * terminal: `sessions.resume` or any message brings it back with context.
+ */
 export const SESSION_STATES = [
   "starting",
   "running",
   "waiting",
   "paused",
+  "suspended",
   "finished",
   "failed",
 ] as const;
@@ -647,11 +673,33 @@ export const sessionStateValidator = v.union(
   v.literal("running"),
   v.literal("waiting"),
   v.literal("paused"),
+  v.literal("suspended"),
   v.literal("finished"),
   v.literal("failed")
 );
 export const isTerminalSession = (state: SessionState) =>
   state === "finished" || state === "failed";
+
+/** Between turns: done with its turn (`waiting`) or saved away (`suspended`). */
+export const isIdleSession = (state: SessionState) =>
+  state === "waiting" || state === "suspended";
+
+/** Why a session is suspended: a person paused it, or 30 min without turns. */
+export const suspendReasonValidator = v.union(
+  v.literal("manual"),
+  v.literal("idle")
+);
+export type SuspendReason = Infer<typeof suspendReasonValidator>;
+
+/**
+ * Paused by a person: only they (or another person) start it again; the
+ * orchestrator can't message it and new work goes to another worker. Idle
+ * suspends wake on any message.
+ */
+export const isManuallySuspended = (session: {
+  state: SessionState;
+  suspendReason?: SuspendReason;
+}) => session.state === "suspended" && session.suspendReason === "manual";
 
 /** Why a session ended (absent on older rows and while it runs). */
 export const sessionEndReasonValidator = v.union(
@@ -682,6 +730,45 @@ export const sessionCiValidator = v.object({
   notified: v.optional(v.string()),
 });
 export type SessionCi = Infer<typeof sessionCiValidator>;
+
+/**
+ * "Continue in Claude": the session's Claude Code conversation running
+ * interactively under Remote Control (claude.ai/code), driven by `userId`
+ * with their own claude.ai login. `starting` until the runtime reports the
+ * URL, `active` while it runs, `ending` after a stop was asked for, then
+ * `ended` (or `error`, with `error` set). Kept after it ends (last run).
+ */
+export const remoteControlStatusValidator = v.union(
+  v.literal("starting"),
+  v.literal("active"),
+  v.literal("ending"),
+  v.literal("ended"),
+  v.literal("error")
+);
+
+export const sessionRemoteControlValidator = v.object({
+  status: remoteControlStatusValidator,
+  userId: v.string(),
+  url: v.optional(v.string()),
+  startedAt: v.number(),
+  endedAt: v.optional(v.number()),
+  /** exited | stopped | timeout | error | session-ended */
+  endReason: v.optional(v.string()),
+  error: v.optional(v.string()),
+  /** With `error`: `REMOTE_CONTROL_LOGIN_REQUIRED`, `busy`, ... */
+  errorCode: v.optional(v.string()),
+  /** The worker's agent drove before (a failed start gives it back). */
+  tookOver: v.optional(v.boolean()),
+});
+export type SessionRemoteControl = Infer<typeof sessionRemoteControlValidator>;
+
+/** Remote Control is on (or coming up / winding down) for the session. */
+export const isRemoteControlLive = (session: {
+  remoteControl?: SessionRemoteControl;
+}) =>
+  session.remoteControl?.status === "starting" ||
+  session.remoteControl?.status === "active" ||
+  session.remoteControl?.status === "ending";
 
 export const sessionDriverValidator = v.union(
   v.object({ kind: v.literal("agent") }),
@@ -714,6 +801,11 @@ export const sessionFields = {
   endedAt: v.optional(v.number()),
   /** completed | stopped | failed; set when the session ends. */
   endReason: v.optional(sessionEndReasonValidator),
+  /** Set while `state` is `suspended` (cleared on resume). */
+  suspendedAt: v.optional(v.number()),
+  suspendReason: v.optional(suspendReasonValidator),
+  /** Who paused it (`manual` only): the orchestrator can't wake it. */
+  suspendedBy: v.optional(v.string()),
   error: v.optional(v.string()),
   ci: v.optional(sessionCiValidator),
   /**
@@ -723,6 +815,13 @@ export const sessionFields = {
   driverCommits: v.optional(
     v.array(v.object({ sha: v.string(), subject: v.string() }))
   ),
+  /** "Continue in Claude" (Remote Control): the current or last run. */
+  remoteControl: v.optional(sessionRemoteControlValidator),
+  /**
+   * A finished / failed session was reopened and the runtime hasn't
+   * confirmed yet (`resumed`): a late `stopped` callback is ignored.
+   */
+  reopenPending: v.optional(v.boolean()),
 };
 
 const sessionItemBase = {
@@ -826,6 +925,8 @@ export const orchestratorEventFields = {
 // ---- Errors ------------------------------------------------------------------------------
 
 export type ThreadErrorCode =
+  | "REMOTE_CONTROL_LOGIN_REQUIRED"
+  | "REMOTE_CONTROL_UNSUPPORTED"
   | "conflict"
   | "forbidden"
   | "invalid"

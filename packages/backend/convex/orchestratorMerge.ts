@@ -26,12 +26,20 @@ import { toolErrorMessage } from "./orchestratorTools";
 import { patchPrActivity, patchPrLinkState } from "./threadCi";
 import { findAgent, leadKey, postEvent } from "./threadCore";
 import { stopSession } from "./threadOps";
+import type { GateDecision } from "./threadPermissions";
+import {
+  permissionGate,
+  planModeRefusal,
+  threadPermission,
+} from "./threadPermissions";
 
 // `merge_pull_request` (lead only): merges a worker's PR through the GitHub
-// App. Gate, always (whatever the autonomy): an approved, unused approval
-// with purpose {kind: "merge", agent} given after the PR's latest push; the
-// PR is ready (not a draft) and its CI isn't failing or still running
-// unless the approval says `overrideCi`. On success the PR card and link
+// App. Gate: the thread's permission mode (threadPermissions.ts). Plan mode
+// refuses; Bypass permissions set on the thread merges without an approval
+// (one derived from autonomy doesn't); otherwise an
+// approved, unused approval with purpose {kind: "merge", agent} given after
+// the PR's latest push. Always: the PR is ready (not a draft) and its CI
+// isn't failing or still running unless the approval says `overrideCi`. On success the PR card and link
 // show merged, a `status` event says "merged PR #n" and the worker's
 // session stops.
 
@@ -52,7 +60,7 @@ export const mergeToolSchema = z.object({
 });
 
 export const MERGE_TOOL_DESCRIPTION =
-  "Merge a worker's pull request on GitHub (squash by default). Always needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing. Stops the worker's session afterwards.";
+  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; unless people set the thread to Bypass permissions it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing. Stops the worker's session afterwards.";
 
 type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
 type PrCardState = "closed" | "draft" | "merged" | "open";
@@ -69,6 +77,8 @@ export interface MergeGate {
   branch?: string;
   cardState?: PrCardState;
   pending: boolean;
+  /** What the thread's permission mode says about merging. */
+  policy: GateDecision;
   prNumber?: number;
   sessionId: Id<"sessions">;
 }
@@ -90,6 +100,9 @@ export const isMergeApproval = (purpose: unknown, agentKey: string) => {
 
 /** Refusals that need no GitHub call (null = go on). */
 export const preMergeRefusal = (gate: MergeGate): string | null => {
+  if (gate.policy === "refuse") {
+    return planModeRefusal("merging");
+  }
   const handle = gate.agentKey;
   if (gate.prNumber === undefined) {
     return `@${handle} has no pull request yet. Open one first.`;
@@ -104,7 +117,7 @@ export const preMergeRefusal = (gate: MergeGate): string | null => {
   if (gate.cardState === "draft") {
     return `${pr} is a draft: call mark_pr_ready first (once CI passed), then merge.`;
   }
-  if (!gate.approval) {
+  if (!gate.approval && gate.policy === "approval") {
     return gate.pending
       ? "The merge approval is still pending. Call wait until someone answers."
       : `Merging needs its own approval: call request_approval with purpose {kind: "merge", agent: "${handle}"}, then wait. Approvals for other things don't count.`;
@@ -113,7 +126,8 @@ export const preMergeRefusal = (gate: MergeGate): string | null => {
 };
 
 export interface GithubMergeState {
-  approval: MergeApproval;
+  /** Null = merging without one (Bypass permissions): CI must pass. */
+  approval: MergeApproval | null;
   checks: readonly GithubCheck[];
   /** Committer time of the PR head (ms), when known. */
   headCommittedAt?: number;
@@ -134,12 +148,13 @@ export const githubMergeRefusal = (state: GithubMergeState): string | null => {
     return `${pr} is a draft: call mark_pr_ready first (once CI passed), then merge.`;
   }
   if (
+    state.approval &&
     state.headCommittedAt !== undefined &&
     state.approval.resolvedAt < state.headCommittedAt
   ) {
     return `The merge approval came before the latest push to ${pr}. Request a new one (purpose {kind: "merge", agent}).`;
   }
-  if (state.approval.overrideCi) {
+  if (state.approval?.overrideCi) {
     return null;
   }
   const failed = state.checks.filter((check) => check.status === "failed");
@@ -165,6 +180,12 @@ export const mergeGate = internalQuery({
     { threadId, agentKey }
   ): Promise<MergeGate | { error: string }> => {
     const key = handleOf(agentKey);
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return { error: "Thread not found." };
+    }
+    const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+    const policy = permissionGate(threadPermission(thread, lead), "merge");
     const agent = await findAgent(ctx, threadId, key);
     if (!agent) {
       return { error: `No agent @${key} on this thread.` };
@@ -215,6 +236,7 @@ export const mergeGate = internalQuery({
           }
         : null,
       pending: approvals.some((row) => row.state === "pending"),
+      policy,
     };
   },
 });
@@ -272,8 +294,9 @@ export const mergePullRequest = internalAction({
   args: {
     sessionId: v.id("sessions"),
     branch: v.optional(v.string()),
-    approvalId: v.id("threadActivities"),
-    approvalResolvedAt: v.number(),
+    /** Absent = merging without an approval (Bypass permissions). */
+    approvalId: v.optional(v.id("threadActivities")),
+    approvalResolvedAt: v.optional(v.number()),
     overrideCi: v.boolean(),
     method: v.union(
       v.literal("squash"),
@@ -313,11 +336,14 @@ export const mergePullRequest = internalAction({
         head && (!pr.headSha || head.sha === pr.headSha)
           ? head.committedAt
           : undefined,
-      approval: {
-        id: args.approvalId,
-        resolvedAt: args.approvalResolvedAt,
-        overrideCi: args.overrideCi,
-      },
+      approval:
+        args.approvalId && args.approvalResolvedAt !== undefined
+          ? {
+              id: args.approvalId,
+              resolvedAt: args.approvalResolvedAt,
+              overrideCi: args.overrideCi,
+            }
+          : null,
     });
     if (refusal) {
       throw mergeFailed(refusal);
@@ -374,17 +400,17 @@ export const runMergeTool = async (
       return { ok: false, error: gate.error };
     }
     const refusal = preMergeRefusal(gate);
-    if (refusal || !gate.approval) {
-      return { ok: false, error: refusal ?? "No merge approval." };
+    if (refusal) {
+      return { ok: false, error: refusal };
     }
     const result = await ctx.runAction(
       internal.orchestratorMerge.mergePullRequest,
       {
         sessionId: gate.sessionId,
         branch: gate.branch,
-        approvalId: gate.approval.id,
-        approvalResolvedAt: gate.approval.resolvedAt,
-        overrideCi: gate.approval.overrideCi,
+        approvalId: gate.approval?.id,
+        approvalResolvedAt: gate.approval?.resolvedAt,
+        overrideCi: gate.approval?.overrideCi ?? false,
         method: input.method ?? "squash",
         actorKey: options.agentKey,
       }

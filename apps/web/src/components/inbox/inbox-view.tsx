@@ -13,31 +13,32 @@ import type { InboxFilter } from "#/lib/inbox.ts";
 import { INBOX_PAGE_SIZE } from "#/lib/inbox.ts";
 
 const FILTERS: { label: string; value: InboxFilter }[] = [
-  { value: "all", label: "All" },
-  { value: "unread", label: "Unread" },
+  { value: "open", label: "Open" },
   { value: "approvals", label: "Approvals" },
   { value: "mentions", label: "Mentions" },
   { value: "reviews", label: "Reviews" },
   { value: "failures", label: "Failed" },
+  { value: "read", label: "Read" },
   { value: "archived", label: "Archived" },
+  { value: "all", label: "All" },
 ];
 
 const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
-  all: {
+  open: {
     title: "You're all caught up",
     description:
-      "Approvals, mentions, PRs to review and failed runs will show up here.",
+      "Nothing needs you right now. New approvals, mentions, PRs to review and failed runs land here.",
   },
   unread: {
     title: "Nothing unread",
     description: "New approvals, mentions, reviews and failures land here.",
   },
   approvals: {
-    title: "No approvals",
+    title: "No open approvals",
     description: "When an agent asks before acting, it shows up here.",
   },
   mentions: {
-    title: "No mentions",
+    title: "No unread mentions",
     description: "Messages that @mention you in a thread show up here.",
   },
   reviews: {
@@ -48,9 +49,18 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
     title: "No failures",
     description: "Failed runs and threads you're on show up here.",
   },
+  read: {
+    title: "Nothing read yet",
+    description: "Items you've opened stay here until you archive them.",
+  },
   archived: {
     title: "Nothing archived",
     description: "Archived items stay here until you move them back.",
+  },
+  all: {
+    title: "Your inbox is empty",
+    description:
+      "Approvals, mentions, PRs to review and failed runs will show up here.",
   },
 };
 
@@ -117,12 +127,11 @@ const tabCount = (
   filter: InboxFilter,
   counts: InboxController["counts"]
 ): number | undefined => {
-  if (!counts || filter === "archived") {
+  if (!counts) {
     return;
   }
-  const byFilter: Record<Exclude<InboxFilter, "archived">, number> = {
-    all: counts.unread,
-    unread: counts.unread,
+  const byFilter: Partial<Record<InboxFilter, number>> = {
+    open: counts.open,
     approvals: counts.byKind.approval,
     mentions: counts.byKind.mention,
     reviews: counts.byKind.review,
@@ -131,10 +140,16 @@ const tabCount = (
   return byFilter[filter] || undefined;
 };
 
-export const InboxView = () => {
-  const inbox = useInbox();
-  const { filter, changeFilter, counts, items, status, loadMore } = inbox;
+interface InboxViewProps {
+  filter: InboxFilter;
+  onFilterChange: (filter: InboxFilter) => void;
+}
+
+export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
+  const inbox = useInbox(filter, onFilterChange);
+  const { changeFilter, counts, items, status, loadMore } = inbox;
   const more = useCallback(() => loadMore(INBOX_PAGE_SIZE), [loadMore]);
+  const showOpen = useCallback(() => changeFilter("open"), [changeFilter]);
 
   const tabs: FilterTabOption<InboxFilter>[] = FILTERS.map((option) => ({
     ...option,
@@ -178,7 +193,18 @@ export const InboxView = () => {
         description={emptyCopy[filter].description}
         icon={InboxIcon}
         title={emptyCopy[filter].title}
-      />
+      >
+        {filter === "open" ? null : (
+          <Button
+            onClick={showOpen}
+            size="sm"
+            type="button"
+            variant="secondary"
+          >
+            Back to open items
+          </Button>
+        )}
+      </EmptyState>
     );
   }
 

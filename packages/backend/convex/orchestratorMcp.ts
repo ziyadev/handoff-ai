@@ -42,6 +42,11 @@ import { toolErrorMessage } from "./orchestratorTools";
 import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
 import { findAgent } from "./threadCore";
+import {
+  permissionGate,
+  planModeRefusal,
+  threadPermission,
+} from "./threadPermissions";
 
 // The orchestrator's MCP tools (per-orchestrator grants, mcpGrants.ts): each
 // turn, the tools the acting orchestrator may call on the workspace's MCP
@@ -52,8 +57,9 @@ import { findAgent } from "./threadCore";
 //
 // - Reads run right away and stay out of the timeline (the live label shows
 //   "Using <Provider> · <tool>").
-// - Writes (no readOnlyHint) need autonomy `autonomous` or an approved,
-//   unused approval with purpose {kind: "mcp_write", tool}; each one posts a
+// - Writes (no readOnlyHint) need the thread's permission mode to allow them
+//   (Bypass permissions; Plan mode refuses them) or an approved, unused
+//   approval with purpose {kind: "mcp_write", tool}; each one posts a
 //   compact `status` event ("used GitHub · create_issue").
 // - Results are text only, clipped, with the bearer token scrubbed.
 
@@ -189,7 +195,7 @@ export const mcpInstructions = (
       );
     }
     lines.push(
-      'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless you\'re autonomous each call needs its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
+      'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless the thread is in Bypass permissions each call needs (Plan mode refuses them) its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
     );
   }
   if (isLead) {
@@ -425,11 +431,14 @@ export const turnTools = internalQuery({
 
 export interface McpWriteGate {
   approvalId: Id<"threadActivities"> | null;
+  /** The permission mode runs writes without approval. */
   autonomous: boolean;
   pending: boolean;
+  /** Plan mode: writes are refused. */
+  planMode?: boolean;
 }
 
-/** Whether a write tool may run now: autonomy, or an unused `mcp_write` approval. */
+/** Whether a write tool may run now: the permission mode, or an unused `mcp_write` approval. */
 export const writeGate = internalQuery({
   args: {
     threadId: v.id("threads"),
@@ -461,8 +470,10 @@ export const writeGate = internalQuery({
     const match = matchApproval(approvals, (row) =>
       isMcpWriteApproval(row.purpose, args)
     );
+    const policy = permissionGate(threadPermission(thread, self), "mcp_write");
     return {
-      autonomous: self.autonomy === "autonomous",
+      autonomous: policy === "allow",
+      planMode: policy === "refuse",
       approvalId: match.approvalId,
       pending: match.pending,
     };
@@ -738,6 +749,11 @@ const passWriteGate = async (
       name: spec.name,
     }
   );
+  if (gate.planMode) {
+    return planModeRefusal(
+      `${spec.bridgedName} (it changes ${spec.providerName})`
+    );
+  }
   if (!(gate.autonomous || gate.approvalId)) {
     return writeRefusal(spec, gate);
   }

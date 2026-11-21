@@ -31,7 +31,7 @@ export const BADGE_MAX = 99;
 
 export const inboxCountsQuery = convexQuery(api.inbox.counts, {});
 export const recentInboxQuery = convexQuery(api.inbox.list, {
-  filter: "all",
+  filter: "open",
   paginationOpts: { numItems: INBOX_RECENT, cursor: null },
 });
 

@@ -40,10 +40,20 @@ const active = () => ({
   isFallback: false,
 });
 
+/** When set, `requirePermission` refuses (a member without `thread:create`). */
+let denyPermission = false;
+/** When set, only `agent:manage` is refused (a member who can't manage agents). */
+let denyAgentManage = false;
+
 mock.module("../convex/workspaces", () => ({
   resolveActive: () => Promise.resolve(active()),
   requireActive: () => Promise.resolve(active()),
-  requirePermission: () => Promise.resolve(active()),
+  requirePermission: (_ctx: unknown, permissions: Record<string, unknown>) =>
+    denyPermission || (denyAgentManage && "agent" in permissions)
+      ? Promise.reject(
+          new ConvexError({ code: "forbidden", message: "Not allowed." })
+        )
+      : Promise.resolve(active()),
 }));
 
 const threads = await import("../convex/threads");
@@ -59,6 +69,8 @@ const { hashToken } = await import("../convex/apiTokenModel");
 const { parseMentions, checkOrchestratorMessage, clampSummary, memberHandles } =
   await import("../convex/threadModel");
 const { parseRunEvent } = await import("../convex/runProtocol");
+const harnesses = await import("../convex/harnesses");
+const threadRunsFns = await import("../convex/threadRuns");
 const { parseCiEvent } = await import("../convex/threadCi");
 const { parseLinkUrl } = await import("../convex/threadLinkParse");
 
@@ -189,6 +201,8 @@ beforeEach(() => {
   db = new FakeDb();
   ctx = makeCtx(db);
   scheduled = [];
+  denyPermission = false;
+  denyAgentManage = false;
 });
 
 describe("pure helpers", () => {
@@ -489,6 +503,92 @@ const runEvent = async (sessionId: string, fields: Record<string, unknown>) => {
   });
 };
 
+describe("thread permission mode", () => {
+  test("setPermissionMode stores the mode, posts one event and doesn't wake", async () => {
+    const { threadId } = await createThread();
+    const before = await run<{ permissionMode: string }>(threads.get, {
+      id: threadId,
+    });
+    // The seeded lead's autonomy ("ask") decides until a mode is set.
+    expect(rows("orchestrators").find((row) => row.isLead)?.autonomy).toBe(
+      "ask"
+    );
+    expect(before.permissionMode).toBe("acceptEdits");
+    scheduled = [];
+    await run(threads.setPermissionMode, { threadId, mode: "plan" });
+    expect(thread(threadId).permissionMode).toBe("plan");
+    const events = rows("threadActivities").filter(
+      (row) => row.type === "event" && row.kind === "status"
+    );
+    expect(events.map((row) => row.text)).toEqual(["switched to Plan mode"]);
+    expect(events[0]?.actorId).toBe(`user:${USER}`);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+    // Same mode again: nothing new.
+    await run(threads.setPermissionMode, { threadId, mode: "plan" });
+    expect(
+      rows("threadActivities").filter((row) => row.kind === "status")
+    ).toHaveLength(1);
+    const after = await run<{ permissionMode: string }>(threads.get, {
+      id: threadId,
+    });
+    expect(after.permissionMode).toBe("plan");
+  });
+
+  test("create takes the composer's mode", async () => {
+    const { threadId } = await run<{ threadId: string }>(threads.create, {
+      title: "Plan it",
+      brief: "",
+      permissionMode: "plan",
+    });
+    expect(thread(threadId).permissionMode).toBe("plan");
+  });
+
+  test("setPermissionMode needs thread:create and the thread's workspace", async () => {
+    const { threadId } = await createThread();
+    denyPermission = true;
+    expect(
+      await errorText(
+        run(threads.setPermissionMode, { threadId, mode: "bypassPermissions" })
+      )
+    ).toBe("Not allowed.");
+    denyPermission = false;
+    await db.patch("threads", threadId, { organizationId: "org_other" });
+    expect(
+      await errorText(
+        run(threads.setPermissionMode, { threadId, mode: "bypassPermissions" })
+      )
+    ).toBe("Thread not found.");
+    expect(thread(threadId).permissionMode).toBeUndefined();
+  });
+
+  test("Bypass permissions also needs agent:manage, like autonomous autonomy", async () => {
+    const { threadId } = await createThread();
+    denyAgentManage = true;
+    expect(
+      await errorText(
+        run(threads.setPermissionMode, { threadId, mode: "bypassPermissions" })
+      )
+    ).toBe("Not allowed.");
+    expect(
+      await errorText(
+        run(threads.create, {
+          title: "Bypass it",
+          brief: "",
+          permissionMode: "bypassPermissions",
+        })
+      )
+    ).toBe("Not allowed.");
+    await run(threads.setPermissionMode, { threadId, mode: "plan" });
+    expect(thread(threadId).permissionMode).toBe("plan");
+    denyAgentManage = false;
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(thread(threadId).permissionMode).toBe("bypassPermissions");
+  });
+});
+
 describe("runtime run callback", () => {
   test("items append in order and a finished turn posts an update", async () => {
     const { threadId, sessionId } = await withWorker();
@@ -586,6 +686,10 @@ describe("runtime run callback", () => {
     const { sessionId } = await withWorker();
     await runEvent(sessionId, { event: "failed", error: "container died" });
     expect(rows("sessions")[0]).toMatchObject({ state: "failed" });
+    // The runtime frees the container and drops any suspend snapshot.
+    expect(scheduledNamed("threadRuns:stopRun")).toEqual([
+      { name: "threadRuns:stopRun", args: { sessionId } },
+    ]);
     expect(
       rows("threadAgents").find((row) => row.key === "fixer")
     ).toMatchObject({ status: "error" });
@@ -661,6 +765,781 @@ describe("runtime run callback", () => {
       { threadId, body: "@sam can you look?" }
     );
     expect(humanOnly.wokeOrchestrator).toBe(false);
+  });
+});
+
+const sessionOf = (sessionId: string) =>
+  rows("sessions").find((row) => row._id === sessionId) as Row;
+const fixerAgent = () =>
+  rows("threadAgents").find((row) => row.key === "fixer") as Row;
+
+describe("suspend and resume (pause / start)", () => {
+  test("suspend saves a running session away and tells the runtime once", async () => {
+    const { sessionId } = await withWorker();
+    await run(sessions.suspend, { sessionId });
+    expect(sessionOf(sessionId)).toMatchObject({
+      state: "suspended",
+      suspendReason: "manual",
+      suspendedAt: expect.any(Number),
+    });
+    expect(fixerAgent()).toMatchObject({
+      status: "paused",
+      activity: "Paused (workspace saved)",
+    });
+    expect(scheduledNamed("threadRuns:suspendRun")).toEqual([
+      { name: "threadRuns:suspendRun", args: { sessionId } },
+    ]);
+    expect(rows("threadActivities").at(-1)).toMatchObject({
+      type: "event",
+      kind: "status",
+      text: "paused @fixer's session",
+    });
+    // Its turn was cut, so the orchestrator hears about it.
+    expect(rows("orchestratorEvents").at(-1)?.kind).toBe("worker-suspended");
+    await run(sessions.suspend, { sessionId });
+    expect(scheduledNamed("threadRuns:suspendRun")).toHaveLength(1);
+    // A person's pause keeps the worker busy: new work goes elsewhere.
+    expect(threadOps.isBusySession(sessionOf(sessionId) as never)).toBe(true);
+  });
+
+  test("late items keep it suspended; the runtime's confirmation keeps the reason", async () => {
+    const { sessionId } = await withWorker();
+    await run(sessions.suspend, { sessionId });
+    const { suspendedAt } = sessionOf(sessionId);
+    await runEvent(sessionId, {
+      event: "items",
+      items: [{ type: "thought", text: "cut off" }],
+    });
+    expect(sessionOf(sessionId).state).toBe("suspended");
+    expect(fixerAgent().status).toBe("paused");
+    await runEvent(sessionId, {
+      event: "suspended",
+      reason: "idle",
+      cliSessionId: "cli-1",
+    });
+    expect(sessionOf(sessionId)).toMatchObject({
+      state: "suspended",
+      suspendReason: "manual",
+      suspendedAt,
+      cliSessionId: "cli-1",
+    });
+  });
+
+  test("resume brings it back to waiting and asks the runtime", async () => {
+    const { sessionId } = await withWorker();
+    await run(sessions.suspend, { sessionId });
+    await run(sessions.resume, { sessionId });
+    const session = sessionOf(sessionId);
+    expect(session.state).toBe("waiting");
+    expect(session.suspendedAt).toBeUndefined();
+    expect(session.suspendReason).toBeUndefined();
+    expect(fixerAgent()).toMatchObject({ status: "done", activity: "Resumed" });
+    expect(scheduledNamed("threadRuns:resumeRun")).toEqual([
+      { name: "threadRuns:resumeRun", args: { sessionId } },
+    ]);
+    expect(rows("threadActivities").at(-1)).toMatchObject({
+      kind: "status",
+      text: "resumed @fixer's session",
+    });
+    // Not suspended: a no-op.
+    await run(sessions.resume, { sessionId });
+    expect(scheduledNamed("threadRuns:resumeRun")).toHaveLength(1);
+    // The runtime's `resumed` after the fact changes nothing.
+    await runEvent(sessionId, { event: "resumed" });
+    expect(sessionOf(sessionId).state).toBe("waiting");
+  });
+
+  test("the idle watchdog suspends a waiting worker without touching its agent", async () => {
+    const { sessionId } = await withWorker();
+    db.patch("sessions", sessionId, { state: "waiting" });
+    db.patch("threadAgents", fixerAgent()._id, {
+      status: "done",
+      activity: "Fixed it",
+    });
+    expect(
+      await runEvent(sessionId, { event: "suspended", reason: "idle" })
+    ).toBe("ok");
+    expect(sessionOf(sessionId)).toMatchObject({
+      state: "suspended",
+      suspendReason: "idle",
+    });
+    expect(fixerAgent()).toMatchObject({
+      status: "done",
+      activity: "Fixed it",
+    });
+    await runEvent(sessionId, { event: "resumed" });
+    expect(sessionOf(sessionId).state).toBe("waiting");
+    expect(sessionOf(sessionId).suspendReason).toBeUndefined();
+    expect(fixerAgent()).toMatchObject({
+      status: "done",
+      activity: "Fixed it",
+    });
+  });
+
+  test("a message to an idle-suspended worker resumes it through the runtime", async () => {
+    const { threadId, sessionId } = await withWorker();
+    await runEvent(sessionId, { event: "suspended", reason: "idle" });
+    expect(threadOps.isBusySession(sessionOf(sessionId) as never)).toBe(false);
+    await run(threadOps.messageWorker, {
+      threadId,
+      agentKey: "fixer",
+      text: "Carry on.",
+    });
+    const session = sessionOf(sessionId);
+    expect(session.state).toBe("running");
+    expect(session.suspendedAt).toBeUndefined();
+    expect(fixerAgent().status).toBe("working");
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(1);
+  });
+
+  test("suspend and resume need thread:handoff, the workspace and a live session", async () => {
+    const { sessionId } = await withWorker();
+    denyPermission = true;
+    expect(await errorText(run(sessions.suspend, { sessionId }))).toBe(
+      "Not allowed."
+    );
+    expect(await errorText(run(sessions.resume, { sessionId }))).toBe(
+      "Not allowed."
+    );
+    denyPermission = false;
+    db.patch("sessions", sessionId, { organizationId: "org_2" });
+    expect(await errorText(run(sessions.suspend, { sessionId }))).toBe(
+      "Session not found."
+    );
+    db.patch("sessions", sessionId, {
+      organizationId: ORG,
+      state: "finished",
+    });
+    expect(await errorText(run(sessions.suspend, { sessionId }))).toBe(
+      "This session has ended."
+    );
+    db.patch("sessions", sessionId, {
+      state: "starting",
+      runnerName: undefined,
+    });
+    expect(await errorText(run(sessions.suspend, { sessionId }))).toBe(
+      "The session is still starting. Try again in a moment."
+    );
+    expect(scheduledNamed("threadRuns:suspendRun")).toHaveLength(0);
+  });
+
+  test("the callback parser keeps a reason only on suspended", () => {
+    const base = { organizationId: ORG, userId: USER, sessionId: "s1" };
+    expect(
+      parseRunEvent({ ...base, event: "suspended", reason: "idle" })
+    ).toMatchObject({ event: "suspended", reason: "idle" });
+    expect(
+      parseRunEvent({ ...base, event: "resumed", reason: "idle" })?.reason
+    ).toBeUndefined();
+    expect(
+      parseRunEvent({ ...base, event: "suspended", reason: "bogus" })?.reason
+    ).toBeUndefined();
+  });
+});
+
+describe("continue in Claude (Remote Control)", () => {
+  const errorCode = async (promise: Promise<unknown>): Promise<string> => {
+    try {
+      await promise;
+    } catch (error) {
+      if (error instanceof ConvexError) {
+        return (error.data as { code: string }).code;
+      }
+      throw error;
+    }
+    throw new Error("expected an error");
+  };
+
+  const connectLogin = async (userId = USER) =>
+    await db.insert("remoteControlLogins", {
+      organizationId: ORG,
+      userId,
+      status: "connected",
+      subscriptionType: "max",
+      connectedAt: 1,
+      updatedAt: 1,
+    });
+
+  /** An idle Claude Code worker with a CLI conversation to continue. */
+  const idleWorker = async () => {
+    const ids = await withWorker();
+    db.patch("sessions", ids.sessionId, {
+      state: "waiting",
+      cliSessionId: "cli-1",
+    });
+    return ids;
+  };
+
+  test("starting needs the caller's Remote Control login", async () => {
+    const { sessionId } = await idleWorker();
+    expect(
+      await errorCode(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
+    // Someone else's login doesn't count.
+    await connectLogin("user_sam");
+    expect(
+      await errorCode(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
+    expect(sessionOf(sessionId).remoteControl).toBeUndefined();
+    expect(scheduledNamed("threadRuns:startRemoteControlRun")).toHaveLength(0);
+  });
+
+  test("start takes the session over and asks the runtime once", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(sessionOf(sessionId)).toMatchObject({
+      driver: { kind: "human", userId: USER },
+      remoteControl: {
+        status: "starting",
+        userId: USER,
+        startedAt: expect.any(Number),
+        tookOver: true,
+      },
+    });
+    expect(fixerAgent()).toMatchObject({
+      status: "paused",
+      activity: "Opening in Claude Code",
+    });
+    expect(scheduledNamed("threadRuns:startRemoteControlRun")).toEqual([
+      {
+        name: "threadRuns:startRemoteControlRun",
+        args: {
+          sessionId,
+          driverUserId: USER,
+          name: "HND-1 @fixer: Checkout fails",
+        },
+      },
+    ]);
+    expect(rows("threadActivities").at(-1)).toMatchObject({
+      kind: "takeover",
+      text: "continued @fixer's session in Claude Code",
+    });
+    // Idempotent for the same person.
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(scheduledNamed("threadRuns:startRemoteControlRun")).toHaveLength(1);
+  });
+
+  test("busy sessions and other harnesses are refused", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    db.patch("sessions", sessionId, { state: "running" });
+    expect(
+      await errorText(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("The worker is busy with a turn. Try again when it is idle.");
+    db.patch("sessions", sessionId, { state: "waiting", harnessId: "cursor" });
+    expect(
+      await errorCode(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("REMOTE_CONTROL_UNSUPPORTED");
+    db.patch("sessions", sessionId, {
+      harnessId: "claude-code",
+      driver: { kind: "human", userId: "user_sam" },
+    });
+    expect(
+      await errorText(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("Someone else is driving this session. Ask them to hand it back.");
+    expect(scheduledNamed("threadRuns:startRemoteControlRun")).toHaveLength(0);
+  });
+
+  test("while it runs the orchestrator, the driver box and pause are refused", async () => {
+    const { threadId, sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(
+      await errorText(
+        run(threadOps.messageWorker, {
+          threadId,
+          agentKey: "fixer",
+          text: "Also check refunds.",
+        })
+      )
+    ).toBe(
+      "@fixer is open in Claude Code (Remote Control) with Dana Lee. Ask them to end it, or delegate the work (it goes to a new worker)."
+    );
+    expect(
+      await errorText(run(sessions.sendAsDriver, { sessionId, text: "hello" }))
+    ).toBe(
+      "This session is open in Claude Code. Continue there, or end Remote Control first."
+    );
+    expect(await errorText(run(sessions.suspend, { sessionId }))).toBe(
+      "This session is open in Claude Code. End Remote Control before pausing it."
+    );
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(0);
+    // New work for the role goes to another worker meanwhile.
+    expect(threadOps.isBusySession(sessionOf(sessionId) as never)).toBe(true);
+  });
+
+  test("the runtime's URL, then its end with pushed commits", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(
+      await runEvent(sessionId, {
+        event: "remote-control-started",
+        url: "https://claude.ai/code/session_01ABC",
+      })
+    ).toBe("ok");
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "active",
+      url: "https://claude.ai/code/session_01ABC",
+    });
+    expect(fixerAgent().activity).toBe("In Claude Code (Remote Control)");
+    await runEvent(sessionId, {
+      event: "remote-control-ended",
+      remoteControlReason: "exited",
+      result: {
+        text: "",
+        pushed: true,
+        branch: "handoff/hnd-1-fixer",
+        commitSha: "c4e5728aa",
+        newCommits: [{ sha: "c4e5728aa", subject: "Fix refunds" }],
+      },
+    });
+    const session = sessionOf(sessionId);
+    expect(session.remoteControl).toMatchObject({
+      status: "ended",
+      endReason: "exited",
+      endedAt: expect.any(Number),
+    });
+    expect((session.remoteControl as { url?: string }).url).toBeUndefined();
+    // The person keeps driving; the push waits for their hand-back.
+    expect(session.driver).toEqual({ kind: "human", userId: USER });
+    expect(session.driverCommits).toEqual([
+      { sha: "c4e5728aa", subject: "Fix refunds" },
+    ]);
+    expect(fixerAgent()).toMatchObject({
+      status: "paused",
+      activity: "Waiting for its driver",
+    });
+    expect(rows("threadActivities").at(-1)).toMatchObject({
+      kind: "status",
+      text: "closed Claude Code for @fixer",
+    });
+    // Late duplicates change nothing.
+    await runEvent(sessionId, {
+      event: "remote-control-started",
+      url: "https://claude.ai/code/session_late",
+    });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ended",
+    });
+  });
+
+  test("stop marks it ending and asks the runtime; stopping again retries", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    const { startedAt } = sessionOf(sessionId).remoteControl as {
+      startedAt: number;
+    };
+    await run(sessions.stopRemoteControl, { sessionId });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ending",
+    });
+    // Not ended until the runtime confirms: a second stop asks again.
+    await run(sessions.stopRemoteControl, { sessionId });
+    expect(scheduledNamed("threadRuns:stopRemoteControlRun")).toEqual([
+      {
+        name: "threadRuns:stopRemoteControlRun",
+        args: { sessionId, startedAt, attempt: 0 },
+      },
+      {
+        name: "threadRuns:stopRemoteControlRun",
+        args: { sessionId, startedAt, attempt: 0 },
+      },
+    ]);
+    // The runtime says nothing runs: ended here too.
+    await run(threadRunsFns.confirmRemoteControlEnded, {
+      sessionId,
+      startedAt,
+    });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ended",
+      endReason: "stopped",
+    });
+  });
+
+  test("only the connected person can stop it or hand the session back", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin("user_sam");
+    db.patch("sessions", sessionId, {
+      driver: { kind: "human", userId: "user_sam" },
+      remoteControl: {
+        status: "active",
+        userId: "user_sam",
+        startedAt: 5,
+        url: "https://claude.ai/code/session_1",
+      },
+    });
+    const message =
+      "Sam Ortiz has this session open in Claude Code. Only they can end it.";
+    expect(
+      await errorText(run(sessions.stopRemoteControl, { sessionId }))
+    ).toBe(message);
+    expect(await errorText(run(sessions.handBack, { sessionId }))).toBe(
+      message
+    );
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "active",
+    });
+    expect(scheduledNamed("threadRuns:stopRemoteControlRun")).toHaveLength(0);
+  });
+
+  test("handing back ends Remote Control through the runtime", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await runEvent(sessionId, {
+      event: "remote-control-started",
+      url: "https://claude.ai/code/session_1",
+    });
+    await run(sessions.handBack, { sessionId });
+    const session = sessionOf(sessionId);
+    expect(session.driver).toEqual({ kind: "agent" });
+    expect(session.remoteControl).toMatchObject({ status: "ending" });
+    expect(scheduledNamed("threadRuns:stopRemoteControlRun")).toHaveLength(1);
+    // The orchestrator still can't reach it until the runtime confirms.
+    await runEvent(sessionId, {
+      event: "remote-control-ended",
+      remoteControlReason: "stopped",
+    });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ended",
+    });
+    expect(fixerAgent()).toMatchObject({
+      status: "done",
+      activity: "Back with its agent",
+    });
+  });
+
+  test("a start without an answer reconciles instead of assuming it ended", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await run(threadRunsFns.noteRemoteControlUncertain, {
+      sessionId,
+      error: "Couldn't confirm Remote Control started: timeout",
+    });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ending",
+    });
+    expect(scheduledNamed("threadRuns:stopRemoteControlRun")).toHaveLength(1);
+    // Orchestrator messages stay refused meanwhile.
+    expect(threadOps.isBusySession(sessionOf(sessionId) as never)).toBe(true);
+  });
+
+  test("a lost rotated login asks for a new sign-in", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await runEvent(sessionId, {
+      event: "remote-control-ended",
+      remoteControlReason: "exited",
+      credentialsLost: true,
+    });
+    expect(rows("remoteControlLogins")[0]?.needsReconnect).toBe(true);
+    expect(await run(harnesses.remoteControlLogin, {})).toMatchObject({
+      connected: true,
+      needsReconnect: true,
+    });
+    expect(
+      await errorCode(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
+  });
+
+  test("signing out ends the user's live Remote Control runs", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await run(sessions.stopRemoteControlsOf, {
+      organizationId: ORG,
+      userId: USER,
+    });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ending",
+    });
+    expect(scheduledNamed("threadRuns:stopRemoteControlRun")).toHaveLength(1);
+  });
+
+  test("a start that fails before connecting gives the worker back", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await run(threadRunsFns.noteRemoteControlFailure, {
+      sessionId,
+      code: "not_logged_in",
+      error: "Connect your Claude account for Remote Control first.",
+    });
+    const session = sessionOf(sessionId);
+    expect(session.remoteControl).toMatchObject({
+      status: "error",
+      errorCode: "REMOTE_CONTROL_LOGIN_REQUIRED",
+      error: "Connect your Claude account for Remote Control first.",
+    });
+    expect(session.driver).toEqual({ kind: "agent" });
+    expect(fixerAgent().status).toBe("done");
+    // The vault had no login: the row says so too.
+    expect(rows("remoteControlLogins")[0]?.status).toBe("disconnected");
+  });
+
+  test("a stopped session closes a Remote Control still marked on", async () => {
+    const { sessionId } = await idleWorker();
+    await connectLogin();
+    await run(sessions.startRemoteControl, { sessionId });
+    await runEvent(sessionId, { event: "stopped" });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "ended",
+      endReason: "session-ended",
+    });
+  });
+
+  test("the Claude sign-in is one full login for turns and Remote Control", async () => {
+    // A legacy setup-token from before: turns only, upgrade prompted.
+    await db.insert("harnessConnections", {
+      organizationId: ORG,
+      userId: USER,
+      harnessId: "claude-code",
+      status: "connected",
+      connectedAt: 1,
+      lastCheckedAt: 1,
+      health: "ok",
+    });
+    expect(await run(harnesses.claudeConnection, {})).toEqual({
+      connected: true,
+      kind: "legacy",
+      needsReconnect: false,
+      needsUpgrade: true,
+      remoteControlReady: false,
+    });
+    const attemptId = await db.insert("harnessLoginAttempts", {
+      organizationId: ORG,
+      userId: USER,
+      harnessId: "claude-code",
+      mode: "remote-control",
+      status: "verifying",
+      expiresAt: Date.now() + 60_000,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    expect(
+      await run(harnesses.applyAttempt, {
+        attemptId,
+        userId: USER,
+        organizationId: ORG,
+        harnessId: "claude-code",
+        mode: "remote-control",
+        status: "connected",
+        expiresAt: Date.now() + 60_000,
+        account: { plan: "max", expiresAt: 1_900_000_000_000 },
+      })
+    ).toBe("ok");
+    expect(rows("harnessConnections")).toEqual([
+      expect.objectContaining({
+        harnessId: "claude-code",
+        status: "connected",
+        credentialKind: "full",
+        plan: "max",
+      }),
+    ]);
+    expect(await run(harnesses.claudeConnection, {})).toEqual({
+      connected: true,
+      kind: "full",
+      subscriptionType: "max",
+      needsReconnect: false,
+      needsUpgrade: false,
+      remoteControlReady: true,
+    });
+    // A lost rotation marks the one login for a reconnect.
+    const { sessionId } = await idleWorker();
+    await run(sessions.startRemoteControl, { sessionId });
+    await runEvent(sessionId, {
+      event: "remote-control-ended",
+      remoteControlReason: "exited",
+      credentialsLost: true,
+    });
+    expect(await run(harnesses.claudeConnection, {})).toMatchObject({
+      kind: "full",
+      needsReconnect: true,
+      remoteControlReady: false,
+    });
+  });
+
+  test("an older separate Remote Control sign-in stays usable until reconnect", async () => {
+    await db.insert("harnessConnections", {
+      organizationId: ORG,
+      userId: USER,
+      harnessId: "claude-code",
+      status: "connected",
+      credentialKind: "legacy",
+      connectedAt: 1,
+      lastCheckedAt: 1,
+      health: "ok",
+    });
+    await connectLogin();
+    expect(await run(harnesses.claudeConnection, {})).toEqual({
+      connected: true,
+      kind: "legacy",
+      subscriptionType: "max",
+      needsReconnect: false,
+      needsUpgrade: true,
+      remoteControlReady: true,
+    });
+    const { sessionId } = await idleWorker();
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(sessionOf(sessionId).remoteControl).toMatchObject({
+      status: "starting",
+    });
+  });
+
+  test("the callback parser checks the URL and the end reason", () => {
+    const base = { organizationId: ORG, userId: USER, sessionId: "s1" };
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "remote-control-started",
+        url: "https://claude.ai/code/session_1",
+      })
+    ).toMatchObject({ url: "https://claude.ai/code/session_1" });
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "remote-control-started",
+        url: "https://evil.example/code/x",
+      })
+    ).toBeNull();
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "remote-control-ended",
+        remoteControlReason: "timeout",
+      })?.remoteControlReason
+    ).toBe("timeout");
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "remote-control-ended",
+        remoteControlReason: "bogus",
+      })?.remoteControlReason
+    ).toBeUndefined();
+  });
+});
+
+describe("restarting finished and failed sessions", () => {
+  const finishedWorker = async (fields: Record<string, unknown> = {}) => {
+    const ids = await withWorker();
+    db.patch("sessions", ids.sessionId, {
+      state: "finished",
+      endReason: "completed",
+      endedAt: 9,
+      ...fields,
+    });
+    db.patch("threadAgents", fixerAgent()._id, {
+      status: "done",
+      activity: "Fixed it",
+    });
+    return ids;
+  };
+
+  test("resume reopens the agent's newest finished session", async () => {
+    const { threadId, sessionId } = await finishedWorker();
+    await run(sessions.resume, { sessionId });
+    const session = sessionOf(sessionId);
+    expect(session).toMatchObject({ state: "waiting", reopenPending: true });
+    expect(session.endedAt).toBeUndefined();
+    expect(session.endReason).toBeUndefined();
+    expect(fixerAgent()).toMatchObject({
+      status: "working",
+      activity: "Restarting",
+    });
+    expect(rows("threadActivities").at(-1)).toMatchObject({
+      kind: "status",
+      text: "restarted @fixer's session",
+    });
+    expect(scheduledNamed("threadRuns:resumeRun")).toEqual([
+      { name: "threadRuns:resumeRun", args: { sessionId } },
+    ]);
+    // The stop from before, reported late, doesn't end it again.
+    await runEvent(sessionId, { event: "stopped" });
+    expect(sessionOf(sessionId).state).toBe("waiting");
+    // The runtime confirms: the agent is idle and takes follow-ups again.
+    await runEvent(sessionId, { event: "resumed" });
+    expect(sessionOf(sessionId).reopenPending).toBeUndefined();
+    expect(fixerAgent()).toMatchObject({
+      status: "done",
+      activity: "Restarted",
+    });
+    expect(threadOps.isBusySession(sessionOf(sessionId) as never)).toBe(false);
+    await run(threadOps.messageWorker, {
+      threadId,
+      agentKey: "fixer",
+      text: "One more thing.",
+    });
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(1);
+    // From now on a stop ends it again.
+    await runEvent(sessionId, { event: "stopped" });
+    expect(sessionOf(sessionId).state).toBe("finished");
+  });
+
+  test("failed sessions reopen too; an older one with a newer sibling doesn't", async () => {
+    const { threadId, sessionId } = await finishedWorker({
+      state: "failed",
+      endReason: "failed",
+      error: "boom",
+    });
+    await db.insert("sessions", {
+      organizationId: ORG,
+      threadId,
+      agentKey: "fixer",
+      roleId: "agentRoles:x",
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+      task: "Fix it again",
+      state: "finished",
+      driver: { kind: "agent" },
+      runAsUserId: USER,
+      runnerName: "runner-2",
+      costUsd: 0,
+      startedAt: 50,
+      updatedAt: 50,
+    });
+    expect(await errorText(run(sessions.resume, { sessionId }))).toBe(
+      "@fixer has a newer session. Restart that one instead."
+    );
+    expect(sessionOf(sessionId).state).toBe("failed");
+    expect(scheduledNamed("threadRuns:resumeRun")).toHaveLength(0);
+  });
+
+  test("a session that never ran in the runtime can't be restarted", async () => {
+    const { sessionId } = await finishedWorker({ runnerName: undefined });
+    expect(await errorText(run(sessions.resume, { sessionId }))).toBe(
+      "This session never started, so it can't be restarted."
+    );
+  });
+
+  test("Continue in Claude reopens a failed session in one step", async () => {
+    const { sessionId } = await finishedWorker({
+      state: "failed",
+      endReason: "failed",
+      cliSessionId: undefined,
+    });
+    await db.insert("remoteControlLogins", {
+      organizationId: ORG,
+      userId: USER,
+      status: "connected",
+      connectedAt: 1,
+      updatedAt: 1,
+    });
+    await run(sessions.startRemoteControl, { sessionId });
+    expect(sessionOf(sessionId)).toMatchObject({
+      state: "waiting",
+      reopenPending: true,
+      driver: { kind: "human", userId: USER },
+      remoteControl: { status: "starting" },
+    });
+    expect(fixerAgent().activity).toBe("Opening in Claude Code");
+    // The runtime reopens and starts it together: no separate resume.
+    expect(scheduledNamed("threadRuns:resumeRun")).toHaveLength(0);
+    expect(scheduledNamed("threadRuns:startRemoteControlRun")).toHaveLength(1);
   });
 });
 
@@ -1105,6 +1984,78 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     });
     await postUpdates();
   };
+
+  test("a worker a person paused isn't woken by its orchestrator; new work goes to a new worker", async () => {
+    const { threadId, roleId, delegate } = await setup();
+    db.patch("agentRoles", roleId, {
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+    });
+    const first = await delegate();
+    await finishFirstTurn(first.sessionId);
+    db.patch("sessions", first.sessionId, { runAsUserId: USER });
+    await run(sessions.suspend, { sessionId: first.sessionId });
+    expect(sessionRow(first.sessionId)).toMatchObject({
+      state: "suspended",
+      suspendedBy: USER,
+    });
+    expect(
+      await errorText(
+        run(threadOps.messageWorker, {
+          threadId,
+          agentKey: first.agentKey,
+          text: "Carry on.",
+        })
+      )
+    ).toBe(
+      `@${first.agentKey} was paused by Dana Lee. Ask them to start it again, or delegate the work (it goes to a new worker).`
+    );
+    expect(sessionRow(first.sessionId).state).toBe("suspended");
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(0);
+    const second = await run<{ agentKey: string; sessionId: string }>(
+      threadOps.delegate,
+      {
+        threadId,
+        roleSlug: "fixer",
+        summary: "Add a null test",
+        task: "Add a null test.",
+        repositoryId: sessionRow(first.sessionId).repositoryId,
+      }
+    );
+    expect(second.agentKey).not.toBe(first.agentKey);
+    expect(second.sessionId).not.toBe(first.sessionId);
+    // The paused session is left as it was.
+    expect(sessionRow(first.sessionId).state).toBe("suspended");
+  });
+
+  test("an idle-suspended worker still takes follow-ups from its orchestrator", async () => {
+    const { threadId, roleId, delegate } = await setup();
+    db.patch("agentRoles", roleId, {
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+    });
+    const first = await delegate();
+    await finishFirstTurn(first.sessionId);
+    await runEvent(first.sessionId, { event: "suspended", reason: "idle" });
+    expect(sessionRow(first.sessionId).state).toBe("suspended");
+    scheduled = [];
+    const second = await run<{ followUp: boolean; sessionId: string }>(
+      threadOps.delegate,
+      {
+        threadId,
+        roleSlug: "fixer",
+        summary: "Add a null test",
+        task: "Add a null test.",
+        repositoryId: sessionRow(first.sessionId).repositoryId,
+      }
+    );
+    expect(second).toMatchObject({
+      followUp: true,
+      sessionId: first.sessionId,
+    });
+    expect(sessionRow(first.sessionId).state).toBe("running");
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(1);
+  });
 
   test("an idle worker takes the next task in its open session, then switches runs on the same branch", async () => {
     const { threadId, roleId, delegate } = await setup();

@@ -568,6 +568,15 @@ export const orchestratorTurnStatFields = {
 export const MAX_OUTPUT_TOKENS = 4096;
 export const ORCHESTRATOR_TEMPERATURE = 0.3;
 
+/**
+ * The turn's sampling temperature, or undefined to leave it out. OpenRouter's
+ * Anthropic endpoints don't list `temperature` as supported, so with
+ * `require_parameters` sending it routes nowhere ("No endpoints found that
+ * can handle the requested parameters").
+ */
+export const orchestratorTemperature = (slug: string): number | undefined =>
+  slug.startsWith("anthropic/") ? undefined : ORCHESTRATOR_TEMPERATURE;
+
 const isAnthropic = (slug: string) => slug.startsWith("anthropic/");
 
 /**

@@ -5,6 +5,7 @@ import type {
   ConnectionTestResult,
   HarnessId,
   LiveHarnessId,
+  LoginMode,
   TokenConnectResult,
   WorkerAttempt,
 } from "./harnessProtocol";
@@ -126,7 +127,8 @@ const attemptPath = (attemptId: string, action?: "code" | "cancel") =>
 export const startLoginRequest = async (
   identity: WorkerIdentity,
   harnessId: HarnessId,
-  attemptId: string
+  attemptId: string,
+  mode?: LoginMode
 ): Promise<WorkerAttempt> =>
   expectAttempt(
     await callWorker("POST", "/login/start", {
@@ -134,6 +136,7 @@ export const startLoginRequest = async (
       organizationId: identity.organizationId,
       harnessId,
       attemptId,
+      ...(mode ? { mode } : {}),
     }),
     attemptId
   );
@@ -167,6 +170,10 @@ export const cancelLoginRequest = async (
 export interface ConnectionStatus {
   account?: Account;
   connected: boolean;
+  /** Claude only: which kind of login the runtime holds. */
+  kind?: "full" | "legacy";
+  /** Claude only: the runtime found the login dead. */
+  needsReconnect?: boolean;
 }
 
 const MAX_ACCOUNT_FIELD_LENGTH = 320;
@@ -197,12 +204,20 @@ export const connectionStatusRequest = async (
       code: "internal",
     });
   }
-  const { connected, account } = json as {
+  const { connected, account, kind, needsReconnect } = json as {
     account?: unknown;
     connected: boolean;
+    kind?: unknown;
+    needsReconnect?: unknown;
+  };
+  const claudeKind: "full" | "legacy" | undefined =
+    kind === "full" || kind === "legacy" ? kind : undefined;
+  const claude = {
+    ...(claudeKind ? { kind: claudeKind } : {}),
+    ...(needsReconnect === true ? { needsReconnect: true } : {}),
   };
   if (typeof account !== "object" || account === null) {
-    return { connected };
+    return { connected, ...claude };
   }
   const { email, label, plan } = account as {
     email?: unknown;
@@ -211,12 +226,62 @@ export const connectionStatusRequest = async (
   };
   return {
     connected,
+    ...claude,
     account: {
       email: accountField(email),
       label: accountField(label),
       plan: accountField(plan),
     },
   };
+};
+
+export interface RemoteControlLoginStatus {
+  connected: boolean;
+  expiresAt?: number;
+  subscriptionType?: string;
+}
+
+/** The viewer's full claude.ai login for Remote Control (metadata only). */
+export const remoteControlLoginStatusRequest = async (
+  identity: WorkerIdentity
+): Promise<RemoteControlLoginStatus> => {
+  const json = await callWorker("POST", "/connection/remote-control/status", {
+    userId: identity.userId,
+    organizationId: identity.organizationId,
+  });
+  if (
+    typeof json !== "object" ||
+    json === null ||
+    typeof (json as { connected?: unknown }).connected !== "boolean"
+  ) {
+    throw new WorkerError("The harness runtime sent an unexpected response.", {
+      code: "internal",
+    });
+  }
+  const { connected, expiresAt, subscriptionType } = json as {
+    connected: boolean;
+    expiresAt?: unknown;
+    subscriptionType?: unknown;
+  };
+  return {
+    connected,
+    ...(typeof expiresAt === "number" && Number.isFinite(expiresAt)
+      ? { expiresAt }
+      : {}),
+    ...(accountField(subscriptionType)
+      ? { subscriptionType: accountField(subscriptionType) }
+      : {}),
+  };
+};
+
+/** Deletes the viewer's Remote Control login from the runtime vault. */
+export const remoteControlLogoutRequest = async (
+  identity: WorkerIdentity
+): Promise<void> => {
+  await callWorker("POST", "/connection/remote-control/disconnect", {
+    userId: identity.userId,
+    organizationId: identity.organizationId,
+  });
 };
 
 /**
@@ -405,4 +470,70 @@ export const stopRunRequest = async (
   run: { runnerName: string; sessionId: string }
 ): Promise<void> => {
   await callWorker("POST", "/run/stop", { ...identity, ...run });
+};
+
+/** Suspends a session: workspace + CLI transcript to R2, container freed. */
+export const suspendRunRequest = async (
+  identity: WorkerIdentity,
+  run: { runnerName: string; sessionId: string }
+): Promise<void> => {
+  await callWorker("POST", "/run/suspend", { ...identity, ...run });
+};
+
+/**
+ * Starts "Continue in Claude" (Remote Control) in a session's container
+ * under `driverUserId`'s claude.ai login. Answers at once; the URL comes
+ * back as a `remote-control-started` run callback.
+ */
+export const startRemoteControlRequest = async (
+  identity: WorkerIdentity,
+  run: {
+    driverUserId: string;
+    /** Fresh installation token for the push after Remote Control. */
+    gitToken?: string;
+    name: string;
+    runnerName: string;
+    sessionId: string;
+  }
+): Promise<void> => {
+  await callWorker("POST", "/run/remote-control/start", {
+    ...identity,
+    ...run,
+  });
+};
+
+/**
+ * Ends Remote Control (`/exit`, then kill); `remote-control-ended` follows.
+ * `stopping: false` = the runtime has none running for the session.
+ */
+export const stopRemoteControlRequest = async (
+  identity: WorkerIdentity,
+  run: { gitToken?: string; runnerName: string; sessionId: string }
+): Promise<{ stopping: boolean }> => {
+  const json = await callWorker("POST", "/run/remote-control/stop", {
+    ...identity,
+    ...run,
+  });
+  const stopping =
+    typeof json === "object" &&
+    json !== null &&
+    "stopping" in json &&
+    json.stopping === true;
+  return { stopping };
+};
+
+/** A Worker answer that settles it (a 4xx refusal), vs. not knowing. */
+export const isDefiniteRefusal = (error: unknown): boolean =>
+  error instanceof WorkerError &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 429;
+
+/** Brings a suspended session's container back (`resumed` callback). */
+export const resumeRunRequest = async (
+  identity: WorkerIdentity,
+  run: { gitToken?: string; runnerName: string; sessionId: string }
+): Promise<void> => {
+  await callWorker("POST", "/run/resume", { ...identity, ...run });
 };

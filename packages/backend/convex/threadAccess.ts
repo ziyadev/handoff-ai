@@ -2,6 +2,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { PermissionMap } from "./permissions";
 import { rateLimiter } from "./ratelimits";
+import type { PermissionMode } from "./threadModel";
 import { threadError } from "./threadModel";
 import { requirePermission, resolveActive } from "./workspaces";
 
@@ -13,6 +14,7 @@ import { requirePermission, resolveActive } from "./workspaces";
 
 const THREAD_CREATE: PermissionMap = { thread: ["create"] };
 const THREAD_HANDOFF: PermissionMap = { thread: ["handoff"] };
+const AGENT_MANAGE: PermissionMap = { agent: ["manage"] };
 
 export interface ThreadActor {
   organizationId: string;
@@ -68,6 +70,20 @@ export const requireThreadWriter = async (
   const actor = actorOf(await requirePermission(ctx, THREAD_CREATE));
   await enforce(ctx, limit, actor);
   return actor;
+};
+
+/**
+ * Setting a thread's permission mode: Bypass permissions lifts the approval
+ * gates an orchestrator's `autonomous` autonomy lifts, so it takes the same
+ * `agent:manage` that setting autonomy does. Other modes need nothing more.
+ */
+export const requirePermissionModeSetter = async (
+  ctx: MutationCtx,
+  mode: PermissionMode | undefined
+): Promise<void> => {
+  if (mode === "bypassPermissions") {
+    await requirePermission(ctx, AGENT_MANAGE);
+  }
 };
 
 /** `thread:handoff`, rate limited. */

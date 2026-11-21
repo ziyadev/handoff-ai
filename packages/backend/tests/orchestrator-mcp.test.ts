@@ -299,7 +299,10 @@ const run = async <T>(fn: unknown, args: unknown) =>
 let db: FakeDb;
 const ORG = "org_1";
 
-const seedThread = async (autonomy: "ask" | "autonomous" = "ask") => {
+const seedThread = async (
+  autonomy: "ask" | "autonomous" | "suggest" = "ask",
+  permissionMode?: "acceptEdits" | "bypassPermissions" | "default" | "plan"
+) => {
   const orchestratorId = await db.insert("orchestrators", {
     organizationId: ORG,
     isLead: true,
@@ -309,6 +312,7 @@ const seedThread = async (autonomy: "ask" | "autonomous" = "ask") => {
   const threadId = await db.insert("threads", {
     organizationId: ORG,
     leadOrchestratorId: orchestratorId,
+    ...(permissionMode ? { permissionMode } : {}),
   });
   return { threadId, orchestratorId };
 };
@@ -346,6 +350,7 @@ describe("MCP write gate", () => {
     const args = { threadId, ...target };
     expect(await run(bridge.writeGate, args)).toEqual({
       autonomous: false,
+      planMode: false,
       approvalId: null,
       pending: false,
     });
@@ -385,6 +390,17 @@ describe("MCP write gate", () => {
         })
       ).autonomous
     ).toBe(true);
+  });
+
+  test("the thread's permission mode beats the orchestrator's autonomy", async () => {
+    const plan = await seedThread("autonomous", "plan");
+    expect(
+      await run(bridge.writeGate, { threadId: plan.threadId, ...target })
+    ).toMatchObject({ autonomous: false, planMode: true });
+    const bypass = await seedThread("suggest", "bypassPermissions");
+    expect(
+      await run(bridge.writeGate, { threadId: bypass.threadId, ...target })
+    ).toMatchObject({ autonomous: true, planMode: false });
   });
 
   test("runMcpTool refuses a write without approval and never calls out", async () => {
@@ -434,8 +450,12 @@ describe("MCP write gate", () => {
 });
 
 describe("merge gate", () => {
-  const seedPr = async (state: "draft" | "open") => {
-    const { threadId } = await seedThread("autonomous");
+  const seedPr = async (
+    state: "draft" | "open",
+    autonomy: "ask" | "autonomous" = "ask",
+    permissionMode?: "bypassPermissions" | "plan"
+  ) => {
+    const { threadId } = await seedThread(autonomy, permissionMode);
     const sessionId = await db.insert("sessions", {
       threadId,
       organizationId: ORG,
@@ -469,8 +489,25 @@ describe("merge gate", () => {
     expect(merge.preMergeRefusal(gate)).toContain("mark_pr_ready first");
   });
 
+  test("an explicit Bypass permissions merges without an approval; Plan mode refuses", async () => {
+    const bypass = await seedPr("open", "ask", "bypassPermissions");
+    const bypassGate = await run<merge.MergeGate>(merge.mergeGate, {
+      threadId: bypass.threadId,
+      agentKey: "fixer",
+    });
+    expect(bypassGate.policy).toBe("allow");
+    expect(bypassGate.approval).toBeNull();
+    expect(merge.preMergeRefusal(bypassGate)).toBeNull();
+    const plan = await seedPr("open", "autonomous", "plan");
+    const planGate = await run<merge.MergeGate>(merge.mergeGate, {
+      threadId: plan.threadId,
+      agentKey: "fixer",
+    });
+    expect(merge.preMergeRefusal(planGate)).toContain("Plan mode");
+  });
+
   test("always needs a merge approval for that worker, even autonomous", async () => {
-    const { threadId } = await seedPr("open");
+    const { threadId } = await seedPr("open", "autonomous");
     const args = { threadId, agentKey: "fixer" };
     await approval(threadId, {
       purpose: { kind: "mark_ready", agent: "fixer" },
@@ -503,6 +540,14 @@ describe("merge gate", () => {
       },
     };
     expect(merge.githubMergeRefusal(base)).toBeNull();
+    // No approval (Bypass permissions): no push check, CI still gates.
+    expect(
+      merge.githubMergeRefusal({
+        ...base,
+        approval: null,
+        headCommittedAt: 300,
+      })
+    ).toBeNull();
     expect(
       merge.githubMergeRefusal({ ...base, pr: { ...base.pr, draft: true } })
     ).toContain("mark_pr_ready first");
@@ -514,6 +559,9 @@ describe("merge gate", () => {
       checks: [{ key: "check:2", name: "lint", status: "failed" as const }],
     };
     expect(merge.githubMergeRefusal(failing)).toContain("CI is failing");
+    expect(merge.githubMergeRefusal({ ...failing, approval: null })).toContain(
+      "CI is failing"
+    );
     expect(
       merge.githubMergeRefusal({
         ...failing,

@@ -52,6 +52,8 @@ export type LivePhase = "thinking" | "tool" | "writing";
 export interface LiveState {
   /** When this step started (epoch ms). */
   at: number;
+  /** The reply being written right now (thread view only), as it streams. */
+  draft?: string;
   /** "Reading the thread", "Delegating to @fixer". */
   label: string;
   phase: LivePhase;

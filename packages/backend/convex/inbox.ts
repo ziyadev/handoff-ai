@@ -10,6 +10,7 @@ import type {
   InboxActor,
   InboxDetail,
   InboxFilter,
+  InboxKind,
   InboxView,
 } from "./inboxModel";
 import {
@@ -46,27 +47,48 @@ const MAX_APPROVALS_PER_THREAD = 100;
 
 // ---- Reads -------------------------------------------------------------------------
 
+// Rows the viewer still has to act on: unread and unresolved, plus approvals
+// still pending even once read. Both reads are capped (a to-do list is small),
+// then merged newest first.
+const needsAttentionRows = async (
+  ctx: QueryCtx,
+  actor: ThreadActor,
+  kind: InboxKind | undefined
+): Promise<Doc<"inboxItems">[]> => {
+  const { organizationId, userId } = actor;
+  const [unread, pending] = await Promise.all([
+    orderedRows(ctx, actor, "unread").take(INBOX_COUNT_CAP),
+    kind && kind !== "approval"
+      ? Promise.resolve([])
+      : ctx.db
+          .query("inboxItems")
+          .withIndex(
+            "by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt",
+            (q) =>
+              q
+                .eq("organizationId", organizationId)
+                .eq("userId", userId)
+                .eq("kind", "approval")
+                .eq("resolvedAt", undefined)
+                .eq("archivedAt", undefined)
+          )
+          .take(INBOX_COUNT_CAP),
+  ]);
+  const byId = new Map<Id<"inboxItems">, Doc<"inboxItems">>();
+  for (const row of [...unread, ...pending]) {
+    if (row.resolvedAt === undefined && (!kind || row.kind === kind)) {
+      byId.set(row._id, row);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+};
+
 const orderedRows = (
   ctx: QueryCtx,
   actor: ThreadActor,
   filter: InboxFilter
 ) => {
   const { organizationId, userId } = actor;
-  const kind = kindOfFilter[filter];
-  if (kind) {
-    return ctx.db
-      .query("inboxItems")
-      .withIndex(
-        "by_orgId_and_userId_and_kind_and_archivedAt_and_createdAt",
-        (q) =>
-          q
-            .eq("organizationId", organizationId)
-            .eq("userId", userId)
-            .eq("kind", kind)
-            .eq("archivedAt", undefined)
-      )
-      .order("desc");
-  }
   if (filter === "unread") {
     return ctx.db
       .query("inboxItems")
@@ -77,6 +99,19 @@ const orderedRows = (
           .eq("readAt", undefined)
       )
       .order("desc");
+  }
+  if (filter === "read") {
+    // Read and not archived, most recently read first.
+    return ctx.db
+      .query("inboxItems")
+      .withIndex("by_organizationId_and_userId_and_readAt_and_createdAt", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("userId", userId)
+          .gt("readAt", 0)
+      )
+      .order("desc")
+      .filter((q) => q.eq(q.field("archivedAt"), undefined));
   }
   if (filter === "archived") {
     return ctx.db
@@ -294,7 +329,11 @@ const toView = async (
 
 const EMPTY_PAGE = { page: [], isDone: true, continueCursor: "" };
 
-/** The viewer's inbox, newest first, one filter at a time (paginated). */
+/**
+ * The viewer's inbox, newest first, one filter at a time (paginated). `open`
+ * and the kind filters are capped lists of what still needs attention, so
+ * they come back as a single final page.
+ */
 export const list = query({
   args: {
     filter: inboxFilterValidator,
@@ -309,14 +348,22 @@ export const list = query({
     if (paginationOpts.numItems > INBOX_PAGE_MAX) {
       throw new ConvexError(`Ask for at most ${INBOX_PAGE_MAX} items.`);
     }
+    const kind = kindOfFilter[filter];
+    const isOpenView = filter === "open" || kind !== undefined;
     // Bound each page's reads; a short page comes back with a splitCursor.
-    const result = await orderedRows(ctx, actor, filter).paginate({
-      ...paginationOpts,
-      maximumRowsRead: Math.min(
-        paginationOpts.maximumRowsRead ?? INBOX_PAGE_MAX,
-        INBOX_PAGE_MAX
-      ),
-    });
+    const result = isOpenView
+      ? {
+          page: await needsAttentionRows(ctx, actor, kind),
+          isDone: true,
+          continueCursor: "",
+        }
+      : await orderedRows(ctx, actor, filter).paginate({
+          ...paginationOpts,
+          maximumRowsRead: Math.min(
+            paginationOpts.maximumRowsRead ?? INBOX_PAGE_MAX,
+            INBOX_PAGE_MAX
+          ),
+        });
     const members = await workspaceMembers(ctx, actor.organizationId);
     const views = await Promise.all(
       result.page.map((row) => toView(ctx, row, members))
@@ -336,7 +383,7 @@ export const counts = query({
     const byKind = { approval: 0, mention: 0, review: 0, failure: 0 };
     const actor = await threadReader(ctx);
     if (!actor) {
-      return { unread: 0, approvalsPending: 0, byKind };
+      return { unread: 0, approvalsPending: 0, open: 0, byKind };
     }
     const { organizationId, userId } = actor;
     const [unread, pending] = await Promise.all([
@@ -358,10 +405,20 @@ export const counts = query({
     // Resolved rows (answered approvals, recovered failures) need nothing;
     // older ones may predate resolve-implies-read, so they never count.
     const open = unread.filter((row) => row.resolvedAt === undefined);
-    for (const row of open) {
+    // Default view: unread open rows, plus pending approvals already read.
+    const openRows = new Map(open.map((row) => [row._id, row]));
+    for (const row of pending) {
+      openRows.set(row._id, row);
+    }
+    for (const row of openRows.values()) {
       byKind[row.kind] += 1;
     }
-    return { unread: open.length, approvalsPending: pending.length, byKind };
+    return {
+      unread: open.length,
+      approvalsPending: pending.length,
+      open: openRows.size,
+      byKind,
+    };
   },
 });
 

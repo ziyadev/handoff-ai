@@ -2,6 +2,7 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { ParsedLink } from "@handoff/backend/convex/threadLinkParse";
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { memberHandles } from "@handoff/backend/convex/threadModel";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
@@ -139,7 +140,23 @@ const useThreadWrites = (
   const takeOverMutation = useMutation(api.sessions.takeOver);
   const handBackMutation = useMutation(api.sessions.handBack);
   const stopMutation = useMutation(api.sessions.stop);
+  const suspendMutation = useMutation(api.sessions.suspend);
+  const resumeMutation = useMutation(api.sessions.resume);
   const sendAsDriver = useMutation(api.sessions.sendAsDriver);
+  // Optimistic: the picker shows the new mode at once on every `get` of
+  // this thread; a failure rolls it back.
+  const setPermissionModeMutation = useMutation(
+    api.threads.setPermissionMode
+  ).withOptimisticUpdate((store, { threadId: id, mode }) => {
+    for (const { args, value } of store.getAllQueries(api.threads.get)) {
+      if (value?.thread._id === id) {
+        store.setQuery(api.threads.get, args, {
+          ...value,
+          permissionMode: mode,
+        });
+      }
+    }
+  });
 
   /** Posts a message; the new activity's id, or undefined after toasting a failure. */
   const postMessage = useCallback(
@@ -177,6 +194,17 @@ const useThreadWrites = (
       );
     },
     [setThreadStatus, threadId]
+  );
+  const setPermissionMode = useCallback(
+    (mode: PermissionMode) => {
+      if (!threadId) {
+        return;
+      }
+      setPermissionModeMutation({ threadId, mode }).catch((error: unknown) =>
+        reportError(error, "Couldn't change the permission mode. Try again.")
+      );
+    },
+    [setPermissionModeMutation, threadId]
   );
   const linkToThread = useCallback(
     async (link: ParsedLink): Promise<boolean> => {
@@ -263,6 +291,24 @@ const useThreadWrites = (
       ),
     [onSession, stopMutation]
   );
+  const suspendSession = useCallback(
+    (agentId: string) =>
+      onSession(
+        agentId,
+        (sessionId) => suspendMutation({ sessionId }),
+        "Couldn't pause the session."
+      ),
+    [onSession, suspendMutation]
+  );
+  const resumeSession = useCallback(
+    (agentId: string) =>
+      onSession(
+        agentId,
+        (sessionId) => resumeMutation({ sessionId }),
+        "Couldn't start the session."
+      ),
+    [onSession, resumeMutation]
+  );
   const driveSession = useCallback(
     (agentId: string, text: string) =>
       onSession(
@@ -280,8 +326,11 @@ const useThreadWrites = (
     postMessage,
     resolveApproval,
     restoreThreadLink,
+    resumeSession,
+    setPermissionMode,
     setStatus,
     stopSession,
+    suspendSession,
     takeOver,
     unlinkFromThread,
   };
@@ -634,6 +683,8 @@ export const useThreadState = (key: string) => {
     mapId,
     mentionablePeople,
     participants,
+    /** The permission mode the orchestrator's tools enforce on this thread. */
+    permissionMode: bundle?.permissionMode,
     /** Timeline still loading (the header can already render). */
     timelinePending: timeline === undefined,
     runsFor,

@@ -1435,3 +1435,37 @@
   color: var(--fg-2);
   background-image: none;
 }
+
+/* Streaming reply (thread timeline draft): a soft caret after the last line.
+   It holds still under reduced motion. */
+@keyframes draft-caret {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.draft-caret > :last-child::after {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  content: "";
+  background: var(--fg-3);
+  border-radius: 1px;
+  animation: draft-caret 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draft-caret > :last-child::after {
+    animation: none !important;
+  }
+}
+
+[data-motion="reduce"] .draft-caret > :last-child::after {
+  animation: none !important;
+}

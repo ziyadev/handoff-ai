@@ -327,7 +327,7 @@ export const liveIndex = (
   new Map(
     (rows ?? []).map((row) => [
       liveRowKey(row.threadId, row.agentKey),
-      row.live,
+      row.draft ? { ...row.live, draft: row.draft } : row.live,
     ])
   );
 

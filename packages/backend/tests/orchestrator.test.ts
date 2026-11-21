@@ -85,12 +85,12 @@ const baseContext = (overrides: Partial<TurnContext> = {}): TurnContext => ({
     repoFullName: "acme/shop",
     budgetLimitUsd: 10,
     costUsd: 2.5,
+    permission: { mode: "acceptEdits", explicit: false },
   },
   lead: {
     key: "handoff",
     name: "Handoff",
     charter: "Triages and delegates.",
-    autonomy: "ask",
     scope: ["Triage"],
   },
   roles: [
@@ -160,6 +160,7 @@ describe("buildTurnContext", () => {
     const text = buildTurnContext(baseContext());
     expect(text).toContain('Thread HND-7 "Checkout crash". Status In progress');
     expect(text).toContain("You are @handoff");
+    expect(text).toContain("Permission mode: Auto-accept edits.");
     expect(text).toContain("request_approval before opening a pull request");
     expect(text).toContain("$2.50 of $10.00 spent, $7.50 left");
     expect(text).toContain("- investigator (Investigator)");
@@ -192,15 +193,48 @@ describe("buildTurnContext", () => {
     expect(lines.at(-1)?.endsWith("…")).toBe(true);
   });
 
-  test("suggest autonomy asks before delegating", () => {
+  test("Ask before edits asks before delegating; Plan mode says no side effects", () => {
     const context = baseContext();
     const text = buildTurnContext({
       ...context,
-      lead: { ...context.lead, autonomy: "suggest" },
+      thread: {
+        ...context.thread,
+        permission: { mode: "default", explicit: true },
+      },
     });
+    expect(text).toContain("Permission mode: Ask before edits.");
     expect(text).toContain(
       "Before you delegate any work, call request_approval"
     );
+    const plan = buildTurnContext({
+      ...context,
+      thread: {
+        ...context.thread,
+        permission: { mode: "plan", explicit: true },
+      },
+    });
+    expect(plan).toContain("Permission mode: Plan mode. no side effects");
+  });
+
+  test("Bypass from autonomy still asks before merging; an explicit Bypass doesn't", () => {
+    const context = baseContext();
+    const derived = buildTurnContext({
+      ...context,
+      thread: {
+        ...context.thread,
+        permission: { mode: "bypassPermissions", explicit: false },
+      },
+    });
+    expect(derived).toContain("Merging still needs its own approved");
+    const explicit = buildTurnContext({
+      ...context,
+      thread: {
+        ...context.thread,
+        permission: { mode: "bypassPermissions", explicit: true },
+      },
+    });
+    expect(explicit).not.toContain("Merging still needs");
+    expect(explicit).toContain("merge (CI must still pass)");
   });
 
   test("formats new events as the user message", () => {
@@ -282,7 +316,7 @@ describe("tool error handling", () => {
         });
       },
       query: () => ({
-        autonomy: "ask",
+        policy: "allow",
         approved: false,
         pendingApproval: false,
         repositoryId: null,
@@ -305,11 +339,38 @@ describe("tool error handling", () => {
     ).toBe("@fixer's session has ended.");
   });
 
-  test("suggest autonomy refuses to delegate without an approval", async () => {
+  test("Plan mode refuses delegate and message_worker without side effects", async () => {
+    const calls: FakeCalls = { mutations: [] };
+    const ctx = fakeCtx(calls, {
+      query: (name) =>
+        name === "orchestratorContext:workerMessageGate"
+          ? "This thread is in Plan mode, so messaging is off."
+          : {
+              policy: "refuse",
+              refusal: "This thread is in Plan mode, so delegating is off.",
+              approved: false,
+              pendingApproval: false,
+              repositoryId: null,
+            },
+    });
+    const delegated = await runTool("delegate", ctx, scopeFor(), {
+      role: "fixer",
+      task: "Fix it",
+    });
+    expect(delegated.ok === false && delegated.error).toContain("Plan mode");
+    const messaged = await runTool("message_worker", ctx, scopeFor(), {
+      agent: "@fixer",
+      text: "Change the guard",
+    });
+    expect(messaged.ok === false && messaged.error).toContain("Plan mode");
+    expect(calls.mutations).toHaveLength(0);
+  });
+
+  test("Ask before edits refuses to delegate without an approval", async () => {
     const calls: FakeCalls = { mutations: [] };
     const ctx = fakeCtx(calls, {
       query: () => ({
-        autonomy: "suggest",
+        policy: "approval",
         approved: false,
         pendingApproval: false,
         repositoryId: null,
@@ -329,6 +390,7 @@ describe("tool error handling", () => {
     const ctx = fakeCtx(calls, {
       query: () => ({
         sessionId: "s1",
+        roleGate: false,
         needsApproval: true,
         approved: false,
         pendingApproval: true,

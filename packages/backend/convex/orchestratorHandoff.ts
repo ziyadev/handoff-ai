@@ -22,6 +22,7 @@ import type { HandoffGrant } from "./mcpGrants";
 import { handoffToolAllowed } from "./mcpGrants";
 import { teamReader } from "./teamAccess";
 import { clipLine } from "./threadModel";
+import { planModeRefusal } from "./threadPermissions";
 
 // The orchestrator's door to the Handoff workspace tools
 // (docs/handoff-mcp-design.md section 4): two meta-tools instead of ~45
@@ -31,7 +32,8 @@ import { clipLine } from "./threadModel";
 // - handoff_call({ tool, input }) runs one tool through callHandoffTool with
 //   an orchestrator actor. Reads run at once. Writes are previewed on the
 //   server; unless the policy lets them run (none, or `approval` while the
-//   orchestrator is autonomous with a `write` grant) they file a
+//   thread's permission mode is Bypass permissions with a `write` grant)
+//   they file a
 //   `workspace_change` approval carrying the tool, input and diff. When a
 //   member who holds the tool's capability approves, `applyApproved` applies
 //   it as them (stale revision -> conflict), posts one event and wakes the
@@ -192,10 +194,12 @@ export const isNoopPreview = (preview: ChangePreview): boolean =>
 
 /** Per-turn access to the Handoff tools (from the turn context). */
 export interface HandoffAccess {
-  /** The acting orchestrator is `autonomous`. */
+  /** The thread's permission mode runs workspace writes without approval. */
   autonomous: boolean;
   grant: HandoffGrant;
   organizationId: string;
+  /** Plan mode: every workspace write is refused. */
+  planMode?: boolean;
   /** The current thread's key ("HND-12"), for thread-scoped tools. */
   threadKey: string;
 }
@@ -352,6 +356,9 @@ export const runHandoffWrite = async (
   rawInput: unknown,
   options: { autonomous: boolean; legacyRole?: string }
 ): Promise<Record<string, unknown>> => {
+  if (scope.handoff.planMode) {
+    return refuse(planModeRefusal("changing the workspace"));
+  }
   const input = parseInput(tool, rawInput);
   const previewed = await callHandoffTool(
     ctx,

@@ -90,6 +90,9 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Sends a real prompt on a member's own harness plan; run it from Settings > Harnesses.",
   "harnesses:refreshConnections":
     "Re-checks a member's own harness logins (their plan, their tokens); UI-driven.",
+  "harnesses:refreshRemoteControlLogin":
+    "Re-checks a member's own claude.ai login for Remote Control; UI-driven.",
+  "harnesses:disconnectRemoteControl": CASCADE,
   "integrations:startAuthorization": SECRET,
   "integrations:cancelAuthRequest": SECRET,
   "integrationTools:refreshTools":
@@ -102,6 +105,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Seeds the default team on first visit; no agent use case.",
   "threads:resolveApproval": HUMAN_LOOP,
   "threads:sendMessage": HUMAN_LOOP,
+  "threads:setPermissionMode":
+    "A thread's permission mode is what people allow its orchestrators; an agent must never change its own.",
   "threads:addLink":
     "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
   "threads:removeLink":
@@ -112,6 +117,10 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "sessions:handBack": HUMAN_LOOP,
   "sessions:sendAsDriver": HUMAN_LOOP,
   "sessions:stop": HUMAN_LOOP,
+  "sessions:suspend": HUMAN_LOOP,
+  "sessions:resume": HUMAN_LOOP,
+  "sessions:startRemoteControl": HUMAN_LOOP,
+  "sessions:stopRemoteControl": HUMAN_LOOP,
   "repositories:remove": CASCADE,
   "repositories:disconnectInstallation": CASCADE,
   "integrations:disconnect": CASCADE,

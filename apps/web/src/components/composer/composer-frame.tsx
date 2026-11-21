@@ -4,7 +4,6 @@ import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { ContextRing } from "#/components/composer/context-ring.tsx";
-import { PermissionModePicker } from "#/components/composer/permission-mode-picker.tsx";
 import type { ComposerAttachment } from "#/components/composer/use-attachments.ts";
 import {
   fileExtension,
@@ -464,28 +463,22 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
   action: string;
   /** Thread/session context usage; shows the ring next to send. */
   contextUsage?: ContextUsage;
-  /** Hides the permission-mode picker (it is on by default). */
-  hidePermissionMode?: boolean;
   /** Quiet content before the pickers (e.g. the keyboard hint). */
   hint?: ReactNode;
-  /** Shows the permission-mode picker disabled with this tooltip. */
-  permissionModeDisabledReason?: string;
 }
 
-/** Right end of the footer: permission mode, optional context ring, send. */
+/**
+ * Right end of the footer: optional context ring, send. The permission mode
+ * lives in the docked footer strip (ComposerStrip).
+ */
 export const ComposerSubmit = ({
   action,
   contextUsage,
   hint,
-  hidePermissionMode = false,
-  permissionModeDisabledReason,
   ...send
 }: ComposerSubmitProps) => (
   <span className="ml-auto flex items-center gap-1 pl-2">
     {hint}
-    {hidePermissionMode ? null : (
-      <PermissionModePicker disabledReason={permissionModeDisabledReason} />
-    )}
     {contextUsage ? <ContextRing usage={contextUsage} /> : null}
     <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
   </span>

@@ -10,7 +10,9 @@ import {
   HISTORY_PART_MAX,
   invalidToolInputText,
   messagesChars,
+  ORCHESTRATOR_TEMPERATURE,
   openRouterModelSettings,
+  orchestratorTemperature,
   prepareHistory,
   refuseInvalidToolCall,
   rewriteToolError,
@@ -318,6 +320,15 @@ describe("model settings", () => {
     expect(openRouterModelSettings("anthropic/claude-haiku-5.5")).toEqual({
       cache_control: { type: "ephemeral" },
     });
+  });
+
+  test("Claude gets no temperature (its endpoints don't support it)", () => {
+    expect(orchestratorTemperature("z-ai/glm-5.3")).toBe(
+      ORCHESTRATOR_TEMPERATURE
+    );
+    expect(
+      orchestratorTemperature("anthropic/claude-opus-5.5")
+    ).toBeUndefined();
   });
 
   test("Claude's static prompt gets a cache breakpoint; others stay plain", () => {

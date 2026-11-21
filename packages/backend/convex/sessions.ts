@@ -5,10 +5,17 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { deleteSessionTokens } from "./apiTokens";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
+import { hasRemoteControlLogin, markRemoteControlReconnect } from "./harnesses";
 import { runErrorSummary, runLabel } from "./harnessModels";
 import { notifySessionFailed } from "./inboxNotify";
 import { wakeOwner } from "./orchestratorWake";
-import type { RunEvent, RunItem, RunResult, TurnCommit } from "./runProtocol";
+import type {
+  RemoteControlEndReason,
+  RunEvent,
+  RunItem,
+  RunResult,
+  TurnCommit,
+} from "./runProtocol";
 import { runEventArgs } from "./runProtocol";
 import schema from "./schema";
 import {
@@ -36,6 +43,7 @@ import {
   clampSummary,
   clipLine,
   HUMAN_MESSAGE_MAX,
+  isRemoteControlLive,
   isTerminalSession,
   MAX_LIST_SESSIONS,
   MAX_SESSION_ITEMS_READ,
@@ -55,8 +63,9 @@ import {
 } from "./workerReports";
 
 // Harness sessions (one worker's run). Reads: any member. Driving (take over,
-// hand back, driver messages, stop): `thread:handoff`. `applyRunEvent` applies
-// the runtime Worker's run callback (harnessCallback.ts, `kind: "run"`).
+// hand back, driver messages, stop, suspend, resume, Continue in Claude):
+// `thread:handoff`. `applyRunEvent` applies the runtime Worker's run callback
+// (harnessCallback.ts, `kind: "run"`).
 
 const ACTIVITY_MAX = 120;
 const ERROR_MAX = 500;
@@ -337,6 +346,52 @@ const lastDriverMessage = async (
   return last?.type === "message" ? last.text : null;
 };
 
+/**
+ * While Remote Control is live only the person connected may end it (or
+ * hand the session back): it runs under their own claude.ai login.
+ */
+const requireRemoteControlOwner = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  actorUserId: string
+) => {
+  const rc = session.remoteControl;
+  if (!(rc && isRemoteControlLive(session)) || rc.userId === actorUserId) {
+    return;
+  }
+  const name = await memberName(ctx, session.organizationId, rc.userId);
+  throw threadError(
+    "conflict",
+    `${name} has this session open in Claude Code. Only they can end it.`
+  );
+};
+
+/**
+ * Marks Remote Control `ending` and asks the runtime to stop it (again, if
+ * it was already ending: the runtime call is idempotent and only its
+ * confirmation or callback ends it here).
+ */
+const requestRemoteControlStop = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+) => {
+  const rc = session.remoteControl;
+  if (!(rc && isRemoteControlLive(session))) {
+    return;
+  }
+  if (rc.status !== "ending") {
+    await ctx.db.patch("sessions", session._id, {
+      remoteControl: { ...rc, status: "ending" },
+      updatedAt: Date.now(),
+    });
+  }
+  await ctx.scheduler.runAfter(0, internal.threadRuns.stopRemoteControlRun, {
+    sessionId: session._id,
+    startedAt: rc.startedAt,
+    attempt: 0,
+  });
+};
+
 /** A human drives the session: their messages go straight to the CLI. */
 export const takeOver = mutation({
   args: { sessionId: v.id("sessions") },
@@ -398,6 +453,9 @@ export const handBack = mutation({
     if (session.driver.kind !== "human") {
       return null;
     }
+    // Live Remote Control: only its person hands back, and it ends.
+    await requireRemoteControlOwner(ctx, session, actor.userId);
+    await requestRemoteControlStop(ctx, session);
     const driverId = session.driver.userId;
     const driverCommits = session.driverCommits ?? [];
     await ctx.db.patch("sessions", session._id, {
@@ -467,6 +525,12 @@ export const sendAsDriver = mutation({
     if (result === "ended") {
       throw threadError("conflict", "This session has ended.");
     }
+    if (result === "remote-control") {
+      throw threadError(
+        "conflict",
+        "This session is open in Claude Code. Continue there, or end Remote Control first."
+      );
+    }
     if (result === "not-started") {
       throw threadError(
         "unavailable",
@@ -493,6 +557,214 @@ export const stop = mutation({
   },
 });
 
+// ---- Suspend / resume -------------------------------------------------------------
+
+const SUSPENDED_ACTIVITY = "Paused (workspace saved)";
+
+/**
+ * Pauses a session: the runtime kills a running turn, saves the workspace
+ * and the CLI conversation to R2 and frees the container. Not terminal: a
+ * resume or any message brings it back with its context. Idempotent.
+ */
+export const suspend = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const actor = await requireSessionDriver(ctx);
+    const { session, thread } = await loadDriven(
+      ctx,
+      sessionId,
+      actor.organizationId
+    );
+    if (isTerminalSession(session.state)) {
+      throw threadError("conflict", "This session has ended.");
+    }
+    if (session.state === "suspended") {
+      return null;
+    }
+    if (isRemoteControlLive(session)) {
+      throw threadError(
+        "conflict",
+        "This session is open in Claude Code. End Remote Control before pausing it."
+      );
+    }
+    if (!(session.runnerName && session.runAsUserId)) {
+      throw threadError(
+        "unavailable",
+        "The session is still starting. Try again in a moment."
+      );
+    }
+    const wasRunning = session.state === "running";
+    const now = Date.now();
+    await ctx.db.patch("sessions", session._id, {
+      state: "suspended",
+      suspendedAt: now,
+      suspendReason: "manual",
+      suspendedBy: actor.userId,
+      updatedAt: now,
+    });
+    const agent = await sessionAgent(ctx, session);
+    if (agent && session.driver.kind === "agent") {
+      await setAgentStatus(ctx, agent, "paused", SUSPENDED_ACTIVITY);
+    }
+    await ctx.scheduler.runAfter(0, internal.threadRuns.suspendRun, {
+      sessionId: session._id,
+    });
+    await postEvent(ctx, thread, {
+      actorId: userKey(actor.userId),
+      kind: "status",
+      text: `paused @${session.agentKey}'s session`,
+    });
+    if (wasRunning && session.driver.kind === "agent") {
+      // Its turn was cut: no turn-finished wake will come.
+      await wakeOwner(ctx, thread._id, session.agentKey, {
+        kind: "worker-suspended",
+        text: `A person paused @${session.agentKey}'s session mid-turn; its workspace is saved and they will start it again when ready (the cut turn re-runs then if it hadn't started). You can't message it while it is paused: wait for them, or delegate work that can't wait (it goes to a new worker).`,
+        payload: { sessionId: session._id, agentKey: session.agentKey },
+      });
+    }
+    return null;
+  },
+});
+
+const RESTARTING_ACTIVITY = "Restarting";
+
+/**
+ * Whether a finished or failed session can be reopened: it ran in the
+ * runtime (runner + run-as user) and it is its agent's newest session in
+ * the thread (a newer one is the one to continue).
+ */
+const requireReopenable = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+) => {
+  if (!(session.runnerName && session.runAsUserId)) {
+    throw threadError(
+      "conflict",
+      "This session never started, so it can't be restarted."
+    );
+  }
+  const siblings = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_agentKey", (q) =>
+      q.eq("threadId", session.threadId).eq("agentKey", session.agentKey)
+    )
+    .take(MAX_LIST_SESSIONS);
+  const newer = siblings.some(
+    (other) => other._id !== session._id && other.startedAt > session.startedAt
+  );
+  if (newer) {
+    throw threadError(
+      "conflict",
+      `@${session.agentKey} has a newer session. Restart that one instead.`
+    );
+  }
+};
+
+/**
+ * Reopens a finished / failed session (the runtime restores its kept
+ * workspace and conversation, or clones the branch and starts a new
+ * conversation): `waiting`, end fields cleared, the agent active again,
+ * a timeline event. Returns the reopened document.
+ */
+const reopenSession = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  thread: Doc<"threads">,
+  actorUserId: string
+): Promise<Doc<"sessions">> => {
+  await requireReopenable(ctx, session);
+  const now = Date.now();
+  await ctx.db.patch("sessions", session._id, {
+    state: "waiting",
+    endedAt: undefined,
+    endReason: undefined,
+    error: undefined,
+    suspendedAt: undefined,
+    suspendReason: undefined,
+    suspendedBy: undefined,
+    reopenPending: true,
+    updatedAt: now,
+  });
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    if (agent.sessionId !== session._id) {
+      await ctx.db.patch("threadAgents", agent._id, { sessionId: session._id });
+    }
+    await setAgentStatus(ctx, agent, "working", RESTARTING_ACTIVITY);
+  }
+  await postEvent(ctx, thread, {
+    actorId: userKey(actorUserId),
+    kind: "status",
+    text: `restarted @${session.agentKey}'s session`,
+  });
+  return (await ctx.db.get("sessions", session._id)) ?? session;
+};
+
+/**
+ * Brings a session back (state `waiting`). Suspended: its container is
+ * restored. Finished or failed: reopened when it is its agent's newest
+ * session in the thread and it ran in the runtime (see `reopenSession`).
+ * Idempotent for a session that is already live.
+ */
+export const resume = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const actor = await requireSessionDriver(ctx);
+    const { session, thread } = await loadDriven(
+      ctx,
+      sessionId,
+      actor.organizationId
+    );
+    if (isTerminalSession(session.state)) {
+      await reopenSession(ctx, session, thread, actor.userId);
+      await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
+        sessionId: session._id,
+      });
+      return null;
+    }
+    if (session.state !== "suspended") {
+      return null;
+    }
+    await ctx.db.patch("sessions", session._id, {
+      state: "waiting",
+      suspendedAt: undefined,
+      suspendReason: undefined,
+      suspendedBy: undefined,
+      updatedAt: Date.now(),
+    });
+    await restoreAgentAfterResume(ctx, session);
+    await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
+      sessionId: session._id,
+    });
+    await postEvent(ctx, thread, {
+      actorId: userKey(actor.userId),
+      kind: "status",
+      text: `resumed @${session.agentKey}'s session`,
+    });
+    return null;
+  },
+});
+
+/** The agent's line after a resume (only if the suspend set it). */
+const restoreAgentAfterResume = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+) => {
+  const agent = await sessionAgent(ctx, session);
+  if (agent?.status !== "paused") {
+    return;
+  }
+  if (session.driver.kind === "human") {
+    await setAgentStatus(ctx, agent, "paused", "Waiting for its driver");
+    return;
+  }
+  if (agent.activity === SUSPENDED_ACTIVITY) {
+    await setAgentStatus(ctx, agent, "done", "Resumed");
+  }
+};
+
 // ---- Runtime callback ----------------------------------------------------------------
 
 const RAW_ERROR_MAX = 4000;
@@ -505,10 +777,26 @@ const EXIT_CODE = /exited with code (?<code>-?\d+)/u;
  * in its transcript); the agent, the timeline event and the orchestrator get
  * one short sentence (harnessModels.summarizeRunError).
  */
-/** A session that ended: its MCP session tokens and any unposted report go. */
+/**
+ * A session that ended: its MCP session tokens and any unposted report go,
+ * and a Remote Control still marked on is closed (the runtime ends it with
+ * the container).
+ */
 const endWorkerAccess = async (ctx: MutationCtx, session: Doc<"sessions">) => {
   await deleteSessionTokens(ctx, session._id);
   await clearPendingReports(ctx, session._id);
+  const rc = session.remoteControl;
+  if (rc && isRemoteControlLive(session)) {
+    await ctx.db.patch("sessions", session._id, {
+      remoteControl: {
+        ...rc,
+        status: "ended",
+        endedAt: Date.now(),
+        endReason: "session-ended",
+        url: undefined,
+      },
+    });
+  }
 };
 
 export const failSession = async (
@@ -527,6 +815,12 @@ export const failSession = async (
     updatedAt: now,
     endedAt: now,
   });
+  if (session.runnerName && session.runAsUserId) {
+    // The runtime frees the container and drops any suspend snapshot.
+    await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
+      sessionId: session._id,
+    });
+  }
   if (raw !== summary) {
     const code = EXIT_CODE.exec(raw)?.groups?.code;
     await appendSessionItems(ctx, session, [
@@ -908,12 +1202,14 @@ interface RunContext {
 
 const applyProgress = async (ctx: MutationCtx, run: RunContext) => {
   const { agent, session, event } = run;
+  // A suspended session's killed turn may still flush its last items.
+  const suspended = session.state === "suspended";
   await ctx.db.patch("sessions", session._id, {
     ...run.cli,
-    state: "running",
+    ...(suspended ? {} : { state: "running" as const }),
     updatedAt: Date.now(),
   });
-  if (!agent || session.driver.kind !== "agent") {
+  if (!agent || session.driver.kind !== "agent" || suspended) {
     return;
   }
   const fallback = event.event === "started" ? "Working" : agent.activity;
@@ -926,6 +1222,9 @@ const applyProgress = async (ctx: MutationCtx, run: RunContext) => {
 };
 
 const applyStopped = async (ctx: MutationCtx, run: RunContext) => {
+  if (run.session.reopenPending) {
+    return; // The stop before the reopen, reported late.
+  }
   const now = Date.now();
   await endWorkerAccess(ctx, run.session);
   await ctx.db.patch("sessions", run.session._id, {
@@ -937,6 +1236,313 @@ const applyStopped = async (ctx: MutationCtx, run: RunContext) => {
   });
   if (run.agent && run.agent.status !== "error") {
     await setAgentStatus(ctx, run.agent, "done", "Stopped");
+  }
+};
+
+/**
+ * The runtime saved the session away (manual suspend confirmed, or its idle
+ * watchdog). Idle suspends leave the agent's line alone.
+ */
+const applySuspended = async (ctx: MutationCtx, run: RunContext) => {
+  const { session } = run;
+  const now = Date.now();
+  await ctx.db.patch("sessions", session._id, {
+    ...run.cli,
+    state: "suspended",
+    suspendedAt: session.suspendedAt ?? now,
+    suspendReason: session.suspendReason ?? run.event.reason ?? "idle",
+    updatedAt: now,
+  });
+};
+
+/** The runtime woke the session (resume or a message): idle until a turn. */
+const applyResumed = async (ctx: MutationCtx, run: RunContext) => {
+  const { session, agent } = run;
+  if (session.reopenPending) {
+    // The runtime took the reopen: a late `stopped` applies again.
+    await ctx.db.patch("sessions", session._id, {
+      ...run.cli,
+      reopenPending: undefined,
+      updatedAt: Date.now(),
+    });
+    if (agent?.activity === RESTARTING_ACTIVITY) {
+      await setAgentStatus(ctx, agent, "done", "Restarted");
+    }
+    return;
+  }
+  if (session.state !== "suspended") {
+    return;
+  }
+  await ctx.db.patch("sessions", session._id, {
+    ...run.cli,
+    state: "waiting",
+    suspendedAt: undefined,
+    suspendReason: undefined,
+    suspendedBy: undefined,
+    updatedAt: Date.now(),
+  });
+  await restoreAgentAfterResume(ctx, session);
+};
+
+// ---- Continue in Claude (Remote Control) ------------------------------------------------
+
+const RC_ACTIVITY = "In Claude Code (Remote Control)";
+/** Sessions scanned for a user's live Remote Control (recently updated). */
+const RC_SCAN_SESSIONS = 200;
+/** Fresh git token for the runtime while Remote Control runs (they last 1 h). */
+const RC_TOKEN_REFRESH_MS = 40 * 60_000;
+const RC_NAME_MAX = 80;
+
+/**
+ * "Continue in Claude": the worker's Claude Code conversation opens in
+ * claude.ai/code (Remote Control) under the caller's own claude.ai login.
+ * Like `takeOver`, the caller becomes the driver (the orchestrator can't
+ * message the worker meanwhile); the runtime refuses while a turn runs.
+ * Watch `session.remoteControl` (`get` / `listForThread`): `starting`, then
+ * `active` with `url`, then `ended` or `error`. Idempotent for the same
+ * person. Errors: `REMOTE_CONTROL_LOGIN_REQUIRED` (sign in with
+ * `harnesses.startLogin({ harnessId: "claude-code", mode:
+ * "remote-control" })`), `REMOTE_CONTROL_UNSUPPORTED` (not Claude Code),
+ * `conflict` (ended, busy, someone else drives), `unavailable` (starting).
+ */
+export const startRemoteControl = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const actor = await requireSessionDriver(ctx);
+    const loaded = await loadDriven(ctx, sessionId, actor.organizationId);
+    const { thread } = loaded;
+    let { session } = loaded;
+    if (session.harnessId !== "claude-code") {
+      throw threadError(
+        "REMOTE_CONTROL_UNSUPPORTED",
+        "Continue in Claude only works for Claude Code workers."
+      );
+    }
+    if (isRemoteControlLive(session)) {
+      if (session.remoteControl?.userId === actor.userId) {
+        return null;
+      }
+      throw threadError(
+        "conflict",
+        "Someone else has this session open in Claude Code."
+      );
+    }
+    if (
+      session.driver.kind === "human" &&
+      session.driver.userId !== actor.userId
+    ) {
+      throw threadError(
+        "conflict",
+        "Someone else is driving this session. Ask them to hand it back."
+      );
+    }
+    if (!(session.runnerName && session.runAsUserId)) {
+      throw threadError(
+        "unavailable",
+        "The session is still starting. Try again in a moment."
+      );
+    }
+    if (session.state === "running") {
+      throw threadError(
+        "conflict",
+        "The worker is busy with a turn. Try again when it is idle."
+      );
+    }
+    const hasLogin = await hasRemoteControlLogin(ctx, {
+      organizationId: actor.organizationId,
+      userId: actor.userId,
+    });
+    if (!hasLogin) {
+      throw threadError(
+        "REMOTE_CONTROL_LOGIN_REQUIRED",
+        "Connect your Claude account for Remote Control first."
+      );
+    }
+    // Finished / failed: reopened here; the runtime reopens it and starts
+    // Remote Control in one go (a fresh conversation if none was kept).
+    if (isTerminalSession(session.state)) {
+      session = await reopenSession(ctx, session, thread, actor.userId);
+    }
+    const now = Date.now();
+    const tookOver = session.driver.kind === "agent";
+    await ctx.db.patch("sessions", session._id, {
+      driver: { kind: "human", userId: actor.userId },
+      ...(tookOver ? { driverCommits: [] } : {}),
+      remoteControl: {
+        status: "starting",
+        userId: actor.userId,
+        startedAt: now,
+        tookOver,
+      },
+      updatedAt: now,
+    });
+    if (tookOver) {
+      await addHumanUser(ctx, thread, actor.userId);
+    }
+    const agent = await sessionAgent(ctx, session);
+    if (agent) {
+      await setAgentStatus(ctx, agent, "paused", "Opening in Claude Code");
+    }
+    await postEvent(ctx, thread, {
+      actorId: userKey(actor.userId),
+      kind: "takeover",
+      text: `continued @${session.agentKey}'s session in Claude Code`,
+    });
+    const name = clipLine(
+      `${threadKey(thread.number)} @${session.agentKey}: ${thread.title}`,
+      RC_NAME_MAX
+    );
+    await ctx.scheduler.runAfter(0, internal.threadRuns.startRemoteControlRun, {
+      sessionId: session._id,
+      driverUserId: actor.userId,
+      name,
+    });
+    return null;
+  },
+});
+
+/**
+ * Ends Remote Control (the runtime types `/exit`, then kills it). The
+ * session stays with its human driver; hand it back as usual. Idempotent.
+ */
+export const stopRemoteControl = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const actor = await requireSessionDriver(ctx);
+    const { session } = await loadDriven(ctx, sessionId, actor.organizationId);
+    await requireRemoteControlOwner(ctx, session, actor.userId);
+    await requestRemoteControlStop(ctx, session);
+    return null;
+  },
+});
+
+/** `harnesses.disconnectRemoteControl`: ends every live run of the user. */
+export const stopRemoteControlsOf = internalMutation({
+  args: { organizationId: v.string(), userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, userId }) => {
+    const recent = await ctx.db
+      .query("sessions")
+      .withIndex("by_organizationId_and_updatedAt", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .order("desc")
+      .take(RC_SCAN_SESSIONS);
+    const live = recent.filter(
+      (session) =>
+        session.remoteControl?.userId === userId && isRemoteControlLive(session)
+    );
+    for (const session of live) {
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of sessions.
+      await requestRemoteControlStop(ctx, session);
+    }
+    return null;
+  },
+});
+
+const RC_END_TEXT: Record<RemoteControlEndReason, string> = {
+  exited: "closed Claude Code",
+  stopped: "ended Remote Control",
+  timeout: "Remote Control reached its time limit",
+  error: "Remote Control failed",
+  "session-ended": "Remote Control ended with the session",
+};
+
+/**
+ * Remote Control ended (runtime callback, or a refused start). The person
+ * keeps driving (they hand back when done, which wakes the orchestrator
+ * with what was pushed); only a start that failed before it ever connected
+ * gives a worker it took over back to its agent. Commits pushed after it
+ * are recorded like a driven turn's.
+ */
+export const endRemoteControl = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  end: {
+    credentialsLost?: boolean;
+    error?: string;
+    errorCode?: string;
+    reason: RemoteControlEndReason;
+    result?: RunResult;
+  }
+) => {
+  const rc = session.remoteControl;
+  if (end.credentialsLost && rc) {
+    await markRemoteControlReconnect(ctx, {
+      organizationId: session.organizationId,
+      userId: rc.userId,
+    });
+  }
+  if (!(rc && isRemoteControlLive(session))) {
+    return;
+  }
+  const now = Date.now();
+  const failed = end.reason === "error";
+  const giveBack = failed && rc.tookOver === true && rc.url === undefined;
+  const branch = end.result?.branch ?? session.branch;
+  await ctx.db.patch("sessions", session._id, {
+    remoteControl: {
+      status: failed ? "error" : "ended",
+      userId: rc.userId,
+      startedAt: rc.startedAt,
+      endedAt: now,
+      endReason: end.reason,
+      ...(end.error ? { error: clipLine(end.error, ERROR_MAX) } : {}),
+      ...(end.errorCode ? { errorCode: end.errorCode } : {}),
+    },
+    ...(giveBack
+      ? { driver: { kind: "agent" as const }, driverCommits: [] }
+      : {}),
+    branch,
+    updatedAt: now,
+  });
+  if (isTerminalSession(session.state)) {
+    return;
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (!thread) {
+    return;
+  }
+  const fresh = (await ctx.db.get("sessions", session._id)) ?? session;
+  if (end.result) {
+    await finishDriverTurn(ctx, fresh, thread, end.result, branch);
+  }
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    if (giveBack || fresh.driver.kind === "agent") {
+      await setAgentStatus(ctx, agent, "done", "Back with its agent");
+    } else {
+      await setAgentStatus(ctx, agent, "paused", "Waiting for its driver");
+    }
+  }
+  await postEvent(ctx, thread, {
+    actorId: userKey(rc.userId),
+    kind: "status",
+    text: `${RC_END_TEXT[end.reason]} for @${session.agentKey}${end.error ? `: ${clipLine(end.error, ERROR_MAX)}` : ""}`,
+  });
+};
+
+const applyRemoteControlStarted = async (ctx: MutationCtx, run: RunContext) => {
+  const { session, event, agent } = run;
+  const rc = session.remoteControl;
+  if (rc?.status !== "starting" || !event.url) {
+    return;
+  }
+  await ctx.db.patch("sessions", session._id, {
+    ...run.cli,
+    remoteControl: { ...rc, status: "active", url: event.url },
+    updatedAt: Date.now(),
+  });
+  // Keeps the runtime's git token fresh for the push after it ends.
+  await ctx.scheduler.runAfter(
+    RC_TOKEN_REFRESH_MS,
+    internal.threadRuns.refreshRemoteControlToken,
+    { sessionId: session._id, startedAt: rc.startedAt }
+  );
+  if (agent) {
+    await setAgentStatus(ctx, agent, "paused", RC_ACTIVITY);
   }
 };
 
@@ -952,6 +1558,15 @@ export const applyRunEventTo = async (
   if (isTerminalSession(session.state)) {
     // Ended elsewhere (e.g. stopped by the orchestrator): drop its MCP token.
     await endWorkerAccess(ctx, session);
+    if (event.event === "remote-control-ended" && event.credentialsLost) {
+      const userId = session.remoteControl?.userId;
+      if (userId) {
+        await markRemoteControlReconnect(ctx, {
+          organizationId: session.organizationId,
+          userId,
+        });
+      }
+    }
     return "ignored";
   }
   const thread = await ctx.db.get("threads", session.threadId);
@@ -984,6 +1599,23 @@ export const applyRunEventTo = async (
     case "failed":
       await ctx.db.patch("sessions", session._id, run.cli);
       await failSession(ctx, session, event.error ?? "The harness run failed.");
+      return "ok";
+    case "suspended":
+      await applySuspended(ctx, run);
+      return "ok";
+    case "resumed":
+      await applyResumed(ctx, run);
+      return "ok";
+    case "remote-control-started":
+      await applyRemoteControlStarted(ctx, run);
+      return "ok";
+    case "remote-control-ended":
+      await endRemoteControl(ctx, session, {
+        reason: event.remoteControlReason ?? "exited",
+        ...(event.credentialsLost ? { credentialsLost: true } : {}),
+        ...(event.error ? { error: event.error } : {}),
+        ...(event.result ? { result: event.result } : {}),
+      });
       return "ok";
     default:
       await applyStopped(ctx, run);

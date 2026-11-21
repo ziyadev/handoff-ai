@@ -16,13 +16,15 @@ import {
   formatTurnUsage,
   guardToolInputs,
   MAX_OUTPUT_TOKENS,
-  ORCHESTRATOR_TEMPERATURE,
   openRouterModelSettings,
+  orchestratorTemperature,
   RECENT_MESSAGES,
   refuseInvalidToolCall,
   turnUsage,
 } from "./orchestratorHistory";
 import {
+  createDraftCapture,
+  createDraftReporter,
   createLiveReporter,
   createTurnClock,
   LIVE_IDLE_LABEL,
@@ -51,6 +53,7 @@ import {
   ORCHESTRATOR_MESSAGE_MAX,
   REPORT_SUMMARY_MAX,
 } from "./threadModel";
+import { permissionGate } from "./threadPermissions";
 
 // One orchestrator turn (docs/threads-runtime-design.md, "Runtime choice"):
 // load the thread's context, add the pending events as a user message to the
@@ -439,16 +442,22 @@ const recordTurnStats = async (
   return costUsd;
 };
 
-/** The turn's Handoff workspace tools access (grant + autonomy). */
-const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined =>
-  setup.context.handoff
+/** The turn's Handoff workspace tools access (grant + permission mode). */
+const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined => {
+  const policy = permissionGate(
+    setup.context.thread.permission,
+    "workspace_write"
+  );
+  return setup.context.handoff
     ? {
         grant: setup.context.handoff,
-        autonomous: setup.context.lead.autonomy === "autonomous",
+        autonomous: policy === "allow",
+        planMode: policy === "refuse",
         organizationId: setup.organizationId,
         threadKey: setup.context.thread.key,
       }
     : undefined;
+};
 
 /**
  * Runs one orchestrator turn on `events`: the lead's, or the specialist
@@ -507,6 +516,17 @@ export const runOrchestratorTurn = async (
   });
   const showStep = (phase: "thinking" | "tool", line: string) =>
     visible ? live.report(phase, line) : Promise.resolve();
+  // The reply streaming in (orchestratorLive.ts createDraftCapture), written
+  // to the agent's live row so people watch it being written.
+  const drafts = createDraftReporter({
+    write: async (draft) => {
+      await ctx.runMutation(internal.threadOps.setDraft, {
+        threadId,
+        agentKey: setup.specialistKey,
+        draft,
+      });
+    },
+  });
   const clock = createTurnClock({
     onIdle: () => {
       showStep("thinking", LIVE_IDLE_LABEL).catch(() => undefined);
@@ -523,6 +543,7 @@ export const runOrchestratorTurn = async (
       return visible ? live.tool(name, input) : Promise.resolve();
     },
     turn: newTurnState(),
+    beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
     handoff: handoffAccessOf(setup),
     describeState: async () => {
@@ -571,9 +592,20 @@ export const runOrchestratorTurn = async (
   const doneSteps: StepResult<ToolSet>[] = [];
   let finished = false;
   const label = setup.specialistKey ? ` (@${setup.specialistKey})` : "";
+  const captureDraft = createDraftCapture({
+    reporter: drafts,
+    canShow: () => scope.turn.posted === 0 && !scope.turn.reportId,
+    onWriting: () => {
+      visible = true;
+      live.tool("post_message", {}).catch(() => undefined);
+    },
+  });
   try {
-    const generate = async (prompt: string) =>
-      await agent.generateText(
+    const generate = async (prompt: string) => {
+      // Streamed so the reply can be shown as it's written; the stream's own
+      // errors (an error part, an abort) are rethrown like generateText's.
+      let streamError: { error: unknown } | undefined;
+      const result = await agent.streamText(
         ctx,
         { threadId: agentThreadId },
         {
@@ -587,7 +619,7 @@ export const runOrchestratorTurn = async (
           // [token cost] bounded output; malformed calls get a short error
           // instead of their raw input; this turn's own steps are clipped.
           maxOutputTokens: MAX_OUTPUT_TOKENS,
-          temperature: ORCHESTRATOR_TEMPERATURE,
+          temperature: orchestratorTemperature(slug),
           repairToolCall: refuseInvalidToolCall,
           prepareStep: ({ messages, initialMessages, stepNumber }) => {
             const clipped = clipTurnMessages(messages, initialMessages.length);
@@ -616,8 +648,29 @@ export const runOrchestratorTurn = async (
             clock.step();
             await showStep("thinking", LIVE_THINKING_LABEL);
           },
+          onChunk: ({ chunk }) => {
+            captureDraft(chunk);
+          },
+          onError: ({ error }) => {
+            streamError ??= { error };
+          },
         }
       );
+      await result.consumeStream();
+      // Checked before reading the result: a failed stream resolves `steps`
+      // with the steps before the error (or rejects with a generic "no
+      // output" error), which would hide the real cause.
+      if (clock.signal.aborted) {
+        throw clock.signal.reason;
+      }
+      if (streamError) {
+        throw streamError.error;
+      }
+      const steps = await result.steps;
+      const text = await result.text;
+      await drafts.flush();
+      return { steps, text };
+    };
     await showStep("thinking", LIVE_START_LABEL);
     const first = await generate(formatEvents(events, now));
     const steps = [...first.steps];
@@ -650,6 +703,7 @@ export const runOrchestratorTurn = async (
     });
   } finally {
     clock.dispose();
+    await drafts.seal();
     // [token cost] usage stats; a failed turn still pays for its steps.
     costUsd = await recordTurnStats(ctx, {
       threadId,

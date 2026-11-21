@@ -17,6 +17,8 @@ import type {
   ThreadStatus,
 } from "./threadModel";
 import {
+  isManuallySuspended,
+  isRemoteControlLive,
   isTerminalSession,
   MAX_HUMAN_USERS,
   MAX_THREAD_AGENTS,
@@ -657,13 +659,21 @@ export const memberName = async (
 
 // ---- Session follow-ups ---------------------------------------------------------------------
 
-export type ForwardResult = "ended" | "human-driving" | "not-started" | "sent";
+export type ForwardResult =
+  | "ended"
+  | "human-driving"
+  | "not-started"
+  | "paused"
+  | "remote-control"
+  | "sent";
 
 /**
  * Sends `text` to a session as a follow-up turn: transcript `message` item
  * (by `authorKey`), session back to running, then `/run/message`
  * (threadRuns.messageRun). `asDriver` sends even while a human drives (the
  * human's own messages); otherwise a human-driven session is left alone.
+ * Nobody sends while the conversation is open in Claude Code (Remote
+ * Control): it is driven from claude.ai until that ends.
  */
 export const forwardToSession = async (
   ctx: MutationCtx,
@@ -673,8 +683,14 @@ export const forwardToSession = async (
   if (isTerminalSession(session.state)) {
     return "ended";
   }
+  if (isRemoteControlLive(session)) {
+    return "remote-control";
+  }
   if (session.driver.kind === "human" && !input.asDriver) {
     return "human-driving";
+  }
+  if (isManuallySuspended(session) && !input.asDriver) {
+    return "paused";
   }
   if (!session.runnerName) {
     return "not-started";
@@ -682,8 +698,12 @@ export const forwardToSession = async (
   await appendSessionItems(ctx, session, [
     { type: "message", authorId: input.authorKey, text: input.text },
   ]);
+  // A suspended session wakes up: the runtime restores it for this turn.
   await ctx.db.patch("sessions", session._id, {
     state: "running",
+    suspendedAt: undefined,
+    suspendReason: undefined,
+    suspendedBy: undefined,
     updatedAt: Date.now(),
   });
   if (session.driver.kind === "agent") {

@@ -123,6 +123,7 @@ import type * as threadDispatch from "../threadDispatch.js";
 import type * as threadLinkParse from "../threadLinkParse.js";
 import type * as threadModel from "../threadModel.js";
 import type * as threadOps from "../threadOps.js";
+import type * as threadPermissions from "../threadPermissions.js";
 import type * as threadPresence from "../threadPresence.js";
 import type * as threadRoleOverrides from "../threadRoleOverrides.js";
 import type * as threadRuns from "../threadRuns.js";
@@ -255,6 +256,7 @@ declare const fullApi: ApiFromModules<{
   threadLinkParse: typeof threadLinkParse;
   threadModel: typeof threadModel;
   threadOps: typeof threadOps;
+  threadPermissions: typeof threadPermissions;
   threadPresence: typeof threadPresence;
   threadRoleOverrides: typeof threadRoleOverrides;
   threadRuns: typeof threadRuns;

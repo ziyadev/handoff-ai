@@ -41,6 +41,50 @@ export const writeAgentLive = async (
   });
 };
 
+/**
+ * Sets one agent's draft reply ("" clears it). A draft that arrives before
+ * the turn's first live step creates the row with `fallback` as its step;
+ * returns whether it did (the caller then shows the agent as working).
+ */
+export const writeAgentDraft = async (
+  ctx: MutationCtx,
+  thread: { _id: Id<"threads">; organizationId: string },
+  agentKey: string,
+  draft: string,
+  fallback: Live
+): Promise<boolean> => {
+  const row = await liveRow(ctx, thread._id, agentKey);
+  if (row) {
+    if ((row.draft ?? "") !== draft) {
+      await ctx.db.patch("agentLive", row._id, { draft: draft || undefined });
+    }
+    return false;
+  }
+  if (!draft) {
+    return false;
+  }
+  await ctx.db.insert("agentLive", {
+    threadId: thread._id,
+    organizationId: thread.organizationId,
+    agentKey,
+    live: fallback,
+    draft,
+  });
+  return true;
+};
+
+/** Drops one agent's draft (its message just posted); no-op when absent. */
+export const clearAgentDraft = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string
+): Promise<void> => {
+  const row = await liveRow(ctx, threadId, agentKey);
+  if (row?.draft !== undefined) {
+    await ctx.db.patch("agentLive", row._id, { draft: undefined });
+  }
+};
+
 /** Removes one agent's live step (its turn is over); no-op when absent. */
 export const clearAgentLive = async (
   ctx: MutationCtx,

@@ -13,6 +13,11 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import {
+  ContinueInClaudeButton,
+  RemoteBadge,
+} from "#/components/sessions/remote-control.tsx";
+import { SessionPowerButton } from "#/components/sessions/session-power.tsx";
+import {
   LiveStatus,
   liveOf,
   WorkerLiveLine,
@@ -47,6 +52,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import type { RemoteControlTarget } from "#/lib/remote-control.ts";
+import { isRemoteLive, REMOTE_LOCK_REASON } from "#/lib/remote-control.ts";
+import type { SessionControl } from "#/lib/sessions.ts";
 import type {
   AgentParticipant,
   AgentState,
@@ -253,6 +261,10 @@ interface AgentRowProps {
   /** Opens one of a worker's runs (session id). */
   onOpenRun?: (agent: AgentParticipant, sessionId: string) => void;
   onReply: (agent: AgentParticipant) => void;
+  /** Start a worker's suspended session. */
+  onResumeAgent?: (agentId: string) => Promise<boolean>;
+  /** Pause a worker's live session (saves its workspace). */
+  onSuspendAgent?: (agentId: string) => Promise<boolean>;
   /** A worker's runs, oldest first; listed when there are several. */
   runs?: WorkerRun[];
   selected: boolean;
@@ -329,6 +341,8 @@ const AttentionLine = ({
 
 /** One run of a worker as the panel lists it. */
 export interface WorkerRun {
+  /** Pause a live run / start a suspended one; absent once it ended. */
+  control?: SessionControl;
   /** "Claude Code". */
   harness: string;
   /** Session id. */
@@ -337,6 +351,8 @@ export interface WorkerRun {
   label: string;
   /** "Sonnet 5.5" (short model name). */
   model: string;
+  /** "Continue in Claude" state of this run. */
+  remote?: RemoteControlTarget;
   state: { label: string; tone: PipTone };
 }
 
@@ -462,11 +478,14 @@ const rowState = (
   // A worker's current session is the truth about what it is doing now.
   const currentRun =
     agent.kind === "worker"
-      ? runs?.find((run) => run.id === agent.sessionId)
+      ? (runs?.find((run) => run.id === agent.sessionId) ?? runs?.at(-1))
       : undefined;
   const sessionRunning = currentRun?.state.tone === "working";
   return {
     activity: activityFor(agent, driving, viewer, sessionRunning),
+    control: currentRun?.control,
+    remote: currentRun?.remote,
+    runId: currentRun?.id,
     display: rowDisplay(agent, live, currentRun),
     live,
     needsYou: agent.status === "needs-you" && !live && !sessionRunning,
@@ -510,6 +529,58 @@ const ActivityLine = ({
   );
 };
 
+/** Pause / Start icon on a worker row; hidden when there is nothing to toggle. */
+const RowPower = ({
+  agent,
+  control,
+  onResume,
+  onSuspend,
+  remote,
+  runId,
+}: {
+  agent: AgentParticipant;
+  runId: string | undefined;
+  control: SessionControl | undefined;
+  remote: RemoteControlTarget | undefined;
+  onResume?: (agentId: string) => Promise<boolean>;
+  onSuspend?: (agentId: string) => Promise<boolean>;
+}) => {
+  const toggle = useCallback(async () => {
+    const run = control === "start" ? onResume : onSuspend;
+    return (await run?.(agent.id)) ?? false;
+  }, [agent.id, control, onResume, onSuspend]);
+  if (agent.kind !== "worker") {
+    return null;
+  }
+  const power =
+    control && onSuspend ? (
+      <SessionPowerButton
+        control={control}
+        disabledReason={
+          isRemoteLive(remote?.remoteControl) ? REMOTE_LOCK_REASON : undefined
+        }
+        name={agent.name}
+        onToggle={toggle}
+      />
+    ) : null;
+  const continueButton = remote ? (
+    <ContinueInClaudeButton
+      name={agent.name}
+      sessionId={runId ?? agent.sessionId}
+      target={remote}
+    />
+  ) : null;
+  if (!(power || continueButton)) {
+    return null;
+  }
+  return (
+    <span className="relative z-10 -my-0.5 -mr-1 flex shrink-0 items-center">
+      {continueButton}
+      {power}
+    </span>
+  );
+};
+
 const AgentRow = ({
   agent,
   as: Root = "li",
@@ -521,6 +592,8 @@ const AgentRow = ({
   onOpen,
   onOpenRun,
   onReply,
+  onResumeAgent,
+  onSuspendAgent,
   runs,
   selected,
   showGuideBelow = false,
@@ -528,12 +601,16 @@ const AgentRow = ({
 }: AgentRowProps) => {
   const open = useCallback(() => onOpen(agent), [agent, onOpen]);
   const hasSession = agent.kind === "worker";
-  const { activity, display, live, needsYou, sessionRunning } = rowState(
-    agent,
-    driving,
-    viewer,
-    runs
-  );
+  const {
+    activity,
+    control,
+    display,
+    live,
+    needsYou,
+    remote,
+    runId,
+    sessionRunning,
+  } = rowState(agent, driving, viewer, runs);
   const timer =
     !driving && hasActivityTimer(agent)
       ? formatElapsed(activitySeconds(agent, clock))
@@ -582,6 +659,7 @@ const AgentRow = ({
               @{agent.handle}
             </span>
             {disclosure}
+            <RemoteBadge remote={remote?.remoteControl} />
             <span
               className={cn(
                 "text-fg-3 ml-auto shrink-0 text-xs tabular-nums",
@@ -597,6 +675,14 @@ const AgentRow = ({
                 className="text-fg-3 ml-auto hidden size-3.5 shrink-0 group-focus-within/row:block group-hover/row:block"
               />
             ) : null}
+            <RowPower
+              agent={agent}
+              control={control}
+              onResume={onResumeAgent}
+              onSuspend={onSuspendAgent}
+              remote={remote}
+              runId={runId}
+            />
           </span>
           <span
             className={cn(
@@ -852,6 +938,8 @@ export interface AgentsPanelProps extends LinkActions {
   /** Opens one run (session id) of a worker. */
   onOpenRun?: (agent: AgentParticipant, sessionId: string) => void;
   onReply: (agent: AgentParticipant) => void;
+  onResumeAgent?: (agentId: string) => Promise<boolean>;
+  onSuspendAgent?: (agentId: string) => Promise<boolean>;
   people: HumanParticipant[];
   /** A worker's runs, oldest first. */
   runsFor?: (agentId: string) => WorkerRun[];
@@ -923,6 +1011,8 @@ export const AgentsPanel = ({
   onOpenRun,
   onReply,
   onRestoreLink,
+  onResumeAgent,
+  onSuspendAgent,
   onUnlink,
   people,
   runsFor,
@@ -967,6 +1057,8 @@ export const AgentsPanel = ({
                   onOpenChange={setGroupOpen}
                   onOpenRun={onOpenRun}
                   onReply={onReply}
+                  onResumeAgent={onResumeAgent}
+                  onSuspendAgent={onSuspendAgent}
                   open={!collapsed[group.orchestrator.id]}
                   runsFor={runsFor}
                   selectedId={selectedId}

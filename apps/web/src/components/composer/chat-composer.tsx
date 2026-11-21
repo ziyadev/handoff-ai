@@ -1,3 +1,4 @@
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { cn } from "cn";
 import type {
   ChangeEvent,
@@ -133,25 +134,35 @@ interface ComposerStripProps {
   /** Extra left controls after the permission mode (e.g. the model picker). */
   children?: ReactNode;
   contextUsage?: ContextUsage;
+  onPermissionModeChange?: (mode: PermissionMode) => void;
+  /** Permission mode picker; omitted = no picker (the mode doesn't apply). */
+  permissionMode?: PermissionMode;
   /** Shows the permission-mode picker disabled with this tooltip. */
   permissionModeDisabledReason?: string;
 }
 
 /**
- * Standard content of the docked footer strip: permission mode (labelled) and
- * any extra settings on the left; context ring and key hint on the right.
+ * Standard content of the docked footer strip: permission mode (labelled,
+ * when given) and any extra settings on the left; context ring and key hint
+ * on the right.
  */
 export const ComposerStrip = ({
   action,
   children,
   contextUsage,
+  onPermissionModeChange,
+  permissionMode,
   permissionModeDisabledReason,
 }: ComposerStripProps) => (
   <>
-    <PermissionModePicker
-      disabledReason={permissionModeDisabledReason}
-      size="strip"
-    />
+    {permissionMode ? (
+      <PermissionModePicker
+        disabledReason={permissionModeDisabledReason}
+        onChange={onPermissionModeChange}
+        size="strip"
+        value={permissionMode}
+      />
+    ) : null}
     {children}
     <span className="ml-auto flex items-center gap-2 pr-1.5">
       {contextUsage ? (
@@ -267,7 +278,6 @@ export const ChatComposer = ({
             action={action}
             contextUsage={footer ? undefined : contextUsage}
             disabled={!ready}
-            hidePermissionMode={Boolean(footer)}
             hint={
               ready && !footer ? (
                 <ComposerKeyHint

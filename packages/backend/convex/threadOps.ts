@@ -3,7 +3,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { clearAgentLive, writeAgentLive } from "./agentLive";
+import {
+  clearAgentDraft,
+  clearAgentLive,
+  writeAgentDraft,
+  writeAgentLive,
+} from "./agentLive";
 import {
   harnessLabel,
   harnessModelLabel,
@@ -12,6 +17,7 @@ import {
 } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
 import { notifyThreadStatus } from "./inboxNotify";
+import { LIVE_WRITING_LABEL } from "./orchestratorLive";
 import {
   dropPendingEvents,
   isSpecialistAgent,
@@ -29,6 +35,7 @@ import {
   forwardToSession,
   insertActivity,
   leadKey,
+  memberName,
   orchestratorModelFields,
   postEvent,
   reloadThread,
@@ -61,6 +68,8 @@ import {
   FINDING_REF_MAX,
   FINDING_TITLE_MAX,
   findingValidator,
+  isIdleSession,
+  isManuallySuspended,
   isTerminalSession,
   liveValidator,
   MAX_DECISIONS,
@@ -108,12 +117,15 @@ export const postAgentMessage = async (
   const body = checkOrchestratorMessage(text);
   const thread = await requireThreadDoc(ctx, threadId);
   const author = await actorKeyOf(ctx, thread, authorKey);
-  return await insertActivity(ctx, thread, {
+  const id = await insertActivity(ctx, thread, {
     type: "message",
     authorKey: author,
     authorId: author,
     body,
   });
+  // Same transaction: the streaming draft gives way to the message itself.
+  await clearAgentDraft(ctx, threadId, author);
+  return id;
 };
 
 export const postMessage = internalMutation({
@@ -194,13 +206,16 @@ const moveToProgress = async (
 /**
  * A worker is busy while its current session works or a person drives it:
  * then more work for its role runs in parallel under a new key. A finished,
- * failed or stopped session, or an agent-driven `waiting` one (its turn is
- * done, the container idles), leaves the worker free for the next task.
+ * failed or stopped session, or an agent-driven idle one (`waiting`: its
+ * turn is done, the container idles; `suspended` by the idle watchdog),
+ * leaves the worker free for the next task. A person's pause keeps it busy.
  */
 export const isBusySession = (session: Doc<"sessions"> | null): boolean =>
   session !== null &&
   !isTerminalSession(session.state) &&
-  (session.driver.kind === "human" || session.state !== "waiting");
+  (session.driver.kind === "human" ||
+    isManuallySuspended(session) ||
+    !isIdleSession(session.state));
 
 /**
  * The thread's worker for `role` that can take new work: one with no busy
@@ -236,8 +251,9 @@ const idleWorkerOf = async (
 
 /**
  * Whether new work for an idle worker can go to its open session as a
- * follow-up turn: agent-driven, waiting, already running in the runtime, and
- * on the same harness, model and repository the role would start now.
+ * follow-up turn: agent-driven, idle (a suspended one resumes for it),
+ * already running in the runtime, and on the same harness, model and
+ * repository the role would start now.
  */
 const takesFollowUp = (
   last: Doc<"sessions"> | null | undefined,
@@ -247,7 +263,10 @@ const takesFollowUp = (
     repositoryId: Id<"repositories">;
   }
 ): last is Doc<"sessions"> =>
-  last?.state === "waiting" &&
+  last !== null &&
+  last !== undefined &&
+  isIdleSession(last.state) &&
+  !isManuallySuspended(last) &&
   last.driver.kind === "agent" &&
   last.runnerName !== undefined &&
   last.harnessId === run.harnessId &&
@@ -564,6 +583,10 @@ const FORWARD_ERRORS: Record<Exclude<ForwardResult, "sent">, string> = {
   "human-driving":
     "is being driven by a person right now. Wait until they hand it back.",
   "not-started": "is still starting. Wait for it to report before messaging.",
+  paused:
+    "was paused by a person. Ask them to start it again, or delegate the work (it goes to a new worker).",
+  "remote-control":
+    "is open in Claude Code (Remote Control) with a person. Ask them to end it, or delegate the work (it goes to a new worker).",
 };
 
 export const messageWorkerSession = async (
@@ -593,6 +616,28 @@ export const messageWorkerSession = async (
     authorKey: fromKey,
     text,
   });
+  if (result === "paused" && session.suspendedBy) {
+    const name = await memberName(
+      ctx,
+      thread.organizationId,
+      session.suspendedBy
+    );
+    throw threadError(
+      "conflict",
+      `@${agent.key} was paused by ${name}. Ask them to start it again, or delegate the work (it goes to a new worker).`
+    );
+  }
+  if (result === "remote-control" && session.remoteControl) {
+    const name = await memberName(
+      ctx,
+      thread.organizationId,
+      session.remoteControl.userId
+    );
+    throw threadError(
+      "conflict",
+      `@${agent.key} is open in Claude Code (Remote Control) with ${name}. Ask them to end it, or delegate the work (it goes to a new worker).`
+    );
+  }
   if (result !== "sent") {
     throw threadError(
       "conflict",
@@ -1449,6 +1494,43 @@ export const setLive = internalMutation({
       await writeAgentLive(ctx, thread, agent.key, live);
     } else {
       await clearAgentLive(ctx, threadId, agent.key);
+    }
+    return null;
+  },
+});
+
+/**
+ * An orchestrator agent's draft reply while it streams ("" clears it). A
+ * draft before the turn's first live step shows the agent writing.
+ */
+export const setDraft = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.optional(v.string()),
+    draft: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, agentKey, draft }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const agent = await findAgent(
+      ctx,
+      threadId,
+      agentKey ?? (await leadKey(ctx, thread))
+    );
+    if (agent?.kind !== "orchestrator") {
+      return null;
+    }
+    const created = await writeAgentDraft(ctx, thread, agent.key, draft, {
+      phase: "writing",
+      label: LIVE_WRITING_LABEL,
+      at: Date.now(),
+      step: 0,
+    });
+    if (created) {
+      await markTurnVisible(ctx, agent);
     }
     return null;
   },

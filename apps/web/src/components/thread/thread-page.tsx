@@ -46,7 +46,11 @@ import {
   prefersReducedMotion,
   useStickToBottom,
 } from "#/hooks/use-stick-to-bottom.ts";
-import { sessionDisplay } from "#/lib/sessions.ts";
+import {
+  remoteTargetOf,
+  sessionControl,
+  sessionDisplay,
+} from "#/lib/sessions.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -84,13 +88,22 @@ const runOption = (
 
 /** A worker's runs for the agents panel ("Run 1 · Cursor · Failed"). */
 const toWorkerRuns = (runs: readonly SessionView[]): WorkerRun[] =>
-  runs.map((run, index) => ({
-    id: run._id,
-    label: `Run ${index + 1}`,
-    harness: harnessName(run.harnessId),
-    model: shortModel(run),
-    state: sessionDisplay(run),
-  }));
+  runs.map((run, index) => {
+    const latest = index === runs.length - 1;
+    return {
+      id: run._id,
+      label: `Run ${index + 1}`,
+      harness: harnessName(run.harnessId),
+      model: shortModel(run),
+      state: sessionDisplay(run),
+      // Only the agent's latest session can be restarted or continued.
+      control:
+        latest || !ENDED_STATES.has(run.state)
+          ? sessionControl(run.state)
+          : undefined,
+      remote: { ...remoteTargetOf(run), superseded: !latest },
+    };
+  });
 
 /**
  * Adapts a thread agent and one of its runs for the shared session sheet.
@@ -138,6 +151,14 @@ const toSessionData = (
       ? session?.state === "running" || agent.status === "working"
       : session?.state === "running",
     ended,
+    control: current && session ? sessionControl(session.state) : undefined,
+    remote: session
+      ? { ...remoteTargetOf(session), superseded: !current }
+      : undefined,
+    suspended:
+      session?.state === "suspended"
+        ? { at: session.suspendedAt, reason: session.suspendReason }
+        : undefined,
     canDrive: current && agent.kind === "worker" && Boolean(session) && !ended,
     // A worker's run reads like it does in the runs list and /sessions
     // ("Stopped", "Idle"), not as the agent's coarser thread status.
@@ -423,6 +444,8 @@ export const ThreadPage = ({
     onOpenAgent: openAgent,
     onOpenRun: openRun,
     onReply: reply,
+    onResumeAgent: state.resumeSession,
+    onSuspendAgent: state.suspendSession,
     onRestoreLink: state.restoreThreadLink,
     onUnlink: state.unlinkFromThread,
     people: humans,
@@ -431,7 +454,7 @@ export const ThreadPage = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col max-sm:pb-12">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden max-sm:pb-12">
       <ThreadHeader
         onOpenPanel={openPanel}
         onSetStatus={state.setStatus}
@@ -442,7 +465,7 @@ export const ThreadPage = ({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
-              className="min-h-0 flex-1 overflow-y-auto"
+              className="relative min-h-0 flex-1 overflow-y-auto"
               ref={scroll.scrollRef}
             >
               {/* min-h-full + justify-end: a short thread sits on the composer like a chat. */}
@@ -475,9 +498,11 @@ export const ThreadPage = ({
             <ThreadComposer
               agents={state.agents}
               handle={composerRef}
+              onPermissionModeChange={state.setPermissionMode}
               onSend={send}
               onTyping={typing.onTyping}
               people={state.mentionablePeople}
+              permissionMode={state.permissionMode}
             />
           </div>
         </div>
@@ -521,9 +546,11 @@ export const ThreadPage = ({
       <SessionSheet
         onClose={onCloseSession}
         onHandBack={state.handBack}
+        onResume={state.resumeSession}
         onSelectRun={selectRun}
         onSend={state.driveSession}
         onStop={state.stopSession}
+        onSuspend={state.suspendSession}
         onTakeOver={state.takeOver}
         session={sessionData}
       />

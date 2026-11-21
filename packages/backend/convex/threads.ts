@@ -19,6 +19,7 @@ import schema from "./schema";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
+  requirePermissionModeSetter,
   requireThread,
   requireThreadWriter,
   threadReader,
@@ -44,6 +45,7 @@ import {
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
   OrchestratorModelChoice,
+  PermissionMode,
   ReasoningEffort,
   ThreadStatus,
 } from "./threadModel";
@@ -58,6 +60,7 @@ import {
   MAX_TIMELINE,
   parseMentions,
   parseThreadKey,
+  permissionModeValidator,
   reasoningEffortValidator,
   THREAD_STATUS_LABELS,
   TITLE_MAX,
@@ -72,6 +75,10 @@ import {
   setThreadStatus,
   takesHandoffs,
 } from "./threadOps";
+import {
+  effectivePermissionMode,
+  PERMISSION_MODE_LABELS,
+} from "./threadPermissions";
 import { clearTyping } from "./threadPresence";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
@@ -245,6 +252,11 @@ export const get = query({
       thread: v.object({ ...schema.doc("threads").fields, key: v.string() }),
       agents: v.array(schema.doc("threadAgents")),
       humans: v.array(humanValidator),
+      /**
+       * The permission mode the lead's tools enforce: the thread's own, else
+       * the one matching the lead's autonomy (threadPermissions.ts).
+       */
+      permissionMode: permissionModeValidator,
       /** The viewer's participant id (`user:<userId>`). */
       viewerKey: v.string(),
     })
@@ -280,6 +292,10 @@ export const get = query({
         image: member.image,
         isYou: member.userId === actor.userId,
       })),
+      permissionMode: effectivePermissionMode(
+        thread,
+        await ctx.db.get("orchestrators", thread.leadOrchestratorId)
+      ),
       viewerKey: userKey(actor.userId),
     };
   },
@@ -300,6 +316,8 @@ const liveRowValidator = v.object({
   threadId: v.id("threads"),
   agentKey: v.string(),
   live: liveValidator,
+  /** The reply streaming in right now (liveFor only). */
+  draft: v.optional(v.string()),
 });
 
 /**
@@ -314,7 +332,12 @@ export const liveFor = query({
       return [];
     }
     const rows = await threadLiveRows(ctx, threadId);
-    return rows.map(({ agentKey, live }) => ({ threadId, agentKey, live }));
+    return rows.map(({ agentKey, live, draft }) => ({
+      threadId,
+      agentKey,
+      live,
+      ...(draft ? { draft } : {}),
+    }));
   },
 });
 
@@ -476,6 +499,8 @@ export const createManualThread = async (
     brief: string;
     repositoryId?: Id<"repositories">;
     title: string;
+    /** The composer's permission mode; omitted = from the lead's autonomy. */
+    permissionMode?: PermissionMode;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -504,6 +529,11 @@ export const createManualThread = async (
     createdBy: actor.userId,
     leadModel: specialist ? undefined : model,
   });
+  if (args.permissionMode) {
+    await ctx.db.patch("threads", thread._id, {
+      permissionMode: args.permissionMode,
+    });
+  }
   const author = await authorOf(ctx, actor, by);
   await postEvent(ctx, thread, {
     actorId: author.key,
@@ -553,14 +583,14 @@ export const create = mutation({
     orchestratorId: v.optional(v.id("orchestrators")),
     modelId: v.optional(v.string()),
     effort: v.optional(reasoningEffortValidator),
+    permissionMode: v.optional(permissionModeValidator),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
-  handler: async (ctx, args) =>
-    await createManualThread(
-      ctx,
-      await requireThreadWriter(ctx, "threadCreate"),
-      args
-    ),
+  handler: async (ctx, args) => {
+    const actor = await requireThreadWriter(ctx, "threadCreate");
+    await requirePermissionModeSetter(ctx, args.permissionMode);
+    return await createManualThread(ctx, actor, args);
+  },
 });
 
 /** One orchestrator a human message wakes, and which of its workers it mentions. */
@@ -891,6 +921,36 @@ export const moveThreadStatus = async (
   }
   return changed;
 };
+
+/**
+ * Sets the thread's permission mode (the composer's picker). The next
+ * orchestrator turn and every tool gate read it; a change of the effective
+ * mode posts a small status event. No wake: nothing to do until the next
+ * message or event.
+ */
+export const setPermissionMode = mutation({
+  args: { threadId: v.id("threads"), mode: permissionModeValidator },
+  returns: v.null(),
+  handler: async (ctx, { threadId, mode }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    if (thread.permissionMode === mode) {
+      return null;
+    }
+    await requirePermissionModeSetter(ctx, mode);
+    const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+    const before = effectivePermissionMode(thread, lead);
+    await ctx.db.patch("threads", thread._id, { permissionMode: mode });
+    if (before !== mode) {
+      await postEvent(ctx, thread, {
+        actorId: userKey(actor.userId),
+        kind: "status",
+        text: `switched to ${PERMISSION_MODE_LABELS[mode]}`,
+      });
+    }
+    return null;
+  },
+});
 
 /** Moves the thread to another status (event + orchestrator wake). */
 export const setStatus = mutation({

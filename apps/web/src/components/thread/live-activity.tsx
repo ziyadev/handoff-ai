@@ -5,6 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import {
+  AgentOrb,
+  ORB_MODE_LABELS,
+  orbModeFor,
+} from "#/components/thread/agent-orb.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import type { Typer } from "#/components/thread/typing-presence.ts";
 import type {
@@ -21,13 +26,8 @@ import type {
   LiveState,
 } from "#/lib/thread-types.ts";
 
-const SECOND_MS = 1000;
 /** Screen readers hear a new step at most this often. */
 const ANNOUNCE_EVERY_MS = 4000;
-/** Quiet until a step has run this long. */
-const SHOW_ELAPSED_AFTER_S = 5;
-/** A step this long reads "taking longer than usual" instead of a counter. */
-const LONG_STEP_AFTER_S = 60;
 const MAX_COMMAND_CHARS = 48;
 /** An orchestrator row appears only once its step has lasted this long. */
 const ROW_SHOW_AFTER_MS = 450;
@@ -104,16 +104,6 @@ export const liveOf = (agent: AgentParticipant): LiveState | undefined => {
 /** The orchestrators that are mid-turn, lead first as the thread orders them. */
 export const liveAgents = (agents: readonly AgentParticipant[]) =>
   agents.filter((agent) => liveOf(agent) !== undefined);
-
-/** Ticks once a second while mounted; seconds since `since`. */
-const useElapsedSeconds = (since: number) => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), SECOND_MS);
-    return () => window.clearInterval(timer);
-  }, []);
-  return Math.max(0, Math.floor((now - since) / SECOND_MS));
-};
 
 /** Follows `value`, but changes at most once per `ms`. */
 const useThrottled = (value: string, ms: number) => {
@@ -212,18 +202,9 @@ export const LiveStatus = ({ live }: { live: LiveState }) => (
   </span>
 );
 
-/** "Handoff is delegating to @fixer" for assistive tech. */
+/** "Handoff: thinking" for assistive tech (changes only with the orb's mode). */
 const sentence = (agent: AgentParticipant, live: LiveState) =>
-  `${agent.name} is ${live.label.charAt(0).toLowerCase()}${live.label.slice(1)}`;
-
-const secondaryText = (seconds: number): string | undefined => {
-  if (seconds > LONG_STEP_AFTER_S) {
-    return "taking longer than usual";
-  }
-  if (seconds >= SHOW_ELAPSED_AFTER_S) {
-    return `${seconds}s`;
-  }
-};
+  `${agent.name}: ${ORB_MODE_LABELS[orbModeFor(live)].toLowerCase()}`;
 
 /**
  * Fades and grows a row in on mount, and fades and collapses it while
@@ -250,6 +231,9 @@ const PresenceRow = ({
   </div>
 );
 
+const modeOf = (live: LiveState) => orbModeFor(live);
+
+/** An orchestrator mid-turn: its orb in the avatar's place and one steady word. */
 const TypingRow = ({
   agent,
   live: latest,
@@ -257,21 +241,14 @@ const TypingRow = ({
   agent: AgentParticipant;
   live: LiveState;
 }) => {
-  const live = useHeldValue(latest, labelKey, LABEL_HOLD_MS);
-  const seconds = useElapsedSeconds(live.at);
-  const secondary = secondaryText(seconds);
+  const live = useHeldValue(latest, modeOf, LABEL_HOLD_MS);
+  const mode = orbModeFor(live);
   return (
     <div className="flex h-8 items-center gap-2.5">
-      <ParticipantAvatar participant={agent} size={24} />
+      <AgentOrb mode={mode} name={agent.name} />
       <span className="text-sm font-semibold">{agent.name}</span>
-      <span className="text-fg-2 flex min-w-0 items-center gap-1.5 text-sm">
-        <LiveIndicator phase={live.phase} />
-        <LiveLabel live={live} />
-        {secondary ? (
-          <span className="text-fg-3 shrink-0 text-xs tabular-nums">
-            · {secondary}
-          </span>
-        ) : null}
+      <span className="text-fg-2 min-w-0 truncate text-sm">
+        {ORB_MODE_LABELS[mode]}
       </span>
     </div>
   );
@@ -293,7 +270,8 @@ const agentItems = (agents: readonly AgentParticipant[]) => {
   const items: { key: string; value: LiveRow }[] = [];
   for (const agent of agents) {
     const live = liveOf(agent);
-    if (live) {
+    // A reply streaming in shows as its own bubble in the timeline instead.
+    if (live && !live.draft) {
       items.push({ key: agent.id, value: { agent, live } });
     }
   }
@@ -341,6 +319,12 @@ export const TypingRows = ({
       ...agentRows
         .filter((row) => row.state === "shown")
         .map((row) => sentence(row.value.agent, row.value.live)),
+      // A streaming reply's bubble is hidden from screen readers; say it here.
+      ...agents
+        .filter((agent) => liveOf(agent)?.draft)
+        .map(
+          (agent) => `${agent.name}: ${ORB_MODE_LABELS.composing.toLowerCase()}`
+        ),
     ].join(". "),
     ANNOUNCE_EVERY_MS
   );
