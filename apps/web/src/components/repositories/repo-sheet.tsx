@@ -21,6 +21,7 @@ import {
   RepoTile,
   VisibilityBadge,
 } from "#/components/repositories/repo-parts.tsx";
+import { RepoSandbox } from "#/components/repositories/repo-sandbox.tsx";
 import { RepoSecrets } from "#/components/repositories/repo-secrets.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -436,17 +437,21 @@ const DangerZone = ({
 const RepoDetail = ({
   repo,
   canManage,
+  runtimeConfigured,
+  dirty,
   formId,
   onClose,
   onDirtyChange,
   onPendingChange,
 }: {
   canManage: boolean;
+  dirty: boolean;
   formId: string;
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onPendingChange: (pending: boolean) => void;
   repo: Repository;
+  runtimeConfigured: boolean;
 }) => (
   <>
     <header className="flex items-start gap-3.5">
@@ -469,6 +474,12 @@ const RepoDetail = ({
       </p>
     ) : null}
     <Details repo={repo} />
+    <RepoSandbox
+      canManage={canManage}
+      hasUnsavedChanges={dirty}
+      repo={repo}
+      runtimeConfigured={runtimeConfigured}
+    />
     <SetupForm
       canManage={canManage}
       formId={formId}
@@ -485,10 +496,16 @@ interface RepoSheetProps {
   canManage: boolean;
   onClose: () => void;
   repo: Repository | undefined;
+  runtimeConfigured: boolean;
 }
 
 /** `?repo=<id>` drawer for one saved repository (DESIGN.md 5.16). */
-export const RepoSheet = ({ repo, canManage, onClose }: RepoSheetProps) => {
+export const RepoSheet = ({
+  repo,
+  canManage,
+  runtimeConfigured,
+  onClose,
+}: RepoSheetProps) => {
   const formId = useId();
   // Keep the last repo on screen while the sheet animates closed.
   const [shown, setShown] = useState(repo);
@@ -532,8 +549,8 @@ export const RepoSheet = ({ repo, canManage, onClose }: RepoSheetProps) => {
             </SheetTitle>
           </nav>
           <SheetDescription className="sr-only">
-            Details, sandbox setup, allowed roles, secrets and removal for this
-            repository.
+            Details, sandbox status, setup, allowed roles, secrets and removal
+            for this repository.
           </SheetDescription>
           {shown ? (
             <Button asChild size="sm" variant="ghost">
@@ -553,12 +570,14 @@ export const RepoSheet = ({ repo, canManage, onClose }: RepoSheetProps) => {
           {shown ? (
             <RepoDetail
               canManage={canManage}
+              dirty={dirty}
               formId={formId}
               key={shown._id}
               onClose={onClose}
               onDirtyChange={setDirty}
               onPendingChange={setSaving}
               repo={shown}
+              runtimeConfigured={runtimeConfigured}
             />
           ) : null}
         </div>

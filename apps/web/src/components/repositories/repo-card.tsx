@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { CodeIcon, GitBranchIcon, HistoryIcon } from "lucide-react";
+import { CodeIcon, GitBranchIcon, HistoryIcon, LockIcon } from "lucide-react";
 import {
   RepoName,
   RepoTile,
-  VisibilityBadge,
+  SetupStatusBadge,
 } from "#/components/repositories/repo-parts.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { Repository } from "#/lib/repositories.ts";
@@ -72,6 +72,12 @@ export const RepoCard = ({
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-base font-semibold">
           <RepoName name={repo.name} owner={repo.owner} />
+          {repo.private ? (
+            <LockIcon
+              aria-label="Private"
+              className="text-fg-4 ml-1.5 inline size-3 align-[-1px]"
+            />
+          ) : null}
         </h3>
         <p className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
           <span className="inline-flex min-w-0 items-center gap-1">
@@ -94,7 +100,7 @@ export const RepoCard = ({
           ) : null}
         </p>
       </div>
-      <VisibilityBadge isPrivate={repo.private} />
+      <SetupStatusBadge setup={repo.setup} />
     </div>
     {repo.description ? (
       <p className="text-fg-2 line-clamp-2 text-sm">{repo.description}</p>

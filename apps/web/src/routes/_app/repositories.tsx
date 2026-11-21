@@ -295,7 +295,12 @@ function RepositoriesPage() {
       title="Repositories"
     >
       {renderBody()}
-      <RepoSheet canManage={canManage} onClose={closeSheet} repo={selected} />
+      <RepoSheet
+        canManage={canManage}
+        onClose={closeSheet}
+        repo={selected}
+        runtimeConfigured={overview?.runtimeConfigured ?? false}
+      />
       {canManage ? (
         <AddRepositoriesDialog
           connecting={connecting}

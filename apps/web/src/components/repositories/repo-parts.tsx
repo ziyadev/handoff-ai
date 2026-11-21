@@ -1,12 +1,15 @@
 import { cn } from "cn";
 import { GlobeIcon, LockIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import {
   Avatar,
   AvatarFallback,
   AvatarImage,
 } from "#/components/ui/avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { RepoSetup } from "#/lib/repositories.ts";
+import { prepStepLabel, setupStateInfo } from "#/lib/repositories.ts";
 
 /** Neutral icon tile with the GitHub mark (same recipe as HarnessTile). */
 export const RepoTile = ({
@@ -79,3 +82,23 @@ export const AccountAvatar = ({
     </AvatarFallback>
   </Avatar>
 );
+
+/** Sandbox status: dot + label, or a spinner and the current step while building. */
+export const SetupStatusBadge = ({ setup }: { setup: RepoSetup }) => {
+  const info = setupStateInfo[setup.state];
+  if (setup.state === "building") {
+    const label = setup.step ? `${prepStepLabel[setup.step]}…` : "Building…";
+    return (
+      <Badge variant={info.variant}>
+        <Spinner className="size-2.5 border-[1.5px]" />
+        {label}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant={info.variant}>
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      {info.label}
+    </Badge>
+  );
+};

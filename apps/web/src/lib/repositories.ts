@@ -29,6 +29,70 @@ export type AvailableAccount = FunctionReturnType<
 export type AvailableRepo = AvailableAccount["repos"][number];
 export type SandboxSize = Repository["sandboxSize"];
 export type RepositorySecret = Repository["secrets"][number];
+export type RepoSetup = Repository["setup"];
+export type SetupState = RepoSetup["state"];
+export type PrepStep = NonNullable<RepoSetup["step"]>;
+export type PrepRun = FunctionReturnType<typeof api.repoPrep.history>[number];
+
+/** The last 10 sandbox preparations of a repository, newest first. */
+export const prepHistoryQuery = (repositoryId: Repository["_id"]) =>
+  convexQuery(api.repoPrep.history, { repositoryId });
+
+export const setupStateInfo: Record<
+  SetupState,
+  { label: string; variant: "default" | "green" | "amber" | "red" }
+> = {
+  ready: { label: "Sandbox ready", variant: "green" },
+  building: { label: "Building", variant: "amber" },
+  outdated: { label: "Out of date", variant: "amber" },
+  failed: { label: "Build failed", variant: "red" },
+  "needs-setup": { label: "Needs setup", variant: "default" },
+};
+
+export const prepSteps: readonly PrepStep[] = [
+  "starting",
+  "cloning",
+  "installing",
+  "snapshotting",
+];
+
+export const prepStepLabel: Record<PrepStep, string> = {
+  starting: "Starting",
+  cloning: "Cloning",
+  installing: "Installing",
+  snapshotting: "Snapshotting",
+};
+
+const KB = 1024;
+const MB = KB * KB;
+const GB = MB * KB;
+
+/** 512 KB, 84.2 MB, 1.3 GB. */
+export const formatBytes = (bytes: number) => {
+  if (bytes >= GB) {
+    return `${(bytes / GB).toFixed(1)} GB`;
+  }
+  if (bytes >= MB) {
+    return `${(bytes / MB).toFixed(1)} MB`;
+  }
+  return `${Math.max(Math.round(bytes / KB), 1)} KB`;
+};
+
+const SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+
+/** 45s, 3m 12s. */
+export const formatDuration = (ms: number) => {
+  const seconds = Math.round(ms / SECOND);
+  if (seconds < SECONDS_PER_MINUTE) {
+    return `${seconds}s`;
+  }
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE);
+  return `${minutes}m ${seconds % SECONDS_PER_MINUTE}s`;
+};
+
+const SHORT_SHA = 7;
+export const shortSha = (sha: string) => sha.slice(0, SHORT_SHA);
 
 /** Most repositories one `addRepositories` call accepts. */
 export const MAX_REPOS_PER_ADD = 50;
