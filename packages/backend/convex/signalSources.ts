@@ -175,6 +175,20 @@ export const list = query({
   },
 });
 
+/** Where vendors reach ingest URLs, and whether that base is publicly reachable. */
+export const ingestBase = query({
+  args: {},
+  returns: v.object({ baseUrl: v.string(), isPublic: v.boolean() }),
+  handler: async (ctx) => {
+    await signalReader(ctx);
+    const baseUrl = (env.SIGNALS_PUBLIC_URL || env.CONVEX_SITE_URL).replace(
+      TRAILING_SLASHES,
+      ""
+    );
+    return { baseUrl, isPublic: !isLocalUrl(baseUrl) };
+  },
+});
+
 // ---- Internal writes (called by the actions below) ---------------------------------
 
 const setupModeValidator = v.union(

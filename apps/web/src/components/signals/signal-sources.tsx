@@ -12,7 +12,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import type { MouseEvent } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { CopyButton } from "#/components/harnesses/connect-steps.tsx";
@@ -64,13 +64,13 @@ import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { CreatedSource, SignalSourceView } from "#/lib/signals.ts";
 import {
   formatAgo,
-  isLocalOnly,
   senderName,
   signalErrorMessage,
   sourceKindInfo,
   sourceLabel,
   sourceStatusInfo,
   useCanManageSignals,
+  useLocalOnly,
   useNow,
   useRemoveSource,
   useRotateSourceSecret,
@@ -484,7 +484,7 @@ export const SignalSources = () => {
   const now = useNow();
   const [adding, setAdding] = useState(false);
   const startAdding = useCallback(() => setAdding(true), []);
-  const localOnly = useMemo(() => isLocalOnly(sources), [sources]);
+  const localOnly = useLocalOnly();
 
   const body = () => {
     if (isPending) {

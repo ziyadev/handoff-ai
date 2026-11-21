@@ -14,7 +14,6 @@ import {
   SEVERITIES,
   SIGNAL_SOURCE_KINDS,
 } from "@handoff/backend/convex/signalModel";
-import { env } from "@handoff/env/web-client";
 import { useQuery } from "@tanstack/react-query";
 import type { OptimisticLocalStore } from "convex/browser";
 import { useAction, useMutation, usePaginatedQuery } from "convex/react";
@@ -218,27 +217,6 @@ export const prettyPayload = (raw: string): string => {
   }
 };
 
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
-
-const isLocalUrl = (url: string): boolean => {
-  try {
-    const { hostname } = new URL(url);
-    return LOCAL_HOSTS.has(hostname) || hostname.endsWith(".localhost");
-  } catch {
-    return false;
-  }
-};
-
-/**
- * True when vendors can't reach the ingest URLs (local dev without
- * `bun run dev --tunnel`, so `SIGNALS_PUBLIC_URL` is unset). Read from the
- * sources' URLs, or the Convex site URL before any source exists.
- */
-export const isLocalOnly = (sources: readonly SignalSourceView[]): boolean => {
-  const withUrl = sources.find((source) => source.url !== null);
-  return isLocalUrl(withUrl?.url ?? env.VITE_CONVEX_SITE_URL);
-};
-
 // ---- Errors -------------------------------------------------------------------------
 
 /** The backend's user-facing message, or `fallback` for anything else. */
@@ -284,6 +262,13 @@ export const signalQuery = (id: SignalId) =>
 
 export const signalStatsQuery = convexQuery(api.signals.stats, {});
 export const signalSourcesQuery = convexQuery(api.signalSources.list, {});
+export const ingestBaseQuery = convexQuery(api.signalSources.ingestBase, {});
+
+/** True once the backend reports its ingest URL isn't publicly reachable (no tunnel). */
+export const useLocalOnly = (): boolean => {
+  const { data } = useQuery(ingestBaseQuery);
+  return data !== undefined && !data.isPublic;
+};
 
 const EMPTY_SOURCES: SignalSourceView[] = [];
 
