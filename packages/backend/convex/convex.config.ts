@@ -1,3 +1,4 @@
+import agent from "@convex-dev/agent/convex.config.js";
 import migrations from "@convex-dev/migrations/convex.config.js";
 import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
@@ -61,8 +62,22 @@ const app = defineApp({
     // a cloudflared tunnel from `bun run dev --tunnel`. Unset = CONVEX_SITE_URL
     // (vendors can't reach a localhost URL, so auto-setup is disabled).
     SIGNALS_PUBLIC_URL: v.optional(v.string()),
+    // Public https base of this deployment's HTTP actions for the Handoff MCP
+    // server (/mcp): what worker containers call and Settings > API tokens
+    // shows, e.g. a cloudflared tunnel in dev. Unset = SIGNALS_PUBLIC_URL,
+    // then CONVEX_SITE_URL.
+    MCP_PUBLIC_URL: v.optional(v.string()),
+    // Base URL worker containers use for /mcp when the public URL isn't
+    // https (plain http is fine, it stays on the docker host), e.g.
+    // http://host.docker.internal:3211. Unset = derived in local dev
+    // (CONVEX_SITE_URL on localhost -> http://host.docker.internal:<port>);
+    // "off" = workers get no Handoff server without a public https URL.
+    HANDOFF_MCP_INTERNAL_URL: v.optional(v.string()),
     // GitHub App webhook secret (POST /signals/github, X-Hub-Signature-256).
     GITHUB_APP_WEBHOOK_SECRET: v.optional(v.string()),
+    // OpenRouter key for the thread orchestrator (docs/threads-runtime-design.md).
+    // Unset = the orchestrator posts that it isn't configured and stops.
+    OPENROUTER_API_KEY: v.optional(v.string()),
   },
 });
 
@@ -70,5 +85,6 @@ app.use(betterAuth);
 app.use(resend);
 app.use(migrations);
 app.use(rateLimiter);
+app.use(agent);
 
 export default app;

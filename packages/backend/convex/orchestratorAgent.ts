@@ -1,0 +1,681 @@
+import { Agent, createThread } from "@convex-dev/agent";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import type { StepResult, ToolSet } from "ai";
+import { hasToolCall, isStepCount } from "ai";
+import { components, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { ActionCtx } from "./_generated/server";
+import { env } from "./_generated/server";
+import type { TurnSetup } from "./orchestratorContext";
+import type { HandoffAccess } from "./orchestratorHandoff";
+import type { HistoryStats } from "./orchestratorHistory";
+import {
+  cacheableInstructions,
+  clipTurnMessages,
+  createHistoryContextHandler,
+  formatTurnUsage,
+  guardToolInputs,
+  MAX_OUTPUT_TOKENS,
+  ORCHESTRATOR_TEMPERATURE,
+  openRouterModelSettings,
+  RECENT_MESSAGES,
+  refuseInvalidToolCall,
+  turnUsage,
+} from "./orchestratorHistory";
+import {
+  createLiveReporter,
+  createTurnClock,
+  LIVE_IDLE_LABEL,
+  LIVE_START_LABEL,
+  LIVE_THINKING_LABEL,
+  QUIET_TOOLS,
+  turnShowsAtStart,
+} from "./orchestratorLive";
+import { buildMcpTools } from "./orchestratorMcp";
+import { buildMergeTools } from "./orchestratorMerge";
+import { toOpenRouterSlug, toolChoiceFor } from "./orchestratorModels";
+import type { TurnEvent } from "./orchestratorPrompt";
+import {
+  buildInstructions,
+  buildTurnState,
+  formatEvents,
+  turnStateMessage,
+} from "./orchestratorPrompt";
+import type { ToolScope } from "./orchestratorTools";
+import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
+import type { ReasoningEffort } from "./threadModel";
+import {
+  checkOrchestratorMessage,
+  clampSummary,
+  clipLine,
+  ORCHESTRATOR_MESSAGE_MAX,
+  REPORT_SUMMARY_MAX,
+} from "./threadModel";
+
+// One orchestrator turn (docs/threads-runtime-design.md, "Runtime choice"):
+// load the thread's context, add the pending events as a user message to the
+// thread's @convex-dev/agent thread, run the lead's OpenRouter model with the
+// tools until it calls `wait` (or, for a specialist, `report`) or hits the
+// step cap, and record the cost. Each orchestrator agent of a thread (the lead
+// and every specialist it handed work to) runs its own turns.
+// `orchestratorRuntime.turn` calls `runOrchestratorTurn` and always finishes
+// the turn afterwards.
+
+/** Step cap per turn (each step = one model call + its tool calls). */
+export const MAX_STEPS = 8;
+const APP_URL = "https://handoff.dev";
+const APP_NAME = "Handoff";
+const LOG_TEXT_MAX = 500;
+const TIMED_OUT_TEXT =
+  "Orchestrator gave up waiting on its model this turn; send a message to retry";
+
+/** The one re-prompt a turn gets when it ended without any tool call. */
+export const IDLE_TURN_NUDGE =
+  "System: your turn ended without any tool call, so nothing happened. Act now with your tools: delegate, message a worker, request approval, post one short message if a person needs an answer, then call wait (a specialist ends with report or wait).";
+
+const BLOCKED_FALLBACK =
+  "I stopped without finishing and couldn't take any action; the lead should check the brief.";
+
+/**
+ * The last step a turn may take (0-based `stepNumber`) can only end it:
+ * `wait` for the lead, `report` or `wait` for a specialist. Without this a
+ * turn that spends its steps on retries (a refused message, a schema error)
+ * hits the cap mid-flow and never waits. Undefined = no override.
+ */
+export const finalStepOverride = (
+  stepNumber: number,
+  turn: ToolScope["turn"],
+  isSpecialist: boolean
+): { activeTools: string[]; toolChoice: "required" } | undefined => {
+  if (turn.waited || stepNumber < MAX_STEPS - 1) {
+    return;
+  }
+  return {
+    activeTools: isSpecialist ? ["report", "wait"] : ["wait"],
+    toolChoice: "required",
+  };
+};
+
+/** A turn that called no tool at all (no wait/report either). */
+export const isIdleTurn = (turn: ToolScope["turn"]): boolean =>
+  !turn.waited && turn.toolCalls.length === 0;
+
+/**
+ * A specialist's turn that did nothing even after the nudge: report
+ * `blocked` with what it said, so the lead isn't left waiting.
+ */
+export const reportStalled = async (
+  ctx: ActionCtx,
+  scope: ToolScope,
+  text: string
+) => {
+  if (!scope.agentKey) {
+    return;
+  }
+  const summary =
+    clampSummary(text.trim(), REPORT_SUMMARY_MAX) || BLOCKED_FALLBACK;
+  scope.turn.reportId = await ctx.runMutation(internal.threadOps.postReport, {
+    threadId: scope.threadId,
+    agentKey: scope.agentKey,
+    verdict: "blocked",
+    summary,
+    findings: [],
+  });
+  scope.turn.waited = true;
+  scope.turn.waitReason = "reported blocked (stalled)";
+};
+
+// ---- Model errors ------------------------------------------------------------------
+
+export type ModelErrorKind =
+  | "auth"
+  | "credits"
+  | "network"
+  | "rate_limit"
+  | "server"
+  | "timeout"
+  | "unknown";
+
+/** One short sentence per kind for the thread (raw detail stays in the logs). */
+export const MODEL_ERROR_TEXT: Record<ModelErrorKind, string> = {
+  auth: "Orchestrator couldn't reach its model: the API key was rejected. Check OPENROUTER_API_KEY",
+  credits:
+    "Orchestrator couldn't reach its model: the model account is out of credits",
+  rate_limit:
+    "Orchestrator's model is rate-limited right now; send a message in a minute to retry",
+  server:
+    "Orchestrator's model provider had an error this turn; send a message to retry",
+  timeout: "Orchestrator's model timed out this turn; send a message to retry",
+  network:
+    "Orchestrator lost its connection to the model this turn; send a message to retry",
+  unknown:
+    "Orchestrator couldn't reach its model this turn; send a message to retry",
+};
+
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_PAYMENT_REQUIRED = 402;
+const HTTP_FORBIDDEN = 403;
+const HTTP_TIMEOUT = 408;
+const HTTP_TOO_MANY = 429;
+const HTTP_SERVER_ERROR = 500;
+const HTTP_GATEWAY_TIMEOUT = 504;
+const ERROR_CHAIN_MAX = 4;
+
+const AUTH_TEXT = /unauthori[sz]ed|invalid api key|api key|authentication/iu;
+const CREDITS_TEXT = /credits|insufficient|payment required/iu;
+const RATE_TEXT = /rate.?limit|too many requests|\b429\b/iu;
+const TIMEOUT_TEXT = /timed? ?out|timeout|etimedout|deadline/iu;
+const NETWORK_TEXT =
+  /http2|econnreset|econnrefused|enotfound|socket|fetch failed|network|stream (?:was )?(?:closed|reset|error)|premature close|terminated/iu;
+const SERVER_TEXT =
+  /\b5\d\d\b|overloaded|internal server error|bad gateway|service unavailable/iu;
+
+/** The HTTP status anywhere in an AI SDK error chain (APICallError, RetryError). */
+const statusOf = (error: unknown): number | undefined => {
+  let current: unknown = error;
+  for (let depth = 0; depth < ERROR_CHAIN_MAX && current; depth += 1) {
+    if (typeof current !== "object") {
+      return;
+    }
+    const status: unknown = Reflect.get(current, "statusCode");
+    if (typeof status === "number") {
+      return status;
+    }
+    current =
+      Reflect.get(current, "lastError") ?? Reflect.get(current, "cause");
+  }
+};
+
+const kindOfStatus = (status: number): ModelErrorKind | undefined => {
+  if (status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN) {
+    return "auth";
+  }
+  if (status === HTTP_PAYMENT_REQUIRED) {
+    return "credits";
+  }
+  if (status === HTTP_TOO_MANY) {
+    return "rate_limit";
+  }
+  if (status === HTTP_TIMEOUT || status === HTTP_GATEWAY_TIMEOUT) {
+    return "timeout";
+  }
+  if (status >= HTTP_SERVER_ERROR) {
+    return "server";
+  }
+};
+
+const TEXT_KINDS: readonly [RegExp, ModelErrorKind][] = [
+  [RATE_TEXT, "rate_limit"],
+  [CREDITS_TEXT, "credits"],
+  [AUTH_TEXT, "auth"],
+  [TIMEOUT_TEXT, "timeout"],
+  [NETWORK_TEXT, "network"],
+  [SERVER_TEXT, "server"],
+];
+
+/** What kind of failure a model call hit (status first, then the message). */
+export const classifyModelError = (error: unknown): ModelErrorKind => {
+  const status = statusOf(error);
+  const byStatus = status === undefined ? undefined : kindOfStatus(status);
+  if (byStatus) {
+    return byStatus;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof Error && error.name === "AbortError") {
+    return "timeout";
+  }
+  return (
+    TEXT_KINDS.find(([pattern]) => pattern.test(message))?.[1] ?? "unknown"
+  );
+};
+
+/** The thread note for a failed model call. */
+export const modelErrorText = (error: unknown): string =>
+  MODEL_ERROR_TEXT[classifyModelError(error)];
+
+export const NOT_CONFIGURED_TEXT =
+  "Orchestrator is not configured (OPENROUTER_API_KEY)";
+
+const budgetText = (limit: number) =>
+  `I've hit this thread's $${limit.toFixed(2)} budget, so I'm pausing here. Raise the budget or tell me how to continue.`;
+
+const languageModel = (
+  apiKey: string,
+  modelId: string,
+  effort: ReasoningEffort | undefined
+) =>
+  createOpenRouter({
+    apiKey,
+    compatibility: "strict",
+    appName: APP_NAME,
+    appUrl: APP_URL,
+    headers: { "X-Title": APP_NAME },
+  }).chat(toOpenRouterSlug(modelId), {
+    usage: { include: true },
+    // Reasoning effort / prompt caching per model (orchestratorHistory.ts).
+    ...openRouterModelSettings(toOpenRouterSlug(modelId), effort),
+    // Only route to providers that support every parameter we send (tools).
+    provider: { require_parameters: true },
+  });
+
+/** OpenRouter's billed cost for the steps (usage accounting), in USD. */
+export const stepsCostUsd = (
+  steps: readonly Pick<StepResult<ToolSet>, "providerMetadata">[]
+): number => {
+  let total = 0;
+  for (const step of steps) {
+    const usage = step.providerMetadata?.openrouter?.usage;
+    if (usage && typeof usage === "object" && !Array.isArray(usage)) {
+      const { cost } = usage as Record<string, unknown>;
+      if (typeof cost === "number" && Number.isFinite(cost)) {
+        total += cost;
+      }
+    }
+  }
+  return total;
+};
+
+const ensureAgentThread = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  setup: TurnSetup
+): Promise<string> => {
+  if (setup.agentThreadId) {
+    return setup.agentThreadId;
+  }
+  // Each orchestrator agent of a thread has its own conversation.
+  const agentThreadId = await createThread(ctx, components.agent, {
+    title: setup.threadTitle,
+  });
+  await ctx.runMutation(internal.threadOps.setAgentThreadId, {
+    threadId,
+    agentThreadId,
+    agentKey: setup.specialistKey,
+  });
+  return agentThreadId;
+};
+
+const loadSetup = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Promise<TurnSetup | null> =>
+  await ctx.runQuery(internal.orchestratorContext.load, {
+    threadId,
+    now: Date.now(),
+    agentKey,
+  });
+
+/** Posts the model's final plain text only when it fits the message rules. */
+const handleTrailingText = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  text: string,
+  scope: ToolScope
+) => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return;
+  }
+  console.info(
+    `orchestrator ended with plain text: ${trimmed.slice(0, LOG_TEXT_MAX)}`
+  );
+  if (scope.turn.posted > 0 || scope.turn.reportId) {
+    return;
+  }
+  try {
+    await ctx.runMutation(internal.threadOps.postMessage, {
+      threadId,
+      text: checkOrchestratorMessage(trimmed),
+      authorKey: scope.agentKey,
+    });
+    scope.turn.posted += 1;
+  } catch {
+    // Too long or a report: it stays in the agent thread and the logs only.
+  }
+};
+
+/**
+ * After the model's last step: a turn that still called no tool reports
+ * `blocked` (specialist) or posts nothing (lead, logged); otherwise its
+ * trailing text may become the turn's message.
+ */
+const finishWithText = async (
+  ctx: ActionCtx,
+  scope: ToolScope,
+  text: string,
+  label: string
+) => {
+  if (!isIdleTurn(scope.turn)) {
+    await handleTrailingText(ctx, scope.threadId, text, scope);
+    await postActionNote(ctx, scope);
+    return;
+  }
+  if (scope.agentKey) {
+    await reportStalled(ctx, scope, text);
+    return;
+  }
+  console.warn(
+    `orchestrator turn${label}: still no tool call after the nudge; posting nothing: ${text.trim().slice(0, LOG_TEXT_MAX)}`
+  );
+};
+
+/**
+ * A turn that delegated, handed off or changed a role but said nothing gets
+ * one short line saying what it did ("Sent it to @fixer."), so people see
+ * the move in the chat, not only as a card.
+ */
+const postActionNote = async (ctx: ActionCtx, scope: ToolScope) => {
+  const { turn } = scope;
+  if (turn.posted > 0 || turn.reportId || turn.actions.length === 0) {
+    return;
+  }
+  const text = clipLine(turn.actions.join(" "), ORCHESTRATOR_MESSAGE_MAX);
+  try {
+    await ctx.runMutation(internal.threadOps.postMessage, {
+      threadId: scope.threadId,
+      text,
+      authorKey: scope.agentKey,
+    });
+    turn.posted += 1;
+  } catch (error) {
+    console.warn(
+      `orchestrator action note not posted: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+};
+
+/**
+ * A specialist out of budget reports `blocked` (which wakes the lead)
+ * instead of taking a turn.
+ */
+const reportOverBudget = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  setup: TurnSetup
+) => {
+  const { specialist } = setup.context;
+  if (!(setup.specialistKey && specialist)) {
+    return;
+  }
+  await ctx.runMutation(internal.threadOps.postReport, {
+    threadId,
+    agentKey: setup.specialistKey,
+    verdict: "blocked",
+    summary: `Stopped at my $${specialist.budgetCapUsd.toFixed(2)} budget before finishing. Raise it or take it from here.`,
+    findings: [],
+  });
+};
+
+/**
+ * [token cost] Records a turn's usage (orchestratorTurnStats) from every step
+ * it finished and returns its cost; nothing when no step finished.
+ */
+const recordTurnStats = async (
+  ctx: ActionCtx,
+  args: {
+    threadId: Id<"threads">;
+    agentKey: string | undefined;
+    at: number;
+    modelId: string;
+    steps: readonly StepResult<ToolSet>[];
+    history: HistoryStats;
+    failed: boolean;
+  }
+): Promise<number> => {
+  const { steps, history, failed, ...rest } = args;
+  if (steps.length === 0) {
+    return 0;
+  }
+  const costUsd = stepsCostUsd(steps);
+  await ctx.runMutation(internal.orchestratorStats.record, {
+    ...rest,
+    ...turnUsage(steps),
+    costUsd,
+    historyChars: history.historyChars,
+    historyMessages: history.historyMessages,
+    ...(failed ? { failed } : {}),
+  });
+  return costUsd;
+};
+
+/** The turn's Handoff workspace tools access (grant + autonomy). */
+const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined =>
+  setup.context.handoff
+    ? {
+        grant: setup.context.handoff,
+        autonomous: setup.context.lead.autonomy === "autonomous",
+        organizationId: setup.organizationId,
+        threadKey: setup.context.thread.key,
+      }
+    : undefined;
+
+/**
+ * Runs one orchestrator turn on `events`: the lead's, or the specialist
+ * agent `agentKey`'s (own agent thread, charter, roles, budget, and the
+ * `report` tool). Throws only on unexpected failures; the caller finishes
+ * the turn either way.
+ */
+export const runOrchestratorTurn = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  events: readonly TurnEvent[],
+  agentKey?: string
+): Promise<void> => {
+  const setup = await loadSetup(ctx, threadId, agentKey);
+  if (!setup || setup.orchestratorPaused) {
+    return;
+  }
+  const apiKey = env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    await ctx.runMutation(internal.orchestratorContext.noteOnce, {
+      threadId,
+      text: NOT_CONFIGURED_TEXT,
+    });
+    return;
+  }
+  if (setup.overBudget) {
+    if (setup.specialistKey) {
+      await reportOverBudget(ctx, threadId, setup);
+      return;
+    }
+    await ctx.runMutation(internal.orchestratorContext.stopForBudget, {
+      threadId,
+      text: budgetText(setup.context.thread.budgetLimitUsd),
+    });
+    return;
+  }
+  const agentThreadId = await ensureAgentThread(ctx, threadId, setup);
+  // A turn someone expects an answer to is shown from the start (the wake
+  // already marked the agent working). Any other turn writes no live row
+  // until the model's first visible move (a tool call other than `wait`);
+  // that first write also marks the agent working. A turn that only waits
+  // shows nothing (orchestratorWake.ts).
+  let visible = turnShowsAtStart(events.map((event) => event.kind));
+  let markOnWrite = !visible;
+  const live = createLiveReporter({
+    write: async (progress) => {
+      const mark = markOnWrite;
+      markOnWrite = false;
+      await ctx.runMutation(internal.threadOps.setLive, {
+        threadId,
+        agentKey: setup.specialistKey,
+        live: progress,
+        ...(mark ? { visible: true } : {}),
+      });
+    },
+  });
+  const showStep = (phase: "thinking" | "tool", line: string) =>
+    visible ? live.report(phase, line) : Promise.resolve();
+  const clock = createTurnClock({
+    onIdle: () => {
+      showStep("thinking", LIVE_IDLE_LABEL).catch(() => undefined);
+    },
+  });
+  const scope: ToolScope = {
+    threadId,
+    agentKey: setup.specialistKey,
+    onTool: (name, input) => {
+      clock.step();
+      if (!(visible || QUIET_TOOLS.has(name))) {
+        visible = true;
+      }
+      return visible ? live.tool(name, input) : Promise.resolve();
+    },
+    turn: newTurnState(),
+    selfKey: setup.context.lead.key,
+    handoff: handoffAccessOf(setup),
+    describeState: async () => {
+      const fresh = await loadSetup(ctx, threadId, setup.specialistKey);
+      return fresh ? buildTurnState(fresh.context) : "The thread is gone.";
+    },
+  };
+  // [orchestrator MCP] granted MCP tools + the lead's merge tool
+  // (orchestratorMcp.ts, orchestratorMerge.ts).
+  const bridge = {
+    threadId,
+    agentKey: setup.specialistKey,
+    turn: scope.turn,
+    report: (text: string) => {
+      clock.step();
+      visible = true;
+      return live.report("tool", text);
+    },
+  };
+  const mcp = await buildMcpTools(ctx, bridge);
+  // [token cost] oversized string inputs are refused (orchestratorHistory.ts).
+  const tools: ToolSet = guardToolInputs({
+    ...mcp.tools,
+    ...buildOrchestratorTools(ctx, scope),
+    ...buildMergeTools(ctx, bridge),
+  });
+  // [token cost] history is sanitized and size-bounded before it is sent;
+  // the thread state rides in front of the prompt (never stored), so the
+  // system prompt + tools + history prefix stays cacheable across turns.
+  const state = turnStateMessage(setup.context);
+  const history: HistoryStats = {
+    historyChars: 0,
+    historyMessages: 0,
+    trimmedChars: 0,
+  };
+  const agent = new Agent<object, ToolSet>(components.agent, {
+    name: setup.context.lead.name,
+    languageModel: languageModel(apiKey, setup.modelId, setup.reasoningEffort),
+    contextOptions: { recentMessages: RECENT_MESSAGES },
+    contextHandler: createHistoryContextHandler(history, () => state),
+  });
+  const slug = toOpenRouterSlug(setup.modelId);
+  const now = Date.now();
+  let costUsd = 0;
+  // Every finished step, also of a turn that fails later (cost + usage).
+  const doneSteps: StepResult<ToolSet>[] = [];
+  let finished = false;
+  const label = setup.specialistKey ? ` (@${setup.specialistKey})` : "";
+  try {
+    const generate = async (prompt: string) =>
+      await agent.generateText(
+        ctx,
+        { threadId: agentThreadId },
+        {
+          instructions: cacheableInstructions(
+            `${buildInstructions(setup.context)}${mcp.instructions}`,
+            slug
+          ),
+          prompt,
+          tools,
+          toolChoice: toolChoiceFor(setup.modelId),
+          // [token cost] bounded output; malformed calls get a short error
+          // instead of their raw input; this turn's own steps are clipped.
+          maxOutputTokens: MAX_OUTPUT_TOKENS,
+          temperature: ORCHESTRATOR_TEMPERATURE,
+          repairToolCall: refuseInvalidToolCall,
+          prepareStep: ({ messages, initialMessages, stepNumber }) => {
+            const clipped = clipTurnMessages(messages, initialMessages.length);
+            // The last step may only wait (or report): every turn ends waiting.
+            const final = finalStepOverride(
+              stepNumber,
+              scope.turn,
+              Boolean(setup.specialistKey)
+            );
+            if (!(clipped || final)) {
+              return Promise.resolve(undefined);
+            }
+            return Promise.resolve({
+              ...(clipped ? { messages: clipped } : {}),
+              ...(final ?? {}),
+            });
+          },
+          stopWhen: [
+            hasToolCall("wait"),
+            hasToolCall("report"),
+            isStepCount(MAX_STEPS),
+          ],
+          abortSignal: clock.signal,
+          onStepFinish: async (step) => {
+            doneSteps.push(step);
+            clock.step();
+            await showStep("thinking", LIVE_THINKING_LABEL);
+          },
+        }
+      );
+    await showStep("thinking", LIVE_START_LABEL);
+    const first = await generate(formatEvents(events, now));
+    const steps = [...first.steps];
+    let { text } = first;
+    if (isIdleTurn(scope.turn)) {
+      // No tool call at all ("1 steps, tools []"): nudge once in this turn.
+      console.info(
+        `orchestrator turn${label}: no tool call, nudging once: ${text.trim().slice(0, LOG_TEXT_MAX)}`
+      );
+      const retry = await generate(IDLE_TURN_NUDGE);
+      steps.push(...retry.steps);
+      ({ text } = retry);
+    }
+    costUsd = stepsCostUsd(steps);
+    await finishWithText(ctx, scope, text, label);
+    finished = true;
+    console.info(
+      `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const timedOut = clock.timedOut();
+    // Raw provider detail goes to the logs only; the thread gets one sentence.
+    console.error(
+      `orchestrator turn${label} failed${timedOut ? ` (${timedOut} timeout)` : ""}: ${message}`
+    );
+    await ctx.runMutation(internal.orchestratorContext.noteOnce, {
+      threadId,
+      text: timedOut ? TIMED_OUT_TEXT : modelErrorText(error),
+    });
+  } finally {
+    clock.dispose();
+    // [token cost] usage stats; a failed turn still pays for its steps.
+    costUsd = await recordTurnStats(ctx, {
+      threadId,
+      agentKey: setup.specialistKey,
+      at: now,
+      modelId: slug,
+      steps: doneSteps,
+      history,
+      failed: !finished,
+    });
+    await live.settle();
+    await ctx.runMutation(internal.threadOps.setLive, {
+      threadId,
+      agentKey: setup.specialistKey,
+    });
+    if (costUsd > 0) {
+      await ctx.runMutation(internal.threadOps.recordCost, {
+        threadId,
+        deltaUsd: costUsd,
+        agentKey: setup.context.lead.key,
+      });
+    }
+    if (scope.turn.reportId) {
+      await ctx.runMutation(internal.threadOps.refreshReportCost, {
+        reportId: scope.turn.reportId,
+      });
+    }
+  }
+};

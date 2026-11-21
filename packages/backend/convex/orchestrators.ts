@@ -1,7 +1,9 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { checkMcpGrants } from "./mcpGrants";
+import { checkOrchestratorModelId } from "./orchestratorModels";
 import { checkMatch } from "./signalMatch";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamMember, requireTeamWriter, teamReader } from "./teamAccess";
@@ -12,7 +14,6 @@ import {
   autonomyValidator,
   checkEscalations,
   checkLongText,
-  checkModelId,
   checkName,
   checkRevision,
   checkScope,
@@ -154,6 +155,63 @@ const copyRoles = async (
   );
 };
 
+export interface NewSpecialist {
+  autonomy: Doc<"orchestrators">["autonomy"];
+  charter: string;
+  copyRoleIds: Id<"agentRoles">[];
+  icon: Doc<"orchestrators">["icon"];
+  name: string;
+  scope: string[];
+}
+
+/** Creates a specialist (shared by `create` and the Handoff tools). */
+export const createOrchestrator = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  args: NewSpecialist
+): Promise<{ id: Id<"orchestrators">; slug: string }> => {
+  if (args.icon === LEAD_ICON) {
+    throw teamError("invalid", "That icon is reserved for the lead.");
+  }
+  const name = checkName(args.name);
+  const existing = await activeOrchestrators(ctx, actor.organizationId);
+  if (existing.length >= MAX_ORCHESTRATORS) {
+    throw teamError(
+      "limit",
+      `A workspace can have up to ${MAX_ORCHESTRATORS} orchestrators.`
+    );
+  }
+  const position =
+    existing.reduce((max, doc) => Math.max(max, doc.position), -1) + 1;
+  const slug = await freeSlug(
+    ctx,
+    "orchestrators",
+    actor.organizationId,
+    name,
+    "orchestrator"
+  );
+  const now = Date.now();
+  const id = await ctx.db.insert("orchestrators", {
+    ...SPECIALIST_DEFAULTS,
+    organizationId: actor.organizationId,
+    createdBy: actor.userId,
+    updatedBy: actor.userId,
+    updatedAt: now,
+    revision: 1,
+    slug,
+    name,
+    icon: args.icon,
+    isLead: false,
+    position,
+    charter: checkLongText("Charter", args.charter),
+    scope: checkScope(args.scope),
+    autonomy: args.autonomy,
+    escalations: defaultSpecialistEscalations(),
+  });
+  await copyRoles(ctx, actor, id, args.copyRoleIds);
+  return { id, slug };
+};
+
 /** Creates a specialist (optionally copying roles onto its team). */
 export const create = mutation({
   args: {
@@ -165,49 +223,8 @@ export const create = mutation({
     copyRoleIds: v.array(v.id("agentRoles")),
   },
   returns: v.object({ id: v.id("orchestrators"), slug: v.string() }),
-  handler: async (ctx, args) => {
-    const actor = await requireTeamWriter(ctx);
-    if (args.icon === LEAD_ICON) {
-      throw teamError("invalid", "That icon is reserved for the lead.");
-    }
-    const name = checkName(args.name);
-    const existing = await activeOrchestrators(ctx, actor.organizationId);
-    if (existing.length >= MAX_ORCHESTRATORS) {
-      throw teamError(
-        "limit",
-        `A workspace can have up to ${MAX_ORCHESTRATORS} orchestrators.`
-      );
-    }
-    const position =
-      existing.reduce((max, doc) => Math.max(max, doc.position), -1) + 1;
-    const slug = await freeSlug(
-      ctx,
-      "orchestrators",
-      actor.organizationId,
-      name,
-      "orchestrator"
-    );
-    const now = Date.now();
-    const id = await ctx.db.insert("orchestrators", {
-      ...SPECIALIST_DEFAULTS,
-      organizationId: actor.organizationId,
-      createdBy: actor.userId,
-      updatedBy: actor.userId,
-      updatedAt: now,
-      revision: 1,
-      slug,
-      name,
-      icon: args.icon,
-      isLead: false,
-      position,
-      charter: checkLongText("Charter", args.charter),
-      scope: checkScope(args.scope),
-      autonomy: args.autonomy,
-      escalations: defaultSpecialistEscalations(),
-    });
-    await copyRoles(ctx, actor, id, args.copyRoleIds);
-    return { id, slug };
-  },
+  handler: async (ctx, args) =>
+    await createOrchestrator(ctx, await requireTeamWriter(ctx), args),
 });
 
 type OrchestratorFields = Partial<
@@ -260,7 +277,7 @@ const commonFields = (patch: OrchestratorPatch): OrchestratorFields => {
     fields.autonomy = patch.autonomy;
   }
   if (patch.modelId !== undefined) {
-    fields.modelId = checkModelId(patch.modelId);
+    fields.modelId = checkOrchestratorModelId(patch.modelId);
   }
   if (patch.status !== undefined) {
     fields.status = patch.status;
@@ -276,6 +293,11 @@ const commonFields = (patch: OrchestratorPatch): OrchestratorFields => {
   }
   if (patch.escalations !== undefined) {
     fields.escalations = checkEscalations(patch.escalations);
+  }
+  if (patch.mcpGrants !== undefined) {
+    // `undefined` removes the field on patch (back to the default grants).
+    fields.mcpGrants =
+      patch.mcpGrants === null ? undefined : checkMcpGrants(patch.mcpGrants);
   }
   return fields;
 };
@@ -312,7 +334,7 @@ const leadAwareFields = (
 };
 
 /** Validates a patch against the row it applies to. */
-const patchFields = async (
+export const patchFields = async (
   ctx: MutationCtx,
   actor: TeamActor,
   doc: Doc<"orchestrators">,
@@ -365,7 +387,7 @@ const ruleTargets = async (
  * Makes the orchestrator's rules exactly `inputs`, in order: rules with an
  * `id` are updated, new ones inserted, missing ones deleted.
  */
-const reconcileRules = async (
+export const reconcileRules = async (
   ctx: MutationCtx,
   actor: TeamActor,
   orchestrator: Doc<"orchestrators">,
@@ -435,6 +457,36 @@ const reconcileRules = async (
 };
 
 /**
+ * Patches an orchestrator edited on `expectedRevision` (`null` skips the
+ * check). `rules`, when given, replaces its routing rules (reconciled by
+ * `id`). Shared by `update` and the Handoff tools.
+ */
+export const updateOrchestrator = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  doc: Doc<"orchestrators">,
+  expectedRevision: number | null,
+  patch: OrchestratorPatch,
+  rules?: readonly RuleInput[]
+): Promise<{ revision: number }> => {
+  if (expectedRevision !== null) {
+    checkRevision(doc, expectedRevision);
+  }
+  const fields = await patchFields(ctx, actor, doc, patch);
+  if (rules !== undefined) {
+    await reconcileRules(ctx, actor, doc, rules);
+  }
+  const revision = doc.revision + 1;
+  await ctx.db.patch("orchestrators", doc._id, {
+    ...fields,
+    revision,
+    updatedBy: actor.userId,
+    updatedAt: Date.now(),
+  });
+  return { revision };
+};
+
+/**
  * Saves an edit made on `expectedRevision` (else `conflict`). `rules`, when
  * given, replaces the routing rules (reconciled by `id`).
  */
@@ -454,21 +506,33 @@ export const update = mutation({
       id,
       actor.organizationId
     );
-    checkRevision(doc, expectedRevision);
-    const fields = await patchFields(ctx, actor, doc, patch);
-    if (rules !== undefined) {
-      await reconcileRules(ctx, actor, doc, rules);
-    }
-    const revision = doc.revision + 1;
-    await ctx.db.patch("orchestrators", doc._id, {
-      ...fields,
-      revision,
-      updatedBy: actor.userId,
-      updatedAt: Date.now(),
-    });
-    return { revision };
+    return await updateOrchestrator(
+      ctx,
+      actor,
+      doc,
+      expectedRevision,
+      patch,
+      rules
+    );
   },
 });
+
+/** Pauses or resumes an orchestrator (a toggle: no revision check). */
+export const setOrchestratorStatus = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  doc: Doc<"orchestrators">,
+  status: Doc<"orchestrators">["status"]
+): Promise<{ revision: number }> => {
+  const revision = doc.revision + 1;
+  await ctx.db.patch("orchestrators", doc._id, {
+    status,
+    revision,
+    updatedBy: actor.userId,
+    updatedAt: Date.now(),
+  });
+  return { revision };
+};
 
 /** Pauses or resumes an orchestrator (no revision check: a toggle). */
 export const setStatus = mutation({
@@ -482,16 +546,80 @@ export const setStatus = mutation({
       id,
       actor.organizationId
     );
-    const revision = doc.revision + 1;
-    await ctx.db.patch("orchestrators", doc._id, {
-      status,
-      revision,
-      updatedBy: actor.userId,
-      updatedAt: Date.now(),
-    });
-    return { revision };
+    return await setOrchestratorStatus(ctx, actor, doc, status);
   },
 });
+
+/** Rules of other orchestrators that hand off to `orchestratorId`. */
+export const inboundRules = async (
+  ctx: QueryCtx | MutationCtx,
+  orchestratorId: Id<"orchestrators">
+): Promise<Doc<"orchestratorRules">[]> =>
+  await ctx.db
+    .query("orchestratorRules")
+    .withIndex("by_routeToOrchestratorId", (q) =>
+      q.eq("routeToOrchestratorId", orchestratorId)
+    )
+    .take(MAX_INBOUND_RULES);
+
+/**
+ * Archives a specialist: its roles move to the lead's team, rules handing
+ * off to it are deleted (their orchestrators' revisions bump) and so are its
+ * own rules. The lead can't be archived. Shared by `archive` and the tools.
+ */
+export const archiveOrchestrator = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  doc: Doc<"orchestrators">
+): Promise<void> => {
+  if (doc.isLead) {
+    throw teamError("invalid", "The lead orchestrator can't be archived.");
+  }
+  const lead = await findLead(ctx, actor.organizationId);
+  if (!lead) {
+    throw teamError("not_found", "This workspace has no lead orchestrator.");
+  }
+  const now = Date.now();
+  const [roles, inbound, own] = await Promise.all([
+    teamRoles(ctx, doc._id),
+    inboundRules(ctx, doc._id),
+    orchestratorRules(ctx, doc._id),
+  ]);
+  const affected = [
+    ...new Set(
+      inbound
+        .map((rule) => rule.orchestratorId)
+        .filter((orchestratorId) => orchestratorId !== doc._id)
+    ),
+  ];
+  const affectedDocs = await Promise.all(
+    affected.map((orchestratorId) =>
+      ctx.db.get("orchestrators", orchestratorId)
+    )
+  );
+  await Promise.all([
+    ...roles.map((role) =>
+      ctx.db.patch("agentRoles", role._id, {
+        orchestratorId: lead._id,
+        revision: role.revision + 1,
+        updatedBy: actor.userId,
+        updatedAt: now,
+      })
+    ),
+    ...[...inbound, ...own].map((rule) =>
+      ctx.db.delete("orchestratorRules", rule._id)
+    ),
+    ...affectedDocs
+      .filter((other) => other !== null)
+      .map((other) => touchOrchestrator(ctx, other, actor.userId)),
+  ]);
+  await ctx.db.patch("orchestrators", doc._id, {
+    archivedAt: now,
+    revision: doc.revision + 1,
+    updatedBy: actor.userId,
+    updatedAt: now,
+  });
+};
 
 /**
  * Archives a specialist: its roles move to the lead's team, rules handing
@@ -509,58 +637,7 @@ export const archive = mutation({
       id,
       actor.organizationId
     );
-    if (doc.isLead) {
-      throw teamError("invalid", "The lead orchestrator can't be archived.");
-    }
-    const lead = await findLead(ctx, actor.organizationId);
-    if (!lead) {
-      throw teamError("not_found", "This workspace has no lead orchestrator.");
-    }
-    const now = Date.now();
-    const [roles, inbound, own] = await Promise.all([
-      teamRoles(ctx, doc._id),
-      ctx.db
-        .query("orchestratorRules")
-        .withIndex("by_routeToOrchestratorId", (q) =>
-          q.eq("routeToOrchestratorId", doc._id)
-        )
-        .take(MAX_INBOUND_RULES),
-      orchestratorRules(ctx, doc._id),
-    ]);
-    const affected = [
-      ...new Set(
-        inbound
-          .map((rule) => rule.orchestratorId)
-          .filter((orchestratorId) => orchestratorId !== doc._id)
-      ),
-    ];
-    const affectedDocs = await Promise.all(
-      affected.map((orchestratorId) =>
-        ctx.db.get("orchestrators", orchestratorId)
-      )
-    );
-    await Promise.all([
-      ...roles.map((role) =>
-        ctx.db.patch("agentRoles", role._id, {
-          orchestratorId: lead._id,
-          revision: role.revision + 1,
-          updatedBy: actor.userId,
-          updatedAt: now,
-        })
-      ),
-      ...[...inbound, ...own].map((rule) =>
-        ctx.db.delete("orchestratorRules", rule._id)
-      ),
-      ...affectedDocs
-        .filter((other) => other !== null)
-        .map((other) => touchOrchestrator(ctx, other, actor.userId)),
-    ]);
-    await ctx.db.patch("orchestrators", doc._id, {
-      archivedAt: now,
-      revision: doc.revision + 1,
-      updatedBy: actor.userId,
-      updatedAt: now,
-    });
+    await archiveOrchestrator(ctx, actor, doc);
     return null;
   },
 });

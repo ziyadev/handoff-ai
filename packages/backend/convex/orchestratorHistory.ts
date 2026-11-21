@@ -1,0 +1,625 @@
+import type { ContextHandler } from "@convex-dev/agent";
+import type {
+  LanguageModelUsage,
+  ModelMessage,
+  StepResult,
+  ToolCallRepairFunction,
+  ToolSet,
+} from "ai";
+import { v } from "convex/values";
+import type { ReasoningEffort } from "./threadModel";
+import { DEFAULT_REASONING_EFFORT, TASK_MAX } from "./threadModel";
+
+// What the orchestrator model sees of its own past (docs/threads-runtime-design.md,
+// "Runtime choice"). The agent thread keeps every message as stored; this
+// module shapes what is *sent* each step so one degenerate model output can't
+// poison every later prompt:
+// - tool-call inputs and tool results are clipped to HISTORY_PART_MAX chars,
+// - "Invalid input for tool X: <the whole raw input>" errors become one line,
+// - reasoning parts and OpenRouter `reasoning_details` are dropped from past
+//   turns (the current turn keeps them, providers may need them mid-loop),
+// - past turns are bounded by count (RECENT_MESSAGES) and size
+//   (HISTORY_CHAR_BUDGET), oldest dropped first; the per-turn thread state
+//   (buildTurnState) carries the thread's timeline for older context,
+// - that thread state goes in front of the turn's prompt as sent, after the
+//   history: the system prompt stays static (prompt cache) and the state is
+//   never stored, so old states don't pile up in the agent thread.
+// Pure module (no Convex functions); orchestratorAgent.ts wires it in and
+// orchestratorStats.ts uses it for the dry preview and the stored repair.
+
+/** Agent thread messages fetched as history each turn. */
+export const RECENT_MESSAGES = 20;
+/** Total history size sent per turn (JSON chars, ~4 chars per token). */
+export const HISTORY_CHAR_BUDGET = 40_000;
+/** One tool-call input or tool result as replayed. */
+export const HISTORY_PART_MAX = 3000;
+/** Longest string the model may pass in a tool input field. */
+export const TOOL_INPUT_STRING_MAX = 4000;
+/**
+ * Fields whose schema allows long text (a worker's brief, a PR body). They
+ * are capped at TASK_MAX instead of TOOL_INPUT_STRING_MAX.
+ */
+export const LONG_TOOL_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  delegate: ["task"],
+  hand_off: ["task"],
+  message_worker: ["text"],
+  open_pull_request: ["body"],
+};
+
+const KB = 1024;
+const CLIP_MARK = "…[clipped";
+const INVALID_INPUT =
+  /^(?:AI_\w+:\s*)?(?:Error repairing tool call:\s*)?Invalid input for tool [^:\s]+:/u;
+const REPAIR_PREFIX =
+  /^(?:AI_ToolCallRepairError:\s*)?Error repairing tool call:\s*/u;
+const PARSE_FAILURE =
+  /JSON ?Parse|JSON parsing failed|Unterminated|Unexpected token/u;
+
+type Loose = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Loose =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const kbOf = (chars: number) => Math.max(1, Math.round(chars / KB));
+
+/** `text` cut to `max` chars plus a "…[clipped N KB]" marker. */
+export const clipText = (text: string, max: number): string => {
+  if (text.length <= max) {
+    return text;
+  }
+  return `${text.slice(0, max)}${CLIP_MARK} ${kbOf(text.length - max)} KB]`;
+};
+
+const jsonSize = (value: unknown): number => {
+  try {
+    // JSON.stringify(undefined) is undefined at runtime.
+    const text: string | undefined = JSON.stringify(value);
+    return text?.length ?? 0;
+  } catch {
+    return 0;
+  }
+};
+
+const clipStrings = (value: unknown, max: number): unknown => {
+  if (typeof value === "string") {
+    return clipText(value, max);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => clipStrings(item, max));
+  }
+  if (isRecord(value)) {
+    const out: Loose = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = clipStrings(item, max);
+    }
+    return out;
+  }
+  return value;
+};
+
+/**
+ * A JSON value (tool-call input) at most about `max` chars: long strings are
+ * clipped first, and what still doesn't fit becomes a clipped JSON string.
+ */
+export const clipJsonValue = (value: unknown, max: number): unknown => {
+  const size = jsonSize(value);
+  if (size <= max) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return clipText(value, max);
+  }
+  const clipped = clipStrings(value, Math.floor(max / 2));
+  if (jsonSize(clipped) <= max) {
+    return clipped;
+  }
+  return clipText(JSON.stringify(value), max);
+};
+
+/** The one line the model gets back for a tool call it couldn't form. */
+export const invalidToolInputText = (toolName: string, parseFailed = true) =>
+  parseFailed
+    ? `Invalid arguments for ${toolName} (could not parse). Call it again with valid, short JSON.`
+    : `Invalid arguments for ${toolName} (did not match its schema). Call it again with valid, short JSON.`;
+
+/**
+ * Rewrites an AI SDK tool error that echoes the whole raw input
+ * ("Invalid input for tool X: JSON parsing failed: Text: <265 KB>") and
+ * strips the "Error repairing tool call:" prefix our repair produces.
+ */
+export const rewriteToolError = (toolName: string, text: string): string => {
+  if (INVALID_INPUT.test(text)) {
+    return invalidToolInputText(toolName, PARSE_FAILURE.test(text));
+  }
+  return text.replace(REPAIR_PREFIX, "");
+};
+
+const sanitizeOutput = (
+  toolName: string,
+  output: unknown,
+  max: number
+): unknown => {
+  if (!isRecord(output)) {
+    return output;
+  }
+  const { type, value } = output;
+  if (type === "error-text" && typeof value === "string") {
+    return {
+      ...output,
+      value: clipText(rewriteToolError(toolName, value), max),
+    };
+  }
+  if (type === "text" && typeof value === "string") {
+    return { ...output, value: clipText(value, max) };
+  }
+  if ((type === "json" || type === "error-json") && jsonSize(value) > max) {
+    return {
+      type: type === "json" ? "text" : "error-text",
+      value: clipText(JSON.stringify(value), max),
+    };
+  }
+  if (type === "content" && Array.isArray(value)) {
+    return {
+      ...output,
+      value: value.map((item: unknown) =>
+        isRecord(item) && item.type === "text" && typeof item.text === "string"
+          ? { ...item, text: clipText(item.text, max) }
+          : item
+      ),
+    };
+  }
+  return output;
+};
+
+/** providerOptions without OpenRouter's `reasoning_details` (undefined if empty). */
+export const withoutReasoningDetails = (options: unknown): unknown => {
+  if (!(isRecord(options) && isRecord(options.openrouter))) {
+    return options;
+  }
+  if (!("reasoning_details" in options.openrouter)) {
+    return options;
+  }
+  const { reasoning_details: _dropped, ...openrouter } = options.openrouter;
+  const { openrouter: _old, ...rest } = options;
+  const next: Loose =
+    Object.keys(openrouter).length > 0 ? { ...rest, openrouter } : rest;
+  return Object.keys(next).length > 0 ? next : undefined;
+};
+
+export interface SanitizeOptions {
+  /** Drop reasoning parts and `reasoning_details` (past turns only). */
+  dropReasoning: boolean;
+  /** Max chars per tool-call input / tool result. */
+  partMax?: number;
+}
+
+const setOrDelete = (part: Loose, key: string, value: unknown): Loose => {
+  if (value === undefined) {
+    const { [key]: _gone, ...rest } = part;
+    return rest;
+  }
+  return { ...part, [key]: value };
+};
+
+const isReasoningPart = (part: unknown) =>
+  isRecord(part) &&
+  typeof part.type === "string" &&
+  part.type.startsWith("reasoning");
+
+const sanitizePart = (part: unknown, options: SanitizeOptions): unknown => {
+  if (!isRecord(part)) {
+    return part;
+  }
+  const max = options.partMax ?? HISTORY_PART_MAX;
+  let next: Loose = part;
+  if (part.type === "tool-call") {
+    next = { ...next, input: clipJsonValue(part.input, max) };
+    // Stored agent messages duplicate the input as `args`.
+    if ("args" in part) {
+      next = { ...next, args: clipJsonValue(part.args, max) };
+    }
+  } else if (part.type === "tool-result") {
+    const toolName = typeof part.toolName === "string" ? part.toolName : "tool";
+    next = { ...next, output: sanitizeOutput(toolName, part.output, max) };
+  }
+  if (options.dropReasoning && "providerOptions" in next) {
+    next = setOrDelete(
+      next,
+      "providerOptions",
+      withoutReasoningDetails(next.providerOptions)
+    );
+  }
+  return next;
+};
+
+/**
+ * One message as it should be replayed: clipped tool parts, rewritten
+ * invalid-input errors, and (with `dropReasoning`) no reasoning. Returns
+ * null for an assistant message left with no content.
+ */
+export const sanitizeMessage = <Message extends { role: string }>(
+  message: Message,
+  options: SanitizeOptions
+): Message | null => {
+  const loose = message as unknown as Loose;
+  let next: Loose = loose;
+  if (Array.isArray(loose.content)) {
+    const parts = (loose.content as unknown[])
+      .filter((part) => !(options.dropReasoning && isReasoningPart(part)))
+      .map((part) => sanitizePart(part, options));
+    if (parts.length === 0 && loose.role === "assistant") {
+      return null;
+    }
+    next = { ...next, content: parts };
+  }
+  if (options.dropReasoning && "providerOptions" in next) {
+    next = setOrDelete(
+      next,
+      "providerOptions",
+      withoutReasoningDetails(next.providerOptions)
+    );
+  }
+  return next as unknown as Message;
+};
+
+export const sanitizeMessages = <Message extends { role: string }>(
+  messages: readonly Message[],
+  options: SanitizeOptions
+): Message[] => {
+  const out: Message[] = [];
+  for (const message of messages) {
+    const next = sanitizeMessage(message, options);
+    if (next) {
+      out.push(next);
+    }
+  }
+  return out;
+};
+
+export const messagesChars = (messages: readonly unknown[]): number => {
+  let total = 0;
+  for (const message of messages) {
+    total += jsonSize(message);
+  }
+  return total;
+};
+
+/**
+ * The newest messages that fit `budget` chars, oldest dropped first, starting
+ * at a user message so no tool result loses its call.
+ */
+export const fitHistoryBudget = <Message extends { role: string }>(
+  messages: readonly Message[],
+  budget: number = HISTORY_CHAR_BUDGET
+): Message[] => {
+  let start = messages.length;
+  let used = 0;
+  while (start > 0) {
+    const size = jsonSize(messages[start - 1]);
+    if (used + size > budget) {
+      break;
+    }
+    used += size;
+    start -= 1;
+  }
+  while (start < messages.length && messages[start]?.role !== "user") {
+    start += 1;
+  }
+  return messages.slice(start);
+};
+
+/** Past turns as they are sent: sanitized, reasoning dropped, size-bounded. */
+export const prepareHistory = <Message extends { role: string }>(
+  messages: readonly Message[],
+  budget: number = HISTORY_CHAR_BUDGET
+): Message[] =>
+  fitHistoryBudget(sanitizeMessages(messages, { dropReasoning: true }), budget);
+
+export interface HistoryStats {
+  /** Chars of agent-thread history sent with the turn's first step. */
+  historyChars: number;
+  /** Messages of history sent. */
+  historyMessages: number;
+  /** Chars dropped or clipped from the fetched history. */
+  trimmedChars: number;
+}
+
+/**
+ * The prompt message(s) as sent with the turn's state in front of the first
+ * one: `<state>\n\n<prompt>`. Only the sent copy changes; the stored prompt
+ * message stays the bare events text.
+ */
+export const withTurnState = (
+  prompt: readonly ModelMessage[],
+  state: string | undefined
+): ModelMessage[] => {
+  const [first, ...rest] = prompt;
+  if (!(state && first) || first.role !== "user") {
+    return state ? [{ role: "user", content: state }, ...prompt] : [...prompt];
+  }
+  if (typeof first.content === "string") {
+    return [{ ...first, content: `${state}\n\n${first.content}` }, ...rest];
+  }
+  return [
+    {
+      ...first,
+      content: [{ type: "text", text: `${state}\n\n` }, ...first.content],
+    },
+    ...rest,
+  ];
+};
+
+/**
+ * The agent's context hook: sanitized, budgeted history + this call's
+ * prompt, with the turn's state (`state()`) put in front of the prompt.
+ * Fills `stats` for the turn log.
+ */
+export const createHistoryContextHandler =
+  (stats?: HistoryStats, state?: () => string | undefined): ContextHandler =>
+  (_ctx, args) => {
+    const history = prepareHistory([...args.search, ...args.recent]);
+    const rest = sanitizeMessages(
+      [
+        ...args.inputMessages,
+        ...withTurnState(args.inputPrompt, state?.()),
+        ...args.existingResponses,
+      ],
+      { dropReasoning: false }
+    );
+    if (stats) {
+      stats.historyChars = messagesChars(history);
+      stats.historyMessages = history.length;
+      stats.trimmedChars = Math.max(
+        0,
+        messagesChars(args.recent) - stats.historyChars
+      );
+    }
+    return Promise.resolve([...history, ...rest]);
+  };
+
+/**
+ * `prepareStep`: the current turn's own steps (after the fetched context)
+ * get the same clipping, keeping reasoning. Returns undefined (no override)
+ * when nothing changed.
+ */
+export const clipTurnMessages = (
+  messages: ModelMessage[],
+  initialCount: number
+): ModelMessage[] | undefined => {
+  const head = messages.slice(0, initialCount);
+  const tail = messages.slice(initialCount);
+  const clipped = sanitizeMessages(tail, { dropReasoning: false });
+  const changed =
+    clipped.length !== tail.length ||
+    clipped.some((message, index) => message !== tail[index]) ||
+    messagesChars(clipped) !== messagesChars(tail);
+  return changed ? [...head, ...clipped] : undefined;
+};
+
+/**
+ * `repairToolCall`: never echo a malformed call's raw input back. Throwing
+ * makes the AI SDK record a short tool error ("Error repairing tool call:
+ * <this>"), which `rewriteToolError` trims further on replay.
+ */
+export const refuseInvalidToolCall: ToolCallRepairFunction<ToolSet> = ({
+  toolCall,
+  error,
+}) => {
+  if (error.name === "AI_NoSuchToolError") {
+    return Promise.reject(
+      new Error(
+        `Unknown tool ${toolCall.toolName.slice(0, 64)}. Use one of your listed tools.`
+      )
+    );
+  }
+  return Promise.reject(
+    new Error(
+      invalidToolInputText(
+        toolCall.toolName,
+        PARSE_FAILURE.test(error.message.slice(0, 2000))
+      )
+    )
+  );
+};
+
+const childEntries = (value: unknown): [string, unknown][] => {
+  if (Array.isArray(value)) {
+    return value.map((item, index) => [String(index), item]);
+  }
+  return isRecord(value) ? Object.entries(value) : [];
+};
+
+/** The first string field over its limit, as "path (N KB)", or null. */
+export const oversizedField = (
+  toolName: string,
+  input: unknown
+): { path: string; chars: number; max: number } | null => {
+  const longFields = new Set(LONG_TOOL_FIELDS[toolName] ?? []);
+  const walk = (
+    value: unknown,
+    path: string,
+    max: number
+  ): { path: string; chars: number; max: number } | null => {
+    if (typeof value === "string") {
+      return value.length > max ? { path, chars: value.length, max } : null;
+    }
+    const entries = childEntries(value);
+    for (const [key, item] of entries) {
+      const found = walk(item, path ? `${path}.${key}` : key, max);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  };
+  if (isRecord(input)) {
+    for (const [key, value] of Object.entries(input)) {
+      const max = longFields.has(key) ? TASK_MAX : TOOL_INPUT_STRING_MAX;
+      const found = walk(value, key, max);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+  return walk(input, "input", TOOL_INPUT_STRING_MAX);
+};
+
+export const oversizedFieldText = (
+  toolName: string,
+  field: { path: string; chars: number; max: number }
+) =>
+  `${field.path} is too long (${kbOf(field.chars)} KB; max ${kbOf(field.max)} KB). Shorten it and call ${toolName} again.`;
+
+/**
+ * Wraps every tool's `execute` so an input with an oversized string field
+ * is refused with one short line (`{ ok: false, error }`) instead of running.
+ */
+export const guardToolInputs = (tools: ToolSet): ToolSet => {
+  const guarded: ToolSet = {};
+  for (const [name, tool] of Object.entries(tools)) {
+    const { execute } = tool;
+    if (!execute) {
+      guarded[name] = tool;
+      continue;
+    }
+    guarded[name] = {
+      ...tool,
+      // A method, not an arrow: @convex-dev/agent tools read `this.ctx`.
+      execute(this: unknown, input: unknown, options: unknown) {
+        const field = oversizedField(name, input);
+        if (field) {
+          return { ok: false, error: oversizedFieldText(name, field) };
+        }
+        return (execute as (this: unknown, ...args: unknown[]) => unknown).call(
+          this,
+          input,
+          options
+        );
+      },
+    } as typeof tool;
+  }
+  return guarded;
+};
+
+export interface TurnUsage {
+  cachedInputTokens: number;
+  inputTokens: number;
+  /** The largest single step's prompt (input tokens). */
+  maxStepInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  steps: number;
+}
+
+const tokens = (value: number | undefined) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+
+/** Token totals over a turn's steps (from the AI SDK usage). */
+export const turnUsage = (
+  steps: readonly Pick<StepResult<ToolSet>, "usage">[]
+): TurnUsage => {
+  const total: TurnUsage = {
+    steps: steps.length,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    maxStepInputTokens: 0,
+  };
+  for (const step of steps) {
+    const usage: Partial<LanguageModelUsage> = step.usage ?? {};
+    const input = tokens(usage.inputTokens);
+    total.inputTokens += input;
+    total.cachedInputTokens += tokens(usage.inputTokenDetails?.cacheReadTokens);
+    total.outputTokens += tokens(usage.outputTokens);
+    total.reasoningTokens += tokens(usage.outputTokenDetails?.reasoningTokens);
+    total.maxStepInputTokens = Math.max(total.maxStepInputTokens, input);
+  }
+  return total;
+};
+
+export const formatTurnUsage = (usage: TurnUsage): string =>
+  `in ${usage.inputTokens} (cached ${usage.cachedInputTokens}, max step ${usage.maxStepInputTokens}), out ${usage.outputTokens} (reasoning ${usage.reasoningTokens})`;
+
+/** Turns kept per thread in `orchestratorTurnStats` (newest). */
+export const TURN_STATS_KEEP = 20;
+
+/** One orchestrator turn's usage (table `orchestratorTurnStats`). */
+export const orchestratorTurnStatFields = {
+  threadId: v.id("threads"),
+  /** The specialist's key; absent = the lead. */
+  agentKey: v.optional(v.string()),
+  at: v.number(),
+  modelId: v.string(),
+  steps: v.number(),
+  inputTokens: v.number(),
+  cachedInputTokens: v.number(),
+  outputTokens: v.number(),
+  reasoningTokens: v.number(),
+  maxStepInputTokens: v.number(),
+  costUsd: v.number(),
+  historyChars: v.number(),
+  historyMessages: v.number(),
+  failed: v.optional(v.boolean()),
+};
+
+/** Per-step output cap (text + reasoning + tool-call JSON). */
+export const MAX_OUTPUT_TOKENS = 4096;
+export const ORCHESTRATOR_TEMPERATURE = 0.3;
+
+const isAnthropic = (slug: string) => slug.startsWith("anthropic/");
+
+/**
+ * OpenRouter model settings per model. GLM reasons by default and can't turn
+ * it off (flash rejects `none`), so it gets an effort (low unless the thread
+ * picked one, threadAgents.reasoningEffort); Claude models leave
+ * reasoning off (setting an effort would turn extended thinking on) and get
+ * Anthropic automatic prompt caching (top-level `cache_control`).
+ */
+export const openRouterModelSettings = (
+  slug: string,
+  effort: ReasoningEffort = DEFAULT_REASONING_EFFORT
+): {
+  cache_control?: { type: "ephemeral" };
+  reasoning?: { effort: ReasoningEffort };
+} => {
+  if (slug.startsWith("z-ai/")) {
+    return { reasoning: { effort } };
+  }
+  if (isAnthropic(slug)) {
+    return { cache_control: { type: "ephemeral" } };
+  }
+  return {};
+};
+
+/**
+ * Claude: the (static) system prompt as a system message with a cache
+ * breakpoint, so it is reused across turns. Other models cache prefixes on
+ * their own and get the instructions unchanged.
+ */
+export const cacheableInstructions = (
+  instructions: string,
+  slug: string
+):
+  | string
+  | {
+      role: "system";
+      content: string;
+      providerOptions?: {
+        openrouter: { cacheControl: { type: "ephemeral" } };
+      };
+    }[] => {
+  if (!isAnthropic(slug)) {
+    return instructions;
+  }
+  return [
+    {
+      role: "system",
+      content: instructions,
+      providerOptions: {
+        openrouter: { cacheControl: { type: "ephemeral" } },
+      },
+    },
+  ];
+};

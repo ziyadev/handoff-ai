@@ -1,0 +1,667 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
+import { clearAgentLive } from "./agentLive";
+import { turnShowsAtStart } from "./orchestratorLive";
+import { findAgent, setAgentStatus, threadAgents } from "./threadCore";
+import type { OrchestratorState, WakePayload } from "./threadModel";
+import {
+  MAX_PENDING_EVENTS,
+  STALE_TURN_MS,
+  wakePayloadValidator,
+} from "./threadModel";
+import { lastTypedAt, TYPING_FRESH_MS } from "./threadPresence";
+
+// Orchestrator wake-ups (docs/threads-runtime-design.md, "Runtime choice").
+// Every event for one of a thread's orchestrators (signal, human message,
+// worker finished, CI, approval, hand-off, specialist report...) appends an
+// `orchestratorEvents` row. Each orchestrator agent of a thread has its own
+// queue and turn state: the lead's lives on the thread (`threads.orchestrator`,
+// events without `agentKey`), a specialist's on its `threadAgents` row
+// (`turn`, events with its `agentKey`). At most one turn runs per
+// orchestrator: if none is running, the wake marks it running and schedules
+// `orchestratorRuntime.turn` at once; otherwise the event waits and
+// `orchestratorRuntime.finishTurn` schedules the next turn. Each turn carries
+// a `turnSeq`; a turn still running after STALE_TURN_MS (4 min: a dead
+// action, e.g. killed by a deploy, or a lost finish) is replaced by the
+// `recover` watchdog scheduled with it, or by the next wake. A live turn
+// gives up on its own before that (orchestratorAgent.ts TURN_BUDGET_MS).
+//
+// Human messages don't start a turn at once: they hold it for
+// HUMAN_WAKE_DEBOUNCE_MS after the latest one (a burst is read in one turn),
+// longer while someone in the thread is typing (threadPresence.ts), but never
+// past HOLD_MAX_MS after the first held message. A held orchestrator is not
+// running (no watchdog); `releaseHold` checks again when the hold is due. Any
+// other event starts the turn at once, with the held messages in it.
+//
+// Only a turn someone expects an answer to (orchestratorLive.ts
+// `turnShowsAtStart`) shows its orchestrator as working ("Thinking") when it
+// starts. Any other turn leaves the agent's status alone until the model makes
+// a visible move: its first live write (threadOps.setLive `visible`) calls
+// `markTurnVisible`. A turn that only waits shows nothing.
+
+const TEXT_MAX = 2000;
+const THINKING = "Thinking";
+const WAITING_ON = "Waiting on ";
+const IDLE_STATE: OrchestratorState = { running: false, pendingWakes: 0 };
+/** Event kinds that wait for a pause in the conversation. */
+const HELD_KINDS: ReadonlySet<string> = new Set(["human-message"]);
+/** Quiet time after the latest human message before the turn starts. */
+export const HUMAN_WAKE_DEBOUNCE_MS = 3500;
+/** Longest hold after the first held message, typing or not. */
+export const HOLD_MAX_MS = 30_000;
+
+/** The queue a turn belongs to: the lead (no agent) or a specialist agent. */
+interface TurnOwner {
+  /** The specialist's agent row; null for the lead. */
+  specialist: Doc<"threadAgents"> | null;
+  state: OrchestratorState;
+  thread: Doc<"threads">;
+}
+
+/** The lead orchestrator agent of the thread. */
+const leadAgentOf = (
+  agents: readonly Doc<"threadAgents">[],
+  thread: Doc<"threads">
+) =>
+  agents.find(
+    (agent) =>
+      agent.kind === "orchestrator" &&
+      agent.orchestratorId === thread.leadOrchestratorId
+  ) ?? null;
+
+/** Whether `agent` is a specialist (non-lead) orchestrator of the thread. */
+export const isSpecialistAgent = (
+  agent: Doc<"threadAgents"> | null | undefined,
+  thread: Doc<"threads">
+): agent is Doc<"threadAgents"> =>
+  agent?.kind === "orchestrator" &&
+  agent.orchestratorId !== thread.leadOrchestratorId;
+
+/**
+ * Resolves a wake target: `agentKey` of a specialist orchestrator agent, or
+ * the lead (no key, the lead's own key, or a key that isn't a specialist).
+ */
+const loadOwner = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Promise<TurnOwner | null> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return null;
+  }
+  if (agentKey) {
+    const agent = await findAgent(ctx, threadId, agentKey);
+    if (isSpecialistAgent(agent, thread)) {
+      return { thread, specialist: agent, state: agent.turn ?? IDLE_STATE };
+    }
+  }
+  return { thread, specialist: null, state: thread.orchestrator };
+};
+
+const ownerKey = (owner: TurnOwner) => owner.specialist?.key;
+
+const writeState = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  state: OrchestratorState
+) => {
+  if (owner.specialist) {
+    await ctx.db.patch("threadAgents", owner.specialist._id, { turn: state });
+  } else {
+    await ctx.db.patch("threads", owner.thread._id, { orchestrator: state });
+  }
+};
+
+/** Unconsumed events of one queue (`agentKey` undefined = the lead's). */
+export const pendingEventsQuery = (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined,
+  limit: number
+) =>
+  ctx.db
+    .query("orchestratorEvents")
+    .withIndex("by_threadId_and_agentKey_and_consumedAt_and_at", (q) =>
+      q
+        .eq("threadId", threadId)
+        .eq("agentKey", agentKey)
+        .eq("consumedAt", undefined)
+    )
+    .take(limit);
+
+const pendingCount = async (ctx: MutationCtx, owner: TurnOwner) =>
+  (
+    await pendingEventsQuery(
+      ctx,
+      owner.thread._id,
+      ownerKey(owner),
+      MAX_PENDING_EVENTS + 1
+    )
+  ).length;
+
+/**
+ * A turn made its first visible move (or starts visible): the orchestrator
+ * agent shows as working. A recalled (paused) specialist stays paused.
+ */
+export const markTurnVisible = async (
+  ctx: MutationCtx,
+  agent: Doc<"threadAgents">
+) => {
+  if (agent.status === "paused") {
+    return;
+  }
+  if (agent.status === "working" && agent.activity === THINKING) {
+    return;
+  }
+  await setAgentStatus(ctx, agent, "working", THINKING);
+};
+
+const waitingOn = (workers: readonly Doc<"threadAgents">[]) =>
+  workers.length > 0
+    ? `${WAITING_ON}${workers.map((agent) => `@${agent.key}`).join(", ")}`
+    : undefined;
+
+/**
+ * The lead's status once its turn is over (or a worker stopped while it was
+ * idle), from the thread's state.
+ */
+export const settleLead = async (ctx: MutationCtx, thread: Doc<"threads">) => {
+  const agents = await threadAgents(ctx, thread._id);
+  const lead = leadAgentOf(agents, thread);
+  if (!lead) {
+    return;
+  }
+  const now = Date.now();
+  let status: Doc<"threadAgents">["status"] = "done";
+  let activity: string | undefined;
+  if (thread.attention === "needs-you") {
+    status = "needs-you";
+  } else if (thread.status === "failed") {
+    status = "error";
+  } else if (thread.status !== "done" && thread.status !== "cancelled") {
+    activity = waitingOn(
+      agents.filter(
+        (agent) =>
+          (agent.kind === "worker" && agent.status === "working") ||
+          (isSpecialistAgent(agent, thread) && agent.status === "working")
+      )
+    );
+  }
+  await ctx.db.patch("threadAgents", lead._id, {
+    status,
+    activity,
+    activityStartedAt: activity === undefined ? undefined : now,
+    lastActiveAt: now,
+  });
+};
+
+/**
+ * A specialist's status once its turn is over: unchanged when it reported,
+ * was recalled or waits for an approval; working while its own workers run;
+ * else done (it waited without reporting).
+ */
+const settleSpecialist = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  key: string
+) => {
+  const agents = await threadAgents(ctx, thread._id);
+  const agent = agents.find((row) => row.key === key);
+  // "Waiting on" is this function's own resting state: a quiet turn (never
+  // marked "Thinking") still recomputes it.
+  const settled =
+    agent?.activity === THINKING || agent?.activity?.startsWith(WAITING_ON);
+  if (agent?.status !== "working" || !settled) {
+    return;
+  }
+  const own = agents.filter(
+    (row) =>
+      row.kind === "worker" &&
+      row.delegatedByKey === key &&
+      row.status === "working"
+  );
+  const activity = waitingOn(own);
+  await setAgentStatus(
+    ctx,
+    agent,
+    activity ? "working" : "done",
+    activity ?? "Idle"
+  );
+};
+
+/** The orchestrator agent of `owner` (its specialist row, or the lead). */
+const agentOf = async (ctx: MutationCtx, owner: TurnOwner) =>
+  owner.specialist ??
+  leadAgentOf(await threadAgents(ctx, owner.thread._id), owner.thread);
+
+/**
+ * At turn start: a turn someone expects an answer to shows as working at
+ * once. A quiet one leaves the status alone, except a "Thinking" left over
+ * from the previous turn of a chain, which settles to its resting state.
+ */
+const markTurnStart = async (ctx: MutationCtx, owner: TurnOwner) => {
+  const agent = await agentOf(ctx, owner);
+  if (!agent) {
+    return;
+  }
+  const pending = await pendingEventsQuery(
+    ctx,
+    owner.thread._id,
+    ownerKey(owner),
+    MAX_PENDING_EVENTS + 1
+  );
+  if (turnShowsAtStart(pending.map((event) => event.kind))) {
+    await markTurnVisible(ctx, agent);
+    return;
+  }
+  if (agent.status !== "working" || agent.activity !== THINKING) {
+    return;
+  }
+  if (owner.specialist) {
+    await settleSpecialist(ctx, owner.thread, owner.specialist.key);
+  } else {
+    await settleLead(ctx, owner.thread);
+  }
+};
+
+/** Unsets the orchestrator agent's live progress (its turn is over). */
+const clearLive = async (ctx: MutationCtx, owner: TurnOwner) => {
+  const agent = await agentOf(ctx, owner);
+  if (agent) {
+    await clearAgentLive(ctx, owner.thread._id, agent.key);
+  }
+};
+
+const settle = async (ctx: MutationCtx, owner: TurnOwner) => {
+  await clearLive(ctx, owner);
+  const thread = await ctx.db.get("threads", owner.thread._id);
+  if (!thread) {
+    return;
+  }
+  if (owner.specialist) {
+    await settleSpecialist(ctx, thread, owner.specialist.key);
+  } else {
+    await settleLead(ctx, thread);
+  }
+};
+
+/** The state without a hold (the turn starts, or nothing is queued). */
+const unheld = (state: OrchestratorState): OrchestratorState => {
+  const { heldSince: _since, heldUntil: _until, ...rest } = state;
+  return rest;
+};
+
+/** Marks the orchestrator running with a new turn and schedules it (+ its watchdog). */
+const startTurn = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  pendingWakes: number
+) => {
+  const now = Date.now();
+  const turnSeq = (owner.state.turnSeq ?? 0) + 1;
+  await writeState(ctx, owner, {
+    ...unheld(owner.state),
+    running: true,
+    pendingWakes,
+    turnStartedAt: now,
+    turnSeq,
+  });
+  await markTurnStart(ctx, owner);
+  const agentKey = ownerKey(owner);
+  const args = {
+    threadId: owner.thread._id,
+    turnSeq,
+    ...(agentKey ? { agentKey } : {}),
+  };
+  await ctx.scheduler.runAfter(0, internal.orchestratorRuntime.turn, args);
+  await ctx.scheduler.runAfter(
+    STALE_TURN_MS,
+    internal.orchestratorWake.recover,
+    args
+  );
+};
+
+/**
+ * When to check a hold again, or null when the turn should start now: the
+ * debounce is over, nobody typed in the last TYPING_FRESH_MS, or the hold
+ * reached HOLD_MAX_MS.
+ */
+const nextHoldCheck = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  state: OrchestratorState,
+  now: number
+): Promise<number | null> => {
+  if (state.heldSince === undefined) {
+    return null;
+  }
+  const capAt = state.heldSince + HOLD_MAX_MS;
+  if (now >= capAt) {
+    return null;
+  }
+  if (state.heldUntil !== undefined && state.heldUntil > now) {
+    return Math.min(state.heldUntil, capAt);
+  }
+  const typedAt = await lastTypedAt(ctx, threadId);
+  if (typedAt === null || now - typedAt >= TYPING_FRESH_MS) {
+    return null;
+  }
+  return Math.min(typedAt + TYPING_FRESH_MS, capAt);
+};
+
+/**
+ * Starts a turn for the queued events, unless they are all held human
+ * messages whose hold isn't over: then the orchestrator stays (or goes) idle
+ * and `releaseHold` checks again at `heldUntil`. "idle" = nothing queued
+ * (the caller writes the idle state).
+ */
+const startOrHold = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  state: OrchestratorState,
+  now: number
+): Promise<"held" | "idle" | "started"> => {
+  const agentKey = ownerKey(owner);
+  const pending = await pendingEventsQuery(
+    ctx,
+    owner.thread._id,
+    agentKey,
+    MAX_PENDING_EVENTS + 1
+  );
+  if (pending.length === 0) {
+    return "idle";
+  }
+  const urgent = pending.some((event) => !HELD_KINDS.has(event.kind));
+  const checkAt = urgent
+    ? null
+    : await nextHoldCheck(ctx, owner.thread._id, state, now);
+  if (checkAt === null) {
+    await startTurn(ctx, { ...owner, state }, pending.length);
+    return "started";
+  }
+  const heldSeq = (state.heldSeq ?? 0) + 1;
+  const { turnStartedAt: _startedAt, ...rest } = state;
+  await writeState(ctx, owner, {
+    ...rest,
+    running: false,
+    pendingWakes: pending.length,
+    heldUntil: checkAt,
+    heldSeq,
+  });
+  await ctx.scheduler.runAfter(
+    Math.max(0, checkAt - now),
+    internal.orchestratorWake.releaseHold,
+    { threadId: owner.thread._id, heldSeq, ...(agentKey ? { agentKey } : {}) }
+  );
+  return "held";
+};
+
+/** Whether a turn is past STALE_TURN_MS. */
+export const isStaleState = (state: OrchestratorState, now: number) =>
+  state.running && now - (state.turnStartedAt ?? 0) >= STALE_TURN_MS;
+
+/** Whether the thread's lead turn is past STALE_TURN_MS. */
+export const isStaleTurn = (thread: Doc<"threads">, now: number) =>
+  isStaleState(thread.orchestrator, now);
+
+export interface WakeInput {
+  /**
+   * A specialist orchestrator agent to wake instead of the lead. Unknown
+   * keys and the lead's own key wake the lead.
+   */
+  agentKey?: string;
+  kind: string;
+  payload?: WakePayload;
+  text: string;
+}
+
+/**
+ * Queues an event for one of the thread's orchestrators (the lead unless
+ * `input.agentKey` names a specialist) and starts its turn unless one is
+ * already running (then the event is coalesced into the next turn).
+ */
+export const wakeOrchestrator = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  input: WakeInput
+): Promise<Id<"orchestratorEvents"> | null> => {
+  const owner = await loadOwner(ctx, threadId, input.agentKey);
+  if (!owner) {
+    return null;
+  }
+  const now = Date.now();
+  const agentKey = ownerKey(owner);
+  const eventId = await ctx.db.insert("orchestratorEvents", {
+    threadId,
+    organizationId: owner.thread.organizationId,
+    at: now,
+    kind: input.kind,
+    text: input.text.slice(0, TEXT_MAX),
+    payload: input.payload,
+    ...(agentKey ? { agentKey } : {}),
+  });
+  const pendingWakes = owner.state.pendingWakes + 1;
+  const held = HELD_KINDS.has(input.kind);
+  // A held message (re)starts the debounce; other events don't touch it.
+  const state: OrchestratorState = held
+    ? {
+        ...owner.state,
+        pendingWakes,
+        heldSince: owner.state.heldSince ?? now,
+        heldUntil: now + HUMAN_WAKE_DEBOUNCE_MS,
+      }
+    : { ...owner.state, pendingWakes };
+  if (owner.state.running && !isStaleState(owner.state, now)) {
+    // Coalesced into the next turn; endTurn applies the hold.
+    await writeState(ctx, owner, state);
+    return eventId;
+  }
+  if (held && !owner.state.running) {
+    await startOrHold(ctx, owner, state, now);
+    return eventId;
+  }
+  await startTurn(ctx, owner, pendingWakes);
+  return eventId;
+};
+
+/**
+ * Wakes the orchestrator that owns worker `workerKey`: the specialist that
+ * delegated to it (while that specialist isn't recalled), else the lead.
+ */
+export const wakeOwner = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  workerKey: string,
+  input: Omit<WakeInput, "agentKey">
+): Promise<Id<"orchestratorEvents"> | null> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return null;
+  }
+  const worker = await findAgent(ctx, threadId, workerKey);
+  const by = worker?.delegatedByKey
+    ? await findAgent(ctx, threadId, worker.delegatedByKey)
+    : null;
+  const specialist =
+    isSpecialistAgent(by, thread) && by.status !== "paused"
+      ? by.key
+      : undefined;
+  return await wakeOrchestrator(ctx, threadId, {
+    ...input,
+    agentKey: specialist,
+  });
+};
+
+/** Internal entry point (tools, callbacks, scheduled work). */
+export const wake = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    reason: v.string(),
+    text: v.optional(v.string()),
+    payload: v.optional(wakePayloadValidator),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.union(v.id("orchestratorEvents"), v.null()),
+  handler: async (ctx, { threadId, reason, text, payload, agentKey }) =>
+    await wakeOrchestrator(ctx, threadId, {
+      agentKey,
+      kind: reason,
+      text: text ?? reason,
+      payload,
+    }),
+});
+
+/**
+ * Ends a turn: marks the events it handled consumed and, if more arrived (or
+ * remain), starts the next turn; otherwise the orchestrator goes idle. A
+ * finish from an older turn (`turnSeq` mismatch) only consumes its events.
+ */
+export const endTurn = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  turnSeq: number,
+  consumedIds: readonly Id<"orchestratorEvents">[],
+  agentKey?: string
+): Promise<"idle" | "rescheduled" | "stale"> => {
+  const now = Date.now();
+  await Promise.all(
+    consumedIds.map(async (id) => {
+      const event = await ctx.db.get("orchestratorEvents", id);
+      if (event?.threadId === threadId && event.consumedAt === undefined) {
+        await ctx.db.patch("orchestratorEvents", id, { consumedAt: now });
+      }
+    })
+  );
+  const owner = await loadOwner(ctx, threadId, agentKey);
+  if (!owner || owner.state.turnSeq !== turnSeq) {
+    return "stale";
+  }
+  if (!owner.state.running) {
+    return "idle";
+  }
+  const next = await startOrHold(
+    ctx,
+    owner,
+    { ...owner.state, lastTurnAt: now },
+    now
+  );
+  if (next === "started") {
+    return "rescheduled";
+  }
+  if (next === "held") {
+    // Human messages arrived mid-turn: idle until their hold is over.
+    await settle(ctx, owner);
+    return "idle";
+  }
+  await writeState(ctx, owner, {
+    running: false,
+    pendingWakes: 0,
+    lastTurnAt: now,
+    turnSeq,
+    // Kept so an older releaseHold check stays a no-op.
+    ...(owner.state.heldSeq === undefined
+      ? {}
+      : { heldSeq: owner.state.heldSeq }),
+  });
+  await settle(ctx, owner);
+  return "idle";
+};
+
+/** Watchdog: a turn still running STALE_TURN_MS after it started is replaced. */
+export const recover = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    turnSeq: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, turnSeq, agentKey }) => {
+    const owner = await loadOwner(ctx, threadId, agentKey);
+    if (
+      !owner?.state.running ||
+      owner.state.turnSeq !== turnSeq ||
+      !isStaleState(owner.state, Date.now())
+    ) {
+      return null;
+    }
+    console.warn(
+      `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} on ${threadId} never finished; recovering`
+    );
+    const remaining = await pendingCount(ctx, owner);
+    if (remaining > 0) {
+      await clearLive(ctx, owner);
+      await startTurn(ctx, owner, remaining);
+      return null;
+    }
+    const { turnStartedAt: _startedAt, ...rest } = owner.state;
+    await writeState(ctx, owner, {
+      ...unheld(rest),
+      running: false,
+      pendingWakes: 0,
+    });
+    await settle(ctx, owner);
+    return null;
+  },
+});
+
+/**
+ * A held wake is due (orchestratorWake `startOrHold`): starts the turn, or
+ * holds again while someone types. A check that isn't the latest (`heldSeq`),
+ * or runs while a turn is already running, does nothing.
+ */
+export const releaseHold = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    heldSeq: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, heldSeq, agentKey }) => {
+    const owner = await loadOwner(ctx, threadId, agentKey);
+    if (
+      !owner ||
+      owner.state.running ||
+      owner.state.heldSeq !== heldSeq ||
+      owner.state.heldSince === undefined
+    ) {
+      return null;
+    }
+    const next = await startOrHold(ctx, owner, owner.state, Date.now());
+    if (next === "idle") {
+      // The held events were dropped (e.g. the specialist was recalled).
+      await writeState(ctx, owner, {
+        ...unheld(owner.state),
+        running: false,
+        pendingWakes: 0,
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * Drops a specialist's queued events (it was recalled); a running turn ends
+ * on its own and finds the agent paused.
+ */
+export const dropPendingEvents = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string
+) => {
+  const now = Date.now();
+  const rows = await pendingEventsQuery(
+    ctx,
+    threadId,
+    agentKey,
+    MAX_PENDING_EVENTS
+  );
+  await Promise.all(
+    rows.map((row) =>
+      ctx.db.patch("orchestratorEvents", row._id, { consumedAt: now })
+    )
+  );
+};

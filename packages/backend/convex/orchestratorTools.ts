@@ -1,0 +1,868 @@
+import { createTool } from "@convex-dev/agent";
+import type { ToolSet } from "ai";
+import { ConvexError } from "convex/values";
+import { z } from "zod";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { ActionCtx } from "./_generated/server";
+import { requireTool } from "./handoffTools/index";
+import type { DelegateGate, PullRequestGate } from "./orchestratorContext";
+import type { HandoffAccess, HandoffCallScope } from "./orchestratorHandoff";
+import {
+  HandoffRefusal,
+  runHandoffCall,
+  runHandoffSearch,
+  runHandoffWrite,
+} from "./orchestratorHandoff";
+import type { ApprovalPurpose } from "./threadModel";
+import {
+  checkOrchestratorMessage,
+  DECISION_TEXT_MAX,
+  DELEGATION_SUMMARY_MAX,
+  FINDING_DETAIL_MAX,
+  FINDING_REF_MAX,
+  FINDING_TITLE_MAX,
+  MAX_FINDINGS,
+  REPORT_SUMMARY_MAX,
+  TASK_MAX,
+} from "./threadModel";
+
+// The orchestrator's tools (docs/threads-runtime-design.md, "Orchestrator
+// tools"). Each tool is a zod schema + a plain handler `(ctx, scope, input)`
+// over threadOps.ts / threadRuns.ts, so the same table can back an MCP server
+// later. `buildOrchestratorTools` wraps them with `createTool` for one turn.
+// Handlers throw; `runTool` turns every failure into a `{ ok: false, error }`
+// result the model reads and can recover from (the turn never crashes on a
+// bad tool call).
+
+const STATUSES = [
+  "backlog",
+  "todo",
+  "progress",
+  "review",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
+
+const handle = z
+  .string()
+  .min(1)
+  .describe('Agent handle on this thread, e.g. "investigator" or "fixer-2".');
+
+export const orchestratorToolSchemas = {
+  post_message: z.object({
+    text: z
+      .string()
+      .describe(
+        "1-3 short plain sentences, at most 280 characters. No lists or headings."
+      ),
+  }),
+  delegate: z.object({
+    role: z.string().min(1).describe("Role slug from your context."),
+    summary: z
+      .string()
+      .min(1)
+      .describe(
+        `What the thread sees: one plain sentence, at most ${DELEGATION_SUMMARY_MAX} characters, saying what the worker will do (e.g. "Trace why checkout 500s for EU carts; read-only"). The full task stays hidden unless someone expands it.`
+      ),
+    task: z
+      .string()
+      .min(1)
+      .max(TASK_MAX)
+      .describe(
+        "The worker's full brief, as long and detailed as it needs to be: context, what to look at, constraints, what to deliver, and whether it may change code. The worker can't see the thread. People see only the summary unless they expand it."
+      ),
+    repository: z
+      .string()
+      .optional()
+      .describe(
+        'Repository full name ("owner/repo"). Defaults to the thread repository.'
+      ),
+  }),
+  update_role: z.object({
+    role: z.string().min(1).describe("Role slug from your context."),
+    harness: z
+      .enum(["claude-code", "github-copilot", "cursor"])
+      .optional()
+      .describe("New harness for the role's next runs in this thread."),
+    model: z
+      .string()
+      .optional()
+      .describe(
+        'Model id valid for that harness (see "Models per harness"); "default" lets the harness choose.'
+      ),
+  }),
+  message_worker: z.object({
+    agent: handle,
+    text: z
+      .string()
+      .min(1)
+      .max(TASK_MAX)
+      .describe("Follow-up instructions for that worker's session."),
+  }),
+  stop_worker: z.object({ agent: handle }),
+  open_pull_request: z.object({
+    agent: handle.describe("The worker whose branch becomes the PR."),
+    title: z.string().min(1).max(200),
+    body: z
+      .string()
+      .describe("PR description in markdown (this is for GitHub, not chat)."),
+    draft: z
+      .boolean()
+      .optional()
+      .describe(
+        "Defaults to true (a draft). Pass false only when the role's instructions say to open it ready for review."
+      ),
+  }),
+  mark_pr_ready: z.object({
+    agent: handle.describe(
+      "The worker whose draft PR becomes ready for review."
+    ),
+  }),
+  request_approval: z.object({
+    question: z
+      .string()
+      .min(1)
+      .max(280)
+      .describe("One short yes/no question for the team."),
+    detail: z
+      .string()
+      .describe("One or two sentences of context: what happens on yes."),
+    purpose: z
+      .object({
+        kind: z
+          .enum([
+            "open_pr",
+            "mark_ready",
+            "delegate",
+            // [orchestrator MCP] orchestratorMcp.ts / orchestratorMerge.ts
+            "mcp_write",
+            "merge",
+          ])
+          .describe(
+            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, delegate = suggest autonomy. Workspace changes and update_role ask for their own approval."
+          ),
+        agent: z
+          .string()
+          .optional()
+          .describe("open_pr / mark_ready / merge: the worker's handle."),
+        // [orchestrator MCP]
+        tool: z
+          .string()
+          .optional()
+          .describe(
+            "mcp_write: the tool name, e.g. mcp__github__create_issue."
+          ),
+        overrideCi: z
+          .boolean()
+          .optional()
+          .describe(
+            "merge: true only when people explicitly agreed to merge despite failing or running CI."
+          ),
+      })
+      .optional()
+      .describe(
+        "What a yes unlocks (that one action, once). Set it for PRs, merges and MCP writes."
+      ),
+  }),
+  set_status: z.object({
+    status: z.enum(STATUSES),
+    note: z
+      .string()
+      .optional()
+      .describe("Optional short message posted with the change (<= 280)."),
+  }),
+  hand_off: z.object({
+    orchestrator: z.string().min(1).describe("Specialist orchestrator slug."),
+    summary: z
+      .string()
+      .min(1)
+      .describe(
+        `One plain sentence (<= ${DELEGATION_SUMMARY_MAX} chars) shown on the hand-off card.`
+      ),
+    task: z
+      .string()
+      .min(1)
+      .max(TASK_MAX)
+      .describe("The specialist's full brief; collapsed in the thread."),
+    reason: z.string().min(1),
+  }),
+  recall_specialist: z.object({
+    agent: handle.describe('The specialist orchestrator\'s handle, e.g. "qa".'),
+  }),
+  report: z.object({
+    verdict: z
+      .enum(["clear", "action-needed", "blocked"])
+      .describe(
+        "clear = nothing to fix; action-needed = the lead should act on the findings; blocked = you couldn't finish."
+      ),
+    summary: z
+      .string()
+      .min(1)
+      .max(REPORT_SUMMARY_MAX)
+      .describe(
+        `One or two plain sentences (<= ${REPORT_SUMMARY_MAX} chars) leading with the result. No markdown.`
+      ),
+    findings: z
+      .array(
+        z.object({
+          title: z.string().min(1).max(FINDING_TITLE_MAX),
+          severity: z.enum(["critical", "high", "medium", "low", "info"]),
+          detail: z.string().max(FINDING_DETAIL_MAX).optional(),
+          ref: z
+            .string()
+            .max(FINDING_REF_MAX)
+            .optional()
+            .describe('File:line, URL or check name, e.g. "src/api.ts:42".'),
+        })
+      )
+      .max(MAX_FINDINGS)
+      .describe("Concrete findings; empty when the verdict is clear."),
+  }),
+  link: z.object({
+    url: z
+      .string()
+      .url()
+      .describe("GitHub PR/issue, Linear ticket or Sentry issue URL."),
+    title: z.string().optional(),
+  }),
+  thread_state: z.object({}),
+  note_decision: z.object({
+    key: z
+      .string()
+      .min(1)
+      .max(40)
+      .describe(
+        'snake_case topic, e.g. "ci_scope", "repo_scope". Setting a key again replaces it.'
+      ),
+    text: z
+      .string()
+      .max(DECISION_TEXT_MAX)
+      .describe(
+        'The decision in one plain sentence, e.g. "Pre-existing web:lint failures (also red on main) are out of scope." Empty removes it.'
+      ),
+  }),
+  handoff_search_tools: z.object({
+    query: z
+      .string()
+      .optional()
+      .describe('What you want to do, e.g. "allow role on repository".'),
+    area: z
+      .string()
+      .optional()
+      .describe("One area from the workspace tools list, e.g. repos."),
+  }),
+  handoff_call: z.object({
+    tool: z
+      .string()
+      .min(1)
+      .describe('Workspace tool name, e.g. "repos_set_role_access".'),
+    input: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("The tool's input object (see handoff_search_tools)."),
+  }),
+  wait: z.object({
+    reason: z
+      .string()
+      .describe('What you are waiting for, e.g. "@investigator to report".'),
+  }),
+} as const;
+
+/** Closing a thread stops the workers' sessions (containers) still open. */
+const CLOSED_STATUSES = new Set<string>(["done", "failed", "cancelled"]);
+
+const stopOpenWorkers = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">
+): Promise<string[]> => {
+  const state: {
+    agents: {
+      driver?: string;
+      key: string;
+      kind: string;
+      sessionState?: string;
+    }[];
+  } | null = await ctx.runQuery(internal.threadOps.getState, { threadId });
+  const open = (state?.agents ?? []).filter(
+    (agent) =>
+      agent.kind === "worker" &&
+      agent.driver === "agent" &&
+      agent.sessionState !== undefined &&
+      agent.sessionState !== "finished" &&
+      agent.sessionState !== "failed"
+  );
+  for (const agent of open) {
+    // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
+    await ctx.runMutation(internal.threadOps.stopWorker, {
+      threadId,
+      agentKey: agent.key,
+    });
+  }
+  return open.map((agent) => agent.key);
+};
+
+export type OrchestratorToolName = keyof typeof orchestratorToolSchemas;
+type ToolInput<Name extends OrchestratorToolName> = z.infer<
+  (typeof orchestratorToolSchemas)[Name]
+>;
+
+export const orchestratorToolDescriptions: Record<
+  OrchestratorToolName,
+  string
+> = {
+  post_message:
+    "Post a short chat message in the thread as yourself. Everyone in the thread reads it. At most one per turn: act first, then post once about what actually happened.",
+  delegate:
+    "Give a role work on a repository. If the role's worker is idle it takes the task on its same branch (as a follow-up in its open session, or a new run when the harness or model changed); a new numbered worker only starts while it is busy. Reports back when done (you'll be woken).",
+  update_role:
+    "Run a role on another harness and/or model in THIS thread only (e.g. after a worker failed because its harness rejected the model, or people asked for it here). The workspace role is unchanged. Unless you're autonomous it files its own approval with the before/after; call wait, it's applied on yes.",
+  message_worker:
+    "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push or touch a PR: Handoff pushes its branch after every turn.",
+  stop_worker: "Stop a worker's session.",
+  open_pull_request:
+    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Unless you're autonomous it needs an approved request_approval (purpose {kind: open_pr, agent}).",
+  mark_pr_ready:
+    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Unless you're autonomous it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+  request_approval:
+    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards.",
+  set_status:
+    "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on). A note counts as your one message this turn.",
+  hand_off:
+    "Hand part of the work to a specialist orchestrator (e.g. QA, security). It takes its own turns and posts a report; you're woken with it.",
+  recall_specialist:
+    "Recall a specialist orchestrator you handed work to: stops its workers and pauses it. A later hand_off resumes it.",
+  report:
+    "Finish your hand-off: post your report (verdict, short summary, findings) for the lead and end your turn.",
+  link: "Link a GitHub PR/issue, Linear ticket or Sentry issue to the thread.",
+  thread_state:
+    "Re-read the current thread state (agents, sessions, PRs, timeline tail).",
+  note_decision:
+    'Record a standing decision for this thread (e.g. key "ci_scope" when a person says pre-existing CI failures are out of scope). It shows under "Decisions so far" every turn; respect it.',
+  handoff_search_tools:
+    "Find Handoff workspace tools (roles, repository access, orchestrators, rules, signal sources, threads, MCPs) by what you want to do. Returns names, read/write and input schemas for handoff_call.",
+  handoff_call:
+    "Run one Handoff workspace tool by name with its input. Reads return data. Changes are previewed on the server and, unless you may run them on your own, file an approval with a before/after diff that is applied automatically on yes (call wait).",
+  wait: "End your turn. You'll be woken by the next event (worker report, message, CI, approval).",
+};
+
+/** Per-turn state the tools share (what happened this turn). */
+export interface TurnState {
+  /** One short sentence per move made this turn ("Sent it to @fixer."). */
+  actions: string[];
+  /** request_approval succeeded this turn (one ask per turn). */
+  approvalRequested?: boolean;
+  /** Messages posted this turn (post_message or a set_status note); at most one. */
+  posted: number;
+  /** The `report` activity posted this turn (specialists). */
+  reportId?: Id<"threadActivities">;
+  toolCalls: string[];
+  waited: boolean;
+  waitReason?: string;
+}
+
+export interface ToolScope {
+  /**
+   * The specialist orchestrator agent taking the turn; absent = the lead.
+   * Every effect is attributed to it.
+   */
+  agentKey?: string;
+  /** Re-renders the context (thread_state). */
+  describeState: () => Promise<string>;
+  /** Handoff workspace tools (grant, autonomy); absent = none this turn. */
+  handoff?: HandoffAccess;
+  /** Called before each tool runs (live progress; never throws). */
+  onTool?: (name: OrchestratorToolName, input: unknown) => Promise<void>;
+  /** The acting orchestrator's own key (the lead's key when agentKey is absent). */
+  selfKey?: string;
+  threadId: Id<"threads">;
+  turn: TurnState;
+}
+
+/** Tools only the lead has / only specialists have. */
+const LEAD_ONLY = new Set<OrchestratorToolName>([
+  "hand_off",
+  "recall_specialist",
+  "set_status",
+  // Specialists report what they need; changing roles is the lead's call.
+  "update_role",
+]);
+const SPECIALIST_ONLY = new Set<OrchestratorToolName>(["report"]);
+/** Only with a `handoff` grant that isn't off. */
+const HANDOFF_META = new Set<OrchestratorToolName>([
+  "handoff_search_tools",
+  "handoff_call",
+]);
+
+/** The tool names available to the lead (no agentKey) or a specialist. */
+export const toolNamesFor = (
+  isSpecialist: boolean,
+  withHandoff = true
+): OrchestratorToolName[] =>
+  (Object.keys(orchestratorToolSchemas) as OrchestratorToolName[]).filter(
+    (name) =>
+      (isSpecialist ? !LEAD_ONLY.has(name) : !SPECIALIST_ONLY.has(name)) &&
+      (withHandoff || !HANDOFF_META.has(name))
+  );
+
+export const newTurnState = (): TurnState => ({
+  actions: [],
+  posted: 0,
+  toolCalls: [],
+  waited: false,
+});
+
+class ToolRefusal extends Error {}
+
+const refuse = (message: string): never => {
+  throw new ToolRefusal(message);
+};
+
+const REQUEST_ID_PREFIX = /^\[Request ID: [^\]]+\]\s*/u;
+const SERVER_ERROR_PREFIX = /^Server Error\s*/u;
+const UNCAUGHT_PREFIX = /^Uncaught (?:Convex)?Error:\s*/u;
+const STACK_TAIL = /\n\s+at [\s\S]*$/u;
+const CALLED_BY = /\n\s*Called by client[\s\S]*$/u;
+const ERROR_MAX = 500;
+
+/** A readable message for the model from any thrown value. */
+export const toolErrorMessage = (error: unknown): string => {
+  if (error instanceof ConvexError) {
+    const data: unknown = error.data;
+    if (typeof data === "string") {
+      return data;
+    }
+    if (
+      data &&
+      typeof data === "object" &&
+      "message" in data &&
+      typeof data.message === "string"
+    ) {
+      return data.message;
+    }
+  }
+  const raw = error instanceof Error ? error.message : String(error);
+  const cleaned = raw
+    .replace(REQUEST_ID_PREFIX, "")
+    .replace(SERVER_ERROR_PREFIX, "")
+    .replace(UNCAUGHT_PREFIX, "")
+    .replace(STACK_TAIL, "")
+    .replace(CALLED_BY, "")
+    .trim();
+  return (cleaned || "The tool failed.").slice(0, ERROR_MAX);
+};
+
+const LEADING_AT = /^@+/u;
+const ADDRESS_PREFIX = /^(?<handle>@[\w-]+):\s+/u;
+
+/** "@dana: yes" -> "@dana, yes" (chat voice, not a transcript label). */
+export const normalizeMessage = (text: string): string =>
+  text.trim().replace(ADDRESS_PREFIX, "$<handle>, ");
+const withoutAt = (key: string) => key.trim().replace(LEADING_AT, "");
+
+export const ALREADY_POSTED =
+  "You already posted this turn; fold it into one message next time.";
+
+type PurposeInput = NonNullable<ToolInput<"request_approval">["purpose"]>;
+
+/** The stored purpose for request_approval's loose input, or a refusal. */
+const toPurpose = (input: PurposeInput): ApprovalPurpose => {
+  switch (input.kind) {
+    case "open_pr":
+    case "mark_ready":
+      if (!input.agent?.trim()) {
+        return refuse(
+          `request_approval: purpose ${input.kind} needs the worker's handle (agent).`
+        );
+      }
+      return { kind: input.kind, agent: withoutAt(input.agent) };
+    // [orchestrator MCP]
+    case "mcp_write":
+      if (!input.tool?.trim()) {
+        return refuse(
+          "request_approval: purpose mcp_write needs the tool name (tool)."
+        );
+      }
+      return { kind: "mcp_write", tool: input.tool.trim() };
+    case "merge":
+      if (!input.agent?.trim()) {
+        return refuse(
+          "request_approval: purpose merge needs the worker's handle (agent)."
+        );
+      }
+      return {
+        kind: "merge",
+        agent: withoutAt(input.agent),
+        ...(input.overrideCi ? { overrideCi: true } : {}),
+      };
+    default:
+      return { kind: "delegate" };
+  }
+};
+
+const consume = async (
+  ctx: ActionCtx,
+  approvalId: Id<"threadActivities"> | null,
+  used: boolean
+) => {
+  if (used && approvalId) {
+    await ctx.runMutation(internal.threadOps.consumeApproval, {
+      activityId: approvalId,
+    });
+  }
+};
+
+const requireHandoff = (scope: ToolScope): HandoffAccess =>
+  scope.handoff ?? refuse("Workspace tools aren't available this turn.");
+
+const handoffScope = (
+  scope: ToolScope,
+  handoff: HandoffAccess
+): HandoffCallScope => ({
+  threadId: scope.threadId,
+  agentKey: scope.agentKey,
+  actorKey: scope.agentKey ?? scope.selfKey ?? "handoff",
+  handoff,
+  turn: scope.turn,
+});
+
+type Handler<Name extends OrchestratorToolName> = (
+  ctx: ActionCtx,
+  scope: ToolScope,
+  input: ToolInput<Name>
+) => Promise<Record<string, unknown>>;
+
+export const orchestratorToolHandlers: {
+  [Name in OrchestratorToolName]: Handler<Name>;
+} = {
+  post_message: async (ctx, scope, { text }) => {
+    if (scope.turn.posted > 0) {
+      return refuse(ALREADY_POSTED);
+    }
+    // Checked here too: a plain Error from the mutation is redacted in prod.
+    const body = checkOrchestratorMessage(normalizeMessage(text));
+    await ctx.runMutation(internal.threadOps.postMessage, {
+      threadId: scope.threadId,
+      text: body,
+      authorKey: scope.agentKey,
+    });
+    scope.turn.posted += 1;
+    return { posted: true };
+  },
+  delegate: async (ctx, scope, { role, summary, task, repository }) => {
+    const gate: DelegateGate | null = await ctx.runQuery(
+      internal.orchestratorContext.delegateGate,
+      { threadId: scope.threadId, repository, agentKey: scope.agentKey }
+    );
+    if (!gate) {
+      return refuse("The thread is gone.");
+    }
+    if (repository && !gate.repositoryId) {
+      return refuse(
+        `No repository "${repository}" in this workspace. Use a full name from your context.`
+      );
+    }
+    if (gate.autonomy === "suggest" && !gate.approved) {
+      return refuse(
+        gate.pendingApproval
+          ? "Your autonomy is suggest and the approval is still pending. Call wait."
+          : "Your autonomy is suggest: call request_approval with your plan first, then wait for a yes."
+      );
+    }
+    const result = await ctx.runMutation(internal.threadOps.delegate, {
+      threadId: scope.threadId,
+      roleSlug: role.trim(),
+      summary,
+      task,
+      repositoryId: gate.repositoryId ?? undefined,
+      delegatedByKey: scope.agentKey,
+    });
+    await consume(ctx, gate.approvalId, gate.autonomy === "suggest");
+    scope.turn.actions.push(
+      result.followUp
+        ? `Sent it to @${result.agentKey}'s open session.`
+        : `Sent it to @${result.agentKey}.`
+    );
+    return {
+      agent: `@${result.agentKey}`,
+      branch: result.branch,
+      note: result.followUp
+        ? `Sent to @${result.agentKey}'s open session as a follow-up (same branch); you'll be woken when it reports.`
+        : "The session is starting; you'll be woken when it reports.",
+    };
+  },
+  update_role: async (ctx, scope, { role, harness, model }) => {
+    if (!(harness || model?.trim())) {
+      return refuse("update_role: pass a harness, a model, or both.");
+    }
+    const handoff = requireHandoff(scope);
+    const slug = role.trim();
+    const result = await runHandoffWrite(
+      ctx,
+      handoffScope(scope, handoff),
+      requireTool("roles_set_thread_override"),
+      {
+        thread: handoff.threadKey,
+        role: slug,
+        ...(harness ? { harness } : {}),
+        ...(model?.trim() ? { model: model.trim() } : {}),
+      },
+      { autonomous: handoff.autonomous, legacyRole: slug }
+    );
+    return result.applied
+      ? {
+          ...result,
+          next: "Delegate to the role again to run it on the new settings (this thread only).",
+        }
+      : result;
+  },
+  message_worker: async (ctx, scope, { agent, text }) => {
+    await ctx.runMutation(internal.threadOps.messageWorker, {
+      threadId: scope.threadId,
+      agentKey: withoutAt(agent),
+      text,
+      fromKey: scope.agentKey,
+    });
+    return { sent: true };
+  },
+  stop_worker: async (ctx, scope, { agent }) => {
+    await ctx.runMutation(internal.threadOps.stopWorker, {
+      threadId: scope.threadId,
+      agentKey: withoutAt(agent),
+      actorKey: scope.agentKey,
+    });
+    return { stopped: true };
+  },
+  open_pull_request: async (ctx, scope, { agent, title, body, draft }) => {
+    const gate: PullRequestGate | { error: string } = await ctx.runQuery(
+      internal.orchestratorContext.pullRequestGate,
+      { threadId: scope.threadId, agentKey: agent, actorKey: scope.agentKey }
+    );
+    if ("error" in gate) {
+      return refuse(gate.error);
+    }
+    if (gate.needsApproval && !gate.approved) {
+      return refuse(
+        gate.pendingApproval
+          ? "An approval is still pending. Call wait until someone answers."
+          : `Opening this PR needs an approval first: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
+      );
+    }
+    const pr = await ctx.runAction(internal.threadRuns.openPullRequest, {
+      sessionId: gate.sessionId,
+      title,
+      body,
+      draft: draft ?? true,
+      actorKey: scope.agentKey,
+    });
+    await consume(ctx, gate.approvalId, gate.needsApproval);
+    return { number: pr.number, url: pr.url, draft: pr.draft };
+  },
+  mark_pr_ready: async (ctx, scope, { agent }) => {
+    const gate: PullRequestGate | { error: string } = await ctx.runQuery(
+      internal.orchestratorContext.pullRequestGate,
+      {
+        threadId: scope.threadId,
+        agentKey: agent,
+        actorKey: scope.agentKey,
+        forReady: true,
+      }
+    );
+    if ("error" in gate) {
+      return refuse(gate.error);
+    }
+    if (gate.needsApproval && !gate.approved) {
+      return refuse(
+        gate.pendingApproval
+          ? "An approval is still pending. Call wait until someone answers."
+          : `Marking this PR ready needs an approval given after it opened: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
+      );
+    }
+    const result = await ctx.runAction(
+      internal.threadRuns.markPullRequestReady,
+      {
+        sessionId: gate.sessionId,
+      }
+    );
+    await consume(ctx, gate.approvalId, gate.needsApproval);
+    return { number: result.number, ready: true };
+  },
+  request_approval: async (ctx, scope, { question, detail, purpose }) => {
+    if (scope.turn.approvalRequested) {
+      return refuse(
+        "You already asked for an approval this turn. Call wait for the answer."
+      );
+    }
+    await ctx.runMutation(internal.threadOps.requestApproval, {
+      threadId: scope.threadId,
+      question,
+      detail,
+      authorKey: scope.agentKey,
+      ...(purpose ? { purpose: toPurpose(purpose) } : {}),
+    });
+    scope.turn.approvalRequested = true;
+    return { requested: true, next: "Call wait." };
+  },
+  set_status: async (ctx, scope, { status, note }) => {
+    if (note?.trim() && scope.turn.posted > 0) {
+      return refuse(`${ALREADY_POSTED} Call set_status again without a note.`);
+    }
+    const text = note?.trim()
+      ? checkOrchestratorMessage(normalizeMessage(note))
+      : undefined;
+    await ctx.runMutation(internal.threadOps.setStatus, {
+      threadId: scope.threadId,
+      status,
+      note: text,
+    });
+    if (text) {
+      scope.turn.posted += 1;
+    }
+    const stopped = CLOSED_STATUSES.has(status)
+      ? await stopOpenWorkers(ctx, scope.threadId)
+      : [];
+    return stopped.length > 0
+      ? { status, stoppedWorkers: stopped.map((key) => `@${key}`) }
+      : { status };
+  },
+  hand_off: async (ctx, scope, { orchestrator, summary, task, reason }) => {
+    const result = await ctx.runMutation(internal.threadOps.handOff, {
+      threadId: scope.threadId,
+      orchestratorSlug: orchestrator.trim(),
+      summary,
+      task,
+      reason,
+    });
+    scope.turn.actions.push(`Asked @${result.agentKey} to take it.`);
+    return {
+      agent: `@${result.agentKey}`,
+      note: "It runs on its own and reports back; you'll be woken with its report.",
+    };
+  },
+  recall_specialist: async (ctx, scope, { agent }) => {
+    const result: { stopped: string[] } = await ctx.runMutation(
+      internal.threadOps.recallSpecialist,
+      {
+        threadId: scope.threadId,
+        agentKey: withoutAt(agent),
+      }
+    );
+    return {
+      recalled: `@${withoutAt(agent)}`,
+      stoppedWorkers: result.stopped.map((key) => `@${key}`),
+    };
+  },
+  report: async (ctx, scope, { verdict, summary, findings }) => {
+    if (!scope.agentKey) {
+      return refuse("report is for specialists; post_message instead.");
+    }
+    const reportId: Id<"threadActivities"> = await ctx.runMutation(
+      internal.threadOps.postReport,
+      {
+        threadId: scope.threadId,
+        agentKey: scope.agentKey,
+        verdict,
+        summary,
+        findings,
+      }
+    );
+    scope.turn.reportId = reportId;
+    scope.turn.waited = true;
+    scope.turn.waitReason = "reported";
+    return { reported: true, next: "Your turn is over." };
+  },
+  link: async (ctx, scope, { url, title }) => {
+    await ctx.runMutation(internal.threadOps.addLink, {
+      threadId: scope.threadId,
+      url,
+      title,
+      linkedByKey: scope.agentKey,
+    });
+    return { linked: true };
+  },
+  thread_state: async (_ctx, scope) => ({ state: await scope.describeState() }),
+  note_decision: async (ctx, scope, { key, text }) => {
+    const result = await ctx.runMutation(internal.threadOps.noteDecision, {
+      threadId: scope.threadId,
+      key,
+      text,
+      byKey: scope.agentKey,
+    });
+    return { noted: text.trim().length > 0, decisions: result.decisions };
+  },
+  handoff_search_tools: (_ctx, scope, input) =>
+    Promise.resolve(
+      runHandoffSearch(handoffScope(scope, requireHandoff(scope)), input)
+    ),
+  handoff_call: async (ctx, scope, input) =>
+    await runHandoffCall(
+      ctx,
+      handoffScope(scope, requireHandoff(scope)),
+      input
+    ),
+  wait: (_ctx, scope, { reason }) => {
+    scope.turn.waited = true;
+    scope.turn.waitReason = reason;
+    return Promise.resolve({ waiting: true });
+  },
+};
+
+export type ToolResult =
+  | ({ ok: true } & Record<string, unknown>)
+  | { error: string; ok: false };
+
+/** Runs a tool; failures come back as `{ ok: false, error }` for the model. */
+export const runTool = async <Name extends OrchestratorToolName>(
+  name: Name,
+  ctx: ActionCtx,
+  scope: ToolScope,
+  input: ToolInput<Name>
+): Promise<ToolResult> => {
+  scope.turn.toolCalls.push(name);
+  try {
+    await scope.onTool?.(name, input);
+  } catch {
+    // Live progress is best effort.
+  }
+  try {
+    const result = await orchestratorToolHandlers[name](ctx, scope, input);
+    return { ok: true, ...result };
+  } catch (error) {
+    const message = toolErrorMessage(error);
+    if (!(error instanceof ToolRefusal || error instanceof HandoffRefusal)) {
+      console.warn(`orchestrator tool ${name} failed: ${message}`);
+    }
+    return { ok: false, error: message };
+  }
+};
+
+const wrap = <Name extends OrchestratorToolName>(
+  name: Name,
+  ctx: ActionCtx,
+  scope: ToolScope
+) =>
+  createTool<ToolInput<Name>, ToolResult>({
+    description: orchestratorToolDescriptions[name],
+    // Indexing the schema table by a generic name widens it to a union.
+    inputSchema: orchestratorToolSchemas[name] as unknown as z.ZodType<
+      ToolInput<Name>
+    >,
+    execute: async (_toolCtx, input) => await runTool(name, ctx, scope, input),
+  });
+
+/** The orchestrator's tool set for one turn. */
+export const buildOrchestratorTools = (
+  ctx: ActionCtx,
+  scope: ToolScope
+): ToolSet => {
+  const names = toolNamesFor(
+    scope.agentKey !== undefined,
+    scope.handoff !== undefined && scope.handoff.grant.mode !== "off"
+  );
+  const tools: ToolSet = {};
+  for (const name of names) {
+    tools[name] = wrap(name, ctx, scope);
+  }
+  return tools;
+};

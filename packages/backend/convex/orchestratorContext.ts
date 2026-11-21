@@ -1,0 +1,779 @@
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { runErrorSummary } from "./harnessModels";
+import { handoffGrantFor } from "./mcpGrants";
+import { handoffCatalog } from "./orchestratorHandoff";
+import type {
+  ContextAgent,
+  ContextRepository,
+  ContextRole,
+  ContextRun,
+  TurnContext,
+} from "./orchestratorPrompt";
+import { TIMELINE_TAIL } from "./orchestratorPrompt";
+import { sessionChecksSummary } from "./threadCi";
+import {
+  agentSessions,
+  findAgent,
+  insertActivity,
+  leadKey,
+  postEvent,
+  threadAgents,
+  workspaceMembers,
+  workspaceRepositories,
+} from "./threadCore";
+import type { ReasoningEffort, ThreadActivity } from "./threadModel";
+import { agentDisplayName, clipLine, threadKey } from "./threadModel";
+
+// Reads (and two small writes) for the orchestrator runtime
+// (orchestratorAgent.ts): the per-turn context, tool gates (autonomy and
+// approvals), repository lookup, and the "not configured" / "out of budget"
+// notes. Kept apart from threadOps.ts, which holds the tool effects.
+
+const MAX_ROLES = 50;
+const MAX_SPECIALISTS = 20;
+const MAX_APPROVALS = 20;
+const LEADING_AT = /^@/u;
+
+const loadTimelineTail = async (ctx: QueryCtx, threadId: Id<"threads">) => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+    .order("desc")
+    .take(TIMELINE_TAIL);
+  return rows.reverse().map((row) => {
+    const {
+      _id: _ignoredId,
+      _creationTime: _ignoredTime,
+      threadId: _ignoredThread,
+      organizationId: _ignoredOrg,
+      ...activity
+    } = row;
+    return activity as ThreadActivity & { at: number };
+  });
+};
+
+/**
+ * Roles the orchestrator `orchestratorId` delegates to: its own roles. The
+ * lead falls back to every role when none are assigned to it; a specialist
+ * only ever gets its own.
+ */
+const loadRoles = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  orchestratorId: Id<"orchestrators">
+): Promise<Doc<"agentRoles">[]> => {
+  const rows = await ctx.db
+    .query("agentRoles")
+    .withIndex("by_organizationId_and_archivedAt", (q) =>
+      q.eq("organizationId", thread.organizationId).eq("archivedAt", undefined)
+    )
+    .take(MAX_ROLES);
+  const team = rows.filter((role) => role.orchestratorId === orchestratorId);
+  const isLead = orchestratorId === thread.leadOrchestratorId;
+  return team.length > 0 || !isLead ? team : rows;
+};
+
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
+
+/** The thread's latest approvals, newest first. */
+const recentApprovals = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">
+): Promise<ApprovalRow[]> =>
+  (
+    await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_APPROVALS)
+  ).filter((row): row is ApprovalRow => row.type === "approval");
+
+export interface ApprovalMatch {
+  /** The approved, unused approval that unlocks the tool (consume it after). */
+  approvalId: Id<"threadActivities"> | null;
+  /** A matching request is still waiting for an answer. */
+  pending: boolean;
+}
+
+/**
+ * Finds the approval a gated tool may use: approved, not used by an earlier
+ * action, and `fits` (its purpose names this action; free-form approvals
+ * only where the caller allows them).
+ */
+export const matchApproval = (
+  approvals: readonly ApprovalRow[],
+  fits: (row: ApprovalRow) => boolean
+): ApprovalMatch => {
+  const approved = approvals.find(
+    (row) =>
+      row.state === "approved" && row.consumedAt === undefined && fits(row)
+  );
+  return {
+    approvalId: approved?._id ?? null,
+    pending: approvals.some((row) => row.state === "pending" && fits(row)),
+  };
+};
+
+const resolvedAfter = (row: ApprovalRow, since: number) =>
+  (row.resolvedAt ?? row.at) > since;
+
+const sameHandle = (a: string, b: string) =>
+  a.trim().replace(LEADING_AT, "") === b.trim().replace(LEADING_AT, "");
+
+const toContextRole = (role: Doc<"agentRoles">): ContextRole => ({
+  slug: role.slug,
+  name: role.name,
+  purpose: role.purpose,
+  instructions: role.instructions,
+  harnessId: role.harnessId,
+  modelId: role.modelId,
+  permission: role.permission,
+  approvals: role.approvals,
+});
+
+const RUN_ERROR_MAX = 120;
+
+/** A worker's runs on this thread, oldest first (harness, model, outcome). */
+const workerRuns = async (
+  ctx: QueryCtx,
+  agent: Doc<"threadAgents">
+): Promise<ContextRun[]> => {
+  if (agent.kind !== "worker") {
+    return [];
+  }
+  const sessions = await agentSessions(ctx, agent.threadId, agent.key);
+  return sessions.map((session) => ({
+    harnessId: session.harnessId,
+    modelId: session.modelId,
+    state: session.state,
+    endReason: session.endReason,
+    error: session.error
+      ? clipLine(
+          runErrorSummary({ ...session, error: session.error }),
+          RUN_ERROR_MAX
+        )
+      : undefined,
+  }));
+};
+
+const toContextAgent = async (
+  ctx: QueryCtx,
+  agent: Doc<"threadAgents">,
+  roleSlugs: Map<Id<"agentRoles">, string>,
+  leadOrchestratorId: Id<"orchestrators">
+): Promise<ContextAgent> => {
+  const session = agent.sessionId
+    ? await ctx.db.get("sessions", agent.sessionId)
+    : null;
+  const checks =
+    session?.branch === undefined
+      ? undefined
+      : await sessionChecksSummary(ctx, session._id);
+  return {
+    key: agent.key,
+    kind: agent.kind,
+    specialist:
+      agent.kind === "orchestrator" &&
+      agent.orchestratorId !== leadOrchestratorId,
+    delegatedBy: agent.delegatedByKey,
+    name: agentDisplayName(agent.name, agent.key),
+    status: agent.status,
+    activity: agent.activity,
+    roleSlug: agent.roleId ? roleSlugs.get(agent.roleId) : undefined,
+    runs: await workerRuns(ctx, agent),
+    session: session
+      ? {
+          state: session.state,
+          driver: session.driver.kind,
+          branch: session.branch,
+          prNumber: session.prNumber,
+          prUrl: session.prUrl,
+          checks,
+          ci: session.ci?.state,
+          endReason: session.endReason,
+        }
+      : undefined,
+  };
+};
+
+/** The grant, the workspace tools catalog and the thread's decisions. */
+const handoffContext = (
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">
+): Pick<TurnContext, "decisions" | "handoff" | "handoffCatalog"> => {
+  const grant = handoffGrantFor(self);
+  return {
+    handoff: grant,
+    handoffCatalog: handoffCatalog(grant),
+    decisions: (thread.decisions ?? []).map(({ key, text, byKey }) => ({
+      key,
+      text,
+      byKey,
+    })),
+  };
+};
+
+export interface TurnSetup {
+  agentThreadId?: string;
+  context: TurnContext;
+  /** The thread's pinned model for this orchestrator, else its configured one. */
+  modelId: string;
+  /** The orchestrator taking the turn (the lead or a specialist). */
+  orchestratorId: Id<"orchestrators">;
+  orchestratorPaused: boolean;
+  /** The thread's workspace (Handoff tool actor). */
+  organizationId: string;
+  overBudget: boolean;
+  /** Effort the thread picked for this orchestrator (absent = model default). */
+  reasoningEffort?: ReasoningEffort;
+  /** Specialist turns: the key of the agent taking the turn. */
+  specialistKey?: string;
+  threadTitle: string;
+}
+
+const MAX_HANDOFFS = 20;
+
+/** The latest hand-off to `key` (its brief). */
+const latestHandoff = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">,
+  key: string
+) => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "handoff")
+    )
+    .order("desc")
+    .take(MAX_HANDOFFS);
+  const row = rows.find(
+    (activity) => activity.type === "handoff" && activity.toId === key
+  );
+  return row?.type === "handoff" ? row : null;
+};
+
+/** The role the routing rule that opened the thread assigned, if any. */
+const suggestedRoleOf = async (ctx: QueryCtx, thread: Doc<"threads">) => {
+  const { signalId } = thread.source;
+  const signal = signalId ? await ctx.db.get("signals", signalId) : null;
+  const roleId = signal?.decision.assignRoleId;
+  const role = roleId ? await ctx.db.get("agentRoles", roleId) : null;
+  if (!role || role.archivedAt !== undefined) {
+    return;
+  }
+  return {
+    slug: role.slug,
+    name: role.name,
+    rule: signal?.decision.ruleSnapshot?.condition,
+  };
+};
+
+/** A specialist's spend: its own model cost plus the workers it delegated to. */
+const specialistSpend = (
+  agents: readonly Doc<"threadAgents">[],
+  self: Doc<"threadAgents">
+) =>
+  agents
+    .filter(
+      (agent) => agent.kind === "worker" && agent.delegatedByKey === self.key
+    )
+    .reduce((total, agent) => total + agent.costUsd, self.costUsd);
+
+/**
+ * The model and effort a turn runs on: what the thread picked for this
+ * orchestrator agent at hand off (threads.create pins `modelId`), else the
+ * orchestrator's configured model.
+ */
+const turnModel = (
+  thread: Doc<"threads">,
+  agents: readonly Doc<"threadAgents">[],
+  selfAgent: Doc<"threadAgents"> | null,
+  self: Doc<"orchestrators">
+): { modelId: string; reasoningEffort?: ReasoningEffort } => {
+  const ownRow =
+    selfAgent ??
+    agents.find(
+      (agent) =>
+        agent.kind === "orchestrator" &&
+        agent.orchestratorId === thread.leadOrchestratorId
+    );
+  return {
+    modelId: ownRow?.modelPinned ? ownRow.modelId : self.modelId,
+    reasoningEffort: ownRow?.reasoningEffort,
+  };
+};
+
+/**
+ * Everything one turn needs (null when the thread or the orchestrator is
+ * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
+ */
+export const load = internalQuery({
+  args: {
+    threadId: v.id("threads"),
+    now: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { threadId, now, agentKey }
+  ): Promise<TurnSetup | null> => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const agents = await threadAgents(ctx, threadId);
+    const selfAgent = agentKey
+      ? (agents.find(
+          (agent) =>
+            agent.key === agentKey &&
+            agent.kind === "orchestrator" &&
+            agent.orchestratorId !== thread.leadOrchestratorId
+        ) ?? null)
+      : null;
+    if (agentKey && !selfAgent) {
+      return null;
+    }
+    const self = await ctx.db.get(
+      "orchestrators",
+      selfAgent?.orchestratorId ?? thread.leadOrchestratorId
+    );
+    if (!self) {
+      return null;
+    }
+    const { modelId, reasoningEffort } = turnModel(
+      thread,
+      agents,
+      selfAgent,
+      self
+    );
+    const roles = await loadRoles(ctx, thread, self._id);
+    const allRoles = await ctx.db
+      .query("agentRoles")
+      .withIndex("by_organizationId_and_archivedAt", (q) =>
+        q.eq("organizationId", thread.organizationId)
+      )
+      .take(MAX_ROLES * 2);
+    const roleSlugs = new Map(allRoles.map((role) => [role._id, role.slug]));
+    const repositories = await workspaceRepositories(
+      ctx,
+      thread.organizationId
+    );
+    const specialists = selfAgent
+      ? []
+      : (
+          await ctx.db
+            .query("orchestrators")
+            .withIndex("by_organizationId_and_slug", (q) =>
+              q.eq("organizationId", thread.organizationId)
+            )
+            .take(MAX_SPECIALISTS)
+        ).filter(
+          (row) =>
+            !row.isLead && row.acceptsHandoffs && row.archivedAt === undefined
+        );
+    const members = await workspaceMembers(
+      ctx,
+      thread.organizationId,
+      agents.map((agent) => agent.key)
+    );
+    const lead = await leadKey(ctx, thread);
+    const handoff = selfAgent
+      ? await latestHandoff(ctx, threadId, selfAgent.key)
+      : null;
+    const spentUsd = selfAgent ? specialistSpend(agents, selfAgent) : 0;
+    const context: TurnContext = {
+      now,
+      thread: {
+        key: threadKey(thread.number),
+        title: thread.title,
+        status: thread.status,
+        attention: thread.attention,
+        sourceLabel: thread.source.label,
+        repoFullName: thread.repoFullName,
+        budgetLimitUsd: thread.budgetLimitUsd,
+        costUsd: thread.costUsd,
+      },
+      lead: {
+        key: selfAgent?.key ?? lead,
+        name: self.name,
+        charter: self.charter,
+        autonomy: self.autonomy,
+        scope: self.scope,
+      },
+      specialist: selfAgent
+        ? {
+            leadKey: lead,
+            budgetCapUsd: self.perThreadCapUsd,
+            spentUsd,
+            handoff: handoff
+              ? {
+                  fromKey: handoff.fromId,
+                  task: handoff.task,
+                  reason: handoff.reason,
+                }
+              : undefined,
+          }
+        : undefined,
+      suggestedRole: selfAgent ? undefined : await suggestedRoleOf(ctx, thread),
+      roles: roles.map(toContextRole),
+      repositories: repositories.map(
+        (repo): ContextRepository => ({
+          fullName: repo.fullName,
+          defaultBranch: repo.defaultBranch,
+          snapshotReady: repo.snapshot !== undefined,
+          allowedRoles: (repo.allowedRoleIds ?? [])
+            .map((id) => roleSlugs.get(id))
+            .filter((slug): slug is string => slug !== undefined),
+        })
+      ),
+      specialists: specialists.map((row) => ({
+        slug: row.slug,
+        name: row.name,
+        charter: row.charter,
+      })),
+      agents: await Promise.all(
+        agents.map((agent) =>
+          toContextAgent(ctx, agent, roleSlugs, thread.leadOrchestratorId)
+        )
+      ),
+      people: members.map((member) => ({
+        userId: member.userId,
+        handle: member.handle,
+        name: member.name,
+      })),
+      timeline: await loadTimelineTail(ctx, threadId),
+      ...handoffContext(thread, self),
+    };
+    const overBudget = selfAgent
+      ? spentUsd >= self.perThreadCapUsd ||
+        thread.costUsd >= thread.budgetLimitUsd
+      : thread.costUsd >= thread.budgetLimitUsd;
+    return {
+      context,
+      agentThreadId: selfAgent ? selfAgent.agentThreadId : thread.agentThreadId,
+      orchestratorId: self._id,
+      organizationId: thread.organizationId,
+      modelId,
+      reasoningEffort,
+      orchestratorPaused:
+        self.status === "paused" || selfAgent?.status === "paused",
+      overBudget,
+      specialistKey: selfAgent?.key,
+      threadTitle: `${threadKey(thread.number)} ${thread.title}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
+    };
+  },
+});
+
+// ---- Tool gates ---------------------------------------------------------------------
+
+/**
+ * The orchestrator acting in a tool call: the specialist behind `agentKey`
+ * (a non-lead orchestrator agent of the thread), else the lead.
+ */
+const actingOrchestrator = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  agentKey: string | undefined
+): Promise<Doc<"orchestrators"> | null> => {
+  if (agentKey) {
+    const agent = await findAgent(ctx, thread._id, agentKey);
+    if (
+      agent?.kind === "orchestrator" &&
+      agent.orchestratorId !== thread.leadOrchestratorId
+    ) {
+      return await ctx.db.get("orchestrators", agent.orchestratorId);
+    }
+  }
+  return await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+};
+
+export interface DelegateGate {
+  /** An unused `delegate` approval (or a free-form one given after the last delegation). */
+  approvalId: Id<"threadActivities"> | null;
+  approved: boolean;
+  autonomy: Doc<"orchestrators">["autonomy"];
+  pendingApproval: boolean;
+  repositoryId: Id<"repositories"> | null;
+}
+
+/** Autonomy check for `delegate` + the repository named by the model. */
+export const delegateGate = internalQuery({
+  args: {
+    threadId: v.id("threads"),
+    repository: v.optional(v.string()),
+    agentKey: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { threadId, repository, agentKey }
+  ): Promise<DelegateGate | null> => {
+    const thread = await ctx.db.get("threads", threadId);
+    const lead = thread
+      ? await actingOrchestrator(ctx, thread, agentKey)
+      : null;
+    if (!(thread && lead)) {
+      return null;
+    }
+    const lastDelegation = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "delegation")
+      )
+      .order("desc")
+      .first();
+    const approvals = await recentApprovals(ctx, threadId);
+    const since = lastDelegation?.at ?? 0;
+    let repositoryId: Id<"repositories"> | null = null;
+    if (repository) {
+      const wanted = repository.trim().toLowerCase();
+      const repos = await workspaceRepositories(ctx, thread.organizationId);
+      repositoryId =
+        repos.find((repo) => repo.fullName.toLowerCase() === wanted)?._id ??
+        null;
+    }
+    const match = matchApproval(approvals, (row) =>
+      row.purpose
+        ? row.purpose.kind === "delegate"
+        : row.state === "pending" || resolvedAfter(row, since)
+    );
+    return {
+      autonomy: lead.autonomy,
+      approvalId: match.approvalId,
+      approved: match.approvalId !== null,
+      pendingApproval: match.pending,
+      repositoryId,
+    };
+  },
+});
+
+export interface PullRequestGate {
+  /** The unused approval that unlocks it (consume it after the action). */
+  approvalId: Id<"threadActivities"> | null;
+  /**
+   * An `open_pr` / `mark_ready` approval for this worker, or a free-form one
+   * given after the worker's session started (mark_pr_ready: after the PR
+   * opened), not used yet.
+   */
+  approved: boolean;
+  needsApproval: boolean;
+  pendingApproval: boolean;
+  prNumber?: number;
+  sessionId: Id<"sessions">;
+}
+
+/**
+ * Resolves `agentKey` to its session for `open_pull_request` and says
+ * whether an approval is required first: always unless the lead is
+ * autonomous, and whenever the role has the `pr-ready` gate.
+ */
+export const pullRequestGate = internalQuery({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    actorKey: v.optional(v.string()),
+    /** mark_pr_ready: the approval must come after the PR was opened. */
+    forReady: v.optional(v.boolean()),
+  },
+  handler: async (
+    ctx,
+    { threadId, agentKey, actorKey, forReady }
+  ): Promise<PullRequestGate | { error: string }> => {
+    const thread = await ctx.db.get("threads", threadId);
+    const lead = thread
+      ? await actingOrchestrator(ctx, thread, actorKey)
+      : null;
+    if (!(thread && lead)) {
+      return { error: "Thread not found." };
+    }
+    const key = agentKey.trim().replace(LEADING_AT, "");
+    const agent = (await threadAgents(ctx, threadId)).find(
+      (row) => row.key === key
+    );
+    if (!agent) {
+      return { error: `No agent @${key} on this thread.` };
+    }
+    const session = agent.sessionId
+      ? await ctx.db.get("sessions", agent.sessionId)
+      : null;
+    if (!session) {
+      return { error: `@${key} has no session (only workers have branches).` };
+    }
+    const role = await ctx.db.get("agentRoles", session.roleId);
+    const approvals = await recentApprovals(ctx, threadId);
+    let since = session.startedAt;
+    if (forReady) {
+      if (session.prNumber === undefined) {
+        return { error: `@${key} has no pull request yet. Open one first.` };
+      }
+      since = (await prOpenedAt(ctx, threadId, session.prNumber)) ?? since;
+    }
+    const kind = forReady ? "mark_ready" : "open_pr";
+    const match = matchApproval(approvals, (row) => {
+      if (row.purpose) {
+        return (
+          row.purpose.kind === kind &&
+          "agent" in row.purpose &&
+          sameHandle(row.purpose.agent, key)
+        );
+      }
+      // Free-form approvals (older requests) still cover PRs.
+      return row.state === "pending" || resolvedAfter(row, since);
+    });
+    return {
+      sessionId: session._id,
+      prNumber: session.prNumber,
+      needsApproval:
+        lead.autonomy !== "autonomous" ||
+        (role?.approvals.includes("pr-ready") ?? false),
+      approvalId: match.approvalId,
+      approved: match.approvalId !== null,
+      pendingApproval: match.pending,
+    };
+  },
+});
+
+const prOpenedAt = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">,
+  prNumber: number
+) => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "pr")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS);
+  return rows.find((row) => row.type === "pr" && row.number === prNumber)?.at;
+};
+
+export interface WorkspaceChangeGate {
+  /** A legacy `update_role` approval that unlocks it (consume it after). */
+  approvalId: Id<"threadActivities"> | null;
+  /** Who approved `approvalId` (the change runs as them). */
+  approvedBy: string | null;
+  /**
+   * The same change is waiting for an answer, or was approved and is being
+   * applied right now (orchestratorHandoff.applyApproved).
+   */
+  pending: boolean;
+}
+
+const USER_KEY_PREFIX = "user:";
+
+/**
+ * Whether a Handoff workspace write already has an approval: a
+ * `workspace_change` for this exact tool + input (pending, or approved and
+ * not applied yet), or for `legacyRole` an approved `update_role` request
+ * (the old update_role purpose, still accepted for thread overrides).
+ */
+export const workspaceChangeGate = internalQuery({
+  args: {
+    threadId: v.id("threads"),
+    tool: v.string(),
+    inputHash: v.string(),
+    legacyRole: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { threadId, tool, inputHash, legacyRole }
+  ): Promise<WorkspaceChangeGate> => {
+    const approvals = await recentApprovals(ctx, threadId);
+    const sameChange = ({ purpose }: ApprovalRow) =>
+      purpose?.kind === "workspace_change" &&
+      purpose.tool === tool &&
+      purpose.inputHash === inputHash;
+    const applying = approvals.some(
+      (row) =>
+        sameChange(row) &&
+        row.state === "approved" &&
+        row.consumedAt === undefined
+    );
+    const legacy = legacyRole
+      ? matchApproval(
+          approvals,
+          ({ purpose }) =>
+            purpose?.kind === "update_role" && purpose.role === legacyRole
+        )
+      : { approvalId: null, pending: false };
+    const legacyRow = approvals.find((row) => row._id === legacy.approvalId);
+    const approvedBy = legacyRow?.resolvedBy?.startsWith(USER_KEY_PREFIX)
+      ? legacyRow.resolvedBy.slice(USER_KEY_PREFIX.length)
+      : null;
+    return {
+      approvalId: approvedBy ? legacy.approvalId : null,
+      approvedBy,
+      pending:
+        applying ||
+        legacy.pending ||
+        approvals.some((row) => row.state === "pending" && sameChange(row)),
+    };
+  },
+});
+
+// ---- Notes -------------------------------------------------------------------------------
+
+/** System `escalated` event, skipped when the latest event already says it. */
+export const noteOnce = internalMutation({
+  args: { threadId: v.id("threads"), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, text }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const latest = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "event")
+      )
+      .order("desc")
+      .first();
+    if (latest?.type === "event" && latest.text === text) {
+      return null;
+    }
+    await postEvent(ctx, thread, { kind: "escalated", text });
+    return null;
+  },
+});
+
+/**
+ * Out of budget: flags the thread `needs-you` and posts `text` from the lead
+ * unless its latest message already is that text.
+ */
+export const stopForBudget = internalMutation({
+  args: { threadId: v.id("threads"), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, text }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const author = await leadKey(ctx, thread);
+    if (thread.attention !== "needs-you") {
+      await ctx.db.patch("threads", threadId, { attention: "needs-you" });
+    }
+    const latest = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "message")
+      )
+      .order("desc")
+      .first();
+    if (latest?.type === "message" && latest.body === text) {
+      return null;
+    }
+    await insertActivity(ctx, thread, {
+      type: "message",
+      authorKey: author,
+      authorId: author,
+      body: text,
+    });
+    return null;
+  },
+});

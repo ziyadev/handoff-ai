@@ -6,17 +6,24 @@
     "dev": "convex dev",
     "setup": "convex dev --until-success",
     "test": "bun test tests",
+    "tools:list": "bun scripts/handoff-tools.ts",
     "typecheck": "tsc --noEmit -p convex"
   },
   "dependencies": {
+    "@ai-sdk/provider": "^4.0.39",
+    "@ai-sdk/provider-utils": "^5.0.83",
+    "@convex-dev/agent": "^0.7.11",
     "@convex-dev/better-auth": "catalog:",
     "@convex-dev/migrations": "^0.3.8",
     "@convex-dev/rate-limiter": "^0.4.3",
     "@convex-dev/resend": "^0.2.10",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openrouter/ai-sdk-provider": "^3.1.0",
+    "ai": "^7.0.179",
     "better-auth": "catalog:",
     "convex": "catalog:",
-    "convex-helpers": "catalog:"
+    "convex-helpers": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
