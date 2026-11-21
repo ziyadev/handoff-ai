@@ -14,7 +14,9 @@
       "exception_timestamp": "2026-11-20T14:03:11.900Z",
       "$exception_issue_id": "01933b5e-6f10-7000-8a55-c3d2e1f0a9b8",
       "$exception_types": ["TypeError"],
-      "$exception_values": ["Cannot read properties of undefined (reading 'id')"],
+      "$exception_values": [
+        "Cannot read properties of undefined (reading 'id')"
+      ],
       "$environment": "production",
       "$lib": "web",
       "$current_url": "https://app.example.com/checkout"

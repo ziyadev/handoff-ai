@@ -34,5 +34,8 @@
   },
   "organization": { "login": "acme", "id": 9919 },
   "sender": { "login": "octocat", "id": 583231, "type": "User" },
-  "installation": { "id": 55501234, "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uNTU1MDEyMzQ=" }
+  "installation": {
+    "id": 55501234,
+    "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uNTU1MDEyMzQ="
+  }
 }
