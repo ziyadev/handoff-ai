@@ -1,0 +1,30 @@
+{
+  "id": "uDWhsT9hcvDE7RuGWjBtH6pD",
+  "type": "deployment.error",
+  "createdAt": 1795701600123,
+  "region": "iad1",
+  "payload": {
+    "team": { "id": "team_a1B2c3D4e5F6g7H8i9J0" },
+    "user": { "id": "kJ8vZp3QxT0aB1cD2eF3gH4i" },
+    "deployment": {
+      "id": "dpl_7Hq2Lr9WbXk4MnPz3Yt6Vc8Ds1Fa",
+      "meta": {
+        "githubCommitRef": "main",
+        "githubCommitSha": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+        "githubCommitMessage": "feat: new pricing page",
+        "githubOrg": "acme",
+        "githubRepo": "web"
+      },
+      "url": "web-k3j2h1g0f-acme.vercel.app",
+      "name": "web"
+    },
+    "links": {
+      "deployment": "https://vercel.com/acme/web/7Hq2Lr9WbXk4MnPz3Yt6Vc8Ds1Fa",
+      "project": "https://vercel.com/acme/web"
+    },
+    "target": "production",
+    "project": { "id": "prj_Qw3Er4Ty5Ui6Op7As8Df9Gh0Jk" },
+    "plan": "pro",
+    "regions": ["iad1"]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "action": "create",
+  "actor": {
+    "id": "2e7c7c1a-1b0f-4b5d-9d61-0f3a8e2b4c10",
+    "type": "user",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "url": "https://linear.app/acme/profiles/ada"
+  },
+  "createdAt": "2026-11-20T14:05:00.000Z",
+  "data": {
+    "id": "8f1b6c2e-3d4a-4e5f-9a0b-1c2d3e4f5a6b",
+    "createdAt": "2026-11-20T14:05:00.000Z",
+    "updatedAt": "2026-11-20T14:05:00.000Z",
+    "number": 412,
+    "identifier": "ENG-412",
+    "title": "Export to CSV drops the last row",
+    "description": "When exporting a filtered view, the final row is missing from the CSV.",
+    "priority": 2,
+    "priorityLabel": "High",
+    "boardOrder": 0,
+    "sortOrder": -1024.5,
+    "prioritySortOrder": -1024.5,
+    "labelIds": ["0b2f4a6c-8e1d-4c3b-a5f7-9e0d1c2b3a4f"],
+    "teamId": "c3b2a1f0-e9d8-4c7b-a6f5-e4d3c2b1a0f9",
+    "stateId": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+    "creatorId": "2e7c7c1a-1b0f-4b5d-9d61-0f3a8e2b4c10",
+    "subscriberIds": ["2e7c7c1a-1b0f-4b5d-9d61-0f3a8e2b4c10"],
+    "previousIdentifiers": [],
+    "reactionData": {},
+    "url": "https://linear.app/acme/issue/ENG-412/export-to-csv-drops-the-last-row",
+    "state": { "id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d", "color": "#e2e2e2", "name": "Todo", "type": "unstarted" },
+    "team": { "id": "c3b2a1f0-e9d8-4c7b-a6f5-e4d3c2b1a0f9", "key": "ENG", "name": "Engineering" },
+    "labels": [{ "id": "0b2f4a6c-8e1d-4c3b-a5f7-9e0d1c2b3a4f", "color": "#eb5757", "name": "Bug", "parentId": null }],
+    "releases": []
+  },
+  "url": "https://linear.app/acme/issue/ENG-412/export-to-csv-drops-the-last-row",
+  "type": "Issue",
+  "organizationId": "7d6c5b4a-3f2e-4d1c-b0a9-8f7e6d5c4b3a",
+  "webhookTimestamp": 1795701900000,
+  "webhookId": "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d"
+}

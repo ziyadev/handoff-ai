@@ -1,0 +1,14 @@
+{
+  "kind": "error",
+  "title": "Checkout API returns 500 for saved cards",
+  "summary": "POST /api/checkout fails with 500 when the customer pays with a saved card.",
+  "severity": "high",
+  "fingerprint": "checkout-api:saved-card-500",
+  "externalId": "incident-2291",
+  "url": "https://status.example.com/incidents/2291",
+  "environment": "production",
+  "subject": "checkout-api",
+  "repo": "acme/web",
+  "occurredAt": "2026-11-20T14:04:00Z",
+  "attributes": { "route": "/api/checkout", "errorRate": 0.12 }
+}

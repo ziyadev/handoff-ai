@@ -1,0 +1,49 @@
+{
+  "receiver": "handoff",
+  "status": "firing",
+  "orgId": 1,
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "HighErrorRate",
+        "grafana_folder": "API",
+        "service": "api",
+        "env": "production",
+        "severity": "critical"
+      },
+      "annotations": {
+        "summary": "5xx rate above 5% on api",
+        "description": "The api service returned 7.2% 5xx responses over the last 5 minutes."
+      },
+      "startsAt": "2026-11-20T14:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "https://grafana.example.com/alerting/grafana/cdeqmlhvflz40f/view?orgId=1",
+      "fingerprint": "57c6d9296de2ad39",
+      "silenceURL": "https://grafana.example.com/alerting/silence/new?alertmanager=grafana&matcher=alertname%3DHighErrorRate&orgId=1",
+      "dashboardURL": "https://grafana.example.com/d/api-overview?orgId=1",
+      "panelURL": "https://grafana.example.com/d/api-overview?orgId=1&viewPanel=4",
+      "values": { "B": 7.2, "C": 1 },
+      "valueString": "[ var='B' labels={service=api} value=7.2 ], [ var='C' labels={service=api} value=1 ]"
+    }
+  ],
+  "groupLabels": { "alertname": "HighErrorRate", "grafana_folder": "API" },
+  "commonLabels": {
+    "alertname": "HighErrorRate",
+    "grafana_folder": "API",
+    "service": "api",
+    "env": "production",
+    "severity": "critical"
+  },
+  "commonAnnotations": {
+    "summary": "5xx rate above 5% on api",
+    "description": "The api service returned 7.2% 5xx responses over the last 5 minutes."
+  },
+  "externalURL": "https://grafana.example.com/",
+  "version": "1",
+  "groupKey": "{}/{}:{alertname=\"HighErrorRate\", grafana_folder=\"API\"}",
+  "truncatedAlerts": 0,
+  "title": "[FIRING:1] HighErrorRate API (api production critical)",
+  "state": "alerting",
+  "message": "**Firing**\n\nValue: B=7.2, C=1\nLabels:\n - alertname = HighErrorRate\n - service = api\n"
+}

@@ -1,0 +1,58 @@
+{
+  "action": "created",
+  "installation": { "uuid": "24b397fc-a86e-43ef-9297-949e21b82480" },
+  "data": {
+    "issue": {
+      "url": "https://sentry.io/api/0/organizations/example-org/issues/1234567890/",
+      "web_url": "https://example-org.sentry.io/issues/1234567890/",
+      "project_url": "https://example-org.sentry.io/issues/?project=4509877862268928",
+      "id": "1234567890",
+      "shareId": null,
+      "shortId": "API-1Y",
+      "title": "ConnectionError: database connection refused",
+      "culprit": "app.db.pool in acquire",
+      "permalink": null,
+      "logger": null,
+      "level": "error",
+      "status": "unresolved",
+      "statusDetails": {},
+      "substatus": "new",
+      "isPublic": false,
+      "platform": "python",
+      "project": {
+        "id": "4509877862268928",
+        "name": "api",
+        "slug": "api",
+        "platform": "python"
+      },
+      "type": "error",
+      "metadata": {
+        "type": "ConnectionError",
+        "value": "database connection refused",
+        "filename": "app/db/pool.py",
+        "function": "acquire",
+        "title": "ConnectionError: database connection refused",
+        "initial_priority": 75
+      },
+      "numComments": 0,
+      "assignedTo": null,
+      "isBookmarked": false,
+      "isSubscribed": false,
+      "subscriptionDetails": null,
+      "hasSeen": false,
+      "annotations": [],
+      "issueType": "error",
+      "issueCategory": "error",
+      "priority": "high",
+      "priorityLockedAt": null,
+      "seerFixabilityScore": null,
+      "seerAutofixLastTriggered": null,
+      "isUnhandled": true,
+      "count": "3",
+      "userCount": 2,
+      "firstSeen": "2026-11-20T13:58:00.679000+00:00",
+      "lastSeen": "2026-11-20T14:02:41.738000+00:00"
+    }
+  },
+  "actor": { "type": "application", "id": "sentry", "name": "Sentry" }
+}

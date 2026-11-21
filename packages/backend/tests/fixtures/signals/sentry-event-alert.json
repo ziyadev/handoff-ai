@@ -1,0 +1,37 @@
+{
+  "action": "triggered",
+  "installation": { "uuid": "24b397fc-a86e-43ef-9297-949e21b82480" },
+  "data": {
+    "event": {
+      "event_id": "a5c3d1e2f3b44c5d8e9f0a1b2c3d4e5f",
+      "project": 4509877862268928,
+      "release": "api@2026.11.20",
+      "dist": null,
+      "platform": "python",
+      "message": "",
+      "datetime": "2026-11-20T14:02:41.738000Z",
+      "timestamp": 1795701761.738,
+      "tags": [
+        ["environment", "production"],
+        ["level", "error"],
+        ["release", "api@2026.11.20"],
+        ["server_name", "api-7f9c"]
+      ],
+      "environment": "production",
+      "level": "error",
+      "title": "ConnectionError: database connection refused",
+      "culprit": "app.db.pool in acquire",
+      "location": "app/db/pool.py",
+      "issue_id": "1234567890",
+      "url": "https://sentry.io/api/0/projects/example-org/api/events/a5c3d1e2f3b44c5d8e9f0a1b2c3d4e5f/",
+      "web_url": "https://example-org.sentry.io/issues/1234567890/events/a5c3d1e2f3b44c5d8e9f0a1b2c3d4e5f/",
+      "issue_url": "https://sentry.io/api/0/issues/1234567890/"
+    },
+    "triggered_rule": "Send to Handoff",
+    "issue_alert": {
+      "title": "Send to Handoff",
+      "settings": []
+    }
+  },
+  "actor": { "type": "application", "id": "sentry", "name": "Sentry" }
+}
