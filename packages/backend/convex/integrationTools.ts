@@ -26,6 +26,8 @@ import {
   canRefresh,
   isAuthExpiredError,
 } from "./integrationTokens";
+import type { ToolSchemaInput } from "./mcpToolSchemas";
+import { saveToolSchemas } from "./mcpToolSchemas";
 
 // Tool discovery: connect to the connection's MCP server with its bearer token
 // (streamable HTTP), page through tools/list, and cache the result in
@@ -67,11 +69,17 @@ const noValidation: jsonSchemaValidator = {
 const isUnauthorized = (error: unknown) =>
   error instanceof StreamableHTTPError && error.code === 401;
 
+interface ServerTools {
+  /** Input schemas + annotations (orchestrator MCP bridge, mcpToolSchemas.ts). */
+  schemas: ToolSchemaInput[];
+  tools: CachedTool[];
+}
+
 /** tools/list on the server, all pages. */
 const listServerTools = async (
   serverUrl: string,
   accessToken: string
-): Promise<CachedTool[]> => {
+): Promise<ServerTools> => {
   const client = new Client(CLIENT_INFO, { jsonSchemaValidator: noValidation });
   const transport = new StreamableHTTPClientTransport(new URL(serverUrl), {
     requestInit: { headers: { Authorization: `Bearer ${accessToken}` } },
@@ -79,6 +87,7 @@ const listServerTools = async (
   try {
     await client.connect(transport);
     const tools: CachedTool[] = [];
+    const schemas: ToolSchemaInput[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page += 1) {
       // Pages depend on the previous cursor, so they run one after another.
@@ -91,13 +100,21 @@ const listServerTools = async (
           description: tool.description?.slice(0, MAX_DESCRIPTION),
           readOnly: tool.annotations?.readOnlyHint,
         });
+        schemas.push({
+          name: tool.name,
+          inputSchema: tool.inputSchema,
+          annotations: tool.annotations,
+        });
       }
       cursor = result.nextCursor;
       if (!cursor || tools.length >= MAX_TOOLS) {
         break;
       }
     }
-    return tools.slice(0, MAX_TOOLS);
+    return {
+      tools: tools.slice(0, MAX_TOOLS),
+      schemas: schemas.slice(0, MAX_TOOLS),
+    };
   } finally {
     await client.close();
   }
@@ -115,9 +132,9 @@ const discoverTools = async (
   if (!provider) {
     throw new ConvexError("Integration not found.");
   }
-  let tools: CachedTool[];
+  let listed: ServerTools;
   try {
-    tools = await listServerTools(
+    listed = await listServerTools(
       provider.serverUrl,
       await accessTokenFor(ctx, connectionId)
     );
@@ -133,7 +150,7 @@ const discoverTools = async (
       throw authExpiredError(provider.name);
     }
     try {
-      tools = await listServerTools(
+      listed = await listServerTools(
         provider.serverUrl,
         await accessTokenFor(ctx, connectionId, { forceRefresh: true })
       );
@@ -147,10 +164,12 @@ const discoverTools = async (
       throw retryError;
     }
   }
+  const { tools, schemas } = listed;
   await ctx.runMutation(internal.integrationTools.saveToolCache, {
     connectionId,
     tools,
   });
+  await saveToolSchemas(ctx, connectionId, schemas);
   return tools.length;
 };
 

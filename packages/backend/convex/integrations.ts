@@ -15,6 +15,7 @@ import {
   getIntegrationProvider,
   integrationScopeValidator,
 } from "./integrationProviders";
+import { deleteToolSchemas } from "./mcpToolSchemas";
 import { hasCapability } from "./permissions";
 import schema from "./schema";
 import { requireActive, requirePermission, resolveActive } from "./workspaces";
@@ -157,6 +158,7 @@ const deleteToolCache = async (
   if (row) {
     await ctx.db.delete("integrationToolCache", row._id);
   }
+  await deleteToolSchemas(ctx, connectionId);
 };
 
 /** Loads a connection the viewer may change, or throws. */
@@ -364,6 +366,23 @@ export const disconnect = mutation({
   },
 });
 
+/**
+ * Turns one or many tools of a connection on or off in a single write.
+ * Shared by `setToolsEnabled` and the Handoff tools; the caller checked access.
+ */
+export const setConnectionTools = async (
+  ctx: MutationCtx,
+  connection: Doc<"integrationConnections">,
+  tools: readonly string[],
+  enabled: boolean
+): Promise<void> => {
+  const changed = new Set(capTools(tools));
+  const others = connection.disabledTools.filter((name) => !changed.has(name));
+  await ctx.db.patch("integrationConnections", connection._id, {
+    disabledTools: capTools(enabled ? others : [...others, ...changed]),
+  });
+};
+
 /** Turns one or many tools on or off in a single write. */
 export const setToolsEnabled = mutation({
   args: {
@@ -374,13 +393,7 @@ export const setToolsEnabled = mutation({
   returns: v.null(),
   handler: async (ctx, { connectionId, tools, enabled }) => {
     const connection = await requireEditable(ctx, connectionId);
-    const changed = new Set(capTools(tools));
-    const others = connection.disabledTools.filter(
-      (name) => !changed.has(name)
-    );
-    await ctx.db.patch("integrationConnections", connectionId, {
-      disabledTools: capTools(enabled ? others : [...others, ...changed]),
-    });
+    await setConnectionTools(ctx, connection, tools, enabled);
     return null;
   },
 });

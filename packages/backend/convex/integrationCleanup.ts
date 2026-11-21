@@ -1,5 +1,6 @@
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { deleteToolSchemas } from "./mcpToolSchemas";
 
 // Removes a deleted workspace's integration connections and their encrypted
 // credentials and tool caches (separate module so workspaces.ts doesn't import integrations.ts).
@@ -25,6 +26,7 @@ const deleteConnection = async (
   if (cache) {
     await ctx.db.delete("integrationToolCache", cache._id);
   }
+  await deleteToolSchemas(ctx, connectionId);
   await ctx.db.delete("integrationConnections", connectionId);
 };
 
