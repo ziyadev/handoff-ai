@@ -36,6 +36,8 @@ import type * as preferenceFields from "../preferenceFields.js";
 import type * as preferences from "../preferences.js";
 import type * as profile from "../profile.js";
 import type * as ratelimits from "../ratelimits.js";
+import type * as repoPrep from "../repoPrep.js";
+import type * as repoPrepProtocol from "../repoPrepProtocol.js";
 import type * as repositories from "../repositories.js";
 import type * as teamAccess from "../teamAccess.js";
 import type * as teamCleanup from "../teamCleanup.js";
@@ -79,6 +81,8 @@ declare const fullApi: ApiFromModules<{
   preferences: typeof preferences;
   profile: typeof profile;
   ratelimits: typeof ratelimits;
+  repoPrep: typeof repoPrep;
+  repoPrepProtocol: typeof repoPrepProtocol;
   repositories: typeof repositories;
   teamAccess: typeof teamAccess;
   teamCleanup: typeof teamCleanup;

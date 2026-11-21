@@ -282,3 +282,53 @@ export const disconnectRequest = async (
     harnessId,
   });
 };
+
+// ---- Repository sandbox prep (RepoPrep Durable Object) ----------------------------
+
+export type PrepInstance = "basic" | "standard-1" | "standard-2";
+
+export interface RepoPrepStart {
+  env: Record<string, string>;
+  installCommand: string | null;
+  instance: PrepInstance;
+  prepId: string;
+  repo: { branch: string; cloneUrl: string; fullName: string };
+  repositoryId: string;
+  token: string;
+}
+
+/** Starts a prep run; the Worker answers at once and reports progress via the callback. */
+export const startRepoPrep = async (
+  identity: WorkerIdentity,
+  prep: RepoPrepStart
+): Promise<void> => {
+  await callWorker("POST", "/repo-prep/start", {
+    ...identity,
+    ...prep,
+  });
+};
+
+/** Stops the repository's in-flight prep, if any. */
+export const cancelRepoPrep = async (
+  identity: WorkerIdentity,
+  repositoryId: string
+): Promise<boolean> => {
+  const json = await callWorker("POST", "/repo-prep/cancel", {
+    ...identity,
+    repositoryId,
+  });
+  return (
+    typeof json === "object" &&
+    json !== null &&
+    "cancelled" in json &&
+    json.cancelled === true
+  );
+};
+
+/** Cancels any run and deletes every R2 snapshot of the repository. */
+export const deleteRepoPrep = async (
+  identity: WorkerIdentity,
+  repositoryId: string
+): Promise<void> => {
+  await callWorker("POST", "/repo-prep/delete", { ...identity, repositoryId });
+};

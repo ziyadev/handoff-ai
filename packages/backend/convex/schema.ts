@@ -4,6 +4,7 @@ import {
   githubInstallationFields,
   githubSetupRequestFields,
   repositoryFields,
+  repositoryPrepFields,
   repositorySecretFields,
 } from "./githubModel";
 import {
@@ -241,4 +242,7 @@ export default defineSchema({
   repositorySecrets: defineTable(repositorySecretFields)
     .index("by_repositoryId_and_name", ["repositoryId", "name"])
     .index("by_organizationId", ["organizationId"]),
+  repositoryPreps: defineTable(repositoryPrepFields)
+    .index("by_repositoryId", ["repositoryId"])
+    .index("by_prepId", ["prepId"]),
 });

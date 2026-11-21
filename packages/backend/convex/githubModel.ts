@@ -25,6 +25,96 @@ export const sandboxSizeValidator = v.union(
   v.literal("large")
 );
 
+// ---------------------------------------------------------------------------
+// Sandbox prep: the runtime Worker's RepoPrep Durable Object clones the
+// repository in a container, runs the install command with the secrets and
+// stores a zstd tarball snapshot in R2 (packages/runtime/src/repo-prep.ts).
+// One row per prep run; the repository keeps the current run (`prep`) and the
+// last good snapshot (`snapshot`), which survives a failed rebuild.
+
+export const prepStatusValidator = v.union(
+  v.literal("building"),
+  v.literal("ready"),
+  v.literal("failed"),
+  v.literal("cancelled")
+);
+
+export const prepStepValidator = v.union(
+  v.literal("starting"),
+  v.literal("cloning"),
+  v.literal("installing"),
+  v.literal("snapshotting")
+);
+
+export const repositoryPrepFields = {
+  organizationId: v.string(),
+  repositoryId: v.id("repositories"),
+  prepId: v.string(),
+  status: prepStatusValidator,
+  step: v.optional(prepStepValidator),
+  // Setup fingerprint (install command, size, branch, secrets) at start.
+  fingerprint: v.string(),
+  commitSha: v.optional(v.string()),
+  snapshotKey: v.optional(v.string()),
+  sizeBytes: v.optional(v.number()),
+  durationMs: v.optional(v.number()),
+  error: v.optional(v.string()),
+  logTail: v.optional(v.string()),
+  requestedBy: v.string(),
+  startedAt: v.number(),
+  updatedAt: v.number(),
+  finishedAt: v.optional(v.number()),
+};
+
+export const currentPrepValidator = v.object({
+  prepId: v.string(),
+  status: prepStatusValidator,
+  step: v.optional(prepStepValidator),
+  error: v.optional(v.string()),
+  startedAt: v.number(),
+  finishedAt: v.optional(v.number()),
+});
+
+export const readySnapshotValidator = v.object({
+  prepId: v.string(),
+  snapshotKey: v.string(),
+  commitSha: v.string(),
+  fingerprint: v.string(),
+  sizeBytes: v.number(),
+  readyAt: v.number(),
+});
+
+// Two independent polynomial rolling hashes (arithmetic only: Biome bans
+// bitwise operators); collisions only cost a missed "out of date" hint.
+const HASH_MODULI = [2_147_483_647, 1_000_000_007] as const;
+const HASH_BASES = [257, 131] as const;
+
+/** Fingerprint of everything that changes what a prep produces (hex). */
+export const setupFingerprint = (input: {
+  defaultBranch: string;
+  installCommand?: string;
+  sandboxSize: string;
+  secrets: Array<{ name: string; updatedAt: number }>;
+}) => {
+  const secrets = [...input.secrets]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((secret) => `${secret.name}@${secret.updatedAt}`);
+  const text = JSON.stringify([
+    input.defaultBranch,
+    input.installCommand ?? "",
+    input.sandboxSize,
+    secrets,
+  ]);
+  const hashes = HASH_MODULI.map((modulus, index) => {
+    let hash = 0;
+    for (const char of text) {
+      hash = (hash * HASH_BASES[index] + (char.codePointAt(0) ?? 0)) % modulus;
+    }
+    return hash.toString(16).padStart(8, "0");
+  });
+  return hashes.join("");
+};
+
 export const githubInstallationFields = {
   organizationId: v.string(),
   // GitHub's numeric installation id (stable).
@@ -73,6 +163,9 @@ export const repositoryFields = {
   sandboxSize: sandboxSizeValidator,
   // Agent roles allowed to work on this repository; unset or empty = any role.
   allowedRoleIds: v.optional(v.array(v.id("agentRoles"))),
+  // Sandbox prep: the current/last run and the last good snapshot.
+  prep: v.optional(currentPrepValidator),
+  snapshot: v.optional(readySnapshotValidator),
 };
 
 // Environment secrets injected into the sandbox when an agent runs on the

@@ -16,9 +16,12 @@ import {
 } from "./githubCleanup";
 import {
   githubAccountTypeValidator,
+  prepStepValidator,
   repositorySelectionValidator,
   sandboxSizeValidator,
+  setupFingerprint,
 } from "./githubModel";
+import { workerConfigured } from "./harnessWorker";
 import { encryptSecret, INTEGRATION_KEY_VERSION } from "./integrationCrypto";
 import { hasCapability } from "./permissions";
 import { requirePermission, resolveActive } from "./workspaces";
@@ -54,6 +57,67 @@ const RESERVED_SECRET_NAMES = new Set([
   "COPILOT_GITHUB_TOKEN",
   "CURSOR_API_KEY",
 ]);
+
+// Sandbox prep state for the UI: "outdated" = the last good snapshot was built
+// from a different setup (command, size, branch or secrets changed since).
+const setupView = v.object({
+  state: v.union(
+    v.literal("needs-setup"),
+    v.literal("building"),
+    v.literal("ready"),
+    v.literal("outdated"),
+    v.literal("failed")
+  ),
+  step: v.union(prepStepValidator, v.null()),
+  error: v.union(v.string(), v.null()),
+  startedAt: v.union(v.number(), v.null()),
+  snapshot: v.union(
+    v.null(),
+    v.object({
+      commitSha: v.string(),
+      sizeBytes: v.number(),
+      readyAt: v.number(),
+      outdated: v.boolean(),
+    })
+  ),
+});
+
+const setupState = (
+  row: Doc<"repositories">,
+  fingerprint: string
+): "needs-setup" | "building" | "ready" | "outdated" | "failed" => {
+  if (row.prep?.status === "building") {
+    return "building";
+  }
+  if (row.prep?.status === "failed") {
+    return "failed";
+  }
+  if (!row.snapshot) {
+    return "needs-setup";
+  }
+  return row.snapshot.fingerprint === fingerprint ? "ready" : "outdated";
+};
+
+const toSetupView = (
+  row: Doc<"repositories">,
+  secrets: Doc<"repositorySecrets">[]
+) => {
+  const fingerprint = setupFingerprint({ ...row, secrets });
+  return {
+    state: setupState(row, fingerprint),
+    step: row.prep?.status === "building" ? (row.prep.step ?? null) : null,
+    error: row.prep?.status === "failed" ? (row.prep.error ?? null) : null,
+    startedAt: row.prep?.startedAt ?? null,
+    snapshot: row.snapshot
+      ? {
+          commitSha: row.snapshot.commitSha,
+          sizeBytes: row.snapshot.sizeBytes,
+          readyAt: row.snapshot.readyAt,
+          outdated: row.snapshot.fingerprint !== fingerprint,
+        }
+      : null,
+  };
+};
 
 const secretView = v.object({
   _id: v.id("repositorySecrets"),
@@ -91,6 +155,7 @@ const repositoryView = v.object({
   sandboxSize: sandboxSizeValidator,
   allowedRoleIds: v.array(v.id("agentRoles")),
   secrets: v.array(secretView),
+  setup: setupView,
 });
 
 const toInstallationView = (row: Doc<"githubInstallations">) => ({
@@ -132,6 +197,7 @@ const toRepositoryView = (
       updatedAt: secret.updatedAt,
     }))
     .sort((a, b) => a.name.localeCompare(b.name)),
+  setup: toSetupView(row, secrets),
 });
 
 /** Everything the Repositories page needs, or null without an active workspace. */
@@ -141,6 +207,7 @@ export const overview = query({
     v.null(),
     v.object({
       configured: v.boolean(),
+      runtimeConfigured: v.boolean(),
       canManage: v.boolean(),
       installations: v.array(installationView),
       repositories: v.array(repositoryView),
@@ -181,6 +248,7 @@ export const overview = query({
     }
     return {
       configured: githubAppConfig() !== null,
+      runtimeConfigured: workerConfigured(),
       canManage: hasCapability(current.permissions, "integration:manage"),
       installations: installations
         .sort((a, b) => a.connectedAt - b.connectedAt)

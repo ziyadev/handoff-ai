@@ -1,3 +1,4 @@
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 
@@ -6,12 +7,34 @@ import type { MutationCtx } from "./_generated/server";
 
 const MAX_ROWS = 500;
 const MAX_SECRETS = 100;
+const MAX_PREPS = 200;
 
-/** A repository and its encrypted secrets. */
+/**
+ * A repository, its encrypted secrets and prep history; its R2 snapshots are
+ * deleted by the runtime Worker afterwards (scheduled, best effort).
+ */
 export const deleteRepository = async (
   ctx: MutationCtx,
   repositoryId: Id<"repositories">
 ) => {
+  const repository = await ctx.db.get("repositories", repositoryId);
+  if (!repository) {
+    return;
+  }
+  const preps = await ctx.db
+    .query("repositoryPreps")
+    .withIndex("by_repositoryId", (q) => q.eq("repositoryId", repositoryId))
+    .take(MAX_PREPS);
+  await Promise.all(
+    preps.map((row) => ctx.db.delete("repositoryPreps", row._id))
+  );
+  if (repository.prep || repository.snapshot) {
+    await ctx.scheduler.runAfter(0, internal.repoPrep.deleteSnapshots, {
+      organizationId: repository.organizationId,
+      userId: repository.addedBy,
+      repositoryId,
+    });
+  }
   const secrets = await ctx.db
     .query("repositorySecrets")
     .withIndex("by_repositoryId_and_name", (q) =>

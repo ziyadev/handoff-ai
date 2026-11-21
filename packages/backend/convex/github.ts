@@ -282,20 +282,26 @@ const parseRepo = (raw: unknown): GithubRepo | null => {
   };
 };
 
-/** Short-lived (1h) token for one installation, optionally narrowed to some repositories. */
+/** Short-lived (1h) token for one installation, optionally narrowed to some repositories and permissions. */
 export const installationToken = async (
   config: GithubAppConfig,
   installationId: number,
-  options: { repositoryIds?: number[] } = {}
+  options: {
+    permissions?: Record<string, "read" | "write">;
+    repositoryIds?: number[];
+  } = {}
 ) => {
   const body = await githubFetch(
     `/app/installations/${installationId}/access_tokens`,
     await appJwt(config),
     {
       method: "POST",
-      body: options.repositoryIds
-        ? { repository_ids: options.repositoryIds }
-        : {},
+      body: {
+        ...(options.repositoryIds
+          ? { repository_ids: options.repositoryIds }
+          : {}),
+        ...(options.permissions ? { permissions: options.permissions } : {}),
+      },
     }
   );
   const token = isRecord(body) ? str(body.token) : undefined;

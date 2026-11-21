@@ -6,15 +6,33 @@ import {
   MAX_CALLBACK_BYTES,
   parseCallbackBody,
 } from "./harnessProtocol";
+import { isRepoPrepCallback, parseRepoPrepEvent } from "./repoPrepProtocol";
 
 // POST /harness/callback: the runtime Worker reports every login status change
 // here with `Authorization: Bearer <SERVICE_SECRET>` and the body
 // `{ userId, organizationId, ...Attempt }` (docs/harness-auth-plan.md, "Interfaces").
+// Repository sandbox prep progress arrives on the same route with
+// `kind: "repo-prep"` (repoPrepProtocol.ts).
 
 export const HARNESS_CALLBACK_PATH = "/harness/callback";
 
 const errorResponse = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status });
+
+const handleRepoPrep = async (
+  ctx: Pick<ActionCtx, "runMutation">,
+  json: unknown
+) => {
+  const event = parseRepoPrepEvent(json);
+  if (!event) {
+    return errorResponse(400, "invalid_body", "Invalid repo-prep payload.");
+  }
+  const result = await ctx.runMutation(internal.repoPrep.applyEvent, event);
+  if (result === "not_found") {
+    return errorResponse(404, "not_found", "Unknown prep.");
+  }
+  return Response.json({ ok: true });
+};
 
 export const handleHarnessCallback = async (
   ctx: Pick<ActionCtx, "runMutation">,
@@ -46,6 +64,9 @@ export const handleHarnessCallback = async (
     json = JSON.parse(text);
   } catch {
     return errorResponse(400, "invalid_body", "Body must be JSON.");
+  }
+  if (isRepoPrepCallback(json)) {
+    return await handleRepoPrep(ctx, json);
   }
   const body = parseCallbackBody(json);
   if (!body) {
