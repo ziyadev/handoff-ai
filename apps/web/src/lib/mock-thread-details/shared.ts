@@ -6,24 +6,24 @@
 import { agentRoles } from "#/lib/mock-agent-roles.ts";
 import { LEAD_ID, orchestratorById } from "#/lib/mock-orchestrators.ts";
 import type { MockSession } from "#/lib/mock-sessions.ts";
+import type { ThreadListStatus, ThreadSource } from "#/lib/mock-threads.ts";
+import { harnessCatalog } from "#/lib/models.ts";
 import type {
   Activity,
   AgentParticipant,
   AgentState,
   HumanParticipant,
-  MockThreadDetail,
   Participant,
   SessionItem,
+  ThreadDetail,
   ThreadLink,
-} from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
-import type { ThreadListStatus, ThreadSource } from "#/lib/mock-threads.ts";
-import { harnessCatalog } from "#/lib/models.ts";
+} from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 /** Everything one mock thread needs: detail page, list row, sessions. */
 export interface ThreadFixture {
   activities: Activity[];
-  detail: MockThreadDetail;
+  detail: ThreadDetail;
   links: ThreadLink[];
   list: {
     lastUpdate: { authorId: string; text: string };

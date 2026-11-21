@@ -3,34 +3,53 @@ import { MessagesSquareIcon } from "lucide-react";
 import { useCallback } from "react";
 import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
-import { ThreadPage } from "#/components/thread/thread-page.tsx";
+import { ThreadView } from "#/components/thread/thread-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import {
-  resolveThreadId,
-  threadFixture,
-} from "#/lib/mock-thread-details/index.ts";
+import { useActivityAnchor } from "#/hooks/use-activity-anchor.ts";
 import { seo } from "#/lib/seo.ts";
+import { keyFromParam } from "#/lib/threads.ts";
 
-// MOCK: each id renders its fixture from lib/mock-thread-details until
-// threads have a backend. "demo" is an alias for hnd-88.
+// `$threadId` is the lowercased thread key (`hnd-12`); the thread itself is a
+// live Convex subscription (api.threads.get by key).
 export const Route = createFileRoute("/_app/threads/$threadId")({
-  // `?session=<agentId>` opens that agent's session drawer (deep-linkable).
-  validateSearch: z.object({ session: z.string().optional() }),
+  // `?session=<agentKey>` opens that agent's latest run in the session
+  // drawer (deep-linkable); `&run=<sessionId>` picks an earlier run, and
+  // `?session=<sessionId>` opens that run directly.
+  validateSearch: z.object({
+    session: z.string().optional(),
+    run: z.string().optional(),
+  }),
   head: ({ params }) => ({
     meta: seo({
-      title: threadFixture(params.threadId)?.detail.title ?? "Thread not found",
+      title: keyFromParam(params.threadId) ?? "Thread not found",
     }),
   }),
   component: ThreadDetailRoute,
 });
 
+const NotFound = () => (
+  <EmptyState
+    description="It may have been deleted, or the link is from another workspace."
+    icon={MessagesSquareIcon}
+    title="Thread not found"
+  >
+    <Button asChild size="sm" variant="secondary">
+      <Link to="/threads">Back to threads</Link>
+    </Button>
+  </EmptyState>
+);
+
 function ThreadDetailRoute() {
+  useActivityAnchor(); // inbox: `#activity-<id>` deep links
   const { threadId: param } = Route.useParams();
-  const { session } = Route.useSearch();
+  const { session, run } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const openSession = useCallback(
-    (agentId: string) =>
-      navigate({ search: { session: agentId }, resetScroll: false }),
+    (agentId: string, runId?: string) =>
+      navigate({
+        search: { session: agentId, run: runId },
+        resetScroll: false,
+      }),
     [navigate]
   );
   const closeSession = useCallback(
@@ -38,29 +57,21 @@ function ThreadDetailRoute() {
     [navigate]
   );
 
-  const threadId = resolveThreadId(param);
-  if (!threadFixture(threadId)) {
-    return (
-      <EmptyState
-        description="It may have been deleted, or the link is from another workspace."
-        icon={MessagesSquareIcon}
-        title="Thread not found"
-      >
-        <Button asChild size="sm" variant="secondary">
-          <Link to="/threads">Back to threads</Link>
-        </Button>
-      </EmptyState>
-    );
+  const key = keyFromParam(param);
+  if (!key) {
+    return <NotFound />;
   }
 
   return (
-    <ThreadPage
+    <ThreadView
       // Remount per thread so scroll pinning and panel state start fresh.
-      key={threadId}
+      key={key}
+      missing={<NotFound />}
       onCloseSession={closeSession}
       onOpenSession={openSession}
+      runId={run}
       sessionId={session}
-      threadId={threadId}
+      threadKey={key}
     />
   );
 }

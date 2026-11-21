@@ -12,7 +12,10 @@ import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
-import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import {
+  noChecksLabel,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import type { ResolvedLink } from "#/components/thread/use-thread-state.ts";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -27,19 +30,24 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
-import type { ChecksState, ThreadLink } from "#/lib/mock-thread.ts";
 import type { ParsedLink } from "#/lib/thread-links.ts";
 import {
   isSameLinkTarget,
-  linkKindLabel,
+  linkLabel,
   parseLinkUrl,
 } from "#/lib/thread-links.ts";
+import type {
+  ChecksState,
+  PullRequestState,
+  ThreadLink,
+} from "#/lib/thread-types.ts";
 
 export interface LinkActions {
-  onAddLink: (link: ParsedLink) => ThreadLink;
-  onRestoreLink: (link: ThreadLink, index: number) => void;
-  onUnlink: (id: string) => { index: number; link: ThreadLink } | undefined;
+  /** Resolves true once the link is attached (errors are toasted). */
+  onAddLink: (link: ParsedLink) => Promise<boolean>;
+  onRestoreLink: (id: string) => void;
+  /** Resolves true once the link is detached (errors are toasted). */
+  onUnlink: (id: string) => Promise<boolean>;
 }
 
 type ChipVariant = "default" | "green" | "amber" | "violet";
@@ -57,14 +65,22 @@ const stateOf = (
   item: ResolvedLink
 ): { label: string; variant: ChipVariant } | undefined => {
   if (item.pr) {
-    return item.pr.state === "draft"
-      ? { label: "Draft", variant: "default" }
-      : { label: "Ready for review", variant: "green" };
+    return prStateChip[item.pr.state];
   }
   const { state } = item.link;
   return state
     ? { label: state, variant: providerStateVariant[state] ?? "default" }
     : undefined;
+};
+
+const prStateChip: Record<
+  PullRequestState,
+  { label: string; variant: ChipVariant }
+> = {
+  draft: { label: "Draft", variant: "default" },
+  open: { label: "Ready for review", variant: "green" },
+  merged: { label: "Merged", variant: "violet" },
+  closed: { label: "Closed", variant: "default" },
 };
 
 const checksDot: Record<ChecksState, string> = {
@@ -121,9 +137,14 @@ const LinkMeta = ({ item }: { item: ResolvedLink }) => {
       <span className="flex items-center gap-1 tabular-nums" key="checks">
         <span
           aria-hidden="true"
-          className={cn("size-1.5 rounded-full", checksDot[pr.checks.state])}
+          className={cn(
+            "size-1.5 rounded-full",
+            pr.checks.total === 0 ? "bg-fg-4" : checksDot[pr.checks.state]
+          )}
         />
-        {pr.checks.done}/{pr.checks.total} checks
+        {pr.checks.total === 0
+          ? noChecksLabel(pr)
+          : `${pr.checks.done}/${pr.checks.total} checks`}
       </span>,
       <span className="tabular-nums" key="diff">
         <span className="text-green">+{pr.additions}</span>{" "}
@@ -160,7 +181,7 @@ const LinkedBy = ({ item }: { item: ResolvedLink }) => {
         {linker ? (
           <ParticipantAvatar participant={linker} size={14} />
         ) : (
-          <OrchestratorAvatar orchestratorId={LEAD_ID} size={14} />
+          <OrchestratorAvatar isLead size={14} />
         )}
       </span>
       <span className="text-fg-2 font-medium">{linker?.name ?? "Handoff"}</span>
@@ -201,7 +222,7 @@ const LinkRow = ({
       <LinkGlyph className="row-span-3 mt-px" item={item} />
       <span className="flex h-5 min-w-0 items-center gap-2">
         <a
-          aria-label={`${link.title}, ${linkKindLabel[link.kind]} ${link.ref}${state ? `, ${state.label}` : ""} (opens in a new tab)`}
+          aria-label={`${link.title}, ${linkLabel(link)} ${link.ref}${state ? `, ${state.label}` : ""} (opens in a new tab)`}
           className="min-w-0 truncate text-base font-[450] outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:shadow-[inset_0_0_0_2px_var(--ring)]"
           href={link.url}
           rel="noopener noreferrer"
@@ -292,7 +313,7 @@ const DraftPreview = ({ link }: { link: ParsedLink }) => (
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="truncate text-base font-[450]">{link.title}</span>
       <span className="text-fg-3 truncate text-xs">
-        {linkKindLabel[link.kind]} ·{" "}
+        {linkLabel(link)} ·{" "}
         <span className="font-mono text-[11px]">{link.ref}</span>
       </span>
     </span>
@@ -323,19 +344,24 @@ const AddLinkPopover = ({
     []
   );
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
+  const [saving, setSaving] = useState(false);
   const submit = useCallback(
-    (event: FormEvent) => {
+    async (event: FormEvent) => {
       event.preventDefault();
-      if (draft.status !== "ready") {
+      if (draft.status !== "ready" || saving) {
         return;
       }
-      const added = onAddLink(draft.link);
-      toast.success(`Linked ${added.ref}`, {
-        description: added.title,
-      });
-      onOpenChange(false);
+      setSaving(true);
+      const added = await onAddLink(draft.link);
+      setSaving(false);
+      if (added) {
+        toast.success(`Linked ${draft.link.ref}`, {
+          description: draft.link.title,
+        });
+        onOpenChange(false);
+      }
     },
-    [draft, onAddLink, onOpenChange]
+    [draft, onAddLink, onOpenChange, saving]
   );
 
   return (
@@ -399,7 +425,11 @@ const AddLinkPopover = ({
             <Button onClick={close} size="sm" type="button" variant="ghost">
               Cancel
             </Button>
-            <Button disabled={draft.status !== "ready"} size="sm" type="submit">
+            <Button
+              disabled={draft.status !== "ready" || saving}
+              size="sm"
+              type="submit"
+            >
               Link
             </Button>
           </div>
@@ -417,19 +447,16 @@ export const LinkedList = ({
   onUnlink,
 }: LinkActions & { links: ResolvedLink[] }) => {
   const unlink = useCallback(
-    (id: string) => {
-      const removed = onUnlink(id);
-      if (!removed) {
+    async (id: string) => {
+      const link = links.find((item) => item.link.id === id)?.link;
+      if (!(link && (await onUnlink(id)))) {
         return;
       }
-      toast(`Unlinked ${removed.link.ref}`, {
-        action: {
-          label: "Undo",
-          onClick: () => onRestoreLink(removed.link, removed.index),
-        },
+      toast(`Unlinked ${link.ref}`, {
+        action: { label: "Undo", onClick: () => onRestoreLink(id) },
       });
     },
-    [onRestoreLink, onUnlink]
+    [links, onRestoreLink, onUnlink]
   );
   return (
     <ul className="flex flex-col gap-px">
@@ -457,7 +484,7 @@ export const RailLinks = ({ links }: { links: ResolvedLink[] }) => (
           <Tooltip>
             <TooltipTrigger asChild>
               <a
-                aria-label={`${item.link.title}, ${linkKindLabel[item.link.kind]} ${item.link.ref} (opens in a new tab)`}
+                aria-label={`${item.link.title}, ${linkLabel(item.link)} ${item.link.ref} (opens in a new tab)`}
                 className="hover:bg-surface-2 grid size-9 place-items-center rounded-md outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)]"
                 href={item.link.url}
                 rel="noopener noreferrer"
@@ -467,7 +494,7 @@ export const RailLinks = ({ links }: { links: ResolvedLink[] }) => (
               </a>
             </TooltipTrigger>
             <TooltipContent side="left" sideOffset={8}>
-              {linkKindLabel[item.link.kind]} {item.link.ref}
+              {linkLabel(item.link)} {item.link.ref}
               {state ? ` · ${state.label}` : ""}
             </TooltipContent>
           </Tooltip>

@@ -1,8 +1,15 @@
-// MOCK: the thread list renders lib/mock-threads.ts. It used to read
-// api.threads.list from Convex; swap the data source back when threads exist.
+// The thread list (api.threads.list, live): tabs split it by list status,
+// search and the source / repo filters narrow it.
 
-import { PlusIcon, SearchIcon, SearchXIcon } from "lucide-react";
-import type { ChangeEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  CircleAlertIcon,
+  MessagesSquareIcon,
+  PlusIcon,
+  SearchIcon,
+  SearchXIcon,
+} from "lucide-react";
+import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
@@ -11,6 +18,7 @@ import { NewThreadDialog } from "#/components/threads/new-thread-dialog.tsx";
 import {
   SourceIcon,
   ThreadListHeader,
+  ThreadListSkeleton,
   ThreadRow,
 } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -23,20 +31,31 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import type {
+  ThreadListItem,
   ThreadListStatus,
   ThreadSource,
-  ThreadSummary,
-} from "#/lib/mock-threads.ts";
-import { mockThreads, REPOS, sourceLabel } from "#/lib/mock-threads.ts";
+} from "#/lib/threads.ts";
+import {
+  liveIndex,
+  sourceLabel,
+  threadListQuery,
+  toListItem,
+  withLive,
+  workspaceLiveQuery,
+} from "#/lib/threads.ts";
 
 type Tab = "all" | "needs-you" | "running" | "review" | "done" | "failed";
 
 const ALL = "all";
-const SOURCES: ThreadSource[] = [
+/** Filter order; only sources that appear in the list are offered. */
+const SOURCE_ORDER: ThreadSource[] = [
   "sentry",
   "posthog",
-  "clickhouse",
   "github",
+  "vercel",
+  "linear",
+  "grafana",
+  "webhook",
   "manual",
 ];
 
@@ -45,7 +64,7 @@ const tabStatuses: Record<Exclude<Tab, "all">, ThreadListStatus[]> = {
   "needs-you": ["needs-you"],
   running: ["running", "queued"],
   review: ["review"],
-  done: ["done"],
+  done: ["done", "cancelled"],
   failed: ["failed"],
 };
 
@@ -58,24 +77,24 @@ const TAB_LABELS: [Tab, string][] = [
   ["failed", "Failed"],
 ];
 
-const inTab = (thread: ThreadSummary, tab: Tab) =>
+const inTab = (thread: ThreadListItem, tab: Tab) =>
   tab === "all" || tabStatuses[tab].includes(thread.status);
 
-const matchesQuery = (thread: ThreadSummary, query: string) => {
+const matchesQuery = (thread: ThreadListItem, query: string) => {
   if (!query) {
     return true;
   }
   const haystack =
-    `${thread.key} ${thread.title} ${thread.repo} ${thread.lastUpdate.text}`.toLowerCase();
+    `${thread.key} ${thread.title} ${thread.repo} ${thread.lastUpdate?.text ?? ""}`.toLowerCase();
   return haystack.includes(query.toLowerCase());
 };
 
-export const NewThreadButton = () => {
+export const NewThreadButton = ({ size }: { size?: "sm" }) => {
   const [open, setOpen] = useState(false);
   const show = useCallback(() => setOpen(true), []);
   return (
     <>
-      <Button onClick={show}>
+      <Button onClick={show} size={size}>
         <PlusIcon />
         New thread
       </Button>
@@ -85,13 +104,15 @@ export const NewThreadButton = () => {
 };
 
 const SourceFilter = ({
+  sources,
   value,
   onChange,
 }: {
   onChange: (value: string) => void;
+  sources: ThreadSource[];
   value: string;
 }) => {
-  const selected = SOURCES.find((source) => source === value);
+  const selected = sources.find((source) => source === value);
   return (
     <Select onValueChange={onChange} value={value}>
       <SelectTrigger aria-label="Filter by source" size="sm">
@@ -102,7 +123,7 @@ const SourceFilter = ({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL}>All sources</SelectItem>
-        {SOURCES.map((source) => (
+        {sources.map((source) => (
           <SelectItem key={source} value={source}>
             <SourceIcon source={source} />
             {sourceLabel[source]}
@@ -114,13 +135,15 @@ const SourceFilter = ({
 };
 
 const RepoFilter = ({
+  repos,
   value,
   onChange,
 }: {
   onChange: (value: string) => void;
+  repos: string[];
   value: string;
 }) => {
-  const label = REPOS.find((repo) => repo === value) ?? "All repos";
+  const label = repos.find((repo) => repo === value) ?? "All repos";
   return (
     <Select onValueChange={onChange} value={value}>
       <SelectTrigger aria-label="Filter by repository" size="sm">
@@ -128,7 +151,7 @@ const RepoFilter = ({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={ALL}>All repos</SelectItem>
-        {REPOS.map((repo) => (
+        {repos.map((repo) => (
           <SelectItem key={repo} value={repo}>
             {repo}
           </SelectItem>
@@ -138,7 +161,28 @@ const RepoFilter = ({
   );
 };
 
+const EMPTY_LIST: ThreadListItem[] = [];
+
+/** The workspace's threads as list rows (live). */
+export const useThreadListItems = () => {
+  const { data, isError } = useQuery(threadListQuery);
+  // Typing dots: orchestrators mid-turn, from the light live query.
+  const { data: liveRows } = useQuery(workspaceLiveQuery);
+  const threads = useMemo(() => {
+    if (!data) {
+      return EMPTY_LIST;
+    }
+    const live = liveIndex(liveRows);
+    return data.map((row) => {
+      const item = toListItem(row);
+      return { ...item, agents: withLive(item.agents, row._id, live) };
+    });
+  }, [data, liveRows]);
+  return { threads, isPending: data === undefined && !isError, isError };
+};
+
 export const ThreadsView = () => {
+  const { threads, isPending, isError } = useThreadListItems();
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<string>(ALL);
@@ -156,17 +200,28 @@ export const ThreadsView = () => {
   }, []);
 
   // Search and the source/repo filters narrow the set; tabs split it.
+  const sources = useMemo(
+    () =>
+      SOURCE_ORDER.filter((item) =>
+        threads.some((thread) => thread.source === item)
+      ),
+    [threads]
+  );
+  const repos = useMemo(
+    () => [...new Set(threads.map((thread) => thread.repo))].sort(),
+    [threads]
+  );
   const filtered = useMemo(
     () =>
-      mockThreads
+      threads
         .filter(
           (thread) =>
             matchesQuery(thread, query.trim()) &&
             (source === ALL || thread.source === source) &&
             (repo === ALL || thread.repo === repo)
         )
-        .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo),
-    [query, source, repo]
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [threads, query, source, repo]
   );
 
   const tabs: FilterTabOption<Tab>[] = TAB_LABELS.map(([value, label]) => ({
@@ -175,6 +230,53 @@ export const ThreadsView = () => {
     count: filtered.filter((thread) => inTab(thread, value)).length,
   }));
   const visible = filtered.filter((thread) => inTab(thread, tab));
+
+  let body: ReactNode;
+  if (isPending) {
+    body = <ThreadListSkeleton />;
+  } else if (isError) {
+    body = (
+      <EmptyState
+        description="Check your connection and reload the page."
+        icon={CircleAlertIcon}
+        title="Couldn't load threads"
+        tone="error"
+      />
+    );
+  } else if (threads.length === 0) {
+    body = (
+      <EmptyState
+        description="Threads open from signals your rules match, or start one by hand."
+        icon={MessagesSquareIcon}
+        title="No threads yet"
+      >
+        <NewThreadButton size="sm" />
+      </EmptyState>
+    );
+  } else if (visible.length === 0) {
+    body = (
+      <EmptyState
+        description="No threads match these filters."
+        icon={SearchXIcon}
+        title="Nothing here"
+      >
+        <Button onClick={clearFilters} size="sm" variant="secondary">
+          Clear filters
+        </Button>
+      </EmptyState>
+    );
+  } else {
+    body = (
+      <div className="overflow-hidden rounded-xl border">
+        <ThreadListHeader />
+        <ul>
+          {visible.map((thread) => (
+            <ThreadRow key={thread.id} thread={thread} />
+          ))}
+        </ul>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -199,29 +301,10 @@ export const ThreadsView = () => {
             value={query}
           />
         </div>
-        <SourceFilter onChange={setSource} value={source} />
-        <RepoFilter onChange={setRepo} value={repo} />
+        <SourceFilter onChange={setSource} sources={sources} value={source} />
+        <RepoFilter onChange={setRepo} repos={repos} value={repo} />
       </div>
-      {visible.length === 0 ? (
-        <EmptyState
-          description="No threads match these filters."
-          icon={SearchXIcon}
-          title="Nothing here"
-        >
-          <Button onClick={clearFilters} size="sm" variant="secondary">
-            Clear filters
-          </Button>
-        </EmptyState>
-      ) : (
-        <div className="overflow-hidden rounded-xl border">
-          <ThreadListHeader />
-          <ul>
-            {visible.map((thread) => (
-              <ThreadRow key={thread.id} thread={thread} />
-            ))}
-          </ul>
-        </div>
-      )}
+      {body}
     </div>
   );
 };

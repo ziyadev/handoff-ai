@@ -1,19 +1,54 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { Fragment } from "react";
+import { createContext, Fragment, useContext, useMemo } from "react";
 import { AgentAvatar, UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import { harnessHue } from "#/lib/mock-data.ts";
 import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
-import type { AgentState, Participant } from "#/lib/mock-thread.ts";
+import type {
+  AgentParticipant,
+  AgentState,
+  Participant,
+} from "#/lib/thread-types.ts";
 import {
   useViewer,
   withViewerHuman,
   withViewerMentions,
 } from "#/lib/viewer.ts";
 
-const MENTION = /@(?<handle>[\w-]+)/gu;
+// `@handle` not glued to a word, path or email: `@repo/utils:lint` and
+// `me@host` are not mentions.
+const MENTION = /(?<![\w/@.])@(?<handle>[\w-]+)(?![\w/-])/gu;
+
+/** Handles that may render as mention chips; null = any (no thread context). */
+const MentionHandlesContext = createContext<ReadonlySet<string> | null>(null);
+
+/**
+ * Scopes mention chips to the handles of the thread's agents and people, so
+ * other `@` text (npm scopes, decorators) stays plain.
+ */
+export const MentionHandlesProvider = ({
+  children,
+  participants,
+}: {
+  children: ReactNode;
+  participants: ReadonlyMap<string, Participant>;
+}) => {
+  const handles = useMemo(
+    () =>
+      new Set(
+        [...participants.values()].map((participant) =>
+          participant.handle.toLowerCase()
+        )
+      ),
+    [participants]
+  );
+  return (
+    <MentionHandlesContext.Provider value={handles}>
+      {children}
+    </MentionHandlesContext.Provider>
+  );
+};
 
 export const agentStateLabel: Record<AgentState, string> = {
   working: "Working",
@@ -62,6 +97,28 @@ export const agentPipTone: Record<AgentState, PipTone> = {
   paused: "idle",
 };
 
+/** Label and tone an agent shows: a recalled specialist reads "Recalled", not "Paused". */
+export const agentDisplay = (
+  agent: Pick<AgentParticipant, "activity" | "isLead" | "kind" | "status">
+): { label: string; tone: PipTone } => {
+  if (
+    agent.kind === "orchestrator" &&
+    !agent.isLead &&
+    agent.status === "paused" &&
+    agent.activity === "Recalled"
+  ) {
+    return { label: "Recalled", tone: "idle" };
+  }
+  return {
+    label: agentStateLabel[agent.status],
+    tone: agentPipTone[agent.status],
+  };
+};
+
+/** "No CI" when the repo has none configured, else checks just haven't started. */
+export const noChecksLabel = (pr: { ciNone?: boolean }) =>
+  pr.ciNone ? "No CI" : "No checks yet";
+
 const pipColor: Record<PipTone, string> = {
   working: "bg-st-progress motion-safe:animate-pulse",
   attention: "bg-brand",
@@ -69,6 +126,14 @@ const pipColor: Record<PipTone, string> = {
   error: "bg-red",
   idle: "bg-fg-4",
 };
+
+/** A 6px status dot in a tone (run lists, compact rows). */
+export const PipDot = ({ tone }: { tone: PipTone }) => (
+  <span
+    aria-hidden="true"
+    className={cn("size-1.5 shrink-0 rounded-full", pipColor[tone])}
+  />
+);
 
 /** Tinted badge variant for a tone (DESIGN.md 5.9). */
 export const pipBadgeVariant = {
@@ -137,6 +202,20 @@ export const ParticipantAvatar = ({
     );
   }
   if (participant.kind === "orchestrator" || !participant.harness) {
+    // Live threads say who the lead is; the mock fixtures only carry ids.
+    if (participant.isLead !== undefined || participant.icon !== undefined) {
+      const lead = participant.kind === "orchestrator" && participant.isLead;
+      return (
+        <OrchestratorAvatar
+          // Rings (header stack) follow the tile's 28% corners.
+          className={cn("rounded-[28%]", className)}
+          corner={!lead}
+          icon={participant.icon ?? "shield"}
+          isLead={lead === true}
+          size={size}
+        />
+      );
+    }
     const orchestratorId =
       participant.kind === "orchestrator"
         ? participant.orchestratorId
@@ -144,7 +223,6 @@ export const ParticipantAvatar = ({
     const lead = orchestratorId === LEAD_ID;
     return (
       <OrchestratorAvatar
-        // Rings (header stack) follow the tile's 28% corners.
         className={cn("rounded-[28%]", className)}
         corner={!lead}
         orchestratorId={orchestratorId}
@@ -156,16 +234,22 @@ export const ParticipantAvatar = ({
     <AgentAvatar
       className={className}
       harness={participant.harness}
-      hue={harnessHue[participant.harness]}
       size={size}
     />
   );
 };
 
-const withMentions = (text: string, keyPrefix: string): ReactNode[] => {
+const withMentions = (
+  text: string,
+  keyPrefix: string,
+  known: ReadonlySet<string> | null
+): ReactNode[] => {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(MENTION)) {
+    if (known && !known.has((match.groups?.handle ?? "").toLowerCase())) {
+      continue;
+    }
     const start = match.index ?? 0;
     if (start > cursor) {
       parts.push(text.slice(cursor, start));
@@ -189,6 +273,7 @@ const withMentions = (text: string, keyPrefix: string): ReactNode[] => {
 /** `@handle` tokens render as DESIGN.md 5.9 mentions, `code` as inline mono. */
 export const MessageBody = ({ body }: { body: string }) => {
   const viewer = useViewer();
+  const known = useContext(MentionHandlesContext);
   // Odd segments sit between backticks.
   const segments = withViewerMentions(body, viewer).split("`");
   return (
@@ -205,7 +290,7 @@ export const MessageBody = ({ body }: { body: string }) => {
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments of a static string never reorder
           <Fragment key={index}>
-            {withMentions(segment, String(index))}
+            {withMentions(segment, String(index), known)}
           </Fragment>
         )
       )}

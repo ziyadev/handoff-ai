@@ -3,13 +3,6 @@
 // PR #482 to Security because it touches payments and a migration.
 
 import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
-import type {
-  Activity,
-  AgentParticipant,
-  SessionItem,
-  ThreadLink,
-} from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
 import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
 import {
   lead,
@@ -20,6 +13,13 @@ import {
   VIEWER,
   worker,
 } from "#/lib/mock-thread-details/shared.ts";
+import type {
+  Activity,
+  AgentParticipant,
+  SessionItem,
+  ThreadLink,
+} from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 const agents: AgentParticipant[] = [
   lead({

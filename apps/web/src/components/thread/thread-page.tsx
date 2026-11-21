@@ -1,98 +1,233 @@
+import { runErrorSummary } from "@handoff/backend/convex/harnessModels";
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SessionSheet } from "#/components/sessions/session-sheet.tsx";
-import type { SessionSheetData } from "#/components/sessions/session-types.ts";
+import type {
+  SessionRunOption,
+  SessionSheetData,
+} from "#/components/sessions/session-types.ts";
+import type { WorkerRun } from "#/components/thread/agents-panel.tsx";
 import {
   AgentsPanel,
   AgentsRail,
   PANEL_SHORTCUT,
 } from "#/components/thread/agents-panel.tsx";
+import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
+import { TypingRows } from "#/components/thread/live-activity.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import type { ThreadComposerHandle } from "#/components/thread/thread-composer.tsx";
 import { ThreadComposer } from "#/components/thread/thread-composer.tsx";
 import { ThreadHeader } from "#/components/thread/thread-header.tsx";
 import {
-  agentPipTone,
-  agentStateLabel,
+  agentDisplay,
+  MentionHandlesProvider,
 } from "#/components/thread/thread-parts.tsx";
+import type { OpenSession } from "#/components/thread/thread-timeline.tsx";
 import { ThreadTimeline } from "#/components/thread/thread-timeline.tsx";
+import {
+  useTypers,
+  useTypingReporter,
+} from "#/components/thread/typing-presence.ts";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
-import { useThreadState } from "#/components/thread/use-thread-state.ts";
+import type {
+  SessionDriverInfo,
+  ThreadState,
+} from "#/components/thread/use-thread-state.ts";
+import {
+  useSessionTranscript,
+  useThreadState,
+} from "#/components/thread/use-thread-state.ts";
+import { useViewingPresence } from "#/components/thread/viewing-presence.ts";
 import { Sheet, SheetContent } from "#/components/ui/sheet.tsx";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { isTypingTarget } from "#/hooks/use-go-shortcuts.ts";
+import {
+  prefersReducedMotion,
+  useStickToBottom,
+} from "#/hooks/use-stick-to-bottom.ts";
+import { sessionDisplay } from "#/lib/sessions.ts";
 import type {
   Activity,
   AgentParticipant,
   HumanParticipant,
   SessionItem,
-} from "#/lib/mock-thread.ts";
-import type { Viewer } from "#/lib/viewer.ts";
-import { isViewerId, useViewer } from "#/lib/viewer.ts";
+} from "#/lib/thread-types.ts";
+import type { SessionView } from "#/lib/threads.ts";
+import { harnessName, modelLabel } from "#/lib/threads.ts";
 
 const WIDE_QUERY = "(min-width: 1100px)";
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const FLASH_MS = 1400;
 
 const authorOf = (item: Activity) => ("authorId" in item ? item.authorId : "");
 
-/** Adapts a thread agent for the shared session sheet. */
+const ENDED_STATES = new Set(["finished", "failed"]);
+const NO_RUNS: SessionView[] = [];
+
+const CLAUDE_PREFIX = /^Claude\s+/u;
+
+/** "Claude Sonnet 5.5" -> "Sonnet 5.5": the harness already says who made it. */
+const shortModel = (run: SessionView) =>
+  modelLabel(run.modelId, run.harnessId, []).replace(CLAUDE_PREFIX, "");
+
+const runOption = (
+  run: SessionView,
+  index: number,
+  selected: boolean
+): SessionRunOption => ({
+  id: run._id,
+  label: `Run ${index + 1}`,
+  detail: `${harnessName(run.harnessId)} · ${shortModel(run)}`,
+  selected,
+  state: sessionDisplay(run),
+});
+
+/** A worker's runs for the agents panel ("Run 1 · Cursor · Failed"). */
+const toWorkerRuns = (runs: readonly SessionView[]): WorkerRun[] =>
+  runs.map((run, index) => ({
+    id: run._id,
+    label: `Run ${index + 1}`,
+    harness: harnessName(run.harnessId),
+    model: shortModel(run),
+    state: sessionDisplay(run),
+  }));
+
+/**
+ * Adapts a thread agent and one of its runs for the shared session sheet.
+ * The agent's current run shows the agent's live state and can be driven;
+ * an earlier run shows what that run used and how it ended.
+ */
 const toSessionData = (
   agent: AgentParticipant,
   items: SessionItem[],
-  driving: boolean,
-  viewer: Viewer,
+  run: { runs: readonly SessionView[]; session: SessionView | undefined },
+  driver: SessionDriverInfo,
   repo: string
 ): SessionSheetData => {
-  const [vm, region] = agent.sandbox?.split(" · ") ?? [];
-  const ended = agent.status === "done";
+  const { session } = run;
+  const current = !session || session._id === agent.sessionId;
+  const ended = session
+    ? ENDED_STATES.has(session.state)
+    : agent.status === "done";
+  const error = session?.error
+    ? runErrorSummary({ ...session, error: session.error })
+    : undefined;
   return {
     id: agent.id,
-    sessionId: agent.sessionId,
+    sessionId: session?._id ?? agent.sessionId,
     agent: agent.name,
-    harness: agent.harness,
+    handle: agent.handle,
+    harness: session ? harnessName(session.harnessId) : agent.harness,
     role: agent.role,
-    model: agent.model,
-    cost: agent.cost,
+    model: session
+      ? modelLabel(session.modelId, session.harnessId, [])
+      : agent.model,
+    cost: session?.costUsd ?? agent.cost,
     repo,
-    sandbox: vm ? { vm, region } : undefined,
+    branch: session?.branch,
+    pr:
+      session?.prUrl && session.prNumber !== undefined
+        ? { number: session.prNumber, url: session.prUrl }
+        : undefined,
+    error,
+    errorDetail:
+      session?.error && session.error !== error ? session.error : undefined,
+    task: session?.task,
     transcript: items,
-    live: agent.status === "working",
+    live: current
+      ? session?.state === "running" || agent.status === "working"
+      : session?.state === "running",
     ended,
-    canDrive: agent.kind === "worker" && !ended,
-    state: {
-      label: agentStateLabel[agent.status],
-      tone: agentPipTone[agent.status],
-    },
-    driver: driving
-      ? { kind: "human", self: true, name: viewer.name, image: viewer.image }
-      : { kind: "agent" },
+    canDrive: current && agent.kind === "worker" && Boolean(session) && !ended,
+    // A worker's run reads like it does in the runs list and /sessions
+    // ("Stopped", "Idle"), not as the agent's coarser thread status.
+    state: session ? sessionDisplay(session) : agentDisplay(agent),
+    runs: run.runs.map((item, index) =>
+      runOption(item, index, item._id === session?._id)
+    ),
+    driver,
   };
 };
 
 interface ThreadPageProps {
   onCloseSession: () => void;
-  onOpenSession: (agentId: string) => void;
-  /** From `?session=`: the agent whose session sheet is open. */
+  onOpenSession: OpenSession;
+  /** From `?run=`: which of the agent's runs the sheet shows (default: latest). */
+  runId?: string;
+  /** From `?session=`: the agent (key) whose session sheet is open, or a session id. */
   sessionId: string | undefined;
-  /** Canonical (registered) thread id. */
-  threadId: string;
 }
 
+const TIMELINE_SKELETON = ["a", "b", "c"] as const;
+
+/** Header + timeline placeholders while the thread loads (DESIGN.md 5.18). */
+export const ThreadPageSkeleton = () => (
+  <div aria-busy="true" className="flex h-full min-h-0 flex-col">
+    <span className="sr-only">Loading thread</span>
+    <div className="max-nav:px-4 flex flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
+      <Skeleton className="rounded-pill h-3 w-14" />
+      <Skeleton className="rounded-pill h-6 w-[min(420px,80%)]" />
+      <div className="flex gap-2">
+        <Skeleton className="rounded-pill h-5 w-20" />
+        <Skeleton className="rounded-pill h-5 w-28" />
+        <Skeleton className="rounded-pill h-5 w-24" />
+      </div>
+    </div>
+    <div className="max-nav:px-4 mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-5">
+      {TIMELINE_SKELETON.map((item) => (
+        <div className="flex gap-2.5" key={item}>
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="rounded-pill h-3.5 w-40" />
+            <Skeleton className="rounded-pill h-3.5 w-full" />
+            <Skeleton className="rounded-pill h-3.5 w-2/3" />
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+type ReadyState = ThreadState & {
+  thread: NonNullable<ThreadState["thread"]>;
+};
+
 /**
- * MOCK thread detail: header, timeline + composer in the centre, and a
- * resizable "In this thread" panel on the right (a sheet below 1100px).
+ * Thread detail: header, timeline + composer in the centre, and a resizable
+ * "In this thread" panel on the right (a sheet below 1100px).
  */
 export const ThreadPage = ({
-  threadId,
+  state,
+  runId,
   sessionId,
   onOpenSession,
   onCloseSession,
-}: ThreadPageProps) => {
-  const state = useThreadState(threadId);
-  const viewer = useViewer();
+}: ThreadPageProps & { state: ReadyState }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const scroll = useStickToBottom({
+    itemCount: state.activities.length,
+    ready: !state.timelinePending,
+  });
+  const { release, scrollToBottom } = scroll;
+  const jumpToLatest = useCallback(
+    () => scrollToBottom({ behavior: "smooth" }),
+    [scrollToBottom]
+  );
   const composerRef = useRef<ThreadComposerHandle | null>(null);
+  const typers = useTypers(state.threadId);
+  const typing = useTypingReporter(state.threadId);
+  useViewingPresence(state.threadId); // inbox: auto-read + no pings while open
+  const { sendMessage } = state;
+  const { onSent } = typing;
+  const send = useCallback(
+    async (text: string) => {
+      onSent();
+      // Your own message always brings you back to the bottom.
+      scrollToBottom({ behavior: "smooth" });
+      return await sendMessage(text);
+    },
+    [onSent, scrollToBottom, sendMessage]
+  );
   /** A mention to insert once the narrow-screen sheet has closed. */
   const pendingMention = useRef<string | null>(null);
   const panel = usePanelWidth<HTMLElement>({
@@ -111,10 +246,6 @@ export const ThreadPage = ({
         (item): item is HumanParticipant => item.kind === "human"
       ),
     [state.participants]
-  );
-  const mentionable = useMemo(
-    () => humans.filter((human) => !isViewerId(human.id)),
-    [humans]
   );
 
   const { containerRef: panelRef } = panel;
@@ -165,17 +296,18 @@ export const ThreadPage = ({
         .reverse()
         .find((item) => authorOf(item) === agentId);
       const node = latest
-        ? scrollRef.current?.querySelector<HTMLElement>(
-            `[data-activity-id="${latest.id}"]`
+        ? document.querySelector<HTMLElement>(
+            `[data-activity-id="${CSS.escape(latest.id)}"]`
           )
         : null;
       if (!node) {
         return;
       }
-      const reduced = window.matchMedia(REDUCED_MOTION_QUERY).matches;
+      // Leaves the reader mid-thread: stop following so growth doesn't yank back.
+      release();
       node.scrollIntoView({
         block: "center",
-        behavior: reduced ? "auto" : "smooth",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
       });
       node.animate(
         [
@@ -185,7 +317,7 @@ export const ThreadPage = ({
         { duration: FLASH_MS, easing: "ease-out" }
       );
     },
-    [state.activities]
+    [release, state.activities]
   );
 
   const openAgent = useCallback(
@@ -222,32 +354,64 @@ export const ThreadPage = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [togglePanel]);
 
-  // Chat-style: stay pinned to the newest activity.
-  const activityCount = state.activities.length;
-  const mounted = useRef<boolean>(false);
-  useEffect(() => {
-    if (activityCount > 0) {
-      scrollRef.current?.scrollTo({
-        top: scrollRef.current.scrollHeight,
-        behavior: mounted.current ? "smooth" : "auto",
-      });
-      mounted.current = true;
-    }
-  }, [activityCount]);
-
-  const sessionAgent = state.agents.find((agent) => agent.id === sessionId);
+  // `?session=` names an agent (its latest run, or `?run=`) or one session.
+  const linkedRun = sessionId ? state.sessionById(sessionId) : undefined;
+  const sessionAgent = state.agents.find(
+    (agent) => agent.id === (linkedRun?.agentKey ?? sessionId)
+  );
+  const agentRuns = sessionAgent ? state.runsFor(sessionAgent.id) : NO_RUNS;
+  const shownRun =
+    linkedRun ??
+    (runId ? agentRuns.find((item) => item._id === runId) : undefined) ??
+    (sessionAgent ? state.sessionFor(sessionAgent.id) : undefined);
+  const transcript = useSessionTranscript(
+    shownRun?._id ?? sessionAgent?.sessionId,
+    state.mapId
+  );
+  const { driverInfo } = state;
   const sessionData = useMemo(
     () =>
       sessionAgent
-        ? toSessionData(
-            sessionAgent,
-            state.sessions[sessionAgent.id] ?? [],
-            state.drivingId === sessionAgent.id,
-            viewer,
-            state.thread.repo
-          )
+        ? {
+            ...toSessionData(
+              sessionAgent,
+              transcript.items,
+              { runs: agentRuns, session: shownRun },
+              driverInfo(shownRun?.driver),
+              state.thread.repo
+            ),
+            authors: state.byId,
+          }
         : undefined,
-    [sessionAgent, state.drivingId, state.sessions, state.thread.repo, viewer]
+    [
+      agentRuns,
+      driverInfo,
+      sessionAgent,
+      shownRun,
+      state.byId,
+      state.thread.repo,
+      transcript.items,
+    ]
+  );
+  const selectRun = useCallback(
+    (runSessionId: string) => {
+      if (sessionAgent) {
+        onOpenSession(sessionAgent.id, runSessionId);
+      }
+    },
+    [onOpenSession, sessionAgent]
+  );
+  const openRun = useCallback(
+    (agent: AgentParticipant, runSessionId: string) => {
+      setSheetOpen(false);
+      onOpenSession(agent.id, runSessionId);
+    },
+    [onOpenSession]
+  );
+  const { runsFor } = state;
+  const workerRuns = useCallback(
+    (agentId: string) => toWorkerRuns(runsFor(agentId)),
+    [runsFor]
   );
 
   const panelProps = {
@@ -257,39 +421,63 @@ export const ThreadPage = ({
     onAddLink: state.linkToThread,
     onMention: mention,
     onOpenAgent: openAgent,
+    onOpenRun: openRun,
     onReply: reply,
     onRestoreLink: state.restoreThreadLink,
     onUnlink: state.unlinkFromThread,
     people: humans,
-    selectedId: sessionId,
+    runsFor: workerRuns,
+    selectedId: sessionAgent?.id,
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col max-sm:pb-12">
       <ThreadHeader
         onOpenPanel={openPanel}
+        onSetStatus={state.setStatus}
         participants={state.participants}
         thread={state.thread}
       />
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto" ref={scrollRef}>
-            <div className="max-nav:px-4 mx-auto max-w-[760px] px-6 pt-3 pb-4">
-              <ThreadTimeline
-                activities={state.activities}
-                byId={state.byId}
-                onOpenSession={onOpenSession}
-                onRecall={state.recall}
-                onResolveApproval={state.resolveApproval}
-              />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              className="min-h-0 flex-1 overflow-y-auto"
+              ref={scroll.scrollRef}
+            >
+              {/* min-h-full + justify-end: a short thread sits on the composer like a chat. */}
+              <div
+                className="max-nav:px-4 mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-end px-6 pt-3 pb-4"
+                ref={scroll.contentRef}
+              >
+                <ThreadTimeline
+                  activities={state.activities}
+                  byId={state.byId}
+                  onOpenSession={onOpenSession}
+                  onResolveApproval={state.resolveApproval}
+                />
+                {state.timelinePending ? (
+                  <p className="text-fg-3 py-6 text-center text-sm">
+                    Loading activity…
+                  </p>
+                ) : (
+                  <TypingRows agents={state.agents} typers={typers} />
+                )}
+              </div>
             </div>
+            <JumpToLatest
+              onClick={jumpToLatest}
+              unreadCount={scroll.unreadCount}
+              visible={!scroll.isAtBottom}
+            />
           </div>
           <div className="max-nav:px-4 mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
             <ThreadComposer
               agents={state.agents}
               handle={composerRef}
-              onSend={state.sendMessage}
-              people={mentionable}
+              onSend={send}
+              onTyping={typing.onTyping}
+              people={state.mentionablePeople}
             />
           </div>
         </div>
@@ -333,11 +521,40 @@ export const ThreadPage = ({
       <SessionSheet
         onClose={onCloseSession}
         onHandBack={state.handBack}
+        onSelectRun={selectRun}
         onSend={state.driveSession}
         onStop={state.stopSession}
         onTakeOver={state.takeOver}
         session={sessionData}
       />
     </div>
+  );
+};
+
+/** Loads the thread by key and renders it, its skeleton or "not found". */
+export const ThreadView = ({
+  missing,
+  threadKey,
+  ...props
+}: ThreadPageProps & {
+  /** Rendered when the workspace has no such thread. */
+  missing: ReactNode;
+  threadKey: string;
+}) => {
+  const state = useThreadState(threadKey);
+  if (state.status === "loading") {
+    return <ThreadPageSkeleton />;
+  }
+  if (state.status === "missing" || !state.thread) {
+    return missing;
+  }
+  return (
+    <MentionHandlesProvider participants={state.byId}>
+      <ThreadPage
+        key={threadKey}
+        state={{ ...state, thread: state.thread }}
+        {...props}
+      />
+    </MentionHandlesProvider>
   );
 };

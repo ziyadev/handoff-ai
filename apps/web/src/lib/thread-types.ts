@@ -1,22 +1,43 @@
-// MOCK: types for the thread detail UI. A thread is a channel for one problem:
-// humans, an orchestrator that plans and delegates, and worker agents that
-// each run a real coding-agent session in a sandbox. The thread data lives in
-// lib/mock-thread-details/ (one file per thread, registry in index.ts).
-// Nothing here talks to Convex; the page keeps all changes in local state.
+// UI types for threads: a thread is a channel for one problem, with humans, an
+// orchestrator that plans and delegates, and worker agents that each run a
+// coding-agent session in a sandbox. lib/threads.ts adapts the Convex rows
+// (api.threads.*, api.sessions.*) into these shapes, so the components never
+// see Convex documents. The remaining mock fixtures (home) use them too.
 
-import type {
-  EntityColor,
-  HarnessName,
-  ThreadStatus,
-} from "#/lib/mock-data.ts";
+import type { OrchestratorIcon } from "#/lib/team-types.ts";
+
+/** Participant id the UI uses for the signed-in viewer (see lib/viewer.ts). */
+export const YOU_ID = "you";
+
+/** Thread status (same values as the backend's `threads.status`). */
+export type ThreadStatus =
+  | "backlog"
+  | "todo"
+  | "progress"
+  | "review"
+  | "done"
+  | "failed"
+  | "cancelled";
 
 export type AgentState = "working" | "needs-you" | "done" | "error" | "paused";
 
+/** Entity colour keys (lib/mock-data.ts `entityColor`). */
+export type ParticipantColor =
+  | "indigo"
+  | "blue"
+  | "violet"
+  | "teal"
+  | "rose"
+  | "amber"
+  | "green"
+  | "slate"
+  | "orange";
+
 export interface HumanParticipant {
-  color: EntityColor;
+  color: ParticipantColor;
   handle: string;
   id: string;
-  /** Profile picture; set for the signed-in viewer (see lib/viewer.ts). */
+  /** Profile picture, when the person has one. */
   image?: string | null;
   isYou?: boolean;
   kind: "human";
@@ -25,30 +46,54 @@ export interface HumanParticipant {
   presence?: "online" | "away" | "offline";
 }
 
+/** What an orchestrator is doing mid-turn, set while it runs and cleared when the turn ends. */
+export type LivePhase = "thinking" | "tool" | "writing";
+
+export interface LiveState {
+  /** When this step started (epoch ms). */
+  at: number;
+  /** "Reading the thread", "Delegating to @fixer". */
+  label: string;
+  phase: LivePhase;
+  /** Counts up with each step of the turn. */
+  step: number;
+}
+
 export interface AgentParticipant {
   /** What the agent is doing right now, one line ("Opened draft PR #482"). */
   activity?: string;
-  /** Seconds the current activity has been running; the panel keeps counting. */
+  /** Seconds the current activity had been running when it was read. */
   activityElapsed?: number;
+  /** When the current activity started (epoch ms); the timer counts from it. */
+  activityStartedAt?: number;
   /** Running cost of this agent's session, in USD. */
   cost: number;
   /** Orchestrator that handed this agent its work, when it was delegated. */
   delegatedById?: string;
   handle: string;
-  /** Absent for the orchestrator, which runs inside Handoff. */
-  harness?: HarnessName;
+  /** Harness display name ("Claude Code"); absent for orchestrators. */
+  harness?: string;
+  /** Orchestrator tile icon (specialists); the lead uses the app logo. */
+  icon?: OrchestratorIcon;
   id: string;
+  /** The thread's lead orchestrator. */
+  isLead?: boolean;
   kind: "orchestrator" | "worker";
   lastActive: string;
+  /** Orchestrators mid-turn: the step they are on right now. */
+  live?: LiveState;
+  /** Model display name. */
   model: string;
   name: string;
-  /** Own id for orchestrators; the owning orchestrator for workers. */
+  /** Own id for orchestrators; the owning orchestrator's id for workers. */
   orchestratorId: string;
   role: string;
   /** Sandbox VM the worker's session runs in. */
   sandbox?: string;
-  /** The worker's session (`/sessions/$sessionId`); absent for the orchestrator. */
+  /** The worker's session (`/sessions/$sessionId`); absent for orchestrators. */
   sessionId?: string;
+  /** Orchestrators: the URL slug of their page (`/orchestrators/$slug`). */
+  slug?: string;
   status: AgentState;
 }
 
@@ -63,12 +108,26 @@ export interface Fact {
 }
 
 interface ActivityBase {
+  /** Display time ("14:05", "Nov 20 14:05"). */
   at: string;
+  /**
+   * Stable React key when the row replaced an optimistic one, so the swap
+   * from "sending" to the real activity doesn't remount it.
+   */
+  clientKey?: string;
   id: string;
 }
 
 /** Tools that can open a thread; each maps to an `IntegrationIcon` brand mark. */
-export type SignalCardSource = "sentry" | "posthog" | "github" | "clickhouse";
+export type SignalCardSource =
+  | "sentry"
+  | "posthog"
+  | "github"
+  | "clickhouse"
+  | "vercel"
+  | "linear"
+  | "grafana"
+  | "webhook";
 
 export interface SignalStat {
   label: string;
@@ -86,7 +145,7 @@ export interface SignalActivity extends ActivityBase {
   /** Card heading ("Sentry alert", "Dependabot advisory", "CI failure"). */
   label: string;
   source: SignalCardSource;
-  /** Four facts shown under the title, in the order they read best. */
+  /** Facts shown under the title, in the order they read best. */
   stats: SignalStat[];
   title: string;
   type: "signal";
@@ -96,11 +155,16 @@ export interface MessageActivity extends ActivityBase {
   authorId: string;
   /** Plain text; `@handle` tokens render as mentions. */
   body: string;
+  /** Sent by the viewer and not yet in the timeline (optimistic). */
+  pending?: boolean;
   type: "message";
 }
 
 export interface DelegationActivity extends ActivityBase {
   fromId: string;
+  /** One plain sentence (<= 140 chars) by the orchestrator; old rows lack it. */
+  summary?: string;
+  /** The full worker brief (up to 16,000 chars). */
   task: string;
   toId: string;
   type: "delegation";
@@ -109,16 +173,31 @@ export interface DelegationActivity extends ActivityBase {
 export interface UpdateActivity extends ActivityBase {
   authorId: string;
   facts: Fact[];
+  /** The worker session the update came from. */
+  sessionId?: string;
   summary: string;
   type: "update";
 }
 
 export type ApprovalState = "pending" | "approved" | "denied";
 
+export interface ApprovalChange {
+  /** The permission an approver must hold (e.g. "integration:manage"). */
+  capability: string;
+  rows: { after: string; before: string; field: string }[];
+  /** What it changes, e.g. "acme/web". */
+  target: string;
+}
+
 export interface ApprovalActivity extends ActivityBase {
   authorId: string;
+  /**
+   * A workspace change (server-computed): what it touches, field-by-field
+   * before -> after, and the capability an approver needs. Applied on yes.
+   */
+  change?: ApprovalChange;
   detail: string;
-  /** What the asking agent does once someone answers the approval. */
+  /** What the asking agent does once someone answers (mock fixtures only). */
   outcome?: {
     /** The agent's activity line right after approval. */
     approvedWorking: string;
@@ -127,25 +206,39 @@ export interface ApprovalActivity extends ActivityBase {
     /** Approving moves this draft PR (timeline `pr` activity) to open. */
     opensPrNumber?: number;
   };
+  /** What the yes authorizes ("switch @fixer to Claude Haiku 5.5"); absent on free-form asks. */
+  purpose?: string;
   question: string;
   resolvedBy?: string;
   state: ApprovalState;
   type: "approval";
+  /** A gated action already used this approval (one yes, one action). */
+  used?: boolean;
 }
 
 export type ChecksState = "passing" | "running" | "failing";
+
+export type PullRequestState = "draft" | "open" | "merged" | "closed";
 
 export interface PullRequestActivity extends ActivityBase {
   additions: number;
   authorId: string;
   branch: string;
   checks: { done: number; state: ChecksState; total: number };
+  /** The opening session's repo has no CI configured (session `ci.state` "none"). */
+  ciNone?: boolean;
   deletions: number;
   files: number;
+  /** How the author got it open, a lowercase phrase ("opened the PR from @fixer's branch"). */
+  how?: string;
   number: number;
-  state: "draft" | "open";
+  /** The session whose branch it is. */
+  sessionId?: string;
+  state: PullRequestState;
   title: string;
   type: "pr";
+  /** The PR on GitHub. */
+  url?: string;
 }
 
 export type EventKind =
@@ -173,6 +266,9 @@ export interface HandoffActivity extends ActivityBase {
   fromId: string;
   reason: string;
   scope: string[];
+  /** One plain sentence (<= 140 chars) by the orchestrator; old rows lack it. */
+  summary?: string;
+  /** The full brief for the specialist. */
   task: string;
   toId: string;
   type: "handoff";
@@ -234,7 +330,14 @@ export type SessionItem =
     };
 
 /** Where a linked item lives; each maps to an `IntegrationIcon` brand mark. */
-export type LinkProvider = "sentry" | "github" | "linear" | "vercel";
+export type LinkProvider =
+  | "sentry"
+  | "github"
+  | "linear"
+  | "vercel"
+  | "posthog"
+  | "grafana"
+  | "webhook";
 
 export type ThreadLinkKind =
   | "signal"
@@ -267,8 +370,11 @@ export interface ThreadLink {
   url: string;
 }
 
-export interface MockThreadDetail {
+export interface ThreadDetail {
+  /** The thread is blocked on a person; wins over `status` while open. */
+  attention?: "none" | "needs-you";
   budget: { limit: number; used: number };
+  /** Route param (lowercased key, "hnd-12"). */
   id: string;
   key: string;
   opened: string;
@@ -276,12 +382,29 @@ export interface MockThreadDetail {
   repo: string;
   source: {
     /** Brand mark in the header; matches the signal card. */
-    icon: SignalCardSource;
+    icon: SignalCardSource | "manual";
     issueKey: string;
     label: string;
+    url?: string;
   };
   status: ThreadStatus;
   title: string;
 }
 
-export const YOU_ID = "you";
+const MENTION = /@(?<handle>[\w-]+)/gu;
+
+/** Agents mentioned in `text`, in order, without duplicates. */
+export const mentionedAgents = (
+  text: string,
+  agents: AgentParticipant[]
+): AgentParticipant[] => {
+  const found: AgentParticipant[] = [];
+  for (const match of text.matchAll(MENTION)) {
+    const handle = match.groups?.handle?.toLowerCase();
+    const agent = agents.find((item) => item.handle === handle);
+    if (agent && !found.includes(agent)) {
+      found.push(agent);
+    }
+  }
+  return found;
+};

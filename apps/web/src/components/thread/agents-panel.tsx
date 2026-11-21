@@ -12,14 +12,21 @@ import type { ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
+import {
+  LiveStatus,
+  liveOf,
+  WorkerLiveLine,
+} from "#/components/thread/live-activity.tsx";
 import type { LinkActions } from "#/components/thread/thread-links.tsx";
 import { LinkedList, RailLinks } from "#/components/thread/thread-links.tsx";
+import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import {
   AvatarWithPip,
-  agentPipTone,
+  agentDisplay,
   agentStateLabel,
   formatUsd,
   ParticipantAvatar,
+  PipDot,
 } from "#/components/thread/thread-parts.tsx";
 import type { ResolvedLink } from "#/components/thread/use-thread-state.ts";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -40,12 +47,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import type {
   AgentParticipant,
   AgentState,
   HumanParticipant,
-} from "#/lib/mock-thread.ts";
+} from "#/lib/thread-types.ts";
 import type { Viewer } from "#/lib/viewer.ts";
 import { isViewerId, useViewer } from "#/lib/viewer.ts";
 
@@ -82,24 +88,25 @@ export const groupAgents = (
   agents: AgentParticipant[]
 ): { groups: AgentGroup[]; lead: AgentParticipant | undefined } => {
   const lead = agents.find(
-    (agent) => agent.kind === "orchestrator" && agent.id === LEAD_ID
+    (agent) => agent.kind === "orchestrator" && agent.isLead
   );
+  const leadId = lead?.id;
   const specialists = agents
-    .filter((agent) => agent.kind === "orchestrator" && agent.id !== LEAD_ID)
+    .filter((agent) => agent.kind === "orchestrator" && agent !== lead)
     .sort(byAttention);
   const owners = new Set(specialists.map((agent) => agent.id));
-  const workersOf = (ownerId: string) =>
+  const workersOf = (ownerId: string | undefined) =>
     agents
       .filter(
         (agent) =>
           agent.kind === "worker" &&
           (owners.has(agent.orchestratorId)
             ? agent.orchestratorId === ownerId
-            : ownerId === LEAD_ID)
+            : ownerId === leadId)
       )
       .sort(byAttention);
   const groups: AgentGroup[] = [
-    ...(lead ? [{ orchestrator: lead, workers: workersOf(LEAD_ID) }] : []),
+    ...(lead ? [{ orchestrator: lead, workers: workersOf(leadId) }] : []),
     ...specialists.map((orchestrator) => ({
       orchestrator,
       workers: workersOf(orchestrator.id),
@@ -126,21 +133,50 @@ const formatElapsed = (seconds: number) => {
 /** "6m ago" → "6m"; the column is narrow and always relative. */
 const shortAge = (lastActive: string) => lastActive.replace(AGO, "");
 
-/** Seconds since mount, ticking once a second while `active`. */
-const useTicker = (active: boolean) => {
-  const [seconds, setSeconds] = useState(0);
+/** A wall clock that ticks once a second, and when the panel mounted. */
+interface Clock {
+  mountedAt: number;
+  now: number;
+}
+
+/** The current time, ticking once a second while `active`. */
+const useClock = (active: boolean): Clock => {
+  const [mountedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(mountedAt);
   useEffect(() => {
     if (!active) {
       return;
     }
-    const timer = window.setInterval(
-      () => setSeconds((current) => current + 1),
-      SECOND_MS
-    );
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), SECOND_MS);
     return () => window.clearInterval(timer);
   }, [active]);
-  return seconds;
+  return { mountedAt, now };
 };
+
+/**
+ * Seconds this agent's current activity has been running, measured from its
+ * own start time. Rows without one (mock data) count up from the panel mount.
+ */
+const activitySeconds = (agent: AgentParticipant, clock: Clock): number => {
+  if (agent.activityStartedAt !== undefined) {
+    return Math.max(
+      0,
+      Math.floor((clock.now - agent.activityStartedAt) / SECOND_MS)
+    );
+  }
+  const base = agent.activityElapsed ?? 0;
+  return Math.max(
+    0,
+    base + Math.floor((clock.now - clock.mountedAt) / SECOND_MS)
+  );
+};
+
+/** Whether the agent shows an activity timer. */
+const hasActivityTimer = (agent: AgentParticipant): boolean =>
+  agent.status === "working" &&
+  (agent.activityStartedAt !== undefined ||
+    agent.activityElapsed !== undefined);
 
 const Section = ({
   children,
@@ -205,16 +241,20 @@ interface AgentRowProps {
   agent: AgentParticipant;
   /** Orchestrator rows sit inside their group's `li`, so they render a `div`. */
   as?: "li" | "div";
+  clock: Clock;
   /** Disclosure for the orchestrator's workers, shown after the name. */
   disclosure?: ReactNode;
   driving: boolean;
-  elapsed: number;
   /** Worker rows: indented under their orchestrator with a guide. */
   guide?: TreeGuide;
   /** One quiet line under the activity, e.g. "via Handoff · 2 workers". */
   meta?: string;
   onOpen: (agent: AgentParticipant) => void;
+  /** Opens one of a worker's runs (session id). */
+  onOpenRun?: (agent: AgentParticipant, sessionId: string) => void;
   onReply: (agent: AgentParticipant) => void;
+  /** A worker's runs, oldest first; listed when there are several. */
+  runs?: WorkerRun[];
   selected: boolean;
   /** The orchestrator's workers are expanded below: run the guide down. */
   showGuideBelow?: boolean;
@@ -256,17 +296,20 @@ const TreeLines = ({
 const AttentionLine = ({
   agent,
   onReply,
+  suppressed,
 }: {
   agent: AgentParticipant;
   onReply: (agent: AgentParticipant) => void;
+  /** The row already shows a live step or a running session: no second state. */
+  suppressed: boolean;
 }) => {
   const reply = useCallback(() => onReply(agent), [agent, onReply]);
   const needsYou = agent.status === "needs-you";
-  if (!needsYou && agent.status !== "error") {
+  if (suppressed || (!needsYou && agent.status !== "error")) {
     return null;
   }
   return (
-    <span className="mt-1.5 flex items-center gap-2">
+    <span className="col-start-2 mt-1.5 flex items-center gap-2">
       <Badge variant={needsYou ? "brand" : "red"}>
         {agentStateLabel[agent.status]}
       </Badge>
@@ -284,15 +327,187 @@ const AttentionLine = ({
   );
 };
 
+/** One run of a worker as the panel lists it. */
+export interface WorkerRun {
+  /** "Claude Code". */
+  harness: string;
+  /** Session id. */
+  id: string;
+  /** "Run 2". */
+  label: string;
+  /** "Sonnet 5.5" (short model name). */
+  model: string;
+  state: { label: string; tone: PipTone };
+}
+
+const RunItem = ({
+  agent,
+  onOpenRun,
+  run,
+}: {
+  agent: AgentParticipant;
+  onOpenRun: (agent: AgentParticipant, sessionId: string) => void;
+  run: WorkerRun;
+}) => {
+  const open = useCallback(
+    () => onOpenRun(agent, run.id),
+    [agent, onOpenRun, run.id]
+  );
+  const detail = `${run.harness} · ${run.model}`;
+  return (
+    <li className="min-w-0">
+      <button
+        className="text-fg-3 hover:text-foreground relative z-10 flex h-5 w-full min-w-0 items-center gap-1.5 rounded-xs text-left text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        onClick={open}
+        type="button"
+      >
+        <PipDot tone={run.state.tone} />
+        <span className="shrink-0">{run.label}</span>
+        <span aria-hidden="true">·</span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="min-w-0 truncate">{detail}</span>
+          </TooltipTrigger>
+          <TooltipContent>{detail}</TooltipContent>
+        </Tooltip>
+        <span aria-hidden="true">·</span>
+        <span className="shrink-0">{run.state.label}</span>
+        <span className="sr-only">, {detail}, open this run</span>
+      </button>
+    </li>
+  );
+};
+
+/** "Run 1 · Cursor · Failed", newest last; each opens that run's session. */
+const RunList = ({
+  agent,
+  onOpenRun,
+  runs,
+}: {
+  agent: AgentParticipant;
+  onOpenRun: (agent: AgentParticipant, sessionId: string) => void;
+  runs: WorkerRun[];
+}) => (
+  <ol
+    aria-label={`${agent.name}’s runs`}
+    className="col-start-2 mt-1 flex min-w-0 flex-col"
+  >
+    {runs.map((run) => (
+      <RunItem agent={agent} key={run.id} onOpenRun={onOpenRun} run={run} />
+    ))}
+  </ol>
+);
+
+/** "Claude Code · Claude Sonnet 5.5" under a worker: what its current run uses. */
+const workerMeta = (agent: AgentParticipant) =>
+  agent.kind === "worker" && agent.harness
+    ? `${agent.harness} · ${agent.model}`
+    : undefined;
+
+const HANDED_BACK = /^handed back/iu;
+const STALE_THINKING = "Thinking";
+
+/**
+ * One consistent line per agent. Driving wins; a running worker never reads
+ * "Handed back" (that is a transient note); an orchestrator that is not
+ * working never reads a stale "Thinking".
+ */
 const activityFor = (
   agent: AgentParticipant,
   driving: boolean,
-  viewer: Viewer
+  viewer: Viewer,
+  sessionRunning: boolean
 ) => {
   if (driving) {
     return `${viewer.firstName} is driving`;
   }
-  return agent.activity ?? agent.role;
+  const { activity } = agent;
+  if (agent.kind === "worker" && sessionRunning) {
+    return activity && !HANDED_BACK.test(activity) ? activity : "Running";
+  }
+  if (
+    agent.kind === "orchestrator" &&
+    activity === STALE_THINKING &&
+    agent.status !== "working"
+  ) {
+    return agent.role;
+  }
+  return activity ?? agent.role;
+};
+
+/**
+ * The state a row shows (pip, screen-reader hint). An orchestrator's live
+ * step beats its coarse status; a worker's current session beats a stale
+ * activity string.
+ */
+const rowDisplay = (
+  agent: AgentParticipant,
+  live: boolean,
+  currentRun: WorkerRun | undefined
+): { label: string; tone: PipTone } => {
+  if (agent.kind === "orchestrator" && live) {
+    return { label: agentStateLabel.working, tone: "working" };
+  }
+  return currentRun?.state ?? agentDisplay(agent);
+};
+
+/** Everything a row derives from its agent, so the pieces never contradict. */
+const rowState = (
+  agent: AgentParticipant,
+  driving: boolean,
+  viewer: Viewer,
+  runs: WorkerRun[] | undefined
+) => {
+  const live = !driving && liveOf(agent) !== undefined;
+  // A worker's current session is the truth about what it is doing now.
+  const currentRun =
+    agent.kind === "worker"
+      ? runs?.find((run) => run.id === agent.sessionId)
+      : undefined;
+  const sessionRunning = currentRun?.state.tone === "working";
+  return {
+    activity: activityFor(agent, driving, viewer, sessionRunning),
+    display: rowDisplay(agent, live, currentRun),
+    live,
+    needsYou: agent.status === "needs-you" && !live && !sessionRunning,
+    sessionRunning,
+  };
+};
+
+/**
+ * The row's activity line: the orchestrator's live step, a running worker's
+ * latest transcript action, else the static activity text.
+ */
+const ActivityLine = ({
+  activity,
+  agent,
+  driving,
+  sessionRunning,
+}: {
+  activity: string;
+  agent: AgentParticipant;
+  driving: boolean;
+  sessionRunning: boolean;
+}) => {
+  const live = driving ? undefined : liveOf(agent);
+  if (live) {
+    return <LiveStatus live={live} />;
+  }
+  if (!driving && agent.kind === "worker" && agent.sessionId) {
+    return agent.status === "working" || sessionRunning ? (
+      <WorkerLiveLine fallback={activity} sessionId={agent.sessionId} />
+    ) : (
+      <span className="min-w-0 truncate">{activity}</span>
+    );
+  }
+  return (
+    <span
+      className="animate-in fade-in-0 min-w-0 truncate duration-120"
+      key={activity}
+    >
+      {activity}
+    </span>
+  );
 };
 
 const AgentRow = ({
@@ -300,26 +515,30 @@ const AgentRow = ({
   as: Root = "li",
   disclosure,
   driving,
-  elapsed,
+  clock,
   guide,
   meta,
   onOpen,
+  onOpenRun,
   onReply,
+  runs,
   selected,
   showGuideBelow = false,
   viewer,
 }: AgentRowProps) => {
   const open = useCallback(() => onOpen(agent), [agent, onOpen]);
   const hasSession = agent.kind === "worker";
-  const needsYou = agent.status === "needs-you";
-  const activity = activityFor(agent, driving, viewer);
+  const { activity, display, live, needsYou, sessionRunning } = rowState(
+    agent,
+    driving,
+    viewer,
+    runs
+  );
   const timer =
-    !driving &&
-    agent.status === "working" &&
-    agent.activityElapsed !== undefined
-      ? formatElapsed(agent.activityElapsed + elapsed)
+    !driving && hasActivityTimer(agent)
+      ? formatElapsed(activitySeconds(agent, clock))
       : null;
-  const state = agentStateLabel[agent.status];
+  const state = display.label;
   const srHint = `, ${driving ? activity : state}. ${hasSession ? "Open session" : "Show latest message"}`;
 
   return (
@@ -345,7 +564,7 @@ const AgentRow = ({
             />
           ) : null}
           <span className="relative row-span-3 mt-[3px] self-start">
-            <AvatarWithPip tone={agentPipTone[agent.status]}>
+            <AvatarWithPip tone={display.tone}>
               <ParticipantAvatar participant={agent} size={26} />
             </AvatarWithPip>
             {driving ? <DriverBadge viewer={viewer} /> : null}
@@ -359,6 +578,9 @@ const AgentRow = ({
               {agent.name}
               <span className="sr-only">{srHint}</span>
             </button>
+            <span className="text-fg-3 min-w-0 shrink truncate font-mono text-[11px]">
+              @{agent.handle}
+            </span>
             {disclosure}
             <span
               className={cn(
@@ -382,12 +604,12 @@ const AgentRow = ({
               driving ? "text-brand font-medium" : "text-fg-2"
             )}
           >
-            <span
-              className="animate-in fade-in-0 min-w-0 truncate duration-120"
-              key={activity}
-            >
-              {activity}
-            </span>
+            <ActivityLine
+              activity={activity}
+              agent={agent}
+              driving={driving}
+              sessionRunning={sessionRunning}
+            />
             {timer ? (
               <span className="text-fg-3 shrink-0 tabular-nums">· {timer}</span>
             ) : null}
@@ -397,7 +619,14 @@ const AgentRow = ({
               {meta}
             </span>
           ) : null}
-          <AttentionLine agent={agent} onReply={onReply} />
+          <AttentionLine
+            agent={agent}
+            onReply={onReply}
+            suppressed={live || display.tone === "working"}
+          />
+          {runs && runs.length > 1 && onOpenRun ? (
+            <RunList agent={agent} onOpenRun={onOpenRun} runs={runs} />
+          ) : null}
         </Root>
       </TooltipTrigger>
       <TooltipContent side="left" sideOffset={8}>
@@ -481,6 +710,7 @@ interface AgentGroupItemProps
     | "driving"
     | "guide"
     | "meta"
+    | "runs"
     | "selected"
     | "showGuideBelow"
   > {
@@ -489,6 +719,7 @@ interface AgentGroupItemProps
   leadName: string | undefined;
   onOpenChange: (orchestratorId: string, open: boolean) => void;
   open: boolean;
+  runsFor?: (agentId: string) => WorkerRun[];
   selectedId: string | undefined;
 }
 
@@ -499,6 +730,7 @@ const AgentGroupItem = ({
   leadName,
   onOpenChange,
   open,
+  runsFor,
   selectedId,
   ...row
 }: AgentGroupItemProps) => {
@@ -508,7 +740,7 @@ const AgentGroupItem = ({
     [onOpenChange, orchestrator.id]
   );
   const hasWorkers = workers.length > 0;
-  const lead = orchestrator.id === LEAD_ID;
+  const lead = orchestrator.isLead === true;
   return (
     <Collapsible asChild onOpenChange={toggle} open={open}>
       <li>
@@ -543,6 +775,8 @@ const AgentGroupItem = ({
                   driving={drivingId === worker.id}
                   guide={index === workers.length - 1 ? "last" : "middle"}
                   key={worker.id}
+                  meta={workerMeta(worker)}
+                  runs={runsFor?.(worker.id)}
                   selected={selectedId === worker.id}
                 />
               ))}
@@ -615,8 +849,12 @@ export interface AgentsPanelProps extends LinkActions {
   onMention: (handle: string) => void;
   /** Workers open their session; the orchestrator reveals its latest message. */
   onOpenAgent: (agent: AgentParticipant) => void;
+  /** Opens one run (session id) of a worker. */
+  onOpenRun?: (agent: AgentParticipant, sessionId: string) => void;
   onReply: (agent: AgentParticipant) => void;
   people: HumanParticipant[];
+  /** A worker's runs, oldest first. */
+  runsFor?: (agentId: string) => WorkerRun[];
   /** Agent whose session sheet is open. */
   selectedId: string | undefined;
 }
@@ -682,10 +920,12 @@ export const AgentsPanel = ({
   onCollapse,
   onMention,
   onOpenAgent,
+  onOpenRun,
   onReply,
   onRestoreLink,
   onUnlink,
   people,
+  runsFor,
   selectedId,
   variant,
 }: AgentsPanelProps & Omit<PanelHeaderProps, "cost">) => {
@@ -698,12 +938,7 @@ export const AgentsPanel = ({
     []
   );
   const cost = agents.reduce((sum, agent) => sum + agent.cost, 0);
-  const elapsed = useTicker(
-    agents.some(
-      (agent) =>
-        agent.status === "working" && agent.activityElapsed !== undefined
-    )
-  );
+  const clock = useClock(agents.some(hasActivityTimer));
   // The viewer first, then everyone else in roster order.
   const sortedPeople = [
     ...people.filter((person) => isViewerId(person.id)),
@@ -723,15 +958,17 @@ export const AgentsPanel = ({
             <ul className="flex flex-col gap-1.5">
               {groups.map((group) => (
                 <AgentGroupItem
+                  clock={clock}
                   drivingId={drivingId}
-                  elapsed={elapsed}
                   group={group}
                   key={group.orchestrator.id}
                   leadName={lead?.name}
                   onOpen={onOpenAgent}
                   onOpenChange={setGroupOpen}
+                  onOpenRun={onOpenRun}
                   onReply={onReply}
                   open={!collapsed[group.orchestrator.id]}
+                  runsFor={runsFor}
                   selectedId={selectedId}
                   viewer={viewer}
                 />
@@ -795,9 +1032,11 @@ const RailAgent = ({
   viewer: Viewer;
 }) => {
   const open = useCallback(() => onOpen(agent), [agent, onOpen]);
-  const state = driving
-    ? `${viewer.firstName} is driving`
-    : agentStateLabel[agent.status];
+  const live = !driving && liveOf(agent) !== undefined;
+  const display = live
+    ? { label: agentStateLabel.working, tone: "working" as const }
+    : agentDisplay(agent);
+  const state = driving ? `${viewer.firstName} is driving` : display.label;
   return (
     <li>
       <Tooltip>
@@ -809,7 +1048,7 @@ const RailAgent = ({
             type="button"
           >
             <span className="relative">
-              <AvatarWithPip tone={agentPipTone[agent.status]}>
+              <AvatarWithPip tone={display.tone}>
                 <ParticipantAvatar participant={agent} size={26} />
               </AvatarWithPip>
               {driving ? <DriverBadge viewer={viewer} /> : null}

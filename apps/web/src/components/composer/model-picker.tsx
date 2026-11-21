@@ -33,6 +33,8 @@ const effortLabel: Record<Effort, string> = {
 
 interface ModelPickerProps {
   effort: Effort;
+  /** Set when the selected model takes no effort: why, shown instead of the levels. */
+  effortUnavailable?: string;
   /** Heading above the models, usually the harness name. */
   heading: string;
   models: PickerModel[];
@@ -46,6 +48,7 @@ const isEffort = (value: string): value is Effort =>
 
 export const ModelPicker = ({
   effort,
+  effortUnavailable,
   heading,
   models,
   onEffortChange,
@@ -67,7 +70,11 @@ export const ModelPicker = ({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
-          aria-label={`Model: ${selected.label}, ${effortLabel[effort]} effort`}
+          aria-label={
+            effortUnavailable
+              ? `Model: ${selected.label}`
+              : `Model: ${selected.label}, ${effortLabel[effort]} effort`
+          }
           className={cn(
             "hover:bg-surface-3 data-[state=open]:bg-surface-3 text-foreground inline-flex h-6.5 max-w-[220px] min-w-0 items-center gap-1.5 rounded-md px-[7px] text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
           )}
@@ -75,9 +82,11 @@ export const ModelPicker = ({
         >
           {selected.icon}
           <span className="truncate">{selected.label}</span>
-          <span className="text-fg-3 max-md:hidden">
-            · {effortLabel[effort]}
-          </span>
+          {effortUnavailable ? null : (
+            <span className="text-fg-3 max-md:hidden">
+              · {effortLabel[effort]}
+            </span>
+          )}
           <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
         </button>
       </DropdownMenuTrigger>
@@ -96,13 +105,17 @@ export const ModelPicker = ({
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Effort</DropdownMenuLabel>
-        <DropdownMenuRadioGroup onValueChange={changeEffort} value={effort}>
-          {EFFORTS.map((level) => (
-            <DropdownMenuRadioItem key={level} value={level}>
-              {effortLabel[level]}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        {effortUnavailable ? (
+          <p className="text-fg-3 px-2 pb-1.5 text-xs">{effortUnavailable}</p>
+        ) : (
+          <DropdownMenuRadioGroup onValueChange={changeEffort} value={effort}>
+            {EFFORTS.map((level) => (
+              <DropdownMenuRadioItem key={level} value={level}>
+                {effortLabel[level]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

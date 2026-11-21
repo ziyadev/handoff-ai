@@ -24,6 +24,9 @@ import {
 // Keeps focus in the textarea when a frame control is clicked.
 export const keepFocus = (event: MouseEvent) => event.preventDefault();
 
+const INTERACTIVE =
+  "button,a,input,select,textarea,label,[role=button],[role=combobox],[role=menuitem],[role=option],[contenteditable]";
+
 const hasFiles = (event: DragEvent) =>
   Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
@@ -90,11 +93,22 @@ export const ComposerFrame = ({
       setDragging(false);
       onFilesRef.current?.(Array.from(event.dataTransfer?.files ?? []));
     };
+    // A click on the frame's padding or empty footer space focuses the textarea,
+    // so a click that lands just after a layout shift still ends up typing there.
+    const focusTextarea = (event: globalThis.MouseEvent) => {
+      const { target } = event;
+      if (!(target instanceof Element) || target.closest(INTERACTIVE)) {
+        return;
+      }
+      frame.querySelector("textarea")?.focus();
+    };
+    frame.addEventListener("click", focusTextarea);
     frame.addEventListener("dragenter", enter);
     frame.addEventListener("dragover", over);
     frame.addEventListener("dragleave", leave);
     frame.addEventListener("drop", drop);
     return () => {
+      frame.removeEventListener("click", focusTextarea);
       frame.removeEventListener("dragenter", enter);
       frame.removeEventListener("dragover", over);
       frame.removeEventListener("dragleave", leave);
@@ -369,6 +383,8 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
   contextUsage?: ContextUsage;
   /** Hides the permission-mode picker (it is on by default). */
   hidePermissionMode?: boolean;
+  /** Shows the permission-mode picker disabled with this tooltip. */
+  permissionModeDisabledReason?: string;
 }
 
 /** Right end of the footer: permission mode, optional context ring, send. */
@@ -376,10 +392,13 @@ export const ComposerSubmit = ({
   action,
   contextUsage,
   hidePermissionMode = false,
+  permissionModeDisabledReason,
   ...send
 }: ComposerSubmitProps) => (
   <span className="ml-auto flex items-center gap-1 pl-2">
-    {hidePermissionMode ? null : <PermissionModePicker />}
+    {hidePermissionMode ? null : (
+      <PermissionModePicker disabledReason={permissionModeDisabledReason} />
+    )}
     {contextUsage ? <ContextRing usage={contextUsage} /> : null}
     <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
   </span>

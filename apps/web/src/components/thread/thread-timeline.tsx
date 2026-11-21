@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRightIcon,
@@ -14,21 +15,20 @@ import {
   ZapIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { Fragment, useCallback, useMemo } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
-import {
-  MessageBody,
-  ParticipantAvatar,
-} from "#/components/thread/thread-parts.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   ApprovalCard,
+  BriefDisclosure,
+  briefSummary,
   HandoffCard,
   PullRequestCard,
   ReportCard,
   SignalCard,
 } from "#/components/thread/timeline-cards.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -41,7 +41,7 @@ import type {
   Participant,
   ReportActivity,
   UpdateActivity,
-} from "#/lib/mock-thread.ts";
+} from "#/lib/thread-types.ts";
 
 type ById = Map<string, Participant>;
 
@@ -54,24 +54,42 @@ const roleTag = (participant: Participant | undefined, byId: ById) => {
   if (!agent) {
     return null;
   }
-  const owner = byId.get(agent.orchestratorId)?.name;
+  const owner = asAgent(byId.get(agent.orchestratorId));
   if (agent.kind === "orchestrator") {
-    if (agent.orchestratorId === LEAD_ID) {
+    if (agent.isLead) {
       return "Orchestrator · Lead";
     }
-    const lead = byId.get(agent.delegatedById ?? LEAD_ID)?.name ?? "Handoff";
-    return `Orchestrator · via ${lead}`;
+    const lead = agent.delegatedById
+      ? byId.get(agent.delegatedById)?.name
+      : undefined;
+    return `Orchestrator · via ${lead ?? "Handoff"}`;
   }
   const harness = agent.harness ?? "Custom";
-  if (agent.orchestratorId === LEAD_ID || !owner) {
+  if (!owner || owner.isLead) {
     return `Agent · ${harness}`;
   }
-  return `Agent · ${harness} · via ${owner}`;
+  return `Agent · ${harness} · via ${owner.name}`;
 };
 
 const isSpecialist = (participant: Participant | undefined) => {
   const agent = asAgent(participant);
-  return agent?.kind === "orchestrator" && agent.orchestratorId !== LEAD_ID;
+  return agent?.kind === "orchestrator" && !agent.isLead;
+};
+
+const SENDING_HINT_DELAY_MS = 800;
+
+/** "Sending…", but only once a send is slow enough to notice. */
+const SendingHint = () => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SENDING_HINT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return slow ? (
+    <span className="text-fg-3 text-xs" role="status">
+      · Sending…
+    </span>
+  ) : null;
 };
 
 /** Avatar column + name/time header, the shared shape of every authored item. */
@@ -80,6 +98,7 @@ const Authored = ({
   at,
   byId,
   label,
+  pending = false,
   children,
 }: {
   at: string;
@@ -87,10 +106,17 @@ const Authored = ({
   byId: ById;
   children: ReactNode;
   label?: string;
+  /** Optimistic: muted until the real activity replaces it. */
+  pending?: boolean;
 }) => {
   const tag = roleTag(author, byId);
   return (
-    <div className="flex gap-2.5 py-2.5">
+    <div
+      className={cn(
+        "flex gap-2.5 py-2.5 transition-opacity duration-150",
+        pending && "opacity-70"
+      )}
+    >
       <div className="pt-px">
         <ParticipantAvatar participant={author} size={24} />
       </div>
@@ -100,8 +126,13 @@ const Authored = ({
             {author?.name ?? "Unknown"}
           </span>
           {tag ? <span className="text-fg-3 text-xs">{tag}</span> : null}
-          {label ? <span className="text-fg-3 text-xs">· {label}</span> : null}
+          {label ? (
+            <span className="text-fg-3 text-xs">
+              · <InlineMarkdown text={label} />
+            </span>
+          ) : null}
           <time className="text-fg-3 text-xs tabular-nums">{at}</time>
+          {pending ? <SendingHint /> : null}
         </p>
         <div className="mt-0.5">{children}</div>
       </div>
@@ -122,17 +153,26 @@ const eventIcon: Record<EventKind, LucideIcon> = {
   escalated: TriangleAlertIcon,
 };
 
+/**
+ * Older `routed` events name the worker a human message was forwarded to
+ * ("Routed to @fixer"); now the orchestrator posts them itself as its own
+ * line ("Handoff passed a message to @fixer").
+ */
+const LEGACY_ROUTED_TEXT = "was asked a question";
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   const Icon = eventIcon[event.kind];
+  const legacyRouted =
+    event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT;
   const actor = event.actorId ? byId.get(event.actorId) : undefined;
   const subject = actor ? (
     <span className="text-foreground font-medium">
-      {event.kind === "routed" ? `@${actor.name}` : actor.name}
+      {legacyRouted ? `@${actor.name}` : actor.name}
     </span>
   ) : (
     <span className="text-foreground font-medium">Handoff</span>
   );
-  const routed = event.kind === "routed";
+  const routed = legacyRouted;
 
   return (
     <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
@@ -145,7 +185,7 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
       </span>
       <p className="min-w-0 flex-1">
         {routed ? "Routed to " : null}
-        {subject} {routed ? null : <MessageBody body={event.text} />}
+        {subject} {routed ? null : <InlineMarkdown text={event.text} />}
         <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
           {event.at}
         </time>
@@ -154,16 +194,22 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   );
 };
 
+/** Opens a worker's session sheet: a given run, else its latest. */
+export type OpenSession = (agentId: string, sessionId?: string) => void;
+
 const OpenSessionButton = ({
   agentId,
   onOpenSession,
+  sessionId,
 }: {
   agentId: string;
-  onOpenSession: (agentId: string) => void;
+  onOpenSession: OpenSession;
+  /** A specific run; the worker's latest run otherwise. */
+  sessionId?: string;
 }) => {
   const open = useCallback(
-    () => onOpenSession(agentId),
-    [agentId, onOpenSession]
+    () => onOpenSession(agentId, sessionId),
+    [agentId, onOpenSession, sessionId]
   );
   return (
     <Button className="-ml-2" onClick={open} size="sm" variant="ghost">
@@ -180,7 +226,7 @@ const Delegation = ({
 }: {
   byId: ById;
   item: DelegationActivity;
-  onOpenSession: (agentId: string) => void;
+  onOpenSession: OpenSession;
 }) => {
   const target = byId.get(item.toId);
   const source = byId.get(item.fromId);
@@ -194,11 +240,19 @@ const Delegation = ({
           {target?.name}
         </span>
       </p>
-      <blockquote className="bg-sunken mt-1.5 rounded-lg border px-3 py-2 text-base leading-[1.55]">
-        <MessageBody body={item.task} />
-      </blockquote>
+      <p className="mt-1 text-base leading-[1.55] [overflow-wrap:anywhere]">
+        <InlineMarkdown text={briefSummary(item.summary, item.task)} />
+      </p>
       <div className="mt-1">
-        <OpenSessionButton agentId={item.toId} onOpenSession={onOpenSession} />
+        <BriefDisclosure
+          before={
+            <OpenSessionButton
+              agentId={item.toId}
+              onOpenSession={onOpenSession}
+            />
+          }
+          task={item.task}
+        />
       </div>
     </Authored>
   );
@@ -244,7 +298,7 @@ const Update = ({
 }: {
   byId: ById;
   item: UpdateActivity;
-  onOpenSession: (agentId: string) => void;
+  onOpenSession: OpenSession;
 }) => (
   <Authored
     at={item.at}
@@ -253,31 +307,34 @@ const Update = ({
     label="Update"
   >
     <p className="text-base leading-[1.55]">
-      <MessageBody body={item.summary} />
+      <InlineMarkdown text={item.summary} />
     </p>
-    <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
-      {item.facts.map((fact) => (
-        <div className="contents" key={fact.label}>
-          <dt className="text-fg-3">{fact.label}</dt>
-          <dd
-            className={
-              fact.mono
-                ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
-                : "[overflow-wrap:anywhere]"
-            }
-          >
-            <FactValue
-              fact={fact}
-              sessionId={sessionIdOf(byId.get(item.authorId))}
-            />
-          </dd>
-        </div>
-      ))}
-    </dl>
+    {item.facts.length > 0 && (
+      <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
+        {item.facts.map((fact) => (
+          <div className="contents" key={fact.label}>
+            <dt className="text-fg-3">{fact.label}</dt>
+            <dd
+              className={
+                fact.mono
+                  ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
+                  : "[overflow-wrap:anywhere]"
+              }
+            >
+              <FactValue
+                fact={fact}
+                sessionId={sessionIdOf(byId.get(item.authorId))}
+              />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    )}
     <div className="mt-1">
       <OpenSessionButton
         agentId={item.authorId}
         onOpenSession={onOpenSession}
+        sessionId={item.sessionId}
       />
     </div>
   </Authored>
@@ -367,9 +424,10 @@ const workersOf = (byId: ById, orchestratorId: string) =>
 interface TimelineItemProps {
   byId: ById;
   item: Activity;
-  onOpenSession: (agentId: string) => void;
+  onOpenSession: OpenSession;
   /** Pulls a specialist off its hand-off; the lead takes the work back. */
-  onRecall: (orchestratorId: string) => void;
+  /** Absent when recalling a hand-off isn't available. */
+  onRecall?: (orchestratorId: string) => void;
   onResolveApproval: (
     id: string,
     state: Exclude<ApprovalState, "pending">
@@ -393,10 +451,16 @@ const TimelineItem = ({
       );
     case "message":
       return (
-        <Authored at={item.at} author={byId.get(item.authorId)} byId={byId}>
-          <p className="text-base leading-[1.55] [overflow-wrap:anywhere]">
-            <MessageBody body={item.body} />
-          </p>
+        <Authored
+          at={item.at}
+          author={byId.get(item.authorId)}
+          byId={byId}
+          pending={item.pending}
+        >
+          <Markdown
+            className="text-base leading-[1.55] [overflow-wrap:anywhere]"
+            text={item.body}
+          />
         </Authored>
       );
     case "delegation":
@@ -424,12 +488,12 @@ const TimelineItem = ({
           at={item.at}
           author={byId.get(item.authorId)}
           byId={byId}
-          label="Opened a pull request"
+          label={item.how ?? "Opened a pull request"}
         >
           <div className="mt-1">
             <PullRequestCard
               pr={item}
-              sessionId={sessionIdOf(byId.get(item.authorId))}
+              sessionId={item.sessionId ?? sessionIdOf(byId.get(item.authorId))}
             />
           </div>
         </Authored>
@@ -485,7 +549,7 @@ export const ThreadTimeline = ({
         <li
           className="animate-rise-in rounded-lg"
           data-activity-id={item.id}
-          key={item.id}
+          key={item.clientKey ?? item.id}
         >
           <TimelineItem context={context} item={item} {...rest} />
         </li>

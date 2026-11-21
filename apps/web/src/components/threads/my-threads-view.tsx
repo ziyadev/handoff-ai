@@ -1,10 +1,15 @@
-import { CircleUserIcon } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { CircleAlertIcon, CircleUserIcon } from "lucide-react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
-import { ThreadRow } from "#/components/threads/thread-row.tsx";
-import type { ThreadStatus } from "#/lib/mock-data.ts";
-import type { ThreadListStatus, ThreadSummary } from "#/lib/mock-threads.ts";
-import { isYours, mockThreads } from "#/lib/mock-threads.ts";
+import {
+  ThreadListSkeleton,
+  ThreadRow,
+} from "#/components/threads/thread-row.tsx";
+import { useThreadListItems } from "#/components/threads-view.tsx";
+import type { ThreadStatus } from "#/lib/thread-types.ts";
+import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
 interface Group {
   glyph: ThreadStatus;
@@ -27,7 +32,12 @@ const GROUPS: Group[] = [
     glyph: "progress",
     statuses: ["running", "queued"],
   },
-  { id: "done", title: "Recently done", glyph: "done", statuses: ["done"] },
+  {
+    id: "done",
+    title: "Recently done",
+    glyph: "done",
+    statuses: ["done", "cancelled"],
+  },
 ];
 
 const ThreadGroup = ({
@@ -35,7 +45,7 @@ const ThreadGroup = ({
   threads,
 }: {
   group: Group;
-  threads: ThreadSummary[];
+  threads: ThreadListItem[];
 }) => {
   const headingId = `my-threads-${group.id}`;
   return (
@@ -66,15 +76,40 @@ const ThreadGroup = ({
   );
 };
 
+/**
+ * Threads the viewer is part of: opened, @mentioned in, or asked to approve
+ * in. Falls back to "opened by the viewer" while a row has no
+ * `involvesViewer`.
+ */
 export const MyThreadsView = () => {
-  const mine = mockThreads
-    .filter(isYours)
-    .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo);
+  const { threads, isPending, isError } = useThreadListItems();
+  const { data: members } = useQuery(membersQuery);
+  const viewerId = members?.members.find((member) => member.isViewer)?.userId;
+  const mine = threads
+    .filter(
+      (thread) =>
+        thread.involvesViewer ??
+        (viewerId !== undefined && thread.createdBy === viewerId)
+    )
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 
+  if (isPending || members === undefined) {
+    return <ThreadListSkeleton />;
+  }
+  if (isError) {
+    return (
+      <EmptyState
+        description="Check your connection and reload the page."
+        icon={CircleAlertIcon}
+        title="Couldn't load threads"
+        tone="error"
+      />
+    );
+  }
   if (mine.length === 0) {
     return (
       <EmptyState
-        description="Threads you opened, were added to or were @mentioned in show up here."
+        description="Threads you open, or are brought into, show up here."
         icon={CircleUserIcon}
         title="No threads yet"
       />

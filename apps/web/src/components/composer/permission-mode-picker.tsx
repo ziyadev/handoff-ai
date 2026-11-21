@@ -118,12 +118,15 @@ export const usePermissionMode = () => {
 };
 
 interface PermissionModePickerProps {
+  /** Shows the picker disabled with this tooltip (the mode isn't applied there). */
+  disabledReason?: string;
   /** Controlled value; omit to use the per-user mock state. */
   onChange?: (mode: PermissionMode) => void;
   value?: PermissionMode;
 }
 
 export const PermissionModePicker = ({
+  disabledReason,
   onChange,
   value,
 }: PermissionModePickerProps) => {
@@ -142,6 +145,27 @@ export const PermissionModePicker = ({
     },
     [onChange, setStored]
   );
+
+  if (disabledReason) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            aria-disabled="true"
+            aria-label={`Permission mode (${disabledReason.toLowerCase()})`}
+            className="text-fg-2 inline-flex h-6.5 min-w-0 cursor-default items-center gap-1.5 rounded-md px-[7px] text-sm opacity-50 outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+            data-slot="permission-mode-picker"
+            type="button"
+          >
+            <Icon className="size-3.5 shrink-0" />
+            <span className="truncate max-md:hidden">{info.short}</span>
+            <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{disabledReason}</TooltipContent>
+      </Tooltip>
+    );
+  }
 
   return (
     <DropdownMenu>

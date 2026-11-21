@@ -4,13 +4,6 @@
 // green and the viewer merges. Done yesterday.
 
 import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
-import type {
-  Activity,
-  AgentParticipant,
-  SessionItem,
-  ThreadLink,
-} from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
 import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
 import {
   lead,
@@ -18,6 +11,13 @@ import {
   VIEWER,
   worker,
 } from "#/lib/mock-thread-details/shared.ts";
+import type {
+  Activity,
+  AgentParticipant,
+  SessionItem,
+  ThreadLink,
+} from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 const agents: AgentParticipant[] = [
   lead({

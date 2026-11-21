@@ -1,8 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { PencilLineIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
 import {
   agentStateLabel,
   formatUsd,
@@ -10,15 +12,17 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import type { AgentParticipant, AgentState } from "#/lib/mock-thread.ts";
-import type { ThreadSource, ThreadSummary } from "#/lib/mock-threads.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { useNow } from "#/lib/signals.ts";
+import type { AgentParticipant, AgentState } from "#/lib/thread-types.ts";
+import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
 import {
-  formatAgo,
+  formatAgoAt,
   listStatusGlyph,
   listStatusLabel,
   sourceLabel,
-} from "#/lib/mock-threads.ts";
-import { useParticipant } from "#/lib/viewer.ts";
+} from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
 const MAX_AGENTS = 4;
 
@@ -85,7 +89,7 @@ export const AgentStack = ({ agents }: { agents: AgentParticipant[] }) => {
   );
 };
 
-const StatusBadge = ({ thread }: { thread: ThreadSummary }) => {
+const StatusBadge = ({ thread }: { thread: ThreadListItem }) => {
   if (thread.status === "needs-you") {
     return <Badge variant="brand">Needs you</Badge>;
   }
@@ -98,18 +102,49 @@ const StatusBadge = ({ thread }: { thread: ThreadSummary }) => {
   return null;
 };
 
-/** "Fixer: last update text" under the title. */
-const LastUpdate = ({ thread }: { thread: ThreadSummary }) => {
-  const author = useParticipant(thread.lastUpdate.authorId);
+const USER_PREFIX = "user:";
+
+/** Display name of a participant key: an agent of the row, else a member. */
+const useAuthorName = (thread: ThreadListItem, key: string | undefined) => {
+  const { data: members } = useQuery(membersQuery);
+  if (!key) {
+    return;
+  }
+  if (key.startsWith(USER_PREFIX)) {
+    const userId = key.slice(USER_PREFIX.length);
+    return members?.members.find((member) => member.userId === userId)?.name;
+  }
+  return thread.agents.find((agent) => agent.id === key)?.name;
+};
+
+/** "Fixer: last update text" under the title (else the source). */
+const LastUpdate = ({ thread }: { thread: ThreadListItem }) => {
+  const author = useAuthorName(thread, thread.lastUpdate?.authorKey);
+  // Only when an orchestrator is mid-turn (its `live`, from threads.liveForWorkspace).
+  const typing = thread.agents.filter((agent) => liveOf(agent) !== undefined);
   return (
     <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
       <SourceIcon source={thread.source} />
       <span className="truncate">
-        {author ? (
-          <span className="text-fg-2 font-medium">{author.name}: </span>
-        ) : null}
-        <MessageBody body={thread.lastUpdate.text} />
+        {thread.lastUpdate ? (
+          <>
+            {author ? (
+              <span className="text-fg-2 font-medium">{author}: </span>
+            ) : null}
+            <MessageBody body={thread.lastUpdate.text} />
+          </>
+        ) : (
+          <>
+            {sourceLabel[thread.source]}
+            {thread.sourceRef ? (
+              <span className="font-mono text-[11px]"> {thread.sourceRef}</span>
+            ) : null}
+          </>
+        )}
       </span>
+      {typing.length > 0 ? (
+        <TypingHint names={typing.map((agent) => agent.name).join(", ")} />
+      ) : null}
     </span>
   );
 };
@@ -130,8 +165,9 @@ export const ThreadListHeader = () => (
 );
 
 // DESIGN.md 5.8 list row, two lines: key + title, then source + last update.
-export const ThreadRow = ({ thread }: { thread: ThreadSummary }) => {
-  const isDone = thread.status === "done";
+export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
+  const now = useNow();
+  const isDone = thread.status === "done" || thread.status === "cancelled";
   return (
     <li className="border-divider border-b last:border-b-0">
       <Link
@@ -142,11 +178,9 @@ export const ThreadRow = ({ thread }: { thread: ThreadSummary }) => {
         <span
           className={cn(
             "size-1.5 shrink-0 rounded-full",
-            thread.unread ? "bg-brand" : "bg-transparent"
+            thread.status === "needs-you" ? "bg-brand" : "bg-transparent"
           )}
-        >
-          {thread.unread ? <span className="sr-only">Unread</span> : null}
-        </span>
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2 text-base max-sm:items-start">
             <StatusIcon
@@ -159,7 +193,7 @@ export const ThreadRow = ({ thread }: { thread: ThreadSummary }) => {
             <span
               className={cn(
                 "decoration-border-strong truncate underline-offset-3 group-hover:underline max-sm:line-clamp-2 max-sm:whitespace-normal",
-                thread.unread ? "font-medium" : "font-[450]",
+                thread.status === "needs-you" ? "font-medium" : "font-[450]",
                 isDone && "text-fg-3"
               )}
             >
@@ -184,9 +218,35 @@ export const ThreadRow = ({ thread }: { thread: ThreadSummary }) => {
           <span className="sr-only">
             {listStatusLabel[thread.status]}, updated{" "}
           </span>
-          {formatAgo(thread.updatedMinutesAgo)}
+          <time dateTime={new Date(thread.updatedAt).toISOString()}>
+            {formatAgoAt(thread.updatedAt, now)}
+          </time>
         </span>
       </Link>
     </li>
   );
 };
+
+const SKELETON_ROWS = ["a", "b", "c", "d", "e"] as const;
+
+/** Rows of placeholders at the list's row height (DESIGN.md 5.18). */
+export const ThreadListSkeleton = () => (
+  <div aria-busy="true" className="overflow-hidden rounded-xl border">
+    <span className="sr-only">Loading threads</span>
+    <ThreadListHeader />
+    {SKELETON_ROWS.map((item) => (
+      <div
+        className="border-divider flex min-h-[54px] items-center gap-3 border-b px-3.5 py-2 last:border-b-0"
+        key={item}
+      >
+        <span className="size-1.5 shrink-0" />
+        <div className="flex flex-1 flex-col gap-1.5">
+          <Skeleton className="rounded-pill h-3.5 w-[min(360px,70%)]" />
+          <Skeleton className="rounded-pill h-3 w-[min(240px,50%)]" />
+        </div>
+        <Skeleton className="rounded-pill h-5 w-[60px] max-sm:hidden" />
+        <Skeleton className="rounded-pill h-3 w-12" />
+      </div>
+    ))}
+  </div>
+);

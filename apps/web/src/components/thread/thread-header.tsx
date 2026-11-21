@@ -1,4 +1,5 @@
-import { UsersIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, UsersIcon } from "lucide-react";
+import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
@@ -7,8 +8,16 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
+import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -16,15 +25,23 @@ import {
 } from "#/components/ui/tooltip.tsx";
 import type {
   HumanParticipant,
-  MockThreadDetail,
   Participant,
-} from "#/lib/mock-thread.ts";
+  ThreadDetail,
+  ThreadStatus,
+} from "#/lib/thread-types.ts";
+import {
+  listStatusGlyph,
+  listStatusLabel,
+  THREAD_STATUSES,
+  toListStatus,
+} from "#/lib/threads.ts";
 import { isViewerId } from "#/lib/viewer.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 const PERCENT = 100;
 
 const Budget = ({ used, limit }: { limit: number; used: number }) => {
-  const ratio = Math.min(used / limit, 1);
+  const ratio = limit > 0 ? Math.min(used / limit, 1) : 0;
   return (
     <span className="text-fg-3 flex items-center gap-2 text-xs">
       <span className="tabular-nums">
@@ -122,58 +139,182 @@ const ParticipantStack = ({
   );
 };
 
+const StatusOption = ({
+  current,
+  onSetStatus,
+  status,
+}: {
+  current: boolean;
+  onSetStatus: (status: ThreadStatus) => void;
+  status: ThreadStatus;
+}) => {
+  const select = useCallback(() => {
+    if (!current) {
+      onSetStatus(status);
+    }
+  }, [current, onSetStatus, status]);
+  return (
+    <DropdownMenuItem onSelect={select}>
+      <StatusIcon status={status} />
+      {statusLabel[status]}
+      {current ? <CheckIcon className="text-primary ml-auto" /> : null}
+    </DropdownMenuItem>
+  );
+};
+
+/** DESIGN.md 5.9 status pill that opens a status picker (`thread:create`). */
+const StatusControl = ({
+  attention,
+  onSetStatus,
+  status,
+}: {
+  attention: "none" | "needs-you";
+  onSetStatus: (status: ThreadStatus) => void;
+  status: ThreadStatus;
+}) => {
+  const canEdit = useCan("thread:create");
+  // Needs-you wins over "Running" while the thread is open (as in the list).
+  const shown = toListStatus(status, attention);
+  const shownLabel = listStatusLabel[shown];
+  const pill = (
+    <>
+      <StatusIcon className="size-3" status={listStatusGlyph[shown]} />
+      {shownLabel}
+    </>
+  );
+  if (!canEdit) {
+    return <Badge>{pill}</Badge>;
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          aria-label={`Status: ${shownLabel}. Change status`}
+          className="bg-surface-2 text-fg-2 hover:bg-surface-3 rounded-pill inline-flex h-5 items-center gap-[5px] border px-[7px] text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          type="button"
+        >
+          {pill}
+          <ChevronDownIcon aria-hidden="true" className="text-fg-3 size-3" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[200px]">
+        <DropdownMenuLabel>Move thread to</DropdownMenuLabel>
+        {THREAD_STATUSES.map((item) => (
+          <StatusOption
+            current={item === status}
+            key={item}
+            onSetStatus={onSetStatus}
+            status={item}
+          />
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
+  const content = (
+    <>
+      {source.icon === "manual" ? (
+        <SourceIcon source="manual" />
+      ) : (
+        <IntegrationIcon name={source.icon} size={12} />
+      )}
+      {source.label}
+      {source.issueKey ? (
+        <span className="text-fg-3 font-mono text-[11px] font-normal">
+          {source.issueKey}
+        </span>
+      ) : null}
+    </>
+  );
+  if (!source.url) {
+    return <Badge>{content}</Badge>;
+  }
+  return (
+    <Badge asChild>
+      <a
+        className="hover:bg-surface-3 transition-colors"
+        href={source.url}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {content}
+      </a>
+    </Badge>
+  );
+};
+
+/**
+ * The thread's attention: the backend's flag when the detail carries it, else
+ * whether any agent on the thread is waiting for a person.
+ */
+const threadAttention = (
+  thread: ThreadDetail,
+  participants: Participant[]
+): "none" | "needs-you" => {
+  if (thread.attention) {
+    return thread.attention;
+  }
+  return participants.some(
+    (participant) => isAgent(participant) && participant.status === "needs-you"
+  )
+    ? "needs-you"
+    : "none";
+};
+
 interface ThreadHeaderProps {
   onOpenPanel: () => void;
+  onSetStatus: (status: ThreadStatus) => void;
   participants: Participant[];
-  thread: MockThreadDetail;
+  thread: ThreadDetail;
 }
 
 export const ThreadHeader = ({
   thread,
   participants,
   onOpenPanel,
-}: ThreadHeaderProps) => (
-  <header className="max-nav:px-4 max-nav:pt-4 flex shrink-0 flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
-    <div className="flex items-start gap-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-fg-3 mb-1 font-mono text-[11px]">{thread.key}</p>
-        <h1 className="text-xl leading-[1.3] font-semibold tracking-[-0.018em] text-balance">
-          {thread.title}
-        </h1>
+  onSetStatus,
+}: ThreadHeaderProps) => {
+  const attention = threadAttention(thread, participants);
+  return (
+    <header className="max-nav:px-4 max-nav:pt-4 flex shrink-0 flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-fg-3 mb-1 font-mono text-[11px]">{thread.key}</p>
+          <h1 className="text-xl leading-[1.3] font-semibold tracking-[-0.018em] text-balance">
+            {thread.title}
+          </h1>
+        </div>
+        <Button
+          className="wide:hidden shrink-0"
+          onClick={onOpenPanel}
+          size="sm"
+          variant="secondary"
+        >
+          <UsersIcon />
+          Agents
+        </Button>
       </div>
-      <Button
-        className="wide:hidden shrink-0"
-        onClick={onOpenPanel}
-        size="sm"
-        variant="secondary"
-      >
-        <UsersIcon />
-        Agents
-      </Button>
-    </div>
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Badge>
-        <StatusIcon className="size-3" status={thread.status} />
-        {statusLabel[thread.status]}
-      </Badge>
-      <Badge>
-        <IntegrationIcon name={thread.source.icon} size={12} />
-        {thread.source.label}
-        <span className="text-fg-3 font-mono text-[11px] font-normal">
-          {thread.source.issueKey}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <StatusControl
+          attention={attention}
+          onSetStatus={onSetStatus}
+          status={thread.status}
+        />
+        <SourceBadge source={thread.source} />
+        <span className="text-fg-2 flex items-center gap-1.5 text-xs">
+          <IntegrationIcon name="github" size={12} />
+          <span className="font-mono text-[11px]">{thread.repo}</span>
         </span>
-      </Badge>
-      <span className="text-fg-2 flex items-center gap-1.5 text-xs">
-        <IntegrationIcon name="github" size={12} />
-        <span className="font-mono text-[11px]">{thread.repo}</span>
-      </span>
-      <Budget limit={thread.budget.limit} used={thread.budget.used} />
-      <span className="text-fg-3 text-xs max-sm:hidden">
-        Opened {thread.opened}
-      </span>
-      <span className="ml-auto">
-        <ParticipantStack onOpen={onOpenPanel} participants={participants} />
-      </span>
-    </div>
-  </header>
-);
+        <Budget limit={thread.budget.limit} used={thread.budget.used} />
+        <span className="text-fg-3 text-xs max-sm:hidden">
+          Opened {thread.opened}
+        </span>
+        <span className="ml-auto">
+          <ParticipantStack onOpen={onOpenPanel} participants={participants} />
+        </span>
+      </div>
+    </header>
+  );
+};

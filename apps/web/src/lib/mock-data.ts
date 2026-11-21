@@ -46,7 +46,6 @@ export type EntityColor = keyof typeof entityColor;
 export interface Counts {
   activeRuns: number;
   harnessDisconnected: boolean;
-  inbox: number;
   members: number;
   myThreads: number;
   needsReview: number;
@@ -55,7 +54,6 @@ export interface Counts {
 }
 
 export const counts: Counts = {
-  inbox: 4,
   myThreads: 12,
   needsReview: 3,
   newSignals: 7,
@@ -155,55 +153,6 @@ export const agents: MockAgent[] = [
         time: "3h",
       },
     ],
-  },
-];
-
-export interface MockNotification {
-  body: string;
-  color: EntityColor;
-  id: string;
-  initials: string;
-  time: string;
-  title: string;
-  unread: boolean;
-}
-
-export const notifications: MockNotification[] = [
-  {
-    id: "n1",
-    title: "web-builder needs review",
-    body: "HND-42 Fix OAuth refresh loop finished with 3 file changes.",
-    time: "2m",
-    unread: true,
-    initials: "WB",
-    color: "orange",
-  },
-  {
-    id: "n2",
-    title: "Run failed · migrations",
-    body: "HND-28 Backfill thread owners exited with code 1.",
-    time: "3h",
-    unread: true,
-    initials: "MG",
-    color: "violet",
-  },
-  {
-    id: "n3",
-    title: "Priya mentioned you",
-    body: "“@yuzu can you confirm the rate limit for HND-39?”",
-    time: "5h",
-    unread: true,
-    initials: "PS",
-    color: "rose",
-  },
-  {
-    id: "n4",
-    title: "api-worker asked a question",
-    body: "Should the webhook retry use exponential backoff?",
-    time: "1d",
-    unread: false,
-    initials: "AW",
-    color: "teal",
   },
 ];
 

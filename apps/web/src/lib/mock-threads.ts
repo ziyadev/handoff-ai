@@ -1,15 +1,15 @@
-// MOCK: the thread list for /threads, /my-threads and the inbox. Every row is
+// MOCK: the thread list for /threads and /my-threads. Every row is
 // derived from the per-thread fixtures in lib/mock-thread-details/, so the
 // list, the detail page and the sessions always agree. No Convex involved.
 
 import type { ThreadStatus } from "#/lib/mock-data.ts";
+import { threadCost, threadFixtures } from "#/lib/mock-thread-details/index.ts";
 import type {
   AgentParticipant,
   HumanParticipant,
   Participant,
-} from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
-import { threadCost, threadFixtures } from "#/lib/mock-thread-details/index.ts";
+} from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 export type ThreadSource =
   | "sentry"

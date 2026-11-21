@@ -1,69 +1,56 @@
-import { useCallback, useMemo } from "react";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { ParsedLink } from "@handoff/backend/convex/threadLinkParse";
+import { memberHandles } from "@handoff/backend/convex/threadModel";
+import { useQuery } from "@tanstack/react-query";
+import { useMutation } from "convex/react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useNow } from "#/lib/signals.ts";
+import { orchestratorsQuery } from "#/lib/team.ts";
 import type {
+  Activity,
   AgentParticipant,
   ApprovalState,
+  HumanParticipant,
   Participant,
   PullRequestActivity,
   SessionItem,
+  ThreadDetail,
   ThreadLink,
-} from "#/lib/mock-thread.ts";
-import { threadFixture } from "#/lib/mock-thread-details/index.ts";
-import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
-import type { SessionStoreState } from "#/lib/session-store.ts";
+  ThreadStatus,
+} from "#/lib/thread-types.ts";
+import type { SessionView, ThreadBundle } from "#/lib/threads.ts";
 import {
-  agentPatchKey,
-  agentStateFor,
-  EMPTY_ACTIVITIES,
-  EMPTY_LINKS,
-  handBack as handBackSession,
-  isViewerDriving,
-  linkToThread,
-  postThreadMessage,
-  recallOrchestrator,
-  resolveApproval as resolveThreadApproval,
-  restoreThreadLink,
-  sendToSession,
-  stopSession as stopAgentSession,
-  takeOver as takeOverSession,
-  unlinkFromThread,
-  useSessionStore,
-} from "#/lib/session-store.ts";
-import { useViewer, withViewer } from "#/lib/viewer.ts";
+  colorFor,
+  formatClock,
+  formatOpened,
+  liveIndex,
+  NO_REPO,
+  orchestratorKeys,
+  orchestratorModelsQuery,
+  participantIdMapper,
+  threadErrorMessage,
+  threadParam,
+  toActivity,
+  toAgent,
+  toHuman,
+  toSessionItem,
+  toThreadLink,
+  withLive,
+} from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
-// MOCK: the thread reads and writes the shared session store
-// (lib/session-store.ts), so taking over here shows on /sessions and in the
-// workspace, and vice versa. Swap the store for Convex later; the components
-// only depend on this hook's return shape.
+// The single hook the thread page reads: one thread from Convex
+// (api.threads.get / timeline / links / liveFor, api.sessions.listForThread) adapted
+// into the UI shapes of lib/thread-types.ts, plus its writes. Every query is
+// a live subscription, so agents, the timeline and sessions update on their own.
 
 export const isAgent = (
   participant: Participant | undefined
 ): participant is AgentParticipant =>
   participant !== undefined && participant.kind !== "human";
-
-const selectAll = (state: SessionStoreState) => state;
-
-/** A thread agent with its live status (from its session) and panel patch. */
-const liveAgent = (
-  threadId: string,
-  agent: AgentParticipant,
-  store: SessionStoreState
-): AgentParticipant => {
-  const patch = store.agents[agentPatchKey(threadId, agent.id)];
-  const runtime = agent.sessionId ? store.sessions[agent.sessionId] : undefined;
-  if (!(patch || runtime)) {
-    return agent;
-  }
-  return {
-    ...agent,
-    status: runtime
-      ? agentStateFor[runtime.state]
-      : (patch?.status ?? agent.status),
-    activity: patch?.activity ?? agent.activity,
-    activityElapsed: patch ? undefined : agent.activityElapsed,
-    lastActive: patch?.lastActive ?? agent.lastActive,
-  };
-};
 
 /** A thread link with who linked it and, for PRs, the live timeline card. */
 export interface ResolvedLink {
@@ -76,9 +63,22 @@ export interface ResolvedLink {
   sessionId?: string;
 }
 
+const EMPTY_ROWS: never[] = [];
+const VIEWER_PREFIX = "user:";
+
+/** Driver of an agent's session, as the panel and sheet show it. */
+export type SessionDriverInfo =
+  | { kind: "agent" }
+  | {
+      image: string | null;
+      kind: "human";
+      name: string;
+      self: boolean;
+    };
+
 const resolveLinks = (
   links: ThreadLink[],
-  activities: SessionStoreState["activities"][string],
+  prs: PullRequestActivity[],
   byId: Map<string, Participant>
 ): ResolvedLink[] =>
   links.map((link) => {
@@ -86,174 +86,582 @@ const resolveLinks = (
     const pr =
       link.prNumber === undefined
         ? undefined
-        : activities.find(
-            (item): item is PullRequestActivity =>
-              item.type === "pr" && item.number === link.prNumber
-          );
+        : [...prs].reverse().find((item) => item.number === link.prNumber);
     return {
       link,
       linker,
       pr,
-      sessionId: pr && isAgent(linker) ? linker.sessionId : undefined,
+      sessionId:
+        pr?.sessionId ?? (pr && isAgent(linker) ? linker.sessionId : undefined),
     };
   });
 
-const fixtureFor = (threadId: string): ThreadFixture => {
-  const fixture = threadFixture(threadId);
-  if (!fixture) {
-    throw new Error(`No mock thread fixture for "${threadId}"`);
+const toDetail = (
+  bundle: ThreadBundle,
+  participants: Participant[],
+  now: number
+): ThreadDetail => {
+  const { thread } = bundle;
+  return {
+    id: threadParam(thread.key),
+    key: thread.key,
+    title: thread.title,
+    status: thread.status,
+    attention: thread.attention,
+    budget: { limit: thread.budgetLimitUsd, used: thread.costUsd },
+    opened: formatOpened(thread.createdAt, now),
+    participants,
+    repo: thread.repoFullName ?? NO_REPO,
+    source: {
+      icon: thread.source.kind,
+      issueKey: thread.source.issueKey ?? "",
+      label: thread.source.label,
+      url: thread.source.url,
+    },
+  };
+};
+
+/** Toasts a failed write with the backend's message. */
+const reportError = (error: unknown, fallback: string) => {
+  toast.error(threadErrorMessage(error, fallback));
+};
+
+const useThreadWrites = (
+  threadId: Id<"threads"> | undefined,
+  sessionOf: (agentId: string) => Id<"sessions"> | undefined
+) => {
+  const send = useMutation(api.threads.sendMessage);
+  const resolve = useMutation(api.threads.resolveApproval);
+  const setThreadStatus = useMutation(api.threads.setStatus);
+  const addLinkMutation = useMutation(api.threads.addLink);
+  const removeLink = useMutation(api.threads.removeLink);
+  const restoreLinkMutation = useMutation(api.threads.restoreLink);
+  const takeOverMutation = useMutation(api.sessions.takeOver);
+  const handBackMutation = useMutation(api.sessions.handBack);
+  const stopMutation = useMutation(api.sessions.stop);
+  const sendAsDriver = useMutation(api.sessions.sendAsDriver);
+
+  /** Posts a message; the new activity's id, or undefined after toasting a failure. */
+  const postMessage = useCallback(
+    async (body: string): Promise<string | undefined> => {
+      if (!threadId) {
+        return;
+      }
+      try {
+        const { activityId } = await send({ threadId, body });
+        return activityId;
+      } catch (error) {
+        reportError(error, "Couldn't send the message. Try again.");
+      }
+    },
+    [send, threadId]
+  );
+  const resolveApproval = useCallback(
+    (id: string, state: Exclude<ApprovalState, "pending">) => {
+      resolve({
+        activityId: id as Id<"threadActivities">,
+        approve: state === "approved",
+      }).catch((error: unknown) =>
+        reportError(error, "Couldn't answer the approval. Try again.")
+      );
+    },
+    [resolve]
+  );
+  const setStatus = useCallback(
+    (status: ThreadStatus) => {
+      if (!threadId) {
+        return;
+      }
+      setThreadStatus({ threadId, status }).catch((error: unknown) =>
+        reportError(error, "Couldn't change the status. Try again.")
+      );
+    },
+    [setThreadStatus, threadId]
+  );
+  const linkToThread = useCallback(
+    async (link: ParsedLink): Promise<boolean> => {
+      if (!threadId) {
+        return false;
+      }
+      try {
+        await addLinkMutation({ threadId, url: link.url });
+        return true;
+      } catch (error) {
+        reportError(error, "Couldn't link that. Try again.");
+        return false;
+      }
+    },
+    [addLinkMutation, threadId]
+  );
+  const unlinkFromThread = useCallback(
+    async (id: string): Promise<boolean> => {
+      try {
+        await removeLink({ linkId: id as Id<"threadLinks"> });
+        return true;
+      } catch (error) {
+        reportError(error, "Couldn't unlink that. Try again.");
+        return false;
+      }
+    },
+    [removeLink]
+  );
+  const restoreThreadLink = useCallback(
+    (id: string) => {
+      restoreLinkMutation({ linkId: id as Id<"threadLinks"> }).catch(
+        (error: unknown) =>
+          reportError(error, "Couldn't restore the link. Try again.")
+      );
+    },
+    [restoreLinkMutation]
+  );
+
+  const onSession = useCallback(
+    async (
+      agentId: string,
+      run: (sessionId: Id<"sessions">) => Promise<null>,
+      fallback: string
+    ): Promise<boolean> => {
+      const sessionId = sessionOf(agentId);
+      if (!sessionId) {
+        toast.error("This agent has no session yet.");
+        return false;
+      }
+      try {
+        await run(sessionId);
+        return true;
+      } catch (error) {
+        reportError(error, fallback);
+        return false;
+      }
+    },
+    [sessionOf]
+  );
+  const takeOver = useCallback(
+    (agentId: string) =>
+      onSession(
+        agentId,
+        (sessionId) => takeOverMutation({ sessionId }),
+        "Couldn't take over the session."
+      ),
+    [onSession, takeOverMutation]
+  );
+  const handBack = useCallback(
+    (agentId: string) =>
+      onSession(
+        agentId,
+        (sessionId) => handBackMutation({ sessionId }),
+        "Couldn't hand the session back."
+      ),
+    [handBackMutation, onSession]
+  );
+  const stopSession = useCallback(
+    (agentId: string) =>
+      onSession(
+        agentId,
+        (sessionId) => stopMutation({ sessionId }),
+        "Couldn't stop the session."
+      ),
+    [onSession, stopMutation]
+  );
+  const driveSession = useCallback(
+    (agentId: string, text: string) =>
+      onSession(
+        agentId,
+        (sessionId) => sendAsDriver({ sessionId, text }),
+        "Couldn't send that to the session."
+      ),
+    [onSession, sendAsDriver]
+  );
+
+  return {
+    driveSession,
+    handBack,
+    linkToThread,
+    postMessage,
+    resolveApproval,
+    restoreThreadLink,
+    setStatus,
+    stopSession,
+    takeOver,
+    unlinkFromThread,
+  };
+};
+
+/** A message the viewer sent that the timeline hasn't delivered yet. */
+interface PendingMessage {
+  /** Set once the mutation resolves; the real activity's id. */
+  activityId?: string;
+  at: number;
+  body: string;
+  /** Stable React key, kept by the real row that replaces it. */
+  key: string;
+  /** Message ids already in the timeline when it was sent. */
+  seen: Set<string>;
+  threadId: Id<"threads">;
+}
+
+/**
+ * Optimistic sends: a pending message sits at the end of the timeline until
+ * the real activity arrives, which then inherits its React key (no remount, no
+ * jump). The real row is found by the mutation's activityId, or, if the
+ * subscription wins the race, by the viewer's identical new message.
+ */
+const withPendingMessages = (
+  activities: Activity[],
+  pending: PendingMessage[],
+  viewerId: string,
+  now: number
+): Activity[] => {
+  if (pending.length === 0) {
+    return activities;
   }
-  return fixture;
+  const claimed = new Map<string, string>();
+  const waiting: PendingMessage[] = [];
+  for (const item of pending) {
+    const real = activities.find(
+      (activity) =>
+        !claimed.has(activity.id) &&
+        (item.activityId
+          ? activity.id === item.activityId
+          : activity.type === "message" &&
+            activity.authorId === viewerId &&
+            activity.body.trim() === item.body &&
+            !item.seen.has(activity.id))
+    );
+    if (real) {
+      claimed.set(real.id, item.key);
+    } else {
+      waiting.push(item);
+    }
+  }
+  const merged = activities.map((activity) => {
+    const clientKey = claimed.get(activity.id);
+    return clientKey ? { ...activity, clientKey } : activity;
+  });
+  for (const item of waiting) {
+    merged.push({
+      at: formatClock(item.at, now),
+      authorId: viewerId,
+      body: item.body,
+      id: item.key,
+      pending: true,
+      type: "message",
+    });
+  }
+  return merged;
 };
 
 /**
- * Live state of one thread. `threadId` must be a registered (canonical) id:
- * the route resolves aliases and renders "not found" for unknown ids.
+ * Live sessions of the thread's workers by agent key: every run, oldest
+ * first (a worker keeps its key when it runs again), and the latest.
  */
-export const useThreadState = (threadId: string) => {
-  const fixture = fixtureFor(threadId);
-  const viewer = useViewer();
-  const store = useSessionStore(selectAll);
-  const activities = store.activities[threadId] ?? EMPTY_ACTIVITIES;
-  const threadLinks = store.links[threadId] ?? EMPTY_LINKS;
-
-  const participants = useMemo(
-    () =>
-      fixture.detail.participants.map((item) =>
-        withViewer(
-          isAgent(item) ? liveAgent(threadId, item, store) : item,
-          viewer
-        )
-      ),
-    [fixture, store, threadId, viewer]
+const useThreadSessions = (threadId: Id<"threads"> | undefined) => {
+  const { data } = useQuery(
+    convexQuery(api.sessions.listForThread, threadId ? { threadId } : "skip")
   );
-  const agents = useMemo(() => participants.filter(isAgent), [participants]);
+  return useMemo(() => {
+    const runs = new Map<string, SessionView[]>();
+    const byId = new Map<string, SessionView>();
+    for (const session of data ?? EMPTY_ROWS) {
+      const list = runs.get(session.agentKey);
+      if (list) {
+        list.push(session);
+      } else {
+        runs.set(session.agentKey, [session]);
+      }
+      byId.set(session._id, session);
+    }
+    return { byId, runs };
+  }, [data]);
+};
+
+/** Who drives a session: the agent, the viewer, or another member. */
+export const useDriverInfo = () => {
+  const { data: members } = useQuery(membersQuery);
+  return useCallback(
+    (driver: SessionView["driver"] | undefined): SessionDriverInfo => {
+      if (driver?.kind !== "human") {
+        return { kind: "agent" };
+      }
+      const member = members?.members.find(
+        (item) => item.userId === driver.userId
+      );
+      return {
+        kind: "human",
+        name: member?.name ?? "A teammate",
+        image: member?.image ?? null,
+        self: member?.isViewer ?? false,
+      };
+    },
+    [members]
+  );
+};
+
+/**
+ * Live state of one thread by key (`HND-12`): `loading` until the first
+ * result, `missing` when there's no such thread in this workspace.
+ */
+export const useThreadState = (key: string) => {
+  const now = useNow();
+  const { data: bundle, isError } = useQuery(
+    convexQuery(api.threads.get, { key })
+  );
+  const threadId = bundle?.thread._id;
+  const { data: timeline } = useQuery(
+    convexQuery(api.threads.timeline, threadId ? { threadId } : "skip")
+  );
+  const { data: linkRows } = useQuery(
+    convexQuery(api.threads.links, threadId ? { threadId } : "skip")
+  );
+  // Orchestrators' live steps come from their own light query (agentLive).
+  const { data: liveRows } = useQuery(
+    convexQuery(api.threads.liveFor, threadId ? { threadId } : "skip")
+  );
+  const { data: orchestrators } = useQuery(orchestratorsQuery);
+  const { data: models } = useQuery(orchestratorModelsQuery);
+  const threadSessions = useThreadSessions(threadId);
+  const driverInfo = useDriverInfo();
+
+  const viewerKey = bundle?.viewerKey;
+  const mapId = useMemo(() => participantIdMapper(viewerKey), [viewerKey]);
+  const viewerUserId = viewerKey?.startsWith(VIEWER_PREFIX)
+    ? viewerKey.slice(VIEWER_PREFIX.length)
+    : undefined;
+
+  const agents = useMemo(() => {
+    if (!bundle) {
+      return [];
+    }
+    const context = {
+      leadOrchestratorId: bundle.thread.leadOrchestratorId,
+      now,
+      orchestratorModels: models ?? EMPTY_ROWS,
+      orchestrators: orchestrators ?? EMPTY_ROWS,
+      ownerKeys: orchestratorKeys(bundle.agents),
+    };
+    return withLive(
+      bundle.agents.map((agent) => toAgent(agent, context)),
+      bundle.thread._id,
+      liveIndex(liveRows)
+    );
+  }, [bundle, liveRows, models, now, orchestrators]);
+
+  const humans = useMemo<HumanParticipant[]>(
+    () => bundle?.humans.map(toHuman) ?? [],
+    [bundle]
+  );
+  const participants = useMemo<Participant[]>(
+    () => [...agents, ...humans],
+    [agents, humans]
+  );
+
+  /** Workspace members the viewer can @mention (thread humans keep their handle). */
+  const { data: memberData } = useQuery(membersQuery);
+  const mentionablePeople = useMemo<HumanParticipant[]>(() => {
+    const members = memberData?.members ?? EMPTY_ROWS;
+    const handles = memberHandles(
+      members,
+      agents.map((agent) => agent.id)
+    );
+    const onThread = new Map(humans.map((human) => [human.id, human]));
+    return members
+      .filter((member) => !member.isViewer)
+      .map((member) => {
+        const memberKey = `${VIEWER_PREFIX}${member.userId}`;
+        return (
+          onThread.get(memberKey) ?? {
+            kind: "human" as const,
+            id: memberKey,
+            name: member.name,
+            handle: handles.get(member.userId) ?? member.name.toLowerCase(),
+            image: member.image,
+            color: colorFor(member.userId),
+          }
+        );
+      });
+  }, [agents, humans, memberData]);
   const byId = useMemo(
     () => new Map(participants.map((item) => [item.id, item])),
     [participants]
   );
 
-  const links = useMemo(
-    () => resolveLinks(threadLinks, activities, byId),
-    [threadLinks, activities, byId]
+  const activities = useMemo(
+    () =>
+      (timeline ?? EMPTY_ROWS).map((row) => {
+        const activity = toActivity(row, mapId, now);
+        if (activity.type !== "pr" || !activity.sessionId) {
+          return activity;
+        }
+        const ciNone =
+          threadSessions.byId.get(activity.sessionId)?.ci?.state === "none";
+        return ciNone ? { ...activity, ciNone } : activity;
+      }),
+    [mapId, now, threadSessions, timeline]
+  );
+  const prs = useMemo(
+    () =>
+      activities.filter(
+        (item): item is PullRequestActivity => item.type === "pr"
+      ),
+    [activities]
+  );
+  const links = useMemo(() => {
+    const visible = (linkRows ?? EMPTY_ROWS)
+      .filter((row) => row.removedAt === undefined)
+      .map((row) => toThreadLink(row, mapId, now));
+    return resolveLinks(visible, prs, byId);
+  }, [byId, linkRows, mapId, now, prs]);
+
+  const sessionOf = useCallback(
+    (agentId: string) => {
+      const agent = byId.get(agentId);
+      return isAgent(agent) && agent.sessionId
+        ? (agent.sessionId as Id<"sessions">)
+        : undefined;
+    },
+    [byId]
+  );
+  const { postMessage, ...writes } = useThreadWrites(threadId, sessionOf);
+
+  const [pending, setPending] = useState<PendingMessage[]>([]);
+  const sentCount = useRef(0);
+  const knownIds = useMemo(
+    () => new Set(activities.map((item) => item.id)),
+    [activities]
+  );
+  const latestIds = useRef(knownIds);
+  latestIds.current = knownIds;
+  /**
+   * Shows the message at once and posts it. Resolves false after toasting a
+   * failure (the pending row is gone), so the composer can restore its text.
+   */
+  const sendMessage = useCallback(
+    async (body: string): Promise<boolean> => {
+      if (!threadId) {
+        return false;
+      }
+      sentCount.current += 1;
+      const pendingKey = `pending-${sentCount.current}`;
+      setPending((current) => [
+        ...current,
+        {
+          at: Date.now(),
+          body,
+          key: pendingKey,
+          seen: latestIds.current,
+          threadId,
+        },
+      ]);
+      const activityId = await postMessage(body);
+      if (activityId === undefined) {
+        setPending((current) =>
+          current.filter((item) => item.key !== pendingKey)
+        );
+        return false;
+      }
+      setPending((current) =>
+        current.map((item) =>
+          item.key === pendingKey ? { ...item, activityId } : item
+        )
+      );
+      return true;
+    },
+    [postMessage, threadId]
+  );
+  const viewerId = mapId(viewerKey ?? "");
+  const timelineItems = useMemo(
+    () =>
+      withPendingMessages(
+        activities,
+        pending.filter((item) => item.threadId === threadId),
+        viewerId,
+        now
+      ),
+    [activities, now, pending, threadId, viewerId]
   );
 
-  /** Transcripts keyed by agent id (the orchestrator has no session). */
-  const sessions = useMemo(() => {
-    const result: Record<string, SessionItem[]> = {};
-    for (const agent of agents) {
-      const runtime = agent.sessionId
-        ? store.sessions[agent.sessionId]
-        : undefined;
-      result[agent.id] =
-        runtime?.transcript ?? fixture.transcripts[agent.id] ?? [];
-    }
-    return result;
-  }, [agents, fixture, store.sessions]);
+  /** An agent's runs (sessions), oldest first. */
+  const runsFor = useCallback(
+    (agentId: string): SessionView[] =>
+      threadSessions.runs.get(agentId) ?? EMPTY_ROWS,
+    [threadSessions]
+  );
+  /** The agent's current run: its `sessionId`, else its latest. */
+  const sessionFor = useCallback(
+    (agentId: string): SessionView | undefined => {
+      const agent = byId.get(agentId);
+      const current =
+        isAgent(agent) && agent.sessionId
+          ? threadSessions.byId.get(agent.sessionId)
+          : undefined;
+      return current ?? runsFor(agentId).at(-1);
+    },
+    [byId, runsFor, threadSessions]
+  );
+  /** One run by session id (deep links, the run switcher). */
+  const sessionById = useCallback(
+    (sessionId: string) => threadSessions.byId.get(sessionId),
+    [threadSessions]
+  );
 
   /** Agent whose session the viewer is driving, if any. */
   const drivingId =
     agents.find((agent) => {
-      const runtime = agent.sessionId
-        ? store.sessions[agent.sessionId]
-        : undefined;
-      return runtime ? isViewerDriving(runtime.driver) : false;
+      const driver = sessionFor(agent.id)?.driver;
+      return driver?.kind === "human" && driver.userId === viewerUserId;
     })?.id ?? null;
 
-  const withSession = useCallback(
-    (agentId: string, run: (sessionId: string) => void) => {
-      const agent = byId.get(agentId);
-      if (isAgent(agent) && agent.sessionId) {
-        run(agent.sessionId);
-      }
-    },
-    [byId]
+  const thread = useMemo(
+    () => (bundle ? toDetail(bundle, participants, now) : undefined),
+    [bundle, now, participants]
   );
 
-  const sendMessage = useCallback(
-    (body: string) => postThreadMessage(threadId, body, agents, viewer),
-    [agents, threadId, viewer]
-  );
-  const resolveApproval = useCallback(
-    (id: string, state: Exclude<ApprovalState, "pending">) =>
-      resolveThreadApproval(threadId, id, state),
-    [threadId]
-  );
-  const takeOver = useCallback(
-    (agentId: string) =>
-      withSession(agentId, (id) => takeOverSession(id, viewer)),
-    [viewer, withSession]
-  );
-  const handBack = useCallback(
-    (agentId: string) =>
-      withSession(agentId, (id) => handBackSession(id, viewer)),
-    [viewer, withSession]
-  );
-  const stopSession = useCallback(
-    (agentId: string) =>
-      withSession(agentId, (id) => stopAgentSession(id, viewer)),
-    [viewer, withSession]
-  );
-  /** Recall a specialist from its hand-off (the lead takes the work back). */
-  const recall = useCallback(
-    (orchestratorId: string) => {
-      const orchestrator = byId.get(orchestratorId);
-      if (
-        !isAgent(orchestrator) ||
-        orchestrator.kind !== "orchestrator" ||
-        orchestrator.id === LEAD_ID ||
-        orchestrator.status === "paused"
-      ) {
-        return;
-      }
-      const workers = agents.filter(
-        (agent) =>
-          agent.kind === "worker" && agent.orchestratorId === orchestratorId
-      );
-      recallOrchestrator(threadId, orchestrator, workers, LEAD_ID, viewer);
-    },
-    [agents, byId, threadId, viewer]
-  );
-  const driveSession = useCallback(
-    (agentId: string, text: string) =>
-      withSession(agentId, (id) => sendToSession(id, text, viewer)),
-    [viewer, withSession]
-  );
-
-  const addLink = useCallback(
-    (link: Parameters<typeof linkToThread>[1]) => linkToThread(threadId, link),
-    [threadId]
-  );
-  const unlink = useCallback(
-    (id: string) => unlinkFromThread(threadId, id),
-    [threadId]
-  );
-  const restoreLink = useCallback(
-    (link: ThreadLink, index: number) =>
-      restoreThreadLink(threadId, link, index),
-    [threadId]
-  );
+  let status: "loading" | "missing" | "ready" = "ready";
+  if (bundle === undefined && !isError) {
+    status = "loading";
+  } else if (isError || !thread) {
+    status = "missing";
+  }
 
   return {
-    activities,
+    ...writes,
+    activities: timelineItems,
     agents,
     byId,
+    driverInfo,
     drivingId,
-    driveSession,
-    handBack,
-    linkToThread: addLink,
     links,
+    mapId,
+    mentionablePeople,
     participants,
-    recall,
-    restoreThreadLink: restoreLink,
-    resolveApproval,
+    /** Timeline still loading (the header can already render). */
+    timelinePending: timeline === undefined,
+    runsFor,
+    sessionById,
+    sessionFor,
     sendMessage,
-    sessions,
-    stopSession,
-    takeOver,
-    thread: fixture.detail,
-    unlinkFromThread: unlink,
+    status,
+    thread,
+    threadId,
   };
 };
 
 export type ThreadState = ReturnType<typeof useThreadState>;
+
+/** The transcript of one session, live, with authors mapped like the timeline. */
+export const useSessionTranscript = (
+  sessionId: string | undefined,
+  mapId: (key: string) => string
+): { items: SessionItem[]; pending: boolean } => {
+  const { data } = useQuery(
+    convexQuery(
+      api.sessions.get,
+      sessionId ? { sessionId: sessionId as Id<"sessions"> } : "skip"
+    )
+  );
+  const items = useMemo(
+    () => data?.items.map((row) => toSessionItem(row, mapId)) ?? [],
+    [data, mapId]
+  );
+  return { items, pending: sessionId !== undefined && data === undefined };
+};

@@ -12,27 +12,23 @@ import {
 } from "react";
 import { ChatComposer } from "#/components/composer/chat-composer.tsx";
 import {
-  AttachButton,
-  AttachmentChip,
   ComposerToolButton,
   ContextChip,
   keepFocus,
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
-import { MOCK_CONTEXT_USAGE } from "#/components/composer/context-ring.tsx";
-import { useAttachments } from "#/components/composer/use-attachments.ts";
 import {
   AvatarWithPip,
+  agentDisplay,
   agentPipTone,
-  agentStateLabel,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import type {
   AgentParticipant,
   HumanParticipant,
   Participant,
-} from "#/lib/mock-thread.ts";
-import { mentionedAgents } from "#/lib/session-store.ts";
+} from "#/lib/thread-types.ts";
+import { mentionedAgents } from "#/lib/thread-types.ts";
 
 // The partial `@handle` right before the caret, if any.
 const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
@@ -111,9 +107,11 @@ const MentionOption = ({
         <ParticipantAvatar participant={participant} size={20} />
       </AvatarWithPip>
       <span className="truncate font-[450]">{participant.name}</span>
-      <span className="text-fg-3 truncate text-xs">@{participant.handle}</span>
+      <span className="text-fg-3 truncate font-mono text-[11px]">
+        @{participant.handle}
+      </span>
       {isAgent ? (
-        <span className="sr-only">, {agentStateLabel[participant.status]}</span>
+        <span className="sr-only">, {agentDisplay(participant).label}</span>
       ) : null}
     </div>
   );
@@ -205,7 +203,10 @@ interface ThreadComposerProps {
   /** Context-window usage for the ring; sample numbers until a backend reports it. */
   contextUsage?: ContextUsage;
   handle?: Ref<ThreadComposerHandle>;
-  onSend: (text: string) => void;
+  /** Resolves false when the send failed, so the text can be restored. */
+  onSend: (text: string) => Promise<boolean>;
+  /** Called on each edit of the text (the caller throttles it). */
+  onTyping?: () => void;
   /** Mentionable people (the viewer is left out). */
   people: HumanParticipant[];
 }
@@ -213,9 +214,10 @@ interface ThreadComposerProps {
 /** Thread reply composer: the shared chat shell plus `@` mentions. */
 export const ThreadComposer = ({
   agents,
-  contextUsage = MOCK_CONTEXT_USAGE,
+  contextUsage,
   handle,
   onSend,
+  onTyping,
   people,
 }: ThreadComposerProps) => {
   const [text, setText] = useState("");
@@ -223,7 +225,6 @@ export const ThreadComposer = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const listId = useId();
-  const attachments = useAttachments();
 
   const matches = useMemo(() => {
     if (!mention) {
@@ -305,11 +306,17 @@ export const ThreadComposer = ({
     insertMention,
   ]);
 
-  const onChange = useCallback((value: string, caret: number) => {
-    setText(value);
-    setMention(mentionAt(value, caret));
-    setActiveIndex(0);
-  }, []);
+  const onChange = useCallback(
+    (value: string, caret: number) => {
+      setText(value);
+      setMention(mentionAt(value, caret));
+      setActiveIndex(0);
+      if (value.trim().length > 0) {
+        onTyping?.();
+      }
+    },
+    [onTyping]
+  );
 
   const pick = useCallback(
     (participant: Participant) => {
@@ -339,16 +346,21 @@ export const ThreadComposer = ({
     []
   );
 
-  const send = useCallback(() => {
+  const send = useCallback(async () => {
     const body = text.trim();
     if (!body) {
       return;
     }
-    onSend(body);
+    // Clear at once; the message is already in the timeline as pending.
     setText("");
     setMention(null);
-    attachments.clear();
-  }, [attachments, onSend, text]);
+    const sent = await onSend(body);
+    if (sent === false) {
+      // Mentions are `@handle` tokens, so restoring the text restores them.
+      setText((current) => (current ? `${body}\n${current}` : body));
+      textareaRef.current?.focus();
+    }
+  }, [onSend, text]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -379,36 +391,25 @@ export const ThreadComposer = ({
   );
 
   const closeMention = useCallback(() => setMention(null), []);
-  const files = attachments.attachments;
-  const hasHeader = files.length > 0 || mentioned.length > 0;
+  const hasHeader = mentioned.length > 0;
 
   return (
     <ChatComposer
       action="send"
       contextUsage={contextUsage}
       header={
-        hasHeader ? (
-          <>
-            {files.map((file) => (
-              <AttachmentChip
-                attachment={file}
-                key={file.id}
-                onRemove={attachments.remove}
-              />
-            ))}
-            {mentioned.map((agent) => (
+        hasHeader
+          ? mentioned.map((agent) => (
               <MentionChip
                 agent={agent}
                 key={agent.id}
                 onRemove={removeMention}
               />
-            ))}
-          </>
-        ) : null
+            ))
+          : null
       }
       label="Message the thread"
       onChange={onChange}
-      onFiles={attachments.add}
       onKeyDown={onKeyDown}
       onSubmit={send}
       overlay={
@@ -435,12 +436,9 @@ export const ThreadComposer = ({
       }}
       textareaRef={textareaRef}
       tools={
-        <>
-          <AttachButton onFiles={attachments.add} />
-          <ComposerToolButton label="Mention" onClick={startMention}>
-            <AtSignIcon className="size-4" />
-          </ComposerToolButton>
-        </>
+        <ComposerToolButton label="Mention" onClick={startMention}>
+          <AtSignIcon className="size-4" />
+        </ComposerToolButton>
       }
       value={text}
     />

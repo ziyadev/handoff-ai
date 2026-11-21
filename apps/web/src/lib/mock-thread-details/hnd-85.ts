@@ -4,12 +4,6 @@
 // its "Repeated failures" escalation trigger and posts a plan for Omar.
 
 import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
-import type {
-  Activity,
-  AgentParticipant,
-  SessionItem,
-  ThreadLink,
-} from "#/lib/mock-thread.ts";
 import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
 import {
   lead,
@@ -17,6 +11,12 @@ import {
   sumAgentCost,
   worker,
 } from "#/lib/mock-thread-details/shared.ts";
+import type {
+  Activity,
+  AgentParticipant,
+  SessionItem,
+  ThreadLink,
+} from "#/lib/thread-types.ts";
 
 const agents: AgentParticipant[] = [
   lead({
