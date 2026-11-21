@@ -5,8 +5,33 @@ import { v } from "convex/values";
 // Claude paste-code check and the bearer comparison. No Convex function
 // exports, no env reads, so it is unit-testable outside Convex.
 
-export const HARNESS_IDS = ["claude-code", "codex"] as const;
+/**
+ * Every harness id a stored row may carry. `codex` is parked (coming soon):
+ * kept so old rows stay valid and its runtime credential can be deleted,
+ * but no public function accepts it.
+ */
+export const HARNESS_IDS = [
+  "claude-code",
+  "codex",
+  "github-copilot",
+  "cursor",
+] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
+
+/**
+ * Harnesses users can connect, each with one static token (single-token
+ * model, docs/harness-auth-plan.md). Claude can also get its token through
+ * the in-app `claude setup-token` sign-in.
+ */
+export const LIVE_HARNESS_IDS = [
+  "claude-code",
+  "github-copilot",
+  "cursor",
+] as const;
+export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
+
+export const isLiveHarnessId = (id: string): id is LiveHarnessId =>
+  (LIVE_HARNESS_IDS as readonly string[]).includes(id);
 
 export const ATTEMPT_STATUSES = [
   "starting",
@@ -26,9 +51,19 @@ export const TERMINAL_STATUSES: ReadonlySet<AttemptStatus> = new Set([
   "cancelled",
 ]);
 
+/** Stored rows (includes the parked `codex`). */
 export const harnessIdValidator = v.union(
   v.literal("claude-code"),
-  v.literal("codex")
+  v.literal("codex"),
+  v.literal("github-copilot"),
+  v.literal("cursor")
+);
+
+/** Public function arguments: only harnesses that can be connected. */
+export const liveHarnessIdValidator = v.union(
+  v.literal("claude-code"),
+  v.literal("github-copilot"),
+  v.literal("cursor")
 );
 
 export const attemptStatusValidator = v.union(
@@ -60,8 +95,16 @@ export const attemptErrorValidator = v.object({
 
 export const accountValidator = v.object({
   email: v.optional(v.string()),
+  /** Account name when there is no email (GitHub login). */
+  label: v.optional(v.string()),
   plan: v.optional(v.string()),
 });
+
+export interface Account {
+  email?: string;
+  label?: string;
+  plan?: string;
+}
 
 /** The Worker's `Attempt` (minus attemptId, which is passed separately). */
 export const workerAttemptFields = {
@@ -81,7 +124,7 @@ export interface AttemptError {
 }
 
 export interface WorkerAttempt {
-  account?: { email?: string; plan?: string };
+  account?: Account;
   attemptId: string;
   authorizeUrl?: string;
   error?: AttemptError;
@@ -161,22 +204,27 @@ const errorOf = (value: unknown): AttemptError | null => {
   return code && message !== null ? { code, message } : null;
 };
 
-const accountOf = (
-  value: unknown
-): { email?: string; plan?: string } | null => {
+const accountOf = (value: unknown): Account | null => {
   if (!isRecord(value)) {
     return null;
   }
   const email = optionalField(value.email, (raw) =>
     boundedString(raw, MAX_EMAIL_LENGTH)
   );
+  const label = optionalField(value.label, (raw) =>
+    boundedString(raw, MAX_EMAIL_LENGTH)
+  );
   const plan = optionalField(value.plan, (raw) =>
     boundedString(raw, MAX_PLAN_LENGTH)
   );
-  if (email === null || plan === null) {
+  if (email === null || label === null || plan === null) {
     return null;
   }
-  return { email, plan };
+  return {
+    ...(email ? { email } : {}),
+    ...(label ? { label } : {}),
+    ...(plan ? { plan } : {}),
+  };
 };
 
 /** Validates a Worker `Attempt` (response or callback payload); null if bad. */
@@ -246,7 +294,7 @@ const MAX_DURATION_MS = 60 * 60_000;
 
 /** The Worker's `POST /connection/test` response. */
 export interface ConnectionTestResult {
-  account?: { email?: string; plan?: string };
+  account?: Account;
   durationMs: number;
   error?: AttemptError;
   ok: boolean;
@@ -288,10 +336,14 @@ export const parseConnectionTest = (
 
 export type ConnectionHealth = "ok" | "degraded" | "failing";
 
+/** Test error codes that mean the stored token is gone or rejected. */
+const LOST_LOGIN_CODES = new Set(["not_logged_in", "invalid_token"]);
+
 /**
  * How a test result updates the connection row: a pass is healthy, a lost
- * login is failing (the user must reconnect), anything else (rate limit,
- * timeout, runtime error) keeps the login but marks it degraded.
+ * or rejected token needs a reconnect, an account without access
+ * (`forbidden`, e.g. no subscription) is failing but still connected,
+ * anything else (rate limit, timeout, runtime error) is degraded.
  */
 export const healthOfTest = (
   result: Pick<ConnectionTestResult, "ok" | "error">
@@ -299,10 +351,40 @@ export const healthOfTest = (
   if (result.ok) {
     return { connected: true, health: "ok" };
   }
-  if (result.error?.code === "not_logged_in") {
+  const code = result.error?.code ?? "";
+  if (LOST_LOGIN_CODES.has(code)) {
     return { connected: false, health: "failing" };
   }
+  if (code === "forbidden") {
+    return { connected: true, health: "failing" };
+  }
   return { connected: true, health: "degraded" };
+};
+
+/** The Worker's `POST /connection/token` response (never holds the token). */
+export interface TokenConnectResult {
+  account?: Account;
+  connected: boolean;
+  test: ConnectionTestResult;
+}
+
+/** Validates a `/connection/token` response; null if malformed. */
+export const parseTokenConnect = (
+  value: unknown
+): TokenConnectResult | null => {
+  if (!isRecord(value) || typeof value.connected !== "boolean") {
+    return null;
+  }
+  const test = parseConnectionTest(value.test);
+  const account = optionalField(value.account, accountOf);
+  if (!test || account === null) {
+    return null;
+  }
+  return {
+    connected: value.connected,
+    test,
+    ...(account ? { account } : {}),
+  };
 };
 
 // ---- Reconciling with the Worker ------------------------------------------------
@@ -310,7 +392,7 @@ export const healthOfTest = (
 export type ConnectionStatus = "connected" | "disconnected" | "error";
 
 export interface CheckOutcome {
-  account?: { email?: string; plan?: string };
+  account?: Account;
   /** False = the Worker says the CLI is not logged in. */
   connected: boolean;
   /** With `connected`: "degraded" = inconclusive check (status kept). */
@@ -330,6 +412,7 @@ export type CheckWrite =
       kind: "upsert";
       fields: {
         accountEmail?: string;
+        accountLabel?: string;
         health: "ok";
         plan?: string;
         status: "connected";
@@ -359,6 +442,7 @@ export const checkWrite = (
         status: "connected",
         health: "ok",
         ...(account?.email ? { accountEmail: account.email } : {}),
+        ...(account?.label ? { accountLabel: account.label } : {}),
         ...(account?.plan ? { plan: account.plan } : {}),
       },
     };
@@ -375,9 +459,16 @@ export const checkWrite = (
   };
 };
 
-/** Connection rows worth re-checking with the Worker (not checked lately). */
+/**
+ * Connection rows worth re-checking with the Worker: live harnesses (not
+ * the parked Codex), not disconnected, not checked lately.
+ */
 export const connectionsToRefresh = <
-  T extends { lastCheckedAt: number; status: ConnectionStatus },
+  T extends {
+    harnessId: string;
+    lastCheckedAt: number;
+    status: ConnectionStatus;
+  },
 >(
   rows: readonly T[],
   now: number,
@@ -385,7 +476,9 @@ export const connectionsToRefresh = <
 ): T[] =>
   rows.filter(
     (row) =>
-      row.status !== "disconnected" && now - row.lastCheckedAt >= minAgeMs
+      isLiveHarnessId(row.harnessId) &&
+      row.status !== "disconnected" &&
+      now - row.lastCheckedAt >= minAgeMs
   );
 
 /** The Worker's error body `{ error: { code, message } }`, if it is one. */
@@ -429,6 +522,65 @@ export const sanitizeClaudeCode = (raw: string): ClaudeCodeResult => {
     );
   }
   return { ok: true, code };
+};
+
+// ---- Harness tokens -------------------------------------------------------------
+
+/** Same rules as the Worker (`packages/runtime/src/tokens.ts`); it re-checks. */
+export const MAX_TOKEN_LENGTH = 512;
+const CLAUDE_TOKEN = /^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$/u;
+const GITHUB_FINE_GRAINED = /^github_pat_[A-Za-z0-9_]{20,}$/u;
+const GITHUB_CLASSIC = /^ghp_/u;
+const CURSOR_KEY = /^[A-Za-z0-9_-]{20,}$/u;
+const OTHER_VENDOR = /^(?:sk-ant-|github_pat_|gh[opsur]_|sk-)/u;
+
+export type TokenResult =
+  | { ok: true; token: string }
+  | { ok: false; error: AttemptError };
+
+const invalidToken = (message: string): TokenResult => ({
+  ok: false,
+  error: { code: "invalid_token", message },
+});
+
+const TOKEN_SHAPE_MESSAGES: Record<LiveHarnessId, string> = {
+  "claude-code":
+    "That isn't a Claude token. Run `claude setup-token` and paste the token it prints (it starts with sk-ant-oat).",
+  "github-copilot":
+    "That isn't a fine-grained GitHub token. Create one with the Copilot Requests permission (it starts with github_pat_).",
+  cursor:
+    "That doesn't look like a Cursor API key. Create one in the Cursor dashboard under API Keys.",
+};
+
+/**
+ * Cleans a pasted harness token (drops whitespace and control characters a
+ * copy adds) and checks its shape. Error messages never echo the token.
+ */
+export const sanitizeToken = (
+  harnessId: LiveHarnessId,
+  raw: string
+): TokenResult => {
+  const token = raw.replace(CONTROL_CHARS, "").replace(WHITESPACE, "");
+  if (token.length === 0) {
+    return invalidToken("Paste a token to continue.");
+  }
+  if (token.length > MAX_TOKEN_LENGTH) {
+    return invalidToken("That token is too long. Copy it again and paste it.");
+  }
+  if (harnessId === "github-copilot" && GITHUB_CLASSIC.test(token)) {
+    return invalidToken(
+      "Classic tokens (ghp_) don't work with Copilot CLI. Create a fine-grained token with the Copilot Requests permission."
+    );
+  }
+  const valid =
+    (harnessId === "claude-code" && CLAUDE_TOKEN.test(token)) ||
+    (harnessId === "github-copilot" && GITHUB_FINE_GRAINED.test(token)) ||
+    (harnessId === "cursor" &&
+      CURSOR_KEY.test(token) &&
+      !OTHER_VENDOR.test(token));
+  return valid
+    ? { ok: true, token }
+    : invalidToken(TOKEN_SHAPE_MESSAGES[harnessId]);
 };
 
 // ---- Bearer auth --------------------------------------------------------------

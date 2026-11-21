@@ -38,6 +38,14 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 10,
   },
+  // Harness tokens pasted, per user + workspace (each one boots a container
+  // and sends a real prompt on the user's plan).
+  harnessTokenSubmit: {
+    kind: "token bucket",
+    rate: 20,
+    period: HOUR,
+    capacity: 10,
+  },
   // Harness connection tests, per user + workspace (each sends a real
   // prompt on the user's own plan).
   harnessConnectionTest: {

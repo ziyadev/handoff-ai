@@ -1,13 +1,17 @@
 import { env } from "./_generated/server";
 import type {
+  Account,
   AttemptError,
   ConnectionTestResult,
   HarnessId,
+  LiveHarnessId,
+  TokenConnectResult,
   WorkerAttempt,
 } from "./harnessProtocol";
 import {
   parseAttempt,
   parseConnectionTest,
+  parseTokenConnect,
   parseWorkerError,
 } from "./harnessProtocol";
 
@@ -160,7 +164,7 @@ export const cancelLoginRequest = async (
   );
 
 export interface ConnectionStatus {
-  account?: { email?: string; plan?: string };
+  account?: Account;
   connected: boolean;
 }
 
@@ -199,11 +203,49 @@ export const connectionStatusRequest = async (
   if (typeof account !== "object" || account === null) {
     return { connected };
   }
-  const { email, plan } = account as { email?: unknown; plan?: unknown };
+  const { email, label, plan } = account as {
+    email?: unknown;
+    label?: unknown;
+    plan?: unknown;
+  };
   return {
     connected,
-    account: { email: accountField(email), plan: accountField(plan) },
+    account: {
+      email: accountField(email),
+      label: accountField(label),
+      plan: accountField(plan),
+    },
   };
+};
+
+/**
+ * Hands a pasted token to the Worker, which validates it with a real prompt
+ * and stores it (encrypted) only if that works. The token is never logged,
+ * stored or returned by Convex; the response carries only the verdict.
+ */
+export const connectTokenRequest = async (
+  identity: WorkerIdentity,
+  harnessId: LiveHarnessId,
+  token: string
+): Promise<TokenConnectResult> => {
+  const json = await callWorker(
+    "POST",
+    "/connection/token",
+    {
+      userId: identity.userId,
+      organizationId: identity.organizationId,
+      harnessId,
+      token,
+    },
+    TEST_TIMEOUT_MS
+  );
+  const result = parseTokenConnect(json);
+  if (!result) {
+    throw new WorkerError("The harness runtime sent an unexpected response.", {
+      code: "internal",
+    });
+  }
+  return result;
 };
 
 /** Sends a tiny real prompt through the user's own login (Worker-side). */

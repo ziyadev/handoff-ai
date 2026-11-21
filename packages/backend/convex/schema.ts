@@ -145,15 +145,18 @@ export default defineSchema({
     ),
     fetchedAt: v.number(),
   }).index("by_connectionId", ["connectionId"]),
-  // Coding harness (Claude Code, Codex) sign-ins, one per user + workspace +
-  // harness. Metadata only: the credentials stay in the user's harness home on
-  // the runtime Worker (packages/runtime), never in Convex.
+  // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
+  // parked), one per user + workspace + harness. Metadata only: the token is
+  // encrypted in the runtime Worker's UserVault (packages/runtime), never in
+  // Convex.
   harnessConnections: defineTable({
     organizationId: v.string(),
     userId: v.string(),
     harnessId: harnessIdValidator,
     status: connectionStatusValidator,
     accountEmail: v.optional(v.string()),
+    // Account name when there is no email (e.g. the GitHub login).
+    accountLabel: v.optional(v.string()),
     plan: v.optional(v.string()),
     connectedAt: v.number(),
     lastCheckedAt: v.number(),
@@ -163,7 +166,7 @@ export default defineSchema({
     "userId",
     "harnessId",
   ]),
-  // In-flight harness logins driven by the Worker's LoginSession DO (the
+  // In-flight Claude `setup-token` sign-ins driven by the Worker's LoginSession DO (the
   // document id is the Worker's attemptId). Short-lived: expired by a
   // scheduled function and deleted an hour after they end.
   harnessLoginAttempts: defineTable({

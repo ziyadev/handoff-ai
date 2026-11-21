@@ -7,7 +7,9 @@ import {
   isAuthorizedBearer,
   parseCallbackBody,
   parseConnectionTest,
+  parseTokenConnect,
   sanitizeClaudeCode,
+  sanitizeToken,
   timingSafeEqual,
 } from "../convex/harnessProtocol";
 
@@ -292,6 +294,12 @@ describe("healthOfTest", () => {
       healthOfTest({ ok: false, error: { code: "not_logged_in", message: "" } })
     ).toEqual({ connected: false, health: "failing" });
     expect(
+      healthOfTest({ ok: false, error: { code: "invalid_token", message: "" } })
+    ).toEqual({ connected: false, health: "failing" });
+    expect(
+      healthOfTest({ ok: false, error: { code: "forbidden", message: "" } })
+    ).toEqual({ connected: true, health: "failing" });
+    expect(
       healthOfTest({ ok: false, error: { code: "rate_limited", message: "" } })
     ).toEqual({ connected: true, health: "degraded" });
   });
@@ -352,13 +360,91 @@ describe("connectionsToRefresh", () => {
   test("skips disconnected and recently checked rows", () => {
     const now = 1_000_000;
     const rows = [
-      { harnessId: "a", status: "connected" as const, lastCheckedAt: 0 },
-      { harnessId: "b", status: "error" as const, lastCheckedAt: 0 },
-      { harnessId: "c", status: "disconnected" as const, lastCheckedAt: 0 },
-      { harnessId: "d", status: "connected" as const, lastCheckedAt: now - 5 },
+      {
+        harnessId: "claude-code",
+        status: "connected" as const,
+        lastCheckedAt: 0,
+      },
+      { harnessId: "cursor", status: "error" as const, lastCheckedAt: 0 },
+      {
+        harnessId: "github-copilot",
+        status: "disconnected" as const,
+        lastCheckedAt: 0,
+      },
+      {
+        harnessId: "github-copilot",
+        status: "connected" as const,
+        lastCheckedAt: now - 5,
+      },
+      // Parked: never re-checked.
+      { harnessId: "codex", status: "connected" as const, lastCheckedAt: 0 },
     ];
     expect(
       connectionsToRefresh(rows, now, 60_000).map((row) => row.harnessId)
-    ).toEqual(["a", "b"]);
+    ).toEqual(["claude-code", "cursor"]);
+  });
+});
+
+describe("sanitizeToken", () => {
+  const claudeToken = `sk-ant-oat01-${"Ab9_-".repeat(20)}`;
+  const pat = "github_pat_11ABCDEFG0abcdefghijklmn_opqrstuvwxyz0123456789";
+
+  test("accepts each harness's token and strips paste noise", () => {
+    expect(sanitizeToken("claude-code", ` ${claudeToken}\r\n`)).toEqual({
+      ok: true,
+      token: claudeToken,
+    });
+    expect(sanitizeToken("github-copilot", `${pat}\n`)).toEqual({
+      ok: true,
+      token: pat,
+    });
+    const key = `key_${"0f".repeat(32)}`;
+    expect(sanitizeToken("cursor", key)).toEqual({ ok: true, token: key });
+  });
+
+  test("rejects wrong shapes with invalid_token and never echoes them", () => {
+    const cases = [
+      ["claude-code", "sk-ant-api03-thisIsAnApiKeyNotASubscriptionToken"],
+      ["claude-code", pat],
+      ["github-copilot", "ghp_classicclassicclassicclassicclassic"],
+      ["github-copilot", claudeToken],
+      ["cursor", pat],
+      ["cursor", "tiny"],
+      ["cursor", ""],
+    ] as const;
+    for (const [harnessId, token] of cases) {
+      const result = sanitizeToken(harnessId, token);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("invalid_token");
+        if (token) {
+          expect(result.error.message).not.toContain(token);
+        }
+      }
+    }
+    expect(sanitizeToken("cursor", "a".repeat(513)).ok).toBe(false);
+  });
+});
+
+describe("parseTokenConnect", () => {
+  test("accepts a stored token's verdict", () => {
+    expect(
+      parseTokenConnect({
+        connected: true,
+        account: { label: "octocat" },
+        test: { ok: true, reply: "HANDOFF_OK", durationMs: 4100 },
+      })
+    ).toEqual({
+      connected: true,
+      account: { label: "octocat" },
+      test: { ok: true, reply: "HANDOFF_OK", durationMs: 4100 },
+    });
+  });
+
+  test("rejects malformed responses", () => {
+    expect(parseTokenConnect({ connected: true })).toBeNull();
+    expect(
+      parseTokenConnect({ connected: "yes", test: { ok: true, durationMs: 1 } })
+    ).toBeNull();
   });
 });

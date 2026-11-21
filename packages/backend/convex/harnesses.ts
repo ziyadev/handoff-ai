@@ -17,7 +17,9 @@ import {
   connectionsToRefresh,
   harnessIdValidator,
   healthOfTest,
+  liveHarnessIdValidator,
   sanitizeClaudeCode,
+  sanitizeToken,
   TERMINAL_STATUSES,
   workerAttemptFields,
 } from "./harnessProtocol";
@@ -27,6 +29,7 @@ import {
   cancelLoginRequest,
   connectionStatusRequest,
   connectionTestRequest,
+  connectTokenRequest,
   disconnectRequest,
   startLoginRequest,
   submitCodeRequest,
@@ -36,12 +39,15 @@ import { rateLimiter } from "./ratelimits";
 import schema from "./schema";
 import { resolveActive } from "./workspaces";
 
-// Coding harness sign-in (Claude Code, Codex), see
-// docs/harness-auth-contract.md. The vendor CLIs log in inside the runtime
-// Worker's containers; Convex keeps metadata only (status, account email/plan,
-// health) and never sees a token. Actions call the Worker with the viewer's
-// `{ userId, organizationId }` derived here; the Worker reports progress to
-// POST /harness/callback (harnessCallback.ts), which lands in `applyAttempt`.
+// Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
+// parked), see docs/harness-auth-contract.md. Each harness is connected once
+// with a single static token that the runtime Worker stores encrypted and
+// injects into every task container. Convex keeps metadata only (status,
+// account email/label/plan, health): a pasted token passes through
+// `connectWithToken` on its way to the Worker but is never stored, logged or
+// returned. Claude can also get its token in-app (`startLogin` runs
+// `claude setup-token` in a Worker container; the Worker reports progress to
+// POST /harness/callback (harnessCallback.ts), which lands in `applyAttempt`).
 
 const MAX_CONNECTIONS = 20;
 const MAX_OPEN_ATTEMPTS = 20;
@@ -85,6 +91,7 @@ const upsertConnection = async (
     Pick<
       Doc<"harnessConnections">,
       | "accountEmail"
+      | "accountLabel"
       | "connectedAt"
       | "health"
       | "lastCheckedAt"
@@ -155,7 +162,11 @@ const requireWorker = () => {
 
 const enforceLimit = async (
   ctx: ActionCtx,
-  name: "harnessLoginStart" | "harnessCodeSubmit" | "harnessConnectionTest",
+  name:
+    | "harnessLoginStart"
+    | "harnessCodeSubmit"
+    | "harnessConnectionTest"
+    | "harnessTokenSubmit",
   viewer: WorkerIdentity
 ) => {
   const status = await rateLimiter.limit(ctx, name, {
@@ -240,12 +251,13 @@ export const loginAttempt = query({
 });
 
 /**
- * Starts a login in the runtime Worker and returns its attempt id; watch it
- * with `loginAttempt`. Worker failures (e.g. `busy`) land on the attempt as
- * `status: "error"` rather than being thrown.
+ * Starts the in-app Claude sign-in (`claude setup-token` in a Worker
+ * container) and returns its attempt id; watch it with `loginAttempt`.
+ * Worker failures (e.g. `busy`) land on the attempt as `status: "error"`
+ * rather than being thrown.
  */
 export const startLogin = action({
-  args: { harnessId: harnessIdValidator },
+  args: { harnessId: v.literal("claude-code") },
   returns: v.object({ attemptId: v.id("harnessLoginAttempts") }),
   handler: async (ctx, { harnessId }) => {
     const viewer = await requireViewer(ctx);
@@ -349,9 +361,55 @@ export const cancelLogin = action({
   },
 });
 
-/** Signs the harness out in the viewer's runtime home. */
+/**
+ * Connects a harness with a pasted token (Claude `setup-token` output, a
+ * fine-grained GitHub PAT, a Cursor API key). The Worker validates it with a
+ * real prompt and stores it encrypted only if that works. A rejected token
+ * is a result (`connected: false` + the test's error), not a throw.
+ */
+export const connectWithToken = action({
+  args: { harnessId: liveHarnessIdValidator, token: v.string() },
+  returns: v.object({
+    connected: v.boolean(),
+    account: v.optional(accountValidator),
+    test: v.object({
+      ok: v.boolean(),
+      account: v.optional(accountValidator),
+      reply: v.optional(v.string()),
+      durationMs: v.optional(v.number()),
+      error: v.optional(attemptErrorValidator),
+    }),
+  }),
+  handler: async (ctx, { harnessId, token }) => {
+    const viewer = await requireViewer(ctx);
+    const cleaned = sanitizeToken(harnessId, token);
+    if (!cleaned.ok) {
+      throw harnessError(cleaned.error.code, cleaned.error.message);
+    }
+    requireWorker();
+    await enforceLimit(ctx, "harnessTokenSubmit", viewer);
+    let result: Awaited<ReturnType<typeof connectTokenRequest>>;
+    try {
+      result = await connectTokenRequest(viewer, harnessId, cleaned.token);
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    if (result.connected) {
+      await ctx.runMutation(internal.harnesses.recordTokenConnect, {
+        organizationId: viewer.organizationId,
+        userId: viewer.userId,
+        harnessId,
+        health: healthOfTest(result.test).health,
+        account: result.account,
+      });
+    }
+    return result;
+  },
+});
+
+/** Deletes the harness's stored token in the viewer's runtime vault. */
 export const disconnect = action({
-  args: { harnessId: harnessIdValidator },
+  args: { harnessId: liveHarnessIdValidator },
   returns: v.null(),
   handler: async (ctx, { harnessId }) => {
     const viewer = await requireViewer(ctx);
@@ -377,7 +435,7 @@ export const disconnect = action({
  * not a throw; only an unreachable/misbehaving Worker throws.
  */
 export const testConnection = action({
-  args: { harnessId: harnessIdValidator },
+  args: { harnessId: liveHarnessIdValidator },
   returns: v.object({
     ok: v.boolean(),
     account: v.optional(accountValidator),
@@ -610,10 +668,12 @@ export const applyAttempt = internalMutation({
         userId: row.userId,
         harnessId: row.harnessId,
       };
+      // A new token replaces the old account details entirely.
       await upsertConnection(ctx, key, {
         status: "connected",
-        ...(args.account?.email ? { accountEmail: args.account.email } : {}),
-        ...(args.account?.plan ? { plan: args.account.plan } : {}),
+        accountEmail: args.account?.email,
+        accountLabel: args.account?.label,
+        plan: args.account?.plan,
         connectedAt: now,
         lastCheckedAt: now,
         health: "ok",
@@ -691,6 +751,31 @@ export const deleteAttempt = internalMutation({
     if (await ctx.db.get("harnessLoginAttempts", attemptId)) {
       await ctx.db.delete("harnessLoginAttempts", attemptId);
     }
+    return null;
+  },
+});
+
+/** A token the Worker validated and stored: (re)connects the row. */
+export const recordTokenConnect = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    harnessId: harnessIdValidator,
+    health: connectionHealthValidator,
+    account: v.optional(accountValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, { health, account, ...key }) => {
+    const now = Date.now();
+    await upsertConnection(ctx, key, {
+      status: "connected",
+      accountEmail: account?.email,
+      accountLabel: account?.label,
+      plan: account?.plan,
+      connectedAt: now,
+      lastCheckedAt: now,
+      health,
+    });
     return null;
   },
 });

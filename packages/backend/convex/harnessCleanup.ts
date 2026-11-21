@@ -1,14 +1,20 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { internalAction } from "./_generated/server";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+} from "./_generated/server";
 import { HARNESS_IDS } from "./harnessProtocol";
 import { disconnectRequest, workerConfigured } from "./harnessWorker";
 
 // Removes a deleted workspace's harness connection metadata and login
 // attempts (separate module so workspaces.ts doesn't import harnesses.ts),
 // and schedules the runtime Worker to drop each member's credentials there
-// (Codex auth.json in UserVault, the saved Claude home and its container).
+// (every harness token in UserVault, the parked Codex auth.json, any legacy
+// Claude home archive).
 
 const MAX_ROWS = 500;
 
@@ -67,5 +73,97 @@ export const purgeRuntime = internalAction({
       );
     }
     return null;
+  },
+});
+
+// ---- One-off: switch to the single-token model ----------------------------------
+
+interface Legacy {
+  _id: Doc<"harnessConnections">["_id"];
+  harnessId: "claude-code" | "codex";
+  organizationId: string;
+  userId: string;
+}
+
+/**
+ * Connections made before the single-token model: every Codex connection
+ * (Codex is parked) and every Claude connection from the old per-user
+ * container login. `before` keeps Claude tokens connected later safe.
+ */
+export const legacyConnections = internalQuery({
+  args: { before: v.number() },
+  returns: v.array(
+    v.object({
+      _id: v.id("harnessConnections"),
+      organizationId: v.string(),
+      userId: v.string(),
+      harnessId: v.union(v.literal("claude-code"), v.literal("codex")),
+    })
+  ),
+  handler: async (ctx, { before }) => {
+    const rows: Doc<"harnessConnections">[] = await ctx.db
+      .query("harnessConnections")
+      .take(MAX_ROWS);
+    return rows.flatMap((row): Legacy[] => {
+      const { _id, organizationId, userId, harnessId } = row;
+      if (harnessId === "codex") {
+        return [{ _id, organizationId, userId, harnessId }];
+      }
+      const oldClaude =
+        harnessId === "claude-code" &&
+        row.status !== "disconnected" &&
+        row.connectedAt < before;
+      return oldClaude ? [{ _id, organizationId, userId, harnessId }] : [];
+    });
+  },
+});
+
+export const deleteConnection = internalMutation({
+  args: { connectionId: v.id("harnessConnections") },
+  returns: v.null(),
+  handler: async (ctx, { connectionId }) => {
+    if (await ctx.db.get("harnessConnections", connectionId)) {
+      await ctx.db.delete("harnessConnections", connectionId);
+    }
+    return null;
+  },
+});
+
+/**
+ * Run once per deployment when moving to the single-token model:
+ * `bunx convex run harnessCleanup:switchToTokens '{"before": <ms epoch>}'`.
+ * For each legacy Codex / Claude connection it deletes the runtime
+ * credential (Codex auth.json in UserVault; the Claude home archive in R2)
+ * and then the Convex row, so the user reconnects Claude with a token and
+ * Codex shows as coming soon. A row whose runtime cleanup fails is kept
+ * (rerun to retry).
+ */
+export const switchToTokens = internalAction({
+  args: { before: v.optional(v.number()) },
+  returns: v.object({ removed: v.number(), failed: v.number() }),
+  handler: async (ctx, { before }) => {
+    if (!workerConfigured()) {
+      throw new Error("HARNESS_WORKER_URL / SERVICE_SECRET are not set.");
+    }
+    const rows: Legacy[] = await ctx.runQuery(
+      internal.harnessCleanup.legacyConnections,
+      {
+        before: before ?? Date.now(),
+      }
+    );
+    const results = await Promise.allSettled(
+      rows.map(async (row) => {
+        await disconnectRequest(
+          { organizationId: row.organizationId, userId: row.userId },
+          row.harnessId
+        );
+        await ctx.runMutation(internal.harnessCleanup.deleteConnection, {
+          connectionId: row._id,
+        });
+      })
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    const removed = results.length - failed;
+    return { removed, failed };
   },
 });

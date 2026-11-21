@@ -112,7 +112,7 @@ describe("harness actions", () => {
       startLogin as unknown as {
         _handler: (c: never, a: unknown) => Promise<unknown>;
       }
-    )._handler(ctx, { harnessId: "codex" });
+    )._handler(ctx, { harnessId: "claude-code" });
     await expect(run).rejects.toThrow();
     expect(mutations).toHaveLength(0);
     expect(workerCalls).toHaveLength(0);
