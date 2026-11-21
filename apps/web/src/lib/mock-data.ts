@@ -44,7 +44,6 @@ export const entityColor = {
 export type EntityColor = keyof typeof entityColor;
 
 export interface Counts {
-  activeRuns: number;
   harnessDisconnected: boolean;
   members: number;
   myThreads: number;
@@ -57,7 +56,6 @@ export const counts: Counts = {
   myThreads: 12,
   needsReview: 3,
   newSignals: 7,
-  activeRuns: 5,
   onlineAgents: 8,
   members: 12,
   harnessDisconnected: true,
@@ -153,70 +151,6 @@ export const agents: MockAgent[] = [
         time: "3h",
       },
     ],
-  },
-];
-
-export interface LiveRun {
-  agent: string;
-  cost: string;
-  elapsed: string;
-  harness: HarnessName;
-  id: string;
-  key: string;
-  state: "running" | "queued" | "failed";
-  title: string;
-}
-
-export const liveRuns: LiveRun[] = [
-  {
-    id: "r1",
-    key: "HND-42",
-    title: "Fix OAuth refresh loop",
-    agent: "web-builder",
-    harness: "Claude Code",
-    elapsed: "00:04:12",
-    cost: "$0.41",
-    state: "running",
-  },
-  {
-    id: "r2",
-    key: "HND-57",
-    title: "Add workspace switcher",
-    agent: "web-builder",
-    harness: "Claude Code",
-    elapsed: "00:01:03",
-    cost: "$0.08",
-    state: "running",
-  },
-  {
-    id: "r3",
-    key: "HND-39",
-    title: "Rate-limit the webhook endpoint",
-    agent: "api-worker",
-    harness: "Codex",
-    elapsed: "00:12:48",
-    cost: "$1.12",
-    state: "running",
-  },
-  {
-    id: "r4",
-    key: "HND-60",
-    title: "Write release notes",
-    agent: "ui-polish",
-    harness: "Cursor",
-    elapsed: "—",
-    cost: "$0.00",
-    state: "queued",
-  },
-  {
-    id: "r5",
-    key: "HND-28",
-    title: "Backfill thread owners",
-    agent: "migrations",
-    harness: "Devin",
-    elapsed: "00:00:31",
-    cost: "$0.03",
-    state: "failed",
   },
 ];
 

@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -6,9 +7,8 @@ import {
   ChevronDownIcon,
   CircleUserIcon,
   EllipsisIcon,
-  FolderKanbanIcon,
+  FolderGit2Icon,
   InboxIcon,
-  LayersIcon,
   PlusIcon,
   SearchIcon,
   SquarePenIcon,
@@ -23,8 +23,7 @@ import { ConnectionBar } from "#/components/connection-bar.tsx";
 import { InboxBell } from "#/components/inbox/inbox-bell.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
-import { notBuiltYet, pageTitle } from "#/components/nav-items.ts";
-import { RunRow } from "#/components/run-row.tsx";
+import { pageTitle } from "#/components/nav-items.ts";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import {
   Breadcrumb,
@@ -40,15 +39,11 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "#/components/ui/popover.tsx";
 import {
   SidebarInset,
   SidebarProvider,
@@ -63,10 +58,10 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import { counts, liveRuns } from "#/lib/mock-data.ts";
-import { useSessionDetail } from "#/lib/sessions.ts";
+import { isLive, useSessionDetail } from "#/lib/sessions.ts";
 import { useOrchestratorBySlug } from "#/lib/team.ts";
-import { keyFromParam } from "#/lib/threads.ts";
+import { NEW_ROLE_ID } from "#/lib/team-types.ts";
+import { keyFromParam, workspaceSessionsQuery } from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 interface AppShellProps extends UserMenuProps {
@@ -203,67 +198,24 @@ const TopBreadcrumbs = () => {
   );
 };
 
-const newProject = () => notBuiltYet("New project");
-const newAgent = () => notBuiltYet("New agent");
-const newView = () => notBuiltYet("New view");
-const newAutomation = () => notBuiltYet("New automation");
-
-const RunActivity = () => {
-  const running = liveRuns.filter((run) => run.state === "running").length;
-  const queued = liveRuns.filter((run) => run.state === "queued").length;
-  const failed = liveRuns.filter((run) => run.state === "failed").length;
+// Each item opens a page's own create flow through its search param, gated
+// by the same capability as that page's button.
+const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
+  const canManageTeam = useCan("agent:manage");
+  const canManageRepos = useCan("integration:manage");
+  const hasMore = canManageTeam || canManageRepos;
 
   return (
-    <Popover>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label={`${counts.activeRuns} active runs`}
-              className="gap-2 px-2 max-sm:hidden"
-              size="sm"
-              variant="ghost"
-            >
-              <ActivityIcon />
-              <span className="tabular-nums">{counts.activeRuns}</span>
-              <span className="bg-surface-3 flex h-1.5 w-9 gap-0.5 overflow-hidden rounded-full">
-                <span className="bg-st-progress" style={{ flex: running }} />
-                <span className="bg-st-todo" style={{ flex: queued }} />
-                <span className="bg-red" style={{ flex: failed }} />
-              </span>
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">Run activity</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-[360px] p-0">
-        <div className="border-divider flex items-center gap-2 border-b px-3.5 py-2.5">
-          <span className="text-base font-semibold">Live runs</span>
-          <span className="text-fg-3 text-xs tabular-nums">
-            {running} running · {queued} queued · {failed} failed
-          </span>
-        </div>
-        <ul className="flex flex-col py-1">
-          {liveRuns.map((run) => (
-            <RunRow key={run.id} run={run} />
-          ))}
-        </ul>
-      </PopoverContent>
-    </Popover>
-  );
-};
-
-const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => (
-  <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button className="max-sm:hidden" size="sm" variant="secondary">
-        <PlusIcon />
-        New
-        <ChevronDownIcon className="text-fg-4 size-3!" />
-      </Button>
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end">
-      <DropdownMenuGroup>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button className="max-sm:hidden" size="sm" variant="secondary">
+          <PlusIcon />
+          New
+          <ChevronDownIcon className="text-fg-4 size-3!" />
+        </Button>
+      </DropdownMenuTrigger>
+      {/* Don't hand focus back to the trigger: the item moves it to the page. */}
+      <DropdownMenuContent align="end" onCloseAutoFocus={preventFocus}>
         <DropdownMenuItem onSelect={onNewThread}>
           <SquarePenIcon />
           Thread
@@ -271,35 +223,37 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => (
             <Kbd>C</Kbd>
           </DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={newProject}>
-          <FolderKanbanIcon />
-          Project
-          <DropdownMenuShortcut>
-            <Kbd>P</Kbd>
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={newAgent}>
-          <BotIcon />
-          Agent
-          <DropdownMenuShortcut>
-            <Kbd>A</Kbd>
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={newView}>
-          <LayersIcon />
-          View
-          <DropdownMenuShortcut>
-            <Kbd>V</Kbd>
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={newAutomation}>
-          <WorkflowIcon />
-          Automation
-        </DropdownMenuItem>
-      </DropdownMenuGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>
-);
+        {hasMore ? <DropdownMenuSeparator /> : null}
+        {canManageTeam ? (
+          <DropdownMenuGroup>
+            <DropdownMenuItem asChild>
+              <Link search={{ new: true }} to="/orchestrators">
+                <WorkflowIcon />
+                Orchestrator
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link search={{ role: NEW_ROLE_ID }} to="/agents">
+                <BotIcon />
+                Agent role
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        ) : null}
+        {canManageRepos ? (
+          <DropdownMenuItem asChild>
+            <Link search={{ add: true }} to="/repositories">
+              <FolderGit2Icon />
+              Repositories
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const preventFocus = (event: Event) => event.preventDefault();
 
 const TopBar = ({
   onNewThread,
@@ -336,7 +290,6 @@ const TopBar = ({
     >
       <SearchIcon className="size-4" />
     </Button>
-    <RunActivity />
     <InboxBell />
     <NewMenu onNewThread={onNewThread} />
     <ThemeToggle />
@@ -359,6 +312,11 @@ const mobileTabs: {
 const MobileTabBar = () => {
   const { pathname } = useLocation();
   const { setOpenMobile } = useSidebar();
+  // Same live count as the sidebar's Sessions badge.
+  const { data: sessions } = useQuery(workspaceSessionsQuery);
+  const hasLiveSessions = (sessions ?? []).some((session) =>
+    isLive(session.state)
+  );
   const openMore = useCallback(() => setOpenMobile(true), [setOpenMobile]);
   const itemClass =
     "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] text-fg-3 [&>svg]:size-4";
@@ -376,9 +334,9 @@ const MobileTabBar = () => {
         >
           <span className="relative">
             <tab.icon className="size-4" />
-            {tab.live && counts.activeRuns > 0 && (
+            {tab.live === true && hasLiveSessions ? (
               <span className="bg-primary ring-background absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2" />
-            )}
+            ) : null}
           </span>
           {tab.label}
         </Link>

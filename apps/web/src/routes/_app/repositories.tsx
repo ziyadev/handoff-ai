@@ -37,8 +37,10 @@ import { agentRolesQuery } from "#/lib/team.ts";
 export const Route = createFileRoute("/_app/repositories")({
   // `?repo=<id>` opens the repository sheet (deep-linkable). GitHub's install
   // flow comes back with `?github=connected` or `?github=error&reason=…`.
+  // `?add=true` opens "Add repositories" (the top bar's + New menu).
   validateSearch: z.object({
     repo: z.string().optional(),
+    add: z.boolean().optional().catch(undefined),
     github: z.enum(["connected", "error"]).optional().catch(undefined),
     reason: z.string().optional(),
   }),
@@ -202,7 +204,7 @@ const Body = ({
 };
 
 function RepositoriesPage() {
-  const { repo: repoId, github, reason } = Route.useSearch();
+  const { repo: repoId, github, reason, add } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const { start: connect, pending: connecting } = useStartGithubInstall();
@@ -240,6 +242,26 @@ function RepositoriesPage() {
       resetScroll: false,
     });
   }, [github, reason, navigate]);
+
+  // `?add=true`: open the picker once GitHub is connected (otherwise the
+  // page's own connect step shows), then drop the param like a reload would.
+  useEffect(() => {
+    if (!add || overview === undefined) {
+      return;
+    }
+    if (
+      overview?.canManage &&
+      overview.configured &&
+      overview.installations.length > 0
+    ) {
+      setAddOpen(true);
+    }
+    navigate({
+      search: (prev) => ({ repo: prev.repo }),
+      replace: true,
+      resetScroll: false,
+    });
+  }, [add, overview, navigate]);
 
   const repositories = overview?.repositories;
   const selected = repositories?.find((repo) => repo._id === repoId);
