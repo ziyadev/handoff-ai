@@ -20,7 +20,7 @@ import type { AuthResult } from "./apiTokens";
 import { memberPermissions } from "./handoffTools/actor";
 import { callHandoffTool } from "./handoffTools/call";
 import { auditActorOf, effectiveApproval } from "./handoffTools/define";
-import { HANDOFF_TOOLS, toolByName } from "./handoffTools/index";
+import { HANDOFF_TOOLS, mcpAccessOf, toolByName } from "./handoffTools/index";
 import type { Actor, AnyHandoffTool } from "./handoffTools/types";
 import { WORKER_TOOLS } from "./handoffTools/worker";
 import type { PermissionMap } from "./permissions";
@@ -171,7 +171,8 @@ export const visibleTools = (
   }
   const write = canWrite(actor);
   return HANDOFF_TOOLS.filter((tool) => {
-    if (!tool.surfaces.includes("mcp")) {
+    const access = mcpAccessOf(tool);
+    if (!access) {
       return false;
     }
     if (
@@ -180,10 +181,7 @@ export const visibleTools = (
     ) {
       return false;
     }
-    if (tool.kind === "read") {
-      return true;
-    }
-    return write && tool.approval !== "always-ask";
+    return access === "read" || (write && access === "write");
   });
 };
 

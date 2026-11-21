@@ -3,6 +3,7 @@ import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { BrandGlyph } from "#/components/brand-icons/glyphs.tsx";
 import {
+  clientGlyphs,
   harnessGlyphs,
   integrationGlyphs,
   providerGlyphs,
@@ -11,6 +12,11 @@ import {
 export type ProviderId = keyof typeof providerGlyphs;
 export type HarnessId = keyof typeof harnessGlyphs | "custom";
 export type IntegrationId = keyof typeof integrationGlyphs;
+/** An MCP client's logo: its own mark, else a harness or integration one. */
+export type ClientIconId =
+  | keyof typeof clientGlyphs
+  | keyof typeof harnessGlyphs
+  | keyof typeof integrationGlyphs;
 
 const DEFAULT_SIZE = 16;
 const FALLBACK_FONT_RATIO = 0.55;
@@ -133,5 +139,22 @@ export const IntegrationIcon = ({ name, ...rest }: IntegrationIconProps) => {
     <Glyph glyph={glyph} {...rest} />
   ) : (
     <Fallback name={name} {...rest} />
+  );
+};
+
+interface ClientIconProps extends BrandIconBaseProps {
+  /** e.g. "claude", "vscode", "cursor", "codex", "mcp". */
+  client: ClientIconId;
+}
+
+export const ClientIcon = ({ client, ...rest }: ClientIconProps) => {
+  const glyph =
+    lookup(clientGlyphs, client) ??
+    lookup(harnessGlyphs, client) ??
+    lookup(integrationGlyphs, client);
+  return glyph ? (
+    <Glyph glyph={glyph} {...rest} />
+  ) : (
+    <Fallback name={client} {...rest} />
   );
 };

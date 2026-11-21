@@ -25,6 +25,8 @@ import {
   TOKEN_NAME_MAX,
   tokenAccessValidator,
 } from "./apiTokenModel";
+import { HANDOFF_TOOLS, mcpAccessOf } from "./handoffTools/index";
+import { hasCapability } from "./permissions";
 import { rateLimiter } from "./ratelimits";
 import { isTerminalSession } from "./threadModel";
 import { clearPendingReports } from "./workerReports";
@@ -117,6 +119,50 @@ export const endpoint = query({
   handler: async (ctx) => {
     await requireActive(ctx);
     return { url: mcpEndpointUrl() };
+  },
+});
+
+const toolViewValidator = v.object({
+  name: v.string(),
+  title: v.string(),
+  description: v.string(),
+  area: v.string(),
+  /** `read`: any token. `write`: a read-and-write token. `app`: Handoff UI only. */
+  access: v.union(v.literal("read"), v.literal("write"), v.literal("app")),
+  destructive: v.boolean(),
+  /** Whether the member's role holds the tool's capability. */
+  allowed: v.boolean(),
+});
+
+/**
+ * The Handoff MCP server's tools for member tokens, in registry order, with
+ * how far a token reaches each and whether the signed-in member's role
+ * allows it (Settings > MCP server). Names and descriptions only: the same
+ * text tools/list gives a client.
+ */
+export const tools = query({
+  args: {},
+  returns: v.array(toolViewValidator),
+  handler: async (ctx) => {
+    const { permissions } = await requireActive(ctx);
+    const views: Infer<typeof toolViewValidator>[] = [];
+    for (const tool of HANDOFF_TOOLS) {
+      const access = mcpAccessOf(tool);
+      if (access) {
+        views.push({
+          name: tool.name,
+          title: tool.title,
+          description: tool.description,
+          area: tool.area,
+          access,
+          destructive: tool.annotations.destructiveHint,
+          allowed:
+            tool.capability === "member" ||
+            hasCapability(permissions, tool.capability),
+        });
+      }
+    }
+    return views;
   },
 });
 

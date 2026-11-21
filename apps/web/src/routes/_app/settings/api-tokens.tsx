@@ -1,45 +1,41 @@
-import { createFileRoute } from "@tanstack/react-router";
-import {
-  ApiTokenList,
-  apiTokensQuery,
-  CreateTokenButton,
-  McpConnectInfo,
-  mcpEndpointQuery,
-} from "#/components/settings/api-tokens.tsx";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ApiTokenList } from "#/components/settings/api-tokens.tsx";
 import {
   SettingsPage,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
+import { apiTokensQuery } from "#/lib/api-tokens.ts";
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/settings/api-tokens")({
   head: () => ({ meta: seo({ title: "API tokens" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(apiTokensQuery),
-      context.queryClient.ensureQueryData(mcpEndpointQuery),
-    ]),
+  loader: ({ context }) => context.queryClient.ensureQueryData(apiTokensQuery),
   component: ApiTokensPage,
 });
 
 function ApiTokensPage() {
   return (
     <SettingsPage
-      actions={<CreateTokenButton />}
-      description="Use this workspace from Claude Code or any MCP client. Tokens act as you, within what your role allows."
+      description={
+        <>
+          Personal tokens for Handoff's MCP server. Each one acts as you, within
+          what your role allows. To use one, see{" "}
+          <Link
+            className="text-primary underline-offset-3 hover:underline"
+            to="/settings/mcp-server"
+          >
+            Connect AI clients
+          </Link>
+          .
+        </>
+      }
       title="API tokens"
     >
       <SettingsSection
-        description="Only a token's first characters are shown after it's created."
+        description="A token's secret is shown once, when you create it. Afterwards only its first characters are."
         title="Your tokens"
       >
         <ApiTokenList />
-      </SettingsSection>
-      <SettingsSection
-        description="Paste the command with your token to add Handoff as an MCP server."
-        title="Connect a client"
-      >
-        <McpConnectInfo />
       </SettingsSection>
     </SettingsPage>
   );

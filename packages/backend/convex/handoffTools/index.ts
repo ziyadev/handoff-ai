@@ -45,6 +45,23 @@ const BY_NAME = new Map(
 export const toolByName = (name: string): AnyHandoffTool | undefined =>
   BY_NAME.get(name);
 
+/** How a member token reaches a tool over MCP (null: not an MCP tool). */
+export type McpToolAccess = "read" | "write" | "app";
+
+/**
+ * `read`: any member token. `write`: a read-and-write token. `app`: never
+ * over MCP (always-ask tools need a person in the Handoff UI).
+ */
+export const mcpAccessOf = (tool: AnyHandoffTool): McpToolAccess | null => {
+  if (!tool.surfaces.includes("mcp")) {
+    return null;
+  }
+  if (tool.kind === "read") {
+    return "read";
+  }
+  return tool.approval === "always-ask" ? "app" : "write";
+};
+
 export const requireTool = (name: string): AnyHandoffTool => {
   const tool = BY_NAME.get(name);
   if (!tool) {

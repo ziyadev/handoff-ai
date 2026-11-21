@@ -8,7 +8,7 @@ import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
-import { CommandBlock } from "#/components/settings/api-tokens.tsx";
+import { CodeBlock } from "#/components/settings/code-block.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { errorMessage } from "#/lib/repositories.ts";
 import { seo } from "#/lib/seo.ts";
@@ -106,7 +106,11 @@ function RevealSecretPage() {
             Paste it into the sender's webhook settings now. It won't be shown
             again: if you lose it, rotate the secret from the source.
           </p>
-          <CommandBlock label="Copy secret" text={state.secret} />
+          <CodeBlock
+            copyLabel="Copy secret"
+            label="Signing secret"
+            text={state.secret}
+          />
           <div>
             <BackToSources />
           </div>

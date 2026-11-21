@@ -37,6 +37,7 @@ import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsMcpServerRouteImport } from './routes/_app/settings/mcp-server'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings/members'
 import { Route as AppSettingsPermissionsRouteImport } from './routes/_app/settings/permissions'
 import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settings/preferences'
@@ -188,6 +189,11 @@ const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsMcpServerRoute = AppSettingsMcpServerRouteImport.update({
+  id: '/mcp-server',
+  path: '/mcp-server',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsMembersRoute = AppSettingsMembersRouteImport.update({
   id: '/members',
   path: '/members',
@@ -264,6 +270,7 @@ export interface FileRoutesByFullPath {
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
@@ -302,6 +309,7 @@ export interface FileRoutesByTo {
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/settings/members': typeof AppSettingsMembersRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
@@ -343,6 +351,7 @@ export interface FileRoutesById {
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
   '/_app/settings/permissions': typeof AppSettingsPermissionsRoute
   '/_app/settings/preferences': typeof AppSettingsPreferencesRoute
@@ -384,6 +393,7 @@ export interface FileRouteTypes {
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/mcp-server'
     | '/settings/members'
     | '/settings/permissions'
     | '/settings/preferences'
@@ -422,6 +432,7 @@ export interface FileRouteTypes {
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/mcp-server'
     | '/settings/members'
     | '/settings/permissions'
     | '/settings/preferences'
@@ -462,6 +473,7 @@ export interface FileRouteTypes {
     | '/_app/sessions/$sessionId'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
+    | '/_app/settings/mcp-server'
     | '/_app/settings/members'
     | '/_app/settings/permissions'
     | '/_app/settings/preferences'
@@ -689,6 +701,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAppearanceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/mcp-server': {
+      id: '/_app/settings/mcp-server'
+      path: '/mcp-server'
+      fullPath: '/settings/mcp-server'
+      preLoaderRoute: typeof AppSettingsMcpServerRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/members': {
       id: '/_app/settings/members'
       path: '/members'
@@ -765,6 +784,7 @@ declare module '@tanstack/react-router' {
 interface AppSettingsRouteChildren {
   AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsMcpServerRoute: typeof AppSettingsMcpServerRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
   AppSettingsPermissionsRoute: typeof AppSettingsPermissionsRoute
   AppSettingsPreferencesRoute: typeof AppSettingsPreferencesRoute
@@ -777,6 +797,7 @@ interface AppSettingsRouteChildren {
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsMcpServerRoute: AppSettingsMcpServerRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
   AppSettingsPermissionsRoute: AppSettingsPermissionsRoute,
   AppSettingsPreferencesRoute: AppSettingsPreferencesRoute,

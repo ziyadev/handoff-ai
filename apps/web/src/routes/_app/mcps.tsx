@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { PlugIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -518,7 +518,19 @@ function IntegrationsPage() {
 
   return (
     <AppPage
-      subtitle="MCP servers your agents can call as tools. Connect once, use them in every thread."
+      subtitle={
+        <>
+          MCP servers your agents can call as tools. Connect once, use them in
+          every thread. To use Handoff from your own AI client instead, see{" "}
+          <Link
+            className="text-primary underline-offset-3 hover:underline"
+            to="/settings/mcp-server"
+          >
+            Connect AI clients
+          </Link>
+          .
+        </>
+      }
       title="MCPs"
     >
       <div className="mb-5 flex flex-wrap items-center gap-2">

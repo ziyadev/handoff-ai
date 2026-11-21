@@ -2,6 +2,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import {
   Building2Icon,
+  CableIcon,
   KeyRoundIcon,
   PaletteIcon,
   ShieldCheckIcon,
@@ -52,6 +53,7 @@ export const settingsNavGroups: SettingsNavGroup[] = [
       { label: "Members", icon: UsersIcon, to: "/settings/members" },
       { label: "Permissions", icon: ShieldIcon, to: "/settings/permissions" },
       { label: "API tokens", icon: KeyRoundIcon, to: "/settings/api-tokens" },
+      { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
   },
 ];
