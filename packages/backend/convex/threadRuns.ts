@@ -8,6 +8,11 @@ import {
   internalQuery,
 } from "./_generated/server";
 import {
+  containerSizeValidator,
+  largerContainerSize,
+  resolveContainerSize,
+} from "./containerSizes";
+import {
   createPullRequest,
   getPullRequest,
   installationToken,
@@ -163,6 +168,8 @@ const runTargetValidator = v.object({
   branch: v.string(),
   prompt: v.string(),
   workerPermissionMode: workerPermissionModeValidator,
+  /** Container size: the role's, at least the repo's sandbox size. */
+  instance: containerSizeValidator,
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -174,11 +181,6 @@ const runTargetValidator = v.object({
     defaultBranch: v.string(),
     githubRepoId: v.number(),
     installationId: v.number(),
-    instance: v.union(
-      v.literal("basic"),
-      v.literal("standard-1"),
-      v.literal("standard-2")
-    ),
     snapshotKey: v.optional(v.string()),
     secrets: v.array(v.object({ name: v.string(), valueEnc: v.string() })),
   }),
@@ -254,6 +256,10 @@ const loadTarget = async (
     agentKey: session.agentKey,
     branch,
     permission: role.permission,
+    instance: largerContainerSize(
+      resolveContainerSize(role.containerSize),
+      INSTANCE_BY_SIZE[repository.sandboxSize]
+    ),
     workerPermissionMode: workerPermissionMode(
       await threadPermissionOf(ctx, thread)
     ),
@@ -272,7 +278,6 @@ const loadTarget = async (
       defaultBranch: repository.defaultBranch,
       githubRepoId: repository.githubRepoId,
       installationId: installation.installationId,
-      instance: INSTANCE_BY_SIZE[repository.sandboxSize],
       snapshotKey: repository.snapshot?.snapshotKey,
       secrets: secrets.map(({ name, valueEnc }) => ({ name, valueEnc })),
     },
@@ -438,7 +443,7 @@ export const startSessionRun = internalAction({
         prompt, // workerMcp: target.prompt + MCP line
         mcpServers: mcp.servers, // workerMcp
         permissionMode: target.workerPermissionMode,
-        instance: target.repo.instance,
+        instance: target.instance,
       });
       await ctx.runMutation(internal.threadRuns.markStarted, {
         sessionId,

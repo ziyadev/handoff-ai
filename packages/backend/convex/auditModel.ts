@@ -1,5 +1,6 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import { AUDIT_LOG_DAYS, DAY_MS } from "./retention";
 
 // Workspace audit log (docs/handoff-mcp-design.md section 3, "Audit trail"):
 // one row per Handoff tool write and per denied or failed tool call. Pure
@@ -52,7 +53,7 @@ export const auditLogFields = {
   error: v.optional(v.string()),
 };
 
-/** Days an audit row is kept (auditLog.sweep). */
-export const AUDIT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+/** How long an audit row is kept (auditLog.sweep; retention.ts). */
+export const AUDIT_RETENTION_MS = AUDIT_LOG_DAYS * DAY_MS;
 /** Max serialized size of `before`/`after` each. */
 export const AUDIT_SNAPSHOT_MAX = 2048;

@@ -134,6 +134,8 @@ export const runEventArgs = {
   ),
   /** `suspended` only: manual (asked for) or idle (30 min watchdog). */
   reason: v.optional(v.union(v.literal("manual"), v.literal("idle"))),
+  /** `suspended` only: when its workspace snapshot was written; absent = none. */
+  snapshotSavedAt: v.optional(v.number()),
   /** `remote-control-started` only: the claude.ai session URL. */
   url: v.optional(v.string()),
   /** `remote-control-ended` only: the rotated login couldn't be read back. */
@@ -165,6 +167,7 @@ export interface RunEvent {
   remoteControlReason?: RemoteControlEndReason;
   result?: RunResult;
   sessionId: string;
+  snapshotSavedAt?: number;
   url?: string;
   userId: string;
 }
@@ -341,6 +344,15 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
   const reason = event === "suspended" && oneOf(SUSPEND_REASONS, value.reason);
   if (reason) {
     parsed.reason = reason;
+  }
+  const { snapshotSavedAt } = value;
+  const savedAtValid =
+    event === "suspended" &&
+    typeof snapshotSavedAt === "number" &&
+    Number.isFinite(snapshotSavedAt) &&
+    snapshotSavedAt > 0;
+  if (savedAtValid) {
+    parsed.snapshotSavedAt = snapshotSavedAt;
   }
   if (event === "remote-control-started") {
     if (!isRemoteControlUrl(value.url)) {

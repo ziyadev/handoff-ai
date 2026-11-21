@@ -1,5 +1,6 @@
 import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
+import { CLOSED_SIGNAL_DAYS, DAY_MS, SIGNAL_EVENT_DAYS } from "./retention";
 
 // Shared model for signals (docs/signals-design.md): inbound events from
 // webhooks and vendor integrations, stored, grouped by fingerprint, matched
@@ -26,9 +27,9 @@ export const GROUP_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const LAST_EVENT_THROTTLE_MS = 60 * 1000;
 /** Generic webhook signature timestamp tolerance. */
 export const SIGNATURE_TOLERANCE_MS = 5 * 60 * 1000;
-/** Retention: events (append-only log) and closed signals. */
-export const EVENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const CLOSED_SIGNAL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+/** Retention (retention.ts): events (append-only log) and closed signals. */
+export const EVENT_TTL_MS = SIGNAL_EVENT_DAYS * DAY_MS;
+export const CLOSED_SIGNAL_TTL_MS = CLOSED_SIGNAL_DAYS * DAY_MS;
 export const MAX_MATCH_CLAUSES = 8;
 export const MAX_IN_VALUES = 20;
 export const MAX_ATTRIBUTES = 40;
@@ -444,6 +445,13 @@ const signalViewFields = {
   decision: decisionValidator,
   dispatch: dispatchValidator,
   threadId: v.optional(v.id("threads")),
+  /** Resolved / ignored: when it was closed (its `statusChangedAt`). */
+  closedAt: v.optional(v.number()),
+  /**
+   * Resolved / ignored: when the retention sweep deletes it (last seen +
+   * CLOSED_SIGNAL_DAYS; a closed signal isn't seen again).
+   */
+  deletesAt: v.optional(v.number()),
 };
 /** A row of `signals.list` (no payload). */
 export const signalViewValidator = v.object(signalViewFields);

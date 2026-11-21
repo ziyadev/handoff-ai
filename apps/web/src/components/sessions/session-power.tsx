@@ -1,12 +1,14 @@
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useCallback, useState } from "react";
+import { RetentionText } from "#/components/retention-text.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import type { SessionControl } from "#/lib/sessions.ts";
+import { historyNote, workspaceNote } from "#/lib/retention.ts";
+import type { SessionControl, SuspendedInfo } from "#/lib/sessions.ts";
 import { suspendedNote } from "#/lib/sessions.ts";
 import { useNow } from "#/lib/signals.ts";
 
@@ -76,15 +78,44 @@ export const SessionPowerButton = ({
 };
 
 /** Muted "Paused · workspace saved · 3m" line for a suspended session. */
-export const SuspendedNote = ({
-  suspended,
-}: {
-  suspended: { at?: number; reason?: "manual" | "idle" };
-}) => {
+export const SuspendedNote = ({ suspended }: { suspended: SuspendedInfo }) => {
   const now = useNow();
+  const { snapshotExpiresAt } = suspended;
+  const expiry =
+    snapshotExpiresAt === undefined
+      ? null
+      : workspaceNote(snapshotExpiresAt, now);
   return (
-    <p className="text-fg-3 shrink-0 border-b px-6 py-2 text-xs max-sm:px-4">
-      {suspendedNote(suspended, now)}
+    <div className="text-fg-3 shrink-0 border-b px-6 py-2 text-xs max-sm:px-4">
+      <p>
+        {suspendedNote(suspended, now)}
+        {expiry ? (
+          <>
+            {" · "}
+            <RetentionText note={expiry} />
+          </>
+        ) : null}
+      </p>
+      {expiry ? (
+        <p className="mt-1">
+          When it expires, resuming starts from the last pushed branch, so
+          unpushed changes and installed dependencies are gone.
+        </p>
+      ) : null}
+    </div>
+  );
+};
+
+/** Conversation-history expiry; shown only when close or already past. */
+export const HistoryExpiryNote = ({ expiresAt }: { expiresAt?: number }) => {
+  const now = useNow();
+  const note = expiresAt === undefined ? null : historyNote(expiresAt, now);
+  if (!note) {
+    return null;
+  }
+  return (
+    <p className="shrink-0 border-b px-6 py-2 text-xs max-sm:px-4">
+      <RetentionText note={note} />
     </p>
   );
 };

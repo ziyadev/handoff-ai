@@ -146,6 +146,13 @@ export const suspendedNote = (
 export const isEnded = (state: SessionState) =>
   state === "finished" || state === "failed";
 
+/** A paused session: when, why, and when its saved workspace expires. */
+export interface SuspendedInfo {
+  at?: number;
+  reason?: "manual" | "idle";
+  snapshotExpiresAt?: number;
+}
+
 /** One session as the session views render it. */
 export interface SessionSummary {
   /** Agent display name ("Fixer"). */
@@ -171,9 +178,11 @@ export interface SessionSummary {
   role: string;
   roleId: string;
   state: SessionState;
-  suspended?: { at?: number; reason?: "manual" | "idle" };
+  suspended?: SuspendedInfo;
   task: string;
   thread: { id: string; key: string; title: string };
+  /** When the conversation history is deleted; absent when not tracked. */
+  transcriptExpiresAt?: number;
   updatedAt: number;
 }
 
@@ -223,8 +232,13 @@ export const toSessionSummary = (
   remoteControl: view.remoteControl,
   suspended:
     view.state === "suspended"
-      ? { at: view.suspendedAt, reason: view.suspendReason }
+      ? {
+          at: view.suspendedAt,
+          reason: view.suspendReason,
+          snapshotExpiresAt: view.snapshotExpiresAt,
+        }
       : undefined,
+  transcriptExpiresAt: view.transcriptExpiresAt,
   driver: toDriver(view.driver, members),
   endReason: view.endReason,
   error: view.error

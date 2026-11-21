@@ -1,4 +1,5 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import type { ContainerSize } from "@handoff/backend/convex/containerSizes";
 import type { LiveHarnessId } from "@handoff/backend/convex/harnessProtocol";
 import { LIVE_HARNESS_IDS } from "@handoff/backend/convex/harnessProtocol";
 import type {
@@ -65,7 +66,7 @@ export type AgentRoleInput = Pick<
   | "orchestratorId"
   | "permission"
   | "purpose"
->;
+> & { containerSize?: ContainerSize };
 
 /** Error codes the team mutations throw (`ConvexError({ code, message })`). */
 export type TeamErrorCode =

@@ -33,6 +33,7 @@ import {
   isSelfDriver,
 } from "#/components/sessions/session-parts.tsx";
 import {
+  HistoryExpiryNote,
   SessionPowerButton,
   SuspendedNote,
   usePowerToggle,
@@ -599,6 +600,7 @@ const SessionBody = ({
       {session.suspended ? (
         <SuspendedNote suspended={session.suspended} />
       ) : null}
+      <HistoryExpiryNote expiresAt={session.transcriptExpiresAt} />
       {session.runs && session.runs.length > 1 && onSelectRun ? (
         <RunSwitcher onSelectRun={onSelectRun} runs={session.runs} />
       ) : null}

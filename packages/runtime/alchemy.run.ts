@@ -2,6 +2,10 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import {
+  SESSION_SNAPSHOT_DAYS,
+  SESSION_TRANSCRIPT_DAYS,
+} from "../backend/convex/retention.ts";
 import type {
   LoginSession,
   RepoPrep,
@@ -17,14 +21,17 @@ import type {
  * exposed to the class as `ctx.container.images.Harness`.
  */
 const DAY_S = 24 * 60 * 60;
-/** Suspended sessions older than this resume from a fresh clone instead. */
-const SESSION_SNAPSHOT_MAX_AGE_S = 30 * DAY_S;
+/**
+ * Suspended sessions older than this resume from a fresh clone instead.
+ * From the backend's retention.ts, which the web app shows as expiry.
+ */
+const SESSION_SNAPSHOT_MAX_AGE_S = SESSION_SNAPSHOT_DAYS * DAY_S;
 /**
  * Worker CLI transcripts (`session-transcripts/v1/...`), rewritten after
  * every turn: kept this long after the last write (the conversation a
- * restarted session reattaches to).
+ * restarted session reattaches to). From retention.ts too.
  */
-const SESSION_TRANSCRIPT_MAX_AGE_S = 180 * DAY_S;
+const SESSION_TRANSCRIPT_MAX_AGE_S = SESSION_TRANSCRIPT_DAYS * DAY_S;
 
 export const Harness = Cloudflare.Container("Harness", {
   schedulingPolicy: "durable_object",

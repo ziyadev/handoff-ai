@@ -9,6 +9,7 @@ import {
 import { useCallback } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { RetentionText } from "#/components/retention-text.tsx";
 import {
   DriverLabel,
   SessionStateChip,
@@ -23,8 +24,10 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { harnessIconId } from "#/lib/models.ts";
-import type { SessionSummary } from "#/lib/sessions.ts";
+import { workspaceNote } from "#/lib/retention.ts";
+import type { SessionSummary, SuspendedInfo } from "#/lib/sessions.ts";
 import { sessionDisplay } from "#/lib/sessions.ts";
+import { useNow } from "#/lib/signals.ts";
 
 /** Wide-table columns (container ≥ 3xl): avatar · agent/thread · state · harness/branch · cost · menu. */
 export const SESSION_COLUMNS =
@@ -72,6 +75,20 @@ const RowMenu = ({
     </DropdownMenuContent>
   </DropdownMenu>
 );
+
+/** "Workspace kept 23 more days" under a paused session. */
+const WorkspaceExpiry = ({ suspended }: { suspended?: SuspendedInfo }) => {
+  const now = useNow();
+  const expiresAt = suspended?.snapshotExpiresAt;
+  if (expiresAt === undefined) {
+    return null;
+  }
+  return (
+    <p className="mt-0.5 truncate text-xs">
+      <RetentionText note={workspaceNote(expiresAt, now)} />
+    </p>
+  );
+};
 
 /**
  * One worker session. Narrow: avatar beside a stacked card with the cost
@@ -140,6 +157,7 @@ export const SessionRow = ({
           {" · "}
           {session.lastActivity}
         </p>
+        <WorkspaceExpiry suspended={session.suspended} />
       </div>
 
       <p className="text-fg-2 text-right text-sm leading-5 tabular-nums @3xl:col-start-5 @3xl:row-start-1 @3xl:leading-normal">

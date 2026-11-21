@@ -107,6 +107,9 @@ const roleFields = async (
   if (patch.color !== undefined) {
     fields.color = patch.color;
   }
+  if (patch.containerSize !== undefined) {
+    fields.containerSize = patch.containerSize;
+  }
   return fields;
 };
 

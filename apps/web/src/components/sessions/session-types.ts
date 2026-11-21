@@ -1,6 +1,6 @@
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import type { RemoteControlTarget } from "#/lib/remote-control.ts";
-import type { SessionControl } from "#/lib/sessions.ts";
+import type { SessionControl, SuspendedInfo } from "#/lib/sessions.ts";
 import type {
   Participant,
   ParticipantColor,
@@ -66,12 +66,14 @@ export interface SessionSheetData {
   sessionId?: string;
   state: { label: string; tone: PipTone };
   /** Set while the session is suspended (workspace saved). */
-  suspended?: { at?: number; reason?: "manual" | "idle" };
+  suspended?: SuspendedInfo;
   /** What the worker was asked to do. */
   task?: string;
   /** Present when the sheet is opened outside its thread. */
   thread?: { id: string; key: string; title: string };
   transcript: SessionItem[];
+  /** When the conversation history is deleted; absent when not tracked. */
+  transcriptExpiresAt?: number;
 }
 
 /** One run of a worker, for the sheet's run switcher. */

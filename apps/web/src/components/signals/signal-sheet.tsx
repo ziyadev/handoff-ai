@@ -1,5 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import { SIGNAL_EVENT_DAYS } from "@handoff/backend/convex/retention";
 import { agentDisplayName } from "@handoff/backend/convex/threadModel";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -28,6 +29,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { RetentionText } from "#/components/retention-text.tsx";
 import {
   DecisionOutcome,
   SeverityBadge,
@@ -49,6 +51,7 @@ import {
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { deletionNote } from "#/lib/retention.ts";
 import type {
   RuleSnapshot,
   SignalDetail,
@@ -66,6 +69,7 @@ import {
   signalQuery,
   sourceLabel,
   useCanTriageSignals,
+  useNow,
   useSetSignalStatus,
 } from "#/lib/signals.ts";
 import { orchestratorBySlugQuery, orchestratorsQuery } from "#/lib/team.ts";
@@ -534,6 +538,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
     [signal.payloadExcerpt]
   );
   const attributes = Object.entries(signal.attributes);
+  const now = useNow();
   return (
     <>
       <div className="flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-4">
@@ -571,7 +576,15 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
 
         <dl className="mt-4 grid grid-cols-[112px_minmax(0,1fr)] gap-y-0.5 text-sm">
           <Property icon={CircleCheckIcon} label="Status">
-            <SignalStatusLabel status={signal.status} />
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <SignalStatusLabel status={signal.status} />
+              {signal.deletesAt === undefined ? null : (
+                <RetentionText
+                  className="text-xs"
+                  note={deletionNote(signal.deletesAt, now)}
+                />
+              )}
+            </span>
           </Property>
           <Property icon={GaugeIcon} label="Severity">
             <SeverityBadge severity={signal.severity} />
@@ -649,6 +662,9 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
           title="Recent events"
         >
           <RecentEvents events={signal.recentEvents} />
+          <p className="text-fg-3 mt-2 text-xs">
+            Raw events are kept for {SIGNAL_EVENT_DAYS} days
+          </p>
         </SheetSection>
 
         {attributes.length > 0 ? (

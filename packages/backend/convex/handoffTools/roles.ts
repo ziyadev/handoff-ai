@@ -7,6 +7,7 @@ import {
   rulesAssigningRole,
   updateRole,
 } from "../agentRoles";
+import { resolveContainerSize } from "../containerSizes";
 import {
   HARNESS_DEFAULT_MODEL,
   isHarnessModel,
@@ -87,6 +88,7 @@ const roleSummary = (
   permission: role.permission,
   approvalGates: role.approvals,
   budgetPerSessionUsd: role.budgetPerSessionUsd,
+  containerSize: resolveContainerSize(role.containerSize),
   integrations: role.integrationIds,
   repos: reposForRole(repos, role),
   revision: role.revision,

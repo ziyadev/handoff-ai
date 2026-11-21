@@ -1,4 +1,5 @@
 import { env } from "./_generated/server";
+import type { ContainerSize } from "./containerSizes";
 import type {
   Account,
   AttemptError,
@@ -409,7 +410,8 @@ export interface RunStart {
   /** Installation token scoped to the repository (never stored). */
   gitToken: string;
   harnessId: LiveHarnessId;
-  instance: PrepInstance;
+  /** Container size of the session (the role's, at least the repo's). */
+  instance: ContainerSize;
   /** Workspace MCP servers with fresh bearer tokens (workerMcp.ts). */
   mcpServers?: WorkerMcpServer[];
   model?: string;

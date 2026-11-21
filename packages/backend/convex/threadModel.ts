@@ -818,6 +818,18 @@ export const sessionFields = {
   /** Set while `state` is `suspended` (cleared on resume). */
   suspendedAt: v.optional(v.number()),
   suspendReason: v.optional(suspendReasonValidator),
+  /**
+   * When the runtime wrote the workspace snapshot a suspended session
+   * resumes from (its `suspended` callback; absent = none). Unlike
+   * `suspendedAt` it survives failed resumes. Kept SESSION_SNAPSHOT_DAYS.
+   */
+  snapshotSavedAt: v.optional(v.number()),
+  /**
+   * When the worker's CLI conversation was last saved to R2 (Claude Code:
+   * after each turn and when Remote Control ends). Kept
+   * SESSION_TRANSCRIPT_DAYS from then (retention.ts).
+   */
+  transcriptSavedAt: v.optional(v.number()),
   /** Who paused it (`manual` only): the orchestrator can't wake it. */
   suspendedBy: v.optional(v.string()),
   error: v.optional(v.string()),

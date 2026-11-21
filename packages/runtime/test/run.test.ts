@@ -108,6 +108,7 @@ describe("run request validation", () => {
     ["prompt", "x".repeat(40_000)],
     ["gitToken", "has space"],
     ["instance", "huge"],
+    ["instance", "lite"],
     ["env", { "bad-name": "x" }],
     // Another org's snapshot, or a path escape.
     ["snapshotKey", "repo-snapshots/v1/org_2/repo1/prep1.tar.zst"],

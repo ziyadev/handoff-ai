@@ -3,6 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { containerSizeValidator } from "./containerSizes";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import { mcpGrantValidator } from "./mcpGrants";
 import { slugify } from "./permissions";
@@ -176,6 +177,8 @@ export const agentRoleEditableFields = {
   /** Avatar icon and colour (roleLook.ts). Unset: the web derives them. */
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
+  /** Container size of its sessions (containerSizes.ts). Absent: `basic`. */
+  containerSize: v.optional(containerSizeValidator),
 };
 
 export const agentRoleFields = {
@@ -255,6 +258,7 @@ export const agentRolePatchValidator = v.object({
   budgetPerSessionUsd: v.optional(v.number()),
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
+  containerSize: v.optional(containerSizeValidator),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

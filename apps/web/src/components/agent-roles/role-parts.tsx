@@ -1,5 +1,10 @@
+import type { ContainerSize } from "@handoff/backend/convex/containerSizes";
+import {
+  CONTAINER_SIZE_SPECS,
+  DEFAULT_CONTAINER_SIZE,
+} from "@handoff/backend/convex/containerSizes";
 import type { LucideIcon } from "lucide-react";
-import { EyeIcon, GitPullRequestIcon, PencilIcon } from "lucide-react";
+import { CpuIcon, EyeIcon, GitPullRequestIcon, PencilIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -83,3 +88,15 @@ export const IntegrationList = ({
     ))}
   </ul>
 );
+
+/** Compact machine size chip: "Standard 3 · 2 vCPU · 8 GB". */
+export const MachineChip = ({ size }: { size?: ContainerSize }) => {
+  const spec = CONTAINER_SIZE_SPECS[size ?? DEFAULT_CONTAINER_SIZE];
+  return (
+    <Badge title={spec.hint}>
+      <CpuIcon aria-hidden="true" />
+      <span className="sr-only">Machine: </span>
+      {spec.label} · {spec.vcpu} · {spec.memory}
+    </Badge>
+  );
+};

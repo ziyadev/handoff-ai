@@ -1,3 +1,5 @@
+import type { ContainerSize } from "@handoff/backend/convex/containerSizes";
+import { DEFAULT_CONTAINER_SIZE } from "@handoff/backend/convex/containerSizes";
 import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
@@ -8,6 +10,7 @@ import {
   SheetForm,
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
+import { MachinePicker } from "#/components/agent-roles/machine-picker.tsx";
 import { RoleAvatar, RoleTile } from "#/components/agent-roles/role-avatar.tsx";
 import {
   harnessName,
@@ -96,6 +99,7 @@ const inputOf = (role: AgentRoleView): AgentRoleInput => ({
   approvals: role.approvals,
   icon: role.icon,
   color: role.color,
+  containerSize: role.containerSize ?? DEFAULT_CONTAINER_SIZE,
 });
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
@@ -409,6 +413,10 @@ const RoleForm = ({
       update({ [key]: event.target.value });
   const setBudget = (event: ChangeEvent<HTMLInputElement>) =>
     update({ budgetPerSessionUsd: event.target.valueAsNumber || 0 });
+  const setContainerSize = useCallback(
+    (containerSize: ContainerSize) => update({ containerSize }),
+    [update]
+  );
   const setPermission = useCallback(
     (permission: RolePermission) => update({ permission }),
     [update]
@@ -479,6 +487,18 @@ const RoleForm = ({
 
       <SheetSection title="Runs on">
         <RunsOnFields draft={draft} update={update} />
+      </SheetSection>
+
+      <SheetSection title="Machine">
+        <MachinePicker
+          describedBy={`${id}-machine-hint`}
+          onChange={setContainerSize}
+          value={draft.containerSize ?? DEFAULT_CONTAINER_SIZE}
+        />
+        <p className="text-fg-3 mt-1.5 text-xs" id={`${id}-machine-hint`}>
+          Bigger machines run builds and tests faster and cost more while
+          running. Give QA roles more and research roles less.
+        </p>
       </SheetSection>
 
       <SheetSection title="Permission level">

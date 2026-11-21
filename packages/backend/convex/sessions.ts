@@ -11,6 +11,10 @@ import { runErrorSummary, runLabel } from "./harnessModels";
 import { notifySessionFailed } from "./inboxNotify";
 import { budgetNotice, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
+import {
+  sessionSnapshotExpiresAt,
+  sessionTranscriptExpiresAt,
+} from "./retention";
 import type {
   RemoteControlEndReason,
   RunEvent,
@@ -104,6 +108,10 @@ const sessionViewValidator = v.object({
       current: v.boolean(),
     })
   ),
+  /** Suspended: when its saved workspace expires (retention.ts). */
+  snapshotExpiresAt: v.optional(v.number()),
+  /** When its saved CLI conversation expires (retention.ts). */
+  transcriptExpiresAt: v.optional(v.number()),
 });
 
 const LAST_ITEM_TEXT_MAX = 120;
@@ -172,8 +180,12 @@ const toView = async (
     return null;
   }
   const agent = await findAgent(ctx, owner._id, session.agentKey);
+  const snapshotExpiresAt = sessionSnapshotExpiresAt(session);
+  const transcriptExpiresAt = sessionTranscriptExpiresAt(session);
   return {
     ...session,
+    ...(snapshotExpiresAt === undefined ? {} : { snapshotExpiresAt }),
+    ...(transcriptExpiresAt === undefined ? {} : { transcriptExpiresAt }),
     thread: {
       _id: owner._id,
       key: threadKey(owner.number),
@@ -1363,6 +1375,8 @@ const applySuspended = async (ctx: MutationCtx, run: RunContext) => {
     state: "suspended",
     suspendedAt: session.suspendedAt ?? now,
     suspendReason: session.suspendReason ?? run.event.reason ?? "idle",
+    // Absent: this suspend left no snapshot (the resume clones).
+    snapshotSavedAt: run.event.snapshotSavedAt,
     updatedAt: now,
   });
 };
@@ -1659,6 +1673,28 @@ const applyRemoteControlStarted = async (ctx: MutationCtx, run: RunContext) => {
 };
 
 /** Applies a validated run callback; exported for tests. */
+/**
+ * The runtime uploads a Claude Code session's CLI conversation to R2 after
+ * every turn and when Remote Control ends (session.ts `saveTranscript`):
+ * these callbacks mark it saved (best effort there, approximate here).
+ */
+const markTranscriptSaved = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  event: RunEvent
+): Promise<void> => {
+  const saves =
+    session.harnessId === "claude-code" &&
+    (event.event === "turn-finished" ||
+      event.event === "remote-control-ended") &&
+    (event.cliSessionId ?? session.cliSessionId) !== undefined;
+  if (saves) {
+    await ctx.db.patch("sessions", session._id, {
+      transcriptSavedAt: Date.now(),
+    });
+  }
+};
+
 export const applyRunEventTo = async (
   ctx: MutationCtx,
   event: RunEvent
@@ -1699,6 +1735,7 @@ export const applyRunEventTo = async (
     session,
     thread,
   };
+  await markTranscriptSaved(ctx, session, event);
   switch (event.event) {
     case "started":
     case "items":

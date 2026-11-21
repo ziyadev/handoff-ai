@@ -132,6 +132,7 @@ export const toSessionSheetData = (
       state: session.state,
     }),
     suspended: session.suspended,
+    transcriptExpiresAt: session.transcriptExpiresAt,
     state: sessionDisplay(session),
     driver: session.driver,
   };

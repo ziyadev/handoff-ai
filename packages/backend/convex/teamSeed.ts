@@ -3,6 +3,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { NO_CAP_USD } from "./budgetModel";
+import type { ContainerSize } from "./containerSizes";
 import { HARNESS_DEFAULT_MODEL } from "./harnessModels";
 import { DEFAULT_ORCHESTRATOR_MODEL } from "./orchestratorModels";
 import type { RuleMatch } from "./signalModel";
@@ -129,6 +130,8 @@ interface SeedOrchestrator {
 interface SeedRole {
   approvals: ApprovalGate[];
   budgetPerSessionUsd: number;
+  /** Research/read-only: basic; coding: standard-1; builds/tests: larger. */
+  containerSize: ContainerSize;
   harnessId: "claude-code" | "cursor" | "github-copilot";
   instructions: string;
   integrationIds: string[];
@@ -377,6 +380,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["sentry", "posthog", "clickhouse", "github"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "basic",
     approvals: ["prod-queries"],
   },
   {
@@ -391,6 +395,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "standard-1",
     approvals: ["migrations", "pr-ready"],
   },
   {
@@ -406,6 +411,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "standard-2",
     approvals: [],
   },
   {
@@ -420,6 +426,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["posthog", "clickhouse"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "basic",
     approvals: ["prod-queries"],
   },
   {
@@ -435,6 +442,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github"],
     permission: "edit-code",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "standard-2",
     approvals: [],
   },
   {
@@ -450,6 +458,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "basic",
     approvals: [],
   },
   {
@@ -464,6 +473,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "basic",
     approvals: [],
   },
   {
@@ -479,6 +489,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github", "sentry", "posthog"],
     permission: "open-prs",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "standard-1",
     approvals: ["migrations", "prod-queries"],
   },
   {
@@ -493,6 +504,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     integrationIds: ["github", "posthog"],
     permission: "edit-code",
     budgetPerSessionUsd: NO_CAP_USD,
+    containerSize: "standard-3",
     approvals: [],
   },
 ];

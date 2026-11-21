@@ -5,15 +5,20 @@
  * Contract: docs/threads-runtime-design.md, "Runtime Worker: run sessions".
  */
 
+import type { ContainerSize } from "./container-sizes.ts";
+import {
+  CONTAINER_SIZES,
+  DEFAULT_CONTAINER_SIZE,
+  isContainerSize,
+} from "./container-sizes.ts";
 import type { McpServer } from "./mcp.ts";
 import { parseMcpServers } from "./mcp.ts";
 import { redact } from "./redact.ts";
-import type { Parsed, PrepInstance } from "./repo-prep-spec.ts";
+import type { Parsed } from "./repo-prep-spec.ts";
 import {
   AGENT_HOME,
   isGitHubCloneUrl,
   isSafeBranch,
-  PREP_INSTANCES,
   parseEnv,
   SNAPSHOT_DIRS,
   SNAPSHOT_PREFIX,
@@ -64,7 +69,8 @@ export interface RunStartInput extends Owner {
   /** GitHub installation token (write scope); "" = public clone, no push. */
   gitToken: string;
   harnessId: TokenHarnessId;
-  instance: PrepInstance;
+  /** Container size (the agent role's); missing or unknown = basic. */
+  instance: ContainerSize;
   /** Workspace MCP servers for the CLI (bearer headers are secrets). */
   mcpServers: McpServer[];
   model?: string;
@@ -172,6 +178,11 @@ export interface RunCallback {
   remoteControlReason?: RemoteControlEndReason;
   result?: RunResult;
   sessionId: string;
+  /**
+   * `suspended` only: when the workspace snapshot it resumes from was
+   * written (an older one when this suspend saved none); absent = none.
+   */
+  snapshotSavedAt?: number;
   /** `remote-control-started` only: the claude.ai session URL. */
   url?: string;
   userId: string;
@@ -322,15 +333,14 @@ const parseSnapshotKey = (
   return valid ? { ok: true, value } : fail("Invalid snapshotKey.");
 };
 
-const DEFAULT_INSTANCE: PrepInstance = "basic";
-
-const parseInstance = (value: unknown): Parsed<PrepInstance> => {
+/** A start's container size: missing = basic, unknown = rejected. */
+const parseContainerSize = (value: unknown): Parsed<ContainerSize> => {
   if (value === undefined || value === null) {
-    return { ok: true, value: DEFAULT_INSTANCE };
+    return { ok: true, value: DEFAULT_CONTAINER_SIZE };
   }
-  return (PREP_INSTANCES as readonly unknown[]).includes(value)
-    ? { ok: true, value: value as PrepInstance }
-    : fail(`instance must be one of ${PREP_INSTANCES.join(", ")}.`);
+  return isContainerSize(value)
+    ? { ok: true, value }
+    : fail(`instance must be one of ${CONTAINER_SIZES.join(", ")}.`);
 };
 
 /** Validates a `POST /run/start` body. */
@@ -373,7 +383,7 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   if (!isPromptText(record.prompt)) {
     return fail(`prompt must be 1-${MAX_PROMPT_LENGTH} characters.`);
   }
-  const instance = parseInstance(record.instance);
+  const instance = parseContainerSize(record.instance);
   if (!instance.ok) {
     return instance;
   }

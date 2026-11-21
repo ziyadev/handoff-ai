@@ -6,6 +6,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { closedSignalDeletesAt } from "./retention";
 import type { SignalActor } from "./signalAccess";
 import { requireSignalTriager, signalReader } from "./signalAccess";
 import type {
@@ -52,7 +53,16 @@ const toView = (
   names: Map<Id<"signalSources">, string>
 ): SignalView => {
   const { organizationId: _org, payloadExcerpt: _payload, ...fields } = doc;
-  return { ...fields, sourceName: names.get(doc.sourceId) ?? REMOVED_SOURCE };
+  const deletesAt = closedSignalDeletesAt(doc);
+  const closed =
+    deletesAt === undefined
+      ? {}
+      : { closedAt: doc.statusChangedAt ?? doc.lastSeenAt, deletesAt };
+  return {
+    ...fields,
+    ...closed,
+    sourceName: names.get(doc.sourceId) ?? REMOVED_SOURCE,
+  };
 };
 
 /** Signals of the active workspace, most recently seen first. */

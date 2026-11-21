@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { useCallback } from "react";
+import { RetentionText } from "#/components/retention-text.tsx";
 import {
   DecisionOutcome,
   SeverityBadge,
@@ -7,6 +8,7 @@ import {
   SourceIcon,
 } from "#/components/signals/signal-parts.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { deletionNote } from "#/lib/retention.ts";
 import type { SignalId, SignalView } from "#/lib/signals.ts";
 import { formatAgo, formatCount, sourceLabel } from "#/lib/signals.ts";
 
@@ -91,10 +93,15 @@ export const SignalRow = ({
           decision={signal.decision}
           routeTo={routeTo}
         />
-        <SignalStatusLabel
-          className="ml-auto @3xl:ml-0"
-          status={signal.status}
-        />
+        <div className="ml-auto flex flex-col items-end @3xl:ml-0 @3xl:items-start">
+          <SignalStatusLabel status={signal.status} />
+          {closed && signal.deletesAt !== undefined ? (
+            <RetentionText
+              className="text-xs"
+              note={deletionNote(signal.deletesAt, now)}
+            />
+          ) : null}
+        </div>
       </div>
     </li>
   );

@@ -158,8 +158,13 @@ const toSessionData = (
       : undefined,
     suspended:
       session?.state === "suspended"
-        ? { at: session.suspendedAt, reason: session.suspendReason }
+        ? {
+            at: session.suspendedAt,
+            reason: session.suspendReason,
+            snapshotExpiresAt: session.snapshotExpiresAt,
+          }
         : undefined,
+    transcriptExpiresAt: session?.transcriptExpiresAt,
     canDrive: current && agent.kind === "worker" && Boolean(session) && !ended,
     // A worker's run reads like it does in the runs list and /sessions
     // ("Stopped", "Idle"), not as the agent's coarser thread status.

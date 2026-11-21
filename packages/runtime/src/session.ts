@@ -45,6 +45,7 @@ import {
   runStreaming,
   runWithTimeout,
 } from "./container.ts";
+import type { ContainerSize } from "./container-sizes.ts";
 import type { EncryptedRecord } from "./crypto.ts";
 import { decryptRecord, encryptRecord, importKek } from "./crypto.ts";
 import type { Env } from "./env.ts";
@@ -98,7 +99,6 @@ import {
   transcriptSizeCommand,
   writeFileCommand,
 } from "./remote-control-spec.ts";
-import type { PrepInstance } from "./repo-prep-spec.ts";
 import {
   AGENT_HOME,
   cleanLog,
@@ -260,6 +260,8 @@ interface RemoteControlState {
 /** The workspace a suspend saved to R2 (restored by the next `prepare`). */
 interface SuspendSnapshot {
   key: string;
+  /** When it was written (R2 expires it SESSION_SNAPSHOT_DAYS later). */
+  savedAt?: number;
   /** The CLI transcript is in it: keep `cliSessionId` after the restore. */
   transcripts: boolean;
 }
@@ -286,7 +288,8 @@ interface SessionState {
   historySeed?: string;
   /** The running turn's prompt (off the queue), until the turn ends. */
   inFlight?: InFlightTurn;
-  instance: PrepInstance;
+  /** Container size from the start request: every (re)start uses it. */
+  instance: ContainerSize;
   lastActivityAt: number;
   model?: string;
   organizationId: string;
@@ -1023,9 +1026,11 @@ export class RunSession {
     if (!suspended) {
       return;
     }
+    const savedAt = suspended.suspendSnapshot?.savedAt;
     this.post(suspended, {
       event: "suspended",
       reason: after.suspendReason ?? reason,
+      ...(savedAt === undefined ? {} : { snapshotSavedAt: savedAt }),
     });
     if (after.resumeAfterSuspend) {
       this.wake(suspended);
@@ -1082,7 +1087,7 @@ export class RunSession {
         return;
       }
       await upload.complete();
-      return { key, transcripts: transcripts.length > 0 };
+      return { key, savedAt: Date.now(), transcripts: transcripts.length > 0 };
     } catch (error) {
       logWarning("run suspend snapshot failed:", errorMessage(error));
       await this.deleteSessionSnapshot(state);

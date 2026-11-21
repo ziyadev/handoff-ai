@@ -4,6 +4,7 @@ import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import {
   harnessName,
   IntegrationList,
+  MachineChip,
   modelName,
   PermissionBadge,
 } from "#/components/agent-roles/role-parts.tsx";
@@ -55,6 +56,7 @@ export const RoleCard = ({
     <p className="text-fg-2 line-clamp-2 min-h-[2lh] text-sm">{role.purpose}</p>
     <div className="flex flex-wrap items-center gap-2">
       <HarnessPill name={harnessName(role.harnessId)} />
+      <MachineChip size={role.containerSize} />
       <span className="ml-auto">
         <IntegrationList integrationIds={role.integrationIds} />
       </span>
