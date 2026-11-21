@@ -1,0 +1,280 @@
+import { v } from "convex/values";
+
+// The runtime Worker's harness-run callback (POST /harness/callback with
+// `kind: "run"`, docs/threads-runtime-design.md "Runtime Worker"). Hand-rolled
+// validation like repoPrepProtocol.ts: clamps text instead of rejecting so a
+// long tool output never drops a status update. Pure module.
+
+/** Run callbacks carry up to 50 transcript items; other callbacks stay at 16KB. */
+export const MAX_RUN_CALLBACK_BYTES = 64 * 1024;
+export const MAX_RUN_ITEMS = 50;
+
+const MAX_ID = 128;
+const MAX_TEXT = 4000;
+const MAX_TOOL = 128;
+const MAX_COMMAND = 2000;
+const MAX_RESULT_TEXT = 4096;
+const MAX_ERROR = 4000;
+const MAX_BRANCH = 255;
+const MAX_COUNT = 1_000_000_000;
+const MAX_COST = 10_000;
+const COMMIT_SHA = /^[0-9a-f]{7,40}$/u;
+const MAX_TURN_COMMITS = 20;
+const MAX_COMMIT_SUBJECT = 200;
+
+export const RUN_EVENTS = [
+  "started",
+  "items",
+  "turn-finished",
+  "failed",
+  "stopped",
+] as const;
+export type RunEventName = (typeof RUN_EVENTS)[number];
+
+export const runItemValidator = v.union(
+  v.object({ type: v.literal("thought"), text: v.string() }),
+  v.object({
+    type: v.literal("tool-call"),
+    tool: v.string(),
+    command: v.string(),
+  }),
+  v.object({
+    type: v.literal("tool-result"),
+    output: v.string(),
+    exitCode: v.optional(v.number()),
+  }),
+  v.object({ type: v.literal("message"), text: v.string() })
+);
+
+export type RunItem =
+  | { text: string; type: "thought" }
+  | { command: string; tool: string; type: "tool-call" }
+  | { exitCode?: number; output: string; type: "tool-result" }
+  | { text: string; type: "message" };
+
+export const turnCommitValidator = v.object({
+  sha: v.string(),
+  subject: v.string(),
+});
+
+export interface TurnCommit {
+  sha: string;
+  subject: string;
+}
+
+export const runResultValidator = v.object({
+  text: v.string(),
+  pushed: v.boolean(),
+  branch: v.optional(v.string()),
+  commitSha: v.optional(v.string()),
+  filesChanged: v.optional(v.number()),
+  additions: v.optional(v.number()),
+  deletions: v.optional(v.number()),
+  costUsd: v.optional(v.number()),
+  newCommits: v.optional(v.array(turnCommitValidator)),
+  turnFilesChanged: v.optional(v.number()),
+  turnAdditions: v.optional(v.number()),
+  turnDeletions: v.optional(v.number()),
+});
+
+export interface RunResult {
+  /** Cumulative diff vs the base branch. */
+  additions?: number;
+  branch?: string;
+  /** Work branch HEAD (newer runtimes: only when the turn added commits). */
+  commitSha?: string;
+  /** Cost of this turn (added to the session, agent and thread). */
+  costUsd?: number;
+  deletions?: number;
+  filesChanged?: number;
+  /** Commits this turn added, newest first; absent from older runtimes. */
+  newCommits?: TurnCommit[];
+  pushed: boolean;
+  text: string;
+  /** This turn's own diff (with `newCommits`). */
+  turnAdditions?: number;
+  turnDeletions?: number;
+  turnFilesChanged?: number;
+}
+
+export const runEventArgs = {
+  organizationId: v.string(),
+  userId: v.string(),
+  sessionId: v.string(),
+  event: v.union(
+    v.literal("started"),
+    v.literal("items"),
+    v.literal("turn-finished"),
+    v.literal("failed"),
+    v.literal("stopped")
+  ),
+  cliSessionId: v.optional(v.string()),
+  items: v.optional(v.array(runItemValidator)),
+  result: v.optional(runResultValidator),
+  error: v.optional(v.string()),
+};
+
+export interface RunEvent {
+  cliSessionId?: string;
+  error?: string;
+  event: RunEventName;
+  items?: RunItem[];
+  organizationId: string;
+  result?: RunResult;
+  sessionId: string;
+  userId: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const id = (value: unknown) =>
+  typeof value === "string" && value.length > 0 && value.length <= MAX_ID
+    ? value
+    : undefined;
+
+const clip = (value: unknown, max: number) =>
+  typeof value === "string" ? value.slice(0, max) : undefined;
+
+const count = (value: unknown, max: number) =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= 0 &&
+  value <= max
+    ? value
+    : undefined;
+
+const oneOf = <T extends string>(values: readonly T[], value: unknown) =>
+  values.find((candidate) => candidate === value);
+
+export const isRunCallback = (value: unknown) =>
+  isRecord(value) && value.kind === "run";
+
+const parseItem = (raw: unknown): RunItem | null => {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  switch (raw.type) {
+    case "thought": {
+      const text = clip(raw.text, MAX_TEXT);
+      return text ? { type: "thought", text } : null;
+    }
+    case "tool-call": {
+      const tool = clip(raw.tool, MAX_TOOL);
+      return tool
+        ? {
+            type: "tool-call",
+            tool,
+            command: clip(raw.command, MAX_COMMAND) ?? "",
+          }
+        : null;
+    }
+    case "tool-result": {
+      const exitCode =
+        typeof raw.exitCode === "number" && Number.isInteger(raw.exitCode)
+          ? raw.exitCode
+          : undefined;
+      return {
+        type: "tool-result",
+        output: clip(raw.output, MAX_TEXT) ?? "",
+        ...(exitCode === undefined ? {} : { exitCode }),
+      };
+    }
+    case "message": {
+      const text = clip(raw.text, MAX_TEXT);
+      return text ? { type: "message", text } : null;
+    }
+    default:
+      return null;
+  }
+};
+
+const parseCommits = (raw: unknown): TurnCommit[] | undefined => {
+  if (!Array.isArray(raw)) {
+    return;
+  }
+  const commits: TurnCommit[] = [];
+  for (const entry of raw.slice(0, MAX_TURN_COMMITS)) {
+    if (
+      isRecord(entry) &&
+      typeof entry.sha === "string" &&
+      COMMIT_SHA.test(entry.sha)
+    ) {
+      commits.push({
+        sha: entry.sha,
+        subject: clip(entry.subject, MAX_COMMIT_SUBJECT)?.trim() ?? "",
+      });
+    }
+  }
+  return commits;
+};
+
+const parseResult = (raw: unknown): RunResult | undefined => {
+  if (!isRecord(raw)) {
+    return;
+  }
+  const branch = clip(raw.branch, MAX_BRANCH)?.trim();
+  const commitSha =
+    typeof raw.commitSha === "string" && COMMIT_SHA.test(raw.commitSha)
+      ? raw.commitSha
+      : undefined;
+  const result: RunResult = {
+    text: clip(raw.text, MAX_RESULT_TEXT) ?? "",
+    pushed: raw.pushed === true,
+  };
+  const fields = {
+    branch: branch || undefined,
+    commitSha,
+    filesChanged: count(raw.filesChanged, MAX_COUNT),
+    additions: count(raw.additions, MAX_COUNT),
+    deletions: count(raw.deletions, MAX_COUNT),
+    costUsd: count(raw.costUsd, MAX_COST),
+    newCommits: parseCommits(raw.newCommits),
+    turnFilesChanged: count(raw.turnFilesChanged, MAX_COUNT),
+    turnAdditions: count(raw.turnAdditions, MAX_COUNT),
+    turnDeletions: count(raw.turnDeletions, MAX_COUNT),
+  };
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) {
+      Object.assign(result, { [key]: value });
+    }
+  }
+  return result;
+};
+
+/** Validates a run callback body; null if malformed. */
+export const parseRunEvent = (value: unknown): RunEvent | null => {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const organizationId = id(value.organizationId);
+  const userId = id(value.userId);
+  const sessionId = id(value.sessionId);
+  const event = oneOf(RUN_EVENTS, value.event);
+  if (!(organizationId && userId && sessionId && event)) {
+    return null;
+  }
+  const parsed: RunEvent = { organizationId, userId, sessionId, event };
+  const cliSessionId = id(value.cliSessionId);
+  if (cliSessionId) {
+    parsed.cliSessionId = cliSessionId;
+  }
+  if (Array.isArray(value.items)) {
+    const items = value.items
+      .slice(0, MAX_RUN_ITEMS)
+      .map(parseItem)
+      .filter((item): item is RunItem => item !== null);
+    if (items.length > 0) {
+      parsed.items = items;
+    }
+  }
+  const result = parseResult(value.result);
+  if (result) {
+    parsed.result = result;
+  }
+  const error = clip(value.error, MAX_ERROR);
+  if (error) {
+    parsed.error = error;
+  }
+  return parsed;
+};

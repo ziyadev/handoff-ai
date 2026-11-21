@@ -1,5 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { apiTokenFields } from "./apiTokenModel";
+import { auditLogFields } from "./auditModel";
 import {
   githubInstallationFields,
   githubSetupRequestFields,
@@ -14,10 +16,12 @@ import {
   connectionStatusValidator,
   harnessIdValidator,
 } from "./harnessProtocol";
+import { inboxItemFields } from "./inboxModel";
 import {
   authFailureReasonValidator,
   integrationScopeValidator,
 } from "./integrationProviders";
+import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import {
   signalEventFields,
@@ -30,18 +34,172 @@ import {
   orchestratorFields,
   orchestratorRuleFields,
 } from "./teamModel";
+import {
+  agentLiveFields,
+  orchestratorEventFields,
+  sessionCheckFields,
+  sessionFields,
+  sessionItemValidator,
+  threadActivityValidator,
+  threadAgentFields,
+  threadCounterFields,
+  threadFields,
+  threadLinkFields,
+} from "./threadModel";
+import { threadRoleOverrideFields } from "./threadRoleOverrides";
+import { workerReportFields } from "./workerReportModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
 // invitation, organizationRole, ...) live in the local betterAuth component
 // (convex/betterAuth/schema.ts). Ids of those records are stored here as
 // strings (`userId`, `organizationId`).
 export default defineSchema({
-  // Placeholder: the product data model isn't defined yet.
-  threads: defineTable({
-    title: v.string(),
-    status: v.string(),
-    createdAt: v.number(),
-  }),
+  // Threads, their agents, timeline, links, harness sessions and the
+  // orchestrator wake-up queue (docs/threads-runtime-design.md,
+  // threadModel.ts).
+  threads: defineTable(threadFields)
+    .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
+    .index("by_organizationId_and_number", ["organizationId", "number"])
+    .index("by_organizationId_and_status_and_updatedAt", [
+      "organizationId",
+      "status",
+      "updatedAt",
+    ]),
+  threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
+    "organizationId",
+  ]),
+  threadAgents: defineTable(threadAgentFields).index("by_threadId_and_key", [
+    "threadId",
+    "key",
+  ]),
+  // Orchestrators' live progress during a turn (agentLive.ts).
+  agentLive: defineTable(agentLiveFields)
+    .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
+    .index("by_organizationId", ["organizationId"]),
+  // Per-thread worker harness/model overrides (threadRoleOverrides.ts).
+  threadRoleOverrides: defineTable(threadRoleOverrideFields).index(
+    "by_threadId_and_roleId",
+    ["threadId", "roleId"]
+  ),
+  // Handoff tool writes and denied calls (auditModel.ts, auditLog.ts).
+  auditLog: defineTable(auditLogFields)
+    .index("by_organizationId_and_at", ["organizationId", "at"])
+    .index("by_organizationId_and_target_ref", ["organizationId", "target.ref"])
+    .index("by_at", ["at"]),
+  // MCP API tokens and worker session tokens (apiTokenModel.ts, apiTokens.ts).
+  apiTokens: defineTable(apiTokenFields)
+    .index("by_hash", ["hash"])
+    .index("by_organizationId_and_userId", ["organizationId", "userId"])
+    .index("by_sessionId", ["sessionId"]),
+  // A worker's report_result for its current turn (workerReports.ts).
+  workerReports: defineTable(workerReportFields).index("by_sessionId", [
+    "sessionId",
+  ]),
+  threadActivities: defineTable(threadActivityValidator)
+    .index("by_threadId_and_at", ["threadId", "at"])
+    .index("by_threadId_and_type_and_at", ["threadId", "type", "at"]),
+  threadLinks: defineTable(threadLinkFields).index("by_threadId_and_at", [
+    "threadId",
+    "at",
+  ]),
+  sessions: defineTable(sessionFields)
+    .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
+    .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
+    .index("by_branch", ["branch"]),
+  sessionItems: defineTable(sessionItemValidator).index(
+    "by_sessionId_and_seq",
+    ["sessionId", "seq"]
+  ),
+  sessionChecks: defineTable(sessionCheckFields).index(
+    "by_sessionId_and_runKey",
+    ["sessionId", "runKey"]
+  ),
+  // Per-turn orchestrator usage, last TURN_STATS_KEEP per thread
+  // (orchestratorStats.ts); for spotting cost regressions, not shown in the UI.
+  orchestratorTurnStats: defineTable(orchestratorTurnStatFields).index(
+    "by_threadId_and_at",
+    ["threadId", "at"]
+  ),
+  orchestratorEvents: defineTable(orchestratorEventFields)
+    .index("by_threadId_and_consumedAt_and_at", [
+      "threadId",
+      "consumedAt",
+      "at",
+    ])
+    .index("by_threadId_and_agentKey_and_consumedAt_and_at", [
+      "threadId",
+      "agentKey",
+      "consumedAt",
+      "at",
+    ]),
+  // Typing presence per (thread, member) (threadPresence.ts).
+  threadPresence: defineTable({
+    threadId: v.id("threads"),
+    organizationId: v.string(),
+    userId: v.string(),
+    lastTypedAt: v.number(),
+  })
+    .index("by_threadId_and_userId", ["threadId", "userId"])
+    .index("by_threadId_and_lastTypedAt", ["threadId", "lastTypedAt"])
+    .index("by_lastTypedAt", ["lastTypedAt"]),
+  // Viewing presence per (thread, member): the open thread page's heartbeat
+  // (threadPresence.viewing). Inbox delivery skips or pre-reads rows for
+  // members viewing the thread (inboxNotify.ts).
+  threadViewers: defineTable({
+    threadId: v.id("threads"),
+    organizationId: v.string(),
+    userId: v.string(),
+    lastViewedAt: v.number(),
+  })
+    .index("by_threadId_and_userId", ["threadId", "userId"])
+    .index("by_lastViewedAt", ["lastViewedAt"]),
+  // Inbox rows per recipient (inboxModel.ts / inboxNotify.ts / inbox.ts).
+  inboxItems: defineTable(inboxItemFields)
+    .index("by_organizationId_and_userId_and_archivedAt_and_createdAt", [
+      "organizationId",
+      "userId",
+      "archivedAt",
+      "createdAt",
+    ])
+    .index("by_organizationId_and_userId_and_readAt_and_createdAt", [
+      "organizationId",
+      "userId",
+      "readAt",
+      "createdAt",
+    ])
+    .index("by_orgId_and_userId_and_kind_and_archivedAt_and_createdAt", [
+      "organizationId",
+      "userId",
+      "kind",
+      "archivedAt",
+      "createdAt",
+    ])
+    .index("by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt", [
+      "organizationId",
+      "userId",
+      "kind",
+      "resolvedAt",
+      "archivedAt",
+    ])
+    .index("by_userId_and_activityId", ["userId", "activityId"])
+    .index("by_activityId", ["activityId"])
+    .index("by_threadId_and_kind_and_resolvedAt", [
+      "threadId",
+      "kind",
+      "resolvedAt",
+    ])
+    .index("by_userId_and_threadId_and_readAt", [
+      "userId",
+      "threadId",
+      "readAt",
+    ])
+    .index("by_userId_and_threadId_and_kind_and_resolvedAt_and_archivedAt", [
+      "userId",
+      "threadId",
+      "kind",
+      "resolvedAt",
+      "archivedAt",
+    ]),
   // Profile pictures uploaded to Convex file storage, one row per user.
   // `userId` is the Better Auth user id (component `user._id`). Rows and files
   // are removed when the avatar is replaced/removed and when the user is
@@ -163,6 +321,16 @@ export default defineSchema({
     ),
     fetchedAt: v.number(),
   }).index("by_connectionId", ["connectionId"]),
+  // [orchestrator MCP] Each cached tool's input schema (JSON string, clipped)
+  // and annotations, for the orchestrator's MCP tool bridge (mcpToolSchemas.ts).
+  integrationToolSchemas: defineTable({
+    connectionId: v.id("integrationConnections"),
+    name: v.string(),
+    inputSchema: v.string(),
+    readOnly: v.optional(v.boolean()),
+    destructive: v.optional(v.boolean()),
+    fetchedAt: v.number(),
+  }).index("by_connectionId_and_name", ["connectionId", "name"]),
   // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
   // parked), one per user + workspace + harness. Metadata only: the token is
   // encrypted in the runtime Worker's UserVault (packages/runtime), never in

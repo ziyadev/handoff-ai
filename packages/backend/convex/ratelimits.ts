@@ -1,4 +1,4 @@
-import { HOUR, MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
+import { HOUR, MINUTE, RateLimiter, SECOND } from "@convex-dev/rate-limiter";
 import { components } from "./_generated/api";
 
 // Per-recipient limits on auth emails. Better Auth's own limiter (see auth.ts)
@@ -95,6 +95,69 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     rate: 600,
     period: HOUR,
     capacity: 60,
+  },
+  // Thread writes (create, messages, approvals, links, status), per user + workspace.
+  threadWrite: {
+    kind: "token bucket",
+    rate: 600,
+    period: HOUR,
+    capacity: 60,
+  },
+  // Threads created, per user + workspace (each wakes the orchestrator).
+  threadCreate: {
+    kind: "token bucket",
+    rate: 60,
+    period: HOUR,
+    capacity: 20,
+  },
+  // Session take over / hand back / driver messages / stop, per user + workspace.
+  sessionDrive: {
+    kind: "token bucket",
+    rate: 600,
+    period: HOUR,
+    capacity: 60,
+  },
+  // API tokens created, per user + workspace (apiTokens.ts).
+  apiTokenCreate: {
+    kind: "token bucket",
+    rate: 10,
+    period: HOUR,
+    capacity: 5,
+  },
+  // /mcp requests, per token (docs/handoff-mcp-design.md section 3).
+  handoffRead: {
+    kind: "token bucket",
+    rate: 300,
+    period: MINUTE,
+    capacity: 300,
+  },
+  // /mcp write tool calls, per token.
+  handoffWrite: {
+    kind: "token bucket",
+    rate: 30,
+    period: MINUTE,
+    capacity: 30,
+  },
+  // /mcp requests with a missing or unknown token, per IP prefix (no brute force).
+  mcpAuthFail: {
+    kind: "token bucket",
+    rate: 20,
+    period: MINUTE,
+    capacity: 20,
+  },
+  // Worker post_progress, per session: one per 10 seconds.
+  workerProgress: {
+    kind: "token bucket",
+    rate: 1,
+    period: 10 * SECOND,
+    capacity: 1,
+  },
+  // Worker ask_orchestrator, per session (each one wakes the orchestrator).
+  workerQuestion: {
+    kind: "token bucket",
+    rate: 10,
+    period: HOUR,
+    capacity: 3,
   },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {

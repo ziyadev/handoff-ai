@@ -1,0 +1,169 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
+
+// Removes a deleted workspace's threads and everything under them (agents,
+// timeline, links, sessions with their transcripts and CI runs, orchestrator
+// events, inbox rows, the counter), BATCH rows per run, rescheduling until done.
+// Separate module so workspaces.ts doesn't import threads.ts.
+
+const BATCH = 200;
+
+/** Deletes up to `budget` child rows of one thread; returns how many. */
+const deleteThreadChildren = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  budget: number
+): Promise<number> => {
+  let deleted = 0;
+  const sessions = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
+    .take(budget);
+  for (const session of sessions) {
+    // biome-ignore lint/performance/noAwaitInLoops: bounded batch, sequential to respect the budget.
+    const [items, checks] = await Promise.all([
+      ctx.db
+        .query("sessionItems")
+        .withIndex("by_sessionId_and_seq", (q) =>
+          q.eq("sessionId", session._id)
+        )
+        .take(budget - deleted),
+      ctx.db
+        .query("sessionChecks")
+        .withIndex("by_sessionId_and_runKey", (q) =>
+          q.eq("sessionId", session._id)
+        )
+        .take(budget - deleted),
+    ]);
+    const rows = [...items, ...checks].slice(0, budget - deleted);
+    await Promise.all(
+      rows.map((row) =>
+        "seq" in row
+          ? ctx.db.delete("sessionItems", row._id as Id<"sessionItems">)
+          : ctx.db.delete("sessionChecks", row._id as Id<"sessionChecks">)
+      )
+    );
+    deleted += rows.length;
+    if (deleted >= budget) {
+      return deleted;
+    }
+    await ctx.db.delete("sessions", session._id);
+    deleted += 1;
+  }
+  const [
+    activities,
+    agents,
+    links,
+    events,
+    inboxRows,
+    turnStats,
+    overrides,
+    liveRows,
+  ] = await Promise.all([
+    ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("threadAgents")
+      .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("threadLinks")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("orchestratorEvents")
+      .withIndex("by_threadId_and_consumedAt_and_at", (q) =>
+        q.eq("threadId", threadId)
+      )
+      .take(budget),
+    ctx.db
+      .query("inboxItems")
+      .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+        q.eq("threadId", threadId)
+      )
+      .take(budget),
+    ctx.db
+      .query("orchestratorTurnStats")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("threadRoleOverrides")
+      .withIndex("by_threadId_and_roleId", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
+      .query("agentLive")
+      .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
+      .take(budget),
+  ]);
+  const room = Math.max(0, budget - deleted);
+  const deletions = [
+    ...activities.map(
+      (row) => () => ctx.db.delete("threadActivities", row._id)
+    ),
+    ...agents.map((row) => () => ctx.db.delete("threadAgents", row._id)),
+    ...links.map((row) => () => ctx.db.delete("threadLinks", row._id)),
+    ...events.map((row) => () => ctx.db.delete("orchestratorEvents", row._id)),
+    ...inboxRows.map((row) => () => ctx.db.delete("inboxItems", row._id)),
+    ...turnStats.map(
+      (row) => () => ctx.db.delete("orchestratorTurnStats", row._id)
+    ),
+    ...overrides.map(
+      (row) => () => ctx.db.delete("threadRoleOverrides", row._id)
+    ),
+    ...liveRows.map((row) => () => ctx.db.delete("agentLive", row._id)),
+  ].slice(0, room);
+  await Promise.all(deletions.map((run) => run()));
+  return deleted + deletions.length;
+};
+
+export const deleteWorkspaceBatch = internalMutation({
+  args: { organizationId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { organizationId }) => {
+    const thread = await ctx.db
+      .query("threads")
+      .withIndex("by_organizationId_and_updatedAt", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .first();
+    if (!thread) {
+      const counter = await ctx.db
+        .query("threadCounters")
+        .withIndex("by_organizationId", (q) =>
+          q.eq("organizationId", organizationId)
+        )
+        .first();
+      if (counter) {
+        await ctx.db.delete("threadCounters", counter._id);
+      }
+      return null;
+    }
+    const deleted = await deleteThreadChildren(ctx, thread._id, BATCH);
+    if (deleted < BATCH) {
+      await ctx.db.delete("threads", thread._id);
+    }
+    await ctx.scheduler.runAfter(
+      0,
+      internal.threadCleanup.deleteWorkspaceBatch,
+      {
+        organizationId,
+      }
+    );
+    return null;
+  },
+});
+
+/** Workspace deletion (workspaces.deleteWorkspaceData): starts the batches. */
+export const deleteWorkspaceThreads = async (
+  ctx: MutationCtx,
+  organizationId: string
+) => {
+  await ctx.scheduler.runAfter(0, internal.threadCleanup.deleteWorkspaceBatch, {
+    organizationId,
+  });
+};

@@ -14,6 +14,7 @@ import {
   parseTokenConnect,
   parseWorkerError,
 } from "./harnessProtocol";
+import type { WorkerMcpServer } from "./workerMcp";
 
 // HTTP client for the harness runtime Worker (packages/runtime), see
 // docs/harness-auth-plan.md "Interfaces" (Worker HTTP API). Use only from actions.
@@ -331,4 +332,77 @@ export const deleteRepoPrep = async (
   repositoryId: string
 ): Promise<void> => {
   await callWorker("POST", "/repo-prep/delete", { ...identity, repositoryId });
+};
+
+// ---- Harness runs (TaskRunner Durable Object) -------------------------------------
+// docs/threads-runtime-design.md "Runtime Worker: run sessions". Progress and
+// transcript items come back through POST /harness/callback (`kind: "run"`).
+
+export interface RunStart {
+  env: Record<string, string>;
+  /** Installation token scoped to the repository (never stored). */
+  gitToken: string;
+  harnessId: LiveHarnessId;
+  instance: PrepInstance;
+  /** Workspace MCP servers with fresh bearer tokens (workerMcp.ts). */
+  mcpServers?: WorkerMcpServer[];
+  model?: string;
+  prompt: string;
+  repo: {
+    branch: string;
+    cloneUrl: string;
+    fullName: string;
+    workBranch: string;
+  };
+  sessionId: string;
+  snapshotKey?: string;
+}
+
+/** Starts a session's container and first turn; returns the runner's name. */
+export const startRunRequest = async (
+  identity: WorkerIdentity,
+  run: RunStart
+): Promise<{ runnerName: string }> => {
+  const json = await callWorker("POST", "/run/start", {
+    ...identity,
+    ...run,
+  });
+  const runnerName =
+    typeof json === "object" &&
+    json !== null &&
+    "runnerName" in json &&
+    typeof json.runnerName === "string" &&
+    json.runnerName.length > 0
+      ? json.runnerName
+      : null;
+  if (!runnerName) {
+    throw new WorkerError("The harness runtime sent an unexpected response.", {
+      code: "internal",
+    });
+  }
+  return { runnerName };
+};
+
+/** Sends a follow-up turn to a running session. */
+export const messageRunRequest = async (
+  identity: WorkerIdentity,
+  run: {
+    /** Fresh installation token (they expire); absent = keep the session's. */
+    gitToken?: string;
+    /** Fresh MCP servers (tokens expire); absent = keep the session's. */
+    mcpServers?: WorkerMcpServer[];
+    runnerName: string;
+    sessionId: string;
+    text: string;
+  }
+): Promise<void> => {
+  await callWorker("POST", "/run/message", { ...identity, ...run });
+};
+
+/** Stops a session (the Worker reports `stopped` through the callback). */
+export const stopRunRequest = async (
+  identity: WorkerIdentity,
+  run: { runnerName: string; sessionId: string }
+): Promise<void> => {
+  await callWorker("POST", "/run/stop", { ...identity, ...run });
 };

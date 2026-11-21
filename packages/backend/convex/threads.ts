@@ -1,19 +1,971 @@
 import { v } from "convex/values";
-import { query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
+import { threadLiveRows, workspaceLiveRows } from "./agentLive";
+import { memberPermissions } from "./handoffTools/actor";
+import { harnessIdValidator } from "./harnessProtocol";
+import { resolveInboxApproval } from "./inboxNotify";
+import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
+import {
+  isSpecialistAgent,
+  settleLead,
+  wakeOrchestrator,
+} from "./orchestratorWake";
+import type { Capability } from "./permissions";
+import { CAPABILITY_IDS, hasCapability } from "./permissions";
+import schema from "./schema";
+import { findLead } from "./teamModel";
+import type { ThreadActor } from "./threadAccess";
+import {
+  requireThread,
+  requireThreadWriter,
+  threadReader,
+} from "./threadAccess";
+import type { MemberInfo } from "./threadCore";
+import {
+  addHumanUser,
+  attachLink,
+  createThread,
+  insertActivity,
+  involvedUsers,
+  pickRepository,
+  postEvent,
+  reloadThread,
+  requireRepository,
+  setAgentStatus,
+  threadAgents,
+  threadLinks,
+  withAvatars,
+  workspaceMembers,
+  workspaceRepositories,
+} from "./threadCore";
+import { parseLinkUrl } from "./threadLinkParse";
+import type {
+  OrchestratorModelChoice,
+  ReasoningEffort,
+  ThreadStatus,
+} from "./threadModel";
+import {
+  agentStatusValidator,
+  attentionValidator,
+  BRIEF_MAX,
+  HUMAN_MESSAGE_MAX,
+  lastUpdateValidator,
+  liveValidator,
+  MAX_LIST_THREADS,
+  MAX_TIMELINE,
+  parseMentions,
+  parseThreadKey,
+  reasoningEffortValidator,
+  THREAD_STATUS_LABELS,
+  TITLE_MAX,
+  threadError,
+  threadKey,
+  threadSourceValidator,
+  threadStatusValidator,
+  userKey,
+} from "./threadModel";
+import {
+  handOffToSpecialist,
+  setThreadStatus,
+  takesHandoffs,
+} from "./threadOps";
+import { clearTyping } from "./threadPresence";
 
-const LIST_LIMIT = 50;
+// Threads of the active workspace (docs/threads-runtime-design.md). Reads:
+// any member. Writes (create, messages, approvals, status, links):
+// `thread:create`, rate limited. Participant ids in activities are agent keys
+// or `user:<userId>`; `get` resolves the humans.
 
+const MAX_LIST_AGENTS = 20;
+const MAX_APPROVALS = 100;
+
+// ---- Views -------------------------------------------------------------------------
+
+const listAgentValidator = v.object({
+  key: v.string(),
+  name: v.string(),
+  kind: v.union(v.literal("orchestrator"), v.literal("worker")),
+  status: agentStatusValidator,
+  harnessId: v.optional(harnessIdValidator),
+});
+
+const listRowValidator = v.object({
+  _id: v.id("threads"),
+  key: v.string(),
+  number: v.number(),
+  title: v.string(),
+  status: threadStatusValidator,
+  attention: attentionValidator,
+  source: threadSourceValidator,
+  repositoryId: v.optional(v.id("repositories")),
+  repoFullName: v.optional(v.string()),
+  costUsd: v.number(),
+  budgetLimitUsd: v.number(),
+  lastUpdate: v.optional(lastUpdateValidator),
+  createdBy: v.optional(v.string()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+  agents: v.array(listAgentValidator),
+  /** The viewer created it or took part (posted, was mentioned, approved, drove). */
+  involvesViewer: v.boolean(),
+});
+
+const humanValidator = v.object({
+  /** Participant id used in activities (`user:<userId>`). */
+  key: v.string(),
+  userId: v.string(),
+  name: v.string(),
+  handle: v.string(),
+  image: v.union(v.string(), v.null()),
+  isYou: v.boolean(),
+});
+
+const listAgents = async (ctx: QueryCtx, threadId: Id<"threads">) =>
+  (
+    await ctx.db
+      .query("threadAgents")
+      .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
+      .take(MAX_LIST_AGENTS)
+  ).map(({ key, name, kind, status, harnessId }) => ({
+    key,
+    name,
+    kind,
+    status,
+    harnessId,
+  }));
+
+/** Threads of the active workspace, most recently updated first (max 100). */
 export const list = query({
-  args: {},
-  returns: v.array(
+  args: { status: v.optional(threadStatusValidator) },
+  returns: v.array(listRowValidator),
+  handler: async (ctx, { status }) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return [];
+    }
+    const { organizationId } = actor;
+    const rows =
+      status === undefined
+        ? await ctx.db
+            .query("threads")
+            .withIndex("by_organizationId_and_updatedAt", (q) =>
+              q.eq("organizationId", organizationId)
+            )
+            .order("desc")
+            .take(MAX_LIST_THREADS)
+        : await ctx.db
+            .query("threads")
+            .withIndex("by_organizationId_and_status_and_updatedAt", (q) =>
+              q.eq("organizationId", organizationId).eq("status", status)
+            )
+            .order("desc")
+            .take(MAX_LIST_THREADS);
+    return await Promise.all(
+      rows.map(async (thread) => ({
+        _id: thread._id,
+        key: threadKey(thread.number),
+        number: thread.number,
+        title: thread.title,
+        status: thread.status,
+        attention: thread.attention,
+        source: thread.source,
+        repositoryId: thread.repositoryId,
+        repoFullName: thread.repoFullName,
+        costUsd: thread.costUsd,
+        budgetLimitUsd: thread.budgetLimitUsd,
+        lastUpdate: thread.lastUpdate,
+        createdBy: thread.createdBy,
+        createdAt: thread.createdAt,
+        updatedAt: thread.updatedAt,
+        agents: await listAgents(ctx, thread._id),
+        involvesViewer:
+          thread.createdBy === actor.userId ||
+          (thread.humanUserIds ?? []).includes(actor.userId),
+      }))
+    );
+  },
+});
+
+const findThread = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  args: { id?: Id<"threads">; key?: string }
+): Promise<Doc<"threads"> | null> => {
+  if (args.id) {
+    const thread = await ctx.db.get("threads", args.id);
+    return thread?.organizationId === organizationId ? thread : null;
+  }
+  const number = args.key ? parseThreadKey(args.key) : null;
+  if (number === null) {
+    return null;
+  }
+  return await ctx.db
+    .query("threads")
+    .withIndex("by_organizationId_and_number", (q) =>
+      q.eq("organizationId", organizationId).eq("number", number)
+    )
+    .unique();
+};
+
+/**
+ * Humans on the thread: members who created it, posted, acted or were
+ * mentioned (derived from the latest 500 timeline entries).
+ */
+const humanParticipants = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  members: readonly MemberInfo[]
+): Promise<Set<string>> => {
+  const userByHandle = new Map(
+    members.map((member) => [member.handle, member.userId])
+  );
+  const activities = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_at", (q) => q.eq("threadId", thread._id))
+    .order("desc")
+    .take(MAX_TIMELINE);
+  const ids = new Set<string>(thread.createdBy ? [thread.createdBy] : []);
+  for (const activity of activities) {
+    for (const id of involvedUsers(activity, userByHandle)) {
+      ids.add(id);
+    }
+  }
+  return ids;
+};
+
+/** One thread by key (`HND-12`) or id, with its agents and human participants. */
+export const get = query({
+  args: { key: v.optional(v.string()), id: v.optional(v.id("threads")) },
+  returns: v.union(
+    v.null(),
     v.object({
-      _id: v.id("threads"),
-      _creationTime: v.number(),
-      title: v.string(),
-      status: v.string(),
-      createdAt: v.number(),
+      thread: v.object({ ...schema.doc("threads").fields, key: v.string() }),
+      agents: v.array(schema.doc("threadAgents")),
+      humans: v.array(humanValidator),
+      /** The viewer's participant id (`user:<userId>`). */
+      viewerKey: v.string(),
     })
   ),
-  handler: async (ctx) =>
-    await ctx.db.query("threads").order("desc").take(LIST_LIMIT),
+  handler: async (ctx, args) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return null;
+    }
+    const thread = await findThread(ctx, actor.organizationId, args);
+    if (!thread) {
+      return null;
+    }
+    const agents = await threadAgents(ctx, thread._id);
+    const members = await workspaceMembers(
+      ctx,
+      actor.organizationId,
+      agents.map((agent) => agent.key)
+    );
+    const ids = await humanParticipants(ctx, thread, members);
+    const humans = await withAvatars(
+      ctx,
+      members.filter((member) => ids.has(member.userId))
+    );
+    return {
+      thread: { ...thread, key: threadKey(thread.number) },
+      agents,
+      humans: humans.map((member) => ({
+        key: userKey(member.userId),
+        userId: member.userId,
+        name: member.name,
+        handle: member.handle,
+        image: member.image,
+        isYou: member.userId === actor.userId,
+      })),
+      viewerKey: userKey(actor.userId),
+    };
+  },
+});
+
+const readableThread = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">
+): Promise<Doc<"threads"> | null> => {
+  const actor = await threadReader(ctx);
+  const thread = actor ? await ctx.db.get("threads", threadId) : null;
+  return actor && thread?.organizationId === actor.organizationId
+    ? thread
+    : null;
+};
+
+const liveRowValidator = v.object({
+  threadId: v.id("threads"),
+  agentKey: v.string(),
+  live: liveValidator,
+});
+
+/**
+ * Orchestrators of one thread that are mid-turn and what they're doing.
+ * Kept apart from `get` so live steps (~1/s) don't re-run the heavy reads.
+ */
+export const liveFor = query({
+  args: { threadId: v.id("threads") },
+  returns: v.array(liveRowValidator),
+  handler: async (ctx, { threadId }) => {
+    if (!(await readableThread(ctx, threadId))) {
+      return [];
+    }
+    const rows = await threadLiveRows(ctx, threadId);
+    return rows.map(({ agentKey, live }) => ({ threadId, agentKey, live }));
+  },
+});
+
+/** Orchestrators mid-turn anywhere in the active workspace (list typing dots). */
+export const liveForWorkspace = query({
+  args: {},
+  returns: v.array(liveRowValidator),
+  handler: async (ctx) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return [];
+    }
+    const rows = await workspaceLiveRows(ctx, actor.organizationId);
+    return rows.map(({ threadId, agentKey, live }) => ({
+      threadId,
+      agentKey,
+      live,
+    }));
+  },
+});
+
+/** The thread's timeline, oldest first (latest 500 entries). */
+export const timeline = query({
+  args: { threadId: v.id("threads") },
+  returns: v.array(schema.doc("threadActivities")),
+  handler: async (ctx, { threadId }) => {
+    if (!(await readableThread(ctx, threadId))) {
+      return [];
+    }
+    const rows = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .order("desc")
+      .take(MAX_TIMELINE);
+    return rows.reverse();
+  },
+});
+
+/** Links attached to the thread, oldest first (removed ones carry `removedAt`). */
+export const links = query({
+  args: { threadId: v.id("threads") },
+  returns: v.array(schema.doc("threadLinks")),
+  handler: async (ctx, { threadId }) =>
+    (await readableThread(ctx, threadId))
+      ? await threadLinks(ctx, threadId)
+      : [],
+});
+
+// ---- Writes ------------------------------------------------------------------------------
+
+const checkText = (label: string, value: string, max: number) => {
+  const trimmed = value.trim();
+  if (trimmed.length > max) {
+    throw threadError("invalid", `${label} is too long (max ${max}).`);
+  }
+  return trimmed;
+};
+
+const nameOf = (members: readonly MemberInfo[], userId: string) =>
+  members.find((member) => member.userId === userId)?.name ?? "Someone";
+
+const nameWithHandle = (members: readonly MemberInfo[], userId: string) => {
+  const member = members.find((row) => row.userId === userId);
+  return member ? `${member.name} (@${member.handle})` : "Someone";
+};
+
+/** Who a thread write is attributed to when it isn't a signed-in member (agents). */
+export interface ThreadAuthor {
+  /** Participant key in activities ("handoff", or `user:<id>`). */
+  key: string;
+  /** How the wake text names them. */
+  name: string;
+}
+
+const authorOf = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  by: ThreadAuthor | undefined
+): Promise<ThreadAuthor> => {
+  if (by) {
+    return by;
+  }
+  const members = await workspaceMembers(ctx, actor.organizationId);
+  return { key: userKey(actor.userId), name: nameOf(members, actor.userId) };
+};
+
+/** Who picks a manual thread up, and on which model (composer hand off). */
+export interface ManualThreadPick {
+  effort?: ReasoningEffort;
+  /** Catalog slug; pinned on that orchestrator's agent for this thread. */
+  modelId?: string;
+  /** The lead or a specialist that takes hand-offs; absent = the lead. */
+  orchestratorId?: Id<"orchestrators">;
+}
+
+/**
+ * Checks a hand-off pick: the orchestrator belongs to the workspace, isn't
+ * archived and is the lead or a specialist that takes hand-offs; the model
+ * is in the orchestrator catalog; an effort only goes with a model that
+ * takes one. Returns the specialist (null = the lead) and the model choice.
+ */
+const resolvePick = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  pick: ManualThreadPick
+): Promise<{
+  model: OrchestratorModelChoice | undefined;
+  specialist: Doc<"orchestrators"> | null;
+}> => {
+  const target = pick.orchestratorId
+    ? await ctx.db.get("orchestrators", pick.orchestratorId)
+    : null;
+  if (pick.orchestratorId) {
+    const isWorkspaceLead =
+      target?.isLead === true &&
+      target.organizationId === organizationId &&
+      target.archivedAt === undefined;
+    if (!(isWorkspaceLead || takesHandoffs(target, organizationId))) {
+      throw threadError(
+        "invalid",
+        "Pick the lead or a specialist that takes hand-offs."
+      );
+    }
+  }
+  const modelId = pick.modelId?.trim();
+  if (modelId !== undefined && !isCatalogModel(modelId)) {
+    throw threadError(
+      "invalid",
+      `Unknown orchestrator model "${modelId.slice(0, 64)}". Pick one from the list.`
+    );
+  }
+  if (pick.effort !== undefined) {
+    const configured =
+      target?.modelId ?? (await findLead(ctx, organizationId))?.modelId;
+    if (!supportsReasoningEffort(modelId ?? configured)) {
+      throw threadError("invalid", "This model doesn't take an effort level.");
+    }
+  }
+  const model =
+    modelId === undefined && pick.effort === undefined
+      ? undefined
+      : { modelId, reasoningEffort: pick.effort };
+  return {
+    model,
+    specialist: target && !target.isLead ? target : null,
+  };
+};
+
+/**
+ * Starts a thread by hand: opening event, the brief as the creator's first
+ * message, then the lead wakes, or the picked specialist gets it as a
+ * hand-off from the creator (the lead stays idle until it reports). Shared
+ * by `create` and the Handoff tools; the caller checked `thread:create`.
+ */
+export const createManualThread = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  args: {
+    brief: string;
+    repositoryId?: Id<"repositories">;
+    title: string;
+  } & ManualThreadPick,
+  by?: ThreadAuthor
+): Promise<{ key: string; threadId: Id<"threads"> }> => {
+  const title = checkText("Title", args.title, TITLE_MAX);
+  if (title.length === 0) {
+    throw threadError("invalid", "Give the thread a title.");
+  }
+  const brief = checkText("Brief", args.brief, BRIEF_MAX);
+  const { model, specialist } = await resolvePick(
+    ctx,
+    actor.organizationId,
+    args
+  );
+  const repository = args.repositoryId
+    ? await requireRepository(ctx, args.repositoryId, actor.organizationId)
+    : pickRepository(
+        await workspaceRepositories(ctx, actor.organizationId),
+        undefined
+      );
+  const thread = await createThread(ctx, {
+    organizationId: actor.organizationId,
+    title,
+    status: "todo",
+    source: { kind: "manual", label: "Manual" },
+    repository,
+    createdBy: actor.userId,
+    leadModel: specialist ? undefined : model,
+  });
+  const author = await authorOf(ctx, actor, by);
+  await postEvent(ctx, thread, {
+    actorId: author.key,
+    kind: "opened",
+    text: "opened the thread",
+  });
+  if (brief) {
+    await insertActivity(ctx, thread, {
+      type: "message",
+      authorKey: author.key,
+      authorId: author.key,
+      body: brief,
+    });
+  }
+  const key = threadKey(thread.number);
+  if (specialist) {
+    await handOffToSpecialist(ctx, thread, specialist, {
+      fromKey: author.key,
+      fromName: author.name,
+      model,
+      reason: `${author.name} picked ${specialist.name} when opening the thread`,
+      task: brief ? `${title}\n\n${brief}` : title,
+    });
+    // The lead joined but has nothing to do until the specialist reports.
+    await settleLead(ctx, await reloadThread(ctx, thread._id));
+    return { threadId: thread._id, key };
+  }
+  await wakeOrchestrator(ctx, thread._id, {
+    kind: "thread-created",
+    text: `${author.name} opened ${key} "${title}"${brief ? `: ${brief}` : "."}`,
+    payload: { userId: actor.userId },
+  });
+  return { threadId: thread._id, key };
+};
+
+/**
+ * Starts a thread by hand: opening event, the brief as the creator's first
+ * message, the lead (or the picked specialist) picks it up. `orchestratorId`,
+ * `modelId` and `effort` are the composer's hand-off choices; omitted, the
+ * lead wakes on its configured model.
+ */
+export const create = mutation({
+  args: {
+    title: v.string(),
+    brief: v.string(),
+    repositoryId: v.optional(v.id("repositories")),
+    orchestratorId: v.optional(v.id("orchestrators")),
+    modelId: v.optional(v.string()),
+    effort: v.optional(reasoningEffortValidator),
+  },
+  returns: v.object({ threadId: v.id("threads"), key: v.string() }),
+  handler: async (ctx, args) =>
+    await createManualThread(
+      ctx,
+      await requireThreadWriter(ctx, "threadCreate"),
+      args
+    ),
+});
+
+/** One orchestrator a human message wakes, and which of its workers it mentions. */
+interface WakeTarget {
+  /** A specialist orchestrator agent; undefined = the lead. */
+  agentKey: string | undefined;
+  workers: string[];
+}
+
+/**
+ * Who a human message wakes. Mentioned workers aren't messaged directly:
+ * the orchestrator that owns each one (the specialist that delegated to it
+ * while not recalled, else the lead) wakes with the message and decides
+ * (message_worker, delegate, or answer itself). Mentioned specialists wake
+ * on their own; the lead also wakes when it's mentioned or nobody is.
+ */
+const wakeTargets = (
+  thread: Doc<"threads">,
+  agents: readonly Doc<"threadAgents">[],
+  handles: readonly string[]
+): WakeTarget[] => {
+  const mentioned = agents.filter((agent) => handles.includes(agent.key));
+  const byKey = new Map(agents.map((agent) => [agent.key, agent]));
+  const targets = new Map<string | undefined, string[]>();
+  const add = (agentKey: string | undefined, worker?: string) => {
+    const workers = targets.get(agentKey) ?? [];
+    if (worker) {
+      workers.push(worker);
+    }
+    targets.set(agentKey, workers);
+  };
+  for (const agent of mentioned) {
+    if (agent.kind === "worker") {
+      const owner = agent.delegatedByKey
+        ? byKey.get(agent.delegatedByKey)
+        : undefined;
+      const ownerKey =
+        isSpecialistAgent(owner, thread) && owner.status !== "paused"
+          ? owner.key
+          : undefined;
+      add(ownerKey, agent.key);
+    } else if (isSpecialistAgent(agent, thread)) {
+      add(agent.key);
+    } else {
+      add(undefined);
+    }
+  }
+  const mentionsOnlyHumans = handles.length > 0 && mentioned.length === 0;
+  if (targets.size === 0 && !mentionsOnlyHumans) {
+    add(undefined);
+  }
+  return [...targets].map(([agentKey, workers]) => ({ agentKey, workers }));
+};
+
+/** The wake text: who said it, which of the orchestrator's workers it names. */
+const mentionWakeText = (
+  who: string,
+  text: string,
+  workers: readonly string[]
+) =>
+  workers.length > 0
+    ? `${who} (mentions ${workers.map((key) => `@${key}`).join(", ")}, your worker${workers.length > 1 ? "s" : ""}; pass it on with message_worker unless you can answer from the thread): ${text}`
+    : `${who}: ${text}`;
+
+/** The author and the members a message @mentions take part in the thread. */
+const noteHumans = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  authorId: string,
+  handles: readonly string[]
+) => {
+  await addHumanUser(ctx, thread, authorId);
+  if (handles.length === 0) {
+    return;
+  }
+  const agents = await threadAgents(ctx, thread._id);
+  const members = await workspaceMembers(
+    ctx,
+    thread.organizationId,
+    agents.map((agent) => agent.key)
+  );
+  for (const member of members) {
+    if (handles.includes(member.handle)) {
+      // biome-ignore lint/performance/noAwaitInLoops: few mentions, one patch each.
+      await addHumanUser(ctx, thread, member.userId);
+    }
+  }
+};
+
+/**
+ * A human message. It wakes the orchestrators it concerns (wakeTargets):
+ * a mentioned worker's owner gets it and decides whether to pass it on
+ * (message_worker posts the `routed` event then). `forwardedTo` stays empty
+ * (kept for older clients).
+ */
+export const sendMessage = mutation({
+  args: { threadId: v.id("threads"), body: v.string() },
+  returns: v.object({
+    activityId: v.id("threadActivities"),
+    forwardedTo: v.array(v.string()),
+    wokeOrchestrator: v.boolean(),
+  }),
+  handler: async (ctx, { threadId, body }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
+    if (text.length === 0) {
+      throw threadError("invalid", "Write a message first.");
+    }
+    const author = userKey(actor.userId);
+    const activityId = await insertActivity(ctx, thread, {
+      type: "message",
+      authorKey: author,
+      authorId: author,
+      body: text,
+    });
+    // Sent: no longer typing (else the typing hold would delay this wake).
+    await clearTyping(ctx, thread._id, actor.userId);
+    const handles = parseMentions(text);
+    await noteHumans(ctx, thread, actor.userId, handles);
+    const agents = await threadAgents(ctx, thread._id);
+    const targets = wakeTargets(thread, agents, handles);
+    if (targets.length > 0) {
+      const members = await workspaceMembers(
+        ctx,
+        actor.organizationId,
+        agents.map((agent) => agent.key)
+      );
+      const who = nameWithHandle(members, actor.userId);
+      for (const target of targets) {
+        // biome-ignore lint/performance/noAwaitInLoops: one wake per orchestrator.
+        await wakeOrchestrator(ctx, thread._id, {
+          agentKey: target.agentKey,
+          kind: "human-message",
+          text: mentionWakeText(who, text, target.workers),
+          payload: {
+            activityId,
+            userId: actor.userId,
+            ...(target.workers.length > 0
+              ? { mentionedWorkers: target.workers.join(",") }
+              : {}),
+          },
+        });
+      }
+    }
+    return {
+      activityId,
+      // Workers are no longer messaged directly; their orchestrator decides.
+      forwardedTo: [],
+      wokeOrchestrator: targets.length > 0,
+    };
+  },
+});
+
+const isCapability = (value: string): value is Capability =>
+  (CAPABILITY_IDS as readonly string[]).includes(value);
+
+/** Refuses a yes from a member who doesn't hold `capability` now. */
+const requireApproverCapability = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  userId: string,
+  capability: string
+) => {
+  if (capability === "member") {
+    return;
+  }
+  const permissions = await memberPermissions(ctx, organizationId, userId);
+  if (
+    !(
+      permissions &&
+      isCapability(capability) &&
+      hasCapability(permissions, capability)
+    )
+  ) {
+    throw threadError(
+      "forbidden",
+      `Approving this needs the "${capability}" permission. Ask someone who has it.`
+    );
+  }
+};
+
+/**
+ * Answers a pending approval as member `userId`: state, attention, the
+ * asker's status, and the asking orchestrator woken with the decision.
+ */
+const answerApproval = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  input: {
+    activityId: Id<"threadActivities">;
+    approve: boolean;
+    userId: string;
+  }
+) => {
+  const { approve, userId } = input;
+  const activity = await ctx.db.get("threadActivities", input.activityId);
+  if (
+    activity?.organizationId !== organizationId ||
+    activity.type !== "approval"
+  ) {
+    throw threadError("not_found", "Approval not found.");
+  }
+  if (activity.state !== "pending") {
+    throw threadError("conflict", "Someone already answered this.");
+  }
+  // [handoff tools] a workspace change runs as the approver, so only a
+  // member holding the tool's capability may say yes (anyone may say no).
+  const change =
+    activity.purpose?.kind === "workspace_change" ? activity.purpose : null;
+  if (approve && change) {
+    await requireApproverCapability(
+      ctx,
+      organizationId,
+      userId,
+      change.capability
+    );
+  }
+  const thread = await requireThread(ctx, activity.threadId, organizationId);
+  await ctx.db.patch("threadActivities", activity._id, {
+    state: approve ? "approved" : "denied",
+    resolvedBy: userKey(userId),
+    resolvedAt: Date.now(),
+  });
+  await addHumanUser(ctx, thread, userId);
+  await resolveInboxApproval(ctx, activity._id, userId); // inbox: resolve its rows
+  const approvals = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "approval")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS);
+  const stillPending = approvals.some(
+    (row) =>
+      row._id !== activity._id &&
+      row.type === "approval" &&
+      row.state === "pending"
+  );
+  if (!stillPending) {
+    await ctx.db.patch("threads", thread._id, { attention: "none" });
+  }
+  const asker = await ctx.db
+    .query("threadAgents")
+    .withIndex("by_threadId_and_key", (q) =>
+      q.eq("threadId", thread._id).eq("key", activity.authorId)
+    )
+    .unique();
+  if (asker?.status === "needs-you") {
+    await setAgentStatus(
+      ctx,
+      asker,
+      "working",
+      approve ? "Approved, continuing" : "Denied"
+    );
+  }
+  const members = await workspaceMembers(ctx, organizationId);
+  if (approve && change) {
+    // Applied right away as the approver; the outcome wakes the asker.
+    await ctx.scheduler.runAfter(
+      0,
+      internal.orchestratorHandoff.applyApproved,
+      { activityId: activity._id, approverName: nameOf(members, userId) }
+    );
+    return;
+  }
+  // The orchestrator that asked (the lead, or a specialist) gets the answer.
+  await wakeOrchestrator(ctx, thread._id, {
+    agentKey: asker?.kind === "orchestrator" ? asker.key : undefined,
+    kind: "approval",
+    text: `${nameOf(members, userId)} ${approve ? "approved" : "denied"}: "${activity.question}"`,
+    payload: { activityId: activity._id, approved: approve },
+  });
+};
+
+/** Answers a pending approval and wakes the orchestrator with the decision. */
+export const resolveApproval = mutation({
+  args: { activityId: v.id("threadActivities"), approve: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { activityId, approve }) => {
+    const actor = await requireThreadWriter(ctx);
+    await answerApproval(ctx, actor.organizationId, {
+      activityId,
+      approve,
+      userId: actor.userId,
+    });
+    return null;
+  },
+});
+
+/**
+ * Dev/test helper: `resolveApproval` as member `userId` without auth
+ * (internal only; `bunx convex run threads:devResolveApproval`).
+ */
+export const devResolveApproval = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    activityId: v.id("threadActivities"),
+    approve: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, userId, activityId, approve }) => {
+    await answerApproval(ctx, organizationId, { activityId, approve, userId });
+    return null;
+  },
+});
+
+/**
+ * Moves a thread to another status (event + orchestrator wake; false when
+ * unchanged). Shared by `setStatus` and the Handoff tools.
+ */
+export const moveThreadStatus = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  thread: Doc<"threads">,
+  status: ThreadStatus,
+  by?: ThreadAuthor
+): Promise<boolean> => {
+  const author = await authorOf(ctx, actor, by);
+  const changed = await setThreadStatus(ctx, thread, status, author.key);
+  if (changed) {
+    await wakeOrchestrator(ctx, thread._id, {
+      kind: "status",
+      text: `${author.name} moved the thread to ${THREAD_STATUS_LABELS[status]}.`,
+      payload: { status },
+    });
+  }
+  return changed;
+};
+
+/** Moves the thread to another status (event + orchestrator wake). */
+export const setStatus = mutation({
+  args: { threadId: v.id("threads"), status: threadStatusValidator },
+  returns: v.null(),
+  handler: async (ctx, { threadId, status }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    await moveThreadStatus(ctx, actor, thread, status);
+    return null;
+  },
+});
+
+/** Attaches a pasted GitHub PR/issue, Linear ticket or Sentry issue link. */
+export const addLink = mutation({
+  args: { threadId: v.id("threads"), url: v.string() },
+  returns: v.id("threadLinks"),
+  handler: async (ctx, { threadId, url }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    const parsed = parseLinkUrl(url);
+    if (!parsed) {
+      throw threadError(
+        "invalid",
+        "Paste a GitHub pull request or issue, Linear ticket or Sentry issue link."
+      );
+    }
+    return await attachLink(ctx, thread, parsed, {
+      how: "linked it",
+      linkedByKey: userKey(actor.userId),
+    });
+  },
+});
+
+const ownedLink = async (
+  ctx: MutationCtx,
+  linkId: Id<"threadLinks">,
+  organizationId: string
+) => {
+  const link = await ctx.db.get("threadLinks", linkId);
+  if (link?.organizationId !== organizationId) {
+    throw threadError("not_found", "Link not found.");
+  }
+  return link;
+};
+
+/** Unlinks (soft: `removedAt`, restorable). The source signal stays. */
+export const removeLink = mutation({
+  args: { linkId: v.id("threadLinks") },
+  returns: v.null(),
+  handler: async (ctx, { linkId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const link = await ownedLink(ctx, linkId, actor.organizationId);
+    if (link.source) {
+      throw threadError(
+        "invalid",
+        "The signal that opened the thread can't be unlinked."
+      );
+    }
+    if (link.removedAt === undefined) {
+      await ctx.db.patch("threadLinks", link._id, { removedAt: Date.now() });
+    }
+    return null;
+  },
+});
+
+export const restoreLink = mutation({
+  args: { linkId: v.id("threadLinks") },
+  returns: v.null(),
+  handler: async (ctx, { linkId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const link = await ownedLink(ctx, linkId, actor.organizationId);
+    if (link.removedAt !== undefined) {
+      await ctx.db.patch("threadLinks", link._id, { removedAt: undefined });
+    }
+    return null;
+  },
 });

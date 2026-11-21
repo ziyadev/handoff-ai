@@ -25,6 +25,7 @@ import {
 } from "./profile";
 import { deleteWorkspaceSignals } from "./signalCleanup";
 import { deleteWorkspaceTeam } from "./teamCleanup";
+import { deleteWorkspaceThreads } from "./threadCleanup";
 
 // Workspaces (Better Auth organizations) for the web app.
 // Reads are reactive Convex queries over the betterAuth component; writes
@@ -500,6 +501,7 @@ export const deleteWorkspaceData = internalMutation({
     await deleteWorkspaceGithub(ctx, organizationId);
     await deleteWorkspaceTeam(ctx, organizationId);
     await deleteWorkspaceSignals(ctx, organizationId);
+    await deleteWorkspaceThreads(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,
       { organizationId }

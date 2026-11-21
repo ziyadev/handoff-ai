@@ -4,6 +4,7 @@ import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { liveHarnessIdValidator } from "./harnessProtocol";
+import { mcpGrantValidator } from "./mcpGrants";
 import { slugify } from "./permissions";
 import {
   ruleMatchValidator,
@@ -138,6 +139,11 @@ export const orchestratorEditableFields = {
   acceptsHandoffs: v.boolean(),
   /** Lead only: when it recalls a hand-off on its own. */
   recallPolicy: v.optional(recallPolicyValidator),
+  /**
+   * MCP tools it may call (mcpGrants.ts). Absent: the lead reads every
+   * workspace connection, specialists get none.
+   */
+  mcpGrants: v.optional(v.array(mcpGrantValidator)),
 };
 
 export const orchestratorFields = {
@@ -212,6 +218,8 @@ export const orchestratorPatchValidator = v.object({
   escalations: v.optional(v.array(escalationValidator)),
   acceptsHandoffs: v.optional(v.boolean()),
   recallPolicy: nullable(recallPolicyValidator),
+  /** `null` = back to the default (lead: read on every connection). */
+  mcpGrants: nullable(v.array(mcpGrantValidator)),
 });
 export type OrchestratorPatch = Infer<typeof orchestratorPatchValidator>;
 

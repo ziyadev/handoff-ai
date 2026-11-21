@@ -7,17 +7,38 @@ import {
   parseCallbackBody,
 } from "./harnessProtocol";
 import { isRepoPrepCallback, parseRepoPrepEvent } from "./repoPrepProtocol";
+import {
+  isRunCallback,
+  MAX_RUN_CALLBACK_BYTES,
+  parseRunEvent,
+} from "./runProtocol";
 
 // POST /harness/callback: the runtime Worker reports every login status change
 // here with `Authorization: Bearer <SERVICE_SECRET>` and the body
 // `{ userId, organizationId, ...Attempt }` (docs/harness-auth-plan.md, "Interfaces").
 // Repository sandbox prep progress arrives on the same route with
-// `kind: "repo-prep"` (repoPrepProtocol.ts).
+// `kind: "repo-prep"` (repoPrepProtocol.ts), harness session runs with
+// `kind: "run"` (runProtocol.ts, up to 64KB; everything else stays at 16KB).
 
 export const HARNESS_CALLBACK_PATH = "/harness/callback";
 
 const errorResponse = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status });
+
+const handleRun = async (
+  ctx: Pick<ActionCtx, "runMutation">,
+  json: unknown
+) => {
+  const event = parseRunEvent(json);
+  if (!event) {
+    return errorResponse(400, "invalid_body", "Invalid run payload.");
+  }
+  const result = await ctx.runMutation(internal.sessions.applyRunEvent, event);
+  if (result === "not_found") {
+    return errorResponse(404, "not_found", "Unknown session.");
+  }
+  return Response.json({ ok: true, result });
+};
 
 const handleRepoPrep = async (
   ctx: Pick<ActionCtx, "runMutation">,
@@ -52,11 +73,11 @@ export const handleHarnessCallback = async (
     return errorResponse(401, "unauthorized", "Invalid bearer token.");
   }
   const declaredLength = Number(request.headers.get("Content-Length") ?? 0);
-  if (declaredLength > MAX_CALLBACK_BYTES) {
+  if (declaredLength > MAX_RUN_CALLBACK_BYTES) {
     return errorResponse(413, "too_large", "Body too large.");
   }
   const text = await request.text();
-  if (text.length > MAX_CALLBACK_BYTES) {
+  if (text.length > MAX_RUN_CALLBACK_BYTES) {
     return errorResponse(413, "too_large", "Body too large.");
   }
   let json: unknown;
@@ -64,6 +85,12 @@ export const handleHarnessCallback = async (
     json = JSON.parse(text);
   } catch {
     return errorResponse(400, "invalid_body", "Body must be JSON.");
+  }
+  if (isRunCallback(json)) {
+    return await handleRun(ctx, json);
+  }
+  if (text.length > MAX_CALLBACK_BYTES) {
+    return errorResponse(413, "too_large", "Body too large.");
   }
   if (isRepoPrepCallback(json)) {
     return await handleRepoPrep(ctx, json);

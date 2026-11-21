@@ -1,0 +1,1560 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { clearAgentLive, writeAgentLive } from "./agentLive";
+import {
+  harnessLabel,
+  harnessModelLabel,
+  runLabel,
+  runModelId,
+} from "./harnessModels";
+import { isLiveHarnessId } from "./harnessProtocol";
+import { notifyThreadStatus } from "./inboxNotify";
+import {
+  dropPendingEvents,
+  isSpecialistAgent,
+  markTurnVisible,
+  settleLead,
+  wakeOrchestrator,
+  wakeOwner,
+} from "./orchestratorWake";
+import type { ForwardResult } from "./threadCore";
+import {
+  addCost,
+  attachLink,
+  findAgent,
+  followSignalStatus,
+  forwardToSession,
+  insertActivity,
+  leadKey,
+  orchestratorModelFields,
+  postEvent,
+  reloadThread,
+  requireAgent,
+  requireAgentSession,
+  requireRepository,
+  sessionAgent,
+  setAgentStatus,
+  threadAgents,
+  uniqueAgentKey,
+} from "./threadCore";
+import { parseLinkUrl } from "./threadLinkParse";
+import type {
+  ApprovalPurpose,
+  OrchestratorModelChoice,
+  ThreadDecision,
+  ThreadStatus,
+} from "./threadModel";
+import {
+  agentDisplayName,
+  approvalChangeValidator,
+  approvalPurposeValidator,
+  checkOrchestratorMessage,
+  clipLine,
+  DECISION_KEY_MAX,
+  DECISION_TEXT_MAX,
+  delegationSummary,
+  eventKindValidator,
+  FINDING_DETAIL_MAX,
+  FINDING_REF_MAX,
+  FINDING_TITLE_MAX,
+  findingValidator,
+  isTerminalSession,
+  liveValidator,
+  MAX_DECISIONS,
+  MAX_FINDINGS,
+  REPORT_SUMMARY_MAX,
+  TASK_MAX,
+  THREAD_STATUS_LABELS,
+  threadError,
+  threadStatusValidator,
+  workBranch,
+} from "./threadModel";
+import { roleRunFor } from "./threadRoleOverrides";
+
+// The orchestrator's internal API (docs/threads-runtime-design.md,
+// "Orchestrator tools"): plain helpers plus thin internal mutations, so the
+// LLM runtime's tools (and later an MCP server) call the same code. Every
+// function takes the thread id; `*Key` arguments are thread agent keys
+// (default: the thread's lead orchestrator). Errors are thrown with messages
+// written for the model to read and act on.
+
+const NOTE_MAX = 280;
+const ROLE_LABEL_MAX = 80;
+const REASON_MAX = 1000;
+const WHITESPACE_RUN = /\s+/gu;
+const LEADING_AT_SIGN = /^@+/u;
+
+const requireThreadDoc = async (ctx: MutationCtx, threadId: Id<"threads">) =>
+  await reloadThread(ctx, threadId);
+
+const actorKeyOf = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  key: string | undefined
+) => key ?? (await leadKey(ctx, thread));
+
+// ---- post_message / events ----------------------------------------------------------
+
+/** Orchestrator message (<= 280 chars, plain sentences; throws otherwise). */
+export const postAgentMessage = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  text: string,
+  authorKey?: string
+): Promise<Id<"threadActivities">> => {
+  const body = checkOrchestratorMessage(text);
+  const thread = await requireThreadDoc(ctx, threadId);
+  const author = await actorKeyOf(ctx, thread, authorKey);
+  return await insertActivity(ctx, thread, {
+    type: "message",
+    authorKey: author,
+    authorId: author,
+    body,
+  });
+};
+
+export const postMessage = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    text: v.string(),
+    authorKey: v.optional(v.string()),
+  },
+  returns: v.id("threadActivities"),
+  handler: async (ctx, { threadId, text, authorKey }) =>
+    await postAgentMessage(ctx, threadId, text, authorKey),
+});
+
+export const addEvent = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    kind: eventKindValidator,
+    text: v.string(),
+    actorKey: v.optional(v.string()),
+  },
+  returns: v.id("threadActivities"),
+  handler: async (ctx, { threadId, kind, text, actorKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    return await postEvent(ctx, thread, {
+      actorId: actorKey,
+      kind,
+      text: clipLine(text, NOTE_MAX),
+    });
+  },
+});
+
+// ---- delegate ------------------------------------------------------------------------
+
+export interface Delegated {
+  agentKey: string;
+  branch: string;
+  /** Sent as a follow-up turn in the worker's open session (no new run). */
+  followUp: boolean;
+  sessionId: Id<"sessions">;
+}
+
+const findRole = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  roleSlug: string
+) => {
+  const role = await ctx.db
+    .query("agentRoles")
+    .withIndex("by_organizationId_and_slug", (q) =>
+      q.eq("organizationId", organizationId).eq("slug", roleSlug)
+    )
+    .first();
+  if (!role || role.archivedAt !== undefined) {
+    throw threadError(
+      "not_found",
+      `No active agent role "${roleSlug}". Delegate to one of the role slugs listed in your context.`
+    );
+  }
+  return role;
+};
+
+const moveToProgress = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorKey: string
+) => {
+  if (thread.status === "progress") {
+    return;
+  }
+  await ctx.db.patch("threads", thread._id, { status: "progress" });
+  await postEvent(ctx, thread, {
+    actorId: actorKey,
+    kind: "status",
+    text: `moved the thread to ${THREAD_STATUS_LABELS.progress}`,
+  });
+};
+
+/**
+ * A worker is busy while its current session works or a person drives it:
+ * then more work for its role runs in parallel under a new key. A finished,
+ * failed or stopped session, or an agent-driven `waiting` one (its turn is
+ * done, the container idles), leaves the worker free for the next task.
+ */
+export const isBusySession = (session: Doc<"sessions"> | null): boolean =>
+  session !== null &&
+  !isTerminalSession(session.state) &&
+  (session.driver.kind === "human" || session.state !== "waiting");
+
+/**
+ * The thread's worker for `role` that can take new work: one with no busy
+ * session (see isBusySession). The worker is the role inside the thread, so
+ * the next task keeps its key (`fixer`) and work branch; a new key
+ * (`fixer-2`) is only for parallel work while it is still busy.
+ */
+const idleWorkerOf = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  role: Doc<"agentRoles">
+): Promise<{
+  agent: Doc<"threadAgents">;
+  last: Doc<"sessions"> | null;
+} | null> => {
+  const workers = (await threadAgents(ctx, threadId))
+    .filter((agent) => agent.kind === "worker" && agent.roleId === role._id)
+    // The role's own slug first, then fixer-2, fixer-3...
+    .sort(
+      (a, b) =>
+        Number(b.key === role.slug) - Number(a.key === role.slug) ||
+        a.key.localeCompare(b.key, undefined, { numeric: true })
+    );
+  const lasts = await Promise.all(
+    workers.map((agent) =>
+      agent.sessionId ? ctx.db.get("sessions", agent.sessionId) : null
+    )
+  );
+  const index = lasts.findIndex((last) => !isBusySession(last));
+  const idle = workers[index];
+  return idle ? { agent: idle, last: lasts[index] ?? null } : null;
+};
+
+/**
+ * Whether new work for an idle worker can go to its open session as a
+ * follow-up turn: agent-driven, waiting, already running in the runtime, and
+ * on the same harness, model and repository the role would start now.
+ */
+const takesFollowUp = (
+  last: Doc<"sessions"> | null | undefined,
+  run: {
+    harnessId: string;
+    modelId: string;
+    repositoryId: Id<"repositories">;
+  }
+): last is Doc<"sessions"> =>
+  last?.state === "waiting" &&
+  last.driver.kind === "agent" &&
+  last.runnerName !== undefined &&
+  last.harnessId === run.harnessId &&
+  last.modelId === run.modelId &&
+  last.repositoryId === run.repositoryId;
+
+/**
+ * Ends an idle worker's open session before its next run (new harness or
+ * model): `completed`, and the runtime container stopped. No timeline
+ * event: the `switched` event says what changed.
+ */
+const retireIdleSession = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+) => {
+  if (isTerminalSession(session.state)) {
+    return;
+  }
+  const now = Date.now();
+  await ctx.db.patch("sessions", session._id, {
+    state: "finished",
+    endReason: "completed",
+    updatedAt: now,
+    endedAt: now,
+  });
+  if (session.runnerName && session.runAsUserId) {
+    await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
+      sessionId: session._id,
+    });
+  }
+};
+
+/** "switched from Cursor (GPT-6.2 Sol) to Claude Code (Claude Sonnet 5.5)", or null. */
+export const switchNote = (
+  from: { harnessId: string; modelId: string },
+  to: { harnessId: string; modelId: string }
+): string | null => {
+  if (from.harnessId !== to.harnessId) {
+    return `switched from ${runLabel(from.harnessId, from.modelId)} to ${runLabel(to.harnessId, to.modelId)}`;
+  }
+  if (from.modelId !== to.modelId) {
+    return `switched from ${harnessModelLabel(from.harnessId, from.modelId)} to ${harnessModelLabel(to.harnessId, to.modelId)} on ${harnessLabel(to.harnessId)}`;
+  }
+  return null;
+};
+
+/**
+ * Gives `roleSlug` new work and posts the `delegation`. An idle worker of
+ * the role is reused (same key and branch): when its session is open on the
+ * same harness and model the task goes there as a follow-up turn; otherwise
+ * that session is ended and a new run starts on the same branch (a `status`
+ * event says what switched). With no idle worker one is added. A new run
+ * creates the session (branch `handoff/hnd-<n>-<key>`, model mapped for the
+ * harness, `default` when the harness can't run the role's model) and
+ * schedules `threadRuns.startSessionRun`. Sessions stay the record of each
+ * run.
+ */
+/** The inputs `delegate` checks before anything starts (readable refusals). */
+const checkDelegation = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  input: {
+    delegatedByKey?: string;
+    repositoryId?: Id<"repositories">;
+    roleSlug: string;
+    task: string;
+  }
+) => {
+  const task = input.task.trim();
+  if (task.length === 0 || task.length > TASK_MAX) {
+    throw threadError(
+      "invalid",
+      `delegate: the task must be 1-${TASK_MAX} characters.`
+    );
+  }
+  const role = await findRole(ctx, thread.organizationId, input.roleSlug);
+  // A per-thread override (threadRoleOverrides.ts) wins over the role's own.
+  const run = await roleRunFor(ctx, thread._id, role);
+  if (!isLiveHarnessId(run.harnessId)) {
+    throw threadError(
+      "invalid",
+      `delegate refused, nothing was started: role "${role.slug}" uses a harness that can't run yet. Change it with update_role or use another role.`
+    );
+  }
+  const repositoryId = input.repositoryId ?? thread.repositoryId;
+  if (!repositoryId) {
+    throw threadError(
+      "invalid",
+      "delegate: this thread has no repository yet. Pass the repository to work in."
+    );
+  }
+  const repository = await requireRepository(
+    ctx,
+    repositoryId,
+    thread.organizationId
+  );
+  const fromKey = await actorKeyOf(ctx, thread, input.delegatedByKey);
+  const from = await findAgent(ctx, thread._id, fromKey);
+  const isSpecialist =
+    from?.kind === "orchestrator" &&
+    from.orchestratorId !== thread.leadOrchestratorId;
+  if (isSpecialist && role.orchestratorId !== from?.orchestratorId) {
+    throw threadError(
+      "invalid",
+      `delegate: "${role.slug}" isn't one of your roles. Delegate only to the roles listed as yours, or report what you need instead.`
+    );
+  }
+  const allowed = repository.allowedRoleIds ?? [];
+  if (allowed.length > 0 && !allowed.includes(role._id)) {
+    const slugs = (
+      await Promise.all(allowed.map((id) => ctx.db.get("agentRoles", id)))
+    )
+      .filter((row) => row !== null && row.archivedAt === undefined)
+      .map((row) => row?.slug);
+    const next = isSpecialist
+      ? `Report blocked and say that "${role.slug}" needs to be allowed there.`
+      : `Use an allowed role, or ask a person (request_approval) to allow "${role.slug}" in the repository settings.`;
+    throw threadError(
+      "invalid",
+      `delegate refused, nothing was started: role "${role.slug}" isn't allowed to work on ${repository.fullName} (allowed there: ${slugs.join(", ") || "none"}). ${next}`
+    );
+  }
+  return { fromKey, repository, role, run, task };
+};
+
+export const delegateWork = async (
+  ctx: MutationCtx,
+  input: {
+    delegatedByKey?: string;
+    repositoryId?: Id<"repositories">;
+    roleSlug: string;
+    summary?: string;
+    task: string;
+    threadId: Id<"threads">;
+  }
+): Promise<Delegated> => {
+  const thread = await requireThreadDoc(ctx, input.threadId);
+  const { fromKey, repository, role, run, task } = await checkDelegation(
+    ctx,
+    thread,
+    input
+  );
+  const reused = await idleWorkerOf(ctx, thread._id, role);
+  const key =
+    reused?.agent.key ?? (await uniqueAgentKey(ctx, thread._id, role.slug));
+  const branch = workBranch(thread.number, key);
+  const harnessId = run.harnessId as Doc<"sessions">["harnessId"];
+  const modelId = runModelId(harnessId, run.modelId);
+  const summary = delegationSummary(input.summary, task);
+  if (
+    reused &&
+    takesFollowUp(reused.last, {
+      harnessId,
+      modelId,
+      repositoryId: repository._id,
+    })
+  ) {
+    return await delegateFollowUp(ctx, thread, {
+      agent: reused.agent,
+      fromKey,
+      session: reused.last,
+      summary,
+      task,
+    });
+  }
+  if (reused?.last) {
+    await retireIdleSession(ctx, reused.last);
+  }
+  const carriesPr =
+    reused?.last?.branch === branch &&
+    reused.last.repositoryId === repository._id &&
+    reused.last.prNumber !== undefined;
+  const now = Date.now();
+  const sessionId = await ctx.db.insert("sessions", {
+    organizationId: thread.organizationId,
+    threadId: thread._id,
+    agentKey: key,
+    roleId: role._id,
+    harnessId,
+    modelId,
+    task,
+    repositoryId: repository._id,
+    branch,
+    // Same worker, same branch: its pull request carries over to the new run.
+    ...(carriesPr && reused?.last
+      ? { prNumber: reused.last.prNumber, prUrl: reused.last.prUrl }
+      : {}),
+    state: "starting",
+    driver: { kind: "agent" },
+    costUsd: 0,
+    startedAt: now,
+    updatedAt: now,
+  });
+  const worker = {
+    roleId: role._id,
+    harnessId,
+    modelId,
+    name: agentDisplayName(role.name, key),
+    roleLabel: clipLine(role.purpose, ROLE_LABEL_MAX) || role.name,
+    status: "working" as const,
+    activity: "Starting a session",
+    activityStartedAt: now,
+    delegatedByKey: fromKey,
+    sessionId,
+    lastActiveAt: now,
+  };
+  if (reused) {
+    await ctx.db.patch("threadAgents", reused.agent._id, worker);
+  } else {
+    await ctx.db.insert("threadAgents", {
+      ...worker,
+      threadId: thread._id,
+      organizationId: thread.organizationId,
+      key,
+      kind: "worker",
+      orchestratorId: role.orchestratorId,
+      costUsd: 0,
+    });
+  }
+  if (!thread.repositoryId) {
+    await ctx.db.patch("threads", thread._id, {
+      repositoryId: repository._id,
+      repoFullName: repository.fullName,
+    });
+  }
+  await insertActivity(ctx, thread, {
+    type: "delegation",
+    authorKey: fromKey,
+    fromId: fromKey,
+    toId: key,
+    summary,
+    task,
+  });
+  const switched = reused?.last
+    ? switchNote(reused.last, { harnessId, modelId })
+    : null;
+  if (switched) {
+    await postEvent(ctx, thread, {
+      actorId: key,
+      kind: "status",
+      text: switched,
+    });
+  }
+  await moveToProgress(ctx, thread, fromKey);
+  await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
+    sessionId,
+  });
+  return { agentKey: key, branch, followUp: false, sessionId };
+};
+
+/** New work for an idle worker whose session is open: one follow-up turn. */
+const delegateFollowUp = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  input: {
+    agent: Doc<"threadAgents">;
+    fromKey: string;
+    session: Doc<"sessions">;
+    summary: string;
+    task: string;
+  }
+): Promise<Delegated> => {
+  const { agent, fromKey, session } = input;
+  await insertActivity(ctx, thread, {
+    type: "delegation",
+    authorKey: fromKey,
+    fromId: fromKey,
+    toId: agent.key,
+    summary: input.summary,
+    task: input.task,
+  });
+  await ctx.db.patch("threadAgents", agent._id, { delegatedByKey: fromKey });
+  const result = await forwardToSession(ctx, session, {
+    authorKey: fromKey,
+    text: input.task,
+  });
+  if (result !== "sent") {
+    throw threadError(
+      "conflict",
+      `@${agent.key}'s session ${FORWARD_ERRORS[result]}`
+    );
+  }
+  await moveToProgress(ctx, thread, fromKey);
+  return {
+    agentKey: agent.key,
+    branch: session.branch ?? workBranch(thread.number, agent.key),
+    followUp: true,
+    sessionId: session._id,
+  };
+};
+
+export const delegate = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    roleSlug: v.string(),
+    summary: v.optional(v.string()),
+    task: v.string(),
+    repositoryId: v.optional(v.id("repositories")),
+    delegatedByKey: v.optional(v.string()),
+  },
+  returns: v.object({
+    agentKey: v.string(),
+    branch: v.string(),
+    followUp: v.boolean(),
+    sessionId: v.id("sessions"),
+  }),
+  handler: async (ctx, args) => await delegateWork(ctx, args),
+});
+
+// ---- message_worker / stop_worker ---------------------------------------------------------
+
+const FORWARD_ERRORS: Record<Exclude<ForwardResult, "sent">, string> = {
+  ended: "has ended. Delegate again to start a new session.",
+  "human-driving":
+    "is being driven by a person right now. Wait until they hand it back.",
+  "not-started": "is still starting. Wait for it to report before messaging.",
+};
+
+export const messageWorkerSession = async (
+  ctx: MutationCtx,
+  input: {
+    agentKey: string;
+    fromKey?: string;
+    text: string;
+    threadId: Id<"threads">;
+  }
+) => {
+  const thread = await requireThreadDoc(ctx, input.threadId);
+  const agent = await requireAgent(ctx, thread._id, input.agentKey);
+  if (agent.kind !== "worker") {
+    throw threadError("invalid", `@${agent.key} isn't a worker.`);
+  }
+  const text = input.text.trim();
+  if (text.length === 0 || text.length > TASK_MAX) {
+    throw threadError(
+      "invalid",
+      `message_worker: the text must be 1-${TASK_MAX} characters.`
+    );
+  }
+  const session = await requireAgentSession(ctx, agent);
+  const fromKey = await actorKeyOf(ctx, thread, input.fromKey);
+  const result = await forwardToSession(ctx, session, {
+    authorKey: fromKey,
+    text,
+  });
+  if (result !== "sent") {
+    throw threadError(
+      "conflict",
+      `@${agent.key}'s session ${FORWARD_ERRORS[result]}`
+    );
+  }
+  await postEvent(ctx, thread, {
+    actorId: fromKey,
+    kind: "routed",
+    text: `passed a message to @${agent.key}`,
+  });
+};
+
+export const messageWorker = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    text: v.string(),
+    fromKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await messageWorkerSession(ctx, args);
+    return null;
+  },
+});
+
+/** Stops a session now (state finished, agent done) and tells the runtime. */
+export const stopSession = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  session: Doc<"sessions">,
+  actorKey: string
+) => {
+  if (isTerminalSession(session.state)) {
+    return;
+  }
+  const now = Date.now();
+  await ctx.db.patch("sessions", session._id, {
+    state: "finished",
+    endReason: "stopped",
+    updatedAt: now,
+    endedAt: now,
+  });
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    await setAgentStatus(ctx, agent, "done", "Stopped");
+  }
+  if (session.runnerName && session.runAsUserId) {
+    await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
+      sessionId: session._id,
+    });
+  }
+  await postEvent(ctx, thread, {
+    actorId: actorKey,
+    kind: "recalled",
+    text: `stopped @${session.agentKey}'s session`,
+  });
+  if (actorKey.startsWith(USER_KEY_PREFIX)) {
+    await afterHumanStop(ctx, thread._id, session.agentKey);
+  }
+};
+
+const USER_KEY_PREFIX = "user:";
+
+/**
+ * A person stopped a worker: the lead's line must not keep "Waiting on
+ * @worker" (settled now unless its turn runs), and the lead (or the
+ * specialist that owns the worker) is woken to say one short line, move
+ * the thread's status when nothing else runs, or wait.
+ */
+const afterHumanStop = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  workerKey: string
+) => {
+  const thread = await requireThreadDoc(ctx, threadId);
+  const agents = await threadAgents(ctx, threadId);
+  const stillRunning = agents.some(
+    (agent) =>
+      agent.key !== workerKey &&
+      (agent.kind === "worker" || isSpecialistAgent(agent, thread)) &&
+      agent.status === "working"
+  );
+  if (!thread.orchestrator.running) {
+    await settleLead(ctx, thread);
+  }
+  await wakeOwner(ctx, threadId, workerKey, {
+    kind: "worker-stopped",
+    text: stillRunning
+      ? `A person stopped @${workerKey}'s session. Don't restart it unless they ask; say one short line if useful, or wait.`
+      : `A person stopped @${workerKey}'s session and nothing else is running. Don't restart it unless they ask. If the work is over or paused, move the thread with set_status (e.g. backlog, done or cancelled); otherwise say one short line or wait.`,
+  });
+};
+
+export const stopWorker = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    actorKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, agentKey, actorKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const agent = await requireAgent(ctx, threadId, agentKey);
+    const session = await requireAgentSession(ctx, agent);
+    await stopSession(
+      ctx,
+      thread,
+      session,
+      await actorKeyOf(ctx, thread, actorKey)
+    );
+    return null;
+  },
+});
+
+// ---- request_approval / set_status ----------------------------------------------------------
+
+/** Trims a purpose's names (no `@`); throws when a required one is empty. */
+const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
+  switch (purpose.kind) {
+    case "update_role": {
+      const role = purpose.role.trim();
+      if (!role) {
+        throw threadError(
+          "invalid",
+          "request_approval: an update_role purpose needs the role slug."
+        );
+      }
+      return {
+        kind: "update_role",
+        role,
+        ...(purpose.harness?.trim() ? { harness: purpose.harness.trim() } : {}),
+        ...(purpose.model?.trim() ? { model: purpose.model.trim() } : {}),
+      };
+    }
+    case "open_pr":
+    case "mark_ready": {
+      const agent = purpose.agent.trim().replace(LEADING_AT_SIGN, "");
+      if (!agent) {
+        throw threadError(
+          "invalid",
+          `request_approval: a ${purpose.kind} purpose needs the worker's handle.`
+        );
+      }
+      return { kind: purpose.kind, agent };
+    }
+    // [orchestrator MCP] MCP write calls and merges (orchestratorMcp.ts,
+    // orchestratorMerge.ts).
+    case "mcp_write": {
+      const tool = purpose.tool.trim();
+      if (!tool) {
+        throw threadError(
+          "invalid",
+          "request_approval: an mcp_write purpose needs the tool name."
+        );
+      }
+      return { kind: "mcp_write", tool };
+    }
+    case "merge": {
+      const agent = purpose.agent.trim().replace(LEADING_AT_SIGN, "");
+      if (!agent) {
+        throw threadError(
+          "invalid",
+          "request_approval: a merge purpose needs the worker's handle."
+        );
+      }
+      return {
+        kind: "merge",
+        agent,
+        ...(purpose.overrideCi ? { overrideCi: true } : {}),
+      };
+    }
+    // [handoff tools] filed by handoff_call with a server-computed preview.
+    case "workspace_change":
+      return purpose;
+    default:
+      return { kind: "delegate" };
+  }
+};
+
+const MAX_PENDING_APPROVALS_READ = 20;
+
+/**
+ * Whether two purposes gate the same action on the same target (a role, a
+ * worker); two free-form requests count as the same.
+ */
+const samePurposeTarget = (
+  a: ApprovalPurpose | undefined,
+  b: ApprovalPurpose | undefined
+): boolean => {
+  if (!(a && b)) {
+    return a === b;
+  }
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "update_role" && b.kind === "update_role") {
+    return a.role === b.role;
+  }
+  if ("agent" in a && "agent" in b) {
+    return a.agent === b.agent;
+  }
+  // [orchestrator MCP] one pending ask per write tool.
+  if (a.kind === "mcp_write" && b.kind === "mcp_write") {
+    return a.tool === b.tool;
+  }
+  // [handoff tools] one pending ask per exact change.
+  if (a.kind === "workspace_change" && b.kind === "workspace_change") {
+    return a.tool === b.tool && a.inputHash === b.inputHash;
+  }
+  return true;
+};
+
+export const requestApproval = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    question: v.string(),
+    detail: v.string(),
+    authorKey: v.optional(v.string()),
+    purpose: v.optional(approvalPurposeValidator),
+    /** `workspace_change`: the server-computed diff the card shows. */
+    change: v.optional(approvalChangeValidator),
+  },
+  returns: v.id("threadActivities"),
+  handler: async (
+    ctx,
+    { threadId, question, detail, authorKey, purpose, change }
+  ) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const trimmed = question.trim();
+    if (trimmed.length === 0 || trimmed.length > NOTE_MAX) {
+      throw threadError(
+        "invalid",
+        `request_approval: the question must be 1-${NOTE_MAX} characters.`
+      );
+    }
+    const author = await actorKeyOf(ctx, thread, authorKey);
+    const normalized = purpose ? normalizePurpose(purpose) : undefined;
+    const pending = (
+      await ctx.db
+        .query("threadActivities")
+        .withIndex("by_threadId_and_type_and_at", (q) =>
+          q.eq("threadId", thread._id).eq("type", "approval")
+        )
+        .order("desc")
+        .take(MAX_PENDING_APPROVALS_READ)
+    ).filter(
+      (row) =>
+        row.type === "approval" &&
+        row.state === "pending" &&
+        row.authorId === author
+    );
+    const same = pending.find(
+      (row) =>
+        row.type === "approval" && samePurposeTarget(row.purpose, normalized)
+    );
+    if (same) {
+      throw threadError(
+        "conflict",
+        "request_approval refused: you already asked this and it's still pending. Call wait until someone answers."
+      );
+    }
+    const id = await insertActivity(ctx, thread, {
+      type: "approval",
+      authorKey: author,
+      authorId: author,
+      question: trimmed,
+      detail: detail.trim().slice(0, REASON_MAX),
+      state: "pending",
+      ...(normalized ? { purpose: normalized } : {}),
+      ...(change ? { change } : {}),
+    });
+    await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
+    const agent = await findAgent(ctx, thread._id, author);
+    if (agent) {
+      await setAgentStatus(ctx, agent, "needs-you", "Waiting for approval");
+      await clearAgentLive(ctx, thread._id, agent.key);
+    }
+    return id;
+  },
+});
+
+/** Marks an approval used by the gated action it unlocked (one yes, one action). */
+export const consumeApproval = internalMutation({
+  args: { activityId: v.id("threadActivities") },
+  returns: v.null(),
+  handler: async (ctx, { activityId }) => {
+    const row = await ctx.db.get("threadActivities", activityId);
+    if (row?.type === "approval" && row.consumedAt === undefined) {
+      await ctx.db.patch("threadActivities", activityId, {
+        consumedAt: Date.now(),
+      });
+    }
+    return null;
+  },
+});
+
+// ---- note_decision ------------------------------------------------------------------
+
+const DECISION_KEY = /^[a-z][a-z0-9_]*$/u;
+
+/**
+ * Records a standing decision on the thread (one per key, newest last):
+ * the orchestrator's context lists them under "Decisions so far" every
+ * turn. An empty text removes the key.
+ */
+export const noteDecision = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    key: v.string(),
+    text: v.string(),
+    byKey: v.optional(v.string()),
+  },
+  returns: v.object({ decisions: v.number() }),
+  handler: async (ctx, { threadId, key, text, byKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const name = key.trim().toLowerCase();
+    if (name.length > DECISION_KEY_MAX || !DECISION_KEY.test(name)) {
+      throw threadError(
+        "invalid",
+        `note_decision: key must be snake_case, at most ${DECISION_KEY_MAX} characters (e.g. "ci_scope").`
+      );
+    }
+    const body = text.trim().replace(WHITESPACE_RUN, " ");
+    if (body.length > DECISION_TEXT_MAX) {
+      throw threadError(
+        "invalid",
+        `note_decision: text must be at most ${DECISION_TEXT_MAX} characters.`
+      );
+    }
+    const others = (thread.decisions ?? []).filter((row) => row.key !== name);
+    const next: ThreadDecision[] = body
+      ? [
+          ...others,
+          {
+            key: name,
+            text: body,
+            byKey: await actorKeyOf(ctx, thread, byKey),
+            at: Date.now(),
+          },
+        ]
+      : others;
+    await ctx.db.patch("threads", thread._id, {
+      decisions: next.slice(-MAX_DECISIONS),
+    });
+    return { decisions: Math.min(next.length, MAX_DECISIONS) };
+  },
+});
+
+// ---- workspace_change outcome -----------------------------------------------------------
+
+/**
+ * After an approved `workspace_change` ran (orchestratorHandoff.applyApproved):
+ * consumes the approval, posts one compact event and wakes the orchestrator
+ * that asked with the outcome. Runs once per approval.
+ */
+export const finishWorkspaceChange = internalMutation({
+  args: {
+    activityId: v.id("threadActivities"),
+    outcome: v.union(
+      v.literal("applied"),
+      v.literal("conflict"),
+      v.literal("refused"),
+      v.literal("failed")
+    ),
+    /** One short sentence for the orchestrator (the tool error, or the result). */
+    message: v.string(),
+    approverName: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { activityId, outcome, message, approverName }) => {
+    const row = await ctx.db.get("threadActivities", activityId);
+    if (
+      row?.type !== "approval" ||
+      row.purpose?.kind !== "workspace_change" ||
+      row.consumedAt !== undefined
+    ) {
+      return null;
+    }
+    const thread = await requireThreadDoc(ctx, row.threadId);
+    await ctx.db.patch("threadActivities", activityId, {
+      consumedAt: Date.now(),
+    });
+    const { summary } = row.purpose;
+    const what = `${summary.charAt(0).toLowerCase()}${summary.slice(1)}`;
+    const eventText: Record<typeof outcome, string> = {
+      applied: `${clipLine(what, NOTE_MAX - 40)} (approved by ${approverName})`,
+      conflict: `couldn't apply "${clipLine(summary, NOTE_MAX - 80)}": it changed since it was approved, so nothing changed`,
+      refused: `couldn't apply "${clipLine(summary, NOTE_MAX - 80)}": ${clipLine(message, 120)}`,
+      failed: `couldn't apply "${clipLine(summary, NOTE_MAX - 80)}": ${clipLine(message, 120)}`,
+    };
+    // Some tools post their own event (a thread override); one is enough.
+    const latestEvent = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q
+          .eq("threadId", thread._id)
+          .eq("type", "event")
+          .gte("at", row.resolvedAt ?? row.at)
+      )
+      .order("desc")
+      .first();
+    const toolPosted =
+      outcome === "applied" &&
+      latestEvent?.type === "event" &&
+      latestEvent.actorId === row.authorId;
+    if (!toolPosted) {
+      await postEvent(ctx, thread, {
+        actorId: row.authorId,
+        kind: outcome === "applied" ? "status" : "escalated",
+        text: eventText[outcome],
+      });
+    }
+    const wakeText: Record<typeof outcome, string> = {
+      applied: `${approverName} approved and it was applied: ${summary}. ${message}`,
+      conflict: `${approverName} approved "${summary}", but it changed since the preview, so nothing was applied. Preview again and ask for a new approval if it's still needed.`,
+      refused: `${approverName} approved "${summary}", but it was refused: ${message}`,
+      failed: `${approverName} approved "${summary}", but applying it failed: ${message}`,
+    };
+    const asker = await findAgent(ctx, thread._id, row.authorId);
+    await wakeOrchestrator(ctx, thread._id, {
+      agentKey: isSpecialistAgent(asker, thread) ? asker.key : undefined,
+      kind: "approval",
+      text: wakeText[outcome],
+      payload: { activityId, approved: true },
+    });
+    return null;
+  },
+});
+
+/** Sets the thread's status with a `status` event (no-op when unchanged). */
+export const setThreadStatus = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  status: ThreadStatus,
+  actorKey: string | undefined
+) => {
+  if (thread.status === status) {
+    return false;
+  }
+  await ctx.db.patch("threads", thread._id, { status });
+  await postEvent(ctx, thread, {
+    actorId: actorKey,
+    kind: "status",
+    text: `moved the thread to ${THREAD_STATUS_LABELS[status]}`,
+  });
+  await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: failed / recovered
+  if (status === "done") {
+    await followSignalStatus(ctx, thread, "resolved");
+  }
+  return true;
+};
+
+export const setStatus = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    status: threadStatusValidator,
+    note: v.optional(v.string()),
+    actorKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, status, note, actorKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const actor = await actorKeyOf(ctx, thread, actorKey);
+    if (note?.trim()) {
+      await postAgentMessage(ctx, threadId, note, actor);
+    }
+    await setThreadStatus(ctx, thread, status, actor);
+    return null;
+  },
+});
+
+// ---- hand_off --------------------------------------------------------------------------------
+
+/** Whether `orchestrator` is a specialist of the workspace that takes hand-offs. */
+export const takesHandoffs = (
+  orchestrator: Doc<"orchestrators"> | null,
+  organizationId: string
+): orchestrator is Doc<"orchestrators"> =>
+  orchestrator !== null &&
+  orchestrator.organizationId === organizationId &&
+  orchestrator.archivedAt === undefined &&
+  !orchestrator.isLead &&
+  orchestrator.acceptsHandoffs;
+
+export interface HandOffInput {
+  /** Who hands it off: an orchestrator agent key or `user:<userId>`. */
+  fromKey: string;
+  /** How the specialist's wake text names the sender (default `@fromKey`). */
+  fromName?: string;
+  /** Thread-level model / effort for a specialist joining now. */
+  model?: OrchestratorModelChoice;
+  reason: string;
+  summary?: string;
+  task: string;
+}
+
+/**
+ * Hands the thread to `specialist`: its orchestrator agent joins (or is
+ * reused), a `handoff` card, and the specialist wakes for its own turn. The
+ * lead isn't woken. Shared by the `hand_off` tool and `threads.create`.
+ */
+export const handOffToSpecialist = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  specialist: Doc<"orchestrators">,
+  input: HandOffInput
+): Promise<string> => {
+  const task = input.task.trim();
+  if (task.length === 0 || task.length > TASK_MAX) {
+    throw threadError(
+      "invalid",
+      `hand_off: the task must be 1-${TASK_MAX} characters.`
+    );
+  }
+  const reason = input.reason.trim().slice(0, REASON_MAX);
+  const { fromKey } = input;
+  const agents = await threadAgents(ctx, thread._id);
+  const existing = agents.find(
+    (agent) =>
+      agent.kind === "orchestrator" && agent.orchestratorId === specialist._id
+  );
+  const key =
+    existing?.key ?? (await uniqueAgentKey(ctx, thread._id, specialist.slug));
+  const now = Date.now();
+  if (existing) {
+    await setAgentStatus(ctx, existing, "working", "Picking up the hand-off");
+    await ctx.db.patch("threadAgents", existing._id, {
+      delegatedByKey: fromKey,
+    });
+  } else {
+    await ctx.db.insert("threadAgents", {
+      threadId: thread._id,
+      organizationId: thread.organizationId,
+      key,
+      kind: "orchestrator",
+      orchestratorId: specialist._id,
+      ...orchestratorModelFields(specialist.modelId, input.model),
+      name: agentDisplayName(specialist.name, key),
+      roleLabel: "Specialist orchestrator",
+      status: "working",
+      activity: "Picking up the hand-off",
+      activityStartedAt: now,
+      costUsd: 0,
+      delegatedByKey: fromKey,
+      lastActiveAt: now,
+    });
+  }
+  await insertActivity(ctx, thread, {
+    type: "handoff",
+    authorKey: fromKey,
+    fromId: fromKey,
+    toId: key,
+    summary: delegationSummary(input.summary, task),
+    task,
+    reason,
+    budget: specialist.perThreadCapUsd,
+    scope: specialist.scope,
+  });
+  // The specialist takes its own turn; the lead isn't woken again.
+  await wakeOrchestrator(ctx, thread._id, {
+    agentKey: key,
+    kind: "handoff",
+    text: `${input.fromName ?? `@${fromKey}`} handed you this (why: ${reason}): ${task}`,
+    payload: { orchestratorId: specialist._id, fromKey },
+  });
+  return key;
+};
+
+export const handOff = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    orchestratorSlug: v.string(),
+    summary: v.optional(v.string()),
+    task: v.string(),
+    reason: v.string(),
+    fromKey: v.optional(v.string()),
+  },
+  returns: v.object({ agentKey: v.string() }),
+  handler: async (ctx, args) => {
+    const thread = await requireThreadDoc(ctx, args.threadId);
+    const specialist = await ctx.db
+      .query("orchestrators")
+      .withIndex("by_organizationId_and_slug", (q) =>
+        q
+          .eq("organizationId", thread.organizationId)
+          .eq("slug", args.orchestratorSlug)
+      )
+      .first();
+    if (!takesHandoffs(specialist, thread.organizationId)) {
+      throw threadError(
+        "not_found",
+        `hand_off: "${args.orchestratorSlug}" isn't a specialist that takes hand-offs.`
+      );
+    }
+    const agentKey = await handOffToSpecialist(ctx, thread, specialist, {
+      fromKey: await actorKeyOf(ctx, thread, args.fromKey),
+      summary: args.summary,
+      task: args.task,
+      reason: args.reason,
+    });
+    return { agentKey };
+  },
+});
+
+/** A specialist orchestrator agent of the thread, or a readable error. */
+const requireSpecialist = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agentKey: string
+): Promise<Doc<"threadAgents">> => {
+  const agent = await requireAgent(ctx, thread._id, agentKey);
+  if (isSpecialistAgent(agent, thread)) {
+    return agent;
+  }
+  throw threadError(
+    "invalid",
+    `@${agentKey.replace(LEADING_AT_SIGN, "")} isn't a specialist orchestrator on this thread.`
+  );
+};
+
+/** A specialist's spend: own model cost + the workers it delegated to. */
+const specialistCost = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">
+) =>
+  (await threadAgents(ctx, thread._id))
+    .filter((row) => row.kind === "worker" && row.delegatedByKey === agent.key)
+    .reduce((total, row) => total + row.costUsd, agent.costUsd);
+
+const reportVerdictValidator = v.union(
+  v.literal("clear"),
+  v.literal("action-needed"),
+  v.literal("blocked")
+);
+
+const VERDICT_WORDS = {
+  clear: "all clear",
+  "action-needed": "action needed",
+  blocked: "blocked",
+} as const;
+
+/**
+ * A specialist's `report`: the `report` activity to whoever handed it the
+ * work (the lead), the agent done, and the lead woken with the report.
+ */
+export const postReport = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    verdict: reportVerdictValidator,
+    summary: v.string(),
+    findings: v.array(
+      v.object({
+        title: v.string(),
+        severity: findingValidator.fields.severity,
+        detail: v.optional(v.string()),
+        ref: v.optional(v.string()),
+      })
+    ),
+  },
+  returns: v.id("threadActivities"),
+  handler: async (ctx, args) => {
+    const thread = await requireThreadDoc(ctx, args.threadId);
+    const agent = await requireSpecialist(ctx, thread, args.agentKey);
+    const summary = args.summary.replace(WHITESPACE_RUN, " ").trim();
+    if (summary.length === 0 || summary.length > REPORT_SUMMARY_MAX) {
+      throw threadError(
+        "invalid",
+        `report: the summary must be 1-${REPORT_SUMMARY_MAX} characters (one or two plain sentences).`
+      );
+    }
+    const findings = args.findings
+      .slice(0, MAX_FINDINGS)
+      .map((finding, index) => ({
+        id: `f${index + 1}`,
+        severity: finding.severity,
+        title: clipLine(finding.title, FINDING_TITLE_MAX),
+        ...(finding.detail?.trim()
+          ? { detail: finding.detail.trim().slice(0, FINDING_DETAIL_MAX) }
+          : {}),
+        ...(finding.ref?.trim()
+          ? { ref: clipLine(finding.ref, FINDING_REF_MAX) }
+          : {}),
+      }));
+    const lead = await leadKey(ctx, thread);
+    const toKey = agent.delegatedByKey ?? lead;
+    const id = await insertActivity(ctx, thread, {
+      type: "report",
+      authorKey: agent.key,
+      authorId: agent.key,
+      toId: toKey,
+      verdict: args.verdict,
+      summary,
+      findings,
+      cost: await specialistCost(ctx, thread, agent),
+    });
+    await setAgentStatus(
+      ctx,
+      agent,
+      "done",
+      clipLine(`Reported: ${VERDICT_WORDS[args.verdict]}`, ROLE_LABEL_MAX)
+    );
+    const findingText =
+      findings.length > 0
+        ? ` Findings: ${findings.map((finding) => `[${finding.severity}] ${finding.title}${finding.ref ? ` (${finding.ref})` : ""}${finding.detail ? ` - ${clipLine(finding.detail, 200)}` : ""}`).join("; ")}`
+        : "";
+    await wakeOrchestrator(ctx, thread._id, {
+      kind: "specialist-report",
+      text: `@${agent.key} reported (${args.verdict}): ${summary}${findingText}`,
+      payload: { agentKey: agent.key, verdict: args.verdict, activityId: id },
+    });
+    return id;
+  },
+});
+
+/** Sets a report's cost to the specialist's spend once its turn is recorded. */
+export const refreshReportCost = internalMutation({
+  args: { reportId: v.id("threadActivities") },
+  returns: v.null(),
+  handler: async (ctx, { reportId }) => {
+    const report = await ctx.db.get("threadActivities", reportId);
+    if (report?.type !== "report") {
+      return null;
+    }
+    const thread = await requireThreadDoc(ctx, report.threadId);
+    const agent = await findAgent(ctx, thread._id, report.authorId);
+    if (agent) {
+      await ctx.db.patch("threadActivities", reportId, {
+        cost: await specialistCost(ctx, thread, agent),
+      });
+    }
+    return null;
+  },
+});
+
+/**
+ * The lead recalls a specialist: its workers' open sessions stop, its
+ * queued events are dropped, it shows as paused and a `recalled` event
+ * says so. A later hand_off resumes it.
+ */
+export const recallSpecialist = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    actorKey: v.optional(v.string()),
+  },
+  returns: v.object({ stopped: v.array(v.string()) }),
+  handler: async (ctx, { threadId, agentKey, actorKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const agent = await requireSpecialist(ctx, thread, agentKey);
+    const actor = await actorKeyOf(ctx, thread, actorKey);
+    const workers = (await threadAgents(ctx, thread._id)).filter(
+      (row) => row.kind === "worker" && row.delegatedByKey === agent.key
+    );
+    const stopped: string[] = [];
+    for (const worker of workers) {
+      const session = worker.sessionId
+        ? // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
+          await ctx.db.get("sessions", worker.sessionId)
+        : null;
+      if (session && !isTerminalSession(session.state)) {
+        await stopSession(ctx, thread, session, actor);
+        stopped.push(worker.key);
+      }
+    }
+    await dropPendingEvents(ctx, thread._id, agent.key);
+    await setAgentStatus(ctx, agent, "paused", "Recalled");
+    await postEvent(ctx, thread, {
+      actorId: actor,
+      kind: "recalled",
+      text: `recalled @${agent.key}`,
+    });
+    return { stopped };
+  },
+});
+
+// ---- link / cost ----------------------------------------------------------------------------
+
+export const addLink = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    url: v.string(),
+    title: v.optional(v.string()),
+    linkedByKey: v.optional(v.string()),
+  },
+  returns: v.id("threadLinks"),
+  handler: async (ctx, { threadId, url, title, linkedByKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const parsed = parseLinkUrl(url);
+    if (!parsed) {
+      throw threadError(
+        "invalid",
+        "link: only GitHub pull requests and issues, Linear tickets and Sentry issues can be linked."
+      );
+    }
+    const actor = await actorKeyOf(ctx, thread, linkedByKey);
+    return await attachLink(ctx, thread, parsed, {
+      how: "linked it",
+      linkedByKey: actor,
+      title,
+    });
+  },
+});
+
+export const recordCost = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    deltaUsd: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, deltaUsd, agentKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const key = await actorKeyOf(ctx, thread, agentKey);
+    const agent = await findAgent(ctx, thread._id, key);
+    await addCost(ctx, thread, deltaUsd, { agent });
+    return null;
+  },
+});
+
+/**
+ * An orchestrator agent's live progress during its turn (`agentLive` row), or unset
+ * it (`live` omitted) when the turn ends. `agentKey` absent = the lead.
+ */
+export const setLive = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.optional(v.string()),
+    live: v.optional(liveValidator),
+    /** The turn's first visible step: the agent also shows as working. */
+    visible: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, agentKey, live, visible }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const agent = await findAgent(
+      ctx,
+      threadId,
+      agentKey ?? (await leadKey(ctx, thread))
+    );
+    if (agent?.kind !== "orchestrator") {
+      return null;
+    }
+    if (live) {
+      if (visible) {
+        await markTurnVisible(ctx, agent);
+      }
+      await writeAgentLive(ctx, thread, agent.key, live);
+    } else {
+      await clearAgentLive(ctx, threadId, agent.key);
+    }
+    return null;
+  },
+});
+
+// ---- Reads for the runtime ---------------------------------------------------------------------
+
+/** Compact thread state for a turn's context (agents, sessions, open PRs). */
+export const getState = internalQuery({
+  args: { threadId: v.id("threads") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      thread: v.object({
+        _id: v.id("threads"),
+        organizationId: v.string(),
+        number: v.number(),
+        title: v.string(),
+        status: threadStatusValidator,
+        repositoryId: v.optional(v.id("repositories")),
+        repoFullName: v.optional(v.string()),
+        leadOrchestratorId: v.id("orchestrators"),
+        budgetLimitUsd: v.number(),
+        costUsd: v.number(),
+        agentThreadId: v.optional(v.string()),
+      }),
+      agents: v.array(
+        v.object({
+          key: v.string(),
+          kind: v.union(v.literal("orchestrator"), v.literal("worker")),
+          name: v.string(),
+          status: v.string(),
+          activity: v.optional(v.string()),
+          sessionId: v.optional(v.id("sessions")),
+          sessionState: v.optional(v.string()),
+          driver: v.optional(v.string()),
+          branch: v.optional(v.string()),
+          prNumber: v.optional(v.number()),
+        })
+      ),
+    })
+  ),
+  handler: async (ctx, { threadId }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const agents = await threadAgents(ctx, threadId);
+    const sessions = await Promise.all(
+      agents.map((agent) =>
+        agent.sessionId ? ctx.db.get("sessions", agent.sessionId) : null
+      )
+    );
+    return {
+      thread: {
+        _id: thread._id,
+        organizationId: thread.organizationId,
+        number: thread.number,
+        title: thread.title,
+        status: thread.status,
+        repositoryId: thread.repositoryId,
+        repoFullName: thread.repoFullName,
+        leadOrchestratorId: thread.leadOrchestratorId,
+        budgetLimitUsd: thread.budgetLimitUsd,
+        costUsd: thread.costUsd,
+        agentThreadId: thread.agentThreadId,
+      },
+      agents: agents.map((agent, index) => {
+        const session = sessions[index];
+        return {
+          key: agent.key,
+          kind: agent.kind,
+          name: agent.name,
+          status: agent.status,
+          activity: agent.activity,
+          sessionId: agent.sessionId,
+          sessionState: session?.state,
+          driver: session?.driver.kind,
+          branch: session?.branch,
+          prNumber: session?.prNumber,
+        };
+      }),
+    };
+  },
+});
+
+/**
+ * Records the @convex-dev/agent thread id once the runtime creates it: on
+ * the thread for the lead, on the agent row for a specialist (`agentKey`).
+ */
+export const setAgentThreadId = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentThreadId: v.string(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, agentThreadId, agentKey }) => {
+    if (agentKey) {
+      const agent = await findAgent(ctx, threadId, agentKey);
+      if (agent) {
+        await ctx.db.patch("threadAgents", agent._id, { agentThreadId });
+      }
+      return null;
+    }
+    await ctx.db.patch("threads", threadId, { agentThreadId });
+    return null;
+  },
+});

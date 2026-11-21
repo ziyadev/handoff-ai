@@ -185,6 +185,11 @@ export class FakeDb {
     return [...this.table(name).values()];
   }
 
+  /** Like Convex: the id when it has `table`'s shape, else null (no existence check). */
+  normalizeId(table: string, id: string) {
+    return id.startsWith(`${table}:`) && this.tables.has(table) ? id : null;
+  }
+
   get(table: string, id: string) {
     return Promise.resolve(this.table(table).get(id) ?? null);
   }
