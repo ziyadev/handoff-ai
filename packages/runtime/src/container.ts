@@ -150,6 +150,8 @@ export interface StreamOptions<T> {
   /** "pipe" keeps the last `stderrTailChars` of stderr separately. */
   stderr: "combined" | "pipe";
   stderrTailChars?: number;
+  /** Fed to the process' stdin (closed when the stream ends). */
+  stdin?: ReadableStream<Uint8Array>;
   timeoutMs: number;
 }
 
@@ -197,12 +199,13 @@ export const runStreaming = async <T>(
   cmd: string[],
   options: StreamOptions<T>
 ): Promise<StreamResult<T>> => {
-  const { cwd, env = {}, signal, stderr, timeoutMs } = options;
+  const { cwd, env = {}, signal, stderr, stdin, timeoutMs } = options;
   const process = await container.exec(cmd, {
     env,
     stdout: "pipe",
     stderr,
     ...(cwd ? { cwd } : {}),
+    ...(stdin ? { stdin } : {}),
   });
   const kill = (): void => {
     try {

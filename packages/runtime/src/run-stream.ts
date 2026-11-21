@@ -1,0 +1,538 @@
+/**
+ * One harness turn: the headless CLI command per harness and the parser
+ * that turns its stdout into `SessionItem`s (pure; tests import it).
+ *
+ * - Claude Code 2.1.329: `claude -p --output-format stream-json --verbose`,
+ *   prompt on stdin, `--resume <session_id>` for follow-ups.
+ * - Cursor CLI: `cursor-agent --print --output-format stream-json`,
+ *   `--resume <session_id>` (best-effort parsing of its event shapes).
+ * - GitHub Copilot CLI 1.0.114: `copilot --prompt=… --silent`, plain text
+ *   (one message item at the end), `--session-id <uuid>` both names a new
+ *   session and resumes it.
+ */
+import { withCleanEnv } from "./claude.ts";
+import { AGENT_HOME } from "./repo-prep-spec.ts";
+import type { SessionItem } from "./run-spec.ts";
+import { AGENT_AUTHOR } from "./run-spec.ts";
+import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
+import type { TokenHarnessId } from "./types.ts";
+
+/** Appended to Claude's system prompt on every turn. */
+export const RUN_SYSTEM_PROMPT =
+  "You run inside Handoff on a dedicated git branch that is already checked out. Commit your work on it. Handoff pushes the branch for you after every turn and the orchestrator opens or updates the pull request, so publishing is already handled: do not create or switch branches, push, run `gh`, or open pull requests, and do not mention pushing or PRs in your summary. Where your instructions say to push or open a PR, committing on this branch is how you do it here. End every turn by calling the handoff report_result tool with a ≤200-char summary that leads with the result. Don't write a summary in plain text. Only if the handoff tools aren't available, end with a 1-2 sentence plain-language note on what you did instead.";
+
+export interface TurnInput {
+  /** CLI conversation to resume (Claude/Cursor session id, Copilot uuid). */
+  cliSessionId?: string;
+  /** Extra flags (MCP config, `mcp.ts`), placed before any prompt argument. */
+  extraArgs?: readonly string[];
+  harnessId: TokenHarnessId;
+  model?: string;
+  prompt: string;
+  /** Repo secrets; credential vars and the fixed vars below always win. */
+  repoEnv: Record<string, string>;
+  token: string;
+}
+
+export interface TurnCommand {
+  cmd: string[];
+  env: Record<string, string>;
+  /** Sent on stdin (then closed). */
+  stdin?: string;
+}
+
+const BASE_ENV = {
+  HOME: AGENT_HOME,
+  DISABLE_AUTOUPDATER: "1",
+  NO_COLOR: "1",
+  TERM: "dumb",
+};
+
+const withoutCredentials = (
+  env: Record<string, string>
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).filter(([name]) => !CONFLICTING_ENV.includes(name))
+  );
+
+const harnessArgs = (input: TurnInput): TurnCommand => {
+  const { cliSessionId, model, prompt } = input;
+  const extra = input.extraArgs ?? [];
+  if (input.harnessId === "claude-code") {
+    return {
+      cmd: [
+        "claude",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--dangerously-skip-permissions",
+        "--append-system-prompt",
+        RUN_SYSTEM_PROMPT,
+        ...(model ? ["--model", model] : []),
+        ...(cliSessionId ? ["--resume", cliSessionId] : []),
+        ...extra,
+      ],
+      // Root in the container: Claude refuses --dangerously-skip-permissions
+      // as root unless it is told it runs in a sandbox.
+      env: { CLAUDE_CONFIG_DIR: `${AGENT_HOME}/.claude`, IS_SANDBOX: "1" },
+      stdin: prompt,
+    };
+  }
+  if (input.harnessId === "github-copilot") {
+    return {
+      cmd: [
+        "copilot",
+        `--prompt=${prompt}`,
+        "--allow-all",
+        "--no-ask-user",
+        "--no-auto-update",
+        "--no-color",
+        "--silent",
+        ...(cliSessionId ? [`--session-id=${cliSessionId}`] : []),
+        ...(model ? [`--model=${model}`] : []),
+        ...extra,
+      ],
+      env: { COPILOT_AUTO_UPDATE: "false" },
+    };
+  }
+  return {
+    cmd: [
+      "cursor-agent",
+      "--print",
+      "--output-format",
+      "stream-json",
+      "--force",
+      "--trust",
+      ...(model ? ["--model", model] : []),
+      ...(cliSessionId ? ["--resume", cliSessionId] : []),
+      ...extra,
+      "--",
+      prompt,
+    ],
+    env: {},
+  };
+};
+
+/** The exec for one turn: the token under its CLI's variable, nothing else. */
+export const turnCommand = (input: TurnInput): TurnCommand => {
+  const tokenVar = TOKEN_ENV[input.harnessId];
+  const spec = harnessArgs(input);
+  return {
+    cmd: withCleanEnv(spec.cmd, tokenVar),
+    env: {
+      ...withoutCredentials(input.repoEnv),
+      ...BASE_ENV,
+      ...spec.env,
+      [tokenVar]: input.token,
+    },
+    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
+  };
+};
+
+export interface TurnSummary {
+  cliSessionId?: string;
+  costUsd?: number;
+  /** Error text the CLI reported (result line), if any. */
+  error?: string;
+  /** The final assistant text (result line, else the last message). */
+  finalText: string;
+  /** A result line was seen (Claude/Cursor). */
+  sawResult: boolean;
+}
+
+export interface TurnParser {
+  /** Raw stdout text (any chunking); returns the items it completed. */
+  feed: (chunk: string) => SessionItem[];
+  /** End of stdout: returns the remaining items. */
+  finish: () => SessionItem[];
+  summary: () => TurnSummary;
+}
+
+type Json = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+const parseLine = (line: string): Json | undefined => {
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRecord(value) ? value : undefined;
+  } catch {
+    // Not JSON (a log line): skip it.
+  }
+};
+
+/** A short label for a tool call ("Bash" -> its command, "Read" -> path). */
+export const describeToolInput = (tool: string, input: unknown): string => {
+  if (!isRecord(input)) {
+    return typeof input === "string" ? input : "";
+  }
+  const path = asString(input.file_path) ?? asString(input.path);
+  if (tool === "Read" && path) {
+    const offset = typeof input.offset === "number" ? input.offset : undefined;
+    const limit = typeof input.limit === "number" ? input.limit : undefined;
+    if (offset !== undefined && limit !== undefined) {
+      return `${path}:${offset}-${offset + limit}`;
+    }
+    return path;
+  }
+  const direct =
+    asString(input.command) ??
+    path ??
+    asString(input.pattern) ??
+    asString(input.url) ??
+    asString(input.query) ??
+    asString(input.description) ??
+    asString(input.prompt);
+  return direct ?? JSON.stringify(input);
+};
+
+/** Tool result content: a string or a list of text blocks. */
+const contentText = (content: unknown): string => {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  const parts: string[] = [];
+  for (const block of content) {
+    if (isRecord(block) && typeof block.text === "string") {
+      parts.push(block.text);
+    }
+  }
+  return parts.join("\n");
+};
+
+/** Max bytes of one stdout line kept while waiting for its newline. */
+const MAX_LINE_CHARS = 8 * 1024 * 1024;
+
+/** Splits text chunks into complete lines. */
+const lineSplitter = () => {
+  let pending = "";
+  return {
+    push: (chunk: string): string[] => {
+      pending += chunk;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      if (pending.length > MAX_LINE_CHARS) {
+        pending = "";
+      }
+      return lines;
+    },
+    rest: (): string => {
+      const last = pending;
+      pending = "";
+      return last;
+    },
+  };
+};
+
+interface JsonParserState {
+  cliSessionId?: string;
+  costUsd?: number;
+  error?: string;
+  lastMessage: string;
+  result?: string;
+  sawResult: boolean;
+}
+
+type LineHandler = (
+  event: Json,
+  state: JsonParserState,
+  nextId: () => string
+) => SessionItem[];
+
+const claudeAssistant = (
+  message: Json,
+  state: JsonParserState,
+  nextId: () => string
+): SessionItem[] => {
+  const items: SessionItem[] = [];
+  const content = Array.isArray(message.content) ? message.content : [];
+  for (const block of content) {
+    if (!isRecord(block)) {
+      continue;
+    }
+    if (block.type === "text" && typeof block.text === "string") {
+      if (block.text.trim()) {
+        state.lastMessage = block.text;
+        items.push({
+          type: "message",
+          id: nextId(),
+          authorId: AGENT_AUTHOR,
+          text: block.text,
+        });
+      }
+    } else if (
+      block.type === "thinking" &&
+      typeof block.thinking === "string"
+    ) {
+      if (block.thinking.trim()) {
+        items.push({ type: "thought", id: nextId(), text: block.thinking });
+      }
+    } else if (block.type === "tool_use") {
+      const tool = asString(block.name) ?? "tool";
+      items.push({
+        type: "tool-call",
+        id: nextId(),
+        tool,
+        command: describeToolInput(tool, block.input),
+      });
+    }
+  }
+  return items;
+};
+
+const claudeToolResults = (
+  message: Json,
+  nextId: () => string
+): SessionItem[] => {
+  const items: SessionItem[] = [];
+  const content = Array.isArray(message.content) ? message.content : [];
+  for (const block of content) {
+    if (isRecord(block) && block.type === "tool_result") {
+      items.push({
+        type: "tool-result",
+        id: nextId(),
+        output: contentText(block.content),
+        ...(block.is_error === true ? { exitCode: 1 } : {}),
+      });
+    }
+  }
+  return items;
+};
+
+const takeResult = (event: Json, state: JsonParserState): void => {
+  state.sawResult = true;
+  state.result = asString(event.result) ?? state.result;
+  if (typeof event.total_cost_usd === "number") {
+    state.costUsd = event.total_cost_usd;
+  }
+  if (event.is_error === true) {
+    state.error =
+      asString(event.result) ??
+      (Array.isArray(event.errors) ? event.errors.join("\n") : undefined) ??
+      asString(event.subtype) ??
+      "The run ended with an error.";
+  }
+};
+
+/** Claude Code `stream-json` events. */
+const claudeLine: LineHandler = (event, state, nextId) => {
+  const sessionId = asString(event.session_id);
+  if (sessionId) {
+    state.cliSessionId = sessionId;
+  }
+  const message = isRecord(event.message) ? event.message : undefined;
+  if (event.type === "assistant" && message) {
+    return claudeAssistant(message, state, nextId);
+  }
+  if (event.type === "user" && message) {
+    return claudeToolResults(message, nextId);
+  }
+  if (event.type === "result") {
+    takeResult(event, state);
+  }
+  return [];
+};
+
+const CURSOR_TOOL_SUFFIX = /ToolCall$/u;
+
+/** `{ readToolCall: { args, result } }` -> `["Read", { args, result }]`. */
+const cursorTool = (toolCall: unknown): [string, Json] | undefined => {
+  if (!isRecord(toolCall)) {
+    return;
+  }
+  const fn = isRecord(toolCall.function) ? toolCall.function : undefined;
+  if (fn) {
+    const args = asString(fn.arguments);
+    return [
+      asString(fn.name) ?? "tool",
+      { args: args ? (parseLine(args) ?? args) : {} },
+    ];
+  }
+  const [key] = Object.keys(toolCall);
+  const body = key ? toolCall[key] : undefined;
+  if (!(key && isRecord(body))) {
+    return;
+  }
+  const bare = key.replace(CURSOR_TOOL_SUFFIX, "");
+  const name = `${bare.charAt(0).toUpperCase()}${bare.slice(1)}`;
+  return [name, body];
+};
+
+const cursorOutput = (
+  result: unknown
+): { output: string; exitCode?: number } => {
+  if (!isRecord(result)) {
+    return { output: typeof result === "string" ? result : "" };
+  }
+  const success = isRecord(result.success) ? result.success : undefined;
+  if (success) {
+    const output =
+      [asString(success.stdout), asString(success.stderr)]
+        .filter(Boolean)
+        .join("\n") ||
+      asString(success.content) ||
+      asString(success.output) ||
+      JSON.stringify(success);
+    return {
+      output,
+      ...(typeof success.exitCode === "number"
+        ? { exitCode: success.exitCode }
+        : {}),
+    };
+  }
+  const failure = result.error ?? result.failure ?? result.rejected ?? result;
+  const output = isRecord(failure)
+    ? (asString(failure.error) ??
+      asString(failure.message) ??
+      asString(failure.stderr) ??
+      JSON.stringify(failure))
+    : String(failure);
+  const exitCode =
+    isRecord(failure) && typeof failure.exitCode === "number"
+      ? failure.exitCode
+      : 1;
+  return { output, exitCode };
+};
+
+/** Cursor CLI `stream-json` events (shapes from its docs; best effort). */
+const cursorLine: LineHandler = (event, state, nextId) => {
+  const sessionId = asString(event.session_id) ?? asString(event.chatId);
+  if (sessionId) {
+    state.cliSessionId = sessionId;
+  }
+  const message = isRecord(event.message) ? event.message : undefined;
+  if (event.type === "assistant" && message) {
+    return claudeAssistant(message, state, nextId);
+  }
+  if (event.type === "thinking" && typeof event.text === "string") {
+    return event.text.trim()
+      ? [{ type: "thought", id: nextId(), text: event.text }]
+      : [];
+  }
+  if (event.type === "tool_call") {
+    const tool = cursorTool(event.tool_call);
+    if (!tool) {
+      return [];
+    }
+    const [name, body] = tool;
+    if (event.subtype === "started") {
+      return [
+        {
+          type: "tool-call",
+          id: nextId(),
+          tool: name,
+          command: describeToolInput(name, body.args),
+        },
+      ];
+    }
+    if (event.subtype === "completed") {
+      return [
+        { type: "tool-result", id: nextId(), ...cursorOutput(body.result) },
+      ];
+    }
+    return [];
+  }
+  if (event.type === "result") {
+    takeResult(event, state);
+  }
+  return [];
+};
+
+const jsonLinesParser = (
+  handler: LineHandler,
+  nextId: () => string
+): TurnParser => {
+  const state: JsonParserState = { lastMessage: "", sawResult: false };
+  const lines = lineSplitter();
+  const handle = (line: string): SessionItem[] => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return [];
+    }
+    const event = parseLine(trimmed);
+    return event ? handler(event, state, nextId) : [];
+  };
+  return {
+    feed: (chunk) => lines.push(chunk).flatMap(handle),
+    finish: () => handle(lines.rest()),
+    summary: () => ({
+      finalText: (state.result ?? state.lastMessage).trim(),
+      sawResult: state.sawResult,
+      ...(state.cliSessionId ? { cliSessionId: state.cliSessionId } : {}),
+      ...(state.costUsd === undefined ? {} : { costUsd: state.costUsd }),
+      ...(state.error ? { error: state.error } : {}),
+    }),
+  };
+};
+
+/** Plain-text output kept for the final message (the end matters most). */
+const MAX_PLAIN_CHARS = 64 * 1024;
+
+/** Copilot `--silent`: the whole stdout is the reply. */
+const plainTextParser = (nextId: () => string): TurnParser => {
+  let text = "";
+  return {
+    feed: (chunk) => {
+      text += chunk;
+      if (text.length > MAX_PLAIN_CHARS * 2) {
+        text = text.slice(text.length - MAX_PLAIN_CHARS);
+      }
+      return [];
+    },
+    finish: () => {
+      const reply = text.trim();
+      return reply
+        ? [
+            {
+              type: "message",
+              id: nextId(),
+              authorId: AGENT_AUTHOR,
+              text: reply,
+            },
+          ]
+        : [];
+    },
+    summary: () => ({ finalText: text.trim(), sawResult: false }),
+  };
+};
+
+/** Items get ids `<prefix><n>` (prefix unique per turn, e.g. `t3-`). */
+export const createTurnParser = (
+  harnessId: TokenHarnessId,
+  idPrefix: string
+): TurnParser => {
+  let counter = 0;
+  const nextId = (): string => {
+    counter += 1;
+    return `${idPrefix}${counter}`;
+  };
+  if (harnessId === "claude-code") {
+    return jsonLinesParser(claudeLine, nextId);
+  }
+  if (harnessId === "cursor") {
+    return jsonLinesParser(cursorLine, nextId);
+  }
+  return plainTextParser(nextId);
+};
+
+const LOG_HEAD = 600;
+
+/**
+ * At most `max` characters of CLI output: its start (where CLIs say what went
+ * wrong, e.g. "Cannot use this model") and its end, joined by an ellipsis.
+ */
+export const headAndTail = (text: string, max: number): string => {
+  if (text.length <= max) {
+    return text;
+  }
+  const head = Math.min(LOG_HEAD, Math.floor(max / 2));
+  return `${text.slice(0, head)} … ${text.slice(-(max - head - 3))}`;
+};

@@ -4,17 +4,20 @@ const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/gu;
 const GITHUB_TOKEN = /\b(?:github_pat_|gh[opsur]_)[A-Za-z0-9_]{10,}/gu;
 /** Cursor user API keys. */
 const CURSOR_KEY = /\bkey_[A-Za-z0-9]{16,}/gu;
+/** Bearer credentials in headers or logs (e.g. MCP server tokens). */
+const BEARER_VALUE = /\b(?<prefix>Bearer\s+)[A-Za-z0-9._~+/=:-]{8,}/giu;
 const REDACTED = "[redacted]";
 /** Only exact secrets this long are worth replacing (short ones match noise). */
 const MIN_SECRET_LENGTH = 8;
 
-/** Strips secret-shaped strings (Claude/GitHub/Cursor tokens, JWTs) from text. */
+/** Strips secret-shaped strings (Claude/GitHub/Cursor tokens, JWTs, bearer values) from text. */
 export const redact = (text: string): string =>
   text
     .replace(CLAUDE_TOKEN, REDACTED)
     .replace(JWT, REDACTED)
     .replace(GITHUB_TOKEN, REDACTED)
-    .replace(CURSOR_KEY, REDACTED);
+    .replace(CURSOR_KEY, REDACTED)
+    .replace(BEARER_VALUE, `$<prefix>${REDACTED}`);
 
 /**
  * `redact`, plus every occurrence of the exact secret a run was given (in

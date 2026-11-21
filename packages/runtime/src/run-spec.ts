@@ -1,0 +1,774 @@
+/**
+ * Pure pieces of harness run sessions (`session.ts`): request validation,
+ * the callback payload, item clamping and batching, and the git scripts run
+ * around each turn. No Workers APIs, so tests import it.
+ * Contract: docs/threads-runtime-design.md, "Runtime Worker: run sessions".
+ */
+
+import type { McpServer } from "./mcp.ts";
+import { parseMcpServers } from "./mcp.ts";
+import { redact } from "./redact.ts";
+import type { Parsed, PrepInstance } from "./repo-prep-spec.ts";
+import {
+  AGENT_HOME,
+  isGitHubCloneUrl,
+  isSafeBranch,
+  PREP_INSTANCES,
+  parseEnv,
+  SNAPSHOT_PREFIX,
+  WORKDIR,
+} from "./repo-prep-spec.ts";
+import { MAX_TOKEN_LENGTH } from "./tokens.ts";
+import type { Owner, TokenHarnessId } from "./types.ts";
+import { isTokenHarnessId } from "./types.ts";
+
+/** Transcript entry, same shape as `SessionItem` in apps/web mock-thread.ts. */
+export type SessionItem =
+  | { id: string; text: string; type: "thought" }
+  | { command: string; id: string; tool: string; type: "tool-call" }
+  | { exitCode?: number; id: string; output: string; type: "tool-result" }
+  | { authorId: string; id: string; text: string; type: "message" };
+
+/** `authorId` of harness replies; Convex maps it to the worker agent. */
+export const AGENT_AUTHOR = "agent";
+
+export interface RunRepo {
+  branch: string;
+  cloneUrl: string;
+  fullName: string;
+  workBranch: string;
+}
+
+export interface RunStartInput extends Owner {
+  /** Repo secrets for the agent's commands (never the git token). */
+  env: Record<string, string>;
+  /** GitHub installation token (write scope); "" = public clone, no push. */
+  gitToken: string;
+  harnessId: TokenHarnessId;
+  instance: PrepInstance;
+  /** Workspace MCP servers for the CLI (bearer headers are secrets). */
+  mcpServers: McpServer[];
+  model?: string;
+  prompt: string;
+  repo: RunRepo;
+  sessionId: string;
+  snapshotKey?: string;
+}
+
+export interface RunMessageInput extends Owner {
+  /** Optional fresh installation token (they expire after an hour). */
+  gitToken?: string;
+  /** Fresh MCP servers (OAuth tokens expire); absent = keep the stored ones. */
+  mcpServers?: McpServer[];
+  runnerName: string;
+  sessionId: string;
+  text: string;
+}
+
+export interface RunStopInput extends Owner {
+  runnerName: string;
+  sessionId: string;
+}
+
+export type RunEvent =
+  | "started"
+  | "items"
+  | "turn-finished"
+  | "failed"
+  | "stopped";
+
+/** A commit the turn added (short subject line). */
+export interface TurnCommit {
+  sha: string;
+  subject: string;
+}
+
+export interface RunResult {
+  /** Cumulative diff vs the base branch (`base...HEAD`). */
+  additions?: number;
+  branch?: string;
+  /** HEAD of the work branch; only set when this turn added commits. */
+  commitSha?: string;
+  /** Cost of this turn only (USD). */
+  costUsd?: number;
+  deletions?: number;
+  filesChanged?: number;
+  /** Commits this turn added (newest first, <= 20); [] = none. */
+  newCommits?: TurnCommit[];
+  pushed: boolean;
+  /** Final assistant text of the turn (<= 4 KB). */
+  text: string;
+  /** This turn's own diff (turn-start HEAD..HEAD). */
+  turnAdditions?: number;
+  turnDeletions?: number;
+  turnFilesChanged?: number;
+}
+
+export interface RunCallback {
+  cliSessionId?: string;
+  error?: string;
+  event: RunEvent;
+  items?: SessionItem[];
+  kind: "run";
+  organizationId: string;
+  result?: RunResult;
+  sessionId: string;
+  userId: string;
+}
+
+const MAX_ID_LENGTH = 128;
+const MAX_USER_ID_LENGTH = 256;
+const MAX_FULL_NAME_LENGTH = 200;
+const MAX_MODEL_LENGTH = 128;
+/** Prompts go to the CLI on stdin or as one argv item (Linux caps one at 128 KiB). */
+export const MAX_PROMPT_LENGTH = 32_000;
+const MAX_SNAPSHOT_KEY_LENGTH = 512;
+
+const SAFE_ID = /^[A-Za-z0-9_-]+$/u;
+const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]*$/u;
+const SNAPSHOT_FILE = /^[A-Za-z0-9_-]+\.tar\.zst$/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
+const WHITESPACE = /\s/u;
+const NUL = "\u0000";
+
+const fail = <T>(message: string): Parsed<T> => ({ ok: false, message });
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSafeId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= MAX_ID_LENGTH &&
+  SAFE_ID.test(value);
+
+const isUserId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= MAX_USER_ID_LENGTH &&
+  !CONTROL_CHARS.test(value);
+
+const isToken = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= MAX_TOKEN_LENGTH &&
+  !WHITESPACE.test(value) &&
+  !CONTROL_CHARS.test(value);
+
+const isPromptText = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.trim().length > 0 &&
+  value.length <= MAX_PROMPT_LENGTH &&
+  !value.includes(NUL);
+
+/** `TaskRunner` name for a session: message/stop must reach the same DO. */
+export const sessionRunnerName = (sessionId: string): string =>
+  `session:${sessionId}`;
+
+interface SessionRef extends Owner {
+  sessionId: string;
+}
+
+const parseSessionRef = (body: unknown): Parsed<SessionRef> => {
+  if (!isRecord(body)) {
+    return fail("Body must be a JSON object.");
+  }
+  const { organizationId, userId, sessionId } = body;
+  if (!isSafeId(organizationId)) {
+    return fail("Invalid organizationId.");
+  }
+  if (!isUserId(userId)) {
+    return fail("Invalid userId.");
+  }
+  if (!isSafeId(sessionId)) {
+    return fail("Invalid sessionId.");
+  }
+  return { ok: true, value: { organizationId, userId, sessionId } };
+};
+
+const parseRepo = (value: unknown): Parsed<RunRepo> => {
+  if (!isRecord(value)) {
+    return fail("Missing repo.");
+  }
+  const { fullName, cloneUrl, branch, workBranch } = value;
+  if (
+    typeof fullName !== "string" ||
+    fullName.length > MAX_FULL_NAME_LENGTH ||
+    !FULL_NAME.test(fullName)
+  ) {
+    return fail("Invalid repo.fullName.");
+  }
+  if (!isGitHubCloneUrl(cloneUrl)) {
+    return fail("repo.cloneUrl must be https://github.com/<owner>/<repo>.git.");
+  }
+  if (!isSafeBranch(branch)) {
+    return fail("Invalid repo.branch.");
+  }
+  if (!isSafeBranch(workBranch)) {
+    return fail("Invalid repo.workBranch.");
+  }
+  if (workBranch === branch) {
+    return fail("repo.workBranch must differ from repo.branch.");
+  }
+  return { ok: true, value: { fullName, cloneUrl, branch, workBranch } };
+};
+
+const parseModel = (value: unknown): Parsed<string | undefined> => {
+  if (value === undefined || value === null || value === "") {
+    return { ok: true, value: undefined };
+  }
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_MODEL_LENGTH ||
+    !MODEL.test(value)
+  ) {
+    return fail("Invalid model.");
+  }
+  return { ok: true, value };
+};
+
+/** Only this org's snapshots: `repo-snapshots/v1/<org>/<repo>/<prep>.tar.zst`. */
+const parseSnapshotKey = (
+  value: unknown,
+  organizationId: string
+): Parsed<string | undefined> => {
+  if (value === undefined || value === null || value === "") {
+    return { ok: true, value: undefined };
+  }
+  if (typeof value !== "string" || value.length > MAX_SNAPSHOT_KEY_LENGTH) {
+    return fail("Invalid snapshotKey.");
+  }
+  const prefix = `${SNAPSHOT_PREFIX}/${organizationId}/`;
+  const rest = value.startsWith(prefix) ? value.slice(prefix.length) : "";
+  const [repositoryId, file, ...extra] = rest.split("/");
+  const valid =
+    extra.length === 0 &&
+    isSafeId(repositoryId) &&
+    file !== undefined &&
+    SNAPSHOT_FILE.test(file);
+  return valid ? { ok: true, value } : fail("Invalid snapshotKey.");
+};
+
+const DEFAULT_INSTANCE: PrepInstance = "basic";
+
+const parseInstance = (value: unknown): Parsed<PrepInstance> => {
+  if (value === undefined || value === null) {
+    return { ok: true, value: DEFAULT_INSTANCE };
+  }
+  return (PREP_INSTANCES as readonly unknown[]).includes(value)
+    ? { ok: true, value: value as PrepInstance }
+    : fail(`instance must be one of ${PREP_INSTANCES.join(", ")}.`);
+};
+
+/** Validates a `POST /run/start` body. */
+export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
+  const ref = parseSessionRef(body);
+  if (!ref.ok) {
+    return ref;
+  }
+  const record = body as Record<string, unknown>;
+  const { harnessId } = record;
+  if (typeof harnessId !== "string" || !isTokenHarnessId(harnessId)) {
+    return fail("harnessId must be claude-code, github-copilot or cursor.");
+  }
+  const model = parseModel(record.model);
+  if (!model.ok) {
+    return model;
+  }
+  const repo = parseRepo(record.repo);
+  if (!repo.ok) {
+    return repo;
+  }
+  const snapshotKey = parseSnapshotKey(
+    record.snapshotKey,
+    ref.value.organizationId
+  );
+  if (!snapshotKey.ok) {
+    return snapshotKey;
+  }
+  if (!isToken(record.gitToken)) {
+    return fail("Invalid gitToken.");
+  }
+  const env = parseEnv(record.env ?? {});
+  if (!env.ok) {
+    return env;
+  }
+  if (!isPromptText(record.prompt)) {
+    return fail(`prompt must be 1-${MAX_PROMPT_LENGTH} characters.`);
+  }
+  const instance = parseInstance(record.instance);
+  if (!instance.ok) {
+    return instance;
+  }
+  const mcpServers = parseMcpServers(record.mcpServers);
+  if (!mcpServers.ok) {
+    return mcpServers;
+  }
+  return {
+    ok: true,
+    value: {
+      ...ref.value,
+      harnessId,
+      repo: repo.value,
+      gitToken: record.gitToken,
+      env: env.value,
+      prompt: record.prompt,
+      instance: instance.value,
+      mcpServers: mcpServers.value,
+      ...(model.value ? { model: model.value } : {}),
+      ...(snapshotKey.value ? { snapshotKey: snapshotKey.value } : {}),
+    },
+  };
+};
+
+const parseRunnerRef = (
+  body: unknown
+): Parsed<SessionRef & { runnerName: string }> => {
+  const ref = parseSessionRef(body);
+  if (!ref.ok) {
+    return ref;
+  }
+  const { runnerName } = body as Record<string, unknown>;
+  if (runnerName !== sessionRunnerName(ref.value.sessionId)) {
+    return fail("runnerName does not match sessionId.");
+  }
+  return { ok: true, value: { ...ref.value, runnerName } };
+};
+
+/** Validates a `POST /run/message` body. */
+export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
+  const ref = parseRunnerRef(body);
+  if (!ref.ok) {
+    return ref;
+  }
+  const { text, gitToken, mcpServers } = body as Record<string, unknown>;
+  if (!isPromptText(text)) {
+    return fail(`text must be 1-${MAX_PROMPT_LENGTH} characters.`);
+  }
+  if (gitToken !== undefined && !isToken(gitToken)) {
+    return fail("Invalid gitToken.");
+  }
+  const servers =
+    mcpServers === undefined ? undefined : parseMcpServers(mcpServers);
+  if (servers && !servers.ok) {
+    return servers;
+  }
+  return {
+    ok: true,
+    value: {
+      ...ref.value,
+      text,
+      ...(gitToken ? { gitToken } : {}),
+      ...(servers ? { mcpServers: servers.value } : {}),
+    },
+  };
+};
+
+/** Validates a `POST /run/stop` body. */
+export const parseRunStop = (body: unknown): Parsed<RunStopInput> =>
+  parseRunnerRef(body);
+
+/** A setup or turn step failed, with a message fit for the transcript. */
+export class RunFailure extends Error {}
+
+// --- Items: clamping, redaction, batching ---------------------------------
+
+export const MAX_TOOL_OUTPUT = 2048;
+export const MAX_MESSAGE_TEXT = 4096;
+export const MAX_COMMAND = 1024;
+export const MAX_RUN_ERROR = 1000;
+export const MAX_ITEMS_PER_POST = 50;
+export const FLUSH_INTERVAL_MS = 1500;
+/** Every callback body stays under 64 KB; keep headroom for the envelope. */
+export const MAX_RUN_CALLBACK_BYTES = 56 * 1024;
+
+const ELLIPSIS = "…";
+
+/** Keeps the start of `text` (messages, commands). */
+export const clampHead = (text: string, max: number): string =>
+  text.length > max
+    ? `${text.slice(0, max - ELLIPSIS.length)}${ELLIPSIS}`
+    : text;
+
+/** Keeps the end of `text` (tool output: errors are usually at the end). */
+export const clampTail = (text: string, max: number): string =>
+  text.length > max
+    ? `${ELLIPSIS}${text.slice(text.length - max + ELLIPSIS.length)}`
+    : text;
+
+const REDACTED = "[redacted]";
+
+/** Redacts exact secrets (longest first) and token shapes. */
+export const scrub = (text: string, secrets: readonly string[]): string => {
+  let clean = text;
+  for (const secret of secrets) {
+    clean = clean.split(secret).join(REDACTED);
+  }
+  return redact(clean);
+};
+
+/** Redacts and clamps one item to its per-type limit. */
+export const cleanItem = (
+  item: SessionItem,
+  secrets: readonly string[]
+): SessionItem => {
+  switch (item.type) {
+    case "tool-call":
+      return {
+        ...item,
+        tool: clampHead(scrub(item.tool, secrets), 100),
+        command: clampHead(scrub(item.command, secrets), MAX_COMMAND),
+      };
+    case "tool-result":
+      return {
+        ...item,
+        output: clampTail(scrub(item.output, secrets), MAX_TOOL_OUTPUT),
+      };
+    default:
+      return {
+        ...item,
+        text: clampHead(scrub(item.text, secrets), MAX_MESSAGE_TEXT),
+      };
+  }
+};
+
+const encoder = new TextEncoder();
+
+export const jsonBytes = (value: unknown): number =>
+  encoder.encode(JSON.stringify(value)).byteLength;
+
+/**
+ * Splits items into chunks of at most `maxItems` whose JSON stays under
+ * `maxBytes` (items are already clamped, so one always fits).
+ */
+export const chunkItems = (
+  items: readonly SessionItem[],
+  maxItems = MAX_ITEMS_PER_POST,
+  maxBytes = MAX_RUN_CALLBACK_BYTES - 1024
+): SessionItem[][] => {
+  const chunks: SessionItem[][] = [];
+  let current: SessionItem[] = [];
+  let bytes = 2;
+  for (const item of items) {
+    const size = jsonBytes(item) + 1;
+    if (
+      current.length > 0 &&
+      (current.length >= maxItems || bytes + size > maxBytes)
+    ) {
+      chunks.push(current);
+      current = [];
+      bytes = 2;
+    }
+    current.push(item);
+    bytes += size;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+};
+
+export interface ItemBatcher {
+  add: (items: readonly SessionItem[]) => void;
+  /** Sends whatever is buffered; resolves once every send so far is done. */
+  flush: () => Promise<void>;
+}
+
+export interface BatcherOptions {
+  intervalMs?: number;
+  maxItems?: number;
+  /** Called with each chunk, one at a time, in order. */
+  send: (items: SessionItem[]) => Promise<void>;
+}
+
+/**
+ * Buffers items and sends them in order: as soon as `maxItems` are
+ * buffered, or `intervalMs` after the first buffered item.
+ */
+export const createItemBatcher = ({
+  send,
+  maxItems = MAX_ITEMS_PER_POST,
+  intervalMs = FLUSH_INTERVAL_MS,
+}: BatcherOptions): ItemBatcher => {
+  let buffer: SessionItem[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let chain: Promise<void> = Promise.resolve();
+
+  const drain = (): Promise<void> => {
+    clearTimeout(timer);
+    timer = undefined;
+    const pending = buffer;
+    buffer = [];
+    for (const chunk of chunkItems(pending, maxItems)) {
+      chain = chain.then(() => send(chunk)).catch(() => undefined);
+    }
+    return chain;
+  };
+
+  return {
+    add: (items) => {
+      if (items.length === 0) {
+        return;
+      }
+      buffer.push(...items);
+      if (buffer.length >= maxItems) {
+        drain();
+        return;
+      }
+      timer ??= setTimeout(drain, intervalMs);
+    },
+    flush: drain,
+  };
+};
+
+/** Trims `result.text` then `error` until the body fits `maxBytes`. */
+export const fitRunCallback = (
+  payload: RunCallback,
+  maxBytes = MAX_RUN_CALLBACK_BYTES
+): RunCallback => {
+  let fitted = payload;
+  while (jsonBytes(fitted) > maxBytes) {
+    const over = jsonBytes(fitted) - maxBytes;
+    if (fitted.result && fitted.result.text.length > 0) {
+      const { text } = fitted.result;
+      const keep = Math.max(0, text.length - over - 16);
+      fitted = {
+        ...fitted,
+        result: { ...fitted.result, text: text.slice(0, keep) },
+      };
+    } else if (fitted.error) {
+      const keep = Math.max(0, fitted.error.length - over - 16);
+      fitted = { ...fitted, error: fitted.error.slice(0, keep) };
+    } else {
+      return fitted;
+    }
+  }
+  return fitted;
+};
+
+// --- Git around turns -------------------------------------------------------
+
+export const GIT_NAME = "Handoff Agent";
+export const GIT_EMAIL = "agent@handoff.local";
+
+/** Unpacks a repo-prep snapshot (zstd tar relative to /home/agent) from stdin. */
+export const restoreCommand = (): string[] => [
+  "sh",
+  "-c",
+  `rm -rf ${WORKDIR} && mkdir -p ${AGENT_HOME} && zstd -d -q -c | tar -C ${AGENT_HOME} -xf -`,
+];
+
+/**
+ * Fetches the base branch (and the work branch if a previous container
+ * already pushed it), checks out the work branch, and sets the identity.
+ * `$1` = base branch, `$2` = work branch. Needs `gitAuthEnv`.
+ */
+export const checkoutCommand = (repo: RunRepo): string[] => [
+  "sh",
+  "-c",
+  [
+    `cd ${WORKDIR} || exit 90`,
+    'git fetch -q --depth=50 --no-tags origin "+refs/heads/$1:refs/remotes/origin/$1" || exit 91',
+    'if git fetch -q --depth=50 --no-tags origin "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null; then start="refs/remotes/origin/$2"; else start="refs/remotes/origin/$1"; fi',
+    'git checkout -q -f -B "$2" "$start" || exit 92',
+    `git config user.name "${GIT_NAME}" && git config user.email "${GIT_EMAIL}" || exit 93`,
+  ].join("\n"),
+  "checkout",
+  repo.branch,
+  repo.workBranch,
+];
+
+/** Prints the work tree's HEAD sha (taken before a turn starts). */
+export const headCommand = (): string[] => [
+  "sh",
+  "-c",
+  `cd ${WORKDIR} && git rev-parse HEAD`,
+];
+
+/** Commits listed per turn (newest first). */
+export const MAX_TURN_COMMITS = 20;
+
+/**
+ * After a turn: commits any change (hooks off), then prints
+ * `head=<sha>`, `push=yes|no` (HEAD differs from what the remote work
+ * branch, or else the base, points at), `remote=yes|no` (the work branch
+ * exists on the remote) and `stat=<git diff --shortstat base...HEAD>`.
+ * With the turn's starting HEAD (`$4`) it also prints `turnstat=<diff
+ * --shortstat start HEAD>` and one `commit=<sha> <subject>` line per commit
+ * the turn added. `$1` = base, `$2` = work branch, `$3` = commit message.
+ * No token needed.
+ */
+export const commitCommand = (
+  repo: RunRepo,
+  message: string,
+  turnStart?: string
+): string[] => [
+  "sh",
+  "-c",
+  [
+    `cd ${WORKDIR} || exit 90`,
+    "git add -A || exit 91",
+    'if ! git diff --cached --quiet; then git -c core.hooksPath=/dev/null commit -q --no-verify -m "$3" || exit 92; fi',
+    "head=$(git rev-parse HEAD) || exit 93",
+    'if pushed=$(git rev-parse -q --verify "refs/remotes/origin/$2"); then echo "remote=yes"; else echo "remote=no"; pushed=$(git rev-parse "refs/remotes/origin/$1"); fi',
+    'echo "head=$head"',
+    'if [ "$head" = "$pushed" ]; then echo "push=no"; else echo "push=yes"; fi',
+    'echo "stat=$(git diff --shortstat "refs/remotes/origin/$1...HEAD" 2>/dev/null)"',
+    `if [ -n "$4" ] && git cat-file -e "$4^{commit}" 2>/dev/null; then echo "turnbase=yes"; echo "turnstat=$(git diff --shortstat "$4" HEAD 2>/dev/null)"; git log -n ${MAX_TURN_COMMITS} --format="commit=%H %s" "$4..HEAD" 2>/dev/null; fi`,
+    "exit 0",
+  ].join("\n"),
+  "commit",
+  repo.branch,
+  repo.workBranch,
+  message,
+  turnStart ?? "",
+];
+
+/** Pushes HEAD to the work branch (needs `gitAuthEnv`). `$1` = work branch. */
+/**
+ * The git token a turn pushes with: the latest one Convex sent (a follow-up's
+ * fresh token may have replaced an expired one while the turn ran;
+ * installation tokens last an hour), else the token the turn started with.
+ */
+export const pushGitToken = (
+  turnToken: string,
+  latestToken: string | undefined
+): string => latestToken || turnToken;
+
+export const pushCommand = (repo: RunRepo): string[] => [
+  "sh",
+  "-c",
+  [
+    `cd ${WORKDIR} || exit 90`,
+    'git push -q --no-verify origin "HEAD:refs/heads/$1" || exit 91',
+    'git update-ref "refs/remotes/origin/$1" HEAD',
+    'git branch -q --set-upstream-to="origin/$1" >/dev/null 2>&1',
+    "exit 0",
+  ].join("\n"),
+  "push",
+  repo.workBranch,
+];
+
+export interface CommitState {
+  additions: number;
+  deletions: number;
+  filesChanged: number;
+  head?: string;
+  needsPush: boolean;
+  remoteExists: boolean;
+  /** Set when the turn's starting HEAD was known. */
+  turn?: {
+    additions: number;
+    commits: TurnCommit[];
+    deletions: number;
+    filesChanged: number;
+  };
+}
+
+const SHA = /^[0-9a-f]{40,64}$/u;
+const FILES = /(?<n>\d+) files? changed/u;
+const INSERTIONS = /(?<n>\d+) insertions?\(\+\)/u;
+const DELETIONS = /(?<n>\d+) deletions?\(-\)/u;
+
+const count = (pattern: RegExp, text: string): number =>
+  Number(pattern.exec(text)?.groups?.n ?? 0);
+
+const MAX_COMMIT_SUBJECT = 200;
+
+const parseCommitLine = (value: string): TurnCommit | null => {
+  const space = value.indexOf(" ");
+  const sha = space < 0 ? value : value.slice(0, space);
+  if (!SHA.test(sha)) {
+    return null;
+  }
+  const subject = space < 0 ? "" : value.slice(space + 1).trim();
+  return {
+    sha,
+    subject: clampHead(subject.replace(CONTROL_CHARS, " "), MAX_COMMIT_SUBJECT),
+  };
+};
+
+/** Parses `commitCommand` output. */
+export const parseCommitOutput = (stdout: string): CommitState => {
+  const fields = new Map<string, string>();
+  const commits: TurnCommit[] = [];
+  for (const line of stdout.split("\n")) {
+    const at = line.indexOf("=");
+    if (at <= 0) {
+      continue;
+    }
+    const key = line.slice(0, at);
+    const value = line.slice(at + 1).trim();
+    if (key === "commit") {
+      const commit = parseCommitLine(value);
+      if (commit && commits.length < MAX_TURN_COMMITS) {
+        commits.push(commit);
+      }
+    } else {
+      fields.set(key, value);
+    }
+  }
+  const head = fields.get("head") ?? "";
+  const stat = fields.get("stat") ?? "";
+  const turnStat = fields.get("turnstat") ?? "";
+  return {
+    ...(SHA.test(head) ? { head } : {}),
+    needsPush: fields.get("push") === "yes",
+    remoteExists: fields.get("remote") === "yes",
+    filesChanged: count(FILES, stat),
+    additions: count(INSERTIONS, stat),
+    deletions: count(DELETIONS, stat),
+    ...(fields.get("turnbase") === "yes"
+      ? {
+          turn: {
+            commits,
+            filesChanged: count(FILES, turnStat),
+            additions: count(INSERTIONS, turnStat),
+            deletions: count(DELETIONS, turnStat),
+          },
+        }
+      : {}),
+  };
+};
+
+/** The SHA a `headCommand` printed, if it is one. */
+export const parseHead = (stdout: string): string | undefined => {
+  const head = stdout.trim();
+  return SHA.test(head) ? head : undefined;
+};
+
+/**
+ * This turn's cost from the CLI's reported total. Claude Code's
+ * `total_cost_usd` is cumulative for a resumed conversation (it continues
+ * from the total its transcript saved), so a resumed turn costs the
+ * difference from the previous turn's total. A total below the previous one
+ * means the CLI started counting afresh: it is this turn's own cost.
+ */
+export const turnCostUsd = (
+  reportedUsd: number | undefined,
+  previousTotalUsd: number | undefined
+): number | undefined => {
+  if (reportedUsd === undefined) {
+    return;
+  }
+  if (previousTotalUsd === undefined || reportedUsd < previousTotalUsd) {
+    return reportedUsd;
+  }
+  return reportedUsd - previousTotalUsd;
+};
+
+const MAX_SUBJECT = 72;
+
+/** Commit subject from the turn's prompt (first non-empty line). */
+export const commitMessage = (prompt: string, turn: number): string => {
+  const line =
+    prompt
+      .split("\n")
+      .map((part) => part.trim())
+      .find((part) => part.length > 0) ?? "";
+  const subject = clampHead(line.replace(CONTROL_CHARS, " "), MAX_SUBJECT);
+  return subject
+    ? `${subject}\n\nHandoff agent, turn ${turn}.`
+    : `Handoff agent, turn ${turn}`;
+};

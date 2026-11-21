@@ -1,6 +1,8 @@
 /**
- * HarnessLogin Worker: the HTTP API from `docs/harness-auth-plan.md` ("Interfaces").
- * Only Convex calls it (bearer `SERVICE_SECRET`).
+ * HarnessLogin Worker: the HTTP API from `docs/harness-auth-plan.md`
+ * ("Interfaces"), repository prep, and harness run sessions
+ * (`docs/threads-runtime-design.md`). Only Convex calls it (bearer
+ * `SERVICE_SECRET`).
  */
 import { connectWithToken, testConnection } from "./connections.ts";
 import type { Env } from "./env.ts";
@@ -19,6 +21,12 @@ import {
   parseStartBody,
   repoPrepName,
 } from "./repo-prep-spec.ts";
+import {
+  parseRunMessage,
+  parseRunStart,
+  parseRunStop,
+  sessionRunnerName,
+} from "./run-spec.ts";
 import type { HarnessId } from "./types.ts";
 import { errorMessage, isTokenHarnessId, ok, userKey } from "./types.ts";
 
@@ -164,6 +172,42 @@ const repoPrep = async (
   return notFound();
 };
 
+/** POST /run/start | /message | /stop (docs/threads-runtime-design.md). */
+const run = async (
+  request: Request,
+  env: Env,
+  action: string
+): Promise<Response> => {
+  const json = await readJson(request);
+  if (action === "start") {
+    const body = parseRunStart(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(
+      sessionRunnerName(body.value.sessionId)
+    );
+    return respond(await runner.runStart(body.value), 202);
+  }
+  if (action === "message") {
+    const body = parseRunMessage(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runMessage(body.value), 202);
+  }
+  if (action === "stop") {
+    const body = parseRunStop(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runStop(body.value));
+  }
+  return notFound();
+};
+
 const route = (request: Request, env: Env): Promise<Response> | Response => {
   const { pathname } = new URL(request.url);
   if (request.method === "POST" && pathname === "/login/start") {
@@ -174,6 +218,9 @@ const route = (request: Request, env: Env): Promise<Response> | Response => {
   }
   if (request.method === "POST" && pathname.startsWith("/repo-prep/")) {
     return repoPrep(request, env, pathname.slice("/repo-prep/".length));
+  }
+  if (request.method === "POST" && pathname.startsWith("/run/")) {
+    return run(request, env, pathname.slice("/run/".length));
   }
   const match = ATTEMPT_PATH.exec(pathname)?.groups;
   if (match?.id) {

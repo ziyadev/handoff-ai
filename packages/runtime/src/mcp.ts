@@ -1,0 +1,390 @@
+/**
+ * Workspace MCP servers for harness turns (pure; tests import it).
+ *
+ * Convex sends `mcpServers` on `/run/start` (and fresh ones on
+ * `/run/message`, since OAuth access tokens expire): remote streamable-HTTP
+ * servers with a bearer header and the tools the role may use. Before every
+ * turn the session writes the CLI's MCP config inside the container (mode
+ * 600, outside the git work tree) and passes the CLI's flag; after the turn
+ * the files are deleted again.
+ *
+ * - Claude Code 2.1.329: `--mcp-config=<file> --strict-mcp-config`, file
+ *   `{"mcpServers":{name:{type:"http",url,headers}}}`; blocked tools via
+ *   `--disallowedTools=mcp__<name>__<tool>,…` (deny rules hold under
+ *   `--dangerously-skip-permissions`; there is no allow-only mode then).
+ * - Copilot CLI 1.0.114: `--additional-mcp-config=@<file>`, file
+ *   `{"mcpServers":{name:{type:"http",url,headers,tools:[…]}}}` (`tools` is
+ *   an allow list, `["*"]` = all) plus `--deny-tool=<name>(<tool>)`.
+ * - Cursor CLI: `~/.cursor/mcp.json` `{"mcpServers":{name:{url,headers}}}`
+ *   and `--approve-mcps`; blocked tools as `Mcp(<name>:<tool>)` deny rules
+ *   merged into `~/.cursor/cli-config.json`.
+ */
+import type { Parsed } from "./repo-prep-spec.ts";
+import { AGENT_HOME, WORKDIR } from "./repo-prep-spec.ts";
+import type { TokenHarnessId } from "./types.ts";
+
+export interface McpServer {
+  /** Tools the role may call (absent = every tool the server lists). */
+  allowedTools?: string[];
+  /** Tools the role must not call (known tools outside `allowedTools`). */
+  deniedTools?: string[];
+  headers: Record<string, string>;
+  /** Short id, also the CLI's server name (`mcp__<name>__<tool>`). */
+  name: string;
+  url: string;
+}
+
+export const MAX_MCP_SERVERS = 10;
+const MAX_HEADERS = 8;
+const MAX_HEADER_VALUE_LENGTH = 4096;
+const MAX_URL_LENGTH = 512;
+const MAX_TOOLS = 1000;
+const MAX_TOOL_NAME_LENGTH = 128;
+
+const SERVER_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
+const HEADER_NAME = /^[A-Za-z][A-Za-z0-9-]{0,63}$/u;
+/** Tool names the CLIs keep as-is in `mcp__<server>__<tool>` names. */
+const TOOL_NAME = /^[A-Za-z0-9_-]+$/u;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
+const BEARER = /^bearer\s+/iu;
+
+/** Config files live here, outside the git work tree (`WORKDIR`). */
+export const MCP_DIR = `${AGENT_HOME}/.handoff-mcp`;
+export const CLAUDE_MCP_FILE = `${MCP_DIR}/claude.json`;
+export const COPILOT_MCP_FILE = `${MCP_DIR}/copilot.json`;
+export const CURSOR_MCP_FILE = `${AGENT_HOME}/.cursor/mcp.json`;
+export const CURSOR_CLI_CONFIG = `${AGENT_HOME}/.cursor/cli-config.json`;
+
+const fail = <T>(message: string): Parsed<T> => ({ ok: false, message });
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Convex's own Handoff MCP server. Only it may use plain http: in local dev
+ * it is the docker host (`http://host.docker.internal:3211/mcp`), never a
+ * workspace server.
+ */
+export const HANDOFF_SERVER_NAME = "handoff";
+
+const isServerUrl = (value: unknown, allowHttp: boolean): value is string => {
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_URL_LENGTH ||
+    CONTROL_CHARS.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || (allowHttp && url.protocol === "http:")) &&
+      url.username === "" &&
+      url.password === "" &&
+      url.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+};
+
+const parseToolList = (
+  value: unknown,
+  label: string
+): Parsed<string[] | undefined> => {
+  if (value === undefined || value === null) {
+    return { ok: true, value: undefined };
+  }
+  if (!Array.isArray(value) || value.length > MAX_TOOLS) {
+    return fail(`${label} must be a list of at most ${MAX_TOOLS} tool names.`);
+  }
+  for (const tool of value) {
+    if (
+      typeof tool !== "string" ||
+      tool.length > MAX_TOOL_NAME_LENGTH ||
+      !TOOL_NAME.test(tool)
+    ) {
+      return fail(`${label} has an invalid tool name.`);
+    }
+  }
+  return { ok: true, value: [...new Set(value as string[])] };
+};
+
+/** Header values are secrets: errors never echo them. */
+const parseHeaders = (
+  value: unknown,
+  server: string
+): Parsed<Record<string, string>> => {
+  if (!isRecord(value)) {
+    return fail(`mcpServers ${server}: headers must be an object.`);
+  }
+  const entries = Object.entries(value);
+  if (entries.length > MAX_HEADERS) {
+    return fail(`mcpServers ${server}: too many headers.`);
+  }
+  const headers: Record<string, string> = {};
+  for (const [name, raw] of entries) {
+    if (!HEADER_NAME.test(name)) {
+      return fail(`mcpServers ${server}: invalid header name.`);
+    }
+    if (
+      typeof raw !== "string" ||
+      raw.length === 0 ||
+      raw.length > MAX_HEADER_VALUE_LENGTH ||
+      CONTROL_CHARS.test(raw)
+    ) {
+      return fail(`mcpServers ${server}: invalid value for header ${name}.`);
+    }
+    headers[name] = raw;
+  }
+  return { ok: true, value: headers };
+};
+
+const parseServer = (value: unknown, index: number): Parsed<McpServer> => {
+  if (!isRecord(value)) {
+    return fail(`mcpServers[${index}] must be an object.`);
+  }
+  const { name, url } = value;
+  if (typeof name !== "string" || !SERVER_NAME.test(name)) {
+    return fail(`mcpServers[${index}]: invalid name.`);
+  }
+  if (!isServerUrl(url, name === HANDOFF_SERVER_NAME)) {
+    return fail(`mcpServers ${name}: url must be an https URL.`);
+  }
+  const headers = parseHeaders(value.headers, name);
+  if (!headers.ok) {
+    return headers;
+  }
+  const allowed = parseToolList(
+    value.allowedTools,
+    `mcpServers ${name}: allowedTools`
+  );
+  if (!allowed.ok) {
+    return allowed;
+  }
+  const denied = parseToolList(
+    value.deniedTools,
+    `mcpServers ${name}: deniedTools`
+  );
+  if (!denied.ok) {
+    return denied;
+  }
+  if (allowed.value?.length === 0) {
+    return fail(`mcpServers ${name}: allowedTools is empty.`);
+  }
+  return {
+    ok: true,
+    value: {
+      name,
+      url,
+      headers: headers.value,
+      ...(allowed.value ? { allowedTools: allowed.value } : {}),
+      ...(denied.value && denied.value.length > 0
+        ? { deniedTools: denied.value }
+        : {}),
+    },
+  };
+};
+
+/** Validates `mcpServers` (absent = none). Names must be unique. */
+export const parseMcpServers = (value: unknown): Parsed<McpServer[]> => {
+  if (value === undefined || value === null) {
+    return { ok: true, value: [] };
+  }
+  if (!Array.isArray(value) || value.length > MAX_MCP_SERVERS) {
+    return fail(`mcpServers must be a list of at most ${MAX_MCP_SERVERS}.`);
+  }
+  const servers: McpServer[] = [];
+  const names = new Set<string>();
+  for (const [index, raw] of value.entries()) {
+    const server = parseServer(raw, index);
+    if (!server.ok) {
+      return server;
+    }
+    if (names.has(server.value.name)) {
+      return fail(`mcpServers: duplicate name ${server.value.name}.`);
+    }
+    names.add(server.value.name);
+    servers.push(server.value);
+  }
+  return { ok: true, value: servers };
+};
+
+/**
+ * Every header value, plus the bare token of `Bearer <token>` headers, for
+ * the run's redaction list (transcript items, errors, logs).
+ */
+export const mcpSecrets = (servers: readonly McpServer[]): string[] =>
+  servers.flatMap((server) =>
+    Object.values(server.headers).flatMap((value) => {
+      const bare = value.replace(BEARER, "");
+      return bare === value ? [value] : [value, bare];
+    })
+  );
+
+/** A file the setup script writes (mode 600, parent dir mode 700). */
+export interface McpFile {
+  content: string;
+  path: string;
+}
+
+export interface McpTurnSetup {
+  /** Extra CLI arguments (before any positional prompt). */
+  args: string[];
+  /** Cursor only: `Mcp(server:tool)` deny rules for its cli-config. */
+  cursorDeny?: string[];
+  files: McpFile[];
+}
+
+const httpEntry = (server: McpServer) => ({
+  type: "http",
+  url: server.url,
+  headers: server.headers,
+});
+
+const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+const claudeSetup = (servers: readonly McpServer[]): McpTurnSetup => {
+  const denied = servers.flatMap((server) =>
+    (server.deniedTools ?? []).map((tool) => `mcp__${server.name}__${tool}`)
+  );
+  return {
+    files: [
+      {
+        path: CLAUDE_MCP_FILE,
+        content: json({
+          mcpServers: Object.fromEntries(
+            servers.map((server) => [server.name, httpEntry(server)])
+          ),
+        }),
+      },
+    ],
+    args: [
+      `--mcp-config=${CLAUDE_MCP_FILE}`,
+      // Only our servers: never ones a repository's .mcp.json declares.
+      "--strict-mcp-config",
+      ...(denied.length > 0 ? [`--disallowedTools=${denied.join(",")}`] : []),
+    ],
+  };
+};
+
+const copilotSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
+  files: [
+    {
+      path: COPILOT_MCP_FILE,
+      content: json({
+        mcpServers: Object.fromEntries(
+          servers.map((server) => [
+            server.name,
+            { ...httpEntry(server), tools: server.allowedTools ?? ["*"] },
+          ])
+        ),
+      }),
+    },
+  ],
+  args: [
+    `--additional-mcp-config=@${COPILOT_MCP_FILE}`,
+    ...servers.flatMap((server) =>
+      (server.deniedTools ?? []).map(
+        (tool) => `--deny-tool=${server.name}(${tool})`
+      )
+    ),
+  ],
+});
+
+const cursorSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
+  files: [
+    {
+      path: CURSOR_MCP_FILE,
+      content: json({
+        mcpServers: Object.fromEntries(
+          servers.map((server) => [
+            server.name,
+            { url: server.url, headers: server.headers },
+          ])
+        ),
+      }),
+    },
+  ],
+  args: ["--approve-mcps"],
+  cursorDeny: servers.flatMap((server) =>
+    (server.deniedTools ?? []).map((tool) => `Mcp(${server.name}:${tool})`)
+  ),
+});
+
+/** Config files and CLI flags for one turn (none without servers). */
+export const mcpTurnSetup = (
+  harnessId: TokenHarnessId,
+  servers: readonly McpServer[]
+): McpTurnSetup | null => {
+  if (servers.length === 0) {
+    return null;
+  }
+  if (harnessId === "claude-code") {
+    return claudeSetup(servers);
+  }
+  if (harnessId === "github-copilot") {
+    return copilotSetup(servers);
+  }
+  return cursorSetup(servers);
+};
+
+/**
+ * Node script (stdin: `{ files, cursorDeny? }`): writes each file with mode
+ * 600 (dirs 700) and, for Cursor, replaces the `Mcp(...)` deny rules in its
+ * cli-config, keeping every other setting. Paths outside /home/agent or
+ * inside the work tree are refused.
+ */
+const WRITE_SCRIPT = `
+const fs = require("node:fs");
+const path = require("node:path");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const home = ${JSON.stringify(`${AGENT_HOME}/`)};
+const work = ${JSON.stringify(`${WORKDIR}/`)};
+const write = (file, content) => {
+  const resolved = path.resolve(file);
+  if (!resolved.startsWith(home) || (resolved + "/").startsWith(work)) {
+    throw new Error("refusing to write " + resolved);
+  }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(resolved, content, { mode: 0o600 });
+  fs.chmodSync(resolved, 0o600);
+};
+for (const file of input.files) write(file.path, file.content);
+if (Array.isArray(input.cursorDeny)) {
+  const target = ${JSON.stringify(CURSOR_CLI_CONFIG)};
+  let config = {};
+  try { config = JSON.parse(fs.readFileSync(target, "utf8")); } catch {}
+  if (typeof config !== "object" || config === null || Array.isArray(config)) config = {};
+  if (config.version === undefined) config.version = 1;
+  const permissions = typeof config.permissions === "object" && config.permissions !== null ? config.permissions : {};
+  const keep = (Array.isArray(permissions.deny) ? permissions.deny : [])
+    .filter((rule) => typeof rule !== "string" || !rule.startsWith("Mcp("));
+  config.permissions = {
+    ...permissions,
+    allow: Array.isArray(permissions.allow) ? permissions.allow : [],
+    deny: [...keep, ...input.cursorDeny],
+  };
+  write(target, JSON.stringify(config, null, 2) + "\\n");
+}
+`;
+
+/** Writes the turn's MCP config (content on stdin, never in argv). */
+export const mcpWriteCommand = (): string[] => ["node", "-e", WRITE_SCRIPT];
+
+/** The stdin for `mcpWriteCommand`. */
+export const mcpWriteInput = (setup: McpTurnSetup): string =>
+  JSON.stringify({
+    files: setup.files,
+    ...(setup.cursorDeny ? { cursorDeny: setup.cursorDeny } : {}),
+  });
+
+/** Deletes every MCP config file a turn may have written. */
+export const mcpCleanupCommand = (): string[] => [
+  "rm",
+  "-f",
+  CLAUDE_MCP_FILE,
+  COPILOT_MCP_FILE,
+  CURSOR_MCP_FILE,
+];

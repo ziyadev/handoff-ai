@@ -1,0 +1,636 @@
+import { describe, expect, test } from "bun:test";
+import type { RunCallback, SessionItem } from "../src/run-spec.ts";
+import {
+  chunkItems,
+  cleanItem,
+  commitCommand,
+  commitMessage,
+  createItemBatcher,
+  fitRunCallback,
+  jsonBytes,
+  MAX_MESSAGE_TEXT,
+  MAX_TOOL_OUTPUT,
+  parseCommitOutput,
+  parseHead,
+  parseRunMessage,
+  parseRunStart,
+  parseRunStop,
+  pushGitToken,
+  sessionRunnerName,
+  turnCostUsd,
+} from "../src/run-spec.ts";
+import {
+  createTurnParser,
+  describeToolInput,
+  headAndTail,
+  RUN_SYSTEM_PROMPT,
+  turnCommand,
+} from "../src/run-stream.ts";
+
+const GIT_TOKEN = "ghs_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+const CLAUDE_TOKEN =
+  "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdEfGhIjKlMnOp";
+
+const startBody = (): Record<string, unknown> => ({
+  organizationId: "org_1",
+  userId: "user-1",
+  sessionId: "sess1",
+  harnessId: "claude-code",
+  model: "haiku",
+  repo: {
+    fullName: "octocat/Hello-World",
+    cloneUrl: "https://github.com/octocat/Hello-World.git",
+    branch: "master",
+    workBranch: "handoff/hnd-1-fixer",
+  },
+  snapshotKey: "repo-snapshots/v1/org_1/repo1/prep1.tar.zst",
+  gitToken: GIT_TOKEN,
+  env: { NPM_TOKEN: "x" },
+  prompt: "Fix the bug",
+  instance: "basic",
+});
+
+const withField = (field: string, value: unknown): Record<string, unknown> => ({
+  ...startBody(),
+  [field]: value,
+});
+
+const withRepo = (patch: Record<string, unknown>): Record<string, unknown> => ({
+  ...startBody(),
+  repo: { ...(startBody().repo as object), ...patch },
+});
+
+describe("run request validation", () => {
+  test("accepts a full start body", () => {
+    const parsed = parseRunStart(startBody());
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.harnessId).toBe("claude-code");
+      expect(parsed.value.snapshotKey).toBe(
+        "repo-snapshots/v1/org_1/repo1/prep1.tar.zst"
+      );
+    }
+  });
+
+  test("optional fields default", () => {
+    const body = startBody();
+    body.model = undefined;
+    body.snapshotKey = undefined;
+    body.instance = undefined;
+    body.env = undefined;
+    body.gitToken = "";
+    const parsed = parseRunStart(body);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.instance).toBe("basic");
+      expect(parsed.value.env).toEqual({});
+      expect("model" in parsed.value).toBe(false);
+      expect("snapshotKey" in parsed.value).toBe(false);
+    }
+  });
+
+  test.each([
+    ["harnessId", "codex"],
+    ["harnessId", "nope"],
+    ["sessionId", "a/b"],
+    ["organizationId", ""],
+    ["model", "--evil"],
+    ["model", "a b"],
+    ["prompt", "   "],
+    ["prompt", "x".repeat(40_000)],
+    ["gitToken", "has space"],
+    ["instance", "huge"],
+    ["env", { "bad-name": "x" }],
+    // Another org's snapshot, or a path escape.
+    ["snapshotKey", "repo-snapshots/v1/org_2/repo1/prep1.tar.zst"],
+    ["snapshotKey", "repo-snapshots/v1/org_1/../x/prep1.tar.zst"],
+    ["snapshotKey", "repo-snapshots/v1/org_1/repo1/prep1.tar"],
+  ])("rejects %s = %p", (field, value) => {
+    expect(parseRunStart(withField(field, value)).ok).toBe(false);
+  });
+
+  test.each([
+    [{ workBranch: "master" }],
+    [{ workBranch: "-x" }],
+    [{ branch: "has space" }],
+    [{ cloneUrl: "https://evil.com/a/b.git" }],
+  ])("rejects repo %p", (patch) => {
+    expect(parseRunStart(withRepo(patch)).ok).toBe(false);
+  });
+
+  const ref = {
+    organizationId: "org_1",
+    userId: "user-1",
+    sessionId: "sess1",
+    runnerName: "session:sess1",
+  };
+
+  test("message and stop need the session's runner", () => {
+    expect(sessionRunnerName("sess1")).toBe("session:sess1");
+    expect(parseRunMessage({ ...ref, text: "next" }).ok).toBe(true);
+    expect(parseRunStop(ref).ok).toBe(true);
+    expect(
+      parseRunMessage({ ...ref, runnerName: "session:other", text: "x" }).ok
+    ).toBe(false);
+    expect(parseRunStop({ ...ref, runnerName: "run:x" }).ok).toBe(false);
+    expect(parseRunMessage({ ...ref, text: "" }).ok).toBe(false);
+  });
+
+  test("message takes an optional fresh git token", () => {
+    const parsed = parseRunMessage({ ...ref, text: "x", gitToken: GIT_TOKEN });
+    expect(parsed.ok && parsed.value.gitToken).toBe(GIT_TOKEN);
+    expect(parseRunMessage({ ...ref, text: "x", gitToken: "a b" }).ok).toBe(
+      false
+    );
+  });
+
+  test("pushes use the latest git token a follow-up sent", () => {
+    expect(pushGitToken("ghs_old", "ghs_fresh")).toBe("ghs_fresh");
+    expect(pushGitToken("ghs_old", undefined)).toBe("ghs_old");
+    expect(pushGitToken("ghs_old", "")).toBe("ghs_old");
+  });
+});
+
+const claudeLines = [
+  {
+    type: "system",
+    subtype: "init",
+    session_id: "11111111-2222-3333-4444-555555555555",
+    tools: ["Bash"],
+  },
+  {
+    type: "assistant",
+    session_id: "11111111-2222-3333-4444-555555555555",
+    message: {
+      content: [
+        { type: "thinking", thinking: "Let me look." },
+        { type: "text", text: "Listing files." },
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "Bash",
+          input: { command: "ls -la", description: "List" },
+        },
+      ],
+    },
+  },
+  {
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "toolu_1",
+          content: "README\nsrc",
+          is_error: false,
+        },
+      ],
+    },
+  },
+  {
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_2",
+          name: "Read",
+          input: { file_path: "src/a.ts", offset: 10, limit: 5 },
+        },
+      ],
+    },
+  },
+  {
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "toolu_2",
+          content: [{ type: "text", text: "boom" }],
+          is_error: true,
+        },
+      ],
+    },
+  },
+  { type: "system", subtype: "api_retry", attempt: 1 },
+  {
+    type: "assistant",
+    message: { content: [{ type: "text", text: "Hi, two files." }] },
+  },
+  {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "Hi, two files.",
+    session_id: "11111111-2222-3333-4444-555555555555",
+    total_cost_usd: 0.0123,
+  },
+];
+
+describe("claude stream-json parser", () => {
+  test("maps events to items, captures session and cost", () => {
+    const parser = createTurnParser("claude-code", "t1-");
+    const text = `${claudeLines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+    // Arbitrary chunk boundaries, including mid-line.
+    const items: SessionItem[] = [];
+    for (let at = 0; at < text.length; at += 37) {
+      items.push(...parser.feed(text.slice(at, at + 37)));
+    }
+    items.push(...parser.finish());
+    expect(items).toEqual([
+      { type: "thought", id: "t1-1", text: "Let me look." },
+      {
+        type: "message",
+        id: "t1-2",
+        authorId: "agent",
+        text: "Listing files.",
+      },
+      { type: "tool-call", id: "t1-3", tool: "Bash", command: "ls -la" },
+      { type: "tool-result", id: "t1-4", output: "README\nsrc" },
+      {
+        type: "tool-call",
+        id: "t1-5",
+        tool: "Read",
+        command: "src/a.ts:10-15",
+      },
+      { type: "tool-result", id: "t1-6", output: "boom", exitCode: 1 },
+      {
+        type: "message",
+        id: "t1-7",
+        authorId: "agent",
+        text: "Hi, two files.",
+      },
+    ]);
+    expect(parser.summary()).toEqual({
+      cliSessionId: "11111111-2222-3333-4444-555555555555",
+      costUsd: 0.0123,
+      finalText: "Hi, two files.",
+      sawResult: true,
+    });
+  });
+
+  test("an error result becomes the turn error", () => {
+    const parser = createTurnParser("claude-code", "t2-");
+    parser.feed(
+      `${JSON.stringify({
+        type: "result",
+        is_error: true,
+        result: "Failed to authenticate. API Error: 401",
+        total_cost_usd: 0,
+      })}`
+    );
+    parser.finish();
+    expect(parser.summary().error).toBe(
+      "Failed to authenticate. API Error: 401"
+    );
+  });
+
+  test("ignores non-JSON noise", () => {
+    const parser = createTurnParser("claude-code", "t-");
+    expect(parser.feed("warning: something\n{not json}\n")).toEqual([]);
+    expect(parser.summary().sawResult).toBe(false);
+  });
+});
+
+describe("cursor stream-json parser", () => {
+  test("tool calls, results and session id", () => {
+    const parser = createTurnParser("cursor", "c-");
+    const lines = [
+      { type: "system", subtype: "init", session_id: "chat-1" },
+      { type: "user", message: { content: [{ type: "text", text: "hi" }] } },
+      {
+        type: "tool_call",
+        subtype: "started",
+        call_id: "1",
+        tool_call: { shellToolCall: { args: { command: "ls" } } },
+      },
+      {
+        type: "tool_call",
+        subtype: "completed",
+        call_id: "1",
+        tool_call: {
+          shellToolCall: {
+            args: { command: "ls" },
+            result: { success: { stdout: "a\nb", exitCode: 0 } },
+          },
+        },
+      },
+      {
+        type: "assistant",
+        message: { content: [{ type: "text", text: "Done." }] },
+      },
+      { type: "result", subtype: "success", result: "Done.", is_error: false },
+    ];
+    const items = parser.feed(
+      `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`
+    );
+    expect(items).toEqual([
+      { type: "tool-call", id: "c-1", tool: "Shell", command: "ls" },
+      { type: "tool-result", id: "c-2", output: "a\nb", exitCode: 0 },
+      { type: "message", id: "c-3", authorId: "agent", text: "Done." },
+    ]);
+    expect(parser.summary().cliSessionId).toBe("chat-1");
+    expect(parser.summary().finalText).toBe("Done.");
+  });
+});
+
+describe("copilot plain text", () => {
+  test("whole stdout becomes one message at the end", () => {
+    const parser = createTurnParser("github-copilot", "p-");
+    expect(parser.feed("Hello ")).toEqual([]);
+    expect(parser.feed("world\n")).toEqual([]);
+    expect(parser.finish()).toEqual([
+      { type: "message", id: "p-1", authorId: "agent", text: "Hello world" },
+    ]);
+    expect(parser.summary().finalText).toBe("Hello world");
+  });
+});
+
+describe("tool input labels", () => {
+  test("common tools", () => {
+    expect(describeToolInput("Edit", { file_path: "a.ts" })).toBe("a.ts");
+    expect(describeToolInput("Grep", { pattern: "foo" })).toBe("foo");
+    expect(describeToolInput("X", { a: 1 })).toBe('{"a":1}');
+  });
+});
+
+describe("turn command", () => {
+  test("claude: prompt on stdin, token env, sandbox flag, resume", () => {
+    const spec = turnCommand({
+      harnessId: "claude-code",
+      prompt: "-starts with a dash",
+      token: CLAUDE_TOKEN,
+      model: "haiku",
+      cliSessionId: "abc",
+      repoEnv: {
+        ANTHROPIC_API_KEY: "nope",
+        HOME: "/evil",
+        MY_SECRET: "keep",
+      },
+    });
+    expect(spec.stdin).toBe("-starts with a dash");
+    expect(spec.cmd).not.toContain("-starts with a dash");
+    expect(spec.cmd).toContain("--dangerously-skip-permissions");
+    expect(spec.cmd.join(" ")).toContain("--resume abc");
+    expect(spec.cmd.join(" ")).toContain("--model haiku");
+    expect(spec.cmd.join(" ")).toContain("-u ANTHROPIC_API_KEY");
+    expect(spec.cmd.join(" ")).not.toContain("-u CLAUDE_CODE_OAUTH_TOKEN");
+    expect(spec.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(CLAUDE_TOKEN);
+    expect(spec.env.IS_SANDBOX).toBe("1");
+    expect(spec.env.HOME).toBe("/home/agent");
+    expect(spec.env.MY_SECRET).toBe("keep");
+    expect(spec.env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  test("copilot and cursor keep the prompt in one argv item", () => {
+    const copilot = turnCommand({
+      harnessId: "github-copilot",
+      prompt: "-x",
+      token: "t",
+      cliSessionId: "uuid-1",
+      repoEnv: {},
+    });
+    expect(copilot.cmd).toContain("--prompt=-x");
+    expect(copilot.cmd).toContain("--session-id=uuid-1");
+    expect(copilot.env.COPILOT_GITHUB_TOKEN).toBe("t");
+    const cursor = turnCommand({
+      harnessId: "cursor",
+      prompt: "-x",
+      token: "k",
+      repoEnv: {},
+    });
+    expect(cursor.cmd.slice(-2)).toEqual(["--", "-x"]);
+    expect(cursor.env.CURSOR_API_KEY).toBe("k");
+  });
+});
+
+describe("items: clamping, batching, body size", () => {
+  test("clamps per type and redacts secrets", () => {
+    const output = cleanItem(
+      { type: "tool-result", id: "1", output: `${"a".repeat(5000)}END` },
+      []
+    );
+    expect(output.type === "tool-result" && output.output.length).toBe(
+      MAX_TOOL_OUTPUT
+    );
+    expect(output.type === "tool-result" && output.output.endsWith("END")).toBe(
+      true
+    );
+    const message = cleanItem(
+      {
+        type: "message",
+        id: "2",
+        authorId: "agent",
+        text: `START ${GIT_TOKEN} ${"b".repeat(9000)}`,
+      },
+      [GIT_TOKEN]
+    );
+    expect(message.type === "message" && message.text.length).toBe(
+      MAX_MESSAGE_TEXT
+    );
+    expect(message.type === "message" && message.text).not.toContain(GIT_TOKEN);
+    expect(message.type === "message" && message.text.startsWith("START")).toBe(
+      true
+    );
+  });
+
+  const bigItems = (n: number): SessionItem[] =>
+    Array.from({ length: n }, (_, index) =>
+      cleanItem(
+        { type: "tool-result", id: `i${index}`, output: "é".repeat(5000) },
+        []
+      )
+    );
+
+  test("chunks stay under 50 items and the byte cap", () => {
+    const chunks = chunkItems(bigItems(120));
+    expect(chunks.flat()).toHaveLength(120);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(50);
+      const body: RunCallback = {
+        kind: "run",
+        organizationId: "org_1",
+        userId: "user-1",
+        sessionId: "sess1",
+        cliSessionId: "11111111-2222-3333-4444-555555555555",
+        event: "items",
+        items: chunk,
+      };
+      expect(jsonBytes(body)).toBeLessThan(64 * 1024);
+    }
+  });
+
+  test("batcher sends at 50 items, then on the timer, in order", async () => {
+    const sent: string[][] = [];
+    const batcher = createItemBatcher({
+      intervalMs: 20,
+      send: async (chunk) => {
+        await Promise.resolve();
+        sent.push(chunk.map((item) => item.id));
+      },
+    });
+    const items = Array.from({ length: 53 }, (_, index) => ({
+      type: "thought" as const,
+      id: String(index),
+      text: "x",
+    }));
+    batcher.add(items.slice(0, 50));
+    await batcher.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toHaveLength(50);
+    batcher.add(items.slice(50));
+    expect(sent).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(sent).toEqual([sent[0] ?? [], ["50", "51", "52"]]);
+    await batcher.flush();
+    expect(sent).toHaveLength(2);
+  });
+
+  test("fitRunCallback trims the result text", () => {
+    const payload: RunCallback = {
+      kind: "run",
+      organizationId: "o",
+      userId: "u",
+      sessionId: "s",
+      event: "turn-finished",
+      result: { text: "x".repeat(100_000), pushed: false },
+    };
+    const fitted = fitRunCallback(payload, 10_000);
+    expect(jsonBytes(fitted)).toBeLessThanOrEqual(10_000);
+    expect(fitted.result?.pushed).toBe(false);
+  });
+});
+
+describe("git after a turn", () => {
+  test("parses commit output", () => {
+    const sha = "a".repeat(40);
+    expect(
+      parseCommitOutput(
+        `remote=no\nhead=${sha}\npush=yes\nstat= 3 files changed, 10 insertions(+), 2 deletions(-)\n`
+      )
+    ).toEqual({
+      head: sha,
+      needsPush: true,
+      remoteExists: false,
+      filesChanged: 3,
+      additions: 10,
+      deletions: 2,
+    });
+    expect(parseCommitOutput("remote=yes\nhead=x\npush=no\nstat=\n")).toEqual({
+      needsPush: false,
+      remoteExists: true,
+      filesChanged: 0,
+      additions: 0,
+      deletions: 0,
+    });
+    expect(
+      parseCommitOutput("stat= 1 file changed, 1 insertion(+)").filesChanged
+    ).toBe(1);
+  });
+
+  test("reports the turn's own commits and diff when its start is known", () => {
+    const head = "b".repeat(40);
+    const older = "c".repeat(40);
+    const parsed = parseCommitOutput(
+      [
+        "remote=yes",
+        `head=${head}`,
+        "push=yes",
+        "stat= 3 files changed, 52 insertions(+)",
+        "turnbase=yes",
+        "turnstat= 1 file changed, 1 insertion(+)",
+        `commit=${head} docs(utils): document truncate = clamp`,
+        `commit=${older} wip`,
+        "commit=nope not a sha",
+      ].join("\n")
+    );
+    expect(parsed.turn).toEqual({
+      filesChanged: 1,
+      additions: 1,
+      deletions: 0,
+      commits: [
+        { sha: head, subject: "docs(utils): document truncate = clamp" },
+        { sha: older, subject: "wip" },
+      ],
+    });
+    // A re-run with no new commits: the turn is empty, the branch isn't.
+    const rerun = parseCommitOutput(
+      `remote=yes\nhead=${head}\npush=no\nstat= 3 files changed, 52 insertions(+)\nturnbase=yes\nturnstat=\n`
+    );
+    expect(rerun.filesChanged).toBe(3);
+    expect(rerun.turn).toEqual({
+      filesChanged: 0,
+      additions: 0,
+      deletions: 0,
+      commits: [],
+    });
+    expect(parseHead(`${head}\n`)).toBe(head);
+    expect(parseHead("fatal: not a git repository")).toBeUndefined();
+  });
+
+  test("the commit script passes the turn's start as $4", () => {
+    const cmd = commitCommand(
+      {
+        fullName: "acme/shop",
+        cloneUrl: "https://github.com/acme/shop.git",
+        branch: "main",
+        workBranch: "handoff/hnd-1-fixer",
+      },
+      "msg",
+      "d".repeat(40)
+    );
+    expect(cmd.slice(-5)).toEqual([
+      "commit",
+      "main",
+      "handoff/hnd-1-fixer",
+      "msg",
+      "d".repeat(40),
+    ]);
+    expect(cmd[2]).toContain(
+      'git log -n 20 --format="commit=%H %s" "$4..HEAD"'
+    );
+  });
+
+  test("commit message from the prompt", () => {
+    expect(commitMessage("\n  Fix the login bug\nmore", 2)).toBe(
+      "Fix the login bug\n\nHandoff agent, turn 2."
+    );
+    expect(commitMessage("", 1)).toBe("Handoff agent, turn 1");
+    expect(commitMessage("y".repeat(200), 1).split("\n")[0]).toHaveLength(72);
+  });
+});
+
+describe("turn cost", () => {
+  test("a resumed Claude turn costs the difference from the last total", () => {
+    // First turn: the CLI's total is the turn's cost.
+    expect(turnCostUsd(0.42, undefined)).toBe(0.42);
+    // Resumed: total_cost_usd continues from the transcript's saved total.
+    expect(turnCostUsd(0.5, 0.42)).toBeCloseTo(0.08);
+    // A total below the last one: the CLI started counting afresh.
+    expect(turnCostUsd(0.1, 0.42)).toBe(0.1);
+    expect(turnCostUsd(undefined, 0.42)).toBeUndefined();
+  });
+});
+
+describe("CLI error output", () => {
+  test("keeps the start and the end of long output", () => {
+    const output = `Cannot use this model: gpt-6.2-sol. Available models: ${"model-a, ".repeat(400)}model-z`;
+    const kept = headAndTail(output, 2000);
+    expect(kept.length).toBeLessThanOrEqual(2000);
+    expect(kept.startsWith("Cannot use this model: gpt-6.2-sol")).toBe(true);
+    expect(kept.endsWith("model-z")).toBe(true);
+    expect(headAndTail("short", 2000)).toBe("short");
+  });
+});
+
+describe("turn-end instructions", () => {
+  test("the system prompt asks for report_result, with the plain-note fallback", () => {
+    expect(RUN_SYSTEM_PROMPT).toContain(
+      "End every turn by calling the handoff report_result tool with a ≤200-char summary that leads with the result. Don't write a summary in plain text."
+    );
+    expect(RUN_SYSTEM_PROMPT).toContain(
+      "Only if the handoff tools aren't available"
+    );
+  });
+});
