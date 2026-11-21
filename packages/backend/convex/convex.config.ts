@@ -57,6 +57,12 @@ const app = defineApp({
     // SERVICE_SECRET in packages/runtime/.env). Authenticates Convex -> Worker
     // calls and the Worker's POST /harness/callback.
     SERVICE_SECRET: v.optional(v.string()),
+    // Public base URL for signal ingest URLs (docs/signals-design.md), e.g.
+    // a cloudflared tunnel from `bun run dev --tunnel`. Unset = CONVEX_SITE_URL
+    // (vendors can't reach a localhost URL, so auto-setup is disabled).
+    SIGNALS_PUBLIC_URL: v.optional(v.string()),
+    // GitHub App webhook secret (POST /signals/github, X-Hub-Signature-256).
+    GITHUB_APP_WEBHOOK_SECRET: v.optional(v.string()),
   },
 });
 

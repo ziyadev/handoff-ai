@@ -61,6 +61,41 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 30,
   },
+  // Signal events ingested, per source (docs/signals-design.md).
+  signalIngest: {
+    kind: "token bucket",
+    rate: 600,
+    period: MINUTE,
+    capacity: 600,
+  },
+  // Signal events ingested, per workspace across its sources.
+  signalIngestWorkspace: {
+    kind: "token bucket",
+    rate: 3000,
+    period: MINUTE,
+    capacity: 3000,
+  },
+  // Signal source changes (create, rotate, pause, remove), per user + workspace.
+  signalSourceWrite: {
+    kind: "token bucket",
+    rate: 60,
+    period: HOUR,
+    capacity: 20,
+  },
+  // Test events sent from the Sources tab, per user + workspace.
+  signalTest: {
+    kind: "token bucket",
+    rate: 30,
+    period: HOUR,
+    capacity: 10,
+  },
+  // Signal triage (status changes), per user + workspace.
+  signalTriage: {
+    kind: "token bucket",
+    rate: 600,
+    period: HOUR,
+    capacity: 60,
+  },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {
     kind: "token bucket",

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { checkMatch } from "./signalMatch";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamMember, requireTeamWriter, teamReader } from "./teamAccess";
 import type { OrchestratorPatch, RuleInput } from "./teamModel";
@@ -400,6 +401,7 @@ const reconcileRules = async (
         condition: checkShortText("Condition", input.condition),
         action: input.action,
         enabled: input.enabled,
+        match: checkMatch(input.match),
         ...(await ruleTargets(ctx, actor, orchestrator, input)),
       },
     }))

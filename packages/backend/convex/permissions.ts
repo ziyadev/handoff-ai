@@ -28,6 +28,7 @@ export const statement = {
   harness: ["manage"],
   integration: ["manage"],
   agent: ["manage"],
+  signal: ["manage"],
   role: ["manage"],
 } as const;
 
@@ -50,6 +51,7 @@ export const CAPABILITY_IDS = [
   "harness:manage",
   "integration:manage",
   "agent:manage",
+  "signal:manage",
 ] as const;
 export type Capability = (typeof CAPABILITY_IDS)[number];
 
@@ -116,6 +118,13 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
     label: "Manage agents and orchestrators",
     description: "Create, edit and archive agent roles and orchestrators.",
     grants: { agent: ["manage"] },
+  },
+  {
+    id: "signal:manage",
+    label: "Manage signal sources",
+    description:
+      "Connect, pause, rotate and remove the webhooks and vendors signals come from.",
+    grants: { signal: ["manage"] },
   },
 ];
 

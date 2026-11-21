@@ -5,6 +5,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import { slugify } from "./permissions";
+import {
+  ruleMatchValidator,
+  ruleSourceValidator,
+  ruleActionValidator as sharedRuleActionValidator,
+} from "./signalModel";
 
 // Shared model for the team: orchestrators (one lead per workspace plus
 // specialists), the agent roles on their teams and the lead's/specialists'
@@ -78,18 +83,9 @@ export const escalationValidator = v.object({
   description: v.string(),
   enabled: v.boolean(),
 });
-export const signalSourceValidator = v.union(
-  v.literal("sentry"),
-  v.literal("posthog"),
-  v.literal("github"),
-  v.literal("any")
-);
-export const ruleActionValidator = v.union(
-  v.literal("open-thread"),
-  v.literal("ignore"),
-  v.literal("notify"),
-  v.literal("hand-off")
-);
+/** Rule source: a signal source kind or `any` (defined in signalModel.ts). */
+export const signalSourceValidator = ruleSourceValidator;
+export const ruleActionValidator = sharedRuleActionValidator;
 export const rolePermissionValidator = v.union(
   v.literal("read-only"),
   v.literal("edit-code"),
@@ -180,6 +176,11 @@ export const ruleInputFields = {
   assignRoleId: v.optional(v.id("agentRoles")),
   /** Specialist the work goes to (`hand-off` only). */
   routeToOrchestratorId: v.optional(v.id("orchestrators")),
+  /**
+   * Machine-checkable form of `condition` (signalMatch.ts). Rules without it
+   * never auto-match; they're recorded as candidates for the orchestrator.
+   */
+  match: v.optional(ruleMatchValidator),
 };
 
 export const orchestratorRuleFields = {

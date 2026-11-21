@@ -23,6 +23,7 @@ import {
   getAvatarUrl,
   MAX_AVATAR_BYTES,
 } from "./profile";
+import { deleteWorkspaceSignals } from "./signalCleanup";
 import { deleteWorkspaceTeam } from "./teamCleanup";
 
 // Workspaces (Better Auth organizations) for the web app.
@@ -498,6 +499,7 @@ export const deleteWorkspaceData = internalMutation({
     await deleteWorkspaceHarnesses(ctx, organizationId);
     await deleteWorkspaceGithub(ctx, organizationId);
     await deleteWorkspaceTeam(ctx, organizationId);
+    await deleteWorkspaceSignals(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,
       { organizationId }

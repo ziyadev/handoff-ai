@@ -20,6 +20,12 @@ import {
 } from "./integrationProviders";
 import { storedPreferenceFields } from "./preferenceFields";
 import {
+  signalEventFields,
+  signalFields,
+  signalSourceFields,
+  signalSourceSecretFields,
+} from "./signalModel";
+import {
   agentRoleFields,
   orchestratorFields,
   orchestratorRuleFields,
@@ -226,10 +232,13 @@ export default defineSchema({
     .index("by_routeToOrchestratorId", ["routeToOrchestratorId"])
     .index("by_assignRoleId", ["assignRoleId"]),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
-  githubInstallations: defineTable(githubInstallationFields).index(
-    "by_organizationId_and_installationId",
-    ["organizationId", "installationId"]
-  ),
+  githubInstallations: defineTable(githubInstallationFields)
+    .index("by_organizationId_and_installationId", [
+      "organizationId",
+      "installationId",
+    ])
+    // GitHub App webhook deliveries name the installation (/signals/github).
+    .index("by_installationId", ["installationId"]),
   githubSetupRequests: defineTable(githubSetupRequestFields).index("by_state", [
     "state",
   ]),
@@ -245,4 +254,34 @@ export default defineSchema({
   repositoryPreps: defineTable(repositoryPrepFields)
     .index("by_repositoryId", ["repositoryId"])
     .index("by_prepId", ["prepId"]),
+  // Signals (docs/signals-design.md, signalModel.ts): sources that deliver
+  // events (webhooks, vendors), their encrypted secrets, the append-only
+  // delivery log (7 days) and the grouped signals routing decides on.
+  signalSources: defineTable(signalSourceFields)
+    .index("by_publicId", ["publicId"])
+    .index("by_organizationId_and_kind", ["organizationId", "kind"]),
+  signalSourceSecrets: defineTable(signalSourceSecretFields).index(
+    "by_sourceId",
+    ["sourceId"]
+  ),
+  signalEvents: defineTable(signalEventFields)
+    .index("by_sourceId_and_deliveryId", ["sourceId", "deliveryId"])
+    .index("by_signalId_and_receivedAt", ["signalId", "receivedAt"])
+    .index("by_receivedAt", ["receivedAt"]),
+  signals: defineTable(signalFields)
+    .index("by_sourceId_and_fingerprint", ["sourceId", "fingerprint"])
+    .index("by_organizationId_and_lastSeenAt", ["organizationId", "lastSeenAt"])
+    .index("by_organizationId_and_status_and_lastSeenAt", [
+      "organizationId",
+      "status",
+      "lastSeenAt",
+    ])
+    .index("by_organizationId_and_source_and_lastSeenAt", [
+      "organizationId",
+      "source",
+      "lastSeenAt",
+    ])
+    .index("by_organizationId_and_dispatch", ["organizationId", "dispatch"])
+    // Retention sweeps closed (resolved/ignored) signals by age.
+    .index("by_status_and_lastSeenAt", ["status", "lastSeenAt"]),
 });

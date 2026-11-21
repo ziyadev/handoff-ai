@@ -7,6 +7,12 @@ import {
   handleHarnessCallback,
 } from "./harnessCallback";
 import { CALLBACK_PATH, handleOAuthCallback } from "./integrationOAuth";
+import {
+  handleGithubDelivery,
+  handleSignalDelivery,
+  SIGNALS_GITHUB_PATH,
+  SIGNALS_IN_PREFIX,
+} from "./signalIngest";
 
 const http = httpRouter();
 
@@ -33,6 +39,19 @@ http.route({
   path: HARNESS_CALLBACK_PATH,
   method: "POST",
   handler: httpAction(handleHarnessCallback),
+});
+
+// Signal deliveries (docs/signals-design.md): per-source webhooks at
+// /signals/in/<publicId>, and the GitHub App webhook.
+http.route({
+  pathPrefix: SIGNALS_IN_PREFIX,
+  method: "POST",
+  handler: httpAction(handleSignalDelivery),
+});
+http.route({
+  path: SIGNALS_GITHUB_PATH,
+  method: "POST",
+  handler: httpAction(handleGithubDelivery),
 });
 
 export default http;
