@@ -113,8 +113,8 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
   },
   {
     id: "agent:manage",
-    label: "Manage agents",
-    description: "Create and edit agents.",
+    label: "Manage agents and orchestrators",
+    description: "Create, edit and archive agent roles and orchestrators.",
     grants: { agent: ["manage"] },
   },
 ];

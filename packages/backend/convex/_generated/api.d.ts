@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as agentRoles from "../agentRoles.js";
 import type * as auth from "../auth.js";
 import type * as avatars from "../avatars.js";
 import type * as email from "../email.js";
@@ -25,11 +26,16 @@ import type * as integrationTokens from "../integrationTokens.js";
 import type * as integrationTools from "../integrationTools.js";
 import type * as integrations from "../integrations.js";
 import type * as migrations from "../migrations.js";
+import type * as orchestrators from "../orchestrators.js";
 import type * as permissions from "../permissions.js";
 import type * as preferenceFields from "../preferenceFields.js";
 import type * as preferences from "../preferences.js";
 import type * as profile from "../profile.js";
 import type * as ratelimits from "../ratelimits.js";
+import type * as teamAccess from "../teamAccess.js";
+import type * as teamCleanup from "../teamCleanup.js";
+import type * as teamModel from "../teamModel.js";
+import type * as teamSeed from "../teamSeed.js";
 import type * as threads from "../threads.js";
 import type * as workspaces from "../workspaces.js";
 
@@ -40,6 +46,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  agentRoles: typeof agentRoles;
   auth: typeof auth;
   avatars: typeof avatars;
   email: typeof email;
@@ -57,11 +64,16 @@ declare const fullApi: ApiFromModules<{
   integrationTools: typeof integrationTools;
   integrations: typeof integrations;
   migrations: typeof migrations;
+  orchestrators: typeof orchestrators;
   permissions: typeof permissions;
   preferenceFields: typeof preferenceFields;
   preferences: typeof preferences;
   profile: typeof profile;
   ratelimits: typeof ratelimits;
+  teamAccess: typeof teamAccess;
+  teamCleanup: typeof teamCleanup;
+  teamModel: typeof teamModel;
+  teamSeed: typeof teamSeed;
   threads: typeof threads;
   workspaces: typeof workspaces;
 }>;

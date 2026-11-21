@@ -294,7 +294,11 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
             validateWorkspaceFields(org);
             return Promise.resolve();
           },
-          afterCreateOrganization: async ({ organization: org }) => {
+          afterCreateOrganization: async ({ organization: org, user }) => {
+            await requireRunMutationCtx(ctx).runMutation(
+              internal.teamSeed.seed,
+              { organizationId: org.id, userId: user.id }
+            );
             await requireRunMutationCtx(ctx).runMutation(
               components.betterAuth.workspace.seedRoles,
               {

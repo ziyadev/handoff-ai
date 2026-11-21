@@ -22,6 +22,7 @@ import {
   getAvatarUrl,
   MAX_AVATAR_BYTES,
 } from "./profile";
+import { deleteWorkspaceTeam } from "./teamCleanup";
 
 // Workspaces (Better Auth organizations) for the web app.
 // Reads are reactive Convex queries over the betterAuth component; writes
@@ -494,6 +495,7 @@ export const deleteWorkspaceData = internalMutation({
     await deleteIcons(ctx, organizationId);
     await deleteWorkspaceIntegrations(ctx, organizationId);
     await deleteWorkspaceHarnesses(ctx, organizationId);
+    await deleteWorkspaceTeam(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,
       { organizationId }

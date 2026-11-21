@@ -54,6 +54,13 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 10,
   },
+  // Team edits (orchestrators, agent roles, rules), per user + workspace.
+  teamWrite: {
+    kind: "token bucket",
+    rate: 120,
+    period: HOUR,
+    capacity: 30,
+  },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {
     kind: "token bucket",

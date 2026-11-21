@@ -12,6 +12,11 @@ import {
   integrationScopeValidator,
 } from "./integrationProviders";
 import { storedPreferenceFields } from "./preferenceFields";
+import {
+  agentRoleFields,
+  orchestratorFields,
+  orchestratorRuleFields,
+} from "./teamModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
 // invitation, organizationRole, ...) live in the local betterAuth component
@@ -186,4 +191,31 @@ export default defineSchema({
     "userId",
     "harnessId",
   ]),
+  // The team (docs/team-data-model.md): one lead orchestrator per workspace
+  // plus specialists, each with its agent roles and routing rules. Field
+  // validators live in teamModel.ts.
+  orchestrators: defineTable(orchestratorFields)
+    .index("by_organizationId_and_slug", ["organizationId", "slug"])
+    .index("by_organizationId_and_archivedAt_and_position", [
+      "organizationId",
+      "archivedAt",
+      "position",
+    ])
+    .index("by_organizationId_and_isLead", ["organizationId", "isLead"]),
+  agentRoles: defineTable(agentRoleFields)
+    .index("by_organizationId_and_slug", ["organizationId", "slug"])
+    .index("by_organizationId_and_archivedAt", ["organizationId", "archivedAt"])
+    .index("by_orchestratorId_and_archivedAt", [
+      "orchestratorId",
+      "archivedAt",
+    ]),
+  orchestratorRules: defineTable(orchestratorRuleFields)
+    .index("by_orchestratorId_and_position", ["orchestratorId", "position"])
+    .index("by_organizationId_and_source_and_enabled", [
+      "organizationId",
+      "source",
+      "enabled",
+    ])
+    .index("by_routeToOrchestratorId", ["routeToOrchestratorId"])
+    .index("by_assignRoleId", ["assignRoleId"]),
 });
