@@ -177,9 +177,9 @@ const stepsFor = (
           to copy.
         </>,
         <>
-          Connect GitHub on the Repositories page if you haven&rsquo;t. Failed
-          workflow runs and labeled issues on installed repositories show up
-          here.
+          Install the GitHub App if you haven&rsquo;t (the button below, or
+          Repositories). Failed workflow runs and labeled issues on installed
+          repositories show up here.
         </>,
       ];
     default:

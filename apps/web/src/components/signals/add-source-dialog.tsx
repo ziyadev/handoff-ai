@@ -29,6 +29,7 @@ import {
 } from "#/components/ui/dialog.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { useStartGithubInstall } from "#/lib/repositories.ts";
 import type {
   SignalSourceId,
   SignalSourceKind,
@@ -45,6 +46,7 @@ import {
   useConnectPosthogWithIntegration,
   useConnectVercel,
   useCreateSource,
+  useSignalSources,
 } from "#/lib/signals.ts";
 
 // "Add source" (DESIGN.md 5.15): pick a kind, name it (PostHog: sign in and
@@ -564,6 +566,39 @@ const Configure = ({
 
 // ---- Step 3: URL + secret, once ----------------------------------------------------------
 
+/**
+ * GitHub sources ride on the Handoff GitHub App: one click installs it when
+ * the workspace hasn't yet (the source turns active once it's installed).
+ */
+const GithubAppAction = ({ sourceId }: { sourceId: SignalSourceId }) => {
+  const { sources } = useSignalSources();
+  const install = useStartGithubInstall();
+  const source = sources.find((item) => item._id === sourceId);
+  if (source?.status !== "needs-setup") {
+    return (
+      <Button asChild className="self-start" size="sm" variant="secondary">
+        <Link to="/repositories">Open Repositories</Link>
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        disabled={install.pending}
+        onClick={install.start}
+        size="sm"
+        type="button"
+      >
+        {install.pending ? <Spinner /> : null}
+        Install the GitHub App
+      </Button>
+      <Button asChild size="sm" variant="ghost">
+        <Link to="/repositories">Open Repositories</Link>
+      </Button>
+    </div>
+  );
+};
+
 /** URL + secret (once) + setup steps for a manual source. Shared with "Rotate". */
 export const SourceCredentials = ({
   kind,
@@ -599,11 +634,7 @@ export const SourceCredentials = ({
       {vendorSecret && showVendorForm ? (
         <VendorSecretForm kind={kind} sourceId={sourceId} />
       ) : null}
-      {kind === "github" ? (
-        <Button asChild className="self-start" size="sm" variant="secondary">
-          <Link to="/repositories">Open Repositories</Link>
-        </Button>
-      ) : null}
+      {kind === "github" ? <GithubAppAction sourceId={sourceId} /> : null}
     </div>
   );
 };

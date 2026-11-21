@@ -31,6 +31,8 @@ import { requirePermission, resolveActive } from "./workspaces";
 // GitHub calls live in githubApp.ts (actions); this file is the data layer.
 
 const MAX_INSTALLATIONS = 50;
+/** GitHub signal sources per workspace (one is the norm; signalModel MAX_SOURCES caps all). */
+const MAX_GITHUB_SOURCES = 50;
 const MAX_REPOSITORIES = 500;
 const MAX_COMMAND_LENGTH = 500;
 const SETUP_REQUEST_TTL_MS = 15 * 60 * 1000;
@@ -615,13 +617,28 @@ export const saveInstallation = internalMutation({
       });
       return existing._id;
     }
-    return await ctx.db.insert("githubInstallations", {
+    const id = await ctx.db.insert("githubInstallations", {
       organizationId,
       ...fields,
       connectedBy: userId,
       connectedAt: now,
       updatedAt: now,
     });
+    // GitHub signal sources added before the App was installed are set up now.
+    const waiting = await ctx.db
+      .query("signalSources")
+      .withIndex("by_organizationId_and_kind", (q) =>
+        q.eq("organizationId", organizationId).eq("kind", "github")
+      )
+      .take(MAX_GITHUB_SOURCES);
+    await Promise.all(
+      waiting
+        .filter((source) => source.status === "needs-setup")
+        .map((source) =>
+          ctx.db.patch("signalSources", source._id, { status: "active" })
+        )
+    );
+    return id;
   },
 });
 

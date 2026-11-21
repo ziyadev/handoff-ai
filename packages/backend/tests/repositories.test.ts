@@ -582,3 +582,32 @@ describe("repository writes", () => {
     ]);
   });
 });
+
+describe("github installation", () => {
+  test("installing the App activates GitHub signal sources waiting for it", async () => {
+    const source = (organizationId: string) => ({
+      organizationId,
+      kind: "github",
+      name: "GitHub",
+      publicId: `pub_${organizationId}`,
+      status: "needs-setup",
+      setup: { mode: "app" },
+      config: {},
+      createdBy: ADMIN.userId,
+    });
+    const ours = await db.insert("signalSources", source(ORG));
+    const theirs = await db.insert("signalSources", source(OTHER_ORG));
+    await run(repositories.saveInstallation, {
+      organizationId: ORG,
+      userId: ADMIN.userId,
+      installationId: 42,
+      accountLogin: "octo",
+      accountType: "User",
+      repositorySelection: "selected",
+    });
+    const status = (id: string) =>
+      db.rows("signalSources").find((row) => row._id === id)?.status;
+    expect(status(ours)).toBe("active");
+    expect(status(theirs)).toBe("needs-setup");
+  });
+});
