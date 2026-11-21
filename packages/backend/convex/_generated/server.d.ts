@@ -40,8 +40,11 @@ type Env = {
   readonly GITHUB_APP_WEBHOOK_SECRET: string | undefined;
   readonly GITHUB_MCP_CLIENT_ID: string | undefined;
   readonly GITHUB_MCP_CLIENT_SECRET: string | undefined;
+  readonly HANDOFF_MCP_INTERNAL_URL: string | undefined;
   readonly HARNESS_WORKER_URL: string | undefined;
   readonly INTEGRATIONS_ENC_KEY: string | undefined;
+  readonly MCP_PUBLIC_URL: string | undefined;
+  readonly OPENROUTER_API_KEY: string | undefined;
   readonly REQUIRE_EMAIL_VERIFICATION: "true" | "false" | undefined;
   readonly RESEND_API_KEY: string | undefined;
   readonly RESEND_TEST_MODE: "true" | "false" | undefined;
