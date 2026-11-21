@@ -9,21 +9,17 @@ import { getModelsForHarness } from "#/lib/models.ts";
 // Static harness catalog. Auth methods and packages were checked on
 // 2026-11-20 against the AI SDK docs: https://ai-sdk.dev/v7/providers/ai-sdk-harnesses
 // (harness adapters) and https://ai-sdk.dev/providers/community-providers
-// (Claude Code, Codex CLI, Gemini CLI, OpenCode providers). Codex Cloud is
-// OpenAI's hosted agent (https://developers.openai.com/codex/cloud). This file
-// can move to the backend as-is; the UI reads it through harnesses.ts.
+// (Claude Code, OpenCode providers). This file can move to the backend as-is;
+// the UI reads it through harnesses.ts.
 //
 // Single-token model (docs/harness-auth-plan.md): Claude, GitHub Copilot and
 // Cursor connect once with one static token each (stored encrypted, injected
-// into every task container). Codex is parked (coming soon) and so is
-// everything else. UI copy says "Claude" / "Claude Agent", not "Claude Code".
+// into every task container). Only those three are listed as available, plus
+// OpenCode as coming soon; Codex stays parked in the backend but isn't listed. UI copy says "Claude" / "Claude Agent", not "Claude Code".
 
 const claude = getModelsForHarness("claude-code");
 const openai = getModelsForHarness("codex");
 const gemini = getModelsForHarness("gemini-cli");
-const grok: readonly ModelOption[] = [
-  { provider: "xai", id: "grok-4.7", name: "Grok 4.7" },
-];
 
 export const featureInfo: Record<
   HarnessFeatureId,
@@ -158,124 +154,6 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     previews: ["thread", "terminal", "diff", "pull-request"],
   },
   {
-    id: "codex",
-    name: "Codex CLI",
-    vendor: "OpenAI",
-    icon: "codex",
-    description: "OpenAI's open-source coding agent, running in your terminal.",
-    overview:
-      "Codex CLI runs locally through the Handoff runner, working in your checkout with the sandbox and approval mode you choose. Sign in with ChatGPT to use your plan.",
-    runtimes: ["local"],
-    availability: "coming-soon",
-    models: openai,
-    features: [
-      "local-files",
-      "streaming-logs",
-      "reasoning",
-      "mcp",
-      "web-search",
-    ],
-    authMethods: [
-      {
-        kind: "device-code",
-        label: "Sign in with ChatGPT",
-        provider: "ChatGPT",
-        description:
-          "Use your ChatGPT Plus, Pro, Business or Enterprise plan with a one-time device code.",
-        recommended: true,
-      },
-    ],
-    requirements: [
-      "A ChatGPT Plus, Pro, Business or Enterprise plan",
-      "Device code login turned on in your ChatGPT security settings",
-    ],
-    permissions: [...localPermissions, billing("OpenAI")],
-    repoAccess: false,
-    docsUrl: "https://developers.openai.com/codex/cli",
-    packageName: "ai-sdk-provider-codex-cli",
-    sourceUrl: "https://ai-sdk.dev/providers/community-providers/codex-cli",
-    previews: ["terminal", "thread", "diff"],
-  },
-  {
-    id: "codex-cloud",
-    name: "Codex Cloud",
-    vendor: "OpenAI",
-    icon: "codex",
-    description: "Codex in OpenAI's cloud. Works in parallel and opens PRs.",
-    overview:
-      "Codex Cloud runs each thread in its own OpenAI-hosted container with your repository preloaded, then proposes a pull request. Good for many small tasks at once; nothing runs on your machine.",
-    runtimes: ["cloud"],
-    availability: "coming-soon",
-    models: openai,
-    features: ["sandbox", "pull-requests", "streaming-logs", "reasoning"],
-    authMethods: [
-      {
-        kind: "oauth",
-        label: "Sign in with ChatGPT",
-        provider: "ChatGPT",
-        plan: "ChatGPT Business",
-        description: "Codex Cloud is included in ChatGPT paid plans.",
-        recommended: true,
-      },
-    ],
-    requirements: [
-      "ChatGPT Plus, Pro, Business or Enterprise",
-      "GitHub repositories connected to Codex",
-    ],
-    permissions: [...cloudPermissions, billing("OpenAI")],
-    repoAccess: true,
-    docsUrl: "https://developers.openai.com/codex/cloud",
-    sourceUrl: "https://developers.openai.com/codex/cloud",
-    previews: ["thread", "pull-request", "diff"],
-  },
-  {
-    id: "gemini-cli",
-    name: "Gemini CLI",
-    vendor: "Google",
-    icon: "gemini-cli",
-    description: "Google's open-source agent with a large context window.",
-    overview:
-      "Gemini CLI brings Gemini models to your terminal. Sign in with a Google account for the free tier, or use a Gemini API key for higher limits.",
-    runtimes: ["local"],
-    availability: "coming-soon",
-    models: gemini,
-    features: ["local-files", "streaming-logs", "mcp", "web-search"],
-    authMethods: [
-      {
-        kind: "oauth",
-        label: "Sign in with Google",
-        provider: "Google",
-        plan: "Gemini Code Assist",
-        description: "Use your Google account (free tier or Code Assist).",
-        recommended: true,
-      },
-      {
-        kind: "api-key",
-        label: "Gemini API key",
-        envVar: "GEMINI_API_KEY",
-        keyPrefix: "AIza",
-        keyUrl: "https://aistudio.google.com/apikey",
-        description: "Create a key in Google AI Studio.",
-      },
-      {
-        kind: "cli",
-        label: "Link the Gemini CLI",
-        description: "Reuse a machine where `gemini` is already signed in.",
-      },
-    ],
-    requirements: [
-      runnerRequirement,
-      "Gemini CLI (npm i -g @google/gemini-cli)",
-      "A Google account or a Gemini API key",
-    ],
-    permissions: [...localPermissions, billing("Google")],
-    repoAccess: false,
-    docsUrl: "https://github.com/google-gemini/gemini-cli",
-    packageName: "ai-sdk-provider-gemini-cli",
-    sourceUrl: "https://ai-sdk.dev/providers/community-providers/gemini-cli",
-    previews: ["terminal", "thread", "diff"],
-  },
-  {
     id: "cursor",
     name: "Cursor",
     vendor: "Anysphere",
@@ -408,123 +286,6 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     packageName: "@ai-sdk/harness-opencode",
     sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/opencode",
     previews: ["terminal", "thread", "diff"],
-  },
-  {
-    id: "grok-build",
-    name: "Grok Build",
-    vendor: "xAI",
-    icon: "provider:xai",
-    description: "xAI's coding agent, run in a sandbox over ACP.",
-    overview:
-      "Grok Build runs inside a sandbox and talks to Handoff over the Agent Client Protocol. Bring an xAI API key.",
-    runtimes: ["cloud"],
-    availability: "coming-soon",
-    models: grok,
-    features: ["sandbox", "pull-requests", "streaming-logs"],
-    authMethods: [
-      {
-        kind: "api-key",
-        label: "xAI API key",
-        envVar: "XAI_API_KEY",
-        keyPrefix: "xai-",
-        keyUrl: "https://console.x.ai",
-        description: "Create a key in the xAI console.",
-      },
-    ],
-    requirements: ["An xAI API key", "GitHub repositories to work in"],
-    permissions: [...cloudPermissions, billing("xAI")],
-    repoAccess: true,
-    docsUrl: "https://docs.x.ai",
-    packageName: "@ai-sdk/harness-grok-build",
-    sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/grok-build",
-    previews: ["thread", "diff", "pull-request"],
-  },
-  {
-    id: "cline",
-    name: "Cline",
-    vendor: "Cline",
-    icon: "cline",
-    description: "Open-source agent from the Cline SDK, on your machine.",
-    overview:
-      "Runs the Cline agent through the Handoff runner with the model provider of your choice.",
-    runtimes: ["local"],
-    availability: "coming-soon",
-    models: [...claude.slice(0, 2), ...openai.slice(0, 1)],
-    features: ["local-files", "streaming-logs", "mcp"],
-    authMethods: [
-      {
-        kind: "api-key",
-        label: "Provider API key",
-        envVar: "ANTHROPIC_API_KEY",
-        keyPrefix: "sk-",
-        description: "An Anthropic or OpenAI key for the models Cline uses.",
-      },
-      {
-        kind: "cli",
-        label: "Link the Cline CLI",
-        description: "Reuse a machine where Cline is already set up.",
-      },
-    ],
-    requirements: [runnerRequirement, "A model provider API key"],
-    permissions: [...localPermissions],
-    repoAccess: false,
-    docsUrl: "https://docs.cline.bot",
-    packageName: "@ai-sdk/harness-cline",
-    sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/cline",
-    previews: ["terminal", "thread", "diff"],
-  },
-  {
-    id: "acp",
-    name: "Any ACP agent",
-    vendor: "Agent Client Protocol",
-    icon: "acp",
-    description: "Bring any agent that speaks the Agent Client Protocol.",
-    overview:
-      "Point Handoff at any ACP-compatible agent binary on a runner machine. Handoff streams its session updates into the thread like any other harness.",
-    runtimes: ["local"],
-    availability: "coming-soon",
-    models: [],
-    features: ["local-files", "streaming-logs"],
-    authMethods: [
-      {
-        kind: "cli",
-        label: "Link a runner",
-        description: "Register the machine and the agent command to run.",
-      },
-    ],
-    requirements: [runnerRequirement, "An agent binary that implements ACP"],
-    permissions: [...localPermissions],
-    repoAccess: false,
-    docsUrl: "https://agentclientprotocol.com",
-    packageName: "@ai-sdk/harness-acp",
-    sourceUrl: "https://ai-sdk.dev/v7/providers/ai-sdk-harnesses/acp",
-    previews: ["terminal", "thread"],
-  },
-  {
-    id: "devin",
-    name: "Devin",
-    vendor: "Cognition",
-    icon: "devin",
-    description: "Autonomous engineer in Cognition's cloud.",
-    overview:
-      "Devin works in its own cloud workspace and reports back with a pull request. Support is in progress.",
-    runtimes: ["cloud"],
-    availability: "coming-soon",
-    models: [],
-    features: ["sandbox", "pull-requests"],
-    authMethods: [
-      {
-        kind: "api-key",
-        label: "Devin API key",
-        description: "From Devin settings → API keys.",
-      },
-    ],
-    requirements: ["A Devin Team plan"],
-    permissions: [...cloudPermissions],
-    repoAccess: true,
-    docsUrl: "https://docs.devin.ai",
-    sourceUrl: "https://docs.devin.ai",
-    previews: ["thread", "pull-request"],
   },
 ];
 
