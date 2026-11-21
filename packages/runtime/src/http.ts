@@ -27,9 +27,9 @@ export const errorResponse = (
 export const badRequest = (message: string): Response =>
   errorResponse(400, "bad_request", message);
 
-export const respond = <T>(result: Result<T>): Response =>
+export const respond = <T>(result: Result<T>, okStatus = 200): Response =>
   result.ok
-    ? Response.json(result.value)
+    ? Response.json(result.value, { status: okStatus })
     : Response.json({ error: result.error }, { status: result.status });
 
 export interface Body {
@@ -54,14 +54,21 @@ const nonEmpty = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
 /** Parses `{ userId, organizationId, ...fields }`; all must be strings. */
+/** The parsed JSON body, or undefined when it isn't JSON. */
+export const readJson = async (request: Request): Promise<unknown> => {
+  try {
+    return await request.json();
+  } catch {
+    // Not JSON: callers report a 400.
+  }
+};
+
 export const readBody = async <F extends Field>(
   request: Request,
   fields: F[]
 ): Promise<BodyResult<F>> => {
-  let json: unknown;
-  try {
-    json = await request.json();
-  } catch {
+  const json = await readJson(request);
+  if (json === undefined) {
     return { ok: false, message: "Body must be JSON." };
   }
   if (typeof json !== "object" || json === null) {

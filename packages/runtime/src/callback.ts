@@ -35,18 +35,19 @@ const postOnce = async (
 };
 
 /**
- * Sends `{ userId, organizationId, ...Attempt }`. Never throws: a failing
- * callback must not break the login. Retries briefly, then gives up.
+ * POSTs one JSON body to `/harness/callback`. Never throws: a failing
+ * callback must not break the caller's work. Retries briefly, then gives up
+ * (logging `label`).
  */
-export const sendCallback = async (
+export const postCallback = async (
   config: CallbackConfig,
-  owner: Owner,
-  attempt: Attempt
+  payload: object,
+  label: string
 ): Promise<void> => {
   if (!config.siteUrl) {
     return;
   }
-  const body = JSON.stringify({ ...owner, ...attempt });
+  const body = JSON.stringify(payload);
   const attemptFrom = async (index: number): Promise<boolean> => {
     if (await postOnce(config, body)) {
       return true;
@@ -61,7 +62,17 @@ export const sendCallback = async (
   if (await attemptFrom(0)) {
     return;
   }
-  logWarning(
-    `callback for attempt ${attempt.attemptId} (${attempt.status}) failed`
-  );
+  logWarning(`callback for ${label} failed`);
 };
+
+/** Login status: `{ userId, organizationId, ...Attempt }` (no `kind`). */
+export const sendCallback = (
+  config: CallbackConfig,
+  owner: Owner,
+  attempt: Attempt
+): Promise<void> =>
+  postCallback(
+    config,
+    { ...owner, ...attempt },
+    `attempt ${attempt.attemptId} (${attempt.status})`
+  );

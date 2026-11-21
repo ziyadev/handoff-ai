@@ -9,14 +9,21 @@ import {
   errorResponse,
   isAuthorized,
   readBody,
+  readJson,
   respond,
 } from "./http.ts";
 import { deleteLegacyClaudeHome } from "./legacy-home.ts";
 import { logWarning } from "./redact.ts";
+import {
+  parseRepoRef,
+  parseStartBody,
+  repoPrepName,
+} from "./repo-prep-spec.ts";
 import type { HarnessId } from "./types.ts";
 import { errorMessage, isTokenHarnessId, ok, userKey } from "./types.ts";
 
 export { LoginSession } from "./login-session.ts";
+export { RepoPrep } from "./repo-prep.ts";
 export { TaskRunner } from "./runner.ts";
 export { UserVault } from "./vault.ts";
 
@@ -125,6 +132,38 @@ const attemptRoute = async (
   return notFound();
 };
 
+/** POST /repo-prep/start | /cancel | /delete | /status */
+const repoPrep = async (
+  request: Request,
+  env: Env,
+  action: string
+): Promise<Response> => {
+  const json = await readJson(request);
+  if (action === "start") {
+    const body = parseStartBody(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const prep = env.REPO_PREP.getByName(repoPrepName(body.value));
+    return respond(await prep.start(body.value), 202);
+  }
+  const ref = parseRepoRef(json);
+  if (!ref.ok) {
+    return badRequest(ref.message);
+  }
+  const prep = env.REPO_PREP.getByName(repoPrepName(ref.value));
+  if (action === "cancel") {
+    return respond(ok(await prep.cancel()));
+  }
+  if (action === "delete") {
+    return respond(ok(await prep.deleteFor(ref.value)));
+  }
+  if (action === "status") {
+    return respond(ok(await prep.status()));
+  }
+  return notFound();
+};
+
 const route = (request: Request, env: Env): Promise<Response> | Response => {
   const { pathname } = new URL(request.url);
   if (request.method === "POST" && pathname === "/login/start") {
@@ -132,6 +171,9 @@ const route = (request: Request, env: Env): Promise<Response> | Response => {
   }
   if (request.method === "POST" && pathname.startsWith("/connection/")) {
     return connection(request, env, pathname.slice("/connection/".length));
+  }
+  if (request.method === "POST" && pathname.startsWith("/repo-prep/")) {
+    return repoPrep(request, env, pathname.slice("/repo-prep/".length));
   }
   const match = ATTEMPT_PATH.exec(pathname)?.groups;
   if (match?.id) {

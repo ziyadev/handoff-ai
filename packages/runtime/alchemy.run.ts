@@ -2,7 +2,12 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import type { LoginSession, TaskRunner, UserVault } from "./src/worker.ts";
+import type {
+  LoginSession,
+  RepoPrep,
+  TaskRunner,
+  UserVault,
+} from "./src/worker.ts";
 
 /**
  * The harness image (pinned Claude Code, GitHub Copilot, Cursor and Codex
@@ -27,6 +32,12 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
     RUNNER: Cloudflare.DurableObject<TaskRunner>("TaskRunner", {
       containers: [Harness],
     }),
+    // One per repository: clones, installs and snapshots it into R2.
+    REPO_PREP: Cloudflare.DurableObject<RepoPrep>("RepoPrep", {
+      containers: [Harness],
+    }),
+    // Repository sandbox snapshots (zstd tars of /home/agent), newest only.
+    REPO_SNAPSHOTS: Cloudflare.R2.Bucket("RepoSnapshots"),
     // One per org + user: the encrypted harness tokens + login locks.
     VAULT: Cloudflare.DurableObject<UserVault>("UserVault"),
     // Legacy per-user Claude home archives (pre single-token model). Only

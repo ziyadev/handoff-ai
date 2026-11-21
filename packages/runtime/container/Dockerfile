@@ -8,9 +8,10 @@ ENV DISABLE_AUTOUPDATER=1 \
     COPILOT_AUTO_UPDATE=false
 
 # Codex (Rust) verifies TLS against the system CA store; node:24-slim has none.
-# curl is only used below to fetch the pinned Cursor CLI package.
+# curl is only used below to fetch the pinned Cursor CLI package; git and zstd
+# clone and snapshot repositories (repository sandbox prep).
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && apt-get install --yes --no-install-recommends ca-certificates curl git zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Claude Code (Claude Agent), Codex (parked) and GitHub Copilot CLI, from npm.
@@ -32,5 +33,14 @@ RUN curl -fsSL -o /tmp/cursor-agent.tar.gz \
     && rm /tmp/cursor-agent.tar.gz \
     && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
     && cursor-agent --version
+
+# Package managers for repository install commands (sandbox prep, agent runs):
+# npm ships with Node; Bun is pinned; pnpm and Yarn come from Corepack, which
+# resolves the version a repo pins in package.json "packageManager".
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN npm install --global --no-fund --no-audit bun@1.4.5 \
+    && npm cache clean --force \
+    && corepack enable pnpm yarn \
+    && bun --version
 
 ENTRYPOINT ["sleep", "infinity"]

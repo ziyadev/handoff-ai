@@ -1,4 +1,5 @@
 import type { LoginSession } from "./login-session.ts";
+import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
 import type { UserVault } from "./vault.ts";
 
@@ -13,6 +14,10 @@ export interface Env {
   CONVEX_SITE_URL: string;
   CRED_KEY: string;
   LOGIN: DurableObjectNamespace<LoginSession>;
+  /** One per repository: builds its sandbox snapshot (`repo-prep.ts`). */
+  REPO_PREP: DurableObjectNamespace<RepoPrep>;
+  /** Repository sandbox snapshots (`repo-snapshots/v1/...`). */
+  REPO_SNAPSHOTS: R2Bucket;
   RUNNER: DurableObjectNamespace<TaskRunner>;
   SERVICE_SECRET: string;
   VAULT: DurableObjectNamespace<UserVault>;
