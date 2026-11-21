@@ -4,10 +4,12 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { deleteSessionTokens } from "./apiTokens";
+import { crossedCap, usd } from "./budgetModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import { hasRemoteControlLogin, markRemoteControlReconnect } from "./harnesses";
 import { runErrorSummary, runLabel } from "./harnessModels";
 import { notifySessionFailed } from "./inboxNotify";
+import { budgetNotice, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
 import type {
   RemoteControlEndReason,
@@ -53,7 +55,7 @@ import {
   UPDATE_SUMMARY_MAX,
   userKey,
 } from "./threadModel";
-import { stopSession } from "./threadOps";
+import { afterCost, stopSession } from "./threadOps";
 import { WRAPPING_UP } from "./threadSummaries";
 import {
   clearPendingReports,
@@ -1094,7 +1096,7 @@ const postAgentTurnUpdate = async (
     session: Doc<"sessions">;
     thread: Doc<"threads">;
   }
-) => {
+): Promise<"reported" | "summarizing"> => {
   const { agent, branch, result, session, thread } = turn;
   const facts = updateFacts(result, branch);
   const wake = {
@@ -1113,7 +1115,7 @@ const postAgentTurnUpdate = async (
       facts: mergeReportFacts(report.facts, facts),
       wake,
     });
-    return;
+    return "reported";
   }
   if (agent) {
     await setAgentStatus(ctx, agent, "working", WRAPPING_UP);
@@ -1131,6 +1133,99 @@ const postAgentTurnUpdate = async (
       wake,
     }
   );
+  return "summarizing";
+};
+
+const BUDGET_ACTIVITY = "Paused at its session budget";
+
+/**
+ * The role's per-session budget (`budgetPerSessionUsd`): the turn that
+ * reaches it leaves an agent-driven session suspended (workspace saved, no
+ * more turns; isManuallySuspended keeps the orchestrator from messaging it)
+ * with an `escalated` event, an inbox row for the escalation target, and its
+ * orchestrator woken; when the turn already reported its result, only an
+ * informational `status` event. A person who starts it again overrides the budget for
+ * that session. `before` is the session's cost before this turn.
+ */
+const enforceSessionBudget = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  turn: {
+    before: number;
+    deltaUsd: number;
+    /** The turn already reported its result: pause quietly. */
+    reported: boolean;
+    session: Doc<"sessions">;
+  }
+): Promise<void> => {
+  const { before, deltaUsd, session } = turn;
+  if (
+    !(Number.isFinite(deltaUsd) && deltaUsd > 0) ||
+    session.driver.kind !== "agent"
+  ) {
+    return;
+  }
+  const role = await ctx.db.get("agentRoles", session.roleId);
+  if (!role) {
+    return;
+  }
+  const cap = role.budgetPerSessionUsd;
+  const spent = before + deltaUsd;
+  if (!crossedCap(before, spent, cap)) {
+    return;
+  }
+  const fresh = await ctx.db.get("sessions", session._id);
+  if (
+    !fresh ||
+    isTerminalSession(fresh.state) ||
+    fresh.state === "suspended" ||
+    fresh.driver.kind !== "agent" ||
+    isRemoteControlLive(fresh)
+  ) {
+    return;
+  }
+  const now = Date.now();
+  await ctx.db.patch("sessions", fresh._id, {
+    state: "suspended",
+    suspendedAt: now,
+    suspendReason: "manual",
+    updatedAt: now,
+  });
+  const agent = await sessionAgent(ctx, fresh);
+  if (agent) {
+    await setAgentStatus(ctx, agent, "paused", BUDGET_ACTIVITY);
+  }
+  if (fresh.runnerName && fresh.runAsUserId) {
+    await ctx.scheduler.runAfter(0, internal.threadRuns.suspendRun, {
+      sessionId: fresh._id,
+    });
+  }
+  if (turn.reported) {
+    // Its work is reported (and its orchestrator woken with it): no alarm.
+    await postEvent(ctx, thread, {
+      actorId: fresh.agentKey,
+      kind: "status",
+      text: `reached its ${usd(cap)} session budget (${usd(spent)} spent) after reporting; its session is paused`,
+    });
+    return;
+  }
+  const owner = await ctx.db.get(
+    "orchestrators",
+    await spendOwnerOf(ctx, thread, agent)
+  );
+  await budgetNotice(ctx, thread._id, owner, {
+    actorKey: fresh.agentKey,
+    kind: "escalated",
+    text: `stopped at its ${usd(cap)} session budget (${usd(spent)} spent); its session is paused`,
+    title: `@${fresh.agentKey} stopped at its ${usd(cap)} session budget`,
+    preview: `${usd(spent)} spent on this session. Start it again to let it continue, or raise the ${role.name} role's budget.`,
+    sessionId: fresh._id,
+  });
+  await wakeOwner(ctx, thread._id, fresh.agentKey, {
+    kind: "worker-budget",
+    text: `@${fresh.agentKey}'s session reached its role's ${usd(cap)} per-session budget (${usd(spent)} spent) and was paused: it takes no more turns unless a person starts it again. Delegate what's left (it starts a new session with its own budget) or tell the people in the thread.`,
+    payload: { sessionId: fresh._id, agentKey: fresh.agentKey },
+  });
 };
 
 const finishTurn = async (
@@ -1157,21 +1252,38 @@ const finishTurn = async (
     branch,
     updatedAt: Date.now(),
   });
-  await addCost(ctx, thread, result.costUsd ?? 0, { agent, session });
+  const deltaUsd = result.costUsd ?? 0;
+  const costs = { thread: thread.costUsd, session: session.costUsd };
+  await addCost(ctx, thread, deltaUsd, { agent, session });
+  const spend = { thread, agent, deltaUsd, threadCostBefore: costs.thread };
   if (session.driver.kind === "human") {
     await finishDriverTurn(ctx, session, thread, result, branch);
     if (agent) {
       await setAgentStatus(ctx, agent, "paused", "Waiting for its driver");
     }
+    await afterCost(ctx, spend);
     return;
   }
-  await postAgentTurnUpdate(ctx, { session, thread, agent, result, branch });
+  const update = await postAgentTurnUpdate(ctx, {
+    session,
+    thread,
+    agent,
+    result,
+    branch,
+  });
   if (result.pushed || result.commitSha) {
     const fresh = await ctx.db.get("sessions", session._id);
     if (fresh) {
       await scheduleCiPoll(ctx, fresh, result.commitSha);
     }
   }
+  await enforceSessionBudget(ctx, thread, {
+    session,
+    before: costs.session,
+    deltaUsd,
+    reported: update === "reported",
+  });
+  await afterCost(ctx, spend);
 };
 
 type ApplyResult = "ignored" | "not_found" | "ok";

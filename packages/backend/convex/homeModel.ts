@@ -22,10 +22,13 @@ export const pulseValidator = v.object({
   /** Lifetime cost of the active threads (orchestrator + workers). */
   spendUsd: v.number(),
   /**
-   * A workspace-wide weekly budget. None exists yet (budgets are per thread
-   * and per role session), so this is always null and the meter is hidden.
+   * The workspace's monthly budget: the sum of its active orchestrators'
+   * monthly caps (orchestratorBudget.ts). Null when the client sent no
+   * `month` or there are no orchestrators; the meter is hidden then.
    */
   budgetUsd: v.union(v.number(), v.null()),
+  /** Month-to-date spend of every orchestrator (null with `budgetUsd`). */
+  monthSpendUsd: v.union(v.number(), v.null()),
   capped: v.boolean(),
 });
 export type Pulse = Infer<typeof pulseValidator>;
@@ -42,5 +45,6 @@ export const EMPTY_PULSE: Pulse = {
   avgTimeToFixMs: null,
   spendUsd: 0,
   budgetUsd: null,
+  monthSpendUsd: null,
   capped: false,
 };

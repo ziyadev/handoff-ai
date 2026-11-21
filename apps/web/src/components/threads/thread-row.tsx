@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { PencilLineIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   agentStateLabel,
   formatUsd,
@@ -170,10 +170,9 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
   const isDone = thread.status === "done" || thread.status === "cancelled";
   return (
     <li className="border-divider border-b last:border-b-0">
-      <Link
+      <ThreadLink
         className="group hover:bg-surface-2 flex min-h-[54px] items-center gap-3 px-3.5 py-2 transition-colors"
-        params={{ threadId: thread.id }}
-        to="/threads/$threadId"
+        threadId={thread.id}
       >
         <span
           className={cn(
@@ -222,7 +221,7 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
             {formatAgoAt(thread.updatedAt, now)}
           </time>
         </span>
-      </Link>
+      </ThreadLink>
     </li>
   );
 };

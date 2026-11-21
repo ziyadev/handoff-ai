@@ -2,16 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftRightIcon,
-  ArrowUpRightIcon,
   BellIcon,
-  BookOpenIcon,
   ChevronsUpDownIcon,
   KeyboardIcon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
   Settings2Icon,
-  SparklesIcon,
   SunIcon,
   SunMoonIcon,
   UserIcon,
@@ -21,7 +18,6 @@ import { useCallback, useState } from "react";
 import type { Presence } from "#/components/entity-avatars.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
-import { notBuiltYet } from "#/components/nav-items.ts";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
 import {
   DropdownMenu,
@@ -83,10 +79,6 @@ const themeOptions: {
   { value: "light", label: "Light", icon: SunIcon },
   { value: "dark", label: "Dark", icon: MoonIcon },
 ];
-
-const openDocs = () => notBuiltYet("Docs");
-const openChangelog = () => notBuiltYet("Changelog");
-const openStatus = () => notBuiltYet("Set status");
 
 const WorkspaceItem = ({ workspace }: { workspace: WorkspaceListItem }) => {
   const select = useCallback(() => {
@@ -190,12 +182,6 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuItem
-              className="bg-background h-6.5 min-h-0 rounded-md border px-2 text-xs"
-              onSelect={openStatus}
-            >
-              Set status…
-            </DropdownMenuItem>
           </div>
 
           <DropdownMenuSeparator />
@@ -249,26 +235,6 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
               Keyboard shortcuts
               <DropdownMenuShortcut>
                 <Kbd>?</Kbd>
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={openDocs}>
-              <BookOpenIcon />
-              Docs
-              <DropdownMenuShortcut>
-                <ArrowUpRightIcon className="size-3" />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={openChangelog}>
-              <SparklesIcon />
-              Changelog
-              <DropdownMenuShortcut>
-                <span className="bg-primary size-1.5 rounded-full" />
-                New
-                <ArrowUpRightIcon className="size-3" />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
           </DropdownMenuGroup>

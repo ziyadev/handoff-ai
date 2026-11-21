@@ -152,8 +152,8 @@ export const SpecialistsSettings = ({
             Recall a hand-off when
           </label>
           <p className="text-fg-2 text-xs">
-            Handoff takes the work back and finishes it with its own team.
-            Anyone in the thread can also recall a specialist.
+            Handoff stops the specialist and its workers, then takes the work
+            back with its own team. You can also ask Handoff in the thread.
           </p>
         </div>
         <Select

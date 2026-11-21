@@ -12,6 +12,7 @@ import {
   mcpWriteCommand,
   mcpWriteInput,
   parseMcpServers,
+  planModeAllowedTools,
 } from "../src/mcp.ts";
 import { redact } from "../src/redact.ts";
 import { WORKDIR } from "../src/repo-prep-spec.ts";
@@ -129,6 +130,42 @@ describe("mcpServers validation", () => {
     expect(
       parseRunMessage({ ...message, mcpServers: [server({ name: "" })] }).ok
     ).toBe(false);
+  });
+});
+
+describe("permissionMode validation", () => {
+  const message = {
+    organizationId: "org_1",
+    userId: "user-1",
+    sessionId: "sess1",
+    runnerName: "session:sess1",
+    text: "more",
+  };
+
+  test("/run/start: absent, valid and invalid", () => {
+    const absent = parseRunStart(startBody(undefined));
+    expect(absent.ok && "permissionMode" in absent.value).toBe(false);
+    const plan = parseRunStart({
+      ...startBody(undefined),
+      permissionMode: "plan",
+    });
+    expect(plan.ok && plan.value.permissionMode).toBe("plan");
+    const bypass = parseRunStart({
+      ...startBody(undefined),
+      permissionMode: "bypassPermissions",
+    });
+    expect(bypass.ok && bypass.value.permissionMode).toBe("bypassPermissions");
+    expect(
+      parseRunStart({ ...startBody(undefined), permissionMode: "yolo" }).ok
+    ).toBe(false);
+  });
+
+  test("/run/message: absent, valid and invalid", () => {
+    const absent = parseRunMessage(message);
+    expect(absent.ok && "permissionMode" in absent.value).toBe(false);
+    const plan = parseRunMessage({ ...message, permissionMode: "plan" });
+    expect(plan.ok && plan.value.permissionMode).toBe("plan");
+    expect(parseRunMessage({ ...message, permissionMode: 1 }).ok).toBe(false);
   });
 });
 
@@ -306,4 +343,65 @@ describe("handoff worker server", () => {
       expect(config.mcpServers.handoff.url).toBe(handoff.url);
     }
   );
+});
+
+describe("plan-mode MCP allow list", () => {
+  const handoff: McpServer = {
+    name: "handoff",
+    url: "https://handoff.example.convex.site/mcp",
+    headers: { Authorization: "Bearer hnds_AbCdEfGhIjKlMnOpQrStUvWxYz012345" },
+    allowedTools: ["report_result", "post_progress", "ask_orchestrator"],
+  };
+  // Convex sends only read-only tools for integrations in plan mode.
+  const posthog = server({
+    allowedTools: ["query-run"],
+    deniedTools: ["dashboard-delete"],
+  });
+  // No list: its tools are unknown, so plan mode pre-approves none of them.
+  const unlisted = server({
+    name: "sentry",
+    url: "https://mcp.sentry.dev/mcp",
+    headers: { Authorization: "Bearer sntrys_other_token_123456" },
+  });
+  const servers = [handoff, posthog, unlisted];
+
+  test("lists every Handoff worker tool and the listed integration tools", () => {
+    expect(planModeAllowedTools(servers)).toEqual([
+      "mcp__handoff__report_result",
+      "mcp__handoff__post_progress",
+      "mcp__handoff__ask_orchestrator",
+      "mcp__posthog__query-run",
+    ]);
+  });
+
+  test("claude: plan pre-approves them; bypass adds no allow list", () => {
+    const plan = mcpTurnSetup("claude-code", servers, true);
+    expect(plan?.args).toContain(
+      "--allowedTools=mcp__handoff__report_result,mcp__handoff__post_progress,mcp__handoff__ask_orchestrator,mcp__posthog__query-run"
+    );
+    expect(plan?.args).toContain(
+      "--disallowedTools=mcp__posthog__dashboard-delete"
+    );
+    const bypass = mcpTurnSetup("claude-code", servers);
+    expect(bypass?.args.some((arg) => arg.startsWith("--allowedTools"))).toBe(
+      false
+    );
+  });
+
+  test("copilot: plan never opens a server's whole tool list", () => {
+    const plan = JSON.parse(
+      mcpTurnSetup("github-copilot", servers, true)?.files[0]?.content ?? "{}"
+    );
+    expect(plan.mcpServers.handoff.tools).toEqual([
+      "report_result",
+      "post_progress",
+      "ask_orchestrator",
+    ]);
+    expect(plan.mcpServers.posthog.tools).toEqual(["query-run"]);
+    expect(plan.mcpServers.sentry.tools).toEqual([]);
+    const bypass = JSON.parse(
+      mcpTurnSetup("github-copilot", servers)?.files[0]?.content ?? "{}"
+    );
+    expect(bypass.mcpServers.sentry.tools).toEqual(["*"]);
+  });
 });

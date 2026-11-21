@@ -1,30 +1,40 @@
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
+import {
+  PERMISSION_MODE_INFO,
+  PERMISSION_MODES,
+} from "@handoff/backend/convex/threadPermissions";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
-import { HandIcon, LightbulbIcon, ZapIcon } from "lucide-react";
+import {
+  FilePenLineIcon,
+  ListChecksIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { useCallback, useId } from "react";
-import type { Autonomy } from "#/lib/team-types.ts";
-import { autonomyInfo, autonomyLevels } from "#/lib/team-types.ts";
 
-const autonomyIcon: Record<Autonomy, LucideIcon> = {
-  suggest: LightbulbIcon,
-  ask: HandIcon,
-  autonomous: ZapIcon,
+const modeIcon: Record<PermissionMode, LucideIcon> = {
+  plan: ListChecksIcon,
+  default: ShieldCheckIcon,
+  acceptEdits: FilePenLineIcon,
+  bypassPermissions: ShieldAlertIcon,
 };
 
-const AutonomyCard = ({
-  level,
+const ModeCard = ({
+  mode,
   checked,
   name,
   onSelect,
 }: {
   checked: boolean;
-  level: Autonomy;
+  mode: PermissionMode;
   name: string;
-  onSelect: (level: Autonomy) => void;
+  onSelect: (mode: PermissionMode) => void;
 }) => {
-  const select = useCallback(() => onSelect(level), [level, onSelect]);
-  const info = autonomyInfo[level];
-  const Icon = autonomyIcon[level];
+  const select = useCallback(() => onSelect(mode), [mode, onSelect]);
+  const info = PERMISSION_MODE_INFO[mode];
+  const Icon = modeIcon[mode];
+  const danger = mode === "bypassPermissions";
   return (
     <label
       className={cn(
@@ -36,8 +46,18 @@ const AutonomyCard = ({
       )}
     >
       <span className="flex items-center gap-2">
-        <Icon aria-hidden="true" className="text-fg-2 size-3.5" />
-        <span className="flex-1 text-base font-medium">{info.label}</span>
+        <Icon
+          aria-hidden="true"
+          className={cn("size-3.5", danger ? "text-red" : "text-fg-2")}
+        />
+        <span
+          className={cn(
+            "flex-1 text-base font-medium",
+            danger ? "text-red" : undefined
+          )}
+        >
+          {info.label}
+        </span>
         <span
           aria-hidden="true"
           className={cn(
@@ -55,40 +75,37 @@ const AutonomyCard = ({
           name={name}
           onChange={select}
           type="radio"
-          value={level}
+          value={mode}
         />
       </span>
       <span className="text-fg-2 text-sm leading-normal">
         {info.description}
       </span>
-      <span className="text-fg-3 mt-auto pt-1 text-xs leading-normal">
-        {info.example}
-      </span>
     </label>
   );
 };
 
-export const AutonomyPicker = ({
+export const DefaultModePicker = ({
   value,
   onChange,
   readOnly = false,
 }: {
-  onChange: (value: Autonomy) => void;
+  onChange: (value: PermissionMode) => void;
   readOnly?: boolean;
-  value: Autonomy;
+  value: PermissionMode;
 }) => {
   const name = useId();
   return (
     <fieldset
-      className="grid gap-2.5 border-0 p-0 md:grid-cols-3"
+      className="grid gap-2.5 border-0 p-0 md:grid-cols-2"
       disabled={readOnly}
     >
-      <legend className="sr-only">Autonomy</legend>
-      {autonomyLevels.map((level) => (
-        <AutonomyCard
-          checked={value === level}
-          key={level}
-          level={level}
+      <legend className="sr-only">Default permission mode</legend>
+      {PERMISSION_MODES.map((mode) => (
+        <ModeCard
+          checked={value === mode}
+          key={mode}
+          mode={mode}
           name={name}
           onSelect={onChange}
         />

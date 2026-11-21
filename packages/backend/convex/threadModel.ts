@@ -131,9 +131,9 @@ export const DECISION_KEY_MAX = 40;
 export const DECISION_TEXT_MAX = 280;
 
 /**
- * A thread's permission mode (the composer's picker; threadPermissions.ts
- * holds what each one allows). Unset = derived from the orchestrator's
- * autonomy.
+ * A permission mode: an orchestrator's default for the threads it leads, or
+ * a thread's override (the composer's picker). threadPermissions.ts holds
+ * what each one allows.
  */
 export const permissionModeValidator = v.union(
   v.literal("default"),
@@ -142,6 +142,13 @@ export const permissionModeValidator = v.union(
   v.literal("bypassPermissions")
 );
 export type PermissionMode = Infer<typeof permissionModeValidator>;
+
+/** How a worker CLI turn runs (threadPermissions.workerPermissionMode). */
+export const workerPermissionModeValidator = v.union(
+  v.literal("plan"),
+  v.literal("bypassPermissions")
+);
+export type WorkerPermissionMode = Infer<typeof workerPermissionModeValidator>;
 
 export const threadFields = {
   organizationId: v.string(),
@@ -173,7 +180,7 @@ export const threadFields = {
    * key, newest last, capped at MAX_DECISIONS; shown in its context.
    */
   decisions: v.optional(v.array(decisionValidator)),
-  /** Set from the composer; unset = derived from the orchestrator's autonomy. */
+  /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
   createdAt: v.number(),
   updatedAt: v.number(),

@@ -15,6 +15,7 @@ import {
   parseTokenConnect,
   parseWorkerError,
 } from "./harnessProtocol";
+import type { WorkerPermissionMode } from "./threadModel";
 import type { WorkerMcpServer } from "./workerMcp";
 
 // HTTP client for the harness runtime Worker (packages/runtime), see
@@ -412,6 +413,8 @@ export interface RunStart {
   /** Workspace MCP servers with fresh bearer tokens (workerMcp.ts). */
   mcpServers?: WorkerMcpServer[];
   model?: string;
+  /** The worker CLI's permission mode (threadPermissions.workerPermissionMode). */
+  permissionMode: WorkerPermissionMode;
   prompt: string;
   repo: {
     branch: string;
@@ -448,6 +451,32 @@ export const startRunRequest = async (
   return { runnerName };
 };
 
+/**
+ * Fails closed unless the runtime says it runs workers in plan mode
+ * (POST /run/capabilities). An older runtime ignores `permissionMode` and
+ * would run the turn unattended, so a Plan-mode turn must not reach it.
+ */
+export const requirePlanModeSupport = async (
+  identity: WorkerIdentity
+): Promise<void> => {
+  let json: unknown = null;
+  try {
+    json = await callWorker("POST", "/run/capabilities", { ...identity });
+  } catch {
+    // Unknown route (older runtime) or unreachable: treat as unsupported.
+  }
+  const modes =
+    typeof json === "object" && json !== null && "permissionModes" in json
+      ? json.permissionModes
+      : null;
+  if (!(Array.isArray(modes) && modes.includes("plan"))) {
+    throw new WorkerError(
+      "The harness runtime can't run workers in Plan mode yet (update it first), so this Plan-mode turn didn't start.",
+      { code: "internal" }
+    );
+  }
+};
+
 /** Sends a follow-up turn to a running session. */
 export const messageRunRequest = async (
   identity: WorkerIdentity,
@@ -458,6 +487,8 @@ export const messageRunRequest = async (
     historySeed?: string;
     /** Fresh MCP servers (tokens expire); absent = keep the session's. */
     mcpServers?: WorkerMcpServer[];
+    /** The thread's current mode for this turn (and the ones after it). */
+    permissionMode: WorkerPermissionMode;
     runnerName: string;
     sessionId: string;
     text: string;

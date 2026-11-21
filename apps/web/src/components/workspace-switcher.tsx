@@ -3,8 +3,6 @@ import { Link } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
-  CreditCardIcon,
-  DownloadIcon,
   LogOutIcon,
   PlugIcon,
   PlusIcon,
@@ -14,7 +12,6 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { notBuiltYet } from "#/components/nav-items.ts";
 import { CreateWorkspaceDialog } from "#/components/settings/workspace/create-workspace-dialog.tsx";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -46,9 +43,6 @@ interface WorkspaceSwitcherProps {
   email: string;
   onSignOut: () => void;
 }
-
-const openBilling = () => notBuiltYet("Billing & usage");
-const downloadApp = () => notBuiltYet("Download desktop app");
 
 const WorkspaceRow = ({ workspace }: { workspace: WorkspaceListItem }) => {
   const select = useCallback(() => {
@@ -140,10 +134,6 @@ export const WorkspaceSwitcher = ({
                 Members
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={openBilling}>
-              <CreditCardIcon />
-              Billing & usage
-            </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/harnesses">
                 <TerminalSquareIcon />
@@ -168,10 +158,6 @@ export const WorkspaceSwitcher = ({
                 </Link>
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem onSelect={downloadApp}>
-              <DownloadIcon />
-              Download desktop app
-            </DropdownMenuItem>
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator />

@@ -31,6 +31,23 @@ export type SessionItem =
   | { exitCode?: number; id: string; output: string; type: "tool-result" }
   | { authorId: string; id: string; text: string; type: "message" };
 
+/** How much a worker turn may change: `plan` is read-only investigation. */
+export type WorkerPermissionMode = "plan" | "bypassPermissions";
+
+/**
+ * What POST /run/capabilities reports. Convex refuses to start or message a
+ * Plan-mode worker unless the runtime lists "plan" here: an older runtime
+ * ignores `permissionMode` and would run the turn unattended (fail closed).
+ */
+export const RUN_CAPABILITIES = {
+  permissionModes: ["plan", "bypassPermissions"],
+} as const satisfies { permissionModes: readonly WorkerPermissionMode[] };
+
+export const isWorkerPermissionMode = (
+  value: unknown
+): value is WorkerPermissionMode =>
+  value === "plan" || value === "bypassPermissions";
+
 /** `authorId` of harness replies; Convex maps it to the worker agent. */
 export const AGENT_AUTHOR = "agent";
 
@@ -51,6 +68,8 @@ export interface RunStartInput extends Owner {
   /** Workspace MCP servers for the CLI (bearer headers are secrets). */
   mcpServers: McpServer[];
   model?: string;
+  /** Absent = bypassPermissions. */
+  permissionMode?: WorkerPermissionMode;
   prompt: string;
   repo: RunRepo;
   sessionId: string;
@@ -64,6 +83,8 @@ export interface RunMessageInput extends Owner {
   historySeed?: string;
   /** Fresh MCP servers (OAuth tokens expire); absent = keep the stored ones. */
   mcpServers?: McpServer[];
+  /** Replaces the stored mode before this turn; absent keeps it. */
+  permissionMode?: WorkerPermissionMode;
   runnerName: string;
   sessionId: string;
   text: string;
@@ -268,6 +289,17 @@ const parseModel = (value: unknown): Parsed<string | undefined> => {
   return { ok: true, value };
 };
 
+const parsePermissionMode = (
+  value: unknown
+): Parsed<WorkerPermissionMode | undefined> => {
+  if (value === undefined || value === null) {
+    return { ok: true, value: undefined };
+  }
+  return isWorkerPermissionMode(value)
+    ? { ok: true, value }
+    : fail("permissionMode must be plan or bypassPermissions.");
+};
+
 /** Only this org's snapshots: `repo-snapshots/v1/<org>/<repo>/<prep>.tar.zst`. */
 const parseSnapshotKey = (
   value: unknown,
@@ -316,6 +348,10 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   if (!model.ok) {
     return model;
   }
+  const permissionMode = parsePermissionMode(record.permissionMode);
+  if (!permissionMode.ok) {
+    return permissionMode;
+  }
   const repo = parseRepo(record.repo);
   if (!repo.ok) {
     return repo;
@@ -357,6 +393,7 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
       instance: instance.value,
       mcpServers: mcpServers.value,
       ...(model.value ? { model: model.value } : {}),
+      ...(permissionMode.value ? { permissionMode: permissionMode.value } : {}),
       ...(snapshotKey.value ? { snapshotKey: snapshotKey.value } : {}),
     },
   };
@@ -382,11 +419,13 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
   if (!ref.ok) {
     return ref;
   }
-  const { text, gitToken, mcpServers, historySeed } = body as Record<
-    string,
-    unknown
-  >;
+  const { text, gitToken, mcpServers, historySeed, permissionMode } =
+    body as Record<string, unknown>;
   const seed = parseHistorySeed(historySeed);
+  const mode = parsePermissionMode(permissionMode);
+  if (!mode.ok) {
+    return mode;
+  }
   if (!isPromptText(text)) {
     return fail(`text must be 1-${MAX_PROMPT_LENGTH} characters.`);
   }
@@ -406,6 +445,7 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
       ...(gitToken ? { gitToken } : {}),
       ...(servers ? { mcpServers: servers.value } : {}),
       ...(seed ? { historySeed: seed } : {}),
+      ...(mode.value ? { permissionMode: mode.value } : {}),
     },
   };
 };

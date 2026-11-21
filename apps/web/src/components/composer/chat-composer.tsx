@@ -134,11 +134,15 @@ interface ComposerStripProps {
   /** Extra left controls after the permission mode (e.g. the model picker). */
   children?: ReactNode;
   contextUsage?: ContextUsage;
-  onPermissionModeChange?: (mode: PermissionMode) => void;
+  onPermissionModeChange?: (mode: PermissionMode | null) => void;
   /** Permission mode picker; omitted = no picker (the mode doesn't apply). */
   permissionMode?: PermissionMode;
+  /** The lead's default mode (enables the picker's "Use default" item). */
+  permissionModeDefault?: PermissionMode;
   /** Shows the permission-mode picker disabled with this tooltip. */
   permissionModeDisabledReason?: string;
+  /** True when the mode was picked on this thread (not the lead's default). */
+  permissionModeOverridden?: boolean;
 }
 
 /**
@@ -152,13 +156,17 @@ export const ComposerStrip = ({
   contextUsage,
   onPermissionModeChange,
   permissionMode,
+  permissionModeDefault,
   permissionModeDisabledReason,
+  permissionModeOverridden,
 }: ComposerStripProps) => (
   <>
     {permissionMode ? (
       <PermissionModePicker
+        defaultMode={permissionModeDefault}
         disabledReason={permissionModeDisabledReason}
         onChange={onPermissionModeChange}
+        overridden={permissionModeOverridden}
         size="strip"
         value={permissionMode}
       />

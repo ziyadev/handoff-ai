@@ -7,6 +7,8 @@ import {
   PULSE_PRS_PER_THREAD,
   pulseValidator,
 } from "./homeModel";
+import { workspaceMonth } from "./orchestratorBudget";
+import { activeOrchestrators } from "./teamModel";
 import { threadReader } from "./threadAccess";
 
 /**
@@ -17,9 +19,11 @@ import { threadReader } from "./threadAccess";
  * threads touched since `since` hold every PR card posted or merged in the
  * window. Approximations: a done thread edited later counts by its last
  * update, and spend is the lifetime cost of the threads active this week.
+ * `month` (`YYYY-MM`, UTC, from the client) adds the monthly budget meter:
+ * month-to-date spend against the sum of the orchestrators' monthly caps.
  */
 export const pulse = query({
-  args: { since: v.number() },
+  args: { since: v.number(), month: v.optional(v.string()) },
   returns: pulseValidator,
   handler: async (ctx, args): Promise<Pulse> => {
     const actor = await threadReader(ctx);
@@ -81,6 +85,14 @@ export const pulse = query({
     for (const thread of active) {
       spendUsd += thread.costUsd;
     }
+    const month = args.month
+      ? await workspaceMonth(
+          ctx,
+          organizationId,
+          await activeOrchestrators(ctx, organizationId),
+          args.month
+        )
+      : null;
 
     return {
       resolved: done.length,
@@ -89,7 +101,8 @@ export const pulse = query({
       prsMerged,
       avgTimeToFixMs: done.length > 0 ? fixTotal / done.length : null,
       spendUsd,
-      budgetUsd: null,
+      budgetUsd: month?.capUsd ?? null,
+      monthSpendUsd: month?.spentUsd ?? null,
       capped:
         activeRows.length > PULSE_CAP ||
         doneRows.length > PULSE_CAP ||

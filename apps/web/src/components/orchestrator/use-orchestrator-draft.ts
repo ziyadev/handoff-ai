@@ -1,3 +1,5 @@
+import type { PermissionMode } from "@handoff/backend/convex/threadModel";
+import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissions";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { RuleDraft } from "#/components/orchestrator/triage-rules.tsx";
@@ -10,7 +12,6 @@ import {
   useUpdateOrchestrator,
 } from "#/lib/team.ts";
 import type {
-  Autonomy,
   EscalateTo,
   Escalation,
   OrchestratorDetail,
@@ -28,8 +29,8 @@ import type {
 /** Everything the page edits (status is a separate toggle). */
 export interface OrchestratorDraft {
   acceptsHandoffs: boolean;
-  autonomy: Autonomy;
   charter: string;
+  defaultPermissionMode: PermissionMode;
   escalateTo: EscalateTo;
   escalations: Escalation[];
   /** MCP grants; undefined = the default (lead reads all, specialists none). */
@@ -49,7 +50,7 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   name: doc.name,
   charter: doc.charter,
   scope: doc.scope,
-  autonomy: doc.autonomy,
+  defaultPermissionMode: orchestratorDefaultMode(doc),
   modelId: doc.modelId,
   perThreadCapUsd: doc.perThreadCapUsd,
   monthlyCapUsd: doc.monthlyCapUsd,
@@ -115,7 +116,7 @@ const PLAIN_FIELDS: readonly PlainField[] = [
   "name",
   "charter",
   "scope",
-  "autonomy",
+  "defaultPermissionMode",
   "modelId",
   "perThreadCapUsd",
   "monthlyCapUsd",

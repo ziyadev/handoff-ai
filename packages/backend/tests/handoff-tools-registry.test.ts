@@ -51,6 +51,8 @@ const ADMIN_MODULES = [
 const NON_ADMIN_MODULES: Record<string, string> = {
   apiTokens:
     "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
+  attachments:
+    "Uploading files the member then sends with their own thread messages.",
   avatars: "The signed-in user's own profile picture.",
   preferences: "The signed-in user's own UI preferences.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",

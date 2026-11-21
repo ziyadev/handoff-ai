@@ -126,6 +126,7 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "integrations:disconnect": CASCADE,
   "signalSources:remove": CASCADE,
   "harnesses:disconnect": CASCADE,
+  "harnesses:setDefaultModel": PER_USER,
   "githubApp:startInstall": GITHUB_UI,
   "githubApp:addRepositories": GITHUB_UI,
   "githubApp:listAvailable": GITHUB_UI,

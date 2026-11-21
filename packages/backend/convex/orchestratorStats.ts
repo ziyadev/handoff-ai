@@ -7,11 +7,12 @@ import { v } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
-import { internalAction, internalMutation } from "./_generated/server";
+import { internalAction, internalMutation, query } from "./_generated/server";
 import type { TurnSetup } from "./orchestratorContext";
 import type { HistoryStats } from "./orchestratorHistory";
 import {
   createHistoryContextHandler,
+  HISTORY_CHAR_BUDGET,
   messagesChars,
   orchestratorTurnStatFields,
   RECENT_MESSAGES,
@@ -20,6 +21,7 @@ import {
 } from "./orchestratorHistory";
 import { buildMcpTools } from "./orchestratorMcp";
 import { buildMergeTools } from "./orchestratorMerge";
+import { ORCHESTRATOR_MODELS } from "./orchestratorModels";
 import {
   buildInstructions,
   formatEvents,
@@ -28,6 +30,7 @@ import {
   turnStateMessage,
 } from "./orchestratorPrompt";
 import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
+import { threadReader } from "./threadAccess";
 
 // Orchestrator cost observability and upkeep (orchestratorHistory.ts):
 // `record` keeps the last TURN_STATS_KEEP turns' usage per thread;
@@ -57,6 +60,63 @@ export const record = internalMutation({
 });
 
 const CHARS_PER_TOKEN = 4;
+
+/** Stat rows looked at for the lead's latest turn (specialists share the table). */
+const CONTEXT_SCAN = 10;
+
+const contextUsageValidator = v.object({
+  /** History chars sent on the lead's latest turn (after trimming). */
+  historyChars: v.number(),
+  /** The cap history is trimmed to (oldest turns dropped first). */
+  historyBudget: v.number(),
+  historyMessages: v.number(),
+  /** Real input tokens of that turn's largest step (provider usage). */
+  inputTokens: v.number(),
+  modelId: v.string(),
+  modelLabel: v.string(),
+  at: v.number(),
+});
+
+/**
+ * The thread lead's context on its latest recorded turn, for the composer's
+ * context ring: how much of the history budget it used (past the budget
+ * the oldest turns are left out) and the turn's real input tokens. Null when
+ * the thread isn't readable or no turn ran yet.
+ */
+export const contextUsage = query({
+  args: { threadId: v.id("threads") },
+  returns: v.union(contextUsageValidator, v.null()),
+  handler: async (ctx, { threadId }) => {
+    const actor = await threadReader(ctx);
+    const thread = actor ? await ctx.db.get("threads", threadId) : null;
+    if (!(actor && thread?.organizationId === actor.organizationId)) {
+      return null;
+    }
+    const rows = await ctx.db
+      .query("orchestratorTurnStats")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .order("desc")
+      .take(CONTEXT_SCAN);
+    const latest = rows.find(
+      (row) => row.agentKey === undefined && row.maxStepInputTokens > 0
+    );
+    if (!latest) {
+      return null;
+    }
+    return {
+      historyChars: latest.historyChars,
+      historyBudget: HISTORY_CHAR_BUDGET,
+      historyMessages: latest.historyMessages,
+      inputTokens: latest.maxStepInputTokens,
+      modelId: latest.modelId,
+      modelLabel:
+        ORCHESTRATOR_MODELS.find((model) => model.id === latest.modelId)
+          ?.label ?? latest.modelId,
+      at: latest.at,
+    };
+  },
+});
+
 /** The previous history window (before orchestratorHistory.ts). */
 const LEGACY_RECENT_MESSAGES = 40;
 

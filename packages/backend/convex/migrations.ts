@@ -3,12 +3,17 @@ import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { DataModel } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
+import {
+  seededOrchestratorCapsPatch,
+  seededRoleBudgetPatch,
+} from "./budgetModel";
 import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
 import schema from "./schema";
 import { seedMatchFor } from "./teamSeed";
 import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
 import { MAX_HUMAN_USERS, MAX_TIMELINE } from "./threadModel";
+import { orchestratorDefaultMode } from "./threadPermissions";
 
 // Data migrations for app tables (component tables, e.g. Better Auth's, are
 // owned by their components). Usage: README "Migrations".
@@ -149,6 +154,55 @@ export const threadHumanUsers = migrations.define({
   },
 });
 
+// Permission modes: orchestrators' legacy `autonomy` becomes
+// `defaultPermissionMode`, mapped to the mode it was already enforced as
+// (suggest -> default, ask -> acceptEdits, autonomous -> bypassPermissions),
+// so no thread changes behavior. Reads fall back the same way until it runs.
+// Only the lead's mode is read (threads follow their lead), so specialists
+// just lose the legacy field.
+export const orchestratorAutonomyToMode = migrations.define({
+  table: "orchestrators",
+  migrateOne: (_ctx, doc) => {
+    if (!doc.isLead) {
+      return doc.autonomy === undefined &&
+        doc.defaultPermissionMode === undefined
+        ? undefined
+        : { autonomy: undefined, defaultPermissionMode: undefined };
+    }
+    if (doc.autonomy === undefined && doc.defaultPermissionMode !== undefined) {
+      return;
+    }
+    return {
+      defaultPermissionMode: orchestratorDefaultMode(doc),
+      autonomy: undefined,
+    };
+  },
+});
+
+// Budgets: seeded caps became enforced (budgetModel.ts). Roles and
+// orchestrators still holding the exact old seeded/default values get no cap
+// ($0), and the lead's seeded `over-budget` recall policy becomes `manual`.
+// Exact-value matching (no reliable edit marker): see budgetModel.ts.
+export const clearSeededRoleBudgets = migrations.define({
+  table: "agentRoles",
+  migrateOne: (_ctx, doc) => {
+    const patch = seededRoleBudgetPatch(doc);
+    return patch
+      ? { ...patch, revision: doc.revision + 1, updatedAt: Date.now() }
+      : undefined;
+  },
+});
+
+export const clearSeededOrchestratorCaps = migrations.define({
+  table: "orchestrators",
+  migrateOne: (_ctx, doc) => {
+    const patch = seededOrchestratorCapsPatch(doc);
+    return patch
+      ? { ...patch, revision: doc.revision + 1, updatedAt: Date.now() }
+      : undefined;
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -157,4 +211,7 @@ export const runAll = migrations.runner([
   internal.migrations.seededRuleMatches,
   internal.migrations.fixerPublishingWording,
   internal.migrations.threadHumanUsers,
+  internal.migrations.orchestratorAutonomyToMode,
+  internal.migrations.clearSeededRoleBudgets,
+  internal.migrations.clearSeededOrchestratorCaps,
 ]);

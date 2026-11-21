@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ConvexReactClient } from "convex/react";
 import { useConvex } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo } from "react";
 import { harnessDefinitions } from "#/lib/harness-catalog.ts";
 import type {
   AuthMethodKind,
@@ -20,7 +20,6 @@ import type {
   LoginStatus,
 } from "#/lib/harness-types.ts";
 import { HarnessError, isLiveHarnessId } from "#/lib/harness-types.ts";
-import { createLocalStore } from "#/lib/local-store.ts";
 
 // Harnesses: the coding agents Handoff hands threads to. Connections live in
 // Convex (`api.harnesses.*`, see docs/harness-auth-plan.md "Interfaces"): reads are a
@@ -30,8 +29,7 @@ import { createLocalStore } from "#/lib/local-store.ts";
 // Components use the hooks below.
 //
 // Static facts (names, auth methods, models, docs) live in harness-catalog.ts,
-// shared types in harness-types.ts. Sign-in methods that have no backend yet
-// are drawn by the preview client in harnesses-mock.ts.
+// shared types in harness-types.ts.
 
 /** The viewer's harness connections in the active workspace. */
 export const harnessConnectionsQuery = convexQuery(
@@ -216,29 +214,85 @@ export const useHarnessClient = (): HarnessClient => {
   return useMemo(() => createHarnessClient(convex), [convex]);
 };
 
-// ---- Default model (per device) -------------------------------------------------
+// ---- Default model -----------------------------------------------------------------
 
-// Not part of the Phase 1 backend: the default model is a per-device choice
-// until threads run on harnesses.
-const modelStore = createLocalStore<{ models: Record<string, string> }>(
-  "handoff.harness-models.v1",
-  { models: {} },
-  (raw) =>
-    typeof raw === "object" &&
-    raw !== null &&
-    "models" in raw &&
-    typeof raw.models === "object" &&
-    raw.models !== null
-      ? { models: raw.models as Record<string, string> }
-      : {}
-);
+// Stored on the harness connection in Convex (`harnesses.setDefaultModel`).
+// Worker runs use it when the role picks "Harness default"; a model chosen on
+// the role or in a delegation wins. Before this lived in Convex it was a
+// per-device localStorage value, migrated once by `useMigrateDefaultModels`.
+const LEGACY_MODELS_KEY = "handoff.harness-models.v1";
 
-const EMPTY_MODELS: Readonly<Record<string, string>> = {};
-const getModels = () => modelStore.get().models;
-const getServerModels = () => EMPTY_MODELS;
+export const DEFAULT_MODEL_HINT =
+  "Used when an agent role is set to Harness default. A model chosen on the role or in a delegation takes precedence.";
 
-export const setDefaultModel = (harnessId: string, modelId: string) => {
-  modelStore.set({ models: { ...getModels(), [harnessId]: modelId } });
+export const setDefaultModel = async (
+  convex: ConvexReactClient,
+  harnessId: string,
+  modelId: string
+): Promise<void> => {
+  if (!isLiveHarnessId(harnessId)) {
+    return;
+  }
+  await convex.mutation(api.harnesses.setDefaultModel, { harnessId, modelId });
+};
+
+const readLegacyModels = (): Record<string, string> => {
+  try {
+    const raw: unknown = JSON.parse(
+      window.localStorage.getItem(LEGACY_MODELS_KEY) ?? "null"
+    );
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      "models" in raw &&
+      typeof raw.models === "object" &&
+      raw.models !== null
+    ) {
+      return raw.models as Record<string, string>;
+    }
+  } catch {
+    // Unreadable storage: nothing to migrate.
+  }
+  return {};
+};
+
+const clearLegacyModels = () => {
+  try {
+    window.localStorage.removeItem(LEGACY_MODELS_KEY);
+  } catch {
+    // Storage unavailable.
+  }
+};
+
+/**
+ * Pushes a pre-Convex per-device default model to the server once (only for
+ * harnesses where the server has none), then clears localStorage.
+ */
+const useMigrateDefaultModels = (
+  rows: readonly ConnectionRow[],
+  loaded: boolean
+) => {
+  const convex = useConvex();
+  useEffect(() => {
+    if (!loaded) {
+      return;
+    }
+    const legacy = readLegacyModels();
+    const pending = rows.filter(
+      (row) =>
+        row.status !== "disconnected" &&
+        !row.defaultModelId &&
+        isLiveHarnessId(row.harnessId) &&
+        legacy[row.harnessId]
+    );
+    Promise.all(
+      pending.map((row) =>
+        setDefaultModel(convex, row.harnessId, legacy[row.harnessId] ?? "")
+      )
+    )
+      .catch(() => undefined)
+      .finally(clearLegacyModels);
+  }, [convex, loaded, rows]);
 };
 
 // ---- Connections -----------------------------------------------------------------
@@ -247,6 +301,7 @@ interface ConnectionRow {
   accountEmail?: string;
   accountLabel?: string;
   connectedAt: number;
+  defaultModelId?: string;
   harnessId: string;
   health: "ok" | "degraded" | "failing";
   lastCheckedAt: number;
@@ -306,11 +361,7 @@ const EMPTY_ROWS: readonly ConnectionRow[] = [];
 export const useHarnesses = (): HarnessWithConnection[] => {
   const { data } = useQuery(harnessConnectionsQuery);
   const rows: readonly ConnectionRow[] = data ?? EMPTY_ROWS;
-  const models = useSyncExternalStore(
-    modelStore.subscribe,
-    getModels,
-    getServerModels
-  );
+  useMigrateDefaultModels(rows, data !== undefined);
   return useMemo(() => {
     const live = new Map<string, ConnectionRow>();
     for (const row of rows) {
@@ -322,7 +373,7 @@ export const useHarnesses = (): HarnessWithConnection[] => {
       const row = live.get(definition.id);
       const connection =
         row && definition.availability === "available"
-          ? toConnection(definition, row, models[definition.id])
+          ? toConnection(definition, row, row.defaultModelId)
           : null;
       return {
         ...definition,
@@ -330,7 +381,7 @@ export const useHarnesses = (): HarnessWithConnection[] => {
         status: statusOf(definition, connection),
       };
     });
-  }, [rows, models]);
+  }, [rows]);
 };
 
 export const useHarness = (

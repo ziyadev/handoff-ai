@@ -5,6 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import { formatDateValue } from "#/lib/format-date.ts";
 
 // Repositories: GitHub repos (via the Handoff GitHub App) that agents may
 // check out in their sandboxes. Everything lives in Convex
@@ -174,13 +175,8 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const MONTH = 30 * DAY;
 
-const shortDate = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-
-export const formatDate = (epoch: number) => shortDate.format(epoch);
+export const formatDate = (epoch: number) =>
+  formatDateValue(epoch, { withYear: true });
 
 /** "just now", "5m ago", "3h ago", "12d ago", then a date. */
 export const formatAgo = (epoch: number, now = Date.now()) => {

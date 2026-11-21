@@ -31,6 +31,7 @@ import {
   parseRunStart,
   parseRunStop,
   parseRunSuspend,
+  RUN_CAPABILITIES,
   sessionRunnerName,
 } from "./run-spec.ts";
 import type { HarnessId, LoginMode } from "./types.ts";
@@ -297,6 +298,9 @@ const run = async (
   const json = await readJson(request);
   if (action.startsWith("remote-control/")) {
     return remoteControlRun(json, env, action.slice("remote-control/".length));
+  }
+  if (action === "capabilities") {
+    return respond(ok(RUN_CAPABILITIES));
   }
   if (action === "start") {
     const body = parseRunStart(json);

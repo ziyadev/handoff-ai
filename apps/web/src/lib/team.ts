@@ -237,7 +237,7 @@ export const ruleInputOf = (rule: RuleView): RuleInput => ({
 
 // ---- Orchestrator mutations ---------------------------------------------------------------
 
-/** `({ name, icon, charter, scope, autonomy, copyRoleIds })` -> `{ id, slug }`. Await, then navigate. */
+/** `({ name, icon, charter, scope, copyRoleIds })` -> `{ id, slug }`. Await, then navigate. */
 export const useCreateOrchestrator = () =>
   useMutation(api.orchestrators.create);
 

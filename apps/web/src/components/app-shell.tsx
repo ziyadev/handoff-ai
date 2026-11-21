@@ -25,6 +25,7 @@ import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.
 import type { AppPath } from "#/components/nav-items.ts";
 import { pageTitle } from "#/components/nav-items.ts";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
+import { ThreadPeekProvider } from "#/components/thread/thread-peek.tsx";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -43,7 +44,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
-import { Kbd } from "#/components/ui/kbd.tsx";
+import { Kbd, ShortcutHintsProvider } from "#/components/ui/kbd.tsx";
 import {
   SidebarInset,
   SidebarProvider,
@@ -58,6 +59,8 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
+import { useDateFormatSync } from "#/lib/format-date.ts";
+import { usePreferences } from "#/lib/preferences.ts";
 import { isLive, useSessionDetail } from "#/lib/sessions.ts";
 import { useOrchestratorBySlug } from "#/lib/team.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
@@ -279,7 +282,7 @@ const TopBar = ({
     >
       <SearchIcon className="text-fg-4 size-3.5" />
       <span className="flex-1 text-left">Search…</span>
-      <kbd>⌘K</kbd>
+      <Kbd>⌘K</Kbd>
     </button>
     <Button
       aria-label="Open command palette"
@@ -369,6 +372,9 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   }, [canCreateThread, navigate]);
   // Keeps the stored accent / density applied app-wide (Settings > Appearance).
   useAppearance();
+  // Date and time style and shortcut hints follow Settings > Preferences.
+  useDateFormatSync();
+  const { showShortcutHints } = usePreferences().preferences;
 
   // The sidebar help popover asks for the shortcuts dialog through an event so
   // it does not need the shell's state threaded through every row.
@@ -379,34 +385,38 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   }, [openShortcuts]);
 
   return (
-    <SidebarProvider className="h-dvh min-h-0">
-      <ShellHotkeys
-        onNewThread={newThread}
-        onOpenPalette={openPalette}
-        onOpenShortcuts={openShortcuts}
-      />
-      <AppSidebar
-        onNewThread={newThread}
-        onOpenPalette={openPalette}
-        onSignOut={onSignOut}
-        user={user}
-      />
-      <SidebarInset className="min-h-0 min-w-0">
-        <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
-        <ConnectionBar />
-        <div className="min-h-0 flex-1 overflow-auto">{children}</div>
-        <MobileTabBar />
-      </SidebarInset>
-      <CommandPalette
-        onNewThread={newThread}
-        onOpenChange={setPaletteOpen}
-        onOpenShortcuts={openShortcuts}
-        open={paletteOpen}
-      />
-      <KeyboardShortcutsDialog
-        onOpenChange={setShortcutsOpen}
-        open={shortcutsOpen}
-      />
-    </SidebarProvider>
+    <ShortcutHintsProvider visible={showShortcutHints}>
+      <ThreadPeekProvider>
+        <SidebarProvider className="h-dvh min-h-0">
+          <ShellHotkeys
+            onNewThread={newThread}
+            onOpenPalette={openPalette}
+            onOpenShortcuts={openShortcuts}
+          />
+          <AppSidebar
+            onNewThread={newThread}
+            onOpenPalette={openPalette}
+            onSignOut={onSignOut}
+            user={user}
+          />
+          <SidebarInset className="min-h-0 min-w-0">
+            <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+            <ConnectionBar />
+            <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+            <MobileTabBar />
+          </SidebarInset>
+          <CommandPalette
+            onNewThread={newThread}
+            onOpenChange={setPaletteOpen}
+            onOpenShortcuts={openShortcuts}
+            open={paletteOpen}
+          />
+          <KeyboardShortcutsDialog
+            onOpenChange={setShortcutsOpen}
+            open={shortcutsOpen}
+          />
+        </SidebarProvider>
+      </ThreadPeekProvider>
+    </ShortcutHintsProvider>
   );
 };

@@ -15,7 +15,7 @@ import {
   MailIcon,
   UserPlusIcon,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -26,6 +26,7 @@ import {
 } from "#/components/settings/settings-page.tsx";
 import type { RoleOption } from "#/components/settings/workspace/invite-dialog.tsx";
 import { InviteDialog } from "#/components/settings/workspace/invite-dialog.tsx";
+import { useRoleOptions } from "#/components/settings/workspace/workspace-invite-dialog.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -40,12 +41,12 @@ import {
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { useFormatDate } from "#/lib/format-date.ts";
 import { seo } from "#/lib/seo.ts";
 import type { ActiveWorkspace } from "#/lib/workspace.ts";
 import {
   activeWorkspaceQuery,
   membersQuery,
-  rolesQuery,
   useActiveWorkspace,
 } from "#/lib/workspace.ts";
 
@@ -70,12 +71,6 @@ const roleLabel = (role: string) =>
   parseRoleList(role)
     .map((name) => ROLE_LABELS[name] ?? name)
     .join(", ");
-
-const dateFormat = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -161,6 +156,7 @@ const MemberRow = ({
   viewerIsOwner,
   roleOptions,
 }: MemberRowProps) => {
+  const format = useFormatDate();
   const isOwner = parseRoleList(member.role).includes(OWNER_ROLE);
   // Owners can only be changed by owners; nobody edits their own role here.
   const canEditThis =
@@ -225,7 +221,8 @@ const MemberRow = ({
           ) : null}
         </div>
         <div className="text-fg-3 truncate text-xs">
-          {member.email} · joined {dateFormat.format(member.createdAt)}
+          {member.email} · joined{" "}
+          {format.date(member.createdAt, { withYear: true })}
         </div>
       </div>
       {rolePill}
@@ -334,23 +331,6 @@ const InviteRow = ({
       </div>
     </li>
   );
-};
-
-const useRoleOptions = (workspace: ActiveWorkspace | null): RoleOption[] => {
-  const { data } = useQuery(rolesQuery);
-  return useMemo(() => {
-    const viewerIsOwner = workspace
-      ? parseRoleList(workspace.role).includes(OWNER_ROLE)
-      : false;
-    const options = (data?.roles ?? [])
-      // Only owners hand out ownership, and never in a personal workspace.
-      .filter(
-        (role) =>
-          role.role !== OWNER_ROLE || (viewerIsOwner && !workspace?.personal)
-      )
-      .map((role) => ({ value: role.role, label: role.label }));
-    return options;
-  }, [data, workspace]);
 };
 
 function MembersPage() {

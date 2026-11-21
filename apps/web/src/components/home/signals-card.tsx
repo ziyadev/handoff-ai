@@ -9,6 +9,7 @@ import {
   MoreRow,
   RowsSkeleton,
 } from "#/components/home/card-parts.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Card,
@@ -77,16 +78,15 @@ const SignalRow = ({ signal }: { signal: HomeSignal }) => {
   }
   return (
     <li>
-      <Link
+      <ThreadLink
         className={cn(
           rowClass,
           "hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors outline-none"
         )}
-        params={{ threadId }}
-        to="/threads/$threadId"
+        threadId={threadId}
       >
         <SignalBody signal={signal} />
-      </Link>
+      </ThreadLink>
     </li>
   );
 };

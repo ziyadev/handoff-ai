@@ -7,8 +7,8 @@ import {
   PanelRightIcon,
 } from "lucide-react";
 import { useCallback } from "react";
+import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import {
   DriverLabel,
   SessionStateChip,
@@ -101,7 +101,13 @@ export const SessionRow = ({
     >
       <span className="row-span-3 mt-0.5 @3xl:row-span-1 @3xl:mt-0">
         <AvatarWithPip label={display.label} tone={display.tone}>
-          <AgentAvatar harness={session.harness} size={26} />
+          <WorkerAvatar
+            harnessId={session.harnessId}
+            name={session.agent}
+            roleId={session.roleId}
+            roleLabel={session.role}
+            size={26}
+          />
         </AvatarWithPip>
       </span>
 

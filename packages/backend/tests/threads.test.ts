@@ -509,11 +509,15 @@ describe("thread permission mode", () => {
     const before = await run<{ permissionMode: string }>(threads.get, {
       id: threadId,
     });
-    // The seeded lead's autonomy ("ask") decides until a mode is set.
-    expect(rows("orchestrators").find((row) => row.isLead)?.autonomy).toBe(
-      "ask"
-    );
-    expect(before.permissionMode).toBe("acceptEdits");
+    // The seeded lead's default (Auto-accept edits) decides until a mode is set.
+    expect(
+      rows("orchestrators").find((row) => row.isLead)?.defaultPermissionMode
+    ).toBe("acceptEdits");
+    expect(before).toMatchObject({
+      permissionMode: "acceptEdits",
+      defaultPermissionMode: "acceptEdits",
+      permissionModeOverridden: false,
+    });
     scheduled = [];
     await run(threads.setPermissionMode, { threadId, mode: "plan" });
     expect(thread(threadId).permissionMode).toBe("plan");
@@ -531,7 +535,45 @@ describe("thread permission mode", () => {
     const after = await run<{ permissionMode: string }>(threads.get, {
       id: threadId,
     });
-    expect(after.permissionMode).toBe("plan");
+    expect(after).toMatchObject({
+      permissionMode: "plan",
+      permissionModeOverridden: true,
+    });
+  });
+
+  test("picking the default's own mode persists; null goes back to the default", async () => {
+    const { threadId } = await createThread();
+    // Equal to the lead's default, yet stored: the choice is never a no-op.
+    await run(threads.setPermissionMode, { threadId, mode: "acceptEdits" });
+    expect(thread(threadId).permissionMode).toBe("acceptEdits");
+    expect(
+      rows("threadActivities").filter((row) => row.kind === "status")
+    ).toHaveLength(0);
+    const lead = rows("orchestrators").find((row) => row.isLead);
+    if (!lead) {
+      throw new Error("no lead");
+    }
+    // The override sticks when the lead's default changes...
+    await db.patch("orchestrators", lead._id, {
+      defaultPermissionMode: "default",
+    });
+    expect(
+      (await run<{ permissionMode: string }>(threads.get, { id: threadId }))
+        .permissionMode
+    ).toBe("acceptEdits");
+    // ...until it's cleared: the thread follows the default again.
+    await run(threads.setPermissionMode, { threadId, mode: null });
+    expect(thread(threadId).permissionMode).toBeUndefined();
+    expect(await run(threads.get, { id: threadId })).toMatchObject({
+      permissionMode: "default",
+      defaultPermissionMode: "default",
+      permissionModeOverridden: false,
+    });
+    expect(
+      rows("threadActivities")
+        .filter((row) => row.kind === "status")
+        .map((row) => row.text)
+    ).toEqual(["switched back to the default, Ask before acting"]);
   });
 
   test("create takes the composer's mode", async () => {

@@ -1,10 +1,10 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { createContext, Fragment, useContext, useMemo } from "react";
-import { AgentAvatar, UserAvatar } from "#/components/entity-avatars.tsx";
+import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import type {
   AgentParticipant,
   AgentState,
@@ -147,6 +147,8 @@ export const pipBadgeVariant = {
 /**
  * An avatar with an 8px status pip at the bottom-right, ringed by the surface
  * behind it (`--pip-ring`, defaults to the background) so it reads as cut out.
+ * Avatars that carry a corner badge there (a role's harness, a specialist's
+ * logo mark) push the pip to the top-right instead.
  */
 export const AvatarWithPip = ({
   children,
@@ -160,13 +162,14 @@ export const AvatarWithPip = ({
   label?: string;
   tone: PipTone | undefined;
 }) => (
-  <span className={cn("relative inline-grid shrink-0", className)}>
+  <span className={cn("group/pip relative inline-grid shrink-0", className)}>
     {children}
     {tone ? (
       <span
         aria-hidden="true"
         className={cn(
           "absolute -right-[3px] -bottom-[3px] size-2 rounded-full shadow-[0_0_0_2px_var(--pip-ring,var(--background))] transition-[box-shadow]",
+          "group-has-[[data-avatar-badge]]/pip:-top-[3px] group-has-[[data-avatar-badge]]/pip:bottom-auto",
           pipColor[tone]
         )}
       />
@@ -202,38 +205,24 @@ export const ParticipantAvatar = ({
     );
   }
   if (participant.kind === "orchestrator" || !participant.harness) {
-    // Live threads say who the lead is; the mock fixtures only carry ids.
-    if (participant.isLead !== undefined || participant.icon !== undefined) {
-      const lead = participant.kind === "orchestrator" && participant.isLead;
-      return (
-        <OrchestratorAvatar
-          // Rings (header stack) follow the tile's 28% corners.
-          className={cn("rounded-[28%]", className)}
-          corner={!lead}
-          icon={participant.icon ?? "shield"}
-          isLead={lead === true}
-          size={size}
-        />
-      );
-    }
-    const orchestratorId =
-      participant.kind === "orchestrator"
-        ? participant.orchestratorId
-        : LEAD_ID;
-    const lead = orchestratorId === LEAD_ID;
+    const lead = participant.kind === "orchestrator" && participant.isLead;
     return (
       <OrchestratorAvatar
-        className={cn("rounded-[28%]", className)}
+        className={className}
         corner={!lead}
-        orchestratorId={orchestratorId}
+        icon={participant.icon ?? "shield"}
+        isLead={lead === true}
         size={size}
       />
     );
   }
   return (
-    <AgentAvatar
+    <WorkerAvatar
       className={className}
       harness={participant.harness}
+      name={participant.name}
+      roleId={participant.roleId}
+      roleLabel={participant.role}
       size={size}
     />
   );

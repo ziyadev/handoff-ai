@@ -1,16 +1,10 @@
 import type { LucideIcon } from "lucide-react";
 import { EyeIcon, GitPullRequestIcon, PencilIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
-import type {
-  AgentRoleView,
-  OrchestratorView,
-  RolePermission,
-} from "#/lib/team-types.ts";
+import type { OrchestratorView, RolePermission } from "#/lib/team-types.ts";
 import { integrationLabel, permissionInfo } from "#/lib/team-types.ts";
 
 /** Display name of a harness id ("claude-code" -> "Claude Code"). */
@@ -22,31 +16,17 @@ export const modelsFor = (harnessId: string) => getModelsForHarness(harnessId);
 export const modelName = (harnessId: string, modelId: string) =>
   modelsFor(harnessId).find((model) => model.id === modelId)?.name ?? modelId;
 
-export const RoleAvatar = ({
-  role,
-  size = 36,
-}: {
-  role: Pick<AgentRoleView, "harnessId">;
-  size?: number;
-}) => (
-  <AgentAvatar
-    className={size >= 36 ? "rounded-xl" : undefined}
-    harness={harnessName(role.harnessId)}
-    size={size}
-  />
-);
-
 /** Avatar of the orchestrator a team belongs to (lead = app logo). */
 export const TeamAvatar = ({
   orchestrator,
   size = 18,
 }: {
-  orchestrator: Pick<OrchestratorView, "_id" | "icon" | "isLead">;
+  orchestrator: Pick<OrchestratorView, "icon" | "isLead">;
   size?: number;
 }) => (
   <OrchestratorAvatar
-    icon={orchestrator.isLead ? undefined : orchestrator.icon}
-    orchestratorId={orchestrator.isLead ? LEAD_ID : orchestrator._id}
+    icon={orchestrator.icon}
+    isLead={orchestrator.isLead}
     size={size}
   />
 );

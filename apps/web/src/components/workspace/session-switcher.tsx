@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import { SessionStateChip } from "#/components/sessions/session-parts.tsx";
 import { AvatarWithPip } from "#/components/thread/thread-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -37,7 +37,13 @@ export const SessionSwitcher = ({
         className="text-foreground min-w-0 gap-2 px-1.5 text-base font-medium"
         variant="ghost"
       >
-        <AgentAvatar harness={session.harness} size={22} />
+        <WorkerAvatar
+          harnessId={session.harnessId}
+          name={session.agent}
+          roleId={session.roleId}
+          roleLabel={session.role}
+          size={22}
+        />
         <span className="truncate">{session.agent}</span>
         <HarnessIcon
           className="text-fg-2 shrink-0 max-sm:hidden"
@@ -65,7 +71,13 @@ export const SessionSwitcher = ({
               to="/sessions/$sessionId"
             >
               <AvatarWithPip label={display.label} tone={display.tone}>
-                <AgentAvatar harness={item.harness} size={20} />
+                <WorkerAvatar
+                  harnessId={item.harnessId}
+                  name={item.agent}
+                  roleId={item.roleId}
+                  roleLabel={item.role}
+                  size={20}
+                />
               </AvatarWithPip>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{item.agent}</span>

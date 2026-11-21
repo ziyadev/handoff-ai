@@ -153,7 +153,8 @@ const useThreadWrites = (
       if (value?.thread._id === id) {
         store.setQuery(api.threads.get, args, {
           ...value,
-          permissionMode: mode,
+          permissionMode: mode ?? value.defaultPermissionMode,
+          permissionModeOverridden: mode !== null,
         });
       }
     }
@@ -197,7 +198,7 @@ const useThreadWrites = (
     [setThreadStatus, threadId]
   );
   const setPermissionMode = useCallback(
-    (mode: PermissionMode) => {
+    (mode: PermissionMode | null) => {
       if (!threadId) {
         return;
       }
@@ -695,6 +696,10 @@ export const useThreadState = (key: string) => {
     participants,
     /** The permission mode the orchestrator's tools enforce on this thread. */
     permissionMode: bundle?.permissionMode,
+    /** The lead's default mode (the picker's "Use default"). */
+    permissionModeDefault: bundle?.defaultPermissionMode,
+    /** True when the mode was picked on this thread. */
+    permissionModeOverridden: bundle?.permissionModeOverridden,
     pendingApprovals,
     /** Timeline still loading (the header can already render). */
     timelinePending: timeline === undefined,

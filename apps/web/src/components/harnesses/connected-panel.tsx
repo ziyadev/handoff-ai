@@ -35,7 +35,7 @@ import type {
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { authMethodLabel, isHarnessError } from "#/lib/harness-types.ts";
-import { useHarnessClient } from "#/lib/harnesses.ts";
+import { DEFAULT_MODEL_HINT, useHarnessClient } from "#/lib/harnesses.ts";
 
 const PERCENT = 100;
 const MS_PER_SECOND = 1000;
@@ -274,6 +274,9 @@ export const ConnectedPanel = ({
                 harness={harness}
                 id={modelId}
               />
+            </dd>
+            <dd className="text-fg-3 col-span-2 pb-1 text-xs">
+              {DEFAULT_MODEL_HINT}
             </dd>
           </>
         ) : null}

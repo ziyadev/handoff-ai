@@ -1,7 +1,12 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { apiTokenFields } from "./apiTokenModel";
+import {
+  attachmentUploadFields,
+  threadAttachmentFields,
+} from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
+import { orchestratorSpendFields } from "./budgetModel";
 import {
   githubInstallationFields,
   githubSetupRequestFields,
@@ -69,10 +74,10 @@ export default defineSchema({
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),
-  threadAgents: defineTable(threadAgentFields).index("by_threadId_and_key", [
-    "threadId",
-    "key",
-  ]),
+  threadAgents: defineTable(threadAgentFields)
+    .index("by_threadId_and_key", ["threadId", "key"])
+    // Threads an orchestrator joined, newest first (orchestratorDecisions.ts).
+    .index("by_orchestratorId_and_kind", ["orchestratorId", "kind"]),
   // Orchestrators' live progress during a turn (agentLive.ts).
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
@@ -105,6 +110,8 @@ export default defineSchema({
   ]),
   sessions: defineTable(sessionFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
+    // Newest ended sessions of a thread ("Repeated failures", inboxNotify.ts).
+    .index("by_threadId_and_endedAt", ["threadId", "endedAt"])
     .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
     .index("by_branch", ["branch"]),
   sessionItems: defineTable(sessionItemValidator).index(
@@ -121,6 +128,20 @@ export default defineSchema({
     "by_threadId_and_at",
     ["threadId", "at"]
   ),
+  // Month-to-date spend per orchestrator (budgetModel.ts, orchestratorBudget.ts).
+  orchestratorSpend: defineTable(orchestratorSpendFields)
+    .index("by_orchestratorId_and_month", ["orchestratorId", "month"])
+    .index("by_organizationId_and_month", ["organizationId", "month"]),
+  // Files attached to human messages (attachments.ts).
+  threadAttachments: defineTable(threadAttachmentFields)
+    .index("by_activityId", ["activityId"])
+    .index("by_storageId", ["storageId"])
+    .index("by_threadId_and_at", ["threadId", "at"])
+    .index("by_organizationId_and_at", ["organizationId", "at"]),
+  // Upload URLs issued for attachments, until registered or reaped (attachments.ts).
+  attachmentUploads: defineTable(attachmentUploadFields)
+    .index("by_userId_and_sha256", ["userId", "sha256"])
+    .index("by_organizationId", ["organizationId"]),
   orchestratorEvents: defineTable(orchestratorEventFields)
     .index("by_threadId_and_consumedAt_and_at", [
       "threadId",
@@ -200,7 +221,18 @@ export default defineSchema({
       "kind",
       "resolvedAt",
       "archivedAt",
+    ])
+    // Daily digest: a user's unread rows across workspaces (inboxDigest.ts).
+    .index("by_userId_and_readAt_and_createdAt", [
+      "userId",
+      "readAt",
+      "createdAt",
     ]),
+  // When each user's last daily digest email went out (inboxDigest.ts).
+  inboxDigests: defineTable({
+    userId: v.string(),
+    lastSentAt: v.number(),
+  }).index("by_userId", ["userId"]),
   // Profile pictures uploaded to Convex file storage, one row per user.
   // `userId` is the Better Auth user id (component `user._id`). Rows and files
   // are removed when the avatar is replaced/removed and when the user is
@@ -221,7 +253,9 @@ export default defineSchema({
     userId: v.string(),
     ...storedPreferenceFields,
     updatedAt: v.number(),
-  }).index("by_userId", ["userId"]),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_notifyDigest", ["notifyDigest"]),
   // Integrations (remote MCP servers) connected in a workspace. `workspace`
   // connections are shared with every member (one per integration);
   // `personal` ones belong to `ownerUserId` (one per user and integration).
@@ -354,6 +388,8 @@ export default defineSchema({
     credentialKind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
     /** Claude only: the login is dead; sign in again. */
     needsReconnect: v.optional(v.boolean()),
+    /** Catalog model new worker runs on this harness use when the role picks "Harness default". */
+    defaultModelId: v.optional(v.string()),
   }).index("by_organizationId_and_userId_and_harnessId", [
     "organizationId",
     "userId",

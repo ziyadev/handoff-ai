@@ -1,7 +1,13 @@
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import type { InboxKind } from "./inboxModel";
+import {
+  ESCALATION_KEYS,
+  escalationOn,
+  ON_CALL_GRACE_MS,
+  onCallFor,
+} from "./budgetModel";
+import type { InboxKind, NotifyPrefs } from "./inboxModel";
 import {
   COLLAPSED_KINDS,
   clampLine,
@@ -12,6 +18,7 @@ import {
   pickRecipients,
   tailOf,
   VIEW_FRESH_MS,
+  wantsKind,
 } from "./inboxModel";
 import { effectivePermissions, hasCapability } from "./permissions";
 import type { ActivityInput, ThreadStatus } from "./threadModel";
@@ -35,7 +42,16 @@ import {
 // caused them. Members viewing the thread (threadViewers heartbeat) get no
 // mention/review/failure rows and get approvals pre-read; failures and
 // reviews collapse into one open row per (recipient, thread). Resolving an
-// approval or recovering a failure also marks its rows read.
+// approval or recovering a failure also marks its rows read. A recipient who
+// turned the kind's notification toggle off (inboxModel.NOTIFY_PREF_OF_KIND)
+// still gets the row, but already read: no badge, no digest (except
+// approvals for members who can answer them, which always arrive unread).
+// Escalation routing (budgetModel.onCallFor): approvals always reach the
+// thread's people at once; an on-call of the orchestrator behind the actor
+// who isn't one of them gets it after ON_CALL_GRACE_MS if still pending
+// (inboxEscalation.approvalFallback). Thread failures, budget notices
+// (notifyEscalation) and, with "Repeated failures" on, a second failed
+// session in a row also reach the on-call.
 // No threadCore import here (threadCore imports this file).
 
 interface Member {
@@ -52,6 +68,24 @@ const listMembers = async (
     organizationId,
   });
   return [...rows].sort((a, b) => a.createdAt - b.createdAt);
+};
+
+/** Every member who may answer approvals (`thread:create`). */
+const approverIds = async (
+  ctx: MutationCtx,
+  organizationId: string
+): Promise<Set<string>> => {
+  const [members, roles] = await Promise.all([
+    listMembers(ctx, organizationId),
+    ctx.runQuery(components.betterAuth.workspace.listRoles, { organizationId }),
+  ]);
+  return new Set(
+    members
+      .filter((member) =>
+        hasCapability(effectivePermissions(member.role, roles), "thread:create")
+      )
+      .map((member) => member.userId)
+  );
 };
 
 /** Members who may answer approvals (`thread:create`), oldest first. */
@@ -157,7 +191,8 @@ const refreshOpenRow = async (
   ctx: MutationCtx,
   row: Doc<"inboxItems">,
   input: Delivery,
-  now: number
+  now: number,
+  muted: boolean
 ): Promise<void> => {
   const keepContent =
     input.kind === "failure" &&
@@ -165,7 +200,7 @@ const refreshOpenRow = async (
     row.sessionId !== undefined;
   await ctx.db.patch("inboxItems", row._id, {
     createdAt: now,
-    readAt: undefined,
+    readAt: muted ? (row.readAt ?? Date.now()) : undefined,
     ...(keepContent
       ? {}
       : {
@@ -189,7 +224,8 @@ const coveredByExistingRow = async (
   ctx: MutationCtx,
   input: Delivery,
   userId: string,
-  now: number
+  now: number,
+  muted: boolean
 ): Promise<boolean> => {
   if (COLLAPSED_KINDS.includes(input.kind)) {
     const open = await openRowOf(ctx, userId, input.thread._id, input.kind);
@@ -197,7 +233,7 @@ const coveredByExistingRow = async (
       const sameActivity =
         open.activityId !== undefined && open.activityId === input.activityId;
       if (!sameActivity) {
-        await refreshOpenRow(ctx, open, input, now);
+        await refreshOpenRow(ctx, open, input, now, muted);
       }
       return true;
     }
@@ -214,17 +250,33 @@ const coveredByExistingRow = async (
   return existing !== null;
 };
 
+/** The recipient's notification toggles (null = no prefs row, all on). */
+const notifyPrefsOf = async (
+  ctx: MutationCtx,
+  userId: string
+): Promise<NotifyPrefs | null> =>
+  await ctx.db
+    .query("userPreferences")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .first();
+
 /**
  * One row per recipient, skipping (recipient, activity) repeats. Members
  * viewing the thread get no mention/review/failure row (they see it there)
  * and get approvals already read (still pending and actionable, but no
  * unread badge). Failures and reviews keep one open row per (recipient,
- * thread), refreshed in place instead of stacking.
+ * thread), refreshed in place instead of stacking. Recipients who muted
+ * the kind get it already read (approvals stay pending and actionable).
  */
 const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
   const now = input.createdAt ?? Date.now();
   const wallClock = Date.now();
   const threadId = input.thread._id;
+  // Approvals stay unread for anyone who can answer them, muted or not.
+  const approvers =
+    input.kind === "approval"
+      ? await approverIds(ctx, input.thread.organizationId)
+      : new Set<string>();
   let inserted = 0;
   for (const userId of input.recipients) {
     // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient.
@@ -232,7 +284,11 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
     if (viewing && input.kind !== "approval") {
       continue;
     }
-    if (await coveredByExistingRow(ctx, input, userId, now)) {
+    const muted = !(
+      approvers.has(userId) ||
+      wantsKind(await notifyPrefsOf(ctx, userId), input.kind)
+    );
+    if (await coveredByExistingRow(ctx, input, userId, now, muted)) {
       continue;
     }
     await ctx.db.insert("inboxItems", {
@@ -248,7 +304,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
         threadKey(input.thread.number),
       preview: clampLine(input.preview, INBOX_PREVIEW_MAX),
       createdAt: now,
-      ...(viewing ? { readAt: wallClock } : {}),
+      ...(viewing || muted ? { readAt: wallClock } : {}),
     });
     inserted += 1;
   }
@@ -310,6 +366,83 @@ const involvedRecipients = async (
     members: memberIds,
   });
 };
+
+const agentByKey = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  key: string
+) =>
+  await ctx.db
+    .query("threadAgents")
+    .withIndex("by_threadId_and_key", (q) =>
+      q.eq("threadId", threadId).eq("key", key)
+    )
+    .first();
+
+/**
+ * The orchestrator `actorKey` acts for: its own (an orchestrator agent), the
+ * one that delegated a worker, else the thread's lead.
+ */
+export const escalatingOrchestrator = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorKey: string | undefined
+): Promise<Doc<"orchestrators"> | null> => {
+  let agent =
+    actorKey && !userIdOfKey(actorKey)
+      ? await agentByKey(ctx, thread._id, actorKey)
+      : null;
+  if (agent?.kind === "worker" && agent.delegatedByKey) {
+    agent = await agentByKey(ctx, thread._id, agent.delegatedByKey);
+  }
+  const id =
+    agent?.kind === "orchestrator"
+      ? agent.orchestratorId
+      : thread.leadOrchestratorId;
+  return await ctx.db.get("orchestrators", id);
+};
+
+/** Its on-call member (onCallFor), unless they left or caused it. */
+const onCallMember = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  orchestrator: Doc<"orchestrators"> | null,
+  members: ReadonlySet<string>,
+  actorKey: string | undefined
+): Promise<string | null> => {
+  if (!orchestrator) {
+    return null;
+  }
+  const lead = orchestrator.isLead
+    ? orchestrator
+    : await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+  const userId = onCallFor(orchestrator, lead);
+  return userId && members.has(userId) && userId !== userIdOfKey(actorKey)
+    ? userId
+    : null;
+};
+
+const memberIdsOf = async (ctx: MutationCtx, organizationId: string) =>
+  new Set(
+    (await listMembers(ctx, organizationId)).map((member) => member.userId)
+  );
+
+/** The on-call for whoever `actorKey` acts for, or null. */
+const onCallOf = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorKey: string | undefined
+): Promise<string | null> =>
+  await onCallMember(
+    ctx,
+    thread,
+    await escalatingOrchestrator(ctx, thread, actorKey),
+    await memberIdsOf(ctx, thread.organizationId),
+    actorKey
+  );
+
+const withFirst = (first: string | null, rest: readonly string[]) =>
+  first ? [first, ...rest.filter((id) => id !== first)] : [...rest];
 
 /** Members a message @mentions (handles as threadCore.workspaceMembers makes them). */
 const mentionedMembers = async (
@@ -382,6 +515,9 @@ export const notifyActivity = async (
     if (activity.state !== "pending") {
       return;
     }
+    const recipients = await involvedRecipients(ctx, current, actorKey, {
+      fallbackToWriters: true,
+    });
     await deliver(ctx, {
       thread: current,
       kind: "approval",
@@ -390,10 +526,17 @@ export const notifyActivity = async (
       createdAt: options.at,
       title: activity.question,
       preview: activity.detail,
-      recipients: await involvedRecipients(ctx, current, actorKey, {
-        fallbackToWriters: true,
-      }),
+      recipients,
     });
+    // An on-call who isn't on the thread is pulled in if nobody answers.
+    const onCall = await onCallOf(ctx, current, actorKey);
+    if (onCall && !recipients.includes(onCall)) {
+      await ctx.scheduler.runAfter(
+        ON_CALL_GRACE_MS,
+        internal.inboxEscalation.approvalFallback,
+        { activityId }
+      );
+    }
     return;
   }
   if (activity.type === "message") {
@@ -450,6 +593,64 @@ export const resolveInboxApproval = async (
 
 const FAILURE_TAIL_MAX = INBOX_PREVIEW_MAX;
 
+/** Newest ended sessions looked at for "two failures in a row". */
+const RECENT_SESSIONS = 10;
+
+/** Whether the thread's previous session to end (before `session`) failed too. */
+const previousSessionFailed = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<boolean> => {
+  // Newest ended first (sessions still open have no endedAt and sort last).
+  const rows = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_endedAt", (q) =>
+      q.eq("threadId", session.threadId)
+    )
+    .order("desc")
+    .take(RECENT_SESSIONS);
+  const previous = rows.find(
+    (row) =>
+      row._id !== session._id &&
+      (row.state === "failed" || row.state === "finished")
+  );
+  return previous?.state === "failed";
+};
+
+/**
+ * The on-call, when the failing session's orchestrator has "Repeated
+ * failures" on and this is the thread's second failed session in a row.
+ */
+const repeatedFailureOnCall = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  session: Doc<"sessions">
+): Promise<string | null> => {
+  const orchestrator = await escalatingOrchestrator(
+    ctx,
+    thread,
+    session.agentKey
+  );
+  if (
+    !(
+      orchestrator &&
+      escalationOn(orchestrator.escalations, ESCALATION_KEYS.repeatedFailures)
+    )
+  ) {
+    return null;
+  }
+  if (!(await previousSessionFailed(ctx, session))) {
+    return null;
+  }
+  return await onCallMember(
+    ctx,
+    thread,
+    orchestrator,
+    await memberIdsOf(ctx, thread.organizationId),
+    undefined
+  );
+};
+
 /** Hook in `failSession` (after its timeline event): the thread's humans hear about it. */
 export const notifySessionFailed = async (
   ctx: MutationCtx,
@@ -471,7 +672,10 @@ export const notifySessionFailed = async (
     actorKey,
     title: summary,
     preview: raw && raw !== summary ? tailOf(raw, FAILURE_TAIL_MAX) : "",
-    recipients: await involvedRecipients(ctx, thread, actorKey),
+    recipients: withFirst(
+      await repeatedFailureOnCall(ctx, thread, session),
+      await involvedRecipients(ctx, thread, actorKey)
+    ),
   });
 };
 
@@ -517,7 +721,10 @@ export const notifyThreadStatus = async (
     actorKey,
     title: "The thread was moved to Failed",
     preview: thread.lastUpdate?.text ?? "",
-    recipients: await involvedRecipients(ctx, thread, actorKey),
+    recipients: withFirst(
+      await onCallOf(ctx, thread, actorKey),
+      await involvedRecipients(ctx, thread, actorKey)
+    ),
   });
 };
 
@@ -552,5 +759,77 @@ export const notifyPrReady = async (
     title,
     preview: `Ready for review · PR #${session.prNumber}${branch ? ` · ${branch}` : ""}`,
     recipients: await involvedRecipients(ctx, thread, card?.authorKey),
+  });
+};
+
+/**
+ * Scheduled ON_CALL_GRACE_MS after an approval went to the thread's people:
+ * still pending, so the on-call (not on the thread) gets it too.
+ */
+export const notifyApprovalFallback = async (
+  ctx: MutationCtx,
+  activityId: Id<"threadActivities">
+): Promise<void> => {
+  const activity = await ctx.db.get("threadActivities", activityId);
+  if (activity?.type !== "approval" || activity.state !== "pending") {
+    return;
+  }
+  const thread = await freshThread(ctx, activity.threadId);
+  if (!thread) {
+    return;
+  }
+  await deliver(ctx, {
+    thread,
+    kind: "approval",
+    activityId,
+    actorKey: activity.authorKey,
+    title: activity.question,
+    preview: activity.detail,
+    recipients: withFirst(await onCallOf(ctx, thread, activity.authorKey), []),
+  });
+};
+
+/**
+ * Budget notices (orchestratorBudget.ts): the on-call of `orchestrator`
+ * first, then the thread's people (or every thread writer when it has none),
+ * as a mention row pointing at the thread event.
+ */
+export const notifyEscalation = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  orchestrator: Doc<"orchestrators"> | null,
+  input: {
+    activityId?: Id<"threadActivities">;
+    actorKey?: string;
+    preview: string;
+    sessionId?: Id<"sessions">;
+    title: string;
+  }
+): Promise<void> => {
+  const current = await freshThread(ctx, thread._id);
+  if (!current) {
+    return;
+  }
+  const onCall = await onCallMember(
+    ctx,
+    current,
+    orchestrator,
+    await memberIdsOf(ctx, current.organizationId),
+    undefined
+  );
+  await deliver(ctx, {
+    thread: current,
+    kind: "mention",
+    activityId: input.activityId,
+    sessionId: input.sessionId,
+    actorKey: input.actorKey,
+    title: input.title,
+    preview: input.preview,
+    recipients: withFirst(
+      onCall,
+      await involvedRecipients(ctx, current, undefined, {
+        fallbackToWriters: true,
+      })
+    ),
   });
 };

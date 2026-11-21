@@ -1,4 +1,8 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
+import {
+  PERMISSION_MODE_INFO,
+  PERMISSION_MODES,
+} from "@handoff/backend/convex/threadPermissions";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -27,57 +31,27 @@ import {
 // Composer permission-mode picker (DESIGN.md 12 Composer). Modes follow Claude
 // Code's permission modes (default / acceptEdits / plan / bypassPermissions,
 // https://code.claude.com/docs/en/permission-modes). The value is the thread's
-// mode (threads.setPermissionMode); the orchestrator's tools enforce it
-// (packages/backend/convex/threadPermissions.ts).
+// effective mode. With `defaultMode`, a mode picked here is a per-thread
+// override and "Use default" clears it (threads.setPermissionMode).
 
-export const PERMISSION_MODES = [
-  "default",
-  "acceptEdits",
-  "plan",
-  "bypassPermissions",
-] as const satisfies readonly PermissionMode[];
-
-interface ModeInfo {
+interface ModeStyle {
   /** Destructive styling and a warning (bypass). */
   danger?: boolean;
-  description: string;
   icon: LucideIcon;
-  label: string;
-  /** Compact trigger label. */
-  short: string;
 }
 
-export const permissionModeInfo: Record<PermissionMode, ModeInfo> = {
-  default: {
-    label: "Ask before edits",
-    short: "Ask",
-    description:
-      "Asks before delegating work, opening or merging PRs and changing tools.",
-    icon: ShieldCheckIcon,
-  },
-  acceptEdits: {
-    label: "Auto-accept edits",
-    short: "Auto-edit",
-    description:
-      "Delegates and edits without asking; still asks before PRs, merges and tool changes.",
-    icon: FilePenLineIcon,
-  },
-  plan: {
-    label: "Plan mode",
-    short: "Plan",
-    description:
-      "Investigates read-only and proposes a plan; changes nothing until you switch modes.",
-    icon: ListChecksIcon,
-  },
-  bypassPermissions: {
-    label: "Bypass permissions",
-    short: "Bypass",
-    description:
-      "Never asks. Delegates, opens and merges PRs and changes tools unchecked.",
-    icon: ShieldAlertIcon,
-    danger: true,
-  },
+// Labels, short labels and descriptions come from the backend's shared copy
+// (PERMISSION_MODE_INFO) so this picker and the orchestrator's default-mode
+// setting can never disagree; only icons and danger styling live here.
+const modeStyle: Record<PermissionMode, ModeStyle> = {
+  default: { icon: ShieldCheckIcon },
+  acceptEdits: { icon: FilePenLineIcon },
+  plan: { icon: ListChecksIcon },
+  bypassPermissions: { icon: ShieldAlertIcon, danger: true },
 };
+
+/** Radio value of the "follow the orchestrator's default" item. */
+const USE_DEFAULT = "__default__";
 
 const isPermissionMode = (value: unknown): value is PermissionMode =>
   typeof value === "string" &&
@@ -101,24 +75,51 @@ const neutralHover: Record<PermissionModePickerSize, string> = {
 };
 
 interface PermissionModePickerProps {
+  /** The lead's default mode; enables the "Use default" item. */
+  defaultMode?: PermissionMode;
   /** Shows the picker disabled with this tooltip (the mode isn't applied there). */
   disabledReason?: string;
-  onChange?: (mode: PermissionMode) => void;
+  /** A mode, or null to follow the default again. */
+  onChange?: (mode: PermissionMode | null) => void;
+  /** True when `value` was picked on the thread rather than inherited. */
+  overridden?: boolean;
   size?: PermissionModePickerSize;
+  /** The effective mode. */
   value: PermissionMode;
 }
 
 export const PermissionModePicker = ({
+  defaultMode,
   disabledReason,
   onChange,
+  overridden = false,
   size = "default",
   value: mode,
 }: PermissionModePickerProps) => {
-  const info = permissionModeInfo[mode];
-  const Icon = info.icon;
+  const info = PERMISSION_MODE_INFO[mode];
+  const style = modeStyle[mode];
+  const Icon = style.icon;
+  const followsDefault = defaultMode !== undefined && !overridden;
+  const tooltipText = followsDefault
+    ? `${info.label} (orchestrator default)`
+    : info.label;
+  let ariaState = "";
+  if (defaultMode !== undefined) {
+    ariaState = overridden
+      ? " (overridden on this thread)"
+      : " (orchestrator default)";
+  }
+  let radioValue: string = mode;
+  if (defaultMode !== undefined && !overridden) {
+    radioValue = USE_DEFAULT;
+  }
 
   const change = useCallback(
     (next: string) => {
+      if (next === USE_DEFAULT) {
+        onChange?.(null);
+        return;
+      }
       if (!isPermissionMode(next)) {
         return;
       }
@@ -159,11 +160,11 @@ export const PermissionModePicker = ({
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <button
-              aria-label={`Permission mode: ${info.label}`}
+              aria-label={`Permission mode: ${info.label}${ariaState}`}
               className={cn(
                 "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
                 triggerSize[size],
-                info.danger
+                style.danger
                   ? "bg-red/10 text-red hover:bg-red/15 data-[state=open]:bg-red/15"
                   : cn("text-fg-2 hover:text-foreground", neutralHover[size])
               )}
@@ -174,29 +175,50 @@ export const PermissionModePicker = ({
               <span className={cn("truncate", labelSize[size])}>
                 {info.short}
               </span>
+              {followsDefault ? (
+                <span
+                  className={cn(
+                    "text-fg-4 text-xs font-normal",
+                    labelSize[size]
+                  )}
+                >
+                  (default)
+                </span>
+              ) : null}
               <ChevronDownIcon
                 className={cn(
                   "size-3 shrink-0",
-                  info.danger ? "text-red" : "text-fg-4"
+                  style.danger ? "text-red" : "text-fg-4"
                 )}
               />
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>{info.label}</TooltipContent>
+        <TooltipContent>{tooltipText}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         align={size === "strip" ? "start" : "end"}
         className="w-[300px] max-w-[300px]"
       >
         <DropdownMenuLabel>Permission mode</DropdownMenuLabel>
-        <DropdownMenuRadioGroup onValueChange={change} value={mode}>
+        <DropdownMenuRadioGroup onValueChange={change} value={radioValue}>
+          {defaultMode === undefined ? null : (
+            <>
+              <DropdownMenuRadioItem className="py-1.5" value={USE_DEFAULT}>
+                <span className="font-medium">
+                  {`Use default · ${PERMISSION_MODE_INFO[defaultMode].label}`}
+                </span>
+              </DropdownMenuRadioItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {PERMISSION_MODES.map((id) => {
-            const option = permissionModeInfo[id];
-            const OptionIcon = option.icon;
+            const option = PERMISSION_MODE_INFO[id];
+            const optionStyle = modeStyle[id];
+            const OptionIcon = optionStyle.icon;
             return (
               <Fragment key={id}>
-                {option.danger ? <DropdownMenuSeparator /> : null}
+                {optionStyle.danger ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuRadioItem
                   className="items-start py-1.5"
                   value={id}
@@ -204,14 +226,14 @@ export const PermissionModePicker = ({
                   <OptionIcon
                     className={cn(
                       "mt-0.5",
-                      option.danger ? "text-red" : "text-fg-2"
+                      optionStyle.danger ? "text-red" : "text-fg-2"
                     )}
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span
                       className={cn(
                         "font-medium",
-                        option.danger ? "text-red" : undefined
+                        optionStyle.danger ? "text-red" : undefined
                       )}
                     >
                       {option.label}

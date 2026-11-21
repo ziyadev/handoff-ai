@@ -73,9 +73,9 @@ export const requireThreadWriter = async (
 };
 
 /**
- * Setting a thread's permission mode: Bypass permissions lifts the approval
- * gates an orchestrator's `autonomous` autonomy lifts, so it takes the same
- * `agent:manage` that setting autonomy does. Other modes need nothing more.
+ * Setting a thread's permission mode: Bypass permissions lifts every
+ * approval gate, so it takes the same `agent:manage` that setting an
+ * orchestrator's default mode does. Other modes need nothing more.
  */
 export const requirePermissionModeSetter = async (
   ctx: MutationCtx,

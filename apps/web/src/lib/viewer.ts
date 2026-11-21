@@ -5,7 +5,6 @@
 import { useMemo } from "react";
 import type { DisplayUser } from "#/lib/auth-user.ts";
 import { useCurrentUser } from "#/lib/auth-user.ts";
-import { participantById } from "#/lib/mock-threads.ts";
 import type { HumanParticipant, Participant } from "#/lib/thread-types.ts";
 import { YOU_ID } from "#/lib/thread-types.ts";
 
@@ -67,10 +66,3 @@ export const nameFor = (id: string, name: string, viewer: Viewer): string =>
 /** Rewrites mock `@you` mentions to the viewer's real handle. */
 export const withViewerMentions = (text: string, viewer: Viewer): string =>
   text.replace(VIEWER_MENTION, `@${viewer.handle}`);
-
-/** A mock-roster participant (lib/mock-threads.ts), with the viewer resolved. */
-export const useParticipant = (id: string): Participant | undefined => {
-  const viewer = useViewer();
-  const participant = participantById(id);
-  return participant && withViewer(participant, viewer);
-};

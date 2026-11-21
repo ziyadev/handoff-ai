@@ -1,5 +1,6 @@
 import { cronJobs } from "convex/server";
 import { internal } from "./_generated/api";
+import { DIGEST_CRON } from "./inboxModel";
 
 const crons = cronJobs();
 
@@ -26,5 +27,8 @@ crons.interval(
   internal.auditLog.sweep,
   {}
 );
+
+// Daily inbox digest email for users who turned it on (inboxDigest.ts).
+crons.cron("inbox digest", DIGEST_CRON, internal.inboxDigest.sendDigests, {});
 
 export default crons;

@@ -8,11 +8,11 @@ import {
   SheetForm,
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
+import { RoleAvatar, RoleTile } from "#/components/agent-roles/role-avatar.tsx";
 import {
   harnessName,
   modelsFor,
   PermissionIcon,
-  RoleAvatar,
   TeamAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
 import {
@@ -21,6 +21,8 @@ import {
   ProviderIcon,
 } from "#/components/brand-icons/brand-icon.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
+import type { SwatchOption } from "#/components/settings/color-swatches.tsx";
+import { ColorSwatches } from "#/components/settings/color-swatches.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -33,10 +35,21 @@ import {
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
+import { entityColor } from "#/lib/mock-data.ts";
 import { harnessIconId } from "#/lib/models.ts";
+import type { RoleColor, RoleIcon } from "#/lib/role-look.ts";
+import {
+  leastUsedRoleColor,
+  roleColorLabel,
+  roleColors,
+  roleIconLabel,
+  roleIcons,
+  roleLook,
+} from "#/lib/role-look.ts";
 import {
   isConflict,
   messageOf,
+  useAgentRoles,
   useArchiveAgentRole,
   useCreateAgentRole,
   useUpdateAgentRole,
@@ -81,6 +94,8 @@ const inputOf = (role: AgentRoleView): AgentRoleInput => ({
   permission: role.permission,
   budgetPerSessionUsd: role.budgetPerSessionUsd,
   approvals: role.approvals,
+  icon: role.icon,
+  color: role.color,
 });
 
 const sameList = (a: readonly string[], b: readonly string[]) =>
@@ -185,6 +200,96 @@ const PermissionPicker = ({
 
 type UpdateDraft = (patch: Partial<AgentRoleInput>) => void;
 
+const colorOptions: SwatchOption<RoleColor>[] = roleColors.map((color) => ({
+  value: color,
+  label: roleColorLabel[color],
+  color: entityColor[color],
+}));
+
+const RoleIconOption = ({
+  icon,
+  color,
+  checked,
+  name,
+  onSelect,
+}: {
+  checked: boolean;
+  color: RoleColor;
+  icon: RoleIcon;
+  name: string;
+  onSelect: (icon: RoleIcon) => void;
+}) => {
+  const select = useCallback(() => onSelect(icon), [icon, onSelect]);
+  return (
+    <label
+      className={cn(
+        "grid size-9 cursor-pointer place-items-center rounded-lg border transition-colors",
+        "has-[:disabled]:cursor-default has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
+        checked
+          ? "border-brand-line bg-brand-soft"
+          : "hover:bg-surface-2 hover:border-border-strong border-transparent has-[:disabled]:hover:border-transparent has-[:disabled]:hover:bg-transparent"
+      )}
+      title={roleIconLabel[icon]}
+    >
+      <input
+        aria-label={roleIconLabel[icon]}
+        checked={checked}
+        className="sr-only"
+        name={name}
+        onChange={select}
+        type="radio"
+        value={icon}
+      />
+      <RoleTile badge={false} color={color} icon={icon} size={24} />
+    </label>
+  );
+};
+
+/** Icon and colour of the role's avatar; the header tile previews both. */
+const LookFields = ({
+  color,
+  icon,
+  update,
+}: {
+  color: RoleColor;
+  icon: RoleIcon;
+  update: UpdateDraft;
+}) => {
+  const name = useId();
+  const setIcon = useCallback(
+    (next: RoleIcon) => update({ icon: next }),
+    [update]
+  );
+  const setColor = useCallback(
+    (next: RoleColor) => update({ color: next }),
+    [update]
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      <fieldset className="m-0 -ml-1.5 grid w-fit grid-cols-9 gap-1 border-0 p-0 max-sm:grid-cols-6">
+        <legend className="sr-only">Icon</legend>
+        {roleIcons.map((option) => (
+          <RoleIconOption
+            checked={option === icon}
+            color={color}
+            icon={option}
+            key={option}
+            name={name}
+            onSelect={setIcon}
+          />
+        ))}
+      </fieldset>
+      <ColorSwatches
+        label="Colour"
+        onChange={setColor}
+        options={colorOptions}
+        size={22}
+        value={color}
+      />
+    </div>
+  );
+};
+
 const RunsOnFields = ({
   draft,
   update,
@@ -287,19 +392,23 @@ const OwnerField = ({
 const RoleForm = ({
   draft,
   orchestrators,
+  slug,
   update,
 }: {
   draft: AgentRoleInput;
   orchestrators: readonly OrchestratorView[];
+  /** The saved role's slug: the stable seed of its derived look. */
+  slug: string | undefined;
   update: UpdateDraft;
 }) => {
   const id = useId();
+  const look = roleLook({ ...draft, slug });
   const setText =
     (key: "name" | "purpose" | "instructions") =>
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       update({ [key]: event.target.value });
   const setBudget = (event: ChangeEvent<HTMLInputElement>) =>
-    update({ budgetPerSessionUsd: event.target.valueAsNumber });
+    update({ budgetPerSessionUsd: event.target.valueAsNumber || 0 });
   const setPermission = useCallback(
     (permission: RolePermission) => update({ permission }),
     [update]
@@ -320,7 +429,7 @@ const RoleForm = ({
   return (
     <>
       <header className="flex items-start gap-3.5">
-        <RoleAvatar role={draft} size={48} />
+        <RoleAvatar role={{ ...look, harnessId: draft.harnessId }} size={48} />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Input
             aria-label="Role name"
@@ -339,6 +448,10 @@ const RoleForm = ({
           />
         </div>
       </header>
+
+      <SheetSection title="Icon and colour">
+        <LookFields color={look.color} icon={look.icon} update={update} />
+      </SheetSection>
 
       <SheetSection title="Team">
         <OwnerField
@@ -402,7 +515,11 @@ const RoleForm = ({
 
       <SheetSection title="Guardrails">
         <FormField
-          hint={`The session stops and reports back once it spends ${formatUsd(budget)}.`}
+          hint={
+            budget > 0
+              ? `The session stops and reports back once it spends ${formatUsd(budget)}. 0 = no cap.`
+              : "No cap. The session runs until it finishes. 0 = no cap."
+          }
           htmlFor={`${id}-budget`}
           label="Max budget per session"
         >
@@ -420,10 +537,12 @@ const RoleForm = ({
               max={MAX_BUDGET_USD}
               min={0}
               onChange={setBudget}
+              placeholder="No cap"
               step={0.5}
               type="number"
               value={
-                Number.isFinite(draft.budgetPerSessionUsd)
+                Number.isFinite(draft.budgetPerSessionUsd) &&
+                draft.budgetPerSessionUsd > 0
                   ? draft.budgetPerSessionUsd
                   : ""
               }
@@ -478,8 +597,13 @@ const RoleEditor = ({
   // The role as it was when editing started: saves send its revision and
   // only the fields that differ from it.
   const [base] = useState(() => role);
+  const { roles } = useAgentRoles();
+  // A new role starts on the colour its teammates use least; its icon
+  // follows the name until someone picks one.
   const [draft, setDraft] = useState<AgentRoleInput>(() =>
-    role ? inputOf(role) : emptyRoleInput(defaultOwnerId)
+    role
+      ? inputOf(role)
+      : { ...emptyRoleInput(defaultOwnerId), color: leastUsedRoleColor(roles) }
   );
   const createRole = useCreateAgentRole();
   const updateRole = useUpdateAgentRole();
@@ -492,7 +616,8 @@ const RoleEditor = ({
     const name = draft.name.trim();
     const next = { ...draft, name };
     if (!base) {
-      await createRole(next);
+      // Store the look the sheet showed, so it never shifts with a rename.
+      await createRole({ ...next, ...roleLook(next) });
       toast.success(`Created ${name}`);
       return;
     }
@@ -536,7 +661,12 @@ const RoleEditor = ({
 
   return (
     <SheetForm disabled={!canManage} id={formId} onSubmit={submit}>
-      <RoleForm draft={draft} orchestrators={orchestrators} update={update} />
+      <RoleForm
+        draft={draft}
+        orchestrators={orchestrators}
+        slug={base?.slug}
+        update={update}
+      />
     </SheetForm>
   );
 };

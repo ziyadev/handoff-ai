@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import {
+  attachmentProblem,
+  MAX_MESSAGE_ATTACHMENTS,
+  uploadContentType,
+} from "@handoff/backend/convex/attachmentModel";
+import { useMutation } from "convex/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 
-// Client-side attachments for a composer (DESIGN.md 12 Composer). Files stay in
-// memory with object-URL previews until an upload backend exists.
+// Composer attachments (DESIGN.md 12 Composer). Each file uploads as soon as
+// it's added (attachments.generateUploadUrl with the file's hash -> POST ->
+// attachments.register)
+// and is sent with the message by id; image chips preview from an object URL.
+
+export type AttachmentStatus = "error" | "ready" | "uploading";
 
 export interface ComposerAttachment {
+  /** Set once registered; sent with the message. */
+  attachmentId?: Id<"threadAttachments">;
+  error?: string;
   file: File;
   id: string;
   /** Object URL for image thumbnails; revoked on remove and unmount. */
   previewUrl?: string;
+  status: AttachmentStatus;
 }
-
-const MAX_ATTACHMENTS = 10;
 
 const isImage = (file: File) => file.type.startsWith("image/");
 
@@ -23,9 +38,40 @@ const revoke = (attachment: ComposerAttachment) => {
   }
 };
 
+const UPLOAD_FAILED = "Upload failed";
+
+/** Lowercase hex SHA-256 of a file (attachments.generateUploadUrl). */
+const sha256Hex = async (file: File) => {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    await file.arrayBuffer()
+  );
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+/** The type to upload a file with, or why it can't be attached. */
+const checkFile = (
+  file: File
+): { contentType: string } | { problem: string } => {
+  const contentType = uploadContentType(file.name, file.type);
+  const problem = attachmentProblem(
+    file.name,
+    contentType ?? file.type,
+    file.size
+  );
+  if (problem || !contentType) {
+    return { problem: problem ?? `${file.name} can't be attached.` };
+  }
+  return { contentType };
+};
+
 export const useAttachments = () => {
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const latest = useRef(attachments);
+  const generateUploadUrl = useMutation(api.attachments.generateUploadUrl);
+  const register = useMutation(api.attachments.register);
 
   useEffect(() => {
     latest.current = attachments;
@@ -40,28 +86,85 @@ export const useAttachments = () => {
     []
   );
 
-  const add = useCallback((files: Iterable<File>) => {
-    setAttachments((current) => {
-      const seen = new Set(current.map((item) => fileKey(item.file)));
-      const next = [...current];
-      for (const file of files) {
-        if (next.length >= MAX_ATTACHMENTS) {
-          break;
+  const update = useCallback(
+    (id: string, fields: Partial<ComposerAttachment>) =>
+      setAttachments((current) =>
+        current.map((item) => (item.id === id ? { ...item, ...fields } : item))
+      ),
+    []
+  );
+
+  const upload = useCallback(
+    async (id: string, file: File, contentType: string) => {
+      try {
+        // The upload ticket binds this file's hash and size to the caller.
+        const url = await generateUploadUrl({
+          sha256: await sha256Hex(file),
+          size: file.size,
+        });
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": contentType },
+          body: file,
+        });
+        if (!response.ok) {
+          throw new Error(UPLOAD_FAILED);
         }
+        const { storageId } = (await response.json()) as {
+          storageId: Id<"_storage">;
+        };
+        const result = await register({ storageId, name: file.name });
+        if (result.ok) {
+          update(id, { attachmentId: result.attachmentId, status: "ready" });
+        } else {
+          update(id, { error: result.message, status: "error" });
+        }
+      } catch {
+        update(id, { error: UPLOAD_FAILED, status: "error" });
+      }
+    },
+    [generateUploadUrl, register, update]
+  );
+
+  const add = useCallback(
+    (files: Iterable<File>) => {
+      const seen = new Set(latest.current.map((item) => fileKey(item.file)));
+      let room = MAX_MESSAGE_ATTACHMENTS - latest.current.length;
+      const added: ComposerAttachment[] = [];
+      for (const file of files) {
         const key = fileKey(file);
         if (seen.has(key)) {
           continue;
         }
+        if (room <= 0) {
+          toast.error(
+            `Attach at most ${MAX_MESSAGE_ATTACHMENTS} files per message.`
+          );
+          break;
+        }
+        const check = checkFile(file);
+        if ("problem" in check) {
+          toast.error(check.problem);
+          continue;
+        }
+        const { contentType } = check;
         seen.add(key);
-        next.push({
+        room -= 1;
+        const id = `${key}:${crypto.randomUUID()}`;
+        added.push({
           file,
-          id: `${key}:${crypto.randomUUID()}`,
+          id,
           previewUrl: isImage(file) ? URL.createObjectURL(file) : undefined,
+          status: "uploading",
         });
+        upload(id, file, contentType).catch(() => undefined);
       }
-      return next;
-    });
-  }, []);
+      if (added.length > 0) {
+        setAttachments((current) => [...current, ...added]);
+      }
+    },
+    [upload]
+  );
 
   const remove = useCallback((id: string) => {
     setAttachments((current) => {
@@ -82,7 +185,17 @@ export const useAttachments = () => {
     });
   }, []);
 
-  return { add, attachments, clear, remove };
+  const attachmentIds = useMemo(
+    () =>
+      attachments.flatMap((item) =>
+        item.attachmentId ? [item.attachmentId] : []
+      ),
+    [attachments]
+  );
+  const uploading = attachments.some((item) => item.status === "uploading");
+  const failed = attachments.some((item) => item.status === "error");
+
+  return { add, attachmentIds, attachments, clear, failed, remove, uploading };
 };
 
 export type AttachmentsState = ReturnType<typeof useAttachments>;

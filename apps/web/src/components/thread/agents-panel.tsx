@@ -10,13 +10,13 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import {
   ContinueInClaudeButton,
   RemoteBadge,
 } from "#/components/sessions/remote-control.tsx";
 import { SessionPowerButton } from "#/components/sessions/session-power.tsx";
+import { WorkspaceInviteDialog } from "#/components/settings/workspace/workspace-invite-dialog.tsx";
 import {
   LiveStatus,
   liveOf,
@@ -62,6 +62,7 @@ import type {
 } from "#/lib/thread-types.ts";
 import type { Viewer } from "#/lib/viewer.ts";
 import { isViewerId, useViewer } from "#/lib/viewer.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 /** Toggles the panel (wide) or its sheet (narrow); shown in tooltips. */
 export const PANEL_SHORTCUT = "]";
@@ -921,11 +922,6 @@ const PersonRow = ({
   );
 };
 
-const invite = () =>
-  toast("Invites are coming soon", {
-    description: "For now, share the thread link with your teammate.",
-  });
-
 export interface AgentsPanelProps extends LinkActions {
   agents: AgentParticipant[];
   drivingId: string | null;
@@ -1020,6 +1016,9 @@ export const AgentsPanel = ({
   variant,
 }: AgentsPanelProps & Omit<PanelHeaderProps, "cost">) => {
   const viewer = useViewer();
+  const canInvite = useCan("member:invite");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const openInvite = useCallback(() => setInviteOpen(true), []);
   const { groups, lead } = groupAgents(agents);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const setGroupOpen = useCallback(
@@ -1085,21 +1084,26 @@ export const AgentsPanel = ({
                 person={person}
               />
             ))}
-            <li className="mx-1">
-              <Button
-                className="text-fg-3 h-8 w-full justify-start gap-2 px-3 font-normal"
-                onClick={invite}
-                variant="ghost"
-              >
-                <span className="grid size-5 place-items-center">
-                  <UserPlusIcon />
-                </span>
-                Invite
-              </Button>
-            </li>
+            {canInvite ? (
+              <li className="mx-1">
+                <Button
+                  className="text-fg-3 h-8 w-full justify-start gap-2 px-3 font-normal"
+                  onClick={openInvite}
+                  variant="ghost"
+                >
+                  <span className="grid size-5 place-items-center">
+                    <UserPlusIcon />
+                  </span>
+                  Invite
+                </Button>
+              </li>
+            ) : null}
           </ul>
         </Section>
       </div>
+      {canInvite ? (
+        <WorkspaceInviteDialog onOpenChange={setInviteOpen} open={inviteOpen} />
+      ) : null}
     </div>
   );
 };

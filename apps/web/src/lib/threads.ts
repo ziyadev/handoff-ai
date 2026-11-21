@@ -7,6 +7,11 @@ import {
 } from "@handoff/backend/convex/threadModel";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import {
+  formatDateTimeValue,
+  formatDateValue,
+  formatTimeValue,
+} from "#/lib/format-date.ts";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
 import type {
@@ -124,34 +129,18 @@ export const minutesSince = (at: number, now: number) =>
 export const formatAgoAt = (at: number, now: number) =>
   formatAgo(minutesSince(at, now));
 
-const clock = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-const dayAndClock = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-const longDate = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-
 const sameDay = (a: number, b: number) =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
-/** Timeline time: "14:05" today, "Nov 20, 14:05" before. */
+/** Timeline time: "2:05 PM" today, "Nov 20, 2:05 PM" before (user's format). */
 export const formatClock = (at: number, now: number = Date.now()) =>
-  sameDay(at, now) ? clock.format(at) : dayAndClock.format(at);
+  sameDay(at, now) ? formatTimeValue(at) : formatDateTimeValue(at);
 
-/** "Opened" label in the thread header: "today", "Nov 20, 2026". */
+/** "Opened" label in the thread header: "today at 2:05 PM", "Nov 20, 2026". */
 export const formatOpened = (at: number, now: number = Date.now()) =>
-  sameDay(at, now) ? `today at ${clock.format(at)}` : longDate.format(at);
+  sameDay(at, now)
+    ? `today at ${formatTimeValue(at)}`
+    : formatDateValue(at, { withYear: true });
 
 // ---- Labels --------------------------------------------------------------------------------
 
@@ -370,6 +359,7 @@ export const toAgent = (
     name: agentDisplayName(agent.name, agent.key),
     kind: agent.kind,
     role: agent.roleLabel,
+    roleId: agent.roleId,
     status: agent.status,
     activity: agent.activity,
     activityElapsed:

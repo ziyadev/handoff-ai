@@ -6,8 +6,10 @@ import {
   action,
   internalMutation,
   internalQuery,
+  mutation,
   query,
 } from "./_generated/server";
+import { isHarnessModel } from "./harnessModels";
 import type { Account, AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
   accountValidator,
@@ -108,6 +110,7 @@ const upsertConnection = async (
       | "accountLabel"
       | "connectedAt"
       | "credentialKind"
+      | "defaultModelId"
       | "health"
       | "lastCheckedAt"
       | "needsReconnect"
@@ -388,6 +391,33 @@ export const connections = query({
         q.eq("organizationId", organizationId).eq("userId", current.userId)
       )
       .take(MAX_CONNECTIONS);
+  },
+});
+
+/** Sets the viewer's default model on one of their connected harnesses. */
+export const setDefaultModel = mutation({
+  args: { harnessId: harnessIdValidator, modelId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { harnessId, modelId }) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      throw new ConvexError("No active workspace.");
+    }
+    if (!isHarnessModel(harnessId, modelId)) {
+      throw new ConvexError("That model isn't available on this harness.");
+    }
+    const row = await findConnection(ctx, {
+      harnessId,
+      organizationId: current.access.organization.id,
+      userId: current.userId,
+    });
+    if (!row || row.status === "disconnected") {
+      throw new ConvexError("Connect this harness first.");
+    }
+    await ctx.db.patch("harnessConnections", row._id, {
+      defaultModelId: modelId,
+    });
+    return null;
   },
 });
 

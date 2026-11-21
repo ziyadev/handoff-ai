@@ -1,5 +1,11 @@
 import { cn } from "cn";
-import { ArrowUpIcon, PaperclipIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  LoaderCircleIcon,
+  PaperclipIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
@@ -307,16 +313,41 @@ interface AttachmentChipProps {
   onRemove: (id: string) => void;
 }
 
+/** The chip's second line: size, upload progress or the upload error. */
+const chipDetail = (attachment: ComposerAttachment) => {
+  if (attachment.status === "uploading") {
+    return "Uploading…";
+  }
+  if (attachment.status === "error") {
+    return attachment.error ?? "Upload failed";
+  }
+  return formatBytes(attachment.file.size);
+};
+
 /** 40px chip: image thumbnail or a mono extension tile, name + size, remove. */
 export const AttachmentChip = ({
   attachment,
   onRemove,
 }: AttachmentChipProps) => {
-  const { file, id, previewUrl } = attachment;
+  const { file, id, previewUrl, status } = attachment;
   const remove = useCallback(() => onRemove(id), [id, onRemove]);
 
   return (
-    <li className="bg-background animate-pop-in group/chip relative flex h-10 max-w-[220px] items-center gap-2 rounded-lg py-1 pr-7 pl-1 shadow-[0_0_0_1px_var(--border)]">
+    <li
+      aria-busy={status === "uploading"}
+      className={cn(
+        "bg-background animate-pop-in group/chip relative flex h-10 max-w-[220px] items-center gap-2 rounded-lg py-1 pr-7 pl-1 shadow-[0_0_0_1px_var(--border)]",
+        status === "error" && "shadow-[0_0_0_1px_var(--red)]"
+      )}
+    >
+      {status === "uploading" ? (
+        <span className="bg-background/60 absolute top-1 left-1 z-10 grid size-8 place-items-center rounded-md">
+          <LoaderCircleIcon
+            aria-hidden="true"
+            className="text-fg-2 size-4 animate-spin"
+          />
+        </span>
+      ) : null}
       {previewUrl ? (
         <img
           alt=""
@@ -332,8 +363,13 @@ export const AttachmentChip = ({
       )}
       <span className="flex min-w-0 flex-col leading-tight">
         <span className="truncate text-sm font-medium">{file.name}</span>
-        <span className="text-fg-3 text-2xs tabular-nums">
-          {formatBytes(file.size)}
+        <span
+          className={cn(
+            "text-2xs truncate tabular-nums",
+            status === "error" ? "text-red" : "text-fg-3"
+          )}
+        >
+          {chipDetail(attachment)}
         </span>
       </span>
       <button

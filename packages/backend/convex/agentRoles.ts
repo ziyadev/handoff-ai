@@ -101,6 +101,12 @@ const roleFields = async (
       patch.budgetPerSessionUsd
     );
   }
+  if (patch.icon !== undefined) {
+    fields.icon = patch.icon;
+  }
+  if (patch.color !== undefined) {
+    fields.color = patch.color;
+  }
   return fields;
 };
 

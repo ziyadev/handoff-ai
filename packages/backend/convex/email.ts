@@ -1,6 +1,6 @@
 import { Resend } from "@convex-dev/resend";
 import { components } from "./_generated/api";
-import type { ActionCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import { rateLimiter } from "./ratelimits";
 
@@ -140,3 +140,66 @@ export const sendResetPasswordEmail = async (
       url,
     }),
   });
+
+export interface DigestLine {
+  /** "Approval", "Mention", "Review", "Failure". */
+  label: string;
+  /** e.g. "HND-12 · Checkout fails". */
+  thread: string;
+  title: string;
+}
+
+const renderDigestList = (lines: readonly DigestLine[], more: number) => {
+  const rows = lines
+    .map(
+      (line) =>
+        `<li style="margin:0 0 10px"><span style="font-size:11.5px;color:#8a8984">${escapeHtml(line.label)} · ${escapeHtml(line.thread)}</span><br><span style="font-size:13.5px;color:#1d1d1c">${escapeHtml(line.title)}</span></li>`
+    )
+    .join("");
+  const tail =
+    more > 0
+      ? `<li style="font-size:12.5px;color:#8a8984">and ${more} more</li>`
+      : "";
+  return `<ul style="list-style:none;margin:0 0 4px;padding:0">${rows}${tail}</ul>`;
+};
+
+/**
+ * The daily inbox digest (inboxDigest.ts). Called from a mutation: the email
+ * is enqueued in that transaction, so it is sent only if the mutation commits.
+ * `idempotencyKey` makes a repeated enqueue return the first one.
+ */
+export const sendDigestEmail = async (
+  ctx: MutationCtx | ActionCtx,
+  {
+    to,
+    url,
+    lines,
+    total,
+    idempotencyKey,
+  }: {
+    idempotencyKey: string;
+    lines: readonly DigestLine[];
+    to: string;
+    total: number;
+    url: string;
+  }
+) => {
+  const subject = `Handoff: ${total} unread ${total === 1 ? "notification" : "notifications"}`;
+  if (!env.RESEND_API_KEY) {
+    console.log(`[email:dev] digest to=${to} items=${total} link=${url}`);
+    return;
+  }
+  const list = renderDigestList(lines, total - lines.length);
+  await getResend().sendEmail(ctx, {
+    from: env.EMAIL_FROM ?? DEFAULT_FROM,
+    to,
+    subject,
+    idempotencyKey,
+    html: renderEmail({
+      heading: "Your daily digest",
+      body: `New in your inbox since the last digest:</p>${list}<p style="margin:0 0 20px;font-size:12px;color:#8a8984">Turn this off in Settings &gt; Preferences.`,
+      cta: "Open inbox",
+      url,
+    }),
+  });
+};

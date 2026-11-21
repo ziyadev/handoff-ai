@@ -494,7 +494,7 @@ describe("repositories", () => {
 });
 
 describe("orchestrators and rules", () => {
-  test("orchestrators_update changes the charter; autonomy up always asks", async () => {
+  test("orchestrators_update changes the charter; a more permissive default mode always asks", async () => {
     const result = await call(user(ADMIN), "orchestrators_update", {
       orchestrator: "lead",
       charter: "Keep the main branch green.",
@@ -507,13 +507,37 @@ describe("orchestrators and rules", () => {
     const up = await call(
       user(ADMIN),
       "orchestrators_update",
-      { orchestrator: "lead", autonomy: "autonomous", perThreadCapUsd: 1 },
+      {
+        orchestrator: "lead",
+        defaultPermissionMode: "bypassPermissions",
+        perThreadCapUsd: 1,
+      },
       "preview"
     );
     if (!(up.ok && "preview" in up)) {
       throw new Error("expected a preview");
     }
     expect(effectiveApproval(tool, up.preview)).toBe("always-ask");
+    // Seeded lead: Auto-accept edits. Down to Plan mode is a plain approval.
+    expect(up.preview.before.defaultPermissionMode).toBe("acceptEdits");
+    const down = await call(
+      user(ADMIN),
+      "orchestrators_update",
+      { orchestrator: "lead", defaultPermissionMode: "plan" },
+      "preview"
+    );
+    if (!(down.ok && "preview" in down)) {
+      throw new Error("expected a preview");
+    }
+    expect(effectiveApproval(tool, down.preview)).toBe("approval");
+    const applied = await call(user(ADMIN), "orchestrators_update", {
+      orchestrator: "lead",
+      defaultPermissionMode: "plan",
+    });
+    expect(applied.ok).toBe(true);
+    expect(
+      rows("orchestrators").find((row) => row.isLead)?.defaultPermissionMode
+    ).toBe("plan");
   });
 
   test("rules_create inserts at a position and bumps the orchestrator", async () => {

@@ -314,8 +314,8 @@ export const EscalationSettings = ({
                 Escalate to
               </p>
               <p className="text-fg-2 text-xs">
-                Who hears first when this orchestrator is stuck or needs an
-                approval.
+                Whose on-call is pulled in when this orchestrator needs an
+                approval or hits a budget: Handoff's, or its own.
               </p>
             </div>
             <ToggleGroup
@@ -340,8 +340,8 @@ export const EscalationSettings = ({
             </label>
             <p className="text-fg-2 text-xs">
               {toLead
-                ? "Handoff pulls them in when it can't decide on its own."
-                : "Gets approvals and questions first. Others in the thread are mentioned if there's no reply in 15 minutes."}
+                ? "Pulled in when Handoff has nobody on call."
+                : "Gets budget notices and failed threads. Approvals reach the thread's people at once, and them too if still open after 15 minutes."}
             </p>
           </div>
           <Select
@@ -374,8 +374,12 @@ export const EscalationSettings = ({
         </div>
       </div>
       <div>
-        <p className="mb-2 text-sm font-medium">
+        <p className="text-sm font-medium">
           {toLead ? "Pull in Handoff when" : "Pull in a human when"}
+        </p>
+        <p className="text-fg-3 mb-2 text-xs">
+          Budget warning and Repeated failures are checked automatically. The
+          orchestrator judges the others and asks before acting.
         </p>
         <div className="overflow-hidden rounded-xl border">
           <ul aria-label="Conditions that pull in a human">

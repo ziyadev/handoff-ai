@@ -14,7 +14,7 @@ import {
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
-import { RoleAvatar } from "#/components/agent-roles/role-parts.tsx";
+import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { SheetSection, Spinner } from "#/components/harnesses/harness-ui.tsx";
 import {
   RepoName,

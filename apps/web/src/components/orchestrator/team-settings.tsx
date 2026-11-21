@@ -13,7 +13,7 @@ const modelName = (role: AgentRoleView) =>
 const RoleRow = ({ role }: { role: AgentRoleView }) => (
   <li className="border-divider border-t first:border-t-0">
     <Link
-      className="group hover:bg-surface-2 focus-visible:bg-surface-2 flex items-center gap-3 px-3.5 py-2.5 transition-colors outline-none"
+      className="group hover:bg-surface-2 focus-visible:bg-surface-2 flex items-center gap-3 px-3.5 py-2.5 transition-colors outline-none hover:[--pip-ring:var(--surface-2)] focus-visible:[--pip-ring:var(--surface-2)]"
       search={{ role: role.slug }}
       to="/agents"
     >

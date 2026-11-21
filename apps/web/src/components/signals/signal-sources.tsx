@@ -62,6 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import type { CreatedSource, SignalSourceView } from "#/lib/signals.ts";
 import {
   formatAgo,
@@ -121,6 +122,23 @@ const useSendTest = (source: SignalSourceView) => {
   return { run, pending };
 };
 
+/** Removes the source and reports the outcome; resolves `true` on success. */
+const useRemoveNow = (source: SignalSourceView) => {
+  const remove = useRemoveSource();
+  return useCallback(async () => {
+    try {
+      await remove({ id: source._id });
+      toast.success(`Removed ${source.name}`);
+      return true;
+    } catch (error) {
+      toast.error(
+        signalErrorMessage(error, "Couldn't remove the source. Try again.")
+      );
+      return false;
+    }
+  }, [remove, source._id, source.name]);
+};
+
 const RemoveSourceDialog = ({
   source,
   open,
@@ -130,25 +148,19 @@ const RemoveSourceDialog = ({
   open: boolean;
   source: SignalSourceView;
 }) => {
-  const remove = useRemoveSource();
+  const removeNow = useRemoveNow(source);
   const [pending, setPending] = useState(false);
   const confirm = useCallback(
     async (event: MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       setPending(true);
-      try {
-        await remove({ id: source._id });
-        toast.success(`Removed ${source.name}`);
+      const removed = await removeNow();
+      setPending(false);
+      if (removed) {
         onOpenChange(false);
-      } catch (error) {
-        toast.error(
-          signalErrorMessage(error, "Couldn't remove the source. Try again.")
-        );
-      } finally {
-        setPending(false);
       }
     },
-    [onOpenChange, remove, source._id, source.name]
+    [onOpenChange, removeNow]
   );
   return (
     <AlertDialog onOpenChange={onOpenChange} open={open}>
@@ -281,7 +293,9 @@ const SourceMenu = ({ source }: { source: SignalSourceView }) => {
       );
     }
   }, [paused, setStatus, source._id, source.name]);
-  const openRemove = useCallback(() => setRemoving(true), []);
+  const removeNow = useRemoveNow(source);
+  const askRemove = useCallback(() => setRemoving(true), []);
+  const openRemove = useAskOrRun(askRemove, removeNow);
   const openRotate = useCallback(() => setRotating(true), []);
   return (
     <>

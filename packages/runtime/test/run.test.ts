@@ -20,6 +20,7 @@ import {
   parseTranscriptPaths,
   pushGitToken,
   queueAfterSuspend,
+  RUN_CAPABILITIES,
   sessionRunnerName,
   sessionSnapshotCommand,
   sessionSnapshotKey,
@@ -412,6 +413,70 @@ describe("turn command", () => {
   });
 });
 
+describe("turn command permission mode", () => {
+  const base = { prompt: "do it", token: "t", repoEnv: {} } as const;
+
+  test("claude: plan swaps the bypass flag for plan mode", () => {
+    const plan = turnCommand({
+      ...base,
+      harnessId: "claude-code",
+      permissionMode: "plan",
+    });
+    const joined = plan.cmd.join(" ");
+    expect(plan.cmd).not.toContain("--dangerously-skip-permissions");
+    expect(joined).toContain("--permission-mode plan");
+    expect(joined).toContain("--permission-prompts none");
+    // MCP pre-approvals come from mcpTurnSetup, never a fixed list here.
+    expect(joined).not.toContain("--allowedTools");
+    expect(joined).toContain("This turn runs in plan mode");
+    expect(plan.env.IS_SANDBOX).toBe("1");
+    expect(plan.stdin).toBe("do it");
+    for (const permissionMode of [undefined, "bypassPermissions"] as const) {
+      const bypass = turnCommand({
+        ...base,
+        harnessId: "claude-code",
+        ...(permissionMode ? { permissionMode } : {}),
+      });
+      expect(bypass.cmd).toContain("--dangerously-skip-permissions");
+      expect(bypass.cmd.join(" ")).not.toContain("--permission-mode");
+      expect(bypass.cmd.join(" ")).not.toContain("plan mode");
+    }
+  });
+
+  test("copilot: plan denies write and shell, prompt carries the note", () => {
+    const plan = turnCommand({
+      ...base,
+      harnessId: "github-copilot",
+      permissionMode: "plan",
+    });
+    expect(plan.cmd).toContain("--allow-all");
+    expect(plan.cmd).toContain("--deny-tool=write");
+    expect(plan.cmd).toContain("--deny-tool=shell");
+    expect(
+      plan.cmd.some((arg) => arg.startsWith("--prompt=This turn runs"))
+    ).toBe(true);
+    const bypass = turnCommand({ ...base, harnessId: "github-copilot" });
+    expect(bypass.cmd.join(" ")).not.toContain("--deny-tool");
+    expect(bypass.cmd).toContain("--prompt=do it");
+  });
+
+  test("cursor: plan drops --force and sets --mode plan", () => {
+    const plan = turnCommand({
+      ...base,
+      harnessId: "cursor",
+      permissionMode: "plan",
+    });
+    expect(plan.cmd).not.toContain("--force");
+    expect(plan.cmd).toContain("--trust");
+    expect(plan.cmd.join(" ")).toContain("--mode plan");
+    expect(plan.cmd.at(-1)).toContain("This turn runs in plan mode");
+    const bypass = turnCommand({ ...base, harnessId: "cursor" });
+    expect(bypass.cmd).toContain("--force");
+    expect(bypass.cmd).not.toContain("--mode");
+    expect(bypass.cmd.at(-1)).toBe("do it");
+  });
+});
+
 describe("items: clamping, batching, body size", () => {
   test("clamps per type and redacts secrets", () => {
     const output = cleanItem(
@@ -756,5 +821,14 @@ describe("queue after a suspend", () => {
         transcriptsSaved: true,
       })
     ).toEqual(requeued);
+  });
+});
+
+describe("run capabilities", () => {
+  test("advertises plan mode, so Convex can fail closed without it", () => {
+    expect([...RUN_CAPABILITIES.permissionModes]).toEqual([
+      "plan",
+      "bypassPermissions",
+    ]);
   });
 });

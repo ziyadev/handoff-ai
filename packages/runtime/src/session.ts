@@ -122,6 +122,7 @@ import type {
   RunSuspendInput,
   SessionItem,
   SuspendReason,
+  WorkerPermissionMode,
 } from "./run-spec.ts";
 import {
   checkoutCommand,
@@ -289,6 +290,8 @@ interface SessionState {
   lastActivityAt: number;
   model?: string;
   organizationId: string;
+  /** Absent (older state) reads as bypassPermissions. */
+  permissionMode?: WorkerPermissionMode;
   /** Prompts waiting for their turn (the running one is not in here). */
   queue: string[];
   /** The running container has the repo checked out. */
@@ -388,9 +391,10 @@ const writeMcpConfig = async (
   container: Container,
   harnessId: TokenHarnessId,
   servers: readonly McpServer[],
-  secretList: string[]
+  secretList: string[],
+  plan: boolean
 ): Promise<string[]> => {
-  const setup = mcpTurnSetup(harnessId, servers);
+  const setup = mcpTurnSetup(harnessId, servers, plan);
   if (!setup) {
     return [];
   }
@@ -688,6 +692,7 @@ export class RunSession {
       turns: 0,
       lastActivityAt: Date.now(),
       ...(input.model ? { model: input.model } : {}),
+      ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
     });
     this.secrets = secrets;
@@ -702,6 +707,10 @@ export class RunSession {
     }
     if (first.status === "stopped") {
       return fail(409, "invalid_state", "This session was stopped.");
+    }
+    if (input.permissionMode) {
+      const { permissionMode } = input;
+      this.update((current) => ({ ...current, permissionMode }));
     }
     await this.storeSecrets(first, input);
     // Re-read after the await: a suspend may have moved on meanwhile.
@@ -2646,7 +2655,8 @@ export class RunSession {
       container,
       state.harnessId,
       secrets.mcpServers ?? [],
-      secretList
+      secretList,
+      state.permissionMode === "plan"
     );
     // A conversation that had to start over gets the session's history.
     const firstOfNew =
@@ -2662,6 +2672,7 @@ export class RunSession {
       repoEnv: secrets.env,
       extraArgs: mcpArgs,
       ...(state.model ? { model: state.model } : {}),
+      permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),
     });
     let result: StreamResult<void>;

@@ -1,3 +1,4 @@
+import { useConvex } from "convex/react";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -26,16 +27,21 @@ export const DefaultModelSelect = ({
   harness: HarnessDefinition;
   id?: string;
 }) => {
+  const convex = useConvex();
   const current = modelById(harness, connection.defaultModelId);
   const change = useCallback(
-    (modelId: string) => {
-      setDefaultModel(harness.id, modelId);
-      const model = modelById(harness, modelId);
-      toast.success(
-        `New ${harness.name} threads use ${model?.name ?? modelId}`
-      );
+    async (modelId: string) => {
+      try {
+        await setDefaultModel(convex, harness.id, modelId);
+        const model = modelById(harness, modelId);
+        toast.success(
+          `${harness.name} agents on Harness default use ${model?.name ?? modelId}`
+        );
+      } catch {
+        toast.error("Couldn't save the default model");
+      }
     },
-    [harness]
+    [convex, harness]
   );
   return (
     <Select disabled={disabled} onValueChange={change} value={current?.id}>

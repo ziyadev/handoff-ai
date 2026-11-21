@@ -3,12 +3,11 @@ import { KeyRoundIcon, LinkIcon } from "lucide-react";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { useFormatDate } from "#/lib/format-date.ts";
 
 const PROVIDER_LABELS: Record<string, string> = {
   credential: "Email and password",
 };
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 const fetchAccounts = async () => {
   const { data, error } = await authClient.listAccounts();
@@ -24,6 +23,7 @@ const fetchAccounts = async () => {
 
 /** Sign-in methods linked to the user (Better Auth listAccounts). */
 export const LinkedAccounts = () => {
+  const format = useFormatDate();
   const {
     data: accounts,
     isPending,
@@ -62,7 +62,8 @@ export const LinkedAccounts = () => {
                 {PROVIDER_LABELS[account.providerId] ?? account.providerId}
               </div>
               <div className="text-fg-3 mt-0.5 text-xs tabular-nums">
-                Added {dateFormat.format(account.createdAt)}
+                Added{" "}
+                {format.date(account.createdAt.getTime(), { withYear: true })}
               </div>
             </div>
           </li>

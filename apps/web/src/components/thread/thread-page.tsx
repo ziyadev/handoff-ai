@@ -479,6 +479,7 @@ export const ThreadPage = ({
                   byId={state.byId}
                   onOpenSession={onOpenSession}
                   onResolveApproval={state.resolveApproval}
+                  threadId={state.threadId}
                 />
                 {state.timelinePending ? (
                   <p className="text-fg-3 py-6 text-center text-sm">
@@ -509,6 +510,9 @@ export const ThreadPage = ({
               onTyping={typing.onTyping}
               people={state.mentionablePeople}
               permissionMode={state.permissionMode}
+              permissionModeDefault={state.permissionModeDefault}
+              permissionModeOverridden={state.permissionModeOverridden}
+              threadId={state.threadId}
             />
           </div>
         </div>

@@ -1,4 +1,4 @@
-import type { Autonomy, SpecialistIcon } from "#/lib/team-types.ts";
+import type { SpecialistIcon } from "#/lib/team-types.ts";
 
 // Starting points for "New orchestrator". `roleSlugs` are the default team's
 // role slugs (teamSeed.ts); only the ones the workspace still has are
@@ -7,7 +7,6 @@ import type { Autonomy, SpecialistIcon } from "#/lib/team-types.ts";
 export type OrchestratorTemplate = "security" | "release" | "qa" | "blank";
 
 export interface TemplateDefaults {
-  autonomy: Autonomy;
   charter: string;
   icon: SpecialistIcon;
   label: string;
@@ -25,7 +24,6 @@ export const orchestratorTemplates: Record<
     label: "Security",
     name: "AppSec",
     icon: "shield",
-    autonomy: "ask",
     charter:
       "Audits risky changes before they merge: vulnerabilities, CVEs in dependencies, leaked secrets and anything touching auth or payments. Reports findings with severity and a file reference. Never merges, never rotates keys without a human.",
     scope: ["Vulnerabilities", "CVEs", "Secrets", "Auth and payments diffs"],
@@ -35,7 +33,6 @@ export const orchestratorTemplates: Record<
     label: "Release",
     name: "Release train",
     icon: "rocket",
-    autonomy: "suggest",
     charter:
       "Owns the path to production: deploy checklists, changelogs and rollbacks. Watches error rates after every deploy and proposes a rollback with evidence when a release goes bad. Rollbacks always wait for a human yes.",
     scope: ["Deploys", "Rollbacks", "Changelogs", "Feature flags"],
@@ -45,7 +42,6 @@ export const orchestratorTemplates: Record<
     label: "QA",
     name: "Test health",
     icon: "flask",
-    autonomy: "autonomous",
     charter:
       "Keeps the test suite honest: investigates flaky tests, catches regressions on preview builds and runs end-to-end smoke tests. Adds regression tests for fixed bugs. Never edits production code.",
     scope: ["Flaky tests", "Regressions", "End-to-end", "Coverage"],
@@ -55,7 +51,6 @@ export const orchestratorTemplates: Record<
     label: "Blank",
     name: "",
     icon: "radar",
-    autonomy: "ask",
     charter: "",
     scope: [],
     roleSlugs: [],

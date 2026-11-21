@@ -90,6 +90,8 @@ export interface AgentParticipant {
   /** Own id for orchestrators; the owning orchestrator's id for workers. */
   orchestratorId: string;
   role: string;
+  /** Workers: the agent role they were started from, when it is known. */
+  roleId?: string;
   /** Sandbox VM the worker's session runs in. */
   sandbox?: string;
   /** The worker's session (`/sessions/$sessionId`); absent for orchestrators. */

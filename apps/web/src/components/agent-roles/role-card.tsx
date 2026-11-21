@@ -1,11 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
+import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import {
   harnessName,
   IntegrationList,
   modelName,
   PermissionBadge,
-  RoleAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
@@ -66,7 +66,9 @@ export const RoleCard = ({
           : "No runs yet"}
       </span>
       <span className="ml-auto tabular-nums">
-        Up to {formatUsd(role.budgetPerSessionUsd)} / session
+        {role.budgetPerSessionUsd > 0
+          ? `Up to ${formatUsd(role.budgetPerSessionUsd)} / session`
+          : "No cap"}
       </span>
     </div>
   </Link>

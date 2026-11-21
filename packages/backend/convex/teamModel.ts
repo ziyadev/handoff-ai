@@ -6,11 +6,13 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import { mcpGrantValidator } from "./mcpGrants";
 import { slugify } from "./permissions";
+import { roleColorValidator, roleIconValidator } from "./roleLook";
 import {
   ruleMatchValidator,
   ruleSourceValidator,
   ruleActionValidator as sharedRuleActionValidator,
 } from "./signalModel";
+import { permissionModeValidator } from "./threadModel";
 
 // Shared model for the team: orchestrators (one lead per workspace plus
 // specialists), the agent roles on their teams and the lead's/specialists'
@@ -126,7 +128,13 @@ export const orchestratorEditableFields = {
   icon: orchestratorIconValidator,
   charter: v.string(),
   scope: v.array(v.string()),
-  autonomy: autonomyValidator,
+  /**
+   * Permission mode for the threads it leads, unless a thread overrides it
+   * (threadPermissions.ts). Unset only on legacy rows (see `autonomy`).
+   */
+  defaultPermissionMode: v.optional(permissionModeValidator),
+  /** Legacy (replaced by defaultPermissionMode; migrations.orchestratorAutonomyToMode). */
+  autonomy: v.optional(autonomyValidator),
   modelId: v.string(),
   status: orchestratorStatusValidator,
   perThreadCapUsd: v.number(),
@@ -165,6 +173,9 @@ export const agentRoleEditableFields = {
   permission: rolePermissionValidator,
   approvals: v.array(approvalGateValidator),
   budgetPerSessionUsd: v.number(),
+  /** Avatar icon and colour (roleLook.ts). Unset: the web derives them. */
+  icon: v.optional(roleIconValidator),
+  color: v.optional(roleColorValidator),
 };
 
 export const agentRoleFields = {
@@ -207,7 +218,7 @@ export const orchestratorPatchValidator = v.object({
   icon: v.optional(orchestratorIconValidator),
   charter: v.optional(v.string()),
   scope: v.optional(v.array(v.string())),
-  autonomy: v.optional(autonomyValidator),
+  defaultPermissionMode: v.optional(permissionModeValidator),
   modelId: v.optional(v.string()),
   status: v.optional(orchestratorStatusValidator),
   perThreadCapUsd: v.optional(v.number()),
@@ -242,6 +253,8 @@ export const agentRolePatchValidator = v.object({
   permission: v.optional(rolePermissionValidator),
   approvals: v.optional(v.array(approvalGateValidator)),
   budgetPerSessionUsd: v.optional(v.number()),
+  icon: v.optional(roleIconValidator),
+  color: v.optional(roleColorValidator),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

@@ -13,7 +13,6 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { toast } from "sonner";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { ConnectFlow } from "#/components/harnesses/connect-flow.tsx";
 import { ConnectedPanel } from "#/components/harnesses/connected-panel.tsx";
@@ -68,10 +67,6 @@ const HeroActions = ({
   harness: HarnessWithConnection;
   onConnect: () => void;
 }) => {
-  const notify = useCallback(
-    () => toast.success(`We'll let you know when ${harness.name} is ready.`),
-    [harness.name]
-  );
   const docs = (
     <Button asChild variant="secondary">
       <a href={harness.docsUrl} rel="noopener noreferrer" target="_blank">
@@ -83,7 +78,7 @@ const HeroActions = ({
   if (harness.status === "coming-soon") {
     return (
       <div className="flex flex-wrap gap-2">
-        <Button onClick={notify}>Notify me</Button>
+        <Button disabled>Coming soon</Button>
         {docs}
       </div>
     );

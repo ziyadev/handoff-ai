@@ -87,7 +87,7 @@ export const handoffCatalog = (grant: HandoffGrant): string => {
     "Workspace tools (call them with handoff_call; handoff_search_tools shows a tool's input schema):",
     ...lines,
     writes
-      ? "Reads run at once. A change is previewed on the server and, unless your autonomy and grant let it run, files an approval with a before/after diff; it is applied automatically when someone approves and you're woken with the outcome."
+      ? "Reads run at once. A change is previewed on the server and, unless the thread's permission mode (Bypass permissions) and your grant let it run, files an approval with a before/after diff; it is applied automatically when someone approves and you're woken with the outcome."
       : "Your Handoff grant is read-only: you can look things up but not change the workspace.",
   ].join("\n");
 };

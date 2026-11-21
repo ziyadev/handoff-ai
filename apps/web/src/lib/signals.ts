@@ -19,6 +19,7 @@ import type { OptimisticLocalStore } from "convex/browser";
 import { useAction, useMutation, usePaginatedQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useEffect, useState } from "react";
+import { formatDateTimeValue, formatDateValue } from "#/lib/format-date.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Signals: inbound events from webhooks and vendor integrations, grouped by
@@ -162,17 +163,6 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
 
-const shortDate = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-});
-const dateTime = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 /** "just now", "4m ago", "3h ago", "2d ago", then "Nov 3". */
 export const formatAgo = (epoch: number, now = Date.now()): string => {
   const delta = Math.max(now - epoch, 0);
@@ -188,11 +178,12 @@ export const formatAgo = (epoch: number, now = Date.now()): string => {
   if (delta < WEEK) {
     return `${Math.floor(delta / DAY)}d ago`;
   }
-  return shortDate.format(epoch);
+  return formatDateValue(epoch);
 };
 
 /** "Nov 21, 3:04 PM". */
-export const formatDateTime = (epoch: number): string => dateTime.format(epoch);
+export const formatDateTime = (epoch: number): string =>
+  formatDateTimeValue(epoch);
 
 /** `Date.now()`, refreshed every minute so "4m ago" labels stay current. */
 export const useNow = (): number => {

@@ -121,12 +121,21 @@ const errorText = async (promise: Promise<unknown>): Promise<string> => {
   throw new Error("expected an error");
 };
 
+/** Nobody on call (the seed puts the creator on call): approvals reach everyone at once. */
+const clearOnCall = async () => {
+  for (const row of db.rows("orchestrators") as Row[]) {
+    // biome-ignore lint/performance/noAwaitInLoops: a handful of seeded rows.
+    await db.patch("orchestrators", row._id, { onCallUserId: undefined });
+  }
+};
+
 const createThread = async (as = DANA) => {
   viewer = as;
   const created = await run<{ threadId: string }>(threads.create, {
     title: "Checkout fails",
     brief: "Saved cards fail at checkout.",
   });
+  await clearOnCall();
   return created.threadId;
 };
 

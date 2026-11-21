@@ -1,6 +1,33 @@
 import { cn } from "cn";
+import { createContext, useContext } from "react";
+
+// Keyboard shortcut hints can be switched off (Settings > Preferences). Every
+// Kbd / KbdGroup reads this context, so hiding them needs no per-call-site
+// checks. The app shell provides the user's choice; the keyboard shortcuts
+// dialog re-enables hints for its own subtree since it exists to list them.
+const ShortcutHintsContext = createContext(true);
+
+function ShortcutHintsProvider({
+  visible,
+  children,
+}: {
+  children: React.ReactNode;
+  visible: boolean;
+}) {
+  return (
+    <ShortcutHintsContext.Provider value={visible}>
+      {children}
+    </ShortcutHintsContext.Provider>
+  );
+}
+
+const useShortcutHintsVisible = () => useContext(ShortcutHintsContext);
 
 function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
+  const visible = useShortcutHintsVisible();
+  if (!visible) {
+    return null;
+  }
   return (
     <kbd
       className={cn(
@@ -17,6 +44,10 @@ function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
 }
 
 function KbdGroup({ className, ...props }: React.ComponentProps<"div">) {
+  const visible = useShortcutHintsVisible();
+  if (!visible) {
+    return null;
+  }
   return (
     <kbd
       className={cn("inline-flex items-center gap-1", className)}
@@ -26,4 +57,4 @@ function KbdGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-export { Kbd, KbdGroup };
+export { Kbd, KbdGroup, ShortcutHintsProvider, useShortcutHintsVisible };

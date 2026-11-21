@@ -3,17 +3,25 @@ import type { PermissionMode } from "../convex/threadModel";
 import type { GatedAction } from "../convex/threadPermissions";
 import {
   effectivePermissionMode,
+  orchestratorDefaultMode,
+  PERMISSION_MODE_INFO,
+  PERMISSION_MODE_LABELS,
+  PERMISSION_MODES,
   permissionGate,
   permissionModeForAutonomy,
+  permissionModeRank,
   planModeRefusal,
   roleGateApplies,
   threadPermission,
+  workerPermissionMode,
 } from "../convex/threadPermissions";
 import { FakeDb } from "./fake-db";
 
-// Thread permission modes (threadPermissions.ts): the policy table every tool
-// gate asks, the autonomy fallback for threads without a mode, and the
-// delegate / PR / worker-message gates reading the thread's mode.
+// Permission modes (threadPermissions.ts): one vocabulary for an
+// orchestrator's default and a thread's override; the policy table every
+// tool gate asks; the worker CLI mode; and the delegate / PR / worker-message
+// / MCP gates reading the thread's effective mode (override, else the lead's
+// default, whichever orchestrator acts).
 
 const ACTIONS: GatedAction[] = [
   "delegate",
@@ -90,7 +98,7 @@ describe("permissionGate", () => {
     }
   });
 
-  test("Bypass derived from autonomous autonomy decides like an explicit one", () => {
+  test("Bypass as the lead's default decides like an override", () => {
     // The picker shows the effective mode, so derived or explicit, every
     // mode decides the same (Bypass merges without an approval).
     for (const mode of ACTION_MODES) {
@@ -106,43 +114,76 @@ describe("permissionGate", () => {
   });
 });
 
-describe("effectivePermissionMode", () => {
-  test("without a thread mode, the orchestrator's autonomy decides", () => {
-    expect(permissionModeForAutonomy("suggest")).toBe("default");
-    expect(permissionModeForAutonomy("ask")).toBe("acceptEdits");
-    expect(permissionModeForAutonomy("autonomous")).toBe("bypassPermissions");
-    expect(effectivePermissionMode({}, { autonomy: "suggest" })).toBe(
-      "default"
+describe("mode resolution", () => {
+  test("one vocabulary, ordered least to most permissive", () => {
+    expect([...PERMISSION_MODES]).toEqual([
+      "plan",
+      "default",
+      "acceptEdits",
+      "bypassPermissions",
+    ]);
+    for (const mode of PERMISSION_MODES) {
+      expect(PERMISSION_MODE_LABELS[mode]).toBe(
+        PERMISSION_MODE_INFO[mode].label
+      );
+    }
+    expect(permissionModeRank("plan")).toBeLessThan(
+      permissionModeRank("bypassPermissions")
     );
+  });
+
+  test("without an override, the lead's default mode decides", () => {
+    expect(effectivePermissionMode({}, { defaultPermissionMode: "plan" })).toBe(
+      "plan"
+    );
+    expect(
+      threadPermission({}, { defaultPermissionMode: "bypassPermissions" })
+    ).toEqual({ mode: "bypassPermissions", explicit: false });
     expect(effectivePermissionMode({}, null)).toBe("acceptEdits");
   });
 
-  test("threadPermission says whether the mode was set on the thread", () => {
-    expect(threadPermission({}, { autonomy: "autonomous" })).toEqual({
-      mode: "bypassPermissions",
-      explicit: false,
-    });
+  test("the thread's override wins over the default", () => {
     expect(
       threadPermission(
-        { permissionMode: "bypassPermissions" },
-        { autonomy: "suggest" }
-      )
-    ).toEqual({ mode: "bypassPermissions", explicit: true });
-  });
-
-  test("the thread's mode wins over autonomy", () => {
-    expect(
-      effectivePermissionMode(
         { permissionMode: "plan" },
-        { autonomy: "autonomous" }
+        { defaultPermissionMode: "bypassPermissions" }
       )
-    ).toBe("plan");
+    ).toEqual({ mode: "plan", explicit: true });
     expect(
       effectivePermissionMode(
         { permissionMode: "bypassPermissions" },
-        { autonomy: "suggest" }
+        { defaultPermissionMode: "default" }
       )
     ).toBe("bypassPermissions");
+  });
+
+  test("legacy autonomy reads as the mode it was enforced as", () => {
+    expect(permissionModeForAutonomy("suggest")).toBe("default");
+    expect(permissionModeForAutonomy("ask")).toBe("acceptEdits");
+    expect(permissionModeForAutonomy("autonomous")).toBe("bypassPermissions");
+    expect(orchestratorDefaultMode({ autonomy: "suggest" })).toBe("default");
+    // The new field wins once set.
+    expect(
+      orchestratorDefaultMode({
+        autonomy: "autonomous",
+        defaultPermissionMode: "plan",
+      })
+    ).toBe("plan");
+  });
+
+  test("workers run in the CLI's plan mode only in Plan mode", () => {
+    expect(workerPermissionMode({ mode: "plan", explicit: false })).toBe(
+      "plan"
+    );
+    for (const mode of [
+      "default",
+      "acceptEdits",
+      "bypassPermissions",
+    ] as const) {
+      expect(workerPermissionMode({ mode, explicit: true })).toBe(
+        "bypassPermissions"
+      );
+    }
   });
 });
 
@@ -157,13 +198,13 @@ const ORG = "org_1";
 let db: FakeDb;
 
 const seed = async (
-  autonomy: "ask" | "autonomous" | "suggest",
+  defaultPermissionMode: PermissionMode,
   permissionMode?: PermissionMode
 ) => {
   const orchestratorId = await db.insert("orchestrators", {
     organizationId: ORG,
     isLead: true,
-    autonomy,
+    defaultPermissionMode,
     slug: "handoff",
   });
   const threadId = await db.insert("threads", {
@@ -209,7 +250,7 @@ const seed = async (
     kind: "worker",
     sessionId: readerSession,
   });
-  return { threadId, fixer };
+  return { threadId, fixer, orchestratorId };
 };
 
 beforeEach(() => {
@@ -218,7 +259,7 @@ beforeEach(() => {
 
 describe("gates read the thread's mode", () => {
   test("delegate: Plan mode allows only read-only roles", async () => {
-    const { threadId } = await seed("autonomous", "plan");
+    const { threadId } = await seed("bypassPermissions", "plan");
     const fixer = await run<{ policy: string; refusal?: string }>(
       context.delegateGate,
       { threadId, role: "fixer" }
@@ -232,8 +273,8 @@ describe("gates read the thread's mode", () => {
     expect(research.policy).toBe("allow");
   });
 
-  test("delegate: no thread mode falls back to the autonomy", async () => {
-    const { threadId: suggest } = await seed("suggest");
+  test("delegate: no override follows the lead's default", async () => {
+    const { threadId: suggest } = await seed("default");
     expect(
       (
         await run<{ policy: string }>(context.delegateGate, {
@@ -242,7 +283,7 @@ describe("gates read the thread's mode", () => {
         })
       ).policy
     ).toBe("approval");
-    const { threadId: ask } = await seed("ask");
+    const { threadId: ask } = await seed("acceptEdits");
     expect(
       (
         await run<{ policy: string }>(context.delegateGate, {
@@ -254,7 +295,7 @@ describe("gates read the thread's mode", () => {
   });
 
   test("message_worker: Plan mode refuses workers that can edit", async () => {
-    const { threadId } = await seed("ask", "plan");
+    const { threadId } = await seed("acceptEdits", "plan");
     expect(
       await run<string | null>(context.workerMessageGate, {
         threadId,
@@ -270,7 +311,7 @@ describe("gates read the thread's mode", () => {
   });
 
   test("pull requests: Plan refuses, Bypass skips approval and the role's pr-ready gate", async () => {
-    const { threadId: plan } = await seed("autonomous", "plan");
+    const { threadId: plan } = await seed("bypassPermissions", "plan");
     expect(
       await run<{ error?: string }>(context.pullRequestGate, {
         threadId: plan,
@@ -287,7 +328,7 @@ describe("gates read the thread's mode", () => {
         agentKey: "fixer",
       })
     ).toMatchObject({ needsApproval: false, roleGate: false });
-    const { threadId: derived } = await seed("autonomous");
+    const { threadId: derived } = await seed("bypassPermissions");
     expect(
       await run(context.pullRequestGate, {
         threadId: derived,
@@ -295,7 +336,7 @@ describe("gates read the thread's mode", () => {
         forReady: false,
       })
     ).toMatchObject({ needsApproval: false, roleGate: false });
-    const { threadId: accepting } = await seed("suggest", "acceptEdits");
+    const { threadId: accepting } = await seed("default", "acceptEdits");
     expect(
       await run(context.pullRequestGate, {
         threadId: accepting,
@@ -309,12 +350,103 @@ describe("gates read the thread's mode", () => {
         agentKey: "fixer",
       })
     ).toMatchObject({ needsApproval: false, roleGate: false });
-    const { threadId: accept } = await seed("autonomous", "acceptEdits");
+    const { threadId: accept } = await seed("bypassPermissions", "acceptEdits");
     expect(
       await run(context.pullRequestGate, {
         threadId: accept,
         agentKey: "fixer",
       })
     ).toMatchObject({ needsApproval: true });
+  });
+});
+
+describe("gates resolve against the lead, whoever acts", () => {
+  const addSpecialist = async (
+    threadId: string,
+    defaultPermissionMode: PermissionMode
+  ) => {
+    const specialistId = await db.insert("orchestrators", {
+      organizationId: ORG,
+      isLead: false,
+      defaultPermissionMode,
+      slug: "security",
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      key: "security",
+      kind: "orchestrator",
+      orchestratorId: specialistId,
+    });
+  };
+
+  test("a specialist's own default never loosens the thread's mode", async () => {
+    const { threadId } = await seed("default");
+    await addSpecialist(threadId, "bypassPermissions");
+    expect(
+      await run(context.pullRequestGate, {
+        threadId,
+        agentKey: "fixer",
+        actorKey: "security",
+      })
+    ).toMatchObject({ needsApproval: true, roleGate: true });
+  });
+
+  test("a specialist's own Plan default never blocks the thread's mode", async () => {
+    const { threadId } = await seed("bypassPermissions");
+    await addSpecialist(threadId, "plan");
+    expect(
+      await run<string | null>(context.workerMessageGate, {
+        threadId,
+        workerKey: "fixer",
+        actorKey: "security",
+      })
+    ).toBeNull();
+  });
+
+  test("merge: Plan refuses, Ask needs an approval, Bypass doesn't", async () => {
+    const merge = await import("../convex/orchestratorMerge");
+    const policyOf = async (
+      mode: PermissionMode,
+      override?: PermissionMode
+    ) => {
+      const { threadId } = await seed(mode, override);
+      const gate = await run<{ policy?: string }>(merge.mergeGate, {
+        threadId,
+        agentKey: "fixer",
+      });
+      return gate.policy;
+    };
+    expect(await policyOf("plan")).toBe("refuse");
+    expect(await policyOf("bypassPermissions", "default")).toBe("approval");
+    expect(await policyOf("acceptEdits")).toBe("approval");
+    expect(await policyOf("plan", "bypassPermissions")).toBe("allow");
+  });
+
+  test("MCP writes: Plan refuses, Auto-accept asks, Bypass runs", async () => {
+    const mcp = await import("../convex/orchestratorMcp");
+    const gateOf = async (mode: PermissionMode) => {
+      const { threadId } = await seed(mode);
+      return await run<{ autonomous: boolean; planMode?: boolean }>(
+        mcp.writeGate,
+        {
+          threadId,
+          bridgedName: "mcp__linear__save_issue",
+          integrationId: "linear",
+          name: "save_issue",
+        }
+      );
+    };
+    expect(await gateOf("plan")).toMatchObject({
+      autonomous: false,
+      planMode: true,
+    });
+    expect(await gateOf("acceptEdits")).toMatchObject({
+      autonomous: false,
+      planMode: false,
+    });
+    expect(await gateOf("bypassPermissions")).toMatchObject({
+      autonomous: true,
+      planMode: false,
+    });
   });
 });

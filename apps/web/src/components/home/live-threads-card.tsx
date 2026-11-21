@@ -10,6 +10,7 @@ import {
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
 import { ParticipantStack } from "#/components/home/home-avatars.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -25,10 +26,9 @@ const MAX_ROWS = 4;
 
 const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
   <li>
-    <Link
+    <ThreadLink
       className="border-divider hover:bg-surface-2 focus-visible:bg-surface-2 flex flex-col gap-1.5 border-t px-3.5 py-2.5 transition-colors outline-none"
-      params={{ threadId: thread.id }}
-      to="/threads/$threadId"
+      threadId={thread.id}
     >
       <span className="flex min-w-0 items-center gap-2">
         <span
@@ -79,7 +79,7 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
           <span className="shrink-0 tabular-nums">{thread.cost}</span>
         </span>
       </span>
-    </Link>
+    </ThreadLink>
   </li>
 );
 

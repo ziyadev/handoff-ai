@@ -3,6 +3,7 @@ import { LIVE_HARNESS_IDS } from "../harnessProtocol";
 import { MATCH_FIELDS, MATCH_OPS, SIGNAL_SOURCE_KINDS } from "../signalModel";
 import { ORCHESTRATOR_ICONS } from "../teamModel";
 import { THREAD_STATUSES } from "../threadModel";
+import { PERMISSION_MODES } from "../threadPermissions";
 
 // Shared zod pieces for tool inputs (readable refs, enums mirrored from the
 // Convex validators). Descriptions are short: they're sent to models.
@@ -44,7 +45,7 @@ export const approvalGateEnum = z.enum([
   "prod-queries",
   "pr-ready",
 ]);
-export const autonomyEnum = z.enum(["suggest", "ask", "autonomous"]);
+export const permissionModeEnum = z.enum(PERMISSION_MODES);
 export const orchestratorStatusEnum = z.enum(["online", "paused"]);
 export const iconEnum = z.enum(ORCHESTRATOR_ICONS);
 export const threadStatusEnum = z.enum(THREAD_STATUSES);

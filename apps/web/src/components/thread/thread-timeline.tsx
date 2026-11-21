@@ -1,3 +1,4 @@
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -27,6 +28,10 @@ import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
 import { liveOf } from "#/components/thread/live-activity.tsx";
+import {
+  MessageAttachments,
+  ThreadAttachmentsProvider,
+} from "#/components/thread/message-attachments.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   ApprovalCard,
@@ -472,6 +477,7 @@ const TimelineItem = ({
             className="text-base leading-[1.55] [overflow-wrap:anywhere]"
             text={item.body}
           />
+          <MessageAttachments activityId={item.id} />
         </Authored>
       );
     case "delegation":
@@ -679,32 +685,39 @@ const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => {
 
 export const ThreadTimeline = ({
   activities,
+  threadId,
   ...rest
-}: Omit<TimelineItemProps, "item"> & { activities: Activity[] }) => {
+}: Omit<TimelineItemProps, "item"> & {
+  activities: Activity[];
+  /** Loads the messages' attachments (message-attachments.tsx). */
+  threadId?: Id<"threads">;
+}) => {
   const context = useMemo(() => handoffContext(activities), [activities]);
   const { drafts, settled } = useDraftReplies(rest.byId, activities);
   return (
-    <ol aria-label="Thread activity" className="flex flex-col">
-      {activities.map((item) => (
-        <li
-          className={cn(
-            "rounded-lg",
-            !settled.has(item.id) && "animate-rise-in"
-          )}
-          data-activity-id={item.id}
-          key={item.clientKey ?? item.id}
-        >
-          <TimelineItem context={context} item={item} {...rest} />
-        </li>
-      ))}
-      {drafts.map((draft) => (
-        <li
-          className="animate-rise-in rounded-lg"
-          key={`draft:${draft.agent.id}`}
-        >
-          <DraftMessage byId={rest.byId} draft={draft} />
-        </li>
-      ))}
-    </ol>
+    <ThreadAttachmentsProvider threadId={threadId}>
+      <ol aria-label="Thread activity" className="flex flex-col">
+        {activities.map((item) => (
+          <li
+            className={cn(
+              "rounded-lg",
+              !settled.has(item.id) && "animate-rise-in"
+            )}
+            data-activity-id={item.id}
+            key={item.clientKey ?? item.id}
+          >
+            <TimelineItem context={context} item={item} {...rest} />
+          </li>
+        ))}
+        {drafts.map((draft) => (
+          <li
+            className="animate-rise-in rounded-lg"
+            key={`draft:${draft.agent.id}`}
+          >
+            <DraftMessage byId={rest.byId} draft={draft} />
+          </li>
+        ))}
+      </ol>
+    </ThreadAttachmentsProvider>
   );
 };

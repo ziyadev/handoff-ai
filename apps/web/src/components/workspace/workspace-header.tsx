@@ -49,6 +49,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import { SessionSwitcher } from "#/components/workspace/session-switcher.tsx";
+import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import {
   BUSY_REASON,
   canOfferRemoteControl,
@@ -177,7 +178,8 @@ const WorkspaceMenu = ({
     canOfferRemoteControl(remote) && !isRemoteLive(remote.remoteControl);
   const remoteLocked = isRemoteLive(remote.remoteControl);
   const [confirming, setConfirming] = useState(false);
-  const askToStop = useCallback(() => setConfirming(true), []);
+  const ask = useCallback(() => setConfirming(true), []);
+  const askToStop = useAskOrRun(ask, onStop);
   return (
     <>
       <DropdownMenu>

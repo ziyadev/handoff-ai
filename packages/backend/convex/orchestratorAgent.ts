@@ -1,11 +1,12 @@
 import { Agent, createThread } from "@convex-dev/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import type { StepResult, ToolSet } from "ai";
+import type { ModelMessage, StepResult, ToolSet } from "ai";
 import { hasToolCall, isStepCount } from "ai";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { env } from "./_generated/server";
+import { withAttachments } from "./attachments";
 import type { TurnSetup } from "./orchestratorContext";
 import type { HandoffAccess } from "./orchestratorHandoff";
 import type { HistoryStats } from "./orchestratorHistory";
@@ -45,7 +46,7 @@ import {
 } from "./orchestratorPrompt";
 import type { ToolScope } from "./orchestratorTools";
 import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
-import type { ReasoningEffort } from "./threadModel";
+import type { ReasoningEffort, WakePayload } from "./threadModel";
 import {
   checkOrchestratorMessage,
   clampSummary,
@@ -468,7 +469,7 @@ const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined => {
 export const runOrchestratorTurn = async (
   ctx: ActionCtx,
   threadId: Id<"threads">,
-  events: readonly TurnEvent[],
+  events: readonly (TurnEvent & { payload?: WakePayload })[],
   agentKey?: string
 ): Promise<void> => {
   const setup = await loadSetup(ctx, threadId, agentKey);
@@ -601,7 +602,7 @@ export const runOrchestratorTurn = async (
     },
   });
   try {
-    const generate = async (prompt: string) => {
+    const generate = async (prompt: string | ModelMessage[]) => {
       // Streamed so the reply can be shown as it's written; the stream's own
       // errors (an error part, an abort) are rethrown like generateText's.
       let streamError: { error: unknown } | undefined;
@@ -672,7 +673,16 @@ export const runOrchestratorTurn = async (
       return { steps, text };
     };
     await showStep("thinking", LIVE_START_LABEL);
-    const first = await generate(formatEvents(events, now));
+    // [attachments] files on the waking messages (attachments.ts).
+    const first = await generate(
+      await withAttachments(
+        ctx,
+        threadId,
+        events,
+        formatEvents(events, now),
+        slug
+      )
+    );
     const steps = [...first.steps];
     let { text } = first;
     if (isIdleTurn(scope.turn)) {

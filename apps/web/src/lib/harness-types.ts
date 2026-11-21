@@ -18,7 +18,7 @@ export type HarnessRuntime = "local" | "cloud";
  *   prompt before it is stored.
  * - `device-code`: Codex + ChatGPT device code (parked, coming soon).
  *
- * Not live yet (drawn by the preview client in harnesses-mock.ts):
+ * Declared for coming-soon harnesses only (no sign-in flow exists yet):
  * - `oauth`: subscription sign-in through the vendor (ChatGPT, Claude, Google).
  * - `api-key`: a vendor API key, validated server-side and stored encrypted.
  * - `cli`: the vendor CLI is already signed in; `handoff login` links it.
@@ -214,11 +214,6 @@ export const isLoginFinished = (status: LoginStatus) =>
   status === "error" ||
   status === "expired" ||
   status === "cancelled";
-
-/** Scheme the mock client uses; such URLs are drawn in-app, not opened. */
-export const MOCK_URL_PREFIX = "mock://authorize/";
-export const isMockAuthorizationUrl = (url: string) =>
-  url.startsWith(MOCK_URL_PREFIX);
 
 export type HarnessErrorCode =
   | "invalid-key"

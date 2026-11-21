@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftRightIcon,
-  HandIcon,
   InboxIcon,
   KeyboardIcon,
   LinkIcon,
@@ -22,9 +21,10 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { useCallback, useMemo } from "react";
+import { toast } from "sonner";
 import { LogoMark } from "#/components/brand/logo.tsx";
 import type { NavIcon } from "#/components/nav-items.ts";
-import { goTargets, notBuiltYet } from "#/components/nav-items.ts";
+import { goTargets } from "#/components/nav-items.ts";
 import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
@@ -40,12 +40,17 @@ import {
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
-import type { ThreadStatus } from "#/lib/mock-data.ts";
-import { useOrchestrators } from "#/lib/mock-orchestrator-store.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
+import {
+  useCanManageTeam,
+  useOrchestrators,
+  useSetOrchestratorStatus,
+} from "#/lib/team.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
+import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { threadListQuery, threadParam } from "#/lib/threads.ts";
+import { setActiveWorkspace, workspacesQuery } from "#/lib/workspace.ts";
 
 // The palette's entries live in one source (DESIGN.md 8.7) so the global ⌘K
 // dialog and the Home composer's inline results (DESIGN.md 12) never drift.
@@ -97,9 +102,38 @@ export const usePaletteGroups = ({
   const { setPreference } = useThemePreference();
   const { selectTheme } = useAppearanceSettings();
   const { toggleSidebar } = useSidebar();
-  const orchestrators = useOrchestrators();
+  const { orchestrators } = useOrchestrators();
+  const canManageTeam = useCanManageTeam();
+  const setOrchestratorStatus = useSetOrchestratorStatus();
+  const { data: workspaces } = useQuery(workspacesQuery);
   const { sessions } = useWorkspaceSessions();
   const { data: threads } = useQuery(threadListQuery);
+  const activeOrchestrators = useMemo(
+    () => orchestrators.filter((item) => item.status === "online"),
+    [orchestrators]
+  );
+
+  const pauseAll = useCallback(async () => {
+    try {
+      await Promise.all(
+        activeOrchestrators.map((item) =>
+          setOrchestratorStatus({ id: item._id, status: "paused" })
+        )
+      );
+      toast.success("Orchestrators paused");
+    } catch {
+      toast.error("Couldn't pause every orchestrator");
+    }
+  }, [activeOrchestrators, setOrchestratorStatus]);
+
+  const copyWorkspaceUrl = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      toast.success("Workspace URL copied");
+    } catch {
+      toast.error("Couldn't copy the workspace URL");
+    }
+  }, []);
 
   return useMemo(
     () => [
@@ -113,13 +147,6 @@ export const usePaletteGroups = ({
             icon: SquarePenIcon,
             keys: ["C"],
             run: onNewThread,
-          },
-          {
-            id: "hand-off-selected",
-            label: "Hand off selected thread to…",
-            icon: HandIcon,
-            keys: ["H"],
-            run: () => notBuiltYet("Hand off thread"),
           },
           {
             id: "open-inbox",
@@ -156,12 +183,16 @@ export const usePaletteGroups = ({
         id: "agents",
         heading: "Agents",
         items: [
-          {
-            id: "pause-agents",
-            label: "Pause all my agents",
-            icon: PauseIcon,
-            run: () => notBuiltYet("Pause all my agents"),
-          },
+          ...(canManageTeam && activeOrchestrators.length > 0
+            ? [
+                {
+                  id: "pause-agents",
+                  label: "Pause all orchestrators",
+                  icon: PauseIcon,
+                  run: pauseAll,
+                },
+              ]
+            : []),
           {
             id: "create-orchestrator",
             label: "Create orchestrator",
@@ -171,7 +202,7 @@ export const usePaletteGroups = ({
               navigate({ to: "/orchestrators", search: { new: true } }),
           },
           ...orchestrators.map((orchestrator) => ({
-            id: `orchestrator-${orchestrator.id}`,
+            id: `orchestrator-${orchestrator._id}`,
             label: `Open orchestrator: ${orchestrator.name}`,
             icon: orchestrator.isLead
               ? LogoMark
@@ -243,13 +274,16 @@ export const usePaletteGroups = ({
         id: "workspace",
         heading: "Workspace",
         items: [
-          {
-            id: "switch-workspace",
-            label: "Switch workspace…",
-            icon: ArrowLeftRightIcon,
-            keys: ["⌘⌃1–9"],
-            run: () => notBuiltYet("Switch workspace…"),
-          },
+          ...(workspaces ?? [])
+            .filter((item) => !item.isActive)
+            .map((item) => ({
+              id: `switch-workspace-${item.id}`,
+              label: `Switch workspace: ${item.name}`,
+              icon: ArrowLeftRightIcon,
+              run: () => {
+                setActiveWorkspace(item.id);
+              },
+            })),
           {
             id: "members",
             label: "Members",
@@ -260,7 +294,7 @@ export const usePaletteGroups = ({
             id: "copy-workspace-url",
             label: "Copy workspace URL",
             icon: LinkIcon,
-            run: () => notBuiltYet("Copy workspace URL"),
+            run: copyWorkspaceUrl,
           },
         ],
       },
@@ -325,15 +359,20 @@ export const usePaletteGroups = ({
       },
     ],
     [
+      activeOrchestrators.length,
+      canManageTeam,
+      copyWorkspaceUrl,
       navigate,
       onNewThread,
       orchestrators,
       onOpenShortcuts,
+      pauseAll,
       selectTheme,
       sessions,
       setPreference,
       threads,
       toggleSidebar,
+      workspaces,
     ]
   );
 };

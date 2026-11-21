@@ -100,6 +100,13 @@ export const deleteForUser = internalMutation({
     if (row) {
       await ctx.db.delete("userPreferences", row._id);
     }
+    const digest = await ctx.db
+      .query("inboxDigests")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (digest) {
+      await ctx.db.delete("inboxDigests", digest._id);
+    }
     return null;
   },
 });

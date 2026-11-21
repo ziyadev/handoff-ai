@@ -160,7 +160,9 @@ describe("buildTurnContext", () => {
     const text = buildTurnContext(baseContext());
     expect(text).toContain('Thread HND-7 "Checkout crash". Status In progress');
     expect(text).toContain("You are @handoff");
-    expect(text).toContain("Permission mode: Auto-accept edits.");
+    expect(text).toContain(
+      "Permission mode: Auto-accept edits (the lead's default)."
+    );
     expect(text).toContain("request_approval before opening a pull request");
     expect(text).toContain("$2.50 of $10.00 spent, $7.50 left");
     expect(text).toContain("- investigator (Investigator)");
@@ -193,7 +195,7 @@ describe("buildTurnContext", () => {
     expect(lines.at(-1)?.endsWith("…")).toBe(true);
   });
 
-  test("Ask before edits asks before delegating; Plan mode says no side effects", () => {
+  test("Ask before acting asks before delegating; Plan mode says no side effects", () => {
     const context = baseContext();
     const text = buildTurnContext({
       ...context,
@@ -202,7 +204,9 @@ describe("buildTurnContext", () => {
         permission: { mode: "default", explicit: true },
       },
     });
-    expect(text).toContain("Permission mode: Ask before edits.");
+    expect(text).toContain(
+      "Permission mode: Ask before acting (set on this thread)."
+    );
     expect(text).toContain(
       "Before you delegate any work, call request_approval"
     );
@@ -213,10 +217,12 @@ describe("buildTurnContext", () => {
         permission: { mode: "plan", explicit: true },
       },
     });
-    expect(plan).toContain("Permission mode: Plan mode. no side effects");
+    expect(plan).toContain(
+      "Permission mode: Plan mode (set on this thread). no side effects"
+    );
   });
 
-  test("Bypass, explicit or from autonomy, merges without asking", () => {
+  test("Bypass, overridden or the lead's default, merges without asking", () => {
     const context = baseContext();
     for (const explicit of [false, true]) {
       const text = buildTurnContext({

@@ -22,11 +22,16 @@ export const pulseWindowStart = (now: number = Date.now()): number => {
   return start.getTime();
 };
 
-export const pulseQuery = (since: number) =>
-  convexQuery(api.home.pulse, { since });
+/** This UTC month, `YYYY-MM` (the orchestrators' monthly caps reset with it). */
+export const currentMonth = (now: number = Date.now()): string =>
+  new Date(now).toISOString().slice(0, 7);
 
-/** The "This week" numbers for the active workspace. */
+export const pulseQuery = (since: number, month?: string) =>
+  convexQuery(api.home.pulse, month ? { since, month } : { since });
+
+/** The "This week" numbers (and this month's budget) for the active workspace. */
 export const usePulse = () => {
   const [since] = useState(pulseWindowStart);
-  return useQuery(pulseQuery(since));
+  const [month] = useState(currentMonth);
+  return useQuery(pulseQuery(since, month));
 };

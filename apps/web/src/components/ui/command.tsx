@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Kbd } from "#/components/ui/kbd.tsx";
 
 // Recipes from DESIGN.md 5.14 (command palette).
 
@@ -79,7 +80,7 @@ function CommandInput({
         data-slot="command-input"
         {...props}
       />
-      <kbd>Esc</kbd>
+      <Kbd>Esc</Kbd>
     </div>
   );
 }

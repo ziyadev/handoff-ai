@@ -4,6 +4,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { threadLiveRows, workspaceLiveRows } from "./agentLive";
+import {
+  attachmentLinks,
+  attachmentNote,
+  linkAttachments,
+} from "./attachments";
 import { memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
@@ -77,6 +82,7 @@ import {
 } from "./threadOps";
 import {
   effectivePermissionMode,
+  orchestratorDefaultMode,
   PERMISSION_MODE_LABELS,
 } from "./threadPermissions";
 import { clearTyping } from "./threadPresence";
@@ -243,6 +249,16 @@ const humanParticipants = async (
   return ids;
 };
 
+/** The thread's effective mode, its lead's default and whether it's overridden. */
+const permissionFields = async (ctx: QueryCtx, thread: Doc<"threads">) => {
+  const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+  return {
+    permissionMode: effectivePermissionMode(thread, lead),
+    defaultPermissionMode: orchestratorDefaultMode(lead),
+    permissionModeOverridden: thread.permissionMode !== undefined,
+  };
+};
+
 /** One thread by key (`HND-12`) or id, with its agents and human participants. */
 export const get = query({
   args: { key: v.optional(v.string()), id: v.optional(v.id("threads")) },
@@ -253,10 +269,14 @@ export const get = query({
       agents: v.array(schema.doc("threadAgents")),
       humans: v.array(humanValidator),
       /**
-       * The permission mode the lead's tools enforce: the thread's own, else
-       * the one matching the lead's autonomy (threadPermissions.ts).
+       * The permission mode every gate enforces: the thread's override, else
+       * the lead's default (threadPermissions.ts).
        */
       permissionMode: permissionModeValidator,
+      /** The lead's default mode (what the thread follows without an override). */
+      defaultPermissionMode: permissionModeValidator,
+      /** True when people overrode the mode on this thread. */
+      permissionModeOverridden: v.boolean(),
       /** The viewer's participant id (`user:<userId>`). */
       viewerKey: v.string(),
     })
@@ -292,10 +312,7 @@ export const get = query({
         image: member.image,
         isYou: member.userId === actor.userId,
       })),
-      permissionMode: effectivePermissionMode(
-        thread,
-        await ctx.db.get("orchestrators", thread.leadOrchestratorId)
-      ),
+      ...(await permissionFields(ctx, thread)),
       viewerKey: userKey(actor.userId),
     };
   },
@@ -501,6 +518,8 @@ export const createManualThread = async (
     title: string;
     /** The composer's permission mode; omitted = from the lead's autonomy. */
     permissionMode?: PermissionMode;
+    /** The creator's uploads (attachments.register), sent with the brief. */
+    attachmentIds?: readonly Id<"threadAttachments">[];
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -540,22 +559,33 @@ export const createManualThread = async (
     kind: "opened",
     text: "opened the thread",
   });
-  if (brief) {
-    await insertActivity(ctx, thread, {
+  const attachmentIds = args.attachmentIds ?? [];
+  let briefId: Id<"threadActivities"> | undefined;
+  let attached: Doc<"threadAttachments">[] = [];
+  if (brief || attachmentIds.length > 0) {
+    briefId = await insertActivity(ctx, thread, {
       type: "message",
       authorKey: author.key,
       authorId: author.key,
       body: brief,
     });
+    attached = await linkAttachments(
+      ctx,
+      actor,
+      thread,
+      briefId,
+      attachmentIds
+    );
   }
   const key = threadKey(thread.number);
   if (specialist) {
+    const task = brief ? `${title}\n\n${brief}` : title;
     await handOffToSpecialist(ctx, thread, specialist, {
       fromKey: author.key,
       fromName: author.name,
       model,
       reason: `${author.name} picked ${specialist.name} when opening the thread`,
-      task: brief ? `${title}\n\n${brief}` : title,
+      task: `${task}${await attachmentLinks(ctx, attached)}`,
     });
     // The lead joined but has nothing to do until the specialist reports.
     await settleLead(ctx, await reloadThread(ctx, thread._id));
@@ -563,8 +593,11 @@ export const createManualThread = async (
   }
   await wakeOrchestrator(ctx, thread._id, {
     kind: "thread-created",
-    text: `${author.name} opened ${key} "${title}"${brief ? `: ${brief}` : "."}`,
-    payload: { userId: actor.userId },
+    text: `${author.name} opened ${key} "${title}"${brief ? `: ${brief}` : "."}${attachmentNote(attached)}`,
+    payload: {
+      userId: actor.userId,
+      ...(briefId && attached.length > 0 ? { activityId: briefId } : {}),
+    },
   });
   return { threadId: thread._id, key };
 };
@@ -584,6 +617,7 @@ export const create = mutation({
     modelId: v.optional(v.string()),
     effort: v.optional(reasoningEffortValidator),
     permissionMode: v.optional(permissionModeValidator),
+    attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
   handler: async (ctx, args) => {
@@ -687,17 +721,21 @@ const noteHumans = async (
  * (kept for older clients).
  */
 export const sendMessage = mutation({
-  args: { threadId: v.id("threads"), body: v.string() },
+  args: {
+    threadId: v.id("threads"),
+    body: v.string(),
+    attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
+  },
   returns: v.object({
     activityId: v.id("threadActivities"),
     forwardedTo: v.array(v.string()),
     wokeOrchestrator: v.boolean(),
   }),
-  handler: async (ctx, { threadId, body }) => {
+  handler: async (ctx, { threadId, body, attachmentIds = [] }) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
     const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
-    if (text.length === 0) {
+    if (text.length === 0 && attachmentIds.length === 0) {
       throw threadError("invalid", "Write a message first.");
     }
     const author = userKey(actor.userId);
@@ -707,6 +745,13 @@ export const sendMessage = mutation({
       authorId: author,
       body: text,
     });
+    const attached = await linkAttachments(
+      ctx,
+      actor,
+      thread,
+      activityId,
+      attachmentIds
+    );
     // Sent: no longer typing (else the typing hold would delay this wake).
     await clearTyping(ctx, thread._id, actor.userId);
     const handles = parseMentions(text);
@@ -725,7 +770,7 @@ export const sendMessage = mutation({
         await wakeOrchestrator(ctx, thread._id, {
           agentKey: target.agentKey,
           kind: "human-message",
-          text: mentionWakeText(who, text, target.workers),
+          text: `${mentionWakeText(who, text, target.workers)}${attachmentNote(attached)}`,
           payload: {
             activityId,
             userId: actor.userId,
@@ -929,29 +974,40 @@ export const moveThreadStatus = async (
 };
 
 /**
- * Sets the thread's permission mode (the composer's picker). The next
- * orchestrator turn and every tool gate read it; a change of the effective
- * mode posts a small status event. No wake: nothing to do until the next
- * message or event.
+ * Sets the thread's permission mode (the composer's picker): a mode always
+ * persists as the thread's override, even one equal to the lead's default;
+ * `null` drops the override so the thread follows the lead's default again.
+ * The next orchestrator turn, every tool gate and every later worker turn
+ * read it; a change of the effective mode posts a small status event. No
+ * wake: nothing to do until the next message or event.
  */
 export const setPermissionMode = mutation({
-  args: { threadId: v.id("threads"), mode: permissionModeValidator },
+  args: {
+    threadId: v.id("threads"),
+    mode: v.union(permissionModeValidator, v.null()),
+  },
   returns: v.null(),
   handler: async (ctx, { threadId, mode }) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
-    if (thread.permissionMode === mode) {
+    if ((thread.permissionMode ?? null) === mode) {
       return null;
     }
-    await requirePermissionModeSetter(ctx, mode);
     const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
     const before = effectivePermissionMode(thread, lead);
-    await ctx.db.patch("threads", thread._id, { permissionMode: mode });
-    if (before !== mode) {
+    const after = mode ?? orchestratorDefaultMode(lead);
+    await requirePermissionModeSetter(ctx, after);
+    await ctx.db.patch("threads", thread._id, {
+      permissionMode: mode ?? undefined,
+    });
+    if (before !== after) {
       await postEvent(ctx, thread, {
         actorId: userKey(actor.userId),
         kind: "status",
-        text: `switched to ${PERMISSION_MODE_LABELS[mode]}`,
+        text:
+          mode === null
+            ? `switched back to the default, ${PERMISSION_MODE_LABELS[after]}`
+            : `switched to ${PERMISSION_MODE_LABELS[after]}`,
       });
     }
     return null;

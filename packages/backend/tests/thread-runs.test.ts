@@ -39,6 +39,8 @@ mock.module("../convex/github", () => ({
 }));
 
 const sent: Record<string, unknown>[] = [];
+/** Whether the (fake) runtime reports plan-mode support. */
+let runtimeHasPlan = true;
 const realWorker = await import("../convex/harnessWorker");
 mock.module("../convex/harnessWorker", () => ({
   ...realWorker,
@@ -46,12 +48,26 @@ mock.module("../convex/harnessWorker", () => ({
     sent.push({ ...identity, ...run });
     return Promise.resolve();
   },
+  requirePlanModeSupport: () =>
+    runtimeHasPlan
+      ? Promise.resolve()
+      : Promise.reject(
+          new realWorker.WorkerError("no plan mode", { code: "internal" })
+        ),
 }));
 
+const mcpPlanFlags: (boolean | undefined)[] = [];
 const realWorkerMcp = await import("../convex/workerMcp");
 mock.module("../convex/workerMcp", () => ({
   ...realWorkerMcp,
-  workerMcpForSession: () => Promise.resolve({ servers: [], names: [] }),
+  workerMcpForSession: (
+    _ctx: unknown,
+    _sessionId: unknown,
+    options?: { plan?: boolean }
+  ) => {
+    mcpPlanFlags.push(options?.plan);
+    return Promise.resolve({ servers: [], names: [] });
+  },
 }));
 
 const threadRuns = await import("../convex/threadRuns");
@@ -115,6 +131,8 @@ beforeEach(() => {
   minted.length = 0;
   sent.length = 0;
   mintFails = false;
+  runtimeHasPlan = true;
+  mcpPlanFlags.length = 0;
 });
 
 describe("messageRun git token", () => {
@@ -164,5 +182,64 @@ describe("messageRun git token", () => {
     expect(sent).toHaveLength(2);
     expect(sent.every((body) => !("gitToken" in body))).toBe(true);
     expect(mutations).toEqual([]);
+  });
+});
+
+describe("messageRun worker permission mode", () => {
+  const seedThread = async (
+    threadMode: "acceptEdits" | "bypassPermissions" | "default" | "plan" | null,
+    leadDefault: "acceptEdits" | "plan"
+  ) => {
+    const leadId = await db.insert("orchestrators", {
+      isLead: true,
+      defaultPermissionMode: leadDefault,
+    });
+    const threadId = await db.insert("threads", {
+      number: 1,
+      title: "Checkout crash",
+      leadOrchestratorId: leadId,
+      ...(threadMode ? { permissionMode: threadMode } : {}),
+    });
+    const sessionId = await seed("edit-code");
+    await db.patch("sessions", sessionId, {
+      threadId,
+      agentKey: "fixer",
+      task: "Fix the crash",
+    });
+    return sessionId;
+  };
+
+  test("every turn carries the thread's mode as the worker CLI runs it", async () => {
+    await message(await seedThread("plan", "acceptEdits"));
+    await message(await seedThread(null, "plan"));
+    await message(await seedThread(null, "acceptEdits"));
+    await message(await seedThread("default", "plan"));
+    await message(await seedThread("bypassPermissions", "plan"));
+    expect(sent.map((body) => body.permissionMode)).toEqual([
+      "plan",
+      "plan",
+      "bypassPermissions",
+      "bypassPermissions",
+      "bypassPermissions",
+    ]);
+    // Plan turns get read-only integration tools only.
+    expect(mcpPlanFlags).toEqual([true, true, false, false, false]);
+  });
+
+  test("a runtime without plan mode never gets a Plan-mode turn (fail closed)", async () => {
+    runtimeHasPlan = false;
+    await message(await seedThread("plan", "acceptEdits"));
+    expect(sent).toEqual([]);
+    expect(mutations).toEqual(["threadRuns:noteDeliveryFailure"]);
+    // Other modes don't need it.
+    await message(await seedThread("acceptEdits", "plan"));
+    expect(sent.map((body) => body.permissionMode)).toEqual([
+      "bypassPermissions",
+    ]);
+  });
+
+  test("a session whose thread is gone runs read-only", async () => {
+    await message(await seed("edit-code"));
+    expect(sent[0]?.permissionMode).toBe("plan");
   });
 });

@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
+  CircleAlertIcon,
   EllipsisIcon,
   EyeIcon,
+  HistoryIcon,
   PauseCircleIcon,
   PauseIcon,
   PlayIcon,
@@ -14,9 +16,10 @@ import { useCallback, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { FormField } from "#/components/agent-roles/edit-sheet.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
-import { AutonomyPicker } from "#/components/orchestrator/autonomy-picker.tsx";
 import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
 import { ConfigSection } from "#/components/orchestrator/config-section.tsx";
+import { DecisionLog } from "#/components/orchestrator/decision-log.tsx";
+import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker.tsx";
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
 import { McpGrantsSettings } from "#/components/orchestrator/mcp-grants-settings.tsx";
@@ -58,7 +61,9 @@ import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
+import { recentDecisionsQuery } from "#/lib/orchestrator-decisions.ts";
 import { seo } from "#/lib/seo.ts";
+import { useNow } from "#/lib/signals.ts";
 import {
   agentRolesQuery,
   isConflict,
@@ -72,7 +77,11 @@ import {
   useOrchestrators,
   useUpdateOrchestrator,
 } from "#/lib/team.ts";
-import type { OrchestratorDetail, OrchestratorView } from "#/lib/team-types.ts";
+import type {
+  OrchestratorDetail,
+  OrchestratorId,
+  OrchestratorView,
+} from "#/lib/team-types.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
 // The param is the orchestrator's slug ("handoff" is the lead). Edits stay in
@@ -113,7 +122,73 @@ const DetailPage = ({
   </div>
 );
 
-const ActivityAside = () => (
+const DECISION_SKELETON_ROWS = 4;
+
+const DecisionsSkeleton = () => (
+  <div aria-hidden="true" className="flex flex-col px-3.5 pb-3">
+    {Array.from({ length: DECISION_SKELETON_ROWS }, (_, index) => (
+      <div
+        className="flex gap-2.5 py-2.5"
+        // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
+        key={index}
+      >
+        <Skeleton className="size-[22px] shrink-0 rounded-full" />
+        <div className="flex flex-1 flex-col gap-1.5 pt-1">
+          <Skeleton className="rounded-pill h-3 w-3/5" />
+          <Skeleton className="rounded-pill h-2.5 w-4/5" />
+          <Skeleton className="rounded-pill h-2.5 w-1/4" />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+const DecisionsBody = ({
+  orchestratorId,
+}: {
+  orchestratorId: OrchestratorId;
+}) => {
+  const { data, isError } = useQuery(recentDecisionsQuery(orchestratorId));
+  const now = useNow();
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
+        <CircleAlertIcon aria-hidden="true" className="text-red size-[22px]" />
+        <h3 className="text-md font-semibold">Couldn't load decisions</h3>
+        <p className="text-fg-2 max-w-[340px] text-sm">
+          Something went wrong reading this orchestrator's activity. Reload the
+          page to try again.
+        </p>
+      </div>
+    );
+  }
+  if (data === undefined) {
+    return <DecisionsSkeleton />;
+  }
+  if (data.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
+        <HistoryIcon aria-hidden="true" className="text-fg-4 size-[22px]" />
+        <h3 className="text-md font-semibold">No decisions yet</h3>
+        <p className="text-fg-2 max-w-[340px] text-sm">
+          Routing, delegations, hand-offs and approvals show up here once this
+          orchestrator starts working.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="px-3.5 pb-1.5">
+      <DecisionLog decisions={data} now={now} />
+    </div>
+  );
+};
+
+const ActivityAside = ({
+  orchestratorId,
+}: {
+  orchestratorId: OrchestratorId;
+}) => (
   <aside
     aria-labelledby="activity"
     className="wide:sticky wide:top-4 bg-card rounded-xl border"
@@ -123,9 +198,7 @@ const ActivityAside = () => (
         Recent decisions
       </h2>
     </div>
-    <p className="text-fg-3 px-3.5 pt-1 pb-3 text-sm">
-      No activity yet. Decisions show up here once orchestrators start running.
-    </p>
+    <DecisionsBody orchestratorId={orchestratorId} />
   </aside>
 );
 
@@ -383,14 +456,14 @@ const LeadSections = ({
       </ConfigSection>
 
       <ConfigSection
-        description="How far Handoff goes before a person steps in. Approval gates on roles apply at every level."
+        description="Every thread follows this mode, specialists included, unless someone overrides it for that thread from the composer."
         id="autonomy"
-        title="Autonomy"
+        title="Default permission mode"
       >
-        <AutonomyPicker
-          onChange={set("autonomy")}
+        <DefaultModePicker
+          onChange={set("defaultPermissionMode")}
           readOnly={readOnly}
-          value={draft.autonomy}
+          value={draft.defaultPermissionMode}
         />
       </ConfigSection>
 
@@ -419,7 +492,7 @@ const LeadSections = ({
           onRecallPolicy={set("recallPolicy")}
           onToggleHandoffs={toggleHandoffs}
           readOnly={readOnly}
-          recallPolicy={draft.recallPolicy ?? "over-budget"}
+          recallPolicy={draft.recallPolicy ?? "manual"}
           specialists={specialists}
         />
       </ConfigSection>
@@ -558,18 +631,6 @@ const SpecialistSections = ({
           isLead={false}
           onChange={set("mcpGrants")}
           readOnly={readOnly}
-        />
-      </ConfigSection>
-
-      <ConfigSection
-        description="How far it goes on a hand-off before someone steps in. Approval gates on roles apply at every level."
-        id="autonomy"
-        title="Autonomy"
-      >
-        <AutonomyPicker
-          onChange={set("autonomy")}
-          readOnly={readOnly}
-          value={draft.autonomy}
         />
       </ConfigSection>
 
@@ -779,7 +840,7 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
             <SpecialistSections {...sectionProps} />
           )}
         </div>
-        <ActivityAside />
+        <ActivityAside orchestratorId={saved._id} />
       </div>
       {saved.isLead ? null : (
         <ArchiveDialog

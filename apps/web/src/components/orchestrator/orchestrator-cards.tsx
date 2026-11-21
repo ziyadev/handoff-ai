@@ -1,3 +1,7 @@
+import {
+  orchestratorDefaultMode,
+  PERMISSION_MODE_INFO,
+} from "@handoff/backend/convex/threadPermissions";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { PlusIcon } from "lucide-react";
@@ -10,7 +14,6 @@ import {
 } from "#/components/orchestrator/orchestrator-parts.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
-import { autonomyInfo } from "#/lib/team-types.ts";
 
 const MAX_SCOPE = 3;
 const MAX_STAGGER = 8;
@@ -84,7 +87,7 @@ export const LeadCard = ({
           )}
         </span>
         <span className="ml-auto tabular-nums max-sm:ml-0">
-          {autonomyInfo[lead.autonomy].label}
+          {PERMISSION_MODE_INFO[orchestratorDefaultMode(lead)].label}
         </span>
       </div>
     </Link>
@@ -157,9 +160,6 @@ export const SpecialistCard = ({
     <ScopeChips scope={orchestrator.scope} />
     <div className="border-divider text-fg-3 mt-auto flex items-center gap-2.5 border-t pt-2.5 text-xs">
       <RoleStack roles={teamOf(orchestrator, roles)} />
-      <span className="truncate">
-        {autonomyInfo[orchestrator.autonomy].label}
-      </span>
       <span className="ml-auto whitespace-nowrap">No activity yet</span>
     </div>
   </Link>

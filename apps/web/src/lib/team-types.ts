@@ -10,7 +10,6 @@ import { MATCH_FIELDS } from "@handoff/backend/convex/signalModel";
 import type {
   AgentRoleView,
   ApprovalGate,
-  Autonomy,
   RecallPolicy,
   RolePermission,
   RuleAction,
@@ -31,7 +30,6 @@ export type {
   AgentRolePatch,
   AgentRoleView,
   ApprovalGate,
-  Autonomy,
   Escalation,
   OrchestratorDetail,
   OrchestratorIcon,
@@ -57,7 +55,9 @@ export type AgentRoleInput = Pick<
   AgentRoleView,
   | "approvals"
   | "budgetPerSessionUsd"
+  | "color"
   | "harnessId"
+  | "icon"
   | "instructions"
   | "integrationIds"
   | "modelId"
@@ -176,31 +176,6 @@ export const emptyRoleInput = (
 });
 
 // ---- Orchestrators ---------------------------------------------------------------------
-
-export const autonomyInfo: Record<
-  Autonomy,
-  { description: string; example: string; label: string }
-> = {
-  suggest: {
-    label: "Suggest only",
-    description: "Triages signals and drafts a plan. People start every run.",
-    example: "Posts “I'd open a thread and send Investigator” and waits.",
-  },
-  ask: {
-    label: "Ask before acting",
-    description:
-      "Opens threads on its own, but asks before starting worker sessions.",
-    example: "Opens HND-91 and asks the on-call to approve the plan.",
-  },
-  autonomous: {
-    label: "Fully autonomous",
-    description:
-      "Opens threads and delegates within budget. Approval gates still apply.",
-    example: "Opens HND-91, starts Investigator, then Fixer once it reports.",
-  },
-};
-
-export const autonomyLevels = Object.keys(autonomyInfo) as Autonomy[];
 
 export const sourceLabel: Record<SignalSource, string> = {
   any: "Any source",

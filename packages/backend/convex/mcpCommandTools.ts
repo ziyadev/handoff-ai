@@ -6,7 +6,7 @@
 //   tools or HogQL `execute-sql`) run under a read grant, and without an
 //   approval under a write grant;
 // - everything else is a write: refused under a read grant, approval-gated
-//   (unless autonomous) under a write grant.
+//   (unless Bypass permissions) under a write grant.
 // Unknown or malformed commands are writes. Pure module (no Convex server
 // imports): mcpGrants.ts, the bridge and the web config page share it.
 
@@ -131,7 +131,7 @@ const POSTHOG_EXEC: CommandTool = {
     const command = commandOf(input);
     return command === null ? null : posthogCommandLabel(command);
   },
-  note: "PostHog only offers a general exec tool. Read only allows lookups and queries; grant Read & write to let it change things (each change asks for approval unless autonomy is Autonomous).",
+  note: "PostHog only offers a general exec tool. Read only allows lookups and queries; grant Read & write to let it change things (each change asks for approval unless the thread runs in Bypass permissions).",
 };
 
 const COMMAND_TOOLS: readonly CommandTool[] = [POSTHOG_EXEC];

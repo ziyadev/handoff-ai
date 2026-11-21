@@ -15,6 +15,7 @@ import {
   RowsSkeleton,
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   MessageBody,
   ParticipantAvatar,
@@ -84,11 +85,10 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
   const Icon = meta.icon;
   return (
     <li className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
-      <Link
+      <ThreadLink
         className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
         hash={item.link.hash}
-        params={{ threadId: item.link.threadId }}
-        to="/threads/$threadId"
+        threadId={item.link.threadId}
       >
         <span className="mt-px">
           <ParticipantAvatar participant={item.from} size={20} />
@@ -110,16 +110,12 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
         <span className="text-fg-3 shrink-0 text-xs tabular-nums">
           {item.time}
         </span>
-      </Link>
+      </ThreadLink>
       <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-sm:hidden">
         <Button asChild size="sm" variant="secondary">
-          <Link
-            hash={item.link.hash}
-            params={{ threadId: item.link.threadId }}
-            to="/threads/$threadId"
-          >
+          <ThreadLink hash={item.link.hash} threadId={item.link.threadId}>
             {meta.action}
-          </Link>
+          </ThreadLink>
         </Button>
       </span>
     </li>

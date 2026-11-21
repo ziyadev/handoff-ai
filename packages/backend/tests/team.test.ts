@@ -192,7 +192,6 @@ describe("slugs", () => {
       icon: "shield",
       charter: "",
       scope: [],
-      autonomy: "ask",
       copyRoleIds: [],
     });
     const second = await run<{ slug: string }>(orchestrators.create, {
@@ -200,7 +199,6 @@ describe("slugs", () => {
       icon: "shield",
       charter: "",
       scope: [],
-      autonomy: "ask",
       copyRoleIds: [],
     });
     expect([first.slug, second.slug]).toEqual(["security-2", "security-3"]);
@@ -229,7 +227,6 @@ describe("slugs", () => {
         icon: "wrench",
         charter: "Owns payments.",
         scope: ["Payments"],
-        autonomy: "suggest",
         copyRoleIds: [fixer?._id, fixer?._id],
       }
     );
@@ -247,11 +244,47 @@ describe("slugs", () => {
         icon: "logo",
         charter: "",
         scope: [],
-        autonomy: "ask",
         copyRoleIds: [],
       })
     );
     expect(code).toBe("invalid");
+  });
+});
+
+describe("default permission mode", () => {
+  test("only the lead has one; specialists can't set it", async () => {
+    const lead = (await bySlug("handoff")) as unknown as View & {
+      _id: string;
+      defaultPermissionMode?: string;
+    };
+    const qa = (await bySlug("qa")) as unknown as View & {
+      _id: string;
+      defaultPermissionMode?: string;
+    };
+    // Seeded: the lead has a mode, specialists have none (nothing reads it).
+    expect(lead.defaultPermissionMode).toBe("acceptEdits");
+    expect(qa.defaultPermissionMode).toBeUndefined();
+    expect(
+      await errorCode(
+        run(orchestrators.update, {
+          id: qa._id,
+          expectedRevision: qa.revision,
+          patch: { defaultPermissionMode: "bypassPermissions" },
+        })
+      )
+    ).toBe("invalid");
+    await run(orchestrators.update, {
+      id: lead._id,
+      expectedRevision: lead.revision,
+      patch: { defaultPermissionMode: "plan" },
+    });
+    expect(
+      (
+        (await bySlug("handoff")) as unknown as {
+          defaultPermissionMode: string;
+        }
+      ).defaultPermissionMode
+    ).toBe("plan");
   });
 });
 
@@ -423,7 +456,6 @@ describe("access", () => {
         icon: "radar",
         charter: "",
         scope: [],
-        autonomy: "ask",
         copyRoleIds: [],
       }),
       run(orchestrators.update, {
@@ -490,7 +522,6 @@ describe("access", () => {
       icon: "radar",
       charter: "",
       scope: [],
-      autonomy: "ask",
       copyRoleIds: [role?._id],
     });
     expect(await errorCode(copyTheirRole)).toBe("not_found");

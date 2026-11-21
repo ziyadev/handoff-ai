@@ -93,20 +93,22 @@ const BudgetMeter = ({ used, limit }: { limit: number; used: number }) => {
   return (
     <div className="border-divider flex flex-col gap-2 border-t px-3.5 py-3">
       <div className="flex items-baseline gap-2 text-sm">
-        <span className="text-fg-2">Weekly budget</span>
+        <span className="text-fg-2">This month</span>
         <span className="ml-auto tabular-nums">
           {usd(used)} <span className="text-fg-3">of {usd(limit)}</span>
         </span>
       </div>
       <Progress
-        aria-label="Weekly budget used"
+        aria-label="Monthly budget used"
         className={cn(
           "animate-grow-x origin-left",
           ratio >= BUDGET_WARN && "[&>*]:bg-amber"
         )}
         value={percent}
       />
-      <span className="text-fg-3 text-xs tabular-nums">{percent}% used</span>
+      <span className="text-fg-3 text-xs tabular-nums">
+        {percent}% of the orchestrators' monthly caps
+      </span>
     </div>
   );
 };
@@ -213,8 +215,8 @@ const PulseBody = () => {
           <StatCell key={stat.label} stat={stat} />
         ))}
       </StatGrid>
-      {data.budgetUsd === null ? null : (
-        <BudgetMeter limit={data.budgetUsd} used={data.spendUsd} />
+      {data.budgetUsd === null || data.monthSpendUsd === null ? null : (
+        <BudgetMeter limit={data.budgetUsd} used={data.monthSpendUsd} />
       )}
     </>
   );

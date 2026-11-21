@@ -5,11 +5,11 @@ import {
   DEFAULT_REASONING_EFFORT,
   TITLE_MAX,
 } from "@handoff/backend/convex/threadModel";
-import { permissionModeForAutonomy } from "@handoff/backend/convex/threadPermissions";
+import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissions";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { InfoIcon, PlusIcon, SendHorizontalIcon } from "lucide-react";
+import { InfoIcon, SendHorizontalIcon } from "lucide-react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -32,8 +32,11 @@ import type { PaletteItem } from "#/components/command-palette.tsx";
 import { usePaletteGroups } from "#/components/command-palette.tsx";
 import { ComposerStrip } from "#/components/composer/chat-composer.tsx";
 import {
+  AttachButton,
+  AttachmentChip,
   ComposerFooter,
   ComposerFrame,
+  ComposerHeader,
   ComposerSubmit,
   ComposerTextarea,
   ComposerTrayChip,
@@ -43,6 +46,8 @@ import type {
   PickerModel,
 } from "#/components/composer/model-picker.tsx";
 import { ModelPicker } from "#/components/composer/model-picker.tsx";
+import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
+import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { matchComposerText } from "#/components/home/composer-matches.ts";
 import {
   ComposerResults,
@@ -55,7 +60,6 @@ import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avata
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
-import { Button } from "#/components/ui/button.tsx";
 import {
   Sheet,
   SheetContent,
@@ -64,11 +68,6 @@ import {
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "#/components/ui/tooltip.tsx";
 import { useHomePreferences } from "#/lib/home-preferences.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -100,7 +99,6 @@ const TITLE_SOFT_MAX = Math.min(TITLE_MAX, 120);
 const AUTO_REPO = "";
 /** Picker glyph size (matches the orchestrator avatars). */
 const REPO_ICON_SIZE = 16;
-const ATTACHMENTS_SOON = "Attachments coming soon";
 const EFFORT_UNAVAILABLE = "This model runs without an effort level.";
 const PILL_LINK_CLASS =
   "border-border-strong text-fg-4 hover:text-fg-2 inline-flex h-6.5 items-center rounded-md border-[1.3px] border-dashed px-[7px] text-sm";
@@ -128,7 +126,7 @@ interface HandOffPick {
   effort: Effort;
   model: OrchestratorModelOption | undefined;
   orchestrator: OrchestratorView | undefined;
-  /** Picked in the composer; undefined = from the lead's autonomy. */
+  /** Picked in the composer; undefined = the lead's default mode. */
   permissionMode: PermissionMode | undefined;
   repositoryId: string;
 }
@@ -139,7 +137,11 @@ interface HandOffPick {
  * The picked orchestrator (the lead, or a specialist that gets it as a
  * hand-off) runs on the picked model; effort only for models that take one.
  */
-const threadArgs = (text: string, pick: HandOffPick) => {
+const threadArgs = (
+  text: string,
+  pick: HandOffPick,
+  attachmentIds: Id<"threadAttachments">[]
+) => {
   const trimmed = text.trim();
   const title = titleFrom(trimmed);
   const { effort, model, orchestrator, permissionMode, repositoryId } = pick;
@@ -154,6 +156,7 @@ const threadArgs = (text: string, pick: HandOffPick) => {
     modelId: model?.id,
     effort: model?.supportsEffort ? effort : undefined,
     permissionMode,
+    attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
   };
 };
 
@@ -230,33 +233,6 @@ const referencedThreads = (
 const openShortcuts = () =>
   window.dispatchEvent(new Event("handoff:open-shortcuts"));
 
-// No upload path for thread creation yet: say so instead of holding files
-// that would silently be dropped on hand off.
-const rejectFiles = () => {
-  toast(ATTACHMENTS_SOON, {
-    description: "Describe the files or paste links in the text for now.",
-  });
-};
-
-const AttachSoonButton = () => (
-  <Tooltip>
-    <TooltipTrigger asChild>
-      <Button
-        aria-disabled="true"
-        aria-label={`Attach files (${ATTACHMENTS_SOON.toLowerCase()})`}
-        className="rounded-full opacity-50"
-        onClick={rejectFiles}
-        size="icon-sm"
-        type="button"
-        variant="ghost"
-      >
-        <PlusIcon className="size-4" />
-      </Button>
-    </TooltipTrigger>
-    <TooltipContent>{ATTACHMENTS_SOON}</TooltipContent>
-  </Tooltip>
-);
-
 interface ComposerData {
   models: readonly OrchestratorModelOption[];
   orchestrators: readonly OrchestratorView[];
@@ -268,17 +244,23 @@ interface ComposerData {
 
 interface ComposerState {
   agentId: string;
+  /** Files uploading / uploaded for the new thread's brief. */
+  attachments: AttachmentsState;
   data: ComposerData;
+  /** The lead's default mode (what the thread gets unless one is picked). */
+  defaultPermissionMode: PermissionMode;
   effort: Effort;
   modelId: string;
-  /** What the new thread will enforce (picked, else from the lead's autonomy). */
+  /** What the new thread will enforce (picked, else the lead's default). */
   permissionMode: PermissionMode;
+  /** True when a mode was picked (the thread overrides the default). */
+  permissionModeOverridden: boolean;
   projectId: string;
   sending: boolean;
   setAgentId: (id: string) => void;
   setEffort: (effort: Effort) => void;
   setModelId: (id: string) => void;
-  setPermissionMode: (mode: PermissionMode) => void;
+  setPermissionMode: (mode: PermissionMode | null) => void;
   setProjectId: (id: string) => void;
   setText: (text: string) => void;
   text: string;
@@ -396,8 +378,10 @@ const OrchestratorPicker = ({
 // card shows the ⌘K palette's matches inline.
 const ComposerForm = ({
   agentId,
+  attachments,
   autoFocus,
   data,
+  defaultPermissionMode,
   effort,
   mode,
   modelId,
@@ -405,6 +389,7 @@ const ComposerForm = ({
   onHandOff,
   onLeave,
   permissionMode,
+  permissionModeOverridden,
   projectId,
   sending,
   setAgentId,
@@ -490,15 +475,21 @@ const ComposerForm = ({
     [setText]
   );
 
-  // Pasted files can't be attached yet; pasted text still goes through.
-  const onPaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const hasFiles = event.clipboardData.files.length > 0;
-    const hasPlainText = event.clipboardData.getData("text/plain").length > 0;
-    if (hasFiles && !hasPlainText) {
-      event.preventDefault();
-      rejectFiles();
-    }
-  }, []);
+  // Pasted files (screenshots) attach; pasted text still goes through.
+  const addFiles = attachments.add;
+  const onPaste = useCallback(
+    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = Array.from(event.clipboardData.files);
+      const hasPlainText = event.clipboardData.getData("text/plain").length > 0;
+      if (files.length > 0 && !hasPlainText) {
+        event.preventDefault();
+        addFiles(files);
+      }
+    },
+    [addFiles]
+  );
+  const hasFiles = attachments.attachments.length > 0;
+  const filesBlock = attachments.uploading || attachments.failed;
 
   const move = useCallback(
     (step: number) => {
@@ -538,11 +529,11 @@ const ComposerForm = ({
       const forceHandOff = event.metaKey || event.ctrlKey;
       if (open && !forceHandOff) {
         select(active);
-      } else if (hasText) {
+      } else if (hasText && !filesBlock) {
         onHandOff();
       }
     },
-    [active, hasText, move, onHandOff, open, select]
+    [active, filesBlock, hasText, move, onHandOff, open, select]
   );
 
   // Options and frame controls keep focus on mousedown, so the textarea's own
@@ -559,6 +550,8 @@ const ComposerForm = ({
             action={handOffLabel.toLowerCase()}
             onPermissionModeChange={setPermissionMode}
             permissionMode={permissionMode}
+            permissionModeDefault={defaultPermissionMode}
+            permissionModeOverridden={permissionModeOverridden}
           >
             {orchestrator && models.length > 0 ? (
               <ModelPicker
@@ -577,7 +570,7 @@ const ComposerForm = ({
             ) : null}
           </ComposerStrip>
         }
-        onFiles={rejectFiles}
+        onFiles={attachments.add}
         tray={
           headerOpen ? (
             <>
@@ -598,6 +591,15 @@ const ComposerForm = ({
           ) : null
         }
       >
+        <ComposerHeader className="px-2.5 pt-2.5 pb-0" open={hasFiles}>
+          {attachments.attachments.map((attachment) => (
+            <AttachmentChip
+              attachment={attachment}
+              key={attachment.id}
+              onRemove={attachments.remove}
+            />
+          ))}
+        </ComposerHeader>
         <ComposerTextarea
           aria-activedescendant={open ? optionId(listId, active) : undefined}
           aria-autocomplete="list"
@@ -630,7 +632,7 @@ const ComposerForm = ({
           />
         ) : null}
         <ComposerFooter className="gap-0.5 px-2 pt-0.5 pb-2">
-          <AttachSoonButton />
+          <AttachButton onFiles={attachments.add} />
           <RepositoryPicker
             data={data}
             onChange={setProjectId}
@@ -643,7 +645,7 @@ const ComposerForm = ({
           />
           <ComposerSubmit
             action={handOffLabel.toLowerCase()}
-            disabled={!hasText || sending}
+            disabled={!hasText || sending || filesBlock}
             label={sendLabel}
             loading={sending}
             onClick={onHandOff}
@@ -757,6 +759,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const navigate = useNavigate();
   const create = useMutation(api.threads.create);
   const data = useComposerData();
+  const attachments = useAttachments();
   const [prefs, patchPrefs] = useHomePreferences();
   const [text, setText] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -764,8 +767,12 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const sendingRef = useRef(false);
   // Orchestrators have no effort setting; the runtime default applies.
   const [effort, setEffort] = useState<Effort>(DEFAULT_REASONING_EFFORT);
-  // Unset until picked: the thread then follows the lead's autonomy.
-  const [pickedMode, setPermissionMode] = useState<PermissionMode>();
+  // Unset until picked: the thread then follows the lead's default mode.
+  const [pickedMode, setPickedMode] = useState<PermissionMode>();
+  const setPermissionMode = useCallback(
+    (mode: PermissionMode | null) => setPickedMode(mode ?? undefined),
+    []
+  );
   // Chosen model per orchestrator, so switching keeps each one's pick.
   const [modelByOrchestrator, setModelByOrchestrator] = useState<
     Record<string, string>
@@ -778,8 +785,8 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const orchestrator =
     data.orchestrators.find((item) => item._id === prefs.lastAgentId) ?? lead;
   const agentId = orchestrator?._id ?? "";
-  const permissionMode =
-    pickedMode ?? permissionModeForAutonomy(lead?.autonomy ?? "ask");
+  const defaultPermissionMode = orchestratorDefaultMode(lead ?? null);
+  const permissionMode = pickedMode ?? defaultPermissionMode;
   const projectId = data.repositories.some(
     (repo) => repo._id === prefs.lastProjectId
   )
@@ -820,7 +827,12 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   // orchestrator wakes to plan it, then we open the new thread. On failure
   // the text stays so nothing is lost.
   const handOff = useCallback(async () => {
-    if (!text.trim() || sendingRef.current) {
+    if (
+      !text.trim() ||
+      sendingRef.current ||
+      attachments.uploading ||
+      attachments.failed
+    ) {
       return;
     }
     sendingRef.current = true;
@@ -828,13 +840,17 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     let key: string;
     try {
       ({ key } = await create(
-        threadArgs(text, {
-          effort,
-          model: data.models.find((model) => model.id === modelId),
-          orchestrator,
-          permissionMode: pickedMode,
-          repositoryId: projectId,
-        })
+        threadArgs(
+          text,
+          {
+            effort,
+            model: data.models.find((model) => model.id === modelId),
+            orchestrator,
+            permissionMode: pickedMode,
+            repositoryId: projectId,
+          },
+          attachments.attachmentIds
+        )
       ));
     } catch (error) {
       toast.error(
@@ -846,6 +862,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
       setSending(false);
     }
     setText("");
+    attachments.clear();
     setSheetOpen(false);
     toast.success(`Opened ${key}`, {
       description: `${orchestrator?.name ?? "Handoff"} is planning the work.`,
@@ -855,6 +872,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
       params: { threadId: threadParam(key) },
     });
   }, [
+    attachments,
     create,
     data.models,
     effort,
@@ -888,10 +906,13 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
 
   const state: ComposerState = {
     agentId,
+    attachments,
     data,
+    defaultPermissionMode,
     effort,
     modelId,
     permissionMode,
+    permissionModeOverridden: pickedMode !== undefined,
     projectId,
     sending,
     setAgentId,

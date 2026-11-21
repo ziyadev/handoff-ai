@@ -418,6 +418,7 @@ export const useSessionAuthors = (session: SessionSummary | undefined) => {
         harness: session.harness,
         isLead: false,
         role: session.role,
+        roleId: session.roleId,
         model: session.model,
         cost: session.cost,
         lastActive: session.lastActive,

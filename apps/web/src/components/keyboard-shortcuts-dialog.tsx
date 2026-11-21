@@ -6,7 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
-import { Kbd } from "#/components/ui/kbd.tsx";
+import { Kbd, ShortcutHintsProvider } from "#/components/ui/kbd.tsx";
 
 interface Shortcut {
   keys: string[];
@@ -69,17 +69,19 @@ export const KeyboardShortcutsDialog = ({
 }: KeyboardShortcutsDialogProps) => (
   <Dialog onOpenChange={onOpenChange} open={open}>
     <DialogContent className="max-w-[min(560px,calc(100%-2rem))]">
-      <DialogHeader className="text-left">
-        <DialogTitle>Keyboard shortcuts</DialogTitle>
-        <DialogDescription>
-          Press <Kbd>G</Kbd> then a letter to jump between pages.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-5 overflow-y-auto sm:grid-cols-2">
-        <ShortcutRows rows={general} title="General" />
-        <ShortcutRows rows={navigation} title="Go to" />
-        <ShortcutRows rows={sessionWorkspace} title="Session workspace" />
-      </div>
+      <ShortcutHintsProvider visible>
+        <DialogHeader className="text-left">
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <DialogDescription>
+            Press <Kbd>G</Kbd> then a letter to jump between pages.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-5 overflow-y-auto sm:grid-cols-2">
+          <ShortcutRows rows={general} title="General" />
+          <ShortcutRows rows={navigation} title="Go to" />
+          <ShortcutRows rows={sessionWorkspace} title="Session workspace" />
+        </div>
+      </ShortcutHintsProvider>
     </DialogContent>
   </Dialog>
 );

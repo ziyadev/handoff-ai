@@ -23,7 +23,6 @@ import {
   THREAD_OPEN_MODES,
   TIME_FORMATS,
   usePreferences,
-  WEEK_STARTS,
 } from "#/lib/preferences.ts";
 import { seo } from "#/lib/seo.ts";
 
@@ -109,12 +108,6 @@ const openLabels: Record<Preferences["openThreadsIn"], string> = {
   full: "Full page",
 };
 
-const weekLabels: Record<Preferences["weekStart"], string> = {
-  monday: "Monday",
-  sunday: "Sunday",
-  saturday: "Saturday",
-};
-
 const dateLabels: Record<Preferences["dateFormat"], string> = {
   "MMM d": "Oct 1",
   "d/M": "1/10",
@@ -161,7 +154,7 @@ function PreferencesPage() {
           />
         </SettingsRow>
         <SettingsRow
-          description="Asks before deleting threads or stopping a run."
+          description="Asks before removing, revoking or stopping something."
           htmlFor="confirmDelete"
           title="Confirm before deleting"
         >
@@ -178,24 +171,21 @@ function PreferencesPage() {
 
       <SettingsSection title="Date & time">
         <SettingsRow
-          description="Affects calendars and the timeline."
-          htmlFor="weekStart"
-          title="Start week on"
+          description="Used for dates across the app."
+          htmlFor="dateFormat"
+          title="Date format"
         >
-          <PrefSelect
-            labels={weekLabels}
-            options={WEEK_STARTS}
-            prefKey="weekStart"
-          />
-        </SettingsRow>
-        <SettingsRow htmlFor="dateFormat" title="Date format">
           <PrefSelect
             labels={dateLabels}
             options={DATE_FORMATS}
             prefKey="dateFormat"
           />
         </SettingsRow>
-        <SettingsRow htmlFor="timeFormat" title="Time format">
+        <SettingsRow
+          description="Used for the timeline and other clock times."
+          htmlFor="timeFormat"
+          title="Time format"
+        >
           <PrefSelect
             labels={timeLabels}
             options={TIME_FORMATS}
@@ -205,39 +195,39 @@ function PreferencesPage() {
       </SettingsSection>
 
       <SettingsSection
-        description="In-app and email notifications. Delivery isn't wired up yet; these only save your choice."
+        description="What marks your inbox unread. Turned off, items still land in your inbox already read, and pending approvals stay in your To-do."
         title="Notifications"
       >
         <SettingsRow
-          description="When someone @mentions you."
+          description="When someone or an agent @mentions you."
           htmlFor="notifyMentions"
           title="Mentions"
         >
           <PrefSwitch prefKey="notifyMentions" />
         </SettingsRow>
         <SettingsRow
-          description="When a thread is assigned to you."
+          description="When a pull request on your thread is ready for review."
           htmlFor="notifyAssignments"
-          title="Assignments"
+          title="Reviews"
         >
           <PrefSwitch prefKey="notifyAssignments" />
         </SettingsRow>
         <SettingsRow
-          description="When an agent needs your input to continue."
+          description="When an agent needs your approval to continue."
           htmlFor="notifyAgentQuestions"
           title="Agent questions"
         >
           <PrefSwitch prefKey="notifyAgentQuestions" />
         </SettingsRow>
         <SettingsRow
-          description="When a run you own exits with an error."
+          description="When a run or thread you're on fails."
           htmlFor="notifyRunFailures"
           title="Run failures"
         >
           <PrefSwitch prefKey="notifyRunFailures" />
         </SettingsRow>
         <SettingsRow
-          description="A summary of what changed, every weekday at 8:00."
+          description="An email of your unread inbox items, every weekday at 8:00 UTC. Skipped when there's nothing new."
           htmlFor="notifyDigest"
           title="Daily digest"
         >

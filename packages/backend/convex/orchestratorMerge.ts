@@ -24,18 +24,19 @@ import {
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { patchPrActivity, patchPrLinkState } from "./threadCi";
-import { findAgent, leadKey, postEvent } from "./threadCore";
+import {
+  findAgent,
+  leadKey,
+  postEvent,
+  threadPermissionOf,
+} from "./threadCore";
 import { stopSession } from "./threadOps";
 import type { GateDecision } from "./threadPermissions";
-import {
-  permissionGate,
-  planModeRefusal,
-  threadPermission,
-} from "./threadPermissions";
+import { permissionGate, planModeRefusal } from "./threadPermissions";
 
 // `merge_pull_request` (lead only): merges a worker's PR through the GitHub
 // App. Gate: the thread's permission mode (threadPermissions.ts). Plan mode
-// refuses; Bypass permissions (set on the thread or derived from the lead's
+// refuses; Bypass permissions (the thread's override or the lead's default
 // autonomy) merges without an approval; otherwise an
 // approved, unused approval with purpose {kind: "merge", agent} given after
 // the PR's latest push. Always: the PR is ready (not a draft) and its CI
@@ -184,8 +185,10 @@ export const mergeGate = internalQuery({
     if (!thread) {
       return { error: "Thread not found." };
     }
-    const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
-    const policy = permissionGate(threadPermission(thread, lead), "merge");
+    const policy = permissionGate(
+      await threadPermissionOf(ctx, thread),
+      "merge"
+    );
     const agent = await findAgent(ctx, threadId, key);
     if (!agent) {
       return { error: `No agent @${key} on this thread.` };

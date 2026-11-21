@@ -200,7 +200,6 @@ const NewOrchestratorForm = ({ formId }: { formId: string }) => {
         icon: draft.icon,
         charter: draft.charter.trim(),
         scope: draft.scope,
-        autonomy: orchestratorTemplates[draft.template].autonomy,
         copyRoleIds: roles
           .filter((role) => draft.roleIds.includes(role._id))
           .map((role) => role._id),

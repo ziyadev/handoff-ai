@@ -12,6 +12,7 @@ import {
   AlertDialogTrigger,
 } from "#/components/ui/alert-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { useSkipConfirm } from "#/lib/confirm-delete.ts";
 
 interface ConfirmActionProps {
   confirmLabel: string;
@@ -35,8 +36,8 @@ export const ConfirmAction = ({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const confirm = useCallback(
-    async (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
+    async (event?: MouseEvent<HTMLButtonElement>) => {
+      event?.preventDefault();
       setPending(true);
       const ok = await onConfirm();
       setPending(false);
@@ -46,10 +47,11 @@ export const ConfirmAction = ({
     },
     [onConfirm]
   );
+  const skipConfirm = useSkipConfirm(confirm);
   const actionLabel = pending ? "Working…" : confirmLabel;
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
+      <AlertDialogTrigger asChild onClick={skipConfirm}>
         <Button
           className="border-[color-mix(in_srgb,var(--red)_35%,transparent)]"
           disabled={disabled}

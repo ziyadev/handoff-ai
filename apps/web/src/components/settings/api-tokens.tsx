@@ -43,6 +43,8 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { useSkipConfirm } from "#/lib/confirm-delete.ts";
+import { useFormatDate } from "#/lib/format-date.ts";
 import { errorMessage, formatAgo } from "#/lib/repositories.ts";
 
 // Settings > API tokens (docs/handoff-mcp-design.md, "Auth"): a member's own
@@ -68,13 +70,6 @@ const NAME_MAX = 60;
 /** The `claude mcp add` command for the endpoint, with a token or a placeholder. */
 export const claudeCodeCommand = (url: string, token = TOKEN_PLACEHOLDER) =>
   `claude mcp add --transport http handoff ${url} --header "Authorization: Bearer ${token}"`;
-
-const dateText = (epoch: number) =>
-  new Date(epoch).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
 
 const tokenState = (token: TokenView, now: number) => {
   if (token.revokedAt !== null) {
@@ -109,8 +104,8 @@ const RevokeToken = ({ token }: { token: TokenView }) => {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const confirm = useCallback(
-    async (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
+    async (event?: MouseEvent<HTMLButtonElement>) => {
+      event?.preventDefault();
       setPending(true);
       try {
         await revoke({ id: token._id });
@@ -126,9 +121,10 @@ const RevokeToken = ({ token }: { token: TokenView }) => {
     },
     [revoke, token]
   );
+  const skipConfirm = useSkipConfirm(confirm);
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
+      <AlertDialogTrigger asChild onClick={skipConfirm}>
         <Button size="sm" variant="ghost">
           Revoke
         </Button>
@@ -153,6 +149,7 @@ const RevokeToken = ({ token }: { token: TokenView }) => {
 };
 
 const TokenRow = ({ token, now }: { now: number; token: TokenView }) => {
+  const format = useFormatDate();
   const state = tokenState(token, now);
   const used =
     token.lastUsedAt === null
@@ -161,7 +158,7 @@ const TokenRow = ({ token, now }: { now: number; token: TokenView }) => {
   const expires =
     token.expiresAt === null
       ? "No expiry"
-      : `Expires ${dateText(token.expiresAt)}`;
+      : `Expires ${format.date(token.expiresAt, { withYear: true })}`;
   return (
     <li className="flex items-center gap-3 border-b px-3.5 py-3 last:border-b-0">
       <KeyRoundIcon aria-hidden="true" className="text-fg-3 size-4 shrink-0" />
@@ -172,7 +169,7 @@ const TokenRow = ({ token, now }: { now: number; token: TokenView }) => {
         </div>
         <div className="text-fg-3 mt-0.5 text-xs">
           <code className="font-mono">{token.prefix}…</code> · Created{" "}
-          {dateText(token.createdAt)} · {used}
+          {format.date(token.createdAt, { withYear: true })} · {used}
           {state.live ? ` · ${expires}` : ""}
         </div>
       </div>

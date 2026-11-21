@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import {
-  BellIcon,
   ExternalLinkIcon,
   PlusIcon,
   RadioTowerIcon,
@@ -9,7 +8,6 @@ import {
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
-import { toast } from "sonner";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   formatDate,
@@ -96,11 +94,6 @@ const HeroActions = ({
   integration: IntegrationWithConnection;
   onConnect: () => void;
 }) => {
-  const notify = useCallback(
-    () =>
-      toast.success(`We'll let you know when ${integration.name} is ready.`),
-    [integration.name]
-  );
   const docs = (
     <Button asChild variant="secondary">
       <a href={integration.docsUrl} rel="noopener noreferrer" target="_blank">
@@ -112,10 +105,7 @@ const HeroActions = ({
   if (integration.status === "coming-soon") {
     return (
       <div className="flex flex-wrap gap-2">
-        <Button onClick={notify}>
-          <BellIcon />
-          Notify me
-        </Button>
+        <Button disabled>Coming soon</Button>
         {docs}
       </div>
     );

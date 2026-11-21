@@ -23,6 +23,7 @@ import {
 } from "#/components/ui/alert-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Input } from "#/components/ui/input.tsx";
+import { useSkipConfirm } from "#/lib/confirm-delete.ts";
 import type { Repository, RepositorySecret } from "#/lib/repositories.ts";
 import {
   errorMessage,
@@ -77,8 +78,8 @@ const RemoveSecret = ({ secret }: { secret: RepositorySecret }) => {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const confirm = useCallback(
-    async (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
+    async (event?: MouseEvent<HTMLButtonElement>) => {
+      event?.preventDefault();
       setPending(true);
       try {
         await removeSecret({ secretId: secret._id });
@@ -94,9 +95,10 @@ const RemoveSecret = ({ secret }: { secret: RepositorySecret }) => {
     },
     [removeSecret, secret]
   );
+  const skipConfirm = useSkipConfirm(confirm);
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
+      <AlertDialogTrigger asChild onClick={skipConfirm}>
         <Button
           aria-label={`Remove ${secret.name}`}
           size="icon-sm"

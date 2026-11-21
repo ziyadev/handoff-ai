@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { escalationPrompt, hasCap, isOverCap } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
 import { handoffGrantFor } from "./mcpGrants";
 import { handoffCatalog } from "./orchestratorHandoff";
@@ -10,6 +11,7 @@ import type {
   ContextRepository,
   ContextRole,
   ContextRun,
+  SpecialistContext,
   TurnContext,
 } from "./orchestratorPrompt";
 import { TIMELINE_TAIL } from "./orchestratorPrompt";
@@ -21,6 +23,7 @@ import {
   leadKey,
   postEvent,
   threadAgents,
+  threadPermissionOf,
   workspaceMembers,
   workspaceRepositories,
 } from "./threadCore";
@@ -31,7 +34,6 @@ import {
   permissionGate,
   planModeRefusal,
   roleGateApplies,
-  threadPermission,
 } from "./threadPermissions";
 
 // Reads (and two small writes) for the orchestrator runtime
@@ -208,15 +210,25 @@ const toContextAgent = async (
   };
 };
 
-/** The grant, the workspace tools catalog and the thread's decisions. */
+/**
+ * The grant, the workspace tools catalog and the thread's decisions. The
+ * orchestrator's enabled escalation conditions that only it can judge
+ * (budgetModel.escalationPrompt) ride along with the catalog: both are
+ * static per orchestrator, so they stay in the cached system prompt.
+ */
 const handoffContext = (
   thread: Doc<"threads">,
   self: Doc<"orchestrators">
 ): Pick<TurnContext, "decisions" | "handoff" | "handoffCatalog"> => {
   const grant = handoffGrantFor(self);
+  const profileNotes = [
+    handoffCatalog(grant),
+    escalationPrompt(self.escalations),
+  ].filter((part): part is string => Boolean(part));
   return {
     handoff: grant,
-    handoffCatalog: handoffCatalog(grant),
+    handoffCatalog:
+      profileNotes.length > 0 ? profileNotes.join("\n\n") : undefined,
     decisions: (thread.decisions ?? []).map(({ key, text, byKey }) => ({
       key,
       text,
@@ -315,6 +327,30 @@ const turnModel = (
   };
 };
 
+/** A specialist's turn context: its budget (own cap, else the thread's) and brief. */
+const specialistContext = (
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">,
+  input: {
+    handoff: Awaited<ReturnType<typeof latestHandoff>>;
+    lead: string;
+    spentUsd: number;
+  }
+): SpecialistContext => ({
+  leadKey: input.lead,
+  budgetCapUsd: hasCap(self.perThreadCapUsd)
+    ? self.perThreadCapUsd
+    : thread.budgetLimitUsd,
+  spentUsd: input.spentUsd,
+  handoff: input.handoff
+    ? {
+        fromKey: input.handoff.fromId,
+        task: input.handoff.task,
+        reason: input.handoff.reason,
+      }
+    : undefined,
+});
+
 /**
  * Everything one turn needs (null when the thread or the orchestrator is
  * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
@@ -404,7 +440,7 @@ export const load = internalQuery({
         repoFullName: thread.repoFullName,
         budgetLimitUsd: thread.budgetLimitUsd,
         costUsd: thread.costUsd,
-        permission: threadPermission(thread, self),
+        permission: await threadPermissionOf(ctx, thread),
       },
       lead: {
         key: selfAgent?.key ?? lead,
@@ -413,18 +449,7 @@ export const load = internalQuery({
         scope: self.scope,
       },
       specialist: selfAgent
-        ? {
-            leadKey: lead,
-            budgetCapUsd: self.perThreadCapUsd,
-            spentUsd,
-            handoff: handoff
-              ? {
-                  fromKey: handoff.fromId,
-                  task: handoff.task,
-                  reason: handoff.reason,
-                }
-              : undefined,
-          }
+        ? specialistContext(thread, self, { lead, spentUsd, handoff })
         : undefined,
       suggestedRole: selfAgent ? undefined : await suggestedRoleOf(ctx, thread),
       roles: roles.map(toContextRole),
@@ -456,10 +481,9 @@ export const load = internalQuery({
       timeline: await loadTimelineTail(ctx, threadId),
       ...handoffContext(thread, self),
     };
-    const overBudget = selfAgent
-      ? spentUsd >= self.perThreadCapUsd ||
-        thread.costUsd >= thread.budgetLimitUsd
-      : thread.costUsd >= thread.budgetLimitUsd;
+    const overBudget =
+      (selfAgent !== null && isOverCap(spentUsd, self.perThreadCapUsd)) ||
+      thread.costUsd >= thread.budgetLimitUsd;
     return {
       context,
       agentThreadId: selfAgent ? selfAgent.agentThreadId : thread.agentThreadId,
@@ -572,7 +596,7 @@ export const delegateGate = internalQuery({
     );
     const readOnly = await roleIsReadOnly(ctx, thread.organizationId, role);
     const policy = permissionGate(
-      threadPermission(thread, lead),
+      await threadPermissionOf(ctx, thread),
       readOnly ? "delegate_read_only" : "delegate"
     );
     return {
@@ -634,7 +658,7 @@ export const pullRequestGate = internalQuery({
     if (!(thread && lead)) {
       return { error: "Thread not found." };
     }
-    const permission = threadPermission(thread, lead);
+    const permission = await threadPermissionOf(ctx, thread);
     const policy = permissionGate(permission, "pull_request");
     if (policy === "refuse") {
       return {
@@ -726,7 +750,7 @@ export const workerMessageGate = internalQuery({
       ? await ctx.db.get("agentRoles", session.roleId)
       : null;
     const policy = permissionGate(
-      threadPermission(thread, acting),
+      await threadPermissionOf(ctx, thread),
       role?.permission === "read-only"
         ? "message_read_only_worker"
         : "message_worker"

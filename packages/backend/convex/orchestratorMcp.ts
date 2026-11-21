@@ -41,12 +41,8 @@ import type { TurnState } from "./orchestratorTools";
 import { toolErrorMessage } from "./orchestratorTools";
 import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
-import { findAgent } from "./threadCore";
-import {
-  permissionGate,
-  planModeRefusal,
-  threadPermission,
-} from "./threadPermissions";
+import { findAgent, threadPermissionOf } from "./threadCore";
+import { permissionGate, planModeRefusal } from "./threadPermissions";
 
 // The orchestrator's MCP tools (per-orchestrator grants, mcpGrants.ts): each
 // turn, the tools the acting orchestrator may call on the workspace's MCP
@@ -470,7 +466,10 @@ export const writeGate = internalQuery({
     const match = matchApproval(approvals, (row) =>
       isMcpWriteApproval(row.purpose, args)
     );
-    const policy = permissionGate(threadPermission(thread, self), "mcp_write");
+    const policy = permissionGate(
+      await threadPermissionOf(ctx, thread),
+      "mcp_write"
+    );
     return {
       autonomous: policy === "allow",
       planMode: policy === "refuse",

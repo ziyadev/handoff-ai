@@ -14,6 +14,7 @@ import {
   markPullRequestReady as markReadyOnGithub,
   requireGithubAppConfig,
 } from "./github";
+import { resolveRunModel } from "./harnessDefaultModel";
 import { cliModelFor, harnessLabel } from "./harnessModels";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { PrepInstance } from "./harnessWorker";
@@ -21,6 +22,7 @@ import {
   attemptErrorOf,
   isDefiniteRefusal,
   messageRunRequest,
+  requirePlanModeSupport,
   resumeRunRequest,
   startRemoteControlRequest,
   startRunRequest,
@@ -48,13 +50,16 @@ import {
   postEvent,
   sessionAgent,
   setAgentStatus,
+  threadPermissionOf,
 } from "./threadCore";
 import {
   buildHarnessPrompt,
   clipLine,
   isTerminalSession,
   threadKey,
+  workerPermissionModeValidator,
 } from "./threadModel";
+import { workerPermissionMode } from "./threadPermissions";
 import { mcpPromptLine, workerMcpForSession } from "./workerMcp";
 
 // Harness runs for worker sessions (docs/threads-runtime-design.md, "Runtime
@@ -157,6 +162,7 @@ const runTargetValidator = v.object({
   agentKey: v.string(),
   branch: v.string(),
   prompt: v.string(),
+  workerPermissionMode: workerPermissionModeValidator,
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -211,6 +217,23 @@ const loadTarget = async (
   if (harnessId === "codex") {
     return "Codex can't run sessions yet.";
   }
+  const runAsUserId = await pickRunAsUser(
+    ctx,
+    session.organizationId,
+    harnessId,
+    thread.createdBy
+  );
+  const connection = runAsUserId
+    ? await ctx.db
+        .query("harnessConnections")
+        .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+          q
+            .eq("organizationId", session.organizationId)
+            .eq("userId", runAsUserId)
+            .eq("harnessId", harnessId)
+        )
+        .first()
+    : null;
   const secrets = await ctx.db
     .query("repositorySecrets")
     .withIndex("by_repositoryId_and_name", (q) =>
@@ -221,17 +244,19 @@ const loadTarget = async (
     session.branch ?? `handoff/hnd-${thread.number}-${session.agentKey}`;
   return {
     organizationId: session.organizationId,
-    runAsUserId: await pickRunAsUser(
-      ctx,
-      session.organizationId,
-      harnessId,
-      thread.createdBy
-    ),
+    runAsUserId,
     harnessId,
-    modelId: session.modelId,
+    modelId: resolveRunModel(
+      harnessId,
+      session.modelId,
+      connection?.defaultModelId
+    ),
     agentKey: session.agentKey,
     branch,
     permission: role.permission,
+    workerPermissionMode: workerPermissionMode(
+      await threadPermissionOf(ctx, thread)
+    ),
     prompt: buildHarnessPrompt({
       instructions: role.instructions,
       key: session.agentKey,
@@ -357,6 +382,19 @@ export const startSessionRun = internalAction({
       );
       return null;
     }
+    const identity = {
+      organizationId: target.organizationId,
+      userId: target.runAsUserId,
+    };
+    const plan = target.workerPermissionMode === "plan";
+    if (plan) {
+      try {
+        await requirePlanModeSupport(identity);
+      } catch (error) {
+        await fail(attemptErrorOf(error).message);
+        return null;
+      }
+    }
     const claimed = await ctx.runMutation(internal.threadRuns.claimRun, {
       sessionId,
       runAsUserId: target.runAsUserId,
@@ -379,31 +417,29 @@ export const startSessionRun = internalAction({
         ),
       ]);
       // ---- workerMcp: workspace MCP servers (fresh tokens) + prompt line ----
-      const mcp = await workerMcpForSession(ctx, sessionId);
+      const mcp = await workerMcpForSession(ctx, sessionId, { plan });
       const mcpLine = mcpPromptLine(mcp.names);
       const prompt = mcpLine ? `${target.prompt}\n\n${mcpLine}` : target.prompt;
       // ---- end workerMcp ----
-      const { runnerName } = await startRunRequest(
-        { organizationId: target.organizationId, userId: target.runAsUserId },
-        {
-          sessionId,
-          harnessId: target.harnessId,
-          // Catalog id -> the CLI's name; none = the harness default model.
-          model: cliModelFor(target.harnessId, target.modelId),
-          repo: {
-            fullName: target.repo.fullName,
-            cloneUrl: target.repo.cloneUrl,
-            branch: target.repo.defaultBranch,
-            workBranch: target.branch,
-          },
-          snapshotKey: target.repo.snapshotKey,
-          gitToken,
-          env: Object.fromEntries(env),
-          prompt, // workerMcp: target.prompt + MCP line
-          mcpServers: mcp.servers, // workerMcp
-          instance: target.repo.instance,
-        }
-      );
+      const { runnerName } = await startRunRequest(identity, {
+        sessionId,
+        harnessId: target.harnessId,
+        // Catalog id -> the CLI's name; none = the harness default model.
+        model: cliModelFor(target.harnessId, target.modelId),
+        repo: {
+          fullName: target.repo.fullName,
+          cloneUrl: target.repo.cloneUrl,
+          branch: target.repo.defaultBranch,
+          workBranch: target.branch,
+        },
+        snapshotKey: target.repo.snapshotKey,
+        gitToken,
+        env: Object.fromEntries(env),
+        prompt, // workerMcp: target.prompt + MCP line
+        mcpServers: mcp.servers, // workerMcp
+        permissionMode: target.workerPermissionMode,
+        instance: target.repo.instance,
+      });
       await ctx.runMutation(internal.threadRuns.markStarted, {
         sessionId,
         runnerName,
@@ -428,6 +464,8 @@ const runHandleValidator = v.union(
     organizationId: v.string(),
     runAsUserId: v.string(),
     runnerName: v.string(),
+    /** The thread's mode as the worker CLI runs it (every turn reads it fresh). */
+    workerPermissionMode: workerPermissionModeValidator,
     /** What a fresh git token is minted for (null: no repo access left). */
     git: v.union(
       v.null(),
@@ -477,10 +515,15 @@ export const runHandle = internalQuery({
     if (!(session?.runnerName && session.runAsUserId)) {
       return null;
     }
+    const thread = await ctx.db.get("threads", session.threadId);
     return {
       organizationId: session.organizationId,
       runAsUserId: session.runAsUserId,
       runnerName: session.runnerName,
+      // A removed thread can't loosen anything: run read-only.
+      workerPermissionMode: thread
+        ? workerPermissionMode(await threadPermissionOf(ctx, thread))
+        : "plan",
       git: await gitTargetOf(ctx, session),
     };
   },
@@ -613,27 +656,33 @@ export const messageRun = internalAction({
       });
       return null;
     }
+    const identity = {
+      organizationId: handle.organizationId,
+      userId: handle.runAsUserId,
+    };
+    const plan = handle.workerPermissionMode === "plan";
     try {
+      if (plan) {
+        await requirePlanModeSupport(identity);
+      }
       // workerMcp: fresh MCP tokens per follow-up (OAuth tokens expire).
       const [{ servers: mcpServers }, gitToken] = await Promise.all([
-        workerMcpForSession(ctx, sessionId),
+        workerMcpForSession(ctx, sessionId, { plan }),
         freshGitToken(sessionId, handle.git),
       ]);
       const historySeed: string = await ctx.runQuery(
         internal.threadRuns.historySeedFor,
         { sessionId }
       );
-      await messageRunRequest(
-        { organizationId: handle.organizationId, userId: handle.runAsUserId },
-        {
-          runnerName: handle.runnerName,
-          sessionId,
-          text,
-          mcpServers,
-          ...(gitToken ? { gitToken } : {}),
-          ...(historySeed ? { historySeed } : {}),
-        }
-      );
+      await messageRunRequest(identity, {
+        runnerName: handle.runnerName,
+        sessionId,
+        text,
+        mcpServers,
+        permissionMode: handle.workerPermissionMode,
+        ...(gitToken ? { gitToken } : {}),
+        ...(historySeed ? { historySeed } : {}),
+      });
     } catch (error) {
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,

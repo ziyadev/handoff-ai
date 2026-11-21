@@ -6,7 +6,8 @@ import { internalMutation } from "./_generated/server";
 
 // Removes a deleted workspace's threads and everything under them (agents,
 // timeline, links, sessions with their transcripts and CI runs, orchestrator
-// events, inbox rows, the counter), BATCH rows per run, rescheduling until done.
+// events, inbox rows, attachments with their files), then the workspace's
+// unsent uploads, upload tickets, orchestrator spend and the counter, BATCH rows per run, rescheduling until done.
 // Separate module so workspaces.ts doesn't import threads.ts.
 
 const BATCH = 200;
@@ -62,6 +63,7 @@ const deleteThreadChildren = async (
     turnStats,
     overrides,
     liveRows,
+    attachments,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -99,6 +101,10 @@ const deleteThreadChildren = async (
       .query("agentLive")
       .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
       .take(budget),
+    ctx.db
+      .query("threadAttachments")
+      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+      .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -116,9 +122,55 @@ const deleteThreadChildren = async (
       (row) => () => ctx.db.delete("threadRoleOverrides", row._id)
     ),
     ...liveRows.map((row) => () => ctx.db.delete("agentLive", row._id)),
+    // The file goes too, so its download URL stops working.
+    ...attachments.map((row) => async () => {
+      await ctx.storage.delete(row.storageId);
+      await ctx.db.delete("threadAttachments", row._id);
+    }),
   ].slice(0, room);
   await Promise.all(deletions.map((run) => run()));
   return deleted + deletions.length;
+};
+
+/**
+ * Workspace rows outside any thread: uploads never sent (with their files),
+ * open upload tickets, orchestrator spend. Returns how many it deleted.
+ */
+const deleteWorkspaceLeftovers = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  budget: number
+): Promise<number> => {
+  const [attachments, tickets, spend] = await Promise.all([
+    ctx.db
+      .query("threadAttachments")
+      .withIndex("by_organizationId_and_at", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(budget),
+    ctx.db
+      .query("attachmentUploads")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(budget),
+    ctx.db
+      .query("orchestratorSpend")
+      .withIndex("by_organizationId_and_month", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(budget),
+  ]);
+  const deletions = [
+    ...attachments.map((row) => async () => {
+      await ctx.storage.delete(row.storageId);
+      await ctx.db.delete("threadAttachments", row._id);
+    }),
+    ...tickets.map((row) => () => ctx.db.delete("attachmentUploads", row._id)),
+    ...spend.map((row) => () => ctx.db.delete("orchestratorSpend", row._id)),
+  ].slice(0, budget);
+  await Promise.all(deletions.map((run) => run()));
+  return deletions.length;
 };
 
 export const deleteWorkspaceBatch = internalMutation({
@@ -132,6 +184,14 @@ export const deleteWorkspaceBatch = internalMutation({
       )
       .first();
     if (!thread) {
+      if ((await deleteWorkspaceLeftovers(ctx, organizationId, BATCH)) > 0) {
+        await ctx.scheduler.runAfter(
+          0,
+          internal.threadCleanup.deleteWorkspaceBatch,
+          { organizationId }
+        );
+        return null;
+      }
       const counter = await ctx.db
         .query("threadCounters")
         .withIndex("by_organizationId", (q) =>

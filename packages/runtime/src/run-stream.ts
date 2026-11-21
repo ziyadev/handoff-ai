@@ -12,7 +12,7 @@
  */
 import { withCleanEnv } from "./claude.ts";
 import { AGENT_HOME } from "./repo-prep-spec.ts";
-import type { SessionItem } from "./run-spec.ts";
+import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
 import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
 import type { TokenHarnessId } from "./types.ts";
@@ -21,6 +21,10 @@ import type { TokenHarnessId } from "./types.ts";
 export const RUN_SYSTEM_PROMPT =
   "You run inside Handoff on a dedicated git branch that is already checked out. Commit your work on it. Handoff pushes the branch for you after every turn and the orchestrator opens or updates the pull request, so publishing is already handled: do not create or switch branches, push, run `gh`, or open pull requests, and do not mention pushing or PRs in your summary. Where your instructions say to push or open a PR, committing on this branch is how you do it here. End every turn by calling the handoff report_result tool with a ≤200-char summary that leads with the result. Don't write a summary in plain text. Only if the handoff tools aren't available, end with a 1-2 sentence plain-language note on what you did instead.";
 
+/** Added to the prompt of a plan-mode turn so the agent knows its limits. */
+export const PLAN_MODE_NOTE =
+  "This turn runs in plan mode: read and investigate only; do not edit files or commit. Report your findings and proposed plan with report_result.";
+
 export interface TurnInput {
   /** CLI conversation to resume (Claude/Cursor session id, Copilot uuid). */
   cliSessionId?: string;
@@ -28,6 +32,8 @@ export interface TurnInput {
   extraArgs?: readonly string[];
   harnessId: TokenHarnessId;
   model?: string;
+  /** Absent = bypassPermissions. */
+  permissionMode?: WorkerPermissionMode;
   prompt: string;
   /** Repo secrets; credential vars and the fixed vars below always win. */
   repoEnv: Record<string, string>;
@@ -55,8 +61,43 @@ const withoutCredentials = (
     Object.entries(env).filter(([name]) => !CONFLICTING_ENV.includes(name))
   );
 
+/**
+ * Plan mode: nothing that would prompt runs (edits, mutating shell). The MCP
+ * tools Convex listed (Handoff worker tools, read-only integration tools)
+ * are pre-approved by `mcpTurnSetup` (mcp.ts `planModeAllowedTools`).
+ */
+const CLAUDE_PLAN_ARGS = [
+  "--permission-mode",
+  "plan",
+  "--permission-prompts",
+  "none",
+];
+
+const cursorArgs = (input: TurnInput, prompt: string): TurnCommand => {
+  const { cliSessionId, model } = input;
+  const extra = input.extraArgs ?? [];
+  return {
+    cmd: [
+      "cursor-agent",
+      "--print",
+      "--output-format",
+      "stream-json",
+      ...(input.permissionMode === "plan" ? ["--mode", "plan"] : ["--force"]),
+      "--trust",
+      ...(model ? ["--model", model] : []),
+      ...(cliSessionId ? ["--resume", cliSessionId] : []),
+      ...extra,
+      "--",
+      prompt,
+    ],
+    env: {},
+  };
+};
+
 const harnessArgs = (input: TurnInput): TurnCommand => {
-  const { cliSessionId, model, prompt } = input;
+  const { cliSessionId, model } = input;
+  const plan = input.permissionMode === "plan";
+  const prompt = plan ? `${PLAN_MODE_NOTE}\n\n${input.prompt}` : input.prompt;
   const extra = input.extraArgs ?? [];
   if (input.harnessId === "claude-code") {
     return {
@@ -66,9 +107,9 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
         "--output-format",
         "stream-json",
         "--verbose",
-        "--dangerously-skip-permissions",
+        ...(plan ? CLAUDE_PLAN_ARGS : ["--dangerously-skip-permissions"]),
         "--append-system-prompt",
-        RUN_SYSTEM_PROMPT,
+        plan ? `${RUN_SYSTEM_PROMPT} ${PLAN_MODE_NOTE}` : RUN_SYSTEM_PROMPT,
         ...(model ? ["--model", model] : []),
         ...(cliSessionId ? ["--resume", cliSessionId] : []),
         ...extra,
@@ -76,7 +117,7 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
       // Root in the container: Claude refuses --dangerously-skip-permissions
       // as root unless it is told it runs in a sandbox.
       env: { CLAUDE_CONFIG_DIR: `${AGENT_HOME}/.claude`, IS_SANDBOX: "1" },
-      stdin: prompt,
+      stdin: input.prompt,
     };
   }
   if (input.harnessId === "github-copilot") {
@@ -89,6 +130,7 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
         "--no-auto-update",
         "--no-color",
         "--silent",
+        ...(plan ? ["--deny-tool=write", "--deny-tool=shell"] : []),
         ...(cliSessionId ? [`--session-id=${cliSessionId}`] : []),
         ...(model ? [`--model=${model}`] : []),
         ...extra,
@@ -96,22 +138,7 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
       env: { COPILOT_AUTO_UPDATE: "false" },
     };
   }
-  return {
-    cmd: [
-      "cursor-agent",
-      "--print",
-      "--output-format",
-      "stream-json",
-      "--force",
-      "--trust",
-      ...(model ? ["--model", model] : []),
-      ...(cliSessionId ? ["--resume", cliSessionId] : []),
-      ...extra,
-      "--",
-      prompt,
-    ],
-    env: {},
-  };
+  return cursorArgs(input, prompt);
 };
 
 /** The exec for one turn: the token under its CLI's variable, nothing else. */

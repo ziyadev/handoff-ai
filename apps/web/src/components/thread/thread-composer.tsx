@@ -1,5 +1,10 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
+import { useMutation } from "convex/react";
 import { AtSignIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent, Ref } from "react";
 import {
@@ -11,16 +16,21 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 import {
   ChatComposer,
   ComposerStrip,
 } from "#/components/composer/chat-composer.tsx";
 import {
+  AttachButton,
+  AttachmentChip,
   ComposerToolButton,
   ComposerTrayChip,
   keepFocus,
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
+import { formatTokens } from "#/components/composer/context-ring.tsx";
+import { useAttachments } from "#/components/composer/use-attachments.ts";
 import {
   AvatarWithPip,
   agentDisplay,
@@ -33,6 +43,7 @@ import type {
   Participant,
 } from "#/lib/thread-types.ts";
 import { mentionedAgents } from "#/lib/thread-types.ts";
+import { threadErrorMessage } from "#/lib/threads.ts";
 
 // The partial `@handle` right before the caret, if any.
 const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
@@ -226,10 +237,10 @@ export interface ThreadComposerHandle {
 
 interface ThreadComposerProps {
   agents: AgentParticipant[];
-  /** Context-window usage for the ring; sample numbers until a backend reports it. */
+  /** Context-window usage for the ring; by default the lead's latest turn (threadId). */
   contextUsage?: ContextUsage;
   handle?: Ref<ThreadComposerHandle>;
-  onPermissionModeChange?: (mode: PermissionMode) => void;
+  onPermissionModeChange?: (mode: PermissionMode | null) => void;
   /** Resolves false when the send failed, so the text can be restored. */
   onSend: (text: string) => Promise<boolean>;
   /** Called on each edit of the text (the caller throttles it). */
@@ -238,7 +249,51 @@ interface ThreadComposerProps {
   people: HumanParticipant[];
   /** The thread's enforced permission mode; undefined while loading. */
   permissionMode?: PermissionMode;
+  /** The lead's default mode. */
+  permissionModeDefault?: PermissionMode;
+  /** True when the mode was picked on this thread. */
+  permissionModeOverridden?: boolean;
+  /** Enables attachments and the lead's context ring. */
+  threadId?: Id<"threads">;
 }
+
+/** What the ring says once the lead's history reaches its budget. */
+const HISTORY_NOTE =
+  "Past this budget the oldest turns are left out of what the orchestrator sees. Its input also carries instructions, tools and the thread state.";
+
+/** The lead's history budget on its latest turn (orchestratorStats.contextUsage). */
+const useLeadContextUsage = (
+  threadId: Id<"threads"> | undefined
+): ContextUsage | undefined => {
+  const { data } = useQuery(
+    convexQuery(
+      api.orchestratorStats.contextUsage,
+      threadId ? { threadId } : "skip"
+    )
+  );
+  return useMemo(
+    () =>
+      data
+        ? {
+            breakdown: { conversation: 0, files: 0, system: 0 },
+            facts: [
+              { label: "Messages kept", value: String(data.historyMessages) },
+              {
+                label: "Last turn input",
+                value: `${formatTokens(data.inputTokens)} tokens`,
+              },
+            ],
+            heading: "History",
+            limit: data.historyBudget,
+            model: data.modelLabel,
+            note: HISTORY_NOTE,
+            unit: "chars",
+            used: data.historyChars,
+          }
+        : undefined,
+    [data]
+  );
+};
 
 /** Thread reply composer: the shared chat shell plus `@` mentions. */
 export const ThreadComposer = ({
@@ -250,8 +305,16 @@ export const ThreadComposer = ({
   onTyping,
   people,
   permissionMode,
+  permissionModeDefault,
+  permissionModeOverridden,
+  threadId,
 }: ThreadComposerProps) => {
   const [text, setText] = useState("");
+  const files = useAttachments();
+  const postWithFiles = useMutation(api.threads.sendMessage);
+  const leadUsage = useLeadContextUsage(threadId);
+  const usage = contextUsage ?? leadUsage;
+  const [sendingFiles, setSendingFiles] = useState(false);
   const [mention, setMention] = useState<MentionQuery | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -377,8 +440,37 @@ export const ThreadComposer = ({
     []
   );
 
+  /** Text plus uploaded files: posted directly (no pending row), then cleared. */
+  const sendWithFiles = useCallback(
+    async (body: string) => {
+      if (!threadId || sendingFiles) {
+        return;
+      }
+      setSendingFiles(true);
+      try {
+        await postWithFiles({
+          threadId,
+          body,
+          attachmentIds: files.attachmentIds,
+        });
+        setText("");
+        setMention(null);
+        files.clear();
+      } catch (error) {
+        toast.error(threadErrorMessage(error, "Couldn't send. Try again."));
+      } finally {
+        setSendingFiles(false);
+      }
+    },
+    [files, postWithFiles, sendingFiles, threadId]
+  );
+
   const send = useCallback(async () => {
     const body = text.trim();
+    if (files.attachments.length > 0) {
+      await sendWithFiles(body);
+      return;
+    }
     if (!body) {
       return;
     }
@@ -391,7 +483,7 @@ export const ThreadComposer = ({
       setText((current) => (current ? `${body}\n${current}` : body));
       textareaRef.current?.focus();
     }
-  }, [onSend, text]);
+  }, [files.attachments.length, onSend, sendWithFiles, text]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -422,20 +514,39 @@ export const ThreadComposer = ({
   );
 
   const closeMention = useCallback(() => setMention(null), []);
+  const hasFiles = files.attachments.length > 0;
+  const canSubmit =
+    !(files.uploading || files.failed || sendingFiles) &&
+    (text.trim().length > 0 || files.attachmentIds.length > 0);
 
   return (
     <ChatComposer
       action="send"
+      canSubmit={canSubmit}
       footer={
         <ComposerStrip
           action="send"
-          contextUsage={contextUsage}
+          contextUsage={usage}
           onPermissionModeChange={onPermissionModeChange}
           permissionMode={permissionMode}
+          permissionModeDefault={permissionModeDefault}
+          permissionModeOverridden={permissionModeOverridden}
         />
+      }
+      header={
+        hasFiles
+          ? files.attachments.map((attachment) => (
+              <AttachmentChip
+                attachment={attachment}
+                key={attachment.id}
+                onRemove={files.remove}
+              />
+            ))
+          : undefined
       }
       label="Message the thread"
       onChange={onChange}
+      onFiles={threadId ? files.add : undefined}
       onKeyDown={onKeyDown}
       onSubmit={send}
       overlay={
@@ -451,6 +562,7 @@ export const ThreadComposer = ({
         ) : null
       }
       placeholder="Reply to the thread…"
+      sending={sendingFiles}
       submitLabel="Send message"
       textareaProps={{
         "aria-activedescendant": activeId,
@@ -462,9 +574,15 @@ export const ThreadComposer = ({
       }}
       textareaRef={textareaRef}
       tools={
-        <ComposerToolButton label="Mention an agent (@)" onClick={startMention}>
-          <AtSignIcon className="size-4" />
-        </ComposerToolButton>
+        <>
+          {threadId ? <AttachButton onFiles={files.add} /> : null}
+          <ComposerToolButton
+            label="Mention an agent (@)"
+            onClick={startMention}
+          >
+            <AtSignIcon className="size-4" />
+          </ComposerToolButton>
+        </>
       }
       tray={
         mentioned.length > 0 ? (

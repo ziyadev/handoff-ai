@@ -10,6 +10,18 @@ import {
   writeAgentLive,
 } from "./agentLive";
 import {
+  crossed,
+  crossedCap,
+  ESCALATION_KEYS,
+  escalationOn,
+  hasCap,
+  isOverCap,
+  recallPolicyOf,
+  STALLED_HANDOFF_MS,
+  usd,
+  warnLimitUsd,
+} from "./budgetModel";
+import {
   harnessLabel,
   harnessModelLabel,
   runLabel,
@@ -17,6 +29,13 @@ import {
 } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
 import { notifyThreadStatus, resolveInboxApproval } from "./inboxNotify";
+import {
+  budgetNotice,
+  monthlyCapRefusal,
+  recordSpend,
+  spendOwnerOf,
+  threadBudgetNotices,
+} from "./orchestratorBudget";
 import { LIVE_WRITING_LABEL } from "./orchestratorLive";
 import {
   dropPendingEvents,
@@ -95,6 +114,8 @@ const ROLE_LABEL_MAX = 80;
 const REASON_MAX = 1000;
 const WHITESPACE_RUN = /\s+/gu;
 const LEADING_AT_SIGN = /^@+/u;
+/** Hand-off / report rows scanned by the stalled check. */
+const MAX_HANDOFF_SCAN = 50;
 
 const requireThreadDoc = async (ctx: MutationCtx, threadId: Id<"threads">) =>
   await reloadThread(ctx, threadId);
@@ -342,6 +363,18 @@ const checkDelegation = async (
       `delegate: the task must be 1-${TASK_MAX} characters.`
     );
   }
+  const fromKey = await actorKeyOf(ctx, thread, input.delegatedByKey);
+  const from = await findAgent(ctx, thread._id, fromKey);
+  // The monthly cap of whoever delegates (budgetModel.ts) comes first.
+  const capped = await monthlyCapRefusal(
+    ctx,
+    from?.kind === "orchestrator"
+      ? from.orchestratorId
+      : thread.leadOrchestratorId
+  );
+  if (capped) {
+    throw threadError("limit", `delegate ${capped}`);
+  }
   const role = await findRole(ctx, thread.organizationId, input.roleSlug);
   // A per-thread override (threadRoleOverrides.ts) wins over the role's own.
   const run = await roleRunFor(ctx, thread._id, role);
@@ -363,8 +396,6 @@ const checkDelegation = async (
     repositoryId,
     thread.organizationId
   );
-  const fromKey = await actorKeyOf(ctx, thread, input.delegatedByKey);
-  const from = await findAgent(ctx, thread._id, fromKey);
   const isSpecialist =
     from?.kind === "orchestrator" &&
     from.orchestratorId !== thread.leadOrchestratorId;
@@ -611,6 +642,13 @@ export const messageWorkerSession = async (
     );
   }
   const session = await requireAgentSession(ctx, agent);
+  const capped = await monthlyCapRefusal(
+    ctx,
+    await spendOwnerOf(ctx, thread, agent)
+  );
+  if (capped) {
+    throw threadError("limit", `message_worker ${capped}`);
+  }
   const fromKey = await actorKeyOf(ctx, thread, input.fromKey);
   const result = await forwardToSession(ctx, session, {
     authorKey: fromKey,
@@ -625,6 +663,13 @@ export const messageWorkerSession = async (
     throw threadError(
       "conflict",
       `@${agent.key} was paused by ${name}. Ask them to start it again, or delegate the work (it goes to a new worker).`
+    );
+  }
+  if (result === "paused") {
+    // Suspended without a person: its role's per-session budget (sessions.ts).
+    throw threadError(
+      "conflict",
+      `@${agent.key} is paused at its role's per-session budget. Delegate the work (it goes to a new worker with its own budget) or ask a person to start it again.`
     );
   }
   if (result === "remote-control" && session.remoteControl) {
@@ -1169,7 +1214,7 @@ export const handOffToSpecialist = async (
       lastActiveAt: now,
     });
   }
-  await insertActivity(ctx, thread, {
+  const handoffId = await insertActivity(ctx, thread, {
     type: "handoff",
     authorKey: fromKey,
     fromId: fromKey,
@@ -1177,9 +1222,18 @@ export const handOffToSpecialist = async (
     summary: delegationSummary(input.summary, task),
     task,
     reason,
-    budget: specialist.perThreadCapUsd,
+    // No hand-off cap of its own: the thread's budget bounds it.
+    budget: hasCap(specialist.perThreadCapUsd)
+      ? specialist.perThreadCapUsd
+      : thread.budgetLimitUsd,
     scope: specialist.scope,
   });
+  // Recall policy `stalled` (checked when it fires, so a later change counts).
+  await ctx.scheduler.runAfter(
+    STALLED_HANDOFF_MS,
+    internal.threadOps.checkStalledHandoff,
+    { threadId: thread._id, agentKey: key, handoffId }
+  );
   // The specialist takes its own turn; the lead isn't woken again.
   await wakeOrchestrator(ctx, thread._id, {
     agentKey: key,
@@ -1215,6 +1269,10 @@ export const handOff = internalMutation({
         "not_found",
         `hand_off: "${args.orchestratorSlug}" isn't a specialist that takes hand-offs.`
       );
+    }
+    const capped = await monthlyCapRefusal(ctx, specialist._id);
+    if (capped) {
+      throw threadError("limit", `hand_off ${capped}`);
     }
     const agentKey = await handOffToSpecialist(ctx, thread, specialist, {
       fromKey: await actorKeyOf(ctx, thread, args.fromKey),
@@ -1359,10 +1417,42 @@ export const refreshReportCost = internalMutation({
 });
 
 /**
- * The lead recalls a specialist: its workers' open sessions stop, its
- * queued events are dropped, it shows as paused and a `recalled` event
- * says so. A later hand_off resumes it.
+ * Recalls a specialist: its workers' open sessions stop, its queued events
+ * are dropped, it shows as paused and a `recalled` event says so (with
+ * `why` when the recall policy did it). A later hand_off resumes it.
  */
+const recallSpecialistAgent = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">,
+  actor: string,
+  why?: string
+): Promise<string[]> => {
+  const workers = (await threadAgents(ctx, thread._id)).filter(
+    (row) => row.kind === "worker" && row.delegatedByKey === agent.key
+  );
+  const stopped: string[] = [];
+  for (const worker of workers) {
+    const session = worker.sessionId
+      ? // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
+        await ctx.db.get("sessions", worker.sessionId)
+      : null;
+    if (session && !isTerminalSession(session.state)) {
+      await stopSession(ctx, thread, session, actor);
+      stopped.push(worker.key);
+    }
+  }
+  await dropPendingEvents(ctx, thread._id, agent.key);
+  await setAgentStatus(ctx, agent, "paused", "Recalled");
+  await postEvent(ctx, thread, {
+    actorId: actor,
+    kind: "recalled",
+    text: why ? `recalled @${agent.key} (${why})` : `recalled @${agent.key}`,
+  });
+  return stopped;
+};
+
+/** The lead recalls a specialist (the recall_specialist tool). */
 export const recallSpecialist = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -1374,30 +1464,218 @@ export const recallSpecialist = internalMutation({
     const thread = await requireThreadDoc(ctx, threadId);
     const agent = await requireSpecialist(ctx, thread, agentKey);
     const actor = await actorKeyOf(ctx, thread, actorKey);
-    const workers = (await threadAgents(ctx, thread._id)).filter(
-      (row) => row.kind === "worker" && row.delegatedByKey === agent.key
-    );
-    const stopped: string[] = [];
-    for (const worker of workers) {
-      const session = worker.sessionId
-        ? // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
-          await ctx.db.get("sessions", worker.sessionId)
-        : null;
-      if (session && !isTerminalSession(session.state)) {
-        await stopSession(ctx, thread, session, actor);
-        stopped.push(worker.key);
-      }
-    }
-    await dropPendingEvents(ctx, thread._id, agent.key);
-    await setAgentStatus(ctx, agent, "paused", "Recalled");
-    await postEvent(ctx, thread, {
-      actorId: actor,
-      kind: "recalled",
-      text: `recalled @${agent.key}`,
-    });
-    return { stopped };
+    return {
+      stopped: await recallSpecialistAgent(ctx, thread, agent, actor),
+    };
   },
 });
+
+/**
+ * The lead's recall policy recalls `agent` on its own: the recall, then the
+ * lead woken to take the work back.
+ */
+const autoRecall = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">,
+  why: string
+) => {
+  const lead = await leadKey(ctx, thread);
+  const stopped = await recallSpecialistAgent(ctx, thread, agent, lead, why);
+  await wakeOrchestrator(ctx, thread._id, {
+    kind: "specialist-recalled",
+    text: `Your recall policy recalled @${agent.key} (${why})${stopped.length > 0 ? `; stopped ${stopped.map((key) => `@${key}`).join(", ")}` : ""}. Take the work back and finish it with your own roles, or tell the people in the thread.`,
+    payload: { agentKey: agent.key },
+  });
+};
+
+/**
+ * Recall policy `stalled`, STALLED_HANDOFF_MS after a hand-off: recalls the
+ * specialist when it hasn't reported since, is still working (not paused,
+ * not needs-you, no approval of its own pending), and this is still its
+ * latest hand-off.
+ */
+export const checkStalledHandoff = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.string(),
+    handoffId: v.id("threadActivities"),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, agentKey, handoffId }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    const lead = thread
+      ? await ctx.db.get("orchestrators", thread.leadOrchestratorId)
+      : null;
+    if (!(thread && lead) || recallPolicyOf(lead) !== "stalled") {
+      return null;
+    }
+    const agent = await findAgent(ctx, threadId, agentKey);
+    // Paused, or waiting on a person (needs-you): not stalled.
+    if (
+      !isSpecialistAgent(agent, thread) ||
+      agent.status === "paused" ||
+      agent.status === "needs-you"
+    ) {
+      return null;
+    }
+    const pendingApprovals = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_HANDOFF_SCAN);
+    if (
+      pendingApprovals.some(
+        (row) =>
+          row.type === "approval" &&
+          row.state === "pending" &&
+          row.authorKey === agentKey
+      )
+    ) {
+      return null;
+    }
+    const handoff = await ctx.db.get("threadActivities", handoffId);
+    const handoffs = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "handoff")
+      )
+      .order("desc")
+      .take(MAX_HANDOFF_SCAN);
+    const latest = handoffs.find(
+      (row) => row.type === "handoff" && row.toId === agentKey
+    );
+    if (!handoff || latest?._id !== handoffId) {
+      return null;
+    }
+    const reported = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "report").gte("at", handoff.at)
+      )
+      .take(MAX_HANDOFF_SCAN);
+    if (
+      reported.some((row) => row.type === "report" && row.authorId === agentKey)
+    ) {
+      return null;
+    }
+    await autoRecall(
+      ctx,
+      thread,
+      agent,
+      `no report ${STALLED_HANDOFF_MS / 60_000} minutes after the hand-off`
+    );
+    return null;
+  },
+});
+
+/** The specialist a cost counts toward: itself, or the one that delegated the worker. */
+const specialistOf = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents"> | null
+): Promise<Doc<"threadAgents"> | null> => {
+  const by =
+    agent?.kind === "worker" && agent.delegatedByKey
+      ? await findAgent(ctx, thread._id, agent.delegatedByKey)
+      : agent;
+  return isSpecialistAgent(by, thread) ? by : null;
+};
+
+/**
+ * A specialist's hand-off cap (its per-thread cap) after a cost: the warn-at
+ * notice ("Budget warning" on); past the cap, the lead's recall policy
+ * `over-budget` recalls it, otherwise the escalation target hears about it
+ * (the specialist reports blocked on its next turn).
+ */
+const handoffBudget = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  specialist: Doc<"threadAgents">,
+  deltaUsd: number
+) => {
+  const fresh = await findAgent(ctx, thread._id, specialist.key);
+  const orchestrator = await ctx.db.get(
+    "orchestrators",
+    specialist.orchestratorId
+  );
+  if (!(fresh && orchestrator)) {
+    return;
+  }
+  const after = await specialistCost(ctx, thread, fresh);
+  const before = after - deltaUsd;
+  const cap = orchestrator.perThreadCapUsd;
+  if (crossedCap(before, after, cap)) {
+    const lead = await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+    if (
+      lead &&
+      recallPolicyOf(lead) === "over-budget" &&
+      fresh.status !== "paused"
+    ) {
+      const why = `over its ${usd(cap)} hand-off cap`;
+      await autoRecall(ctx, thread, fresh, why);
+      await budgetNotice(ctx, thread._id, orchestrator, {
+        actorKey: await leadKey(ctx, thread),
+        kind: "status",
+        text: `took the work back from @${fresh.key}: ${usd(after)} spent of its ${usd(cap)} hand-off cap`,
+        title: `@${fresh.key} was recalled at its ${usd(cap)} hand-off cap`,
+        preview: `${usd(after)} spent. The lead took the work back.`,
+      });
+      return;
+    }
+    await budgetNotice(ctx, thread._id, orchestrator, {
+      actorKey: fresh.key,
+      kind: "escalated",
+      text: `went over its ${usd(cap)} hand-off cap`,
+      title: `@${fresh.key} went over its ${usd(cap)} hand-off cap`,
+      preview: `${usd(after)} spent. It stops and reports blocked; raise its cap or take the work back.`,
+    });
+    return;
+  }
+  if (
+    hasCap(cap) &&
+    crossed(before, after, warnLimitUsd(cap, orchestrator.warnAtPercent)) &&
+    escalationOn(orchestrator.escalations, ESCALATION_KEYS.budgetWarning) &&
+    !isOverCap(after, cap)
+  ) {
+    await budgetNotice(ctx, thread._id, orchestrator, {
+      actorKey: fresh.key,
+      kind: "status",
+      text: `has spent ${orchestrator.warnAtPercent}% of its ${usd(cap)} hand-off cap`,
+      title: `@${fresh.key} is at ${orchestrator.warnAtPercent}% of its hand-off cap`,
+      preview: `${usd(after)} of ${usd(cap)} spent.`,
+    });
+  }
+};
+
+/**
+ * Budget upkeep after `addCost` (`threadCostBefore` = the thread's cost
+ * before it): the orchestrator's month (orchestratorBudget.recordSpend), the
+ * thread cap's notices, and a specialist's hand-off cap (warn / recall
+ * policy).
+ */
+export const afterCost = async (
+  ctx: MutationCtx,
+  input: {
+    agent: Doc<"threadAgents"> | null;
+    deltaUsd: number;
+    thread: Doc<"threads">;
+    threadCostBefore: number;
+  }
+): Promise<void> => {
+  const { agent, deltaUsd, thread } = input;
+  if (!(Number.isFinite(deltaUsd) && deltaUsd > 0)) {
+    return;
+  }
+  await recordSpend(ctx, { thread, agent, deltaUsd });
+  await threadBudgetNotices(ctx, thread, input.threadCostBefore, deltaUsd);
+  const specialist = await specialistOf(ctx, thread, agent);
+  if (specialist) {
+    await handoffBudget(ctx, thread, specialist, deltaUsd);
+  }
+};
 
 // ---- link / cost ----------------------------------------------------------------------------
 
@@ -1438,7 +1716,9 @@ export const recordCost = internalMutation({
     const thread = await requireThreadDoc(ctx, threadId);
     const key = await actorKeyOf(ctx, thread, agentKey);
     const agent = await findAgent(ctx, thread._id, key);
+    const threadCostBefore = thread.costUsd;
     await addCost(ctx, thread, deltaUsd, { agent });
+    await afterCost(ctx, { thread, agent, deltaUsd, threadCostBefore });
     return null;
   },
 });

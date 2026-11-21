@@ -13,9 +13,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
   ContinueInClaudeButton,
@@ -89,6 +89,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
 import {
   BUSY_REASON,
@@ -113,7 +114,12 @@ const SessionAvatar = ({
   size: number;
 }) =>
   session.harness ? (
-    <AgentAvatar harness={session.harness} size={size} />
+    <WorkerAvatar
+      harness={session.harness}
+      name={session.agent}
+      roleLabel={session.role}
+      size={size}
+    />
   ) : (
     <OrchestratorAvatar isLead size={size} />
   );
@@ -209,7 +215,8 @@ const SessionMenu = ({
     !isRemoteLive(remote.remoteControl);
   const remoteLocked = isRemoteLive(remote?.remoteControl);
   const [confirming, setConfirming] = useState(false);
-  const askToStop = useCallback(() => setConfirming(true), []);
+  const ask = useCallback(() => setConfirming(true), []);
+  const askToStop = useAskOrRun(ask, onStop);
   const canStop = session.harness !== undefined && !session.ended;
   return (
     <>

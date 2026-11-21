@@ -114,7 +114,11 @@ export const GettingStartedCard = ({
   onDismiss,
   steps,
 }: GettingStartedCardProps) => {
-  const done = [steps.harnessConnected, steps.mcpConnected, steps.autonomySet];
+  const done = [
+    steps.harnessConnected,
+    steps.mcpConnected,
+    steps.defaultModeSet,
+  ];
   const doneCount = done.filter(Boolean).length;
 
   if (isPending) {
@@ -195,10 +199,10 @@ export const GettingStartedCard = ({
               </Link>
             </Button>
           }
-          done={steps.autonomySet}
+          done={steps.defaultModeSet}
           hint="Choose what it may do before asking you"
           logos={<OrchestratorAvatar icon="shield" isLead size={18} />}
-          title="Set orchestrator autonomy"
+          title="Set the default permission mode"
         />
       </ul>
     </Card>

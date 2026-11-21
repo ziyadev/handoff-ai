@@ -20,6 +20,7 @@ import {
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { useSkipConfirm } from "#/lib/confirm-delete.ts";
 import type { GithubInstallation } from "#/lib/repositories.ts";
 import { errorMessage } from "#/lib/repositories.ts";
 
@@ -46,8 +47,8 @@ const DisconnectButton = ({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const confirm = useCallback(
-    async (event: MouseEvent<HTMLButtonElement>) => {
-      event.preventDefault();
+    async (event?: MouseEvent<HTMLButtonElement>) => {
+      event?.preventDefault();
       setPending(true);
       try {
         await disconnect({ installationId: installation._id });
@@ -63,9 +64,10 @@ const DisconnectButton = ({
     },
     [disconnect, installation]
   );
+  const skipConfirm = useSkipConfirm(confirm);
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
+      <AlertDialogTrigger asChild onClick={skipConfirm}>
         <Button size="sm" variant="destructive-ghost">
           Disconnect
         </Button>

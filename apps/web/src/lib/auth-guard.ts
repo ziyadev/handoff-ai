@@ -1,11 +1,24 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { ParsedLocation } from "@tanstack/react-router";
 import { redirect } from "@tanstack/react-router";
+import {
+  defaultPreferences,
+  HOME_VIEWS,
+  storedPreferencesQuery,
+} from "#/lib/preferences.ts";
 
-/** Where signed-in users land by default (after sign-in, or when visiting auth pages). */
+/** Where signed-in users land when they have no "Open on launch" preference. */
 export const DEFAULT_AUTHED_PATH = "/dashboard";
 
+/**
+ * Where to send someone who just signed in with nowhere specific to go. A
+ * guest-only page that bounces signed-in users to their chosen home page
+ * (`redirectIfAuthenticated`), so the choice applies right after sign-in too.
+ */
+export const POST_SIGN_IN_PATH = "/sign-in";
+
 interface AuthGuardArgs {
-  context: { isAuthenticated: boolean };
+  context: { isAuthenticated: boolean; queryClient?: QueryClient };
   location: ParsedLocation;
 }
 
@@ -44,18 +57,31 @@ export const requireAuth = ({ context, location }: AuthGuardArgs) => {
   }
 };
 
+/** The user's "Open on launch" page (Settings > Preferences). */
+const homePathOf = async (queryClient: QueryClient | undefined) => {
+  try {
+    const stored = await queryClient?.ensureQueryData(storedPreferencesQuery);
+    const view = HOME_VIEWS.find((path) => path === stored?.homeView);
+    return view ?? defaultPreferences.homeView;
+  } catch {
+    return DEFAULT_AUTHED_PATH;
+  }
+};
+
 /**
  * `beforeLoad` guard for guest-only routes (sign-in, sign-up, ...): signed-in
- * users go to `?redirect=` (if safe) or the dashboard.
+ * users go to `?redirect=` (if safe) or their chosen home page.
  */
-export const redirectIfAuthenticated = ({
+export const redirectIfAuthenticated = async ({
   context,
   location,
 }: AuthGuardArgs) => {
   if (context.isAuthenticated) {
     const search = location.search as { redirect?: unknown };
     throw redirect({
-      href: sanitizeRedirect(search.redirect) ?? DEFAULT_AUTHED_PATH,
+      href:
+        sanitizeRedirect(search.redirect) ??
+        (await homePathOf(context.queryClient)),
     });
   }
 };

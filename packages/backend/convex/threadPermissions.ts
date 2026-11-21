@@ -1,52 +1,118 @@
 import type { Autonomy } from "./teamModel";
-import type { PermissionMode } from "./threadModel";
+import type { PermissionMode, WorkerPermissionMode } from "./threadModel";
 
-// What a thread's permission mode lets its orchestrators do (the composer's
-// picker). One effective mode per thread: the mode set on the thread, else
-// the one matching the acting orchestrator's autonomy. The picker shows the
-// effective mode, so the tools enforce exactly that mode whether it was set
-// on the thread or derived. Every tool gate asks `permissionGate`; nothing
-// else compares modes. Pure module, safe to import
-// from the web app.
+// Permission modes: ONE vocabulary for both controls. An orchestrator's
+// `defaultPermissionMode` (its settings) is the default for threads it
+// leads; the composer's picker sets a per-thread override
+// (`threads.permissionMode`). The effective mode is the override, else the
+// thread lead's default: always the lead's, whichever orchestrator acts, so
+// the composer and every gate agree. Every tool gate asks `permissionGate`
+// and worker turns get `workerPermissionMode`; nothing else compares modes.
+// Pure module, safe to import from the web app.
 
-export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
-  default: "Ask before edits",
-  acceptEdits: "Auto-accept edits",
-  plan: "Plan mode",
-  bypassPermissions: "Bypass permissions",
+/** Labels and descriptions shared by the composer and the orchestrator settings. */
+export const PERMISSION_MODE_INFO: Record<
+  PermissionMode,
+  { description: string; label: string; short: string }
+> = {
+  plan: {
+    label: "Plan mode",
+    short: "Plan",
+    description:
+      "Read-only: delegates only to read-only roles, workers run in plan mode. Proposes a plan; no edits, PRs, merges or tool changes.",
+  },
+  default: {
+    label: "Ask before acting",
+    short: "Ask",
+    description:
+      "Asks a person before delegating any work, opening or merging PRs and changing tools or the workspace.",
+  },
+  acceptEdits: {
+    label: "Auto-accept edits",
+    short: "Auto-edit",
+    description:
+      "Delegates and lets workers edit on their own; still asks before PRs, merges and tool or workspace changes.",
+  },
+  bypassPermissions: {
+    label: "Bypass permissions",
+    short: "Bypass",
+    description:
+      "Never asks. Delegates, opens and merges PRs (CI must pass) and changes tools without approval, role gates included.",
+  },
 };
 
+/** Least to most permissive (also the pickers' order). */
+export const PERMISSION_MODES = [
+  "plan",
+  "default",
+  "acceptEdits",
+  "bypassPermissions",
+] as const satisfies readonly PermissionMode[];
+
+export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
+  plan: PERMISSION_MODE_INFO.plan.label,
+  default: PERMISSION_MODE_INFO.default.label,
+  acceptEdits: PERMISSION_MODE_INFO.acceptEdits.label,
+  bypassPermissions: PERMISSION_MODE_INFO.bypassPermissions.label,
+};
+
+/** How permissive a mode is (raising it needs a person). */
+export const permissionModeRank = (mode: PermissionMode): number =>
+  PERMISSION_MODES.indexOf(mode);
+
+/** New orchestrators (and legacy rows with neither field). */
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "acceptEdits";
+
+// Legacy `autonomy` values, mapped to the mode each one was enforced as
+// (migrations.orchestratorAutonomyToMode rewrites the rows).
 const MODE_FOR_AUTONOMY: Record<Autonomy, PermissionMode> = {
   suggest: "default",
   ask: "acceptEdits",
   autonomous: "bypassPermissions",
 };
 
-/** The mode an orchestrator's autonomy stands for. */
+/** The mode a legacy autonomy value was enforced as. */
 export const permissionModeForAutonomy = (autonomy: Autonomy): PermissionMode =>
   MODE_FOR_AUTONOMY[autonomy];
 
-/** The thread's mode when set, else the acting orchestrator's autonomy. */
+/** The fields an orchestrator's default mode is read from. */
+export interface ModeSource {
+  /** Legacy (pre-migration rows only). */
+  autonomy?: Autonomy;
+  defaultPermissionMode?: PermissionMode;
+}
+
+/** An orchestrator's default mode for the threads it leads. */
+export const orchestratorDefaultMode = (
+  orchestrator: ModeSource | null
+): PermissionMode => {
+  if (orchestrator?.defaultPermissionMode) {
+    return orchestrator.defaultPermissionMode;
+  }
+  return orchestrator?.autonomy
+    ? permissionModeForAutonomy(orchestrator.autonomy)
+    : DEFAULT_PERMISSION_MODE;
+};
+
+/** The thread's override when set, else its lead's default. */
 export const effectivePermissionMode = (
   thread: { permissionMode?: PermissionMode },
-  orchestrator: { autonomy: Autonomy } | null
-): PermissionMode =>
-  thread.permissionMode ??
-  permissionModeForAutonomy(orchestrator?.autonomy ?? "ask");
+  lead: ModeSource | null
+): PermissionMode => thread.permissionMode ?? orchestratorDefaultMode(lead);
 
-/** A thread's effective mode, and whether people set it on the thread. */
+/** A thread's effective mode, and whether people overrode it on the thread. */
 export interface ThreadPermission {
-  /** False: derived from the acting orchestrator's autonomy. */
+  /** False: the lead's default. */
   explicit: boolean;
   mode: PermissionMode;
 }
 
-/** The thread's mode when set (explicit), else the orchestrator's autonomy. */
+/** The thread's override (explicit), else its lead's default. */
 export const threadPermission = (
   thread: { permissionMode?: PermissionMode },
-  orchestrator: { autonomy: Autonomy } | null
+  lead: ModeSource | null
 ): ThreadPermission => ({
-  mode: effectivePermissionMode(thread, orchestrator),
+  mode: effectivePermissionMode(thread, lead),
   explicit: thread.permissionMode !== undefined,
 });
 
@@ -117,8 +183,8 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
 
 /**
  * What the thread's permission says about `action`. The effective mode
- * decides, set on the thread or derived from autonomy alike: the composer
- * shows that mode, so Bypass permissions never asks a person.
+ * decides, overridden or the lead's default alike: the composer shows that
+ * mode, so Bypass permissions never asks a person.
  */
 export const permissionGate = (
   { mode }: ThreadPermission,
@@ -137,13 +203,26 @@ export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
 export const planModeRefusal = (what: string): string =>
   `This thread is in Plan mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
 
+/**
+ * How a worker turn runs. Plan mode runs workers in the CLI's plan mode
+ * (read-only, nothing that would prompt; packages/runtime run-stream.ts).
+ * Every other mode runs them unattended: a headless worker can't answer a
+ * permission prompt, so Ask / Auto-accept gate the work before it starts
+ * (delegation, PR, merge approvals) and the sandbox, the role's git token and
+ * MCP grants bound what it can touch.
+ */
+export const workerPermissionMode = ({
+  mode,
+}: ThreadPermission): WorkerPermissionMode =>
+  mode === "plan" ? "plan" : "bypassPermissions";
+
 /** Per-turn rule text for the orchestrator's thread state. */
 const PERMISSION_MODE_RULES: Record<PermissionMode, string> = {
   default:
     "you only propose. Before you delegate any work, call request_approval (purpose delegate) and wait for a yes. Opening a PR, mark_pr_ready, merging, MCP writes and workspace changes each need their own approval too.",
   acceptEdits:
     "you may delegate investigations and fixes on your own, and message workers. Call request_approval before opening a pull request, mark_pr_ready, merging, MCP writes or anything risky (migrations, production data, deleting things), then wait. Workspace changes file their own approval.",
-  plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
+  plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Workers run in their CLI's plan mode: they read and investigate but can't edit or commit. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
   bypassPermissions:
     "people turned approvals off: you proceed on your own and never ask for confirmation. Delegate, open pull requests, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, even where a role lists an approval gate (e.g. pr-ready); don't call request_approval for them and don't tell people you're waiting on them. Safety checks still apply: a PR must be ready (not a draft) and its CI must pass before it merges. Only workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
 };

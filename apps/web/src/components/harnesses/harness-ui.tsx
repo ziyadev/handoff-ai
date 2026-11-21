@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { formatDateValue } from "#/lib/format-date.ts";
 import type { AuthMethodKind } from "#/lib/harness-types.ts";
 
 /** DESIGN.md 3.6 spinner: 14px ring, 2px border, one transparent side. */
@@ -66,13 +67,8 @@ export const AuthMethodIcon = ({
   return <Icon aria-hidden="true" className={cn("size-3.5", className)} />;
 };
 
-const dateFormat = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-
-export const formatDate = (epoch: number) => dateFormat.format(epoch);
+export const formatDate = (epoch: number) =>
+  formatDateValue(epoch, { withYear: true });
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

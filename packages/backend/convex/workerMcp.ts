@@ -360,11 +360,14 @@ export const handoffServerForSession = async (
  * server first, then the role's workspace connections. Skipped connections
  * are noted in the transcript on the session's first run only (follow-up
  * turns would repeat the same notes). Never throws: MCP trouble must not
- * stop a run.
+ * stop a run. `plan`: a Plan-mode turn gets only read-only integration
+ * tools, whatever the role may do (the runtime pre-approves exactly the
+ * listed tools; the Handoff worker tools stay available).
  */
 export const workerMcpForSession = async (
   ctx: ActionCtx,
-  sessionId: Id<"sessions">
+  sessionId: Id<"sessions">,
+  options: { plan?: boolean } = {}
 ): Promise<WorkerMcp> => {
   const out: WorkerMcp = { names: [], servers: [], warnings: [] };
   try {
@@ -386,8 +389,10 @@ export const workerMcpForSession = async (
     if (!loaded || loaded.targets.length === 0) {
       return out;
     }
-    const mcp = await buildWorkerMcp(loaded.permission, loaded.targets, (id) =>
-      accessTokenFor(ctx, id)
+    const mcp = await buildWorkerMcp(
+      options.plan ? "read-only" : loaded.permission,
+      loaded.targets,
+      (id) => accessTokenFor(ctx, id)
     );
     if (loaded.firstRun && mcp.warnings.length > 0) {
       await ctx.runMutation(internal.workerMcp.noteMcpWarnings, {

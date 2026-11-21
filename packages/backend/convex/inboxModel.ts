@@ -263,3 +263,72 @@ export const inboxCountsValidator = v.object({
     failure: v.number(),
   }),
 });
+
+// Notification preferences (Settings > Preferences > Notifications). A muted
+// kind is still recorded (history, and a pending approval stays actionable in
+// the To-do view), but arrives already read: no unread badge, not in "open"
+// unless it is a pending approval, and never in the daily digest. Unset or
+// missing preferences mean "on", so users without a prefs row are unchanged.
+
+/** The preference toggle that governs each inbox kind. */
+export const NOTIFY_PREF_OF_KIND = {
+  mention: "notifyMentions",
+  review: "notifyAssignments",
+  approval: "notifyAgentQuestions",
+  failure: "notifyRunFailures",
+} as const satisfies Record<InboxKind, string>;
+
+export type NotifyPrefKey = (typeof NOTIFY_PREF_OF_KIND)[InboxKind];
+export type NotifyPrefs = Partial<Record<NotifyPrefKey, boolean>>;
+
+/** True when the recipient wants unread rows of this kind (default on). */
+export const wantsKind = (
+  prefs: NotifyPrefs | null | undefined,
+  kind: InboxKind
+): boolean => prefs?.[NOTIFY_PREF_OF_KIND[kind]] !== false;
+
+// Daily digest (inboxDigest.ts): one email per opted-in user listing their
+// unread, unarchived inbox rows created since their last digest.
+
+/** Weekdays at 08:00 UTC (no per-user timezone is stored). */
+export const DIGEST_CRON = "0 8 * * 1-5";
+/** Rows listed in one digest email; the rest are summarized as "N more". */
+export const DIGEST_ITEMS_MAX = 20;
+/** Opted-in users handled per scheduled batch. */
+export const DIGEST_USERS_PER_BATCH = 50;
+/** First digest (or after a long pause) looks back at most this far: covers a weekend. */
+export const DIGEST_MAX_LOOKBACK_MS = 4 * 24 * 60 * 60 * 1000;
+
+/** Start of the digest window: the last digest, but never older than the lookback. */
+export const digestSince = (
+  lastSentAt: number | undefined,
+  now: number
+): number => Math.max(lastSentAt ?? 0, now - DIGEST_MAX_LOOKBACK_MS);
+
+/**
+ * Rows a digest lists: unread, unarchived, unresolved, created after `since`,
+ * newest first. `total` counts every match; `items` keeps the first
+ * DIGEST_ITEMS_MAX.
+ */
+export const selectDigestItems = <
+  T extends {
+    archivedAt?: number;
+    createdAt: number;
+    readAt?: number;
+    resolvedAt?: number;
+  },
+>(
+  rows: readonly T[],
+  since: number
+): { items: T[]; total: number } => {
+  const fresh = rows
+    .filter(
+      (row) =>
+        row.readAt === undefined &&
+        row.archivedAt === undefined &&
+        row.resolvedAt === undefined &&
+        row.createdAt > since
+    )
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return { items: fresh.slice(0, DIGEST_ITEMS_MAX), total: fresh.length };
+};

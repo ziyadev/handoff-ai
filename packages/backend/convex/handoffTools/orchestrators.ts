@@ -15,24 +15,32 @@ import {
   orchestratorRules,
   teamRoles,
 } from "../teamModel";
+import type { PermissionMode } from "../threadModel";
+import {
+  orchestratorDefaultMode,
+  PERMISSION_MODES,
+  permissionModeRank,
+} from "../threadPermissions";
 import { handoffError } from "./actor";
 import { readTool, writeTool } from "./define";
 import { resolveOrchestrator, resolveRoles } from "./refs";
 import {
-  autonomyEnum,
   expectedRevision,
   iconEnum,
   orchestratorRef,
   orchestratorStatusEnum,
+  permissionModeEnum,
   roleRef,
 } from "./schemas";
 import type { ApprovalPolicy, ChangePreview, ToolScope } from "./types";
 
-// Orchestrators (the lead and specialists): charter, autonomy, model,
-// budgets, escalations, MCP grants. Raising autonomy or a budget, and any
-// grant change, always needs a person (always-ask).
+// Orchestrators (the lead and specialists): charter, default permission
+// mode, model, budgets, escalations, MCP grants. Raising the default mode or
+// a budget, and any grant change, always needs a person (always-ask).
 
-const AUTONOMY_RANK = { suggest: 0, ask: 1, autonomous: 2 } as const;
+const isMode = (value: unknown): value is PermissionMode =>
+  typeof value === "string" &&
+  (PERMISSION_MODES as readonly string[]).includes(value);
 const CHARTER_PREVIEW = 200;
 
 const teamActor = (scope: ToolScope) => ({
@@ -56,7 +64,8 @@ const orchestratorSummary = (doc: Doc<"orchestrators">, roleCount: number) => ({
   name: doc.name,
   isLead: doc.isLead,
   status: doc.status,
-  autonomy: doc.autonomy,
+  // Lead only: threads follow the lead's mode unless they override it.
+  defaultPermissionMode: doc.isLead ? orchestratorDefaultMode(doc) : null,
   model: doc.modelId,
   charter: doc.charter.slice(0, CHARTER_PREVIEW),
   scope: doc.scope,
@@ -72,7 +81,7 @@ export const orchestratorsList = readTool({
   area: "orchestrators",
   title: "List orchestrators",
   description:
-    "The lead and specialist orchestrators: status, autonomy, model, budgets, whether they take hand-offs.",
+    "The lead and specialist orchestrators: status, default permission mode, model, budgets, whether they take hand-offs.",
   capability: "member",
   input: z.object({}),
   read: async (ctx, scope) => {
@@ -92,7 +101,7 @@ export const orchestratorsGet = readTool({
   area: "orchestrators",
   title: "Get an orchestrator",
   description:
-    "One orchestrator in full: charter, autonomy, model, budgets, escalations, MCP grants, its roles and routing rules.",
+    "One orchestrator in full: charter, default permission mode, model, budgets (with its latest month's spend), escalations, MCP grants, its roles and routing rules.",
   capability: "member",
   input: z.object({ orchestrator: orchestratorRef }),
   read: async (ctx, scope, input) => {
@@ -101,13 +110,24 @@ export const orchestratorsGet = readTool({
       scope.organizationId,
       input.orchestrator
     );
-    const [roles, rules] = await Promise.all([
+    const [roles, rules, spend] = await Promise.all([
       teamRoles(ctx, doc._id),
       orchestratorRules(ctx, doc._id),
+      ctx.db
+        .query("orchestratorSpend")
+        .withIndex("by_orchestratorId_and_month", (q) =>
+          q.eq("orchestratorId", doc._id)
+        )
+        .order("desc")
+        .first(),
     ]);
     return {
       ...orchestratorSummary(doc, roles.length),
       charter: doc.charter,
+      // The newest month with spend (UTC `YYYY-MM`); the cap applies per month.
+      monthSpend: spend
+        ? { month: spend.month, spentUsd: spend.spentUsd }
+        : null,
       warnAtPercent: doc.warnAtPercent,
       escalateTo: doc.escalateTo,
       escalations: doc.escalations
@@ -134,12 +154,34 @@ const updateInput = z.object({
   name: z.string().min(1).max(64).optional(),
   charter: z.string().max(8000).optional(),
   scope: z.array(z.string()).max(20).optional(),
-  autonomy: autonomyEnum.optional(),
+  defaultPermissionMode: permissionModeEnum
+    .optional()
+    .describe(
+      "Lead only: the permission mode every thread follows unless it overrides it."
+    ),
   model: z.string().min(1).optional().describe("OpenRouter model id."),
   perThreadCapUsd: z.number().min(0).optional(),
-  monthlyCapUsd: z.number().min(0).optional(),
-  warnAtPercent: z.number().min(1).max(100).optional(),
-  escalateTo: z.enum(["lead", "on-call"]).optional(),
+  monthlyCapUsd: z
+    .number()
+    .min(0)
+    .optional()
+    .describe(
+      "Enforced: at the cap its new delegations and worker turns stop until next month. 0 = no cap."
+    ),
+  warnAtPercent: z
+    .number()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(
+      "Budget warning notice at this % of the thread / hand-off and monthly caps."
+    ),
+  escalateTo: z
+    .enum(["lead", "on-call"])
+    .optional()
+    .describe(
+      "Specialists: whose on-call gets its approvals and budget notices first."
+    ),
   acceptsHandoffs: z.boolean().optional(),
 });
 
@@ -147,7 +189,7 @@ const PATCH_KEYS: Record<string, keyof OrchestratorPatch> = {
   name: "name",
   charter: "charter",
   scope: "scope",
-  autonomy: "autonomy",
+  defaultPermissionMode: "defaultPermissionMode",
   model: "modelId",
   perThreadCapUsd: "perThreadCapUsd",
   monthlyCapUsd: "monthlyCapUsd",
@@ -170,19 +212,20 @@ const orchestratorPatchFor = (input: z.output<typeof updateInput>) => {
 const clip = (value: unknown) =>
   typeof value === "string" ? value.slice(0, CHARTER_PREVIEW) : value;
 
-/** Raising autonomy or a budget needs a person even for autonomous orchestrators. */
+/** Raising the default mode or a budget needs a person even under Bypass permissions. */
 const escalates = (preview: ChangePreview): ApprovalPolicy => {
   const { before, after } = preview;
-  const autonomyUp =
-    typeof after.autonomy === "string" &&
-    AUTONOMY_RANK[after.autonomy as keyof typeof AUTONOMY_RANK] >
-      AUTONOMY_RANK[before.autonomy as keyof typeof AUTONOMY_RANK];
+  const modeUp =
+    isMode(after.defaultPermissionMode) &&
+    (!isMode(before.defaultPermissionMode) ||
+      permissionModeRank(after.defaultPermissionMode) >
+        permissionModeRank(before.defaultPermissionMode));
   const budgetUp = (["perThreadCapUsd", "monthlyCapUsd"] as const).some(
     (key) =>
       typeof after[key] === "number" &&
       (after[key] as number) > (before[key] as number)
   );
-  return autonomyUp || budgetUp ? "always-ask" : "approval";
+  return modeUp || budgetUp ? "always-ask" : "approval";
 };
 
 export const orchestratorsUpdate = writeTool({
@@ -190,7 +233,7 @@ export const orchestratorsUpdate = writeTool({
   area: "orchestrators",
   title: "Edit an orchestrator",
   description:
-    "Change an orchestrator's charter, scope, autonomy, model, budgets, escalation or hand-off setting. Raising autonomy or a budget always needs a person.",
+    "Change an orchestrator's charter, scope, default permission mode, model, budgets, escalation or hand-off setting. Raising the default permission mode or a budget always needs a person.",
   capability: "agent:manage",
   backs: ["orchestrators:update"],
   approvalFor: escalates,
@@ -207,7 +250,11 @@ export const orchestratorsUpdate = writeTool({
     const after: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(PATCH_KEYS)) {
       if (patch[field] !== undefined) {
-        before[key] = clip((doc as Record<string, unknown>)[field]);
+        // Legacy rows hold `autonomy`: compare against the mode it stands for.
+        before[key] =
+          field === "defaultPermissionMode"
+            ? orchestratorDefaultMode(doc)
+            : clip((doc as Record<string, unknown>)[field]);
         after[key] = clip(patch[field]);
       }
     }
@@ -374,7 +421,6 @@ const createInput = z.object({
   icon: iconEnum.exclude(["logo"]).optional().describe("Default shield."),
   charter: z.string().max(8000),
   scope: z.array(z.string()).max(20).optional(),
-  autonomy: autonomyEnum.optional().describe("Default ask."),
   copyRoles: z
     .array(roleRef)
     .max(50)
@@ -403,7 +449,6 @@ export const orchestratorsCreate = writeTool({
       before: {},
       after: {
         name: input.name,
-        autonomy: input.autonomy ?? "ask",
         charter: clip(input.charter),
         copyRoles: roles.map((role) => role.slug),
       },
@@ -420,7 +465,6 @@ export const orchestratorsCreate = writeTool({
       icon: input.icon ?? "shield",
       charter: input.charter,
       scope: input.scope ?? [],
-      autonomy: input.autonomy ?? "ask",
       copyRoleIds: roles.map((role) => role._id),
     });
   },

@@ -9,7 +9,7 @@ import { TextField } from "#/components/auth/text-field.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import {
-  DEFAULT_AUTHED_PATH,
+  POST_SIGN_IN_PATH,
   redirectIfAuthenticated,
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
@@ -55,7 +55,7 @@ function SignUpPage() {
         // deployment): the user is signed in. Full navigation so the Convex
         // client starts authenticated.
         window.location.assign(
-          sanitizeRedirect(search.redirect) ?? DEFAULT_AUTHED_PATH
+          sanitizeRedirect(search.redirect) ?? POST_SIGN_IN_PATH
         );
         return;
       }

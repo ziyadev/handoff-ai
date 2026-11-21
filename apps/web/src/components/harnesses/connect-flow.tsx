@@ -8,21 +8,12 @@ import {
   ExternalLinkIcon,
   TimerOffIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  RepoSelection,
-  StepFailure,
-} from "#/components/harnesses/connect-steps.tsx";
-import {
-  ApiKeyStep,
-  AuthorizeStep,
-  CliStep,
-  MethodStep,
-  ReposStep,
-} from "#/components/harnesses/connect-steps.tsx";
+import { useCallback, useState } from "react";
+import type { StepFailure } from "#/components/harnesses/connect-steps.tsx";
+import { MethodStep } from "#/components/harnesses/connect-steps.tsx";
 import { DefaultModelSelect } from "#/components/harnesses/default-model-select.tsx";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
-import { AuthMethodIcon, Spinner } from "#/components/harnesses/harness-ui.tsx";
+import { AuthMethodIcon } from "#/components/harnesses/harness-ui.tsx";
 import {
   ClaudePasteStep,
   DeviceCodeStep,
@@ -30,38 +21,27 @@ import {
 import { TokenStep } from "#/components/harnesses/token-step.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
-import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
   ConnectionTestResult,
-  HarnessAccount,
   HarnessAuthMethod,
   HarnessConnection,
   HarnessErrorCode,
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { authMethodLabel } from "#/lib/harness-types.ts";
-import { previewHarnessClient } from "#/lib/harnesses-mock.ts";
 
 type Step =
   | { name: "method" }
   | { name: "auth"; method: HarnessAuthMethod }
-  | { name: "repos"; method: HarnessAuthMethod; account: HarnessAccount }
-  | {
-      name: "verify";
-      method: HarnessAuthMethod;
-      account: HarnessAccount;
-      repositories: RepoSelection;
-    }
-  /** null: a live sign-in; the connection arrives through `harness`. */
+  /** The connection arrives through `harness`. */
   | {
       name: "success";
-      connection: HarnessConnection | null;
-      /** Live token connects: the test prompt that validated it. */
+      /** Token connects: the test prompt that validated it. */
       test?: ConnectionTestResult;
     }
   | { name: "error"; method: HarnessAuthMethod; failure: StepFailure };
 
-type StageId = "method" | "auth" | "repos" | "done";
+type StageId = "method" | "auth" | "done";
 
 const stageOf = (step: Step): StageId => {
   if (step.name === "method") {
@@ -70,13 +50,12 @@ const stageOf = (step: Step): StageId => {
   if (step.name === "auth" || step.name === "error") {
     return "auth";
   }
-  return step.name === "repos" ? "repos" : "done";
+  return "done";
 };
 
 const stageLabel: Record<StageId, string> = {
   method: "Method",
   auth: "Sign in",
-  repos: "Repositories",
   done: "Done",
 };
 
@@ -131,132 +110,6 @@ const Stepper = ({
         );
       })}
     </ol>
-  );
-};
-
-// ---- Verify --------------------------------------------------------------------
-
-const VERIFY_STEP_MS = 650;
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-const verifyChecks = (harness: HarnessWithConnection) => [
-  "Checking credentials",
-  harness.runtimes.includes("cloud")
-    ? "Starting a test sandbox"
-    : "Reaching the Handoff runner",
-  harness.models.length > 0 ? "Loading available models" : "Reading agent info",
-  ...(harness.repoAccess ? ["Checking repository access"] : []),
-];
-
-const VerifyStep = ({
-  harness,
-  method,
-  account,
-  repositories,
-  onConnected,
-  onFailed,
-}: {
-  account: HarnessAccount;
-  harness: HarnessWithConnection;
-  method: HarnessAuthMethod;
-  onConnected: (connection: HarnessConnection) => void;
-  onFailed: (failure: StepFailure) => void;
-  repositories: RepoSelection;
-}) => {
-  const checks = verifyChecks(harness);
-  const [completed, setCompleted] = useState(0);
-  const input = useRef({
-    harness,
-    method,
-    account,
-    repositories,
-    onConnected,
-    onFailed,
-  });
-
-  useEffect(() => {
-    let active = true;
-    const { current } = input;
-    const total = verifyChecks(current.harness).length;
-    // The real connect runs while the checklist animates; both must finish.
-    const connecting = previewHarnessClient.connect({
-      harnessId: current.harness.id,
-      authMethod: current.method.kind,
-      account: current.account,
-      defaultModelId:
-        current.harness.connection?.defaultModelId ??
-        current.harness.models[0]?.id,
-      repositories: current.repositories,
-    });
-    const ticker = setInterval(
-      () => setCompleted((value) => Math.min(value + 1, total)),
-      VERIFY_STEP_MS
-    );
-    const finish = async () => {
-      try {
-        const [connection] = await Promise.all([
-          connecting,
-          wait(VERIFY_STEP_MS * total + VERIFY_STEP_MS / 2),
-        ]);
-        if (active) {
-          current.onConnected(connection);
-        }
-      } catch {
-        if (active) {
-          current.onFailed({
-            code: "network",
-            message: `Couldn't finish connecting ${current.harness.name}.`,
-          });
-        }
-      }
-    };
-    finish();
-    return () => {
-      active = false;
-      clearInterval(ticker);
-    };
-  }, []);
-
-  return (
-    <div className="flex flex-col gap-4 py-2">
-      <div aria-live="polite" role="status">
-        <p className="text-md font-semibold tracking-[-0.01em]">
-          Verifying {harness.name}
-        </p>
-        <p className="text-fg-2 mt-0.5 text-sm">
-          Signed in as {account.email ?? account.name}.
-        </p>
-      </div>
-      <ul className="flex flex-col gap-2.5">
-        {checks.map((check, index) => {
-          const done = index < completed;
-          const running = index === completed;
-          return (
-            <li
-              className={cn(
-                "flex items-center gap-2.5 text-sm transition-colors",
-                done || running ? "text-foreground" : "text-fg-3"
-              )}
-              key={check}
-            >
-              <span className="grid size-4 place-items-center">
-                {done ? (
-                  <CheckIcon className="text-green animate-pop-in size-3.5" />
-                ) : null}
-                {running ? <Spinner className="text-fg-3" /> : null}
-                {done || running ? null : (
-                  <span className="bg-border-strong size-1.5 rounded-full" />
-                )}
-              </span>
-              {check}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
   );
 };
 
@@ -413,16 +266,12 @@ const ErrorStep = ({
 const AuthBody = ({
   harness,
   method,
-  loginHint,
-  onAuthenticated,
   onConnected,
   onFailed,
 }: {
   harness: HarnessWithConnection;
-  loginHint: string;
   method: HarnessAuthMethod;
-  onAuthenticated: (account: HarnessAccount) => void;
-  /** Live sign-ins: the backend already stored the connection. */
+  /** The backend already stored the connection. */
   onConnected: (test?: ConnectionTestResult) => void;
   onFailed: (failure: StepFailure) => void;
 }) => {
@@ -450,33 +299,7 @@ const AuthBody = ({
       />
     );
   }
-  if (kind === "api-key") {
-    return (
-      <ApiKeyStep
-        harness={harness}
-        method={method}
-        onAuthenticated={onAuthenticated}
-      />
-    );
-  }
-  if (kind === "cli") {
-    return (
-      <CliStep
-        harness={harness}
-        onAuthenticated={onAuthenticated}
-        onFailed={onFailed}
-      />
-    );
-  }
-  return (
-    <AuthorizeStep
-      harness={harness}
-      loginHint={loginHint || undefined}
-      method={{ ...method, kind }}
-      onAuthenticated={onAuthenticated}
-      onFailed={onFailed}
-    />
-  );
+  return null;
 };
 
 interface ConnectFlowProps {
@@ -493,7 +316,6 @@ export const ConnectFlow = ({
   isReconnect,
   onExit,
 }: ConnectFlowProps) => {
-  const viewer = useCurrentUser();
   const methods = harness.authMethods;
   const [onlyMethod] = methods;
   const singleMethod = methods.length === 1 && onlyMethod !== undefined;
@@ -507,51 +329,19 @@ export const ConnectFlow = ({
     setAttempt((value) => value + 1);
     setStep({ name: "auth", method });
   }, []);
-  const authenticated = useCallback(
-    (account: HarnessAccount) =>
-      setStep((current) => {
-        if (current.name !== "auth") {
-          return current;
-        }
-        return harness.repoAccess
-          ? { name: "repos", method: current.method, account }
-          : {
-              name: "verify",
-              method: current.method,
-              account,
-              repositories: "all",
-            };
-      }),
-    [harness.repoAccess]
-  );
   const failed = useCallback(
     (failure: StepFailure) =>
       setStep((current) =>
-        current.name === "auth" || current.name === "verify"
+        current.name === "auth"
           ? { name: "error", method: current.method, failure }
           : current
       ),
     []
   );
-  const reposChosen = useCallback(
-    (repositories: RepoSelection) =>
-      setStep((current) =>
-        current.name === "repos"
-          ? { ...current, name: "verify", repositories }
-          : current
-      ),
-    []
-  );
-  const connected = useCallback(
-    (connection: HarnessConnection) => setStep({ name: "success", connection }),
-    []
-  );
   const liveConnected = useCallback(
     (test?: ConnectionTestResult) =>
       setStep((current) =>
-        current.name === "auth"
-          ? { name: "success", connection: null, test }
-          : current
+        current.name === "auth" ? { name: "success", test } : current
       ),
     []
   );
@@ -568,7 +358,6 @@ export const ConnectFlow = ({
   const stages: StageId[] = [
     ...(singleMethod ? [] : (["method"] as const)),
     "auth",
-    ...(harness.repoAccess ? (["repos"] as const) : []),
     "done",
   ];
   const activeMethod = "method" in step ? step.method : undefined;
@@ -582,36 +371,15 @@ export const ConnectFlow = ({
           <AuthBody
             harness={harness}
             key={attempt}
-            loginHint={viewer.email}
             method={step.method}
-            onAuthenticated={authenticated}
             onConnected={liveConnected}
             onFailed={failed}
-          />
-        );
-      case "repos":
-        return (
-          <ReposStep
-            harness={harness}
-            initial={harness.connection?.repositories}
-            onContinue={reposChosen}
-          />
-        );
-      case "verify":
-        return (
-          <VerifyStep
-            account={step.account}
-            harness={harness}
-            method={step.method}
-            onConnected={connected}
-            onFailed={failed}
-            repositories={step.repositories}
           />
         );
       case "success":
         return (
           <SuccessStep
-            connection={step.connection ?? harness.connection}
+            connection={harness.connection}
             harness={harness}
             onDone={onExit}
             test={step.test}

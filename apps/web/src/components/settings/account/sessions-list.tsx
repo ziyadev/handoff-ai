@@ -12,6 +12,7 @@ import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { useFormatDate } from "#/lib/format-date.ts";
 import type { DeviceKind } from "#/lib/user-agent.ts";
 import { parseUserAgent } from "#/lib/user-agent.ts";
 
@@ -78,10 +79,6 @@ const deviceIcon: Record<DeviceKind, typeof MonitorIcon> = {
   tablet: TabletIcon,
 };
 
-const dateFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, {
   numeric: "auto",
 });
@@ -112,6 +109,7 @@ interface SessionRowProps {
 
 const SessionRow = ({ session, onRevoke, revoking }: SessionRowProps) => {
   const { browser, os, device } = parseUserAgent(session.userAgent);
+  const format = useFormatDate();
   const Icon = deviceIcon[device];
   const handleRevoke = useCallback(
     () => onRevoke(session),
@@ -119,7 +117,7 @@ const SessionRow = ({ session, onRevoke, revoking }: SessionRowProps) => {
   );
   const meta = [
     session.ipAddress,
-    `Signed in ${dateFormat.format(session.createdAt)}`,
+    `Signed in ${format.dateTime(session.createdAt.getTime(), { withYear: true })}`,
     session.isCurrent ? null : `Last active ${timeAgo(session.updatedAt)}`,
   ].filter(Boolean);
 

@@ -245,10 +245,24 @@ const httpEntry = (server: McpServer) => ({
 
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
-const claudeSetup = (servers: readonly McpServer[]): McpTurnSetup => {
+/**
+ * Plan mode pre-approves exactly the tools Convex listed per server (the
+ * Handoff worker tools; read-only integration tools): anything else would
+ * prompt, and `--permission-prompts none` denies it.
+ */
+export const planModeAllowedTools = (servers: readonly McpServer[]): string[] =>
+  servers.flatMap((server) =>
+    (server.allowedTools ?? []).map((tool) => `mcp__${server.name}__${tool}`)
+  );
+
+const claudeSetup = (
+  servers: readonly McpServer[],
+  plan: boolean
+): McpTurnSetup => {
   const denied = servers.flatMap((server) =>
     (server.deniedTools ?? []).map((tool) => `mcp__${server.name}__${tool}`)
   );
+  const allowed = plan ? planModeAllowedTools(servers) : [];
   return {
     files: [
       {
@@ -265,11 +279,15 @@ const claudeSetup = (servers: readonly McpServer[]): McpTurnSetup => {
       // Only our servers: never ones a repository's .mcp.json declares.
       "--strict-mcp-config",
       ...(denied.length > 0 ? [`--disallowedTools=${denied.join(",")}`] : []),
+      ...(allowed.length > 0 ? [`--allowedTools=${allowed.join(",")}`] : []),
     ],
   };
 };
 
-const copilotSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
+const copilotSetup = (
+  servers: readonly McpServer[],
+  plan: boolean
+): McpTurnSetup => ({
   files: [
     {
       path: COPILOT_MCP_FILE,
@@ -277,7 +295,11 @@ const copilotSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
         mcpServers: Object.fromEntries(
           servers.map((server) => [
             server.name,
-            { ...httpEntry(server), tools: server.allowedTools ?? ["*"] },
+            {
+              ...httpEntry(server),
+              // Plan mode: only listed tools, never a server's whole list.
+              tools: server.allowedTools ?? (plan ? [] : ["*"]),
+            },
           ])
         ),
       }),
@@ -313,19 +335,23 @@ const cursorSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
   ),
 });
 
-/** Config files and CLI flags for one turn (none without servers). */
+/**
+ * Config files and CLI flags for one turn (none without servers). `plan`:
+ * the turn runs in plan mode (see `planModeAllowedTools`).
+ */
 export const mcpTurnSetup = (
   harnessId: TokenHarnessId,
-  servers: readonly McpServer[]
+  servers: readonly McpServer[],
+  plan = false
 ): McpTurnSetup | null => {
   if (servers.length === 0) {
     return null;
   }
   if (harnessId === "claude-code") {
-    return claudeSetup(servers);
+    return claudeSetup(servers, plan);
   }
   if (harnessId === "github-copilot") {
-    return copilotSetup(servers);
+    return copilotSetup(servers, plan);
   }
   return cursorSetup(servers);
 };

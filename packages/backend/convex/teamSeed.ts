@@ -2,12 +2,12 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import { NO_CAP_USD } from "./budgetModel";
 import { HARNESS_DEFAULT_MODEL } from "./harnessModels";
 import { DEFAULT_ORCHESTRATOR_MODEL } from "./orchestratorModels";
 import type { RuleMatch } from "./signalModel";
 import type {
   ApprovalGate,
-  Autonomy,
   Escalation,
   OrchestratorIcon,
   RecallPolicy,
@@ -16,6 +16,7 @@ import type {
   SignalSource,
 } from "./teamModel";
 import { findLead, freeSlugs } from "./teamModel";
+import type { PermissionMode } from "./threadModel";
 
 // The default team every workspace starts with (from the web mocks in
 // apps/web/src/lib/mock-orchestrators.ts and mock-agent-roles.ts, minus run
@@ -81,8 +82,8 @@ const escalationsWith = (
 /** Defaults for a specialist created from the UI (`orchestrators.create`). */
 export const SPECIALIST_DEFAULTS = {
   modelId: DEFAULT_ORCHESTRATOR_MODEL,
-  perThreadCapUsd: 3,
-  monthlyCapUsd: 200,
+  perThreadCapUsd: NO_CAP_USD,
+  monthlyCapUsd: NO_CAP_USD,
   warnAtPercent: 80,
   escalateTo: "lead",
   status: "online",
@@ -107,8 +108,9 @@ interface SeedRule {
 
 interface SeedOrchestrator {
   acceptsHandoffs: boolean;
-  autonomy: Autonomy;
   charter: string;
+  /** Lead only: specialists have none (threads follow the lead). */
+  defaultPermissionMode?: PermissionMode;
   escalateTo: "lead" | "on-call";
   escalations: Escalation[];
   icon: OrchestratorIcon;
@@ -150,15 +152,15 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     charter:
       "Triages every signal, opens the thread, plans the work and delegates it. Hands specialist work to the right orchestrator, reviews what comes back and owns the final merge. Always the one who talks to people.",
     scope: ["Triage", "Planning", "Budget", "Final merge"],
-    autonomy: "ask",
+    defaultPermissionMode: "acceptEdits",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
     perThreadCapUsd: 10,
-    monthlyCapUsd: 2000,
+    monthlyCapUsd: NO_CAP_USD,
     warnAtPercent: 80,
     escalateTo: "on-call",
     escalations: escalationsWith(),
     acceptsHandoffs: false,
-    recallPolicy: "over-budget",
+    recallPolicy: "manual",
     rules: [
       {
         source: "sentry",
@@ -234,10 +236,9 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     charter:
       "Audits risky changes before they merge: vulnerabilities, CVEs in dependencies, leaked secrets and anything touching auth or payments. Reports findings with severity and a file reference. Never merges, never rotates keys without a human.",
     scope: ["Vulnerabilities", "CVEs", "Secrets", "Auth and payments diffs"],
-    autonomy: "ask",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
-    perThreadCapUsd: 3,
-    monthlyCapUsd: 400,
+    perThreadCapUsd: NO_CAP_USD,
+    monthlyCapUsd: NO_CAP_USD,
     warnAtPercent: 80,
     escalateTo: "lead",
     escalations: escalationsWith({ e2: true, e4: true, e6: false }),
@@ -281,10 +282,9 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     charter:
       "Owns the path to production: deploy checklists, changelogs and rollbacks. Watches error rates after every deploy and proposes a rollback with evidence when a release goes bad. Rollbacks always wait for a human yes.",
     scope: ["Deploys", "Rollbacks", "Changelogs", "Feature flags"],
-    autonomy: "suggest",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
-    perThreadCapUsd: 4,
-    monthlyCapUsd: 250,
+    perThreadCapUsd: NO_CAP_USD,
+    monthlyCapUsd: NO_CAP_USD,
     warnAtPercent: 75,
     escalateTo: "on-call",
     escalations: escalationsWith({ e1: true, e5: true, e6: true }),
@@ -320,10 +320,9 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     charter:
       "Keeps the test suite honest: investigates flaky tests, catches regressions on preview builds and runs end-to-end smoke tests. Adds regression tests for fixed bugs. Never edits production code.",
     scope: ["Flaky tests", "Regressions", "End-to-end", "Coverage"],
-    autonomy: "autonomous",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
-    perThreadCapUsd: 2,
-    monthlyCapUsd: 150,
+    perThreadCapUsd: NO_CAP_USD,
+    monthlyCapUsd: NO_CAP_USD,
     warnAtPercent: 80,
     escalateTo: "lead",
     escalations: escalationsWith({ e3: true, e4: false, e6: false }),
@@ -377,7 +376,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Reproduce the problem before proposing a cause. Pull the Sentry event, the release diff and the relevant traces. Report: what broke, when it started, the commit that caused it and how confident you are. Do not change code.",
     integrationIds: ["sentry", "posthog", "clickhouse", "github"],
     permission: "read-only",
-    budgetPerSessionUsd: 3,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: ["prod-queries"],
   },
   {
@@ -391,7 +390,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Keep the diff small. Add a failing test first, then make it pass. Run the full test suite before you commit. Handoff pushes the branch and opens the draft PR.",
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
-    budgetPerSessionUsd: 6,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: ["migrations", "pr-ready"],
   },
   {
@@ -406,7 +405,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Review the diff against the thread's goal. Flag behaviour changes, missing tests and risky migrations. Leave inline comments; approve only when CI is green.",
     integrationIds: ["github", "sentry"],
     permission: "read-only",
-    budgetPerSessionUsd: 2,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: [],
   },
   {
@@ -420,7 +419,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Start from the PostHog insight that triggered the thread. Segment by release, platform and country. Back every claim with a query and include it in the write-up.",
     integrationIds: ["posthog", "clickhouse"],
     permission: "read-only",
-    budgetPerSessionUsd: 4,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: ["prod-queries"],
   },
   {
@@ -435,7 +434,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Write tests that fail on the parent commit and pass on the fix. Match the repo's test style. Never touch production code.",
     integrationIds: ["github"],
     permission: "edit-code",
-    budgetPerSessionUsd: 1.5,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: [],
   },
   {
@@ -450,7 +449,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Review the diff for injection, authz gaps and unsafe deserialisation. Check changed dependencies against known CVEs. Report each finding with severity, file and line. Do not change code.",
     integrationIds: ["github", "sentry"],
     permission: "read-only",
-    budgetPerSessionUsd: 2,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: [],
   },
   {
@@ -464,7 +463,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Scan the diff and touched files for credentials, tokens and private keys, including values written to logs. Never print a secret in full; report the file, line and a redacted preview.",
     integrationIds: ["github"],
     permission: "read-only",
-    budgetPerSessionUsd: 1,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: [],
   },
   {
@@ -479,7 +478,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Walk the release checklist: green CI, migrations applied, flags set. Draft the changelog from merged PRs. If error rates rise after a deploy, recommend a rollback with evidence and wait for approval.",
     integrationIds: ["github", "sentry", "posthog"],
     permission: "open-prs",
-    budgetPerSessionUsd: 3,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: ["migrations", "prod-queries"],
   },
   {
@@ -493,7 +492,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Run the critical-path e2e suite (signup, checkout, billing) against the preview build. Retry a failure once to rule out flakes, then report the failing step with a trace.",
     integrationIds: ["github", "posthog"],
     permission: "edit-code",
-    budgetPerSessionUsd: 2,
+    budgetPerSessionUsd: NO_CAP_USD,
     approvals: [],
   },
 ];

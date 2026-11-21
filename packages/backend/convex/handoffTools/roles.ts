@@ -46,7 +46,8 @@ import type { ChangePreview, ToolScope } from "./types";
 // "use Opus for fixer here" means. The orchestrator's `update_role` maps to
 // the override (WP3).
 
-const DEFAULT_BUDGET_USD = 5;
+/** No per-session cap unless one is asked for (budgetModel.NO_CAP_USD). */
+const DEFAULT_BUDGET_USD = 0;
 const INSTRUCTIONS_PREVIEW = 200;
 
 const teamOf = async (ctx: QueryCtx, organizationId: string) =>
@@ -263,8 +264,24 @@ const updateInput = z.object({
   permission: permissionEnum.optional(),
   approvalGates: z.array(approvalGateEnum).optional(),
   integrations: z.array(z.string()).max(20).optional(),
-  budgetPerSessionUsd: z.number().min(0).optional(),
+  budgetPerSessionUsd: z
+    .number()
+    .min(0)
+    .optional()
+    .describe(
+      "Enforced: a session that reaches it is paused after that turn. 0 = no cap (the default). Raising it always needs a person."
+    ),
 });
+
+/** Raising a role's per-session budget needs a person even under Bypass permissions. */
+const budgetRaised = (preview: ChangePreview): boolean => {
+  const { before, after } = preview;
+  return (
+    typeof after.budgetPerSessionUsd === "number" &&
+    typeof before.budgetPerSessionUsd === "number" &&
+    after.budgetPerSessionUsd > before.budgetPerSessionUsd
+  );
+};
 
 /**
  * The role patch an update input means. A new harness without a model keeps
@@ -341,6 +358,7 @@ export const rolesUpdate = writeTool({
     "Change a role for every future run in every thread (harness/model, instructions, gates, budget...). For one thread only, use roles_set_thread_override.",
   capability: "agent:manage",
   backs: ["agentRoles:update"],
+  approvalFor: (preview) => (budgetRaised(preview) ? "always-ask" : "approval"),
   input: updateInput,
   idempotent: true,
   preview: async (ctx, scope, input) => {

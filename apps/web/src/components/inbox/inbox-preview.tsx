@@ -14,6 +14,7 @@ import { useCallback, useState } from "react";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
 import { InlineMarkdown } from "#/components/markdown.tsx";
+import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   MessageBody,
   ParticipantAvatar,
@@ -328,17 +329,16 @@ export const InboxPreview = ({
   return (
     <article className="animate-rise-in flex flex-col gap-3.5">
       <header className="flex flex-wrap items-center gap-2">
-        <Link
+        <ThreadLink
           className="text-fg-2 hover:text-foreground flex min-w-0 items-center gap-2 text-sm"
           hash={link.hash}
-          params={link.params}
-          to={link.to}
+          threadId={link.params.threadId}
         >
           <span className="text-fg-3 shrink-0 font-mono text-[11px]">
             {item.thread.key}
           </span>
           <span className="truncate">{item.thread.title}</span>
-        </Link>
+        </ThreadLink>
         <div className="ml-auto flex gap-1">
           {archived ? null : (
             <Button
@@ -361,9 +361,9 @@ export const InboxPreview = ({
             {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
           </Button>
           <Button asChild size="sm" variant="secondary">
-            <Link hash={link.hash} params={link.params} to={link.to}>
+            <ThreadLink hash={link.hash} threadId={link.params.threadId}>
               Open thread
-            </Link>
+            </ThreadLink>
           </Button>
         </div>
       </header>

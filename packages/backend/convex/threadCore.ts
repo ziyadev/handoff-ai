@@ -29,6 +29,8 @@ import {
   threadKey,
   userIdOfKey,
 } from "./threadModel";
+import type { ThreadPermission } from "./threadPermissions";
+import { threadPermission } from "./threadPermissions";
 
 // Plain mutation/query helpers shared by the public API (threads.ts,
 // sessions.ts), the orchestrator's internal API (threadOps.ts), signal
@@ -316,6 +318,19 @@ export const threadAgents = async (
     .query("threadAgents")
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
     .take(MAX_THREAD_AGENTS);
+
+/**
+ * The thread's permission: its override, else its lead's default mode.
+ * Always the lead's, whichever orchestrator acts (threadPermissions.ts).
+ */
+export const threadPermissionOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">
+): Promise<ThreadPermission> =>
+  threadPermission(
+    thread,
+    await ctx.db.get("orchestrators", thread.leadOrchestratorId)
+  );
 
 export const findAgent = async (
   ctx: QueryCtx | MutationCtx,

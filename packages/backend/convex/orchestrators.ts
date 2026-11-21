@@ -1,9 +1,11 @@
 import { v } from "convex/values";
+import { components } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { checkMcpGrants } from "./mcpGrants";
 import { checkOrchestratorModelId } from "./orchestratorModels";
+import { effectivePermissions, hasCapability } from "./permissions";
 import { checkMatch } from "./signalMatch";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamMember, requireTeamWriter, teamReader } from "./teamAccess";
@@ -11,7 +13,6 @@ import type { OrchestratorPatch, RuleInput } from "./teamModel";
 import {
   activeOrchestrators,
   activeRoles,
-  autonomyValidator,
   checkEscalations,
   checkLongText,
   checkName,
@@ -156,7 +157,6 @@ const copyRoles = async (
 };
 
 export interface NewSpecialist {
-  autonomy: Doc<"orchestrators">["autonomy"];
   charter: string;
   copyRoleIds: Id<"agentRoles">[];
   icon: Doc<"orchestrators">["icon"];
@@ -205,7 +205,6 @@ export const createOrchestrator = async (
     position,
     charter: checkLongText("Charter", args.charter),
     scope: checkScope(args.scope),
-    autonomy: args.autonomy,
     escalations: defaultSpecialistEscalations(),
   });
   await copyRoles(ctx, actor, id, args.copyRoleIds);
@@ -219,7 +218,6 @@ export const create = mutation({
     icon: orchestratorIconValidator,
     charter: v.string(),
     scope: v.array(v.string()),
-    autonomy: autonomyValidator,
     copyRoleIds: v.array(v.id("agentRoles")),
   },
   returns: v.object({ id: v.id("orchestrators"), slug: v.string() }),
@@ -258,6 +256,20 @@ const checkOnCall = async (
   if (!(await isWorkspaceMember(ctx, actor.organizationId, userId))) {
     throw teamError("invalid", "On-call must be a member of this workspace.");
   }
+  // The on-call gets approvals, so they must be able to answer them.
+  const access = await ctx.runQuery(
+    components.betterAuth.workspace.memberAccess,
+    { organizationId: actor.organizationId, userId }
+  );
+  const permissions = access
+    ? effectivePermissions(access.role, access.dynamicRoles)
+    : {};
+  if (!hasCapability(permissions, "thread:create")) {
+    throw teamError(
+      "invalid",
+      "On-call must be able to answer approvals (thread:create)."
+    );
+  }
   return userId;
 };
 
@@ -272,9 +284,6 @@ const commonFields = (patch: OrchestratorPatch): OrchestratorFields => {
   }
   if (patch.scope !== undefined) {
     fields.scope = checkScope(patch.scope);
-  }
-  if (patch.autonomy !== undefined) {
-    fields.autonomy = patch.autonomy;
   }
   if (patch.modelId !== undefined) {
     fields.modelId = checkOrchestratorModelId(patch.modelId);
@@ -322,6 +331,19 @@ const leadAwareFields = (
       throw teamError("invalid", "The lead doesn't take hand-offs.");
     }
     fields.acceptsHandoffs = patch.acceptsHandoffs;
+  }
+  if (patch.defaultPermissionMode !== undefined) {
+    // Threads always follow their lead's mode (or their own override), so a
+    // specialist's would be a setting nothing reads.
+    if (!doc.isLead) {
+      throw teamError(
+        "invalid",
+        "Only the lead has a default permission mode: every thread follows it unless the thread overrides it."
+      );
+    }
+    fields.defaultPermissionMode = patch.defaultPermissionMode;
+    // The legacy field goes once the mode is set (threadPermissions.ts).
+    fields.autonomy = undefined;
   }
   if (patch.recallPolicy !== undefined) {
     if (!doc.isLead && patch.recallPolicy !== null) {

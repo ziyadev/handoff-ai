@@ -296,7 +296,7 @@ export interface EffectiveMcpTool extends GrantableTool {
    */
   commands?: boolean;
   integrationId: string;
-  /** May change the service (approval-gated unless autonomous). */
+  /** May change the service (approval-gated unless Bypass permissions). */
   write: boolean;
 }
 

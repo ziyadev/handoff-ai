@@ -484,13 +484,13 @@ export const useHarnessHealth = (): CardState<BrokenHarness> & {
 // ---- Getting started ---------------------------------------------------------------
 
 export interface SetupSteps {
-  autonomySet: boolean;
+  defaultModeSet: boolean;
   harnessConnected: boolean;
   mcpConnected: boolean;
 }
 
 /**
- * Setup progress from real data. Autonomy always has a value, so it counts as
+ * Setup progress from real data. The default permission mode always has a value, so it counts as
  * set once the lead has been edited at all (its revision moves past the seed).
  */
 export const useSetupSteps = (): {
@@ -511,7 +511,7 @@ export const useSetupSteps = (): {
     steps: {
       harnessConnected: harness.connected,
       mcpConnected: (connections?.length ?? 0) > 0,
-      autonomySet: lead !== undefined && lead.revision > 1,
+      defaultModeSet: lead !== undefined && lead.revision > 1,
     },
   };
 };

@@ -1,11 +1,11 @@
-import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { RoleLookSource } from "#/lib/role-look.ts";
 import type { AgentRoleView, OrchestratorStatus } from "#/lib/team-types.ts";
 import { orchestratorStatusLabel } from "#/lib/team-types.ts";
 
 const MAX_STACK = 4;
-const ICON_RATIO = 0.66;
 
 export const OrchestratorStatusBadge = ({
   status,
@@ -21,25 +21,16 @@ export const OrchestratorStatusBadge = ({
 /** "Lead" tag next to the lead orchestrator's name. */
 export const LeadBadge = () => <Badge variant="brand">Lead</Badge>;
 
-/** A role's tile: its harness logo on a neutral square. */
+/** A role's avatar in team lists (`RoleAvatar` at list sizes). */
 export const TeamRoleAvatar = ({
+  badge,
   role,
   size = 20,
 }: {
-  role: Pick<AgentRoleView, "harnessId">;
+  badge?: boolean;
+  role: RoleLookSource & { harnessId?: string };
   size?: number;
-}) => (
-  <span
-    aria-hidden="true"
-    className="bg-surface-2 text-foreground grid shrink-0 place-items-center rounded-md border"
-    style={{ height: size, width: size }}
-  >
-    <HarnessIcon
-      harness={role.harnessId}
-      size={Math.round(size * ICON_RATIO)}
-    />
-  </span>
-);
+}) => <RoleAvatar badge={badge} role={role} size={size} />;
 
 /** DESIGN.md 5.11 avatar stack for a team of roles: max 4, then +N. */
 export const RoleStack = ({
@@ -62,13 +53,13 @@ export const RoleStack = ({
       title={names}
     >
       {shown.map((role) => (
-        <li className="ring-card rounded-md ring-[1.5px]" key={role._id}>
-          <TeamRoleAvatar role={role} size={size} />
+        <li className="ring-card rounded-[28%] ring-[1.5px]" key={role._id}>
+          <TeamRoleAvatar badge={false} role={role} size={size} />
         </li>
       ))}
       {extra > 0 ? (
         <li
-          className="bg-surface-2 text-fg-2 ring-card text-2xs grid place-items-center rounded-md border font-semibold tabular-nums ring-[1.5px]"
+          className="bg-surface-2 text-fg-2 ring-card text-2xs grid place-items-center rounded-[28%] border font-semibold tabular-nums ring-[1.5px]"
           style={{ height: size, width: size }}
         >
           +{extra}
