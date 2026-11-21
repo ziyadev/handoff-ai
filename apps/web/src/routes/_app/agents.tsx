@@ -1,7 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { z } from "zod";
+import type { RoleLastRun } from "#/components/agent-roles/role-card.tsx";
 import {
   RoleCard,
   RoleCardSkeleton,
@@ -13,6 +14,9 @@ import { LogoTile } from "#/components/brand/logo.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { seo } from "#/lib/seo.ts";
+import type { SessionSummary } from "#/lib/sessions.ts";
+import { useWorkspaceSessions } from "#/lib/sessions.ts";
+import { useNow } from "#/lib/signals.ts";
 import {
   agentRolesQuery,
   orchestratorsQuery,
@@ -22,6 +26,7 @@ import {
 } from "#/lib/team.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
+import { formatAgoAt } from "#/lib/threads.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/agents")({
@@ -73,17 +78,40 @@ const OrchestratorNote = () => (
         the role decides the worker's harness, model, tools and guardrails.
       </p>
     </div>
-    <p className="text-fg-3 text-xs">No activity yet</p>
   </div>
 );
 
+/** Latest run per role id, from the workspace's recent sessions. */
+const lastRunByRole = (
+  sessions: SessionSummary[],
+  now: number
+): Map<string, RoleLastRun> => {
+  const latest = new Map<string, SessionSummary>();
+  for (const session of sessions) {
+    const seen = latest.get(session.roleId);
+    if (!seen || session.updatedAt > seen.updatedAt) {
+      latest.set(session.roleId, session);
+    }
+  }
+  const runs = new Map<string, RoleLastRun>();
+  for (const [roleId, session] of latest) {
+    runs.set(roleId, {
+      ago: formatAgoAt(session.updatedAt, now),
+      threadKey: session.thread.key,
+    });
+  }
+  return runs;
+};
+
 const TeamGroup = ({
   canManage,
+  lastRuns,
   orchestrator,
   roles,
   offset,
 }: {
   canManage: boolean;
+  lastRuns: Map<string, RoleLastRun>;
   offset: number;
   orchestrator: OrchestratorView;
   roles: AgentRoleView[];
@@ -139,7 +167,12 @@ const TeamGroup = ({
       {roles.length > 0 ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">
           {roles.map((role, index) => (
-            <RoleCard index={index + offset} key={role._id} role={role} />
+            <RoleCard
+              index={index + offset}
+              key={role._id}
+              lastRun={lastRuns.get(role._id)}
+              role={role}
+            />
           ))}
         </div>
       ) : (
@@ -197,6 +230,9 @@ function AgentRolesPage() {
   const { orchestrators, isPending: orchestratorsPending } = useOrchestrators();
   const { roles, isPending: rolesPending } = useAgentRoles();
   const canManage = useCanManageTeam();
+  const { sessions } = useWorkspaceSessions();
+  const now = useNow();
+  const lastRuns = useMemo(() => lastRunByRole(sessions, now), [sessions, now]);
   const isPending = orchestratorsPending || rolesPending;
   const selected = resolveRole(roles, roleParam);
   // A new role needs `agent:manage`; others only get the read-only sheet.
@@ -236,6 +272,7 @@ function AgentRolesPage() {
           <TeamGroup
             canManage={canManage}
             key={group.orchestrator._id}
+            lastRuns={lastRuns}
             offset={group.offset}
             orchestrator={group.orchestrator}
             roles={group.roles}

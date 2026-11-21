@@ -16,11 +16,19 @@ const MAX_STAGGER = 8;
 const STAGGER_MS = 30;
 
 /** DESIGN.md 5.6 project card, as a link that opens the role sheet. */
+/** The role's most recent run in any thread. */
+export interface RoleLastRun {
+  ago: string;
+  threadKey: string;
+}
+
 export const RoleCard = ({
   role,
   index,
+  lastRun,
 }: {
   index: number;
+  lastRun?: RoleLastRun;
   role: AgentRoleView;
 }) => (
   <Link
@@ -52,7 +60,11 @@ export const RoleCard = ({
       </span>
     </div>
     <div className="border-divider text-fg-3 mt-auto flex gap-2.5 border-t pt-2.5 text-xs">
-      <span>No activity yet</span>
+      <span className="truncate">
+        {lastRun
+          ? `Last run ${lastRun.ago} · ${lastRun.threadKey}`
+          : "No runs yet"}
+      </span>
       <span className="ml-auto tabular-nums">
         Up to {formatUsd(role.budgetPerSessionUsd)} / session
       </span>

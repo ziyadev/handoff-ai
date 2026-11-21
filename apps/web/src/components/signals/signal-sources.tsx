@@ -21,6 +21,7 @@ import {
   AddSourceDialog,
   SOURCE_DIALOG_CLASS,
   SourceCredentials,
+  secretLockProps,
 } from "#/components/signals/add-source-dialog.tsx";
 import { SourceIcon } from "#/components/signals/signal-parts.tsx";
 import {
@@ -212,7 +213,10 @@ const RotateSecretDialog = ({
   }, [rotate, source._id]);
   return (
     <Dialog onOpenChange={change} open={open}>
-      <DialogContent className={SOURCE_DIALOG_CLASS}>
+      <DialogContent
+        className={SOURCE_DIALOG_CLASS}
+        {...secretLockProps(Boolean(created))}
+      >
         <DialogHeader className="px-4 pt-3.5 text-left">
           <DialogTitle>
             {created ? "New secret" : `Rotate the secret of ${source.name}?`}

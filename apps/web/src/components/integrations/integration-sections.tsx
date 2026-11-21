@@ -20,6 +20,7 @@ import {
   scopeLabel,
 } from "#/lib/integration-types.ts";
 import { enabledToolCount, totalToolCount } from "#/lib/integrations.ts";
+import { usedByText, useMcpUsage } from "#/lib/orchestrator-mcp.ts";
 
 const LOGO_STACK = 4;
 const MAX_STAGGER = 8;
@@ -236,9 +237,12 @@ const rowGrid =
 const ConnectedRow = ({
   integration,
   index,
+  usedBy,
 }: {
   index: number;
   integration: IntegrationWithConnection;
+  /** Orchestrators and roles that use it (workspace connections only). */
+  usedBy: string | null;
 }) => {
   const { connection } = integration;
   if (!connection) {
@@ -282,6 +286,11 @@ const ConnectedRow = ({
             <span className="text-fg-3 block truncate text-xs max-md:hidden">
               {scopeLabel[connection.scope]} · by {connection.connectedBy}
             </span>
+            {usedBy ? (
+              <span className="text-fg-3 block truncate text-xs">
+                Used by {usedBy}
+              </span>
+            ) : null}
           </span>
         </span>
         <span className="min-w-0 max-md:hidden">
@@ -317,30 +326,38 @@ export const ConnectedTable = ({
   integrations,
 }: {
   integrations: readonly IntegrationWithConnection[];
-}) => (
-  <div className="bg-card overflow-hidden rounded-xl border">
-    <div
-      aria-hidden="true"
-      className={cn(
-        rowGrid,
-        "border-divider bg-sunken h-[34px] border-b px-4 max-md:hidden"
-      )}
-    >
-      <span className={headCell}>MCP server</span>
-      <span className={headCell}>Account</span>
-      <span className={headCell}>Health</span>
-      <span className={headCell}>Tools on</span>
-      <span className={headCell}>Last used</span>
-      <span />
+}) => {
+  const usage = useMcpUsage();
+  return (
+    <div className="bg-card overflow-hidden rounded-xl border">
+      <div
+        aria-hidden="true"
+        className={cn(
+          rowGrid,
+          "border-divider bg-sunken h-[34px] border-b px-4 max-md:hidden"
+        )}
+      >
+        <span className={headCell}>MCP server</span>
+        <span className={headCell}>Account</span>
+        <span className={headCell}>Health</span>
+        <span className={headCell}>Tools on</span>
+        <span className={headCell}>Last used</span>
+        <span />
+      </div>
+      <ul aria-label="Connected MCP servers">
+        {integrations.map((integration, index) => (
+          <ConnectedRow
+            index={index}
+            integration={integration}
+            key={integration.id}
+            usedBy={
+              integration.connection?.scope === "workspace"
+                ? usedByText(usage.get(integration.id))
+                : null
+            }
+          />
+        ))}
+      </ul>
     </div>
-    <ul aria-label="Connected MCP servers">
-      {integrations.map((integration, index) => (
-        <ConnectedRow
-          index={index}
-          integration={integration}
-          key={integration.id}
-        />
-      ))}
-    </ul>
-  </div>
-);
+  );
+};

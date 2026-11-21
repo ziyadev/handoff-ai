@@ -1,7 +1,11 @@
-// Harness -> model catalog. Names and ids verified against models.dev
+// Harness -> model catalog. Live harnesses (Claude Code, GitHub Copilot,
+// Cursor) come from the backend's harnessModels.ts, the ids each CLI accepts.
+// The rest (mocks) use names and ids from models.dev
 // (https://models.dev/api.json). `provider` is a models.dev provider id and is
 // what `<ProviderIcon provider=... />` expects.
 
+import { HARNESS_MODELS } from "@handoff/backend/convex/harnessModels";
+import type { LiveHarnessId } from "@handoff/backend/convex/harnessProtocol";
 import type { HarnessId } from "#/components/brand-icons/brand-icon.tsx";
 import type { HarnessName } from "#/lib/mock-data.ts";
 
@@ -25,13 +29,6 @@ const m = (provider: string, id: string, name: string): ModelOption => ({
   name,
 });
 
-const claudeModels = [
-  m("anthropic", "claude-opus-5-5", "Claude Opus 5.5"),
-  m("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
-  m("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5"),
-  m("anthropic", "claude-fable-5-2", "Claude Fable 5.2"),
-] as const;
-
 const openaiModels = [
   m("openai", "gpt-6.2-sol", "GPT-6.2 Sol"),
   m("openai", "gpt-6.2-astra", "GPT-6.2 Astra"),
@@ -48,40 +45,28 @@ const geminiModels = [
   m("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
 ] as const;
 
-// Models GitHub Copilot CLI can run, per GitHub's supported-models reference
-// (https://docs.github.com/en/copilot/reference/ai-models/supported-models).
-const copilotModels = [
-  claudeModels[0],
-  claudeModels[1],
-  claudeModels[2],
-  openaiModels[0],
-  openaiModels[1],
-  openaiModels[2],
-  m("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
-] as const;
+/** A live harness's runnable models (backend harnessModels.ts, one source). */
+const runnable = (harnessId: LiveHarnessId): readonly ModelOption[] =>
+  HARNESS_MODELS[harnessId].map(({ id, name, provider }) => ({
+    id,
+    name,
+    provider,
+  }));
 
+// Claude Code, GitHub Copilot and Cursor list only the models their CLI in
+// the harness image accepts (plus "Harness default"); the role editor's
+// picker shows exactly these, and the backend rejects any other pairing.
 export const harnessCatalog: readonly HarnessInfo[] = [
-  { id: "claude-code", name: "Claude Code", models: claudeModels },
+  { id: "claude-code", name: "Claude Code", models: runnable("claude-code") },
   {
     id: "github-copilot",
     icon: "copilot",
     name: "GitHub Copilot",
-    models: copilotModels,
+    models: runnable("github-copilot"),
   },
   // Parked on roles; the harness catalog and session mocks still use it.
   { id: "codex", name: "Codex", models: openaiModels },
-  {
-    id: "cursor",
-    name: "Cursor",
-    // Cursor routes to several providers; models.dev has no Cursor entry.
-    models: [
-      claudeModels[0],
-      claudeModels[1],
-      openaiModels[0],
-      geminiModels[0],
-      m("xai", "grok-4.7", "Grok 4.7"),
-    ],
-  },
+  { id: "cursor", name: "Cursor", models: runnable("cursor") },
   { id: "gemini-cli", name: "Gemini CLI", models: geminiModels },
   { id: "devin", name: "Devin", models: [] },
   { id: "custom", name: "Custom", models: [] },

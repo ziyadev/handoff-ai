@@ -3,7 +3,7 @@
 // roles. Nothing here talks to Convex; the page keeps edits in local state.
 
 import type { EntityColor } from "#/lib/mock-data.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 export type Autonomy = "suggest" | "ask" | "autonomous";
 export type SignalSource = "sentry" | "posthog" | "github" | "any";

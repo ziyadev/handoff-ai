@@ -19,6 +19,7 @@ import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
 import { ConfigSection } from "#/components/orchestrator/config-section.tsx";
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
+import { McpGrantsSettings } from "#/components/orchestrator/mcp-grants-settings.tsx";
 import { ModelPicker } from "#/components/orchestrator/model-picker.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
@@ -29,6 +30,7 @@ import {
 import { ScopeTags } from "#/components/orchestrator/scope-tags.tsx";
 import { SpecialistsSettings } from "#/components/orchestrator/specialists-settings.tsx";
 import { TeamSettings } from "#/components/orchestrator/team-settings.tsx";
+import type { UnsavedBar } from "#/components/orchestrator/triage-rules.tsx";
 import { TriageRules } from "#/components/orchestrator/triage-rules.tsx";
 import type { OrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
 import { useOrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
@@ -311,6 +313,8 @@ const onCallOptionsOf = (data: ReturnType<typeof useMembers>): OnCallOption[] =>
 
 interface SectionProps {
   draft: OrchestratorDraft;
+  /** Page-level draft state, mirrored next to the rules. */
+  draftBar: UnsavedBar;
   orchestrator: OrchestratorDetail;
   readOnly: boolean;
   set: SetField;
@@ -360,6 +364,7 @@ const useToggleHandoffs = () => {
 
 const LeadSections = ({
   draft,
+  draftBar,
   orchestrator,
   readOnly,
   set,
@@ -401,6 +406,7 @@ const LeadSections = ({
           roles={team}
           rules={draft.rules}
           targets={targets}
+          unsaved={draftBar}
         />
       </ConfigSection>
 
@@ -427,6 +433,19 @@ const LeadSections = ({
           canManage={!readOnly}
           orchestratorSlug={orchestrator.slug}
           roles={team}
+        />
+      </ConfigSection>
+
+      <ConfigSection
+        description="MCP tools Handoff can call itself to look things up or act, per workspace connection."
+        id="tools"
+        title="Tools & MCPs"
+      >
+        <McpGrantsSettings
+          grants={draft.mcpGrants}
+          isLead
+          onChange={set("mcpGrants")}
+          readOnly={readOnly}
         />
       </ConfigSection>
 
@@ -474,6 +493,7 @@ const LeadSections = ({
 
 const SpecialistSections = ({
   draft,
+  draftBar,
   orchestrator,
   readOnly,
   set,
@@ -511,6 +531,7 @@ const SpecialistSections = ({
             roles={team}
             rules={draft.rules}
             targets={targets}
+            unsaved={draftBar}
           />
         </div>
       </ConfigSection>
@@ -524,6 +545,19 @@ const SpecialistSections = ({
           canManage={!readOnly}
           orchestratorSlug={orchestrator.slug}
           roles={team}
+        />
+      </ConfigSection>
+
+      <ConfigSection
+        description="MCP tools this orchestrator can call itself during a hand-off, per workspace connection."
+        id="tools"
+        title="Tools & MCPs"
+      >
+        <McpGrantsSettings
+          grants={draft.mcpGrants}
+          isLead={false}
+          onChange={set("mcpGrants")}
+          readOnly={readOnly}
         />
       </ConfigSection>
 
@@ -700,6 +734,7 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
   );
   const sectionProps: SectionProps = {
     draft,
+    draftBar: { dirty, saving, onSave, onDiscard: discard },
     orchestrator: saved,
     readOnly,
     set,

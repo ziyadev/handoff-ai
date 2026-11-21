@@ -1,5 +1,9 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import { agentDisplayName } from "@handoff/backend/convex/threadModel";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useMutation } from "convex/react";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRightIcon,
@@ -13,6 +17,7 @@ import {
   FolderGit2Icon,
   GaugeIcon,
   LayersIcon,
+  MessagesSquareIcon,
   RotateCcwIcon,
   ServerIcon,
   TagIcon,
@@ -29,6 +34,11 @@ import {
   SignalStatusLabel,
   SourceIcon,
 } from "#/components/signals/signal-parts.tsx";
+import {
+  StatusIcon,
+  statusLabel as threadStatusLabel,
+} from "#/components/status-icon.tsx";
+import { MessageBody } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -64,6 +74,7 @@ import {
   clauseText,
   sourceLabel as ruleSourceLabel,
 } from "#/lib/team-types.ts";
+import { threadParam } from "#/lib/threads.ts";
 
 const NO_ACTIVITY = "No activity yet";
 
@@ -205,6 +216,74 @@ const UnmatchedNote = ({
     </p>
   );
 
+/**
+ * The first worker that actually joined the thread this signal opened, or
+ * undefined while loading / when there is none. The rule's assigned role is
+ * only a hint: the orchestrator can start the thread with someone else.
+ */
+const useFirstWorkerName = (threadId: SignalDetail["threadId"]) => {
+  const { data: bundle } = useQuery(
+    convexQuery(api.threads.get, threadId ? { id: threadId } : "skip")
+  );
+  const workers = (bundle?.agents ?? [])
+    .filter((agent) => agent.kind === "worker")
+    .sort((a, b) => a._creationTime - b._creationTime);
+  const first = workers.at(0);
+  return first ? agentDisplayName(first.name, first.key) : undefined;
+};
+
+/**
+ * Why the orchestrator did what it did: the lead's first message in the
+ * thread this signal opened, else its delegation summary. A neutral empty
+ * state while there is no thread or nothing has been said yet.
+ */
+const Reasoning = ({ threadId }: { threadId: SignalDetail["threadId"] }) => {
+  const { data: bundle } = useQuery(
+    convexQuery(api.threads.get, threadId ? { id: threadId } : "skip")
+  );
+  const { data: timeline } = useQuery(
+    convexQuery(api.threads.timeline, threadId ? { threadId } : "skip")
+  );
+  const leadKey = bundle?.agents.find(
+    (agent) =>
+      agent.kind === "orchestrator" &&
+      agent.orchestratorId === bundle.thread.leadOrchestratorId
+  )?.key;
+  const rows = timeline ?? [];
+  const message = rows.find(
+    (row) => row.type === "message" && row.authorId === leadKey
+  );
+  const delegation = rows.find(
+    (row) => row.type === "delegation" && Boolean(row.summary)
+  );
+  let text: string | undefined;
+  if (message?.type === "message") {
+    text = message.body;
+  } else if (delegation?.type === "delegation") {
+    text = delegation.summary;
+  }
+  if (!text) {
+    return <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>;
+  }
+  return (
+    <p className="text-sm [overflow-wrap:anywhere] whitespace-pre-line">
+      <MessageBody body={text} />
+    </p>
+  );
+};
+
+const OpenThreadNote = ({ signal }: { signal: SignalDetail }) => {
+  const { decisionNames, threadId } = signal;
+  const worker = useFirstWorkerName(threadId);
+  let text = "The orchestrator picks the role.";
+  if (threadId) {
+    text = worker ? `Started with ${worker}.` : "Opened a thread.";
+  } else if (decisionNames.assignRole) {
+    text = `Starts with ${decisionNames.assignRole}.`;
+  }
+  return <p className="text-fg-2 mt-1.5 text-sm">{text}</p>;
+};
+
 const RoutingDecision = ({
   signal,
   orchestrators,
@@ -251,11 +330,7 @@ const RoutingDecision = ({
           </p>
         ) : null}
         {decision.action === "open-thread" ? (
-          <p className="text-fg-2 mt-1.5 text-sm">
-            {decisionNames.assignRole
-              ? `Starts with ${decisionNames.assignRole}.`
-              : "The orchestrator picks the role."}
-          </p>
+          <OpenThreadNote signal={signal} />
         ) : null}
         {snapshot ? <MatchedRule snapshot={snapshot} /> : null}
         {decision.kind === "unmatched" ? (
@@ -369,6 +444,88 @@ const SignalActionBar = ({ signal }: { signal: SignalDetail }) => {
   );
 };
 
+/** The thread a signal opened (live), or "Open thread" to start one by hand. */
+const RelatedThread = ({
+  canTriage,
+  signal,
+}: {
+  canTriage: boolean;
+  signal: SignalDetail;
+}) => {
+  const navigate = useNavigate();
+  const openThread = useMutation(api.signals.openThread);
+  const [opening, setOpening] = useState(false);
+  const { data: bundle, isError } = useQuery(
+    convexQuery(
+      api.threads.get,
+      signal.threadId ? { id: signal.threadId } : "skip"
+    )
+  );
+  const open = useCallback(async () => {
+    setOpening(true);
+    try {
+      const { key } = await openThread({ signalId: signal._id });
+      toast.success(`Opened ${key}`);
+      await navigate({
+        to: "/threads/$threadId",
+        params: { threadId: threadParam(key) },
+      });
+    } catch (error) {
+      toast.error(
+        signalErrorMessage(error, "Couldn't open a thread. Try again.")
+      );
+      setOpening(false);
+    }
+  }, [navigate, openThread, signal._id]);
+
+  if (signal.threadId) {
+    if (bundle === undefined && !isError) {
+      return <Skeleton className="h-9 w-full rounded-lg" />;
+    }
+    const thread = bundle?.thread;
+    if (!thread) {
+      return (
+        <p className="text-fg-3 text-sm">
+          The thread this signal opened is no longer available.
+        </p>
+      );
+    }
+    return (
+      <Link
+        className="hover:bg-surface-2 flex min-h-9 items-center gap-2.5 rounded-lg border px-3 py-1.5 text-sm transition-colors"
+        params={{ threadId: threadParam(thread.key) }}
+        to="/threads/$threadId"
+      >
+        <StatusIcon status={thread.status} />
+        <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+          {thread.key}
+        </span>
+        <span className="min-w-0 flex-1 truncate font-[450]">
+          {thread.title}
+        </span>
+        <span className="text-fg-3 shrink-0 text-xs">
+          {threadStatusLabel[thread.status]}
+        </span>
+      </Link>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2.5">
+      <p className="text-fg-3 min-w-0 flex-1 text-sm">
+        {signal.dispatch === "pending"
+          ? "No thread yet. Open one to have the orchestrator take a look."
+          : "No thread for this signal."}
+      </p>
+      {canTriage ? (
+        <Button disabled={opening} onClick={open} size="sm" variant="secondary">
+          <MessagesSquareIcon />
+          {opening ? "Opening…" : "Open thread"}
+        </Button>
+      ) : null}
+    </div>
+  );
+};
+
 const SignalBody = ({ signal }: { signal: SignalDetail }) => {
   const { data: orchestrators = [] } = useQuery(orchestratorsQuery);
   const canTriage = useCanTriageSignals();
@@ -476,11 +633,11 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
         </SheetSection>
 
         <SheetSection title="Reasoning">
-          <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>
+          <Reasoning threadId={signal.threadId} />
         </SheetSection>
 
-        <SheetSection title="Related thread">
-          <p className="text-fg-3 text-sm">{NO_ACTIVITY}</p>
+        <SheetSection title="Thread">
+          <RelatedThread canTriage={canTriage} signal={signal} />
         </SheetSection>
 
         <SheetSection

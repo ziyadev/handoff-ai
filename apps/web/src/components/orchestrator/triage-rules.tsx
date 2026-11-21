@@ -523,6 +523,32 @@ const RuleForm = ({
   );
 };
 
+/** The page's draft state, so unsaved rule edits can be saved in place. */
+export interface UnsavedBar {
+  dirty: boolean;
+  onDiscard: () => void;
+  onSave: () => void;
+  saving: boolean;
+}
+
+const UnsavedRulesBar = ({ dirty, saving, onSave, onDiscard }: UnsavedBar) => (
+  <div
+    className="bg-card shadow-pop sticky bottom-3 z-10 mt-2 flex flex-wrap items-center gap-2 rounded-xl border px-3.5 py-2"
+    role="status"
+  >
+    <span className="text-foreground text-sm font-medium">Unsaved changes</span>
+    <span className="text-fg-3 min-w-0 flex-1 text-sm">
+      Rules apply to new signals once saved.
+    </span>
+    <Button disabled={saving} onClick={onDiscard} size="sm" variant="ghost">
+      Discard
+    </Button>
+    <Button disabled={!dirty || saving} onClick={onSave} size="sm">
+      {saving ? "Saving…" : "Save changes"}
+    </Button>
+  </div>
+);
+
 interface TriageRulesProps {
   mode?: TriageRulesMode;
   onChange: (rules: RuleDraft[]) => void;
@@ -534,6 +560,8 @@ interface TriageRulesProps {
   rules: RuleDraft[];
   /** Hand-off targets: other specialists. */
   targets?: OrchestratorView[];
+  /** Draft state: shows a sticky "Unsaved changes" bar when dirty. */
+  unsaved?: UnsavedBar;
 }
 
 let nextTempKey = 0;
@@ -550,6 +578,7 @@ export const TriageRules = ({
   targets = [],
   mode = "triage",
   readOnly = false,
+  unsaved,
 }: TriageRulesProps) => {
   const [adding, setAdding] = useState(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -610,56 +639,59 @@ export const TriageRules = ({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border">
-      {rules.length === 0 && !adding ? (
-        <p className="text-fg-3 px-3.5 py-3 text-sm">
-          {mode === "routing"
-            ? "No routing rules yet. Handoff only hands work here when someone asks."
-            : "No rules yet. Every signal is logged and skipped."}
-        </p>
-      ) : null}
-      <ol
-        aria-label={
-          mode === "routing"
-            ? "Routing rules, checked in order"
-            : "Triage rules, checked in order"
-        }
-      >
-        {rules.map((rule, index) =>
-          rule.key === editingKey ? (
-            <li
-              className="border-divider border-t first:border-t-0 [&>div]:border-t-0"
-              key={rule.key}
-            >
-              <RuleForm
+    <div>
+      <div className="overflow-hidden rounded-xl border">
+        {rules.length === 0 && !adding ? (
+          <p className="text-fg-3 px-3.5 py-3 text-sm">
+            {mode === "routing"
+              ? "No routing rules yet. Handoff only hands work here when someone asks."
+              : "No rules yet. Every signal is logged and skipped."}
+          </p>
+        ) : null}
+        <ol
+          aria-label={
+            mode === "routing"
+              ? "Routing rules, checked in order"
+              : "Triage rules, checked in order"
+          }
+        >
+          {rules.map((rule, index) =>
+            rule.key === editingKey ? (
+              <li
+                className="border-divider border-t first:border-t-0 [&>div]:border-t-0"
+                key={rule.key}
+              >
+                <RuleForm
+                  context={context}
+                  initial={rule}
+                  onCancel={stopEditing}
+                  onSave={saveEdit}
+                  submitLabel="Done"
+                />
+              </li>
+            ) : (
+              <RuleRow
                 context={context}
-                initial={rule}
-                onCancel={stopEditing}
-                onSave={saveEdit}
-                submitLabel="Done"
+                count={rules.length}
+                handlers={handlers}
+                index={index}
+                key={rule.key}
+                rule={rule}
               />
-            </li>
-          ) : (
-            <RuleRow
-              context={context}
-              count={rules.length}
-              handlers={handlers}
-              index={index}
-              key={rule.key}
-              rule={rule}
-            />
-          )
+            )
+          )}
+        </ol>
+        {readOnly ? null : (
+          <AddRuleFooter
+            adding={adding}
+            context={context}
+            onAdd={add}
+            onCancel={stopAdding}
+            onStart={startAdding}
+          />
         )}
-      </ol>
-      {readOnly ? null : (
-        <AddRuleFooter
-          adding={adding}
-          context={context}
-          onAdd={add}
-          onCancel={stopAdding}
-          onStart={startAdding}
-        />
-      )}
+      </div>
+      {unsaved?.dirty && !readOnly ? <UnsavedRulesBar {...unsaved} /> : null}
     </div>
   );
 };

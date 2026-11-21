@@ -76,6 +76,21 @@ const SIGN_IN_KINDS: ReadonlySet<SignalSourceKind> = new Set(["posthog"]);
 const DIALOG_CLASS =
   "gap-0 p-0 max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[92vh] max-sm:max-w-full max-sm:rounded-t-[14px] max-sm:rounded-b-none";
 
+const keepOpen = (event: Event) => event.preventDefault();
+
+/**
+ * DialogContent props that block outside clicks, Escape and the corner X while
+ * a one-time secret is on screen: only the explicit "Done" button closes it.
+ */
+export const secretLockProps = (locked: boolean) =>
+  locked
+    ? {
+        onEscapeKeyDown: keepOpen,
+        onInteractOutside: keepOpen,
+        showCloseButton: false,
+      }
+    : {};
+
 // ---- Step 1: pick a kind ----------------------------------------------------------------
 
 const KindTile = ({
@@ -703,7 +718,11 @@ const Done = ({
       )}
     </div>
     <DialogFooter className="border-t px-4 py-3">
-      <Button onClick={onClose}>Done</Button>
+      <Button onClick={onClose}>
+        {outcome.type === "manual" && outcome.secret
+          ? "I've copied it"
+          : "Done"}
+      </Button>
     </DialogFooter>
   </>
 );
@@ -719,9 +738,11 @@ const AddSourceFlow = ({
   sources,
   localOnly,
   onClose,
+  onSecretShown,
 }: {
   localOnly: boolean;
   onClose: () => void;
+  onSecretShown: (shown: boolean) => void;
   sources: readonly SignalSourceView[];
 }) => {
   const [step, setStep] = useState<Step>({ name: "pick" });
@@ -731,8 +752,11 @@ const AddSourceFlow = ({
   );
   const back = useCallback(() => setStep({ name: "pick" }), []);
   const done = useCallback(
-    (outcome: Outcome) => setStep({ name: "done", outcome }),
-    []
+    (outcome: Outcome) => {
+      setStep({ name: "done", outcome });
+      onSecretShown(outcome.type === "manual" && Boolean(outcome.secret));
+    },
+    [onSecretShown]
   );
   if (step.name === "pick") {
     return <PickKind onPick={pick} sources={sources} />;
@@ -761,14 +785,25 @@ export const AddSourceDialog = ({
   open: boolean;
   sources: readonly SignalSourceView[];
 }) => {
-  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
+  const [secretShown, setSecretShown] = useState(false);
+  const change = useCallback(
+    (next: boolean) => {
+      if (!next) {
+        setSecretShown(false);
+      }
+      onOpenChange(next);
+    },
+    [onOpenChange]
+  );
+  const close = useCallback(() => change(false), [change]);
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className={DIALOG_CLASS}>
+    <Dialog onOpenChange={change} open={open}>
+      <DialogContent className={DIALOG_CLASS} {...secretLockProps(secretShown)}>
         {open ? (
           <AddSourceFlow
             localOnly={localOnly}
             onClose={close}
+            onSecretShown={setSecretShown}
             sources={sources}
           />
         ) : null}

@@ -306,11 +306,3 @@ export const orchestratorStatusLabel: Record<OrchestratorStatus, string> = {
   online: "Online",
   paused: "Paused",
 };
-
-/** Models an orchestrator runs on (via API, inside Handoff). */
-export const orchestratorModels = [
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "anthropic" },
-  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "openai" },
-  { id: "gemini-4-neon", name: "Gemini 4 Neon", provider: "google" },
-] as const;

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { RuleDraft } from "#/components/orchestrator/triage-rules.tsx";
+import type { McpGrant } from "#/lib/orchestrator-mcp.ts";
 import {
   isConflict,
   toastTeamError,
@@ -31,6 +32,8 @@ export interface OrchestratorDraft {
   charter: string;
   escalateTo: EscalateTo;
   escalations: Escalation[];
+  /** MCP grants; undefined = the default (lead reads all, specialists none). */
+  mcpGrants: McpGrant[] | undefined;
   modelId: string;
   monthlyCapUsd: number;
   name: string;
@@ -56,6 +59,7 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   escalations: doc.escalations,
   acceptsHandoffs: doc.acceptsHandoffs,
   recallPolicy: doc.recallPolicy,
+  mcpGrants: doc.mcpGrants,
   rules: doc.rules.map((rule) => ({
     key: rule._id,
     id: rule._id,
@@ -104,7 +108,7 @@ const ruleInput = ({
 
 type PlainField = Exclude<
   keyof OrchestratorDraft,
-  "onCallUserId" | "recallPolicy" | "rules"
+  "mcpGrants" | "onCallUserId" | "recallPolicy" | "rules"
 >;
 
 const PLAIN_FIELDS: readonly PlainField[] = [
@@ -134,6 +138,9 @@ const changesOf = (draft: OrchestratorDraft, clean: OrchestratorDraft) => {
   }
   if (draft.recallPolicy !== clean.recallPolicy) {
     patch.recallPolicy = draft.recallPolicy ?? null;
+  }
+  if (!same(draft.mcpGrants, clean.mcpGrants)) {
+    patch.mcpGrants = draft.mcpGrants ?? null;
   }
   const rules = same(draft.rules, clean.rules)
     ? undefined

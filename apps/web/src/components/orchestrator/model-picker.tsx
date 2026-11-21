@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
@@ -8,9 +9,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
-import { orchestratorModels } from "#/lib/team-types.ts";
+import { orchestratorModelsQuery, providerIconId } from "#/lib/threads.ts";
 
-/** Model the orchestrator itself runs on (workers use their role's model). */
+const EMPTY_MODELS: never[] = [];
+
+/**
+ * Model the orchestrator itself runs on (workers use their role's model):
+ * the OpenRouter catalog from `api.orchestratorModels.list`, default first.
+ */
 export const ModelPicker = ({
   value,
   onChange,
@@ -23,6 +29,10 @@ export const ModelPicker = ({
   value: string;
 }) => {
   const id = useId();
+  const { data: models = EMPTY_MODELS, isPending } = useQuery(
+    orchestratorModelsQuery
+  );
+  const current = models.find((model) => model.id === value);
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3.5 py-3">
       <div className="min-w-0 flex-1 basis-[220px]">
@@ -30,23 +40,45 @@ export const ModelPicker = ({
           {label}
         </label>
         <p className="text-fg-2 text-xs">
-          Runs inside Handoff via API and is billed to the workspace. Workers
-          use the model set on their role.
+          Runs inside Handoff through OpenRouter and is billed to the workspace.
+          Workers use the model set on their role.
         </p>
       </div>
-      <Select disabled={readOnly} onValueChange={onChange} value={value}>
+      <Select
+        disabled={readOnly || isPending}
+        onValueChange={onChange}
+        value={value}
+      >
         <SelectTrigger className="w-[200px]" id={id}>
-          <SelectValue />
+          <SelectValue>
+            {current ? (
+              <>
+                <ProviderIcon
+                  provider={providerIconId(current.provider)}
+                  size={14}
+                />
+                {current.label}
+              </>
+            ) : (
+              value
+            )}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent position="popper">
           <SelectGroup>
-            {orchestratorModels.map((model) => (
+            {models.map((model) => (
               <SelectItem key={model.id} value={model.id}>
-                <ProviderIcon provider={model.provider} size={14} />
-                {model.name}
+                <ProviderIcon
+                  provider={providerIconId(model.provider)}
+                  size={14}
+                />
+                {model.label}
+                {model.isDefault ? (
+                  <span className="text-fg-3 ml-auto text-xs">Default</span>
+                ) : null}
               </SelectItem>
             ))}
-            {orchestratorModels.some((model) => model.id === value) ? null : (
+            {current || isPending ? null : (
               <SelectItem value={value}>{value}</SelectItem>
             )}
           </SelectGroup>
