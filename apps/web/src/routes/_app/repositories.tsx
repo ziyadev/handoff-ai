@@ -1,145 +1,309 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import {
+  BlocksIcon,
+  FolderGit2Icon,
+  PlusIcon,
+  SettingsIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
-import { ConnectRepoDialog } from "#/components/repositories/connect-repo-dialog.tsx";
-import { RepoCard } from "#/components/repositories/repo-card.tsx";
+import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { EmptyState } from "#/components/empty-state.tsx";
+import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import { AddRepositoriesDialog } from "#/components/repositories/add-repositories-dialog.tsx";
+import {
+  GithubAccounts,
+  GithubAccountsSkeleton,
+  SectionEyebrow,
+} from "#/components/repositories/github-accounts.tsx";
+import {
+  RepoCard,
+  RepoCardSkeleton,
+} from "#/components/repositories/repo-card.tsx";
 import { RepoSheet } from "#/components/repositories/repo-sheet.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import type { GithubRepo, Repository } from "#/lib/mock-repositories.ts";
-import { availableGithubRepos, repositories } from "#/lib/mock-repositories.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { RepositoriesOverview } from "#/lib/repositories.ts";
+import {
+  repositoriesOverviewQuery,
+  useStartGithubInstall,
+} from "#/lib/repositories.ts";
 import { seo } from "#/lib/seo.ts";
+import { agentRolesQuery } from "#/lib/team.ts";
 
 export const Route = createFileRoute("/_app/repositories")({
-  // `?repo=<id>` opens the repository sheet (deep-linkable).
-  validateSearch: z.object({ repo: z.string().optional() }),
+  // `?repo=<id>` opens the repository sheet (deep-linkable). GitHub's install
+  // flow comes back with `?github=connected` or `?github=error&reason=…`.
+  validateSearch: z.object({
+    repo: z.string().optional(),
+    github: z.enum(["connected", "error"]).optional().catch(undefined),
+    reason: z.string().optional(),
+  }),
   head: () => ({ meta: seo({ title: "Repositories" }) }),
+  // The role list labels "Allowed roles" in the sheet and the card counts.
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(repositoriesOverviewQuery),
+      context.queryClient.ensureQueryData(agentRolesQuery),
+    ]),
   component: RepositoriesPage,
 });
 
-const fromGithub = (repo: GithubRepo): Repository => ({
-  id: repo.name.split("/")[1] ?? repo.name,
-  name: repo.name,
-  description: "Connected just now. Add a setup script to build its sandbox.",
-  defaultBranch: "main",
-  language: repo.language,
-  openThreads: 0,
-  activeSessions: 0,
-  setupStatus: "needs-setup",
-  imageBuilt: null,
-  sandboxSize: "medium",
-  installCommand: "",
-  testCommand: "",
-  lastAgentPr: null,
-  secrets: [],
-  allowedRoles: ["investigator", "reviewer"],
-});
+const SUBTITLE =
+  "GitHub repositories agents can check out, test and open pull requests against.";
+const SKELETON_CARDS = ["a", "b", "c"] as const;
+const GRID =
+  "grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-3";
 
-const Summary = ({ repos }: { repos: Repository[] }) => {
-  const ready = repos.filter((repo) => repo.setupStatus === "ready").length;
-  const sessions = repos.reduce((sum, repo) => sum + repo.activeSessions, 0);
-  const threads = repos.reduce((sum, repo) => sum + repo.openThreads, 0);
-  const items = [
-    { label: "Connected", value: repos.length },
-    { label: "Sandboxes ready", value: `${ready}/${repos.length}` },
-    { label: "Open threads", value: threads },
-    { label: "Active sessions", value: sessions },
-  ];
-  return (
-    <dl className="max-nav:grid-cols-2 mb-5 grid grid-cols-4 overflow-hidden rounded-xl border">
-      {items.map((item) => (
-        <div
-          className="max-nav:[&:nth-child(3)]:border-l-0 max-nav:[&:nth-child(n+3)]:border-t flex flex-col gap-1 border-l px-4 py-3 first:border-l-0"
-          key={item.label}
-        >
-          <dt className="text-fg-2 text-sm">{item.label}</dt>
-          <dd className="text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
-            {item.value}
-          </dd>
-        </div>
+type InstallErrorReason = "cancelled" | "expired" | "denied" | "failed";
+
+const installErrors: Record<InstallErrorReason, string> = {
+  cancelled: "GitHub setup was cancelled. Nothing was connected.",
+  expired: "The GitHub install link expired. Connect GitHub again.",
+  denied:
+    "GitHub didn't grant access. An organization owner may need to approve the Handoff app.",
+  failed: "Couldn't finish connecting GitHub. Try again.",
+};
+const isInstallErrorReason = (
+  value: string | undefined
+): value is InstallErrorReason =>
+  value !== undefined && Object.hasOwn(installErrors, value);
+
+const PageSkeleton = () => (
+  <>
+    <Skeleton className="rounded-pill mb-2.5 h-3 w-24" />
+    <div className={GRID}>
+      {SKELETON_CARDS.map((card) => (
+        <RepoCardSkeleton key={card} />
       ))}
-    </dl>
+    </div>
+    <GithubAccountsSkeleton />
+  </>
+);
+
+const NotConfigured = ({ canManage }: { canManage: boolean }) => (
+  <EmptyState
+    description={
+      canManage ? (
+        <>
+          This deployment has no GitHub App credentials yet. Run{" "}
+          <code className="bg-surface-2 rounded-[4px] px-1 font-mono text-xs">
+            bun run setup:github-app
+          </code>{" "}
+          to create one, or follow the README.
+        </>
+      ) : (
+        "This deployment has no GitHub App yet. Ask whoever runs Handoff to set it up."
+      )
+    }
+    icon={SettingsIcon}
+    title="GitHub isn't set up on this deployment"
+  />
+);
+
+const ConnectGithub = ({
+  canManage,
+  connecting,
+  onConnect,
+}: {
+  canManage: boolean;
+  connecting: boolean;
+  onConnect: () => void;
+}) => (
+  <EmptyState
+    description={
+      canManage
+        ? "Install the Handoff GitHub App on your account or organization, then pick the repositories agents can work on."
+        : "Ask a workspace admin to connect GitHub, then pick the repositories agents can work on."
+    }
+    icon={FolderGit2Icon}
+    title="Connect GitHub"
+  >
+    {canManage ? (
+      <Button disabled={connecting} onClick={onConnect}>
+        {connecting ? <Spinner /> : <IntegrationIcon name="github" size={14} />}
+        Connect GitHub
+      </Button>
+    ) : null}
+  </EmptyState>
+);
+
+const Body = ({
+  overview,
+  connecting,
+  onConnect,
+  onAdd,
+}: {
+  connecting: boolean;
+  onAdd: () => void;
+  onConnect: () => void;
+  overview: RepositoriesOverview;
+}) => {
+  const { canManage, installations, repositories } = overview;
+  if (!overview.configured) {
+    return <NotConfigured canManage={canManage} />;
+  }
+  if (installations.length === 0) {
+    return (
+      <ConnectGithub
+        canManage={canManage}
+        connecting={connecting}
+        onConnect={onConnect}
+      />
+    );
+  }
+  const accounts = (
+    <GithubAccounts
+      canManage={canManage}
+      connecting={connecting}
+      installations={installations}
+      onConnect={onConnect}
+    />
+  );
+  if (repositories.length === 0) {
+    return (
+      <>
+        <div className="rounded-xl border">
+          <EmptyState
+            description={
+              canManage
+                ? "Pick the repositories agents can clone into their sandboxes."
+                : "Ask a workspace admin to add the repositories agents can work on."
+            }
+            icon={BlocksIcon}
+            title="Add your first repository"
+          >
+            {canManage ? (
+              <Button onClick={onAdd} size="sm">
+                <PlusIcon />
+                Add repositories
+              </Button>
+            ) : null}
+          </EmptyState>
+        </div>
+        {accounts}
+      </>
+    );
+  }
+  return (
+    <>
+      <SectionEyebrow count={repositories.length} title="Repositories" />
+      <div className={GRID}>
+        {repositories.map((repo, index) => (
+          <RepoCard index={index} key={repo._id} repo={repo} />
+        ))}
+      </div>
+      {accounts}
+    </>
   );
 };
 
 function RepositoriesPage() {
-  const { repo: repoId } = Route.useSearch();
+  const { repo: repoId, github, reason } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const [repos, setRepos] = useState<Repository[]>(repositories);
-  const [connectOpen, setConnectOpen] = useState(false);
-  const selected = repos.find((repo) => repo.id === repoId);
-  const available = useMemo(
-    () =>
-      availableGithubRepos.filter(
-        (candidate) => !repos.some((repo) => repo.name === candidate.name)
-      ),
-    [repos]
-  );
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  const { start: connect, pending: connecting } = useStartGithubInstall();
+  const [addOpen, setAddOpen] = useState(false);
+  const handledReturn = useRef(false);
 
   const closeSheet = useCallback(
     () => navigate({ search: {}, resetScroll: false }),
     [navigate]
   );
-  const openConnect = useCallback(() => setConnectOpen(true), []);
-  const saveRepo = useCallback(
-    (next: Repository) => {
-      setRepos((current) =>
-        current.map((repo) => (repo.id === next.id ? next : repo))
+  const openAdd = useCallback(() => setAddOpen(true), []);
+
+  // Back from GitHub's install screen: say how it went once, then drop the
+  // params so a reload doesn't repeat it.
+  useEffect(() => {
+    if (!github || handledReturn.current) {
+      return;
+    }
+    handledReturn.current = true;
+    if (github === "connected") {
+      toast.success("GitHub connected");
+      setAddOpen(true);
+    } else if (reason === "requested") {
+      toast.info(
+        "Install requested. An owner of that GitHub organization needs to approve it."
       );
-      toast.success(`Saved ${next.name}`);
+    } else {
+      toast.error(
+        installErrors[isInstallErrorReason(reason) ? reason : "failed"]
+      );
+    }
+    navigate({
+      search: (prev) => ({ repo: prev.repo }),
+      replace: true,
+      resetScroll: false,
+    });
+  }, [github, reason, navigate]);
+
+  const repositories = overview?.repositories;
+  const selected = repositories?.find((repo) => repo._id === repoId);
+
+  // A `?repo=` that isn't in this workspace (removed, or a stale link).
+  useEffect(() => {
+    if (repoId && repositories && !selected) {
       closeSheet();
-    },
-    [closeSheet]
-  );
-  const connect = useCallback(
-    (names: string[]) => {
-      const added = available
-        .filter((repo) => names.includes(repo.name))
-        .map(fromGithub);
-      setRepos((current) => [...current, ...added]);
-      setConnectOpen(false);
-      const [first] = added;
-      if (added.length === 1 && first) {
-        toast.success(`Connected ${first.name}`, {
-          action: {
-            label: "Set up",
-            onClick: () =>
-              navigate({ search: { repo: first.id }, resetScroll: false }),
-          },
-        });
-        return;
-      }
-      toast.success(`Connected ${added.length} repositories`);
-    },
-    [available, navigate]
-  );
+    }
+  }, [repoId, repositories, selected, closeSheet]);
+
+  const canManage = overview?.canManage ?? false;
+  const showAdd =
+    canManage &&
+    overview?.configured === true &&
+    overview.installations.length > 0 &&
+    overview.repositories.length > 0;
+
+  const renderBody = () => {
+    if (overview === undefined) {
+      return <PageSkeleton />;
+    }
+    if (overview === null) {
+      return (
+        <EmptyState
+          description="Pick or create a workspace to connect repositories."
+          icon={FolderGit2Icon}
+          title="No workspace selected"
+        />
+      );
+    }
+    return (
+      <Body
+        connecting={connecting}
+        onAdd={openAdd}
+        onConnect={connect}
+        overview={overview}
+      />
+    );
+  };
 
   return (
     <AppPage
       actions={
-        <Button onClick={openConnect}>
-          <PlusIcon />
-          Connect repository
-        </Button>
+        showAdd ? (
+          <Button onClick={openAdd}>
+            <PlusIcon />
+            Add repositories
+          </Button>
+        ) : undefined
       }
-      subtitle="GitHub repositories workers can check out, test and open pull requests against."
+      subtitle={SUBTITLE}
       title="Repositories"
     >
-      <Summary repos={repos} />
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-3">
-        {repos.map((repo, index) => (
-          <RepoCard index={index} key={repo.id} repo={repo} />
-        ))}
-      </div>
-      <RepoSheet onClose={closeSheet} onSave={saveRepo} repo={selected} />
-      <ConnectRepoDialog
-        available={available}
-        onConnect={connect}
-        onOpenChange={setConnectOpen}
-        open={connectOpen}
-      />
+      {renderBody()}
+      <RepoSheet canManage={canManage} onClose={closeSheet} repo={selected} />
+      {canManage ? (
+        <AddRepositoriesDialog
+          connecting={connecting}
+          onConnectAnother={connect}
+          onOpenChange={setAddOpen}
+          open={addOpen}
+        />
+      ) : null}
     </AppPage>
   );
 }

@@ -1,0 +1,137 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
+import { useAction } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { ConvexError } from "convex/values";
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
+
+// Repositories: GitHub repos (via the Handoff GitHub App) that agents may
+// check out in their sandboxes. Everything lives in Convex
+// (api.repositories.*, api.githubApp.*): the overview is a reactive query,
+// connecting GitHub is a full-page redirect to GitHub's install screen, and
+// the rest are mutations / actions.
+
+/** Installations, saved repositories and the viewer's permissions. */
+export const repositoriesOverviewQuery = convexQuery(
+  api.repositories.overview,
+  {}
+);
+
+export type RepositoriesOverview = NonNullable<
+  FunctionReturnType<typeof api.repositories.overview>
+>;
+export type Repository = RepositoriesOverview["repositories"][number];
+export type GithubInstallation = RepositoriesOverview["installations"][number];
+export type AvailableAccount = FunctionReturnType<
+  typeof api.githubApp.listAvailable
+>["accounts"][number];
+export type AvailableRepo = AvailableAccount["repos"][number];
+export type SandboxSize = Repository["sandboxSize"];
+export type RepositorySecret = Repository["secrets"][number];
+
+/** Most repositories one `addRepositories` call accepts. */
+export const MAX_REPOS_PER_ADD = 50;
+
+/** Secret limits, mirrored from the backend (it re-checks and has the final say). */
+export const MAX_SECRET_VALUE_LENGTH = 16_384;
+const MAX_SECRET_NAME_LENGTH = 64;
+const SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/u;
+
+/** Why a secret name is invalid, or null. Reserved names are left to the server. */
+export const secretNameProblem = (name: string): string | null => {
+  if (!name) {
+    return "Enter a name.";
+  }
+  if (name.length > MAX_SECRET_NAME_LENGTH) {
+    return `Names can be at most ${MAX_SECRET_NAME_LENGTH} characters.`;
+  }
+  if (!SECRET_NAME.test(name)) {
+    return "Use UPPER_SNAKE_CASE: letters, digits and underscores, not starting with a digit.";
+  }
+  return null;
+};
+
+export const sandboxSizeInfo: Record<
+  SandboxSize,
+  { description: string; label: string }
+> = {
+  small: { label: "Small", description: "Docs, scripts and small services." },
+  medium: { label: "Medium", description: "Most web apps and APIs." },
+  large: {
+    label: "Large",
+    description: "Monorepos, native builds and heavy test suites.",
+  },
+};
+
+export const sandboxSizes: readonly SandboxSize[] = [
+  "small",
+  "medium",
+  "large",
+];
+
+/** The backend's `ConvexError` message, or `fallback` for anything else. */
+export const errorMessage = (error: unknown, fallback: string): string => {
+  if (!(error instanceof ConvexError)) {
+    return fallback;
+  }
+  if (typeof error.data === "string") {
+    return error.data;
+  }
+  const message = (error.data as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : fallback;
+};
+
+/**
+ * Starts the GitHub App install: asks the backend for the install URL, then
+ * leaves the app for GitHub. GitHub sends the user back to
+ * `/repositories?github=…`. `pending` stays true while the page unloads.
+ */
+export const useStartGithubInstall = () => {
+  const startInstall = useAction(api.githubApp.startInstall);
+  const [pending, setPending] = useState(false);
+  const start = useCallback(async () => {
+    setPending(true);
+    try {
+      const { url } = await startInstall({});
+      window.location.assign(url);
+    } catch (error) {
+      setPending(false);
+      toast.error(
+        errorMessage(error, "Couldn't start connecting GitHub. Try again.")
+      );
+    }
+  }, [startInstall]);
+  return { start, pending };
+};
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const MONTH = 30 * DAY;
+
+const shortDate = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+export const formatDate = (epoch: number) => shortDate.format(epoch);
+
+/** "just now", "5m ago", "3h ago", "12d ago", then a date. */
+export const formatAgo = (epoch: number, now = Date.now()) => {
+  const delta = Math.max(now - epoch, 0);
+  if (delta < MINUTE) {
+    return "just now";
+  }
+  if (delta < HOUR) {
+    return `${Math.floor(delta / MINUTE)}m ago`;
+  }
+  if (delta < DAY) {
+    return `${Math.floor(delta / HOUR)}h ago`;
+  }
+  if (delta < MONTH) {
+    return `${Math.floor(delta / DAY)}d ago`;
+  }
+  return `on ${formatDate(epoch)}`;
+};

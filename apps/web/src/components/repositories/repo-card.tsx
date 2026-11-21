@@ -1,57 +1,50 @@
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  CodeIcon,
-  GitBranchIcon,
-  GitMergeIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-} from "lucide-react";
+import { CodeIcon, GitBranchIcon, HistoryIcon } from "lucide-react";
 import {
   RepoName,
   RepoTile,
-  SetupStatusBadge,
+  VisibilityBadge,
 } from "#/components/repositories/repo-parts.tsx";
-import type { AgentPullRequest, Repository } from "#/lib/mock-repositories.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { Repository } from "#/lib/repositories.ts";
+import { formatAgo, sandboxSizeInfo } from "#/lib/repositories.ts";
+import { useAgentRoles } from "#/lib/team.ts";
 
-const prIcon = {
-  open: GitPullRequestIcon,
-  merged: GitMergeIcon,
-  draft: GitPullRequestDraftIcon,
-} as const;
+const MAX_STAGGER = 8;
+const STAGGER_MS = 30;
 
-const prTone = {
-  open: "text-green",
-  merged: "text-violet",
-  draft: "text-fg-3",
-} as const;
-
-const LastPr = ({ pr }: { pr: AgentPullRequest | null }) => {
-  if (!pr) {
-    return <span className="text-fg-3">No agent pull requests yet</span>;
+const SetupSummary = ({ repo }: { repo: Repository }) => {
+  const command = repo.installCommand ?? repo.testCommand;
+  if (!command) {
+    return <span className="text-fg-3">No setup commands yet</span>;
   }
-  const Icon = prIcon[pr.state];
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <Icon
-        aria-label={`${pr.state} pull request`}
-        className={cn("size-3.5 shrink-0", prTone[pr.state])}
-      />
-      <span className="text-fg-3 font-mono text-[11px]">#{pr.number}</span>
-      <span className="text-fg-2 min-w-0 truncate">{pr.title}</span>
-      <span className="text-fg-3 shrink-0">
-        · {pr.author}, {pr.when}
-      </span>
-    </span>
+    <code className="text-fg-2 min-w-0 truncate font-mono text-[11px]">
+      {command}
+    </code>
   );
 };
 
-const Count = ({ label, value }: { label: string; value: number }) => (
-  <div className="flex flex-col gap-0.5">
-    <dt className="text-fg-3 text-xs">{label}</dt>
-    <dd className="text-base font-semibold tabular-nums">{value}</dd>
-  </div>
-);
+const plural = (count: number, word: string) =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Secrets, role restriction and sandbox size, only what's set. */
+const FooterMeta = ({ repo }: { repo: Repository }) => {
+  const { roles } = useAgentRoles();
+  const live = new Set(roles.map((role) => role._id));
+  const roleCount = repo.allowedRoleIds.filter((id) => live.has(id)).length;
+  const parts = [
+    repo.secrets.length > 0 ? plural(repo.secrets.length, "secret") : null,
+    roleCount > 0 ? plural(roleCount, "role") : null,
+    sandboxSizeInfo[repo.sandboxSize].label,
+  ].filter((part): part is string => part !== null);
+  return (
+    <span className="text-fg-3 ml-auto shrink-0 tabular-nums">
+      {parts.join(" · ")}
+    </span>
+  );
+};
 
 /** DESIGN.md 5.6 project card, as a link that opens the repo sheet. */
 export const RepoCard = ({
@@ -68,38 +61,69 @@ export const RepoCard = ({
       "focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
     )}
     resetScroll={false}
-    search={{ repo: repo.id }}
-    style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
+    search={{ repo: repo._id }}
+    style={{
+      animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms`,
+    }}
     to="/repositories"
   >
     <div className="flex items-start gap-3">
       <RepoTile />
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-base font-semibold">
-          <RepoName name={repo.name} />
+          <RepoName name={repo.name} owner={repo.owner} />
         </h3>
-        <p className="text-fg-3 flex items-center gap-2.5 text-xs">
+        <p className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
           <span className="inline-flex min-w-0 items-center gap-1">
             <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate font-mono text-[11px]">
               {repo.defaultBranch}
             </span>
           </span>
-          <span className="inline-flex items-center gap-1">
-            <CodeIcon aria-hidden="true" className="size-3" />
-            {repo.language}
-          </span>
+          {repo.language ? (
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <CodeIcon aria-hidden="true" className="size-3" />
+              {repo.language}
+            </span>
+          ) : null}
+          {repo.pushedAt ? (
+            <span className="inline-flex shrink-0 items-center gap-1 max-sm:hidden">
+              <HistoryIcon aria-hidden="true" className="size-3" />
+              Updated {formatAgo(repo.pushedAt)}
+            </span>
+          ) : null}
         </p>
       </div>
-      <SetupStatusBadge status={repo.setupStatus} />
+      <VisibilityBadge isPrivate={repo.private} />
     </div>
-    <p className="text-fg-2 line-clamp-2 text-sm">{repo.description}</p>
-    <dl className="grid grid-cols-2 gap-2">
-      <Count label="Open threads" value={repo.openThreads} />
-      <Count label="Active sessions" value={repo.activeSessions} />
-    </dl>
-    <div className="border-divider mt-auto flex items-center border-t pt-2.5 text-xs">
-      <LastPr pr={repo.lastAgentPr} />
+    {repo.description ? (
+      <p className="text-fg-2 line-clamp-2 text-sm">{repo.description}</p>
+    ) : (
+      <p className="text-fg-3 text-sm">No description on GitHub.</p>
+    )}
+    <div className="border-divider mt-auto flex items-center gap-2.5 border-t pt-2.5 text-xs">
+      <SetupSummary repo={repo} />
+      <FooterMeta repo={repo} />
     </div>
   </Link>
+);
+
+/** Same footprint as `RepoCard` while the overview loads. */
+export const RepoCardSkeleton = () => (
+  <div className="bg-card flex flex-col gap-3 rounded-xl border p-3.5">
+    <div className="flex items-start gap-3">
+      <Skeleton className="size-9 rounded-xl" />
+      <div className="flex flex-1 flex-col gap-1.5 pt-0.5">
+        <Skeleton className="rounded-pill h-3.5 w-40" />
+        <Skeleton className="rounded-pill h-3 w-28" />
+      </div>
+    </div>
+    <div className="flex flex-col gap-1.5">
+      <Skeleton className="rounded-pill h-3 w-full" />
+      <Skeleton className="rounded-pill h-3 w-2/3" />
+    </div>
+    <div className="border-divider mt-auto border-t pt-2.5">
+      <Skeleton className="rounded-pill h-3 w-36" />
+    </div>
+  </div>
 );

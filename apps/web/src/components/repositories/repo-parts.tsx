@@ -1,9 +1,12 @@
 import { cn } from "cn";
+import { GlobeIcon, LockIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "#/components/ui/avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import type { SetupStatus } from "#/lib/mock-repositories.ts";
-import { setupStatusInfo } from "#/lib/mock-repositories.ts";
 
 /** Neutral icon tile with the GitHub mark (same recipe as HarnessTile). */
 export const RepoTile = ({
@@ -25,27 +28,54 @@ export const RepoTile = ({
   </span>
 );
 
-export const SetupStatusBadge = ({ status }: { status: SetupStatus }) => {
-  const info = setupStatusInfo[status];
-  return (
-    <Badge variant={info.variant}>
-      {status === "building" ? (
-        <Spinner className="size-2.5 border-[1.5px]" />
-      ) : (
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-      )}
-      {info.label}
+/** `acme/storefront` → owner in fg-3, repo in foreground. */
+export const RepoName = ({ owner, name }: { name: string; owner: string }) => (
+  <>
+    <span className="text-fg-3 font-normal">{owner}/</span>
+    {name}
+  </>
+);
+
+export const VisibilityBadge = ({ isPrivate }: { isPrivate: boolean }) =>
+  isPrivate ? (
+    <Badge>
+      <LockIcon aria-hidden="true" />
+      Private
+    </Badge>
+  ) : (
+    <Badge>
+      <GlobeIcon aria-hidden="true" />
+      Public
     </Badge>
   );
-};
 
-/** `acme/storefront` → owner in fg-3, repo in foreground. */
-export const RepoName = ({ name }: { name: string }) => {
-  const [owner, repo] = name.split("/");
-  return (
-    <>
-      <span className="text-fg-3 font-normal">{owner}/</span>
-      {repo}
-    </>
-  );
-};
+/** GitHub account avatar: round for users, rounded square for orgs. */
+export const AccountAvatar = ({
+  login,
+  avatarUrl,
+  isOrg,
+  size = 22,
+}: {
+  avatarUrl: string | null;
+  isOrg: boolean;
+  login: string;
+  size?: number;
+}) => (
+  <Avatar
+    className={cn(
+      "shadow-[0_0_0_1px_var(--border)]",
+      isOrg ? "rounded-md" : "rounded-full"
+    )}
+    style={{ width: size, height: size }}
+  >
+    {avatarUrl ? <AvatarImage alt="" src={avatarUrl} /> : null}
+    <AvatarFallback
+      className={cn(
+        "bg-surface-3 text-fg-2 text-[10px] font-semibold uppercase",
+        isOrg ? "rounded-md" : "rounded-full"
+      )}
+    >
+      {login.slice(0, 1)}
+    </AvatarFallback>
+  </Avatar>
+);
