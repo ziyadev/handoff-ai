@@ -216,25 +216,21 @@ describe("buildTurnContext", () => {
     expect(plan).toContain("Permission mode: Plan mode. no side effects");
   });
 
-  test("Bypass from autonomy still asks before merging; an explicit Bypass doesn't", () => {
+  test("Bypass, explicit or from autonomy, merges without asking", () => {
     const context = baseContext();
-    const derived = buildTurnContext({
-      ...context,
-      thread: {
-        ...context.thread,
-        permission: { mode: "bypassPermissions", explicit: false },
-      },
-    });
-    expect(derived).toContain("Merging still needs its own approved");
-    const explicit = buildTurnContext({
-      ...context,
-      thread: {
-        ...context.thread,
-        permission: { mode: "bypassPermissions", explicit: true },
-      },
-    });
-    expect(explicit).not.toContain("Merging still needs");
-    expect(explicit).toContain("merge (CI must still pass)");
+    for (const explicit of [false, true]) {
+      const text = buildTurnContext({
+        ...context,
+        thread: {
+          ...context.thread,
+          permission: { mode: "bypassPermissions", explicit },
+        },
+      });
+      expect(text).toContain("never ask for confirmation");
+      expect(text).toContain("don't call request_approval");
+      expect(text).toContain("CI must pass");
+      expect(text).not.toContain("Merging still needs");
+    }
   });
 
   test("formats new events as the user message", () => {
@@ -625,14 +621,19 @@ describe("one approval per turn", () => {
   test("a second request_approval in the same turn is refused", async () => {
     const calls: FakeCalls = { mutations: [] };
     const scope = scopeFor();
-    const ctx = fakeCtx(calls);
+    const ctx = fakeCtx(calls, {
+      mutation: () => ({ activityId: "a1", superseded: 1 }),
+    });
     const ask = () =>
       runTool("request_approval", ctx, scope, {
         question: "Open @fixer's PR?",
         detail: "",
         purpose: { kind: "open_pr", agent: "fixer" },
       });
-    expect((await ask()).ok).toBe(true);
+    const first = await ask();
+    expect(first.ok).toBe(true);
+    // The older pending ask it replaced is reported back.
+    expect(JSON.stringify(first)).toContain("older pending request");
     expect((await ask()).ok).toBe(false);
     expect(calls.mutations).toHaveLength(1);
   });

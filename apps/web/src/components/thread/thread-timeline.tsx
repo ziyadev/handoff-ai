@@ -42,7 +42,7 @@ import { Button } from "#/components/ui/button.tsx";
 import type {
   Activity,
   AgentParticipant,
-  ApprovalState,
+  ApprovalAnswer,
   DelegationActivity,
   EventActivity,
   EventKind,
@@ -442,10 +442,7 @@ interface TimelineItemProps {
   /** Pulls a specialist off its hand-off; the lead takes the work back. */
   /** Absent when recalling a hand-off isn't available. */
   onRecall?: (orchestratorId: string) => void;
-  onResolveApproval: (
-    id: string,
-    state: Exclude<ApprovalState, "pending">
-  ) => void;
+  onResolveApproval: (id: string, state: ApprovalAnswer) => void;
 }
 
 const TimelineItem = ({

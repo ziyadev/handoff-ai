@@ -3,10 +3,10 @@ import type { PermissionMode } from "./threadModel";
 
 // What a thread's permission mode lets its orchestrators do (the composer's
 // picker). One effective mode per thread: the mode set on the thread, else
-// the one matching the acting orchestrator's autonomy, so threads without a
-// mode behave as before (a derived mode never merges without an approval;
-// only an explicit Bypass permissions does). Every tool gate asks
-// `permissionGate`; nothing else compares modes. Pure module, safe to import
+// the one matching the acting orchestrator's autonomy. The picker shows the
+// effective mode, so the tools enforce exactly that mode whether it was set
+// on the thread or derived. Every tool gate asks `permissionGate`; nothing
+// else compares modes. Pure module, safe to import
 // from the web app.
 
 export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
@@ -116,20 +116,22 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
 };
 
 /**
- * What the thread's permission says about `action`. Merging without an
- * approval takes an explicit Bypass permissions: one derived from autonomy
- * (threads without a mode) still needs the merge approval, as before modes.
+ * What the thread's permission says about `action`. The effective mode
+ * decides, set on the thread or derived from autonomy alike: the composer
+ * shows that mode, so Bypass permissions never asks a person.
  */
 export const permissionGate = (
-  { mode, explicit }: ThreadPermission,
+  { mode }: ThreadPermission,
   action: GatedAction
-): GateDecision => {
-  const decision = POLICY[mode][action];
-  if (action === "merge" && decision === "allow" && !explicit) {
-    return "approval";
-  }
-  return decision;
-};
+): GateDecision => POLICY[mode][action];
+
+/**
+ * Whether a role's approval gate (e.g. `pr-ready`) applies. Bypass
+ * permissions lifts it like every other ask-a-person gate; the other modes
+ * keep it as team policy.
+ */
+export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
+  mode !== "bypassPermissions";
 
 /** The tool result for an action Plan mode refuses (`what`: "opening a PR"). */
 export const planModeRefusal = (what: string): string =>
@@ -143,17 +145,9 @@ const PERMISSION_MODE_RULES: Record<PermissionMode, string> = {
     "you may delegate investigations and fixes on your own, and message workers. Call request_approval before opening a pull request, mark_pr_ready, merging, MCP writes or anything risky (migrations, production data, deleting things), then wait. Workspace changes file their own approval.",
   plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
   bypassPermissions:
-    "you proceed on your own: delegate, open and ready pull requests, merge (CI must still pass), MCP writes and workspace changes run without approvals. Still request_approval for anything a role lists as an approval gate (e.g. pr-ready is team policy) and for workspace changes that always need a person.",
+    "people turned approvals off: you proceed on your own and never ask for confirmation. Delegate, open pull requests, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, even where a role lists an approval gate (e.g. pr-ready); don't call request_approval for them and don't tell people you're waiting on them. Safety checks still apply: a PR must be ready (not a draft) and its CI must pass before it merges. Only workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
 };
 
-const DERIVED_BYPASS_RULE =
-  "you proceed on your own: delegate, open and ready pull requests, MCP writes and workspace changes run without approvals. Merging still needs its own approved request_approval (purpose merge). Still request_approval for anything a role lists as an approval gate (e.g. pr-ready is team policy) and for workspace changes that always need a person.";
-
 /** The rule text for the thread's permission (what permissionGate enforces). */
-export const permissionModeRules = ({
-  mode,
-  explicit,
-}: ThreadPermission): string =>
-  mode === "bypassPermissions" && !explicit
-    ? DERIVED_BYPASS_RULE
-    : PERMISSION_MODE_RULES[mode];
+export const permissionModeRules = ({ mode }: ThreadPermission): string =>
+  PERMISSION_MODE_RULES[mode];

@@ -176,7 +176,8 @@ export const inboxDetailValidator = v.union(
     state: v.union(
       v.literal("pending"),
       v.literal("approved"),
-      v.literal("denied")
+      v.literal("denied"),
+      v.literal("superseded")
     ),
     resolvedByName: v.optional(v.string()),
     resolvedAt: v.optional(v.number()),

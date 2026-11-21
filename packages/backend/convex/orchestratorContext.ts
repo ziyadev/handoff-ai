@@ -30,6 +30,7 @@ import type { GateDecision } from "./threadPermissions";
 import {
   permissionGate,
   planModeRefusal,
+  roleGateApplies,
   threadPermission,
 } from "./threadPermissions";
 
@@ -603,7 +604,7 @@ export interface PullRequestGate {
   needsApproval: boolean;
   pendingApproval: boolean;
   prNumber?: number;
-  /** The role's `pr-ready` gate (team policy, applies in every mode). */
+  /** The role's `pr-ready` gate applies (team policy; Bypass lifts it). */
   roleGate: boolean;
   sessionId: Id<"sessions">;
 }
@@ -611,7 +612,8 @@ export interface PullRequestGate {
 /**
  * Resolves `agentKey` to its session for `open_pull_request` and says
  * whether an approval is required first: as the thread's permission mode
- * says (Plan mode refuses), and whenever the role has the `pr-ready` gate.
+ * says (Plan mode refuses), and when the role has the `pr-ready` gate
+ * outside Bypass permissions.
  */
 export const pullRequestGate = internalQuery({
   args: {
@@ -632,10 +634,8 @@ export const pullRequestGate = internalQuery({
     if (!(thread && lead)) {
       return { error: "Thread not found." };
     }
-    const policy = permissionGate(
-      threadPermission(thread, lead),
-      "pull_request"
-    );
+    const permission = threadPermission(thread, lead);
+    const policy = permissionGate(permission, "pull_request");
     if (policy === "refuse") {
       return {
         error: planModeRefusal(
@@ -677,7 +677,9 @@ export const pullRequestGate = internalQuery({
       // Free-form approvals (older requests) still cover PRs.
       return row.state === "pending" || resolvedAfter(row, since);
     });
-    const roleGate = role?.approvals.includes("pr-ready") ?? false;
+    const roleGate =
+      roleGateApplies(permission) &&
+      (role?.approvals.includes("pr-ready") ?? false);
     return {
       sessionId: session._id,
       prNumber: session.prNumber,

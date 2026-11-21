@@ -794,6 +794,12 @@ const answerApproval = async (
   ) {
     throw threadError("not_found", "Approval not found.");
   }
+  if (activity.state === "superseded") {
+    throw threadError(
+      "conflict",
+      "This request was replaced by a newer one. Answer that one instead."
+    );
+  }
   if (activity.state !== "pending") {
     throw threadError("conflict", "Someone already answered this.");
   }

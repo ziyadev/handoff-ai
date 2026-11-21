@@ -453,7 +453,7 @@ describe("merge gate", () => {
   const seedPr = async (
     state: "draft" | "open",
     autonomy: "ask" | "autonomous" = "ask",
-    permissionMode?: "bypassPermissions" | "plan"
+    permissionMode?: "bypassPermissions" | "default" | "plan"
   ) => {
     const { threadId } = await seedThread(autonomy, permissionMode);
     const sessionId = await db.insert("sessions", {
@@ -506,8 +506,36 @@ describe("merge gate", () => {
     expect(merge.preMergeRefusal(planGate)).toContain("Plan mode");
   });
 
-  test("always needs a merge approval for that worker, even autonomous", async () => {
+  test("Bypass derived from an autonomous lead merges without an approval", async () => {
     const { threadId } = await seedPr("open", "autonomous");
+    const gate = await run<merge.MergeGate>(merge.mergeGate, {
+      threadId,
+      agentKey: "fixer",
+    });
+    expect(gate.policy).toBe("allow");
+    expect(gate.approval).toBeNull();
+    expect(merge.preMergeRefusal(gate)).toBeNull();
+    // Bypass keeps the non-human checks: drafts are still refused.
+    const draft = await seedPr("draft", "ask", "bypassPermissions");
+    const draftGate = await run<merge.MergeGate>(merge.mergeGate, {
+      threadId: draft.threadId,
+      agentKey: "fixer",
+    });
+    expect(merge.preMergeRefusal(draftGate)).toContain("mark_pr_ready first");
+  });
+
+  test("Ask before edits (default) still asks for a merge approval", async () => {
+    const { threadId } = await seedPr("open", "autonomous", "default");
+    const gate = await run<merge.MergeGate>(merge.mergeGate, {
+      threadId,
+      agentKey: "fixer",
+    });
+    expect(gate.policy).toBe("approval");
+    expect(merge.preMergeRefusal(gate)).toContain("request_approval");
+  });
+
+  test("outside Bypass, needs a merge approval for that worker", async () => {
+    const { threadId } = await seedPr("open", "ask");
     const args = { threadId, agentKey: "fixer" };
     await approval(threadId, {
       purpose: { kind: "mark_ready", agent: "fixer" },

@@ -6,6 +6,7 @@ import {
   permissionGate,
   permissionModeForAutonomy,
   planModeRefusal,
+  roleGateApplies,
   threadPermission,
 } from "../convex/threadPermissions";
 import { FakeDb } from "./fake-db";
@@ -23,6 +24,13 @@ const ACTIONS: GatedAction[] = [
   "merge",
   "mcp_write",
   "workspace_write",
+];
+
+const ACTION_MODES: PermissionMode[] = [
+  "default",
+  "acceptEdits",
+  "plan",
+  "bypassPermissions",
 ];
 
 const decisions = (mode: PermissionMode, explicit = true) =>
@@ -82,20 +90,18 @@ describe("permissionGate", () => {
     }
   });
 
-  test("Bypass derived from autonomous autonomy still needs a merge approval", () => {
-    expect(decisions("bypassPermissions", false)).toEqual({
-      delegate: "allow",
-      delegate_read_only: "allow",
-      message_worker: "allow",
-      message_read_only_worker: "allow",
-      pull_request: "allow",
-      merge: "approval",
-      mcp_write: "allow",
-      workspace_write: "allow",
-    });
-    // Derived or explicit, the other modes decide the same.
-    for (const mode of ["default", "acceptEdits", "plan"] as const) {
+  test("Bypass derived from autonomous autonomy decides like an explicit one", () => {
+    // The picker shows the effective mode, so derived or explicit, every
+    // mode decides the same (Bypass merges without an approval).
+    for (const mode of ACTION_MODES) {
       expect(decisions(mode, false)).toEqual(decisions(mode));
+    }
+    expect(decisions("bypassPermissions", false).merge).toBe("allow");
+    expect(
+      roleGateApplies({ mode: "bypassPermissions", explicit: false })
+    ).toBe(false);
+    for (const mode of ["default", "acceptEdits", "plan"] as const) {
+      expect(roleGateApplies({ mode, explicit: true })).toBe(true);
     }
   });
 });
@@ -263,7 +269,7 @@ describe("gates read the thread's mode", () => {
     ).toBeNull();
   });
 
-  test("pull requests: Plan refuses, Bypass skips approval except the role's pr-ready gate", async () => {
+  test("pull requests: Plan refuses, Bypass skips approval and the role's pr-ready gate", async () => {
     const { threadId: plan } = await seed("autonomous", "plan");
     expect(
       await run<{ error?: string }>(context.pullRequestGate, {
@@ -278,6 +284,21 @@ describe("gates read the thread's mode", () => {
     expect(
       await run(context.pullRequestGate, {
         threadId: bypass,
+        agentKey: "fixer",
+      })
+    ).toMatchObject({ needsApproval: false, roleGate: false });
+    const { threadId: derived } = await seed("autonomous");
+    expect(
+      await run(context.pullRequestGate, {
+        threadId: derived,
+        agentKey: "fixer",
+        forReady: false,
+      })
+    ).toMatchObject({ needsApproval: false, roleGate: false });
+    const { threadId: accepting } = await seed("suggest", "acceptEdits");
+    expect(
+      await run(context.pullRequestGate, {
+        threadId: accepting,
         agentKey: "fixer",
       })
     ).toMatchObject({ needsApproval: true, roleGate: true });

@@ -13,7 +13,8 @@ import { orchestratorsQuery } from "#/lib/team.ts";
 import type {
   Activity,
   AgentParticipant,
-  ApprovalState,
+  ApprovalActivity,
+  ApprovalAnswer,
   HumanParticipant,
   Participant,
   PullRequestActivity,
@@ -174,7 +175,7 @@ const useThreadWrites = (
     [send, threadId]
   );
   const resolveApproval = useCallback(
-    (id: string, state: Exclude<ApprovalState, "pending">) => {
+    (id: string, state: ApprovalAnswer) => {
       resolve({
         activityId: id as Id<"threadActivities">,
         approve: state === "approved",
@@ -554,6 +555,15 @@ export const useThreadState = (key: string) => {
       ),
     [activities]
   );
+  /** Approvals still waiting on a person, oldest first (pinned above the composer). */
+  const pendingApprovals = useMemo(
+    () =>
+      activities.filter(
+        (item): item is ApprovalActivity =>
+          item.type === "approval" && item.state === "pending"
+      ),
+    [activities]
+  );
   const links = useMemo(() => {
     const visible = (linkRows ?? EMPTY_ROWS)
       .filter((row) => row.removedAt === undefined)
@@ -685,6 +695,7 @@ export const useThreadState = (key: string) => {
     participants,
     /** The permission mode the orchestrator's tools enforce on this thread. */
     permissionMode: bundle?.permissionMode,
+    pendingApprovals,
     /** Timeline still loading (the header can already render). */
     timelinePending: timeline === undefined,
     runsFor,

@@ -131,11 +131,13 @@ const createThread = async (as = DANA) => {
 };
 
 const requestApproval = async (threadId: string) =>
-  await run<string>(threadOps.requestApproval, {
-    threadId,
-    question: "Open the PR?",
-    detail: "Checks are green.",
-  });
+  (
+    await run<{ activityId: string }>(threadOps.requestApproval, {
+      threadId,
+      question: "Open the PR?",
+      detail: "Checks are green.",
+    })
+  ).activityId;
 
 /** A thread with no human on it (as if a signal opened it). */
 const signalThread = async () => {

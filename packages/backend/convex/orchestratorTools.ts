@@ -322,9 +322,9 @@ export const orchestratorToolDescriptions: Record<
     "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push or touch a PR: Handoff pushes its branch after every turn.",
   stop_worker: "Stop a worker's session.",
   open_pull_request:
-    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan mode; unless the mode is Bypass permissions (and the role has no pr-ready gate) it needs an approved request_approval (purpose {kind: open_pr, agent}).",
+    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
   mark_pr_ready:
-    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; unless the mode is Bypass permissions (and the role has no pr-ready gate) it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
   request_approval:
     "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards.",
   set_status:
@@ -518,10 +518,10 @@ const consume = async (
   }
 };
 
-/** Says the role's pr-ready gate applies even in Bypass permissions. */
+/** Says the role's pr-ready gate (team policy) is why it asks. */
 const roleGateNote = (gate: PullRequestGate): string =>
   gate.roleGate
-    ? " (the role's pr-ready gate is team policy and applies in every permission mode)"
+    ? " (the role's pr-ready gate is team policy outside Bypass permissions)"
     : "";
 
 const requireHandoff = (scope: ToolScope): HandoffAccess =>
@@ -587,7 +587,7 @@ export const orchestratorToolHandlers: {
     if (needsApproval && !gate.approved) {
       return refuse(
         gate.pendingApproval
-          ? "The thread is in Ask before edits mode and the approval is still pending. Call wait."
+          ? "The thread is in Ask before edits mode and the approval is still pending (people see it above the composer). Call wait, or call request_approval again to re-ask with fresh context."
           : 'The thread is in Ask before edits mode: call request_approval with your plan first (purpose {kind: "delegate"}), then wait for a yes.'
       );
     }
@@ -677,7 +677,7 @@ export const orchestratorToolHandlers: {
     if (gate.needsApproval && !gate.approved) {
       return refuse(
         gate.pendingApproval
-          ? "An approval is still pending. Call wait until someone answers."
+          ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
           : `Opening this PR needs an approval first${roleGateNote(gate)}: call request_approval with purpose {kind: "open_pr", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
@@ -707,7 +707,7 @@ export const orchestratorToolHandlers: {
     if (gate.needsApproval && !gate.approved) {
       return refuse(
         gate.pendingApproval
-          ? "An approval is still pending. Call wait until someone answers."
+          ? "An approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
           : `Marking this PR ready needs an approval given after it opened${roleGateNote(gate)}: call request_approval with purpose {kind: "mark_ready", agent: "${withoutAt(agent)}"}, then wait.`
       );
     }
@@ -726,15 +726,25 @@ export const orchestratorToolHandlers: {
         "You already asked for an approval this turn. Call wait for the answer."
       );
     }
-    await ctx.runMutation(internal.threadOps.requestApproval, {
-      threadId: scope.threadId,
-      question,
-      detail,
-      authorKey: scope.agentKey,
-      ...(purpose ? { purpose: toPurpose(purpose) } : {}),
-    });
+    const { superseded } = await ctx.runMutation(
+      internal.threadOps.requestApproval,
+      {
+        threadId: scope.threadId,
+        question,
+        detail,
+        authorKey: scope.agentKey,
+        ...(purpose ? { purpose: toPurpose(purpose) } : {}),
+      }
+    );
     scope.turn.approvalRequested = true;
-    return { requested: true, next: "Call wait." };
+    return superseded > 0
+      ? {
+          requested: true,
+          superseded,
+          note: "Your older pending request was replaced by this one.",
+          next: "Call wait.",
+        }
+      : { requested: true, next: "Call wait." };
   },
   set_status: async (ctx, scope, { status, note }) => {
     if (note?.trim() && scope.turn.posted > 0) {

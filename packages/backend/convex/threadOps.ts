@@ -16,7 +16,7 @@ import {
   runModelId,
 } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
-import { notifyThreadStatus } from "./inboxNotify";
+import { notifyThreadStatus, resolveInboxApproval } from "./inboxNotify";
 import { LIVE_WRITING_LABEL } from "./orchestratorLive";
 import {
   dropPendingEvents,
@@ -822,36 +822,14 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
 const MAX_PENDING_APPROVALS_READ = 20;
 
 /**
- * Whether two purposes gate the same action on the same target (a role, a
- * worker); two free-form requests count as the same.
+ * Files an approval request at the end of the timeline. Whatever the same
+ * asker still has pending is superseded first (state `superseded`, pointing
+ * at the new row, its inbox rows resolved): an unanswered card far up the
+ * timeline never blocks the asker, and the only open ask is the newest one
+ * where people are (asking the same thing again re-surfaces it there).
+ * Askers file at most one approval per turn, so older pending ones are
+ * always from an earlier turn.
  */
-const samePurposeTarget = (
-  a: ApprovalPurpose | undefined,
-  b: ApprovalPurpose | undefined
-): boolean => {
-  if (!(a && b)) {
-    return a === b;
-  }
-  if (a.kind !== b.kind) {
-    return false;
-  }
-  if (a.kind === "update_role" && b.kind === "update_role") {
-    return a.role === b.role;
-  }
-  if ("agent" in a && "agent" in b) {
-    return a.agent === b.agent;
-  }
-  // [orchestrator MCP] one pending ask per write tool.
-  if (a.kind === "mcp_write" && b.kind === "mcp_write") {
-    return a.tool === b.tool;
-  }
-  // [handoff tools] one pending ask per exact change.
-  if (a.kind === "workspace_change" && b.kind === "workspace_change") {
-    return a.tool === b.tool && a.inputHash === b.inputHash;
-  }
-  return true;
-};
-
 export const requestApproval = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -862,7 +840,11 @@ export const requestApproval = internalMutation({
     /** `workspace_change`: the server-computed diff the card shows. */
     change: v.optional(approvalChangeValidator),
   },
-  returns: v.id("threadActivities"),
+  returns: v.object({
+    activityId: v.id("threadActivities"),
+    /** Older pending requests of this asker it replaced. */
+    superseded: v.number(),
+  }),
   handler: async (
     ctx,
     { threadId, question, detail, authorKey, purpose, change }
@@ -891,16 +873,6 @@ export const requestApproval = internalMutation({
         row.state === "pending" &&
         row.authorId === author
     );
-    const same = pending.find(
-      (row) =>
-        row.type === "approval" && samePurposeTarget(row.purpose, normalized)
-    );
-    if (same) {
-      throw threadError(
-        "conflict",
-        "request_approval refused: you already asked this and it's still pending. Call wait until someone answers."
-      );
-    }
     const id = await insertActivity(ctx, thread, {
       type: "approval",
       authorKey: author,
@@ -911,13 +883,23 @@ export const requestApproval = internalMutation({
       ...(normalized ? { purpose: normalized } : {}),
       ...(change ? { change } : {}),
     });
+    const now = Date.now();
+    for (const row of pending) {
+      // biome-ignore lint/performance/noAwaitInLoops: few pending asks per asker.
+      await ctx.db.patch("threadActivities", row._id, {
+        state: "superseded",
+        resolvedAt: now,
+        supersededBy: id,
+      });
+      await resolveInboxApproval(ctx, row._id, author);
+    }
     await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
     const agent = await findAgent(ctx, thread._id, author);
     if (agent) {
       await setAgentStatus(ctx, agent, "needs-you", "Waiting for approval");
       await clearAgentLive(ctx, thread._id, agent.key);
     }
-    return id;
+    return { activityId: id, superseded: pending.length };
   },
 });
 

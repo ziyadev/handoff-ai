@@ -181,7 +181,11 @@ export interface UpdateActivity extends ActivityBase {
   type: "update";
 }
 
-export type ApprovalState = "pending" | "approved" | "denied";
+/** `superseded`: the asker filed a newer request before anyone answered. */
+export type ApprovalState = "pending" | "approved" | "denied" | "superseded";
+
+/** A person's answer to a pending approval. */
+export type ApprovalAnswer = "approved" | "denied";
 
 export interface ApprovalChange {
   /** The permission an approver must hold (e.g. "integration:manage"). */

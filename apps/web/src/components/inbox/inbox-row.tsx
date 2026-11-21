@@ -24,6 +24,9 @@ export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
     if (item.detail.state === "denied") {
       return { label: "Denied", variant: "red" };
     }
+    if (item.detail.state === "superseded") {
+      return { label: "Replaced", variant: "default" };
+    }
     return null;
   }
   if (item.kind === "failure" && item.resolvedAt !== undefined) {

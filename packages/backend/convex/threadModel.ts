@@ -320,10 +320,15 @@ export const signalStatValidator = v.object({
   mono: v.optional(v.boolean()),
 });
 
+/**
+ * `superseded`: the asker filed a newer request while this one was still
+ * pending (threadOps.requestApproval), so it can no longer be answered.
+ */
 export const approvalStateValidator = v.union(
   v.literal("pending"),
   v.literal("approved"),
-  v.literal("denied")
+  v.literal("denied"),
+  v.literal("superseded")
 );
 
 export const checksStateValidator = v.union(
@@ -537,6 +542,8 @@ export const approvalActivityValidator = v.object({
   purpose: v.optional(approvalPurposeValidator),
   /** Set once a gated tool used this approval (one yes, one action). */
   consumedAt: v.optional(v.number()),
+  /** `superseded`: the newer request that replaced this one. */
+  supersededBy: v.optional(v.id("threadActivities")),
   /** `workspace_change`: target and before/after (the card's diff). */
   change: v.optional(approvalChangeValidator),
 });

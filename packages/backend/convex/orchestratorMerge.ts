@@ -35,8 +35,8 @@ import {
 
 // `merge_pull_request` (lead only): merges a worker's PR through the GitHub
 // App. Gate: the thread's permission mode (threadPermissions.ts). Plan mode
-// refuses; Bypass permissions set on the thread merges without an approval
-// (one derived from autonomy doesn't); otherwise an
+// refuses; Bypass permissions (set on the thread or derived from the lead's
+// autonomy) merges without an approval; otherwise an
 // approved, unused approval with purpose {kind: "merge", agent} given after
 // the PR's latest push. Always: the PR is ready (not a draft) and its CI
 // isn't failing or still running unless the approval says `overrideCi`. On success the PR card and link
@@ -60,7 +60,7 @@ export const mergeToolSchema = z.object({
 });
 
 export const MERGE_TOOL_DESCRIPTION =
-  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; unless people set the thread to Bypass permissions it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing. Stops the worker's session afterwards.";
+  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval, don't ask); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing. Stops the worker's session afterwards.";
 
 type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
 type PrCardState = "closed" | "draft" | "merged" | "open";
@@ -119,7 +119,7 @@ export const preMergeRefusal = (gate: MergeGate): string | null => {
   }
   if (!gate.approval && gate.policy === "approval") {
     return gate.pending
-      ? "The merge approval is still pending. Call wait until someone answers."
+      ? "The merge approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
       : `Merging needs its own approval: call request_approval with purpose {kind: "merge", agent: "${handle}"}, then wait. Approvals for other things don't count.`;
   }
   return null;

@@ -16,6 +16,7 @@ import {
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { TypingRows } from "#/components/thread/live-activity.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
+import { PendingApprovalBar } from "#/components/thread/pending-approval-bar.tsx";
 import type { ThreadComposerHandle } from "#/components/thread/thread-composer.tsx";
 import { ThreadComposer } from "#/components/thread/thread-composer.tsx";
 import { ThreadHeader } from "#/components/thread/thread-header.tsx";
@@ -495,6 +496,11 @@ export const ThreadPage = ({
             />
           </div>
           <div className="max-nav:px-4 mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
+            <PendingApprovalBar
+              approvals={state.pendingApprovals}
+              byId={state.byId}
+              onResolve={state.resolveApproval}
+            />
             <ThreadComposer
               agents={state.agents}
               handle={composerRef}

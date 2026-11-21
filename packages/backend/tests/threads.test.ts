@@ -2326,21 +2326,95 @@ describe("live read models", () => {
 });
 
 describe("approval requests", () => {
-  test("the same pending ask isn't posted twice", async () => {
+  test("a new ask supersedes the asker's older pending one and lands last", async () => {
     const { threadId } = await createThread();
     const ask = (role: string) =>
-      run(threadOps.requestApproval, {
-        threadId,
-        question: `Switch ${role}?`,
-        detail: "",
-        purpose: { kind: "update_role", role },
-      });
-    await ask("fixer");
-    expect(await errorText(ask("fixer"))).toContain("still pending");
-    await ask("investigator");
+      run<{ activityId: string; superseded: number }>(
+        threadOps.requestApproval,
+        {
+          threadId,
+          question: `Switch ${role}?`,
+          detail: "",
+          purpose: { kind: "update_role", role },
+        }
+      );
+    const first = await ask("fixer");
+    expect(first.superseded).toBe(0);
+    // A different action: the stranded older ask is superseded, not blocking.
+    const second = await ask("investigator");
+    expect(second.superseded).toBe(1);
+    // The same action again: re-surfaced at the bottom as a fresh card.
+    const third = await ask("investigator");
+    expect(third.superseded).toBe(1);
+    const approvals = rows("threadActivities").filter(
+      (row) => row.type === "approval"
+    );
+    expect(approvals.map((row) => row.state)).toEqual([
+      "superseded",
+      "superseded",
+      "pending",
+    ]);
+    expect(approvals[0]?.supersededBy).toBe(second.activityId);
+    expect(approvals[1]?.supersededBy).toBe(third.activityId);
+    const latest = approvals.at(-1);
+    expect(latest?._id).toBe(third.activityId);
     expect(
-      rows("threadActivities").filter((row) => row.type === "approval")
-    ).toHaveLength(2);
+      Math.max(...rows("threadActivities").map((row) => row.at as number))
+    ).toBe(latest?.at);
+    expect(rows("threads")[0]?.attention).toBe("needs-you");
+  });
+
+  test("a superseded ask can't be answered; the newest one can", async () => {
+    const { threadId } = await createThread();
+    const ask = async () =>
+      (
+        await run<{ activityId: string }>(threadOps.requestApproval, {
+          threadId,
+          question: "Merge?",
+          detail: "",
+          purpose: { kind: "merge", agent: "fixer" },
+        })
+      ).activityId;
+    const old = await ask();
+    const fresh = await ask();
+    expect(
+      await errorText(
+        run(threads.resolveApproval, { activityId: old, approve: true })
+      )
+    ).toContain("replaced by a newer one");
+    await run(threads.resolveApproval, { activityId: fresh, approve: true });
+    const row = rows("threadActivities").find((item) => item._id === fresh);
+    expect(row?.state).toBe("approved");
+  });
+
+  test("only the asker's own pending asks are superseded", async () => {
+    const { threadId } = await createThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Lead asks?",
+      detail: "",
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      key: "security",
+      kind: "orchestrator",
+      status: "working",
+    });
+    const { superseded } = await run<{ superseded: number }>(
+      threadOps.requestApproval,
+      {
+        threadId,
+        question: "Security asks?",
+        detail: "",
+        authorKey: "security",
+      }
+    );
+    expect(superseded).toBe(0);
+    expect(
+      rows("threadActivities")
+        .filter((row) => row.type === "approval")
+        .map((row) => row.state)
+    ).toEqual(["pending", "pending"]);
   });
 });
 

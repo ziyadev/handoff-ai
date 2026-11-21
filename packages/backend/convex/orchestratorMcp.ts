@@ -200,7 +200,7 @@ export const mcpInstructions = (
   }
   if (isLead) {
     lines.push(
-      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. It always needs an approved request_approval with purpose {kind: \"merge\", agent} given after the latest push. Never say you can't merge: ask for that approval instead."
+      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. In Bypass permissions call it directly: no approval, no confirmation, no waiting. In other modes (Plan mode refuses) it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the latest push; never say you can't merge, ask for that approval instead."
     );
   }
   return lines.length > 0 ? `\n\n---\n${lines.join("\n")}` : "";

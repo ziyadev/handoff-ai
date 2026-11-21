@@ -35,8 +35,8 @@ import {
 import type {
   AgentParticipant,
   ApprovalActivity,
+  ApprovalAnswer,
   ApprovalChange,
-  ApprovalState,
   ChecksState,
   FindingSeverity,
   HandoffActivity,
@@ -103,11 +103,45 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
 );
 
 const resolvedCopy: Record<
-  Exclude<ApprovalState, "pending">,
+  ApprovalAnswer,
   { label: string; variant: "green" | "red" }
 > = {
   approved: { label: "Approved", variant: "green" },
   denied: { label: "Denied", variant: "red" },
+};
+
+/** The badge under an answered or replaced approval. */
+const ResolvedApproval = ({
+  approval,
+  resolver,
+}: {
+  approval: ApprovalActivity;
+  resolver: Participant | undefined;
+}) => {
+  if (approval.state === "superseded") {
+    return (
+      <span className="text-fg-3 text-xs">
+        Replaced by a newer request below
+      </span>
+    );
+  }
+  if (approval.state === "pending") {
+    return null;
+  }
+  const resolved = resolvedCopy[approval.state];
+  return (
+    <>
+      <Badge aria-live="polite" variant={resolved.variant}>
+        {resolved.label} by {resolver?.name ?? "a teammate"}
+      </Badge>
+      {approval.used ? (
+        <span className="text-fg-3 inline-flex items-center gap-1 text-xs">
+          <CheckIcon aria-hidden="true" className="size-3" />
+          Used
+        </span>
+      ) : null}
+    </>
+  );
 };
 
 /**
@@ -151,7 +185,7 @@ export const useCanApprove = (change: ApprovalChange | undefined): boolean => {
 interface ApprovalCardProps {
   approval: ApprovalActivity;
   author: Participant | undefined;
-  onResolve: (id: string, state: Exclude<ApprovalState, "pending">) => void;
+  onResolve: (id: string, state: ApprovalAnswer) => void;
   resolver: Participant | undefined;
 }
 
@@ -170,9 +204,7 @@ export const ApprovalCard = ({
     () => onResolve(approval.id, "denied"),
     [approval.id, onResolve]
   );
-  const resolved =
-    approval.state === "pending" ? null : resolvedCopy[approval.state];
-  const pending = resolved === null;
+  const pending = approval.state === "pending";
   const questionId = `${approval.id}-question`;
   const canApprove = useCanApprove(approval.change);
 
@@ -203,7 +235,7 @@ export const ApprovalCard = ({
       </p>
       {approval.change ? <ChangeDiff change={approval.change} /> : null}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        {resolved === null ? (
+        {pending ? (
           <>
             {canApprove ? (
               <Button onClick={approve} size="sm">
@@ -222,17 +254,7 @@ export const ApprovalCard = ({
             </span>
           </>
         ) : (
-          <>
-            <Badge aria-live="polite" variant={resolved.variant}>
-              {resolved.label} by {resolver?.name ?? "a teammate"}
-            </Badge>
-            {approval.used ? (
-              <span className="text-fg-3 inline-flex items-center gap-1 text-xs">
-                <CheckIcon aria-hidden="true" className="size-3" />
-                Used
-              </span>
-            ) : null}
-          </>
+          <ResolvedApproval approval={approval} resolver={resolver} />
         )}
       </div>
     </section>
