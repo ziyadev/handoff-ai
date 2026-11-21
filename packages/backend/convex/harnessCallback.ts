@@ -9,7 +9,7 @@ import {
 
 // POST /harness/callback: the runtime Worker reports every login status change
 // here with `Authorization: Bearer <SERVICE_SECRET>` and the body
-// `{ userId, organizationId, ...Attempt }` (docs/harness-auth-contract.md).
+// `{ userId, organizationId, ...Attempt }` (docs/harness-auth-plan.md, "Interfaces").
 
 export const HARNESS_CALLBACK_PATH = "/harness/callback";
 

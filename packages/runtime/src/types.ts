@@ -1,4 +1,4 @@
-/** Shared shapes from `docs/harness-auth-contract.md`. Keep them in sync. */
+/** Shared shapes from `docs/harness-auth-plan.md` ("Interfaces"). Keep them in sync. */
 
 /** Every harness the runtime knows (`codex` is parked: disconnect only). */
 export const HARNESS_IDS = [

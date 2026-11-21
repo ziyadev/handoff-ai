@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 
-// Shared shapes and pure helpers for harness auth (docs/harness-auth-contract.md):
+// Shared shapes and pure helpers for harness auth (docs/harness-auth-plan.md, "Interfaces"):
 // validators for the tables, parsing of Worker responses and callbacks, the
 // Claude paste-code check and the bearer comparison. No Convex function
 // exports, no env reads, so it is unit-testable outside Convex.

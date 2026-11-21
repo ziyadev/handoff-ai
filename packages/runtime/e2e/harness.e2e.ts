@@ -1,6 +1,6 @@
 /**
  * Real end-to-end test of the harness runtime Worker against a user's own
- * connected harnesses (single-token model, docs/harness-auth-contract.md).
+ * connected harnesses (single-token model, docs/harness-auth-plan.md "Interfaces").
  * Sends real prompts on the user's plans, so it only runs when configured:
  *
  *   E2E_WORKER_URL=http://localhost:1337 E2E_USER_ID=... E2E_ORG_ID=... \

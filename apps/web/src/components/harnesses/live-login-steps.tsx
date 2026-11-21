@@ -41,7 +41,7 @@ import { harnessErrorCodeOf, useHarnessClient } from "#/lib/harnesses.ts";
 // a Handoff container and the 1-year token it prints is stored encrypted)
 // and Codex (device code; parked, coming soon). These steps start the CLI,
 // watch the attempt in Convex and finish when the backend reports
-// `connected`. Contract: docs/harness-auth-contract.md.
+// `connected`. Interfaces: docs/harness-auth-plan.md, "Interfaces".
 
 const POPUP_NAME = "handoff-claude-sign-in";
 /** Grace after `expiresAt` before the UI gives up on a silent backend. */

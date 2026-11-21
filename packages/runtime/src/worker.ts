@@ -1,5 +1,5 @@
 /**
- * HarnessLogin Worker: the HTTP API from `docs/harness-auth-contract.md`.
+ * HarnessLogin Worker: the HTTP API from `docs/harness-auth-plan.md` ("Interfaces").
  * Only Convex calls it (bearer `SERVICE_SECRET`).
  */
 import { connectWithToken, testConnection } from "./connections.ts";

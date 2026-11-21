@@ -16,7 +16,7 @@ import {
 } from "./harnessProtocol";
 
 // HTTP client for the harness runtime Worker (packages/runtime), see
-// docs/harness-auth-contract.md "Worker HTTP API". Use only from actions.
+// docs/harness-auth-plan.md "Interfaces" (Worker HTTP API). Use only from actions.
 // Every body carries the caller's `{ userId, organizationId }`, which callers
 // derive server-side (never from client arguments).
 

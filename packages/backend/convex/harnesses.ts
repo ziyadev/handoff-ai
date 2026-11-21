@@ -40,7 +40,7 @@ import schema from "./schema";
 import { resolveActive } from "./workspaces";
 
 // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
-// parked), see docs/harness-auth-contract.md. Each harness is connected once
+// parked), see docs/harness-auth-plan.md "Interfaces". Each harness is connected once
 // with a single static token that the runtime Worker stores encrypted and
 // injects into every task container. Convex keeps metadata only (status,
 // account email/label/plan, health): a pasted token passes through

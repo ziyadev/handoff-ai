@@ -23,7 +23,7 @@ import { HarnessError, isLiveHarnessId } from "#/lib/harness-types.ts";
 import { createLocalStore } from "#/lib/local-store.ts";
 
 // Harnesses: the coding agents Handoff hands threads to. Connections live in
-// Convex (`api.harnesses.*`, see docs/harness-auth-contract.md): reads are a
+// Convex (`api.harnesses.*`, see docs/harness-auth-plan.md "Interfaces"): reads are a
 // reactive query; each harness is connected with one static token (pasted,
 // or for Claude created in-app: a sign-in is an attempt row the UI watches
 // while `claude setup-token` runs in a container).

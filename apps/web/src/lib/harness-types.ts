@@ -165,7 +165,7 @@ export interface AuthorizationRequest {
   url: string;
 }
 
-// ---- Live sign-in (docs/harness-auth-contract.md) ---------------------------
+// ---- Live sign-in (docs/harness-auth-plan.md, "Interfaces") -----------
 
 /** Harnesses that can be connected (each with one static token). */
 export const LIVE_HARNESS_IDS = [

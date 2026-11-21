@@ -310,7 +310,7 @@ Unverified details: the `dockerfile` option; whether `alchemy dev` needs a Cloud
 
 ### What
 
-Every task runs in its own container. The user connects each harness **once** with **one static token**; it is stored encrypted per user in `UserVault` (same KEK/DEK AES-256-GCM envelope, AAD `{ v, orgId, userId, provider: <harnessId>, credId }`) and injected as an env var into each task container. Nothing refreshes, so parallel containers are safe. Contract details: `docs/harness-auth-contract.md`.
+Every task runs in its own container. The user connects each harness **once** with **one static token**; it is stored encrypted per user in `UserVault` (same KEK/DEK AES-256-GCM envelope, AAD `{ v, orgId, userId, provider: <harnessId>, credId }`) and injected as an env var into each task container. Nothing refreshes, so parallel containers are safe. Interfaces: "Interfaces" below.
 
 | Harness                                        | Token                                                                                                                                              | Env var                   | How the user gets it                                                                                                                                                                                                                                                                       |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -333,6 +333,37 @@ GitHub and Cursor document env-var tokens for CI and headless use (https://docs.
 ### Codex: parked
 
 Codex is `availability: "coming-soon"` in the catalog, its connect flow is hidden, no public Convex function accepts `codex`, and the Worker answers `400 parked` except for status/disconnect. The user's existing Codex connection was disconnected by `harnessCleanup.switchToTokens` (encrypted `auth.json` deleted from `UserVault`, Convex row deleted). The runtime code (`codex.ts`, `codex-probe.ts`, the `LoginSession` device-code driver) stays in the repo, unreachable. Why parked rather than switched: Codex has no static subscription token; ChatGPT logins refresh. The experiments show per-task copies of `auth.json` do work for Codex (10-day access tokens, a grace window on rotated refresh tokens, no family revocation; C1-C13), so it can come back with "newest-copy handout + compare-and-swap write-back" (`auth-experiments.md`, rules 1-4). To revisit.
+
+### Interfaces
+
+The interface between `packages/runtime` (Worker), `packages/backend` (Convex) and `apps/web`. Change it here and in `packages/runtime/src/types.ts` / `packages/backend/convex/harnessProtocol.ts` together. Harness ids match `apps/web/src/lib/harness-catalog.ts`: live `claude-code`, `github-copilot`, `cursor`; parked `codex` (stored rows may carry it, no public Convex function accepts it).
+
+**Token shape checks** (Convex and Worker, after removing whitespace and control characters, max 512 chars; errors never echo the token): Claude `^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$`; Copilot `^github_pat_[A-Za-z0-9_]{20,}$` (`ghp_` gets its own message); Cursor `^[A-Za-z0-9_-]{20,}$`, not another vendor's prefix.
+
+**Worker HTTP API.** Every request: `Authorization: Bearer <SERVICE_SECRET>` (timing-safe), JSON body with `{ userId, organizationId }` derived by Convex. Errors: `{ error: { code, message } }` with a 4xx/5xx status.
+
+| Method | Path                       | Body (besides `userId, organizationId`) | Response                                       |
+| ------ | -------------------------- | --------------------------------------- | ---------------------------------------------- |
+| POST   | `/login/start`             | `{ harnessId, attemptId }`              | `Attempt` (Claude only)                        |
+| GET    | `/login/:attemptId`        | (none)                                  | `Attempt`                                      |
+| POST   | `/login/:attemptId/code`   | `{ code }`                              | `Attempt`                                      |
+| POST   | `/login/:attemptId/cancel` | (none)                                  | `Attempt`                                      |
+| POST   | `/connection/token`        | `{ harnessId, token }`                  | `{ connected, account?, test }`                |
+| POST   | `/connection/status`       | `{ harnessId }`                         | `{ connected, account? }` (no container)       |
+| POST   | `/connection/test`         | `{ harnessId }`                         | `{ ok, reply?, durationMs, account?, error? }` |
+| POST   | `/connection/disconnect`   | `{ harnessId }`                         | `{ ok: true }`                                 |
+
+`account` is `{ email?, label?, plan? }`. `attemptId` is the Convex `harnessLoginAttempts` id; DOs: `LoginSession` by `attemptId`, `UserVault` by `${organizationId}:${userId}`, `TaskRunner` by `run:<harnessId>:<uuid>`. `/connection/token` stores the token only when its test prompt passes or is `rate_limited`; otherwise it answers 200 `connected: false` and keeps any existing token. Codex answers `400 parked` except for status and disconnect.
+
+**Attempt statuses** (in-app Claude sign-in): `starting | awaiting-user | verifying | connected | error | expired | cancelled` (the last four are terminal; `awaiting-user` carries an https `authorizeUrl`; attempts expire after 15 minutes; one open sign-in per user).
+
+**Error codes** for the UI: `invalid_token`, `forbidden`, `rate_limited`, `timeout`, `invalid_code`, `busy`, `parked`, `internal`, and `not_logged_in` from `/connection/test`.
+
+**Callback.** On every attempt status change the Worker POSTs `{ userId, organizationId, ...Attempt }` to Convex `POST /harness/callback` (`harnessCallback.ts`) with the same bearer secret. Attempts never carry the token.
+
+**Base URLs.** Convex env `HARNESS_WORKER_URL` (local `http://localhost:1337`, `alchemy dev`); Worker env `CONVEX_SITE_URL` (local `http://127.0.0.1:3211`, deployed `https://<deployment>.convex.site`).
+
+**Convex** (`harnesses.ts`, metadata only): `connections`, `connectWithToken`, `startLogin`, `loginAttempt`, `submitClaudeCode`, `cancelLogin`, `disconnect`, `testConnection`, `refreshConnections`; every function acts on the viewer's own harnesses in the active workspace.
 
 ### Verified locally (2026-11-21)
 
