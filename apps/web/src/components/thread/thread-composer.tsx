@@ -10,10 +10,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChatComposer } from "#/components/composer/chat-composer.tsx";
+import {
+  ChatComposer,
+  ComposerStrip,
+} from "#/components/composer/chat-composer.tsx";
 import {
   ComposerToolButton,
-  ContextChip,
+  ComposerTrayChip,
   keepFocus,
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
@@ -173,24 +176,46 @@ const matchesQuery = (participant: Participant, needle: string) =>
   participant.handle.startsWith(needle) ||
   participant.name.toLowerCase().startsWith(needle);
 
-const MentionChip = ({
-  agent,
-  onRemove,
-}: {
+interface TrayMentionChipProps {
   agent: AgentParticipant;
   onRemove: (agent: AgentParticipant) => void;
-}) => {
+}
+
+/** Recipient chip in the tray; removing it removes the mention. */
+const TrayMentionChip = ({ agent, onRemove }: TrayMentionChipProps) => {
   const remove = useCallback(() => onRemove(agent), [agent, onRemove]);
   return (
-    <ContextChip
-      icon={<ParticipantAvatar participant={agent} size={22} />}
+    <ComposerTrayChip
+      icon={<ParticipantAvatar participant={agent} size={14} />}
       label={agent.name}
-      meta={`@${agent.handle}`}
       onRemove={remove}
       removeLabel={`Remove mention of ${agent.name}`}
     />
   );
 };
+
+interface RecipientsProps {
+  mentioned: AgentParticipant[];
+  onRemove: (agent: AgentParticipant) => void;
+}
+
+/**
+ * Tray line: "To" then the @mentioned agents as removable chips. The lead
+ * always receives the message, so it is not listed.
+ */
+const Recipients = ({ mentioned, onRemove }: RecipientsProps) => (
+  <>
+    <span className="text-fg-4 shrink-0">To</span>
+    <ul
+      aria-label="Recipients"
+      className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+    >
+      {mentioned.map((agent) => (
+        <TrayMentionChip agent={agent} key={agent.id} onRemove={onRemove} />
+      ))}
+    </ul>
+  </>
+);
 
 export interface ThreadComposerHandle {
   focus: () => void;
@@ -391,23 +416,11 @@ export const ThreadComposer = ({
   );
 
   const closeMention = useCallback(() => setMention(null), []);
-  const hasHeader = mentioned.length > 0;
 
   return (
     <ChatComposer
       action="send"
-      contextUsage={contextUsage}
-      header={
-        hasHeader
-          ? mentioned.map((agent) => (
-              <MentionChip
-                agent={agent}
-                key={agent.id}
-                onRemove={removeMention}
-              />
-            ))
-          : null
-      }
+      footer={<ComposerStrip action="send" contextUsage={contextUsage} />}
       label="Message the thread"
       onChange={onChange}
       onKeyDown={onKeyDown}
@@ -424,7 +437,7 @@ export const ThreadComposer = ({
           />
         ) : null
       }
-      placeholder="Message the thread… type @ to bring in an agent"
+      placeholder="Reply to the thread…"
       submitLabel="Send message"
       textareaProps={{
         "aria-activedescendant": activeId,
@@ -436,9 +449,14 @@ export const ThreadComposer = ({
       }}
       textareaRef={textareaRef}
       tools={
-        <ComposerToolButton label="Mention" onClick={startMention}>
+        <ComposerToolButton label="Mention an agent (@)" onClick={startMention}>
           <AtSignIcon className="size-4" />
         </ComposerToolButton>
+      }
+      tray={
+        mentioned.length > 0 ? (
+          <Recipients mentioned={mentioned} onRemove={removeMention} />
+        ) : null
       }
       value={text}
     />

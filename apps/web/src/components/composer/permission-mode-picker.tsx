@@ -117,17 +117,36 @@ export const usePermissionMode = () => {
   return [mode, setMode] as const;
 };
 
+export type PermissionModePickerSize = "default" | "strip";
+
+// "default" sits in a card toolbar and drops its label below md; "strip" sits
+// in the composer's docked footer strip: smaller, and always labelled.
+const triggerSize: Record<PermissionModePickerSize, string> = {
+  default: "h-6.5 gap-1.5 px-[7px] text-sm",
+  strip: "h-6 gap-1 px-1.5 text-xs",
+};
+const labelSize: Record<PermissionModePickerSize, string> = {
+  default: "max-md:hidden",
+  strip: "",
+};
+const neutralHover: Record<PermissionModePickerSize, string> = {
+  default: "hover:bg-surface-3 data-[state=open]:bg-surface-3",
+  strip: "hover:bg-surface-2 data-[state=open]:bg-surface-2",
+};
+
 interface PermissionModePickerProps {
   /** Shows the picker disabled with this tooltip (the mode isn't applied there). */
   disabledReason?: string;
   /** Controlled value; omit to use the per-user mock state. */
   onChange?: (mode: PermissionMode) => void;
+  size?: PermissionModePickerSize;
   value?: PermissionMode;
 }
 
 export const PermissionModePicker = ({
   disabledReason,
   onChange,
+  size = "default",
   value,
 }: PermissionModePickerProps) => {
   const [stored, setStored] = usePermissionMode();
@@ -153,12 +172,17 @@ export const PermissionModePicker = ({
           <button
             aria-disabled="true"
             aria-label={`Permission mode (${disabledReason.toLowerCase()})`}
-            className="text-fg-2 inline-flex h-6.5 min-w-0 cursor-default items-center gap-1.5 rounded-md px-[7px] text-sm opacity-50 outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+            className={cn(
+              "text-fg-2 inline-flex min-w-0 cursor-default items-center rounded-md opacity-50 outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+              triggerSize[size]
+            )}
             data-slot="permission-mode-picker"
             type="button"
           >
             <Icon className="size-3.5 shrink-0" />
-            <span className="truncate max-md:hidden">{info.short}</span>
+            <span className={cn("truncate", labelSize[size])}>
+              {info.short}
+            </span>
             <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
           </button>
         </TooltipTrigger>
@@ -175,16 +199,19 @@ export const PermissionModePicker = ({
             <button
               aria-label={`Permission mode: ${info.label}`}
               className={cn(
-                "inline-flex h-6.5 min-w-0 items-center gap-1.5 rounded-md px-[7px] text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+                "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+                triggerSize[size],
                 info.danger
                   ? "bg-red/10 text-red hover:bg-red/15 data-[state=open]:bg-red/15"
-                  : "text-fg-2 hover:bg-surface-3 hover:text-foreground data-[state=open]:bg-surface-3"
+                  : cn("text-fg-2 hover:text-foreground", neutralHover[size])
               )}
               data-slot="permission-mode-picker"
               type="button"
             >
               <Icon className="size-3.5 shrink-0" />
-              <span className="truncate max-md:hidden">{info.short}</span>
+              <span className={cn("truncate", labelSize[size])}>
+                {info.short}
+              </span>
               <ChevronDownIcon
                 className={cn(
                   "size-3 shrink-0",
@@ -196,7 +223,10 @@ export const PermissionModePicker = ({
         </TooltipTrigger>
         <TooltipContent>{info.label}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="end" className="w-[300px] max-w-[300px]">
+      <DropdownMenuContent
+        align={size === "strip" ? "start" : "end"}
+        className="w-[300px] max-w-[300px]"
+      >
         <DropdownMenuLabel>Permission mode</DropdownMenuLabel>
         <DropdownMenuRadioGroup onValueChange={change} value={mode}>
           {PERMISSION_MODES.map((id) => {

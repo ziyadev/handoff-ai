@@ -10,7 +10,6 @@ import type {
 } from "react";
 import { useCallback } from "react";
 import {
-  ComposerBody,
   ComposerFooter,
   ComposerFrame,
   ComposerHeader,
@@ -18,8 +17,11 @@ import {
   ComposerTextarea,
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
+import { ContextRing } from "#/components/composer/context-ring.tsx";
+import { PermissionModePicker } from "#/components/composer/permission-mode-picker.tsx";
+import { Kbd } from "#/components/ui/kbd.tsx";
 
-// Textarea padding (pt-3 + pb-2) added to the line-based min/max heights.
+// Textarea padding (pt-3.5 + pb-1.5) added to the line-based min/max heights.
 const TEXTAREA_PADDING = "20px";
 
 type TextareaExtras = Omit<
@@ -37,19 +39,25 @@ type TextareaExtras = Omit<
 export interface ChatComposerProps {
   /** Verb for the `↵` shortcut in the send tooltip ("send", "hand off"). */
   action: string;
-  /** Slim strip inside the frame, above the text (e.g. "Dana is driving Fixer"). */
-  banner?: ReactNode;
   /** Defaults to "has non-blank text". */
   canSubmit?: boolean;
   className?: string;
-  /** Context-window usage; shows the ring next to send (threads, sessions). */
+  /**
+   * Context-window usage; shows the ring next to send (sessions). With a
+   * `footer`, render the ring there instead.
+   */
   contextUsage?: ContextUsage;
+  /**
+   * Sunken strip docked under the card (permission mode, context ring, key
+   * hint). When set, the card keeps only tools and send: no picker, no hint.
+   */
+  footer?: ReactNode;
   /** Context chips (`<li>`s: attachments, mentions); the header collapses when empty. */
   header?: ReactNode;
   label: string;
-  /** Lines before the textarea scrolls; defaults to the Home composer's 10. */
+  /** Lines before the textarea scrolls; defaults to 40% of the viewport. */
   maxLines?: number;
-  /** Minimum lines; defaults to the Home composer's 3. */
+  /** Minimum lines; defaults to one, so the empty composer stays compact. */
   minLines?: number;
   /** New text and caret position (for `@` mention lookups). */
   onChange: (value: string, caret: number) => void;
@@ -67,6 +75,8 @@ export interface ChatComposerProps {
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Left footer controls (attach, mention…). */
   tools?: ReactNode;
+  /** Sunken strip docked behind the top edge (recipients, who is driving). */
+  tray?: ReactNode;
   value: string;
 }
 
@@ -89,17 +99,84 @@ const lineStyle = (
   };
 };
 
+interface KeyHintProps {
+  action: string;
+  className?: string;
+}
+
+// Small key pills (smaller than the 18px default) so "⇧ ↵" never runs together.
+const KEY = "h-4 min-w-4 px-1 text-[10px] border-b";
+
+/** Faint "↵ send · ⇧ ↵ new line" reminder; hidden on phones (the send tooltip has it). */
+export const ComposerKeyHint = ({ action, className }: KeyHintProps) => (
+  <span
+    aria-hidden="true"
+    className={cn(
+      "text-fg-3 text-2xs inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden",
+      className
+    )}
+  >
+    <Kbd className={KEY}>↵</Kbd>
+    <span>{action}</span>
+    <span className="text-fg-4 px-0.5">·</span>
+    <span className="inline-flex items-center gap-0.5">
+      <Kbd className={KEY}>⇧</Kbd>
+      <Kbd className={KEY}>↵</Kbd>
+    </span>
+    <span>new line</span>
+  </span>
+);
+
+interface ComposerStripProps {
+  /** Verb for the key hint ("send", "hand off"). */
+  action: string;
+  /** Extra left controls after the permission mode (e.g. the model picker). */
+  children?: ReactNode;
+  contextUsage?: ContextUsage;
+  /** Shows the permission-mode picker disabled with this tooltip. */
+  permissionModeDisabledReason?: string;
+}
+
+/**
+ * Standard content of the docked footer strip: permission mode (labelled) and
+ * any extra settings on the left; context ring and key hint on the right.
+ */
+export const ComposerStrip = ({
+  action,
+  children,
+  contextUsage,
+  permissionModeDisabledReason,
+}: ComposerStripProps) => (
+  <>
+    <PermissionModePicker
+      disabledReason={permissionModeDisabledReason}
+      size="strip"
+    />
+    {children}
+    <span className="ml-auto flex items-center gap-2 pr-1.5">
+      {contextUsage ? (
+        <ContextRing
+          className="hover:bg-surface-2 size-6"
+          usage={contextUsage}
+        />
+      ) : null}
+      <ComposerKeyHint action={action} />
+    </span>
+  </>
+);
+
 /**
  * The chat composer shell (DESIGN.md 12 Composer) for thread replies and
- * session driving: the same frame, body, footer and send as Home, with slots
- * for a banner, context chips, tools and a floating list.
+ * session driving: one elevated card with a one-line auto-growing textarea,
+ * quiet tools and send, plus slots for a docked tray and footer strip,
+ * context chips and a floating list.
  */
 export const ChatComposer = ({
   action,
-  banner,
   canSubmit,
   className,
   contextUsage,
+  footer,
   header,
   label,
   maxLines,
@@ -115,6 +192,7 @@ export const ChatComposer = ({
   textareaProps,
   textareaRef,
   tools,
+  tray,
   value,
 }: ChatComposerProps) => {
   const ready = canSubmit ?? value.trim().length > 0;
@@ -167,32 +245,37 @@ export const ChatComposer = ({
   return (
     <div className={cn("relative", className)}>
       {overlay}
-      <ComposerFrame onFiles={onFiles}>
-        {banner ? (
-          <div className="bg-brand-soft animate-pop-in mb-1 flex min-h-8 items-center gap-2 rounded-xl py-1 pr-1 pl-2 text-sm">
-            {banner}
-          </div>
-        ) : null}
-        <ComposerHeader open={Boolean(header)}>{header}</ComposerHeader>
-        <ComposerBody>
-          <ComposerTextarea
-            {...textareaProps}
-            aria-label={label}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            onPaste={onPaste}
-            placeholder={placeholder}
-            ref={textareaRef}
-            style={lineStyle(minLines, maxLines)}
-            value={value}
-          />
-        </ComposerBody>
-        <ComposerFooter>
+      <ComposerFrame footer={footer} onFiles={onFiles} tray={tray}>
+        <ComposerHeader className="px-2.5 pt-2.5 pb-0" open={Boolean(header)}>
+          {header}
+        </ComposerHeader>
+        <ComposerTextarea
+          {...textareaProps}
+          aria-label={label}
+          className="max-h-[40vh] min-h-[calc(1lh+20px)] px-3.5 pt-3.5 pb-1.5 leading-[1.45]"
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          onPaste={onPaste}
+          placeholder={placeholder}
+          ref={textareaRef}
+          style={lineStyle(minLines, maxLines)}
+          value={value}
+        />
+        <ComposerFooter className="min-h-0 gap-0.5 px-2 pt-0.5 pb-2">
           {tools}
           <ComposerSubmit
             action={action}
-            contextUsage={contextUsage}
+            contextUsage={footer ? undefined : contextUsage}
             disabled={!ready}
+            hidePermissionMode={Boolean(footer)}
+            hint={
+              ready && !footer ? (
+                <ComposerKeyHint
+                  action={action}
+                  className="mr-1.5 opacity-0 transition-opacity duration-140 group-has-[textarea:focus]/composer:opacity-100"
+                />
+              ) : null
+            }
             label={submitLabel}
             loading={sending}
             onClick={submit}

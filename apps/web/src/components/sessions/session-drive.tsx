@@ -1,7 +1,10 @@
 import { HandIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChatComposer } from "#/components/composer/chat-composer.tsx";
+import {
+  ChatComposer,
+  ComposerStrip,
+} from "#/components/composer/chat-composer.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
@@ -84,25 +87,7 @@ export const DriveComposer = ({
   return (
     <ChatComposer
       action="send"
-      banner={
-        <>
-          <UserAvatar image={viewer.image} name={viewer.name} size={18} />
-          <span className="min-w-0 flex-1 truncate" role="status">
-            <span className="font-medium">{viewer.firstName} is driving</span>{" "}
-            <span className="text-fg-2">{session.agent}</span>
-          </span>
-          <Button
-            className="hover:bg-background shrink-0"
-            onClick={onHandBack}
-            size="sm"
-            variant="ghost"
-          >
-            <Undo2Icon />
-            {handBackLabel}
-          </Button>
-        </>
-      }
-      contextUsage={contextUsage}
+      footer={<ComposerStrip action="send" contextUsage={contextUsage} />}
       label={`Message ${session.agent}'s session`}
       onChange={change}
       onSubmit={send}
@@ -110,6 +95,26 @@ export const DriveComposer = ({
       sending={sending}
       submitLabel="Send to session"
       textareaRef={textareaRef}
+      tray={
+        <>
+          <UserAvatar image={viewer.image} name={viewer.name} size={16} />
+          <span className="min-w-0 flex-1 truncate" role="status">
+            <span className="text-fg-2 font-medium">
+              {viewer.firstName} is driving
+            </span>{" "}
+            {session.agent}
+          </span>
+          <Button
+            className="text-fg-2 hover:bg-surface-2 hover:text-foreground -mr-1.5 shrink-0"
+            onClick={onHandBack}
+            size="xs"
+            variant="ghost"
+          >
+            <Undo2Icon />
+            {handBackLabel}
+          </Button>
+        </>
+      }
       value={text}
     />
   );

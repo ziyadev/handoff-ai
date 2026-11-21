@@ -17,9 +17,11 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 
-// The rich composer (DESIGN.md 12 Composer): a frame inside a frame. The outer
-// `surface-2` frame holds a dynamic header (context chips) and a footer
-// (pickers + send); the inner `background` body holds the textarea.
+// The rich composer (DESIGN.md 12 Composer): one elevated `popover` card with
+// a hairline ring and a soft drop (textarea, tools, send), optionally docked
+// between a sunken tray above (recipients, references) and a sunken footer
+// strip below (mode, model, context, key hint). Home, threads and sessions
+// all share it.
 
 // Keeps focus in the textarea when a frame control is clicked.
 export const keepFocus = (event: MouseEvent) => event.preventDefault();
@@ -30,17 +32,101 @@ const INTERACTIVE =
 const hasFiles = (event: DragEvent) =>
   Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
+// The hairline is an inset ring (not a border) so the fill reaches the edge;
+// focus only brightens it to `border-strong`, never a halo around the card.
+const FRAME = cn(
+  "bg-popover rounded-2xl transition-shadow duration-140 ease-[cubic-bezier(0.23,1,0.32,1)]",
+  "shadow-[0_4px_20px_rgb(0_0_0/0.035),inset_0_0_0_1px_var(--border)]",
+  "focus-within:shadow-[0_4px_20px_rgb(0_0_0/0.05),inset_0_0_0_1px_var(--border-strong)]",
+  "dark:shadow-[0_6px_24px_-8px_rgb(0_0_0/0.5),inset_0_0_0_1px_var(--border)]",
+  "dark:focus-within:shadow-[0_6px_24px_-8px_rgb(0_0_0/0.55),inset_0_0_0_1px_var(--border-strong)]"
+);
+
 interface ComposerFrameProps {
   children: ReactNode;
+  /** Outer classes (placed on the dock when a tray or footer is docked). */
   className?: string;
+  /**
+   * Slim sunken strip docked under the bottom edge (mode, context, key hint).
+   * The card overlaps its top so it reads as a tab behind it.
+   */
+  footer?: ReactNode;
   /** Files dropped anywhere on the frame. */
   onFiles?: (files: File[]) => void;
+  /**
+   * Slim sunken strip docked behind the top edge (mentioned recipients). The
+   * card overlaps its bottom so it reads as a tab behind it. Pass `null` to
+   * collapse it (animated); leave it undefined when there is never a tray.
+   */
+  tray?: ReactNode;
 }
+
+// Shared look of the docked strips: sunken fill and the card's inset hairline.
+const STRIP =
+  "bg-sunken text-fg-3 text-xs shadow-[inset_0_0_0_1px_var(--border)]";
+
+interface ComposerTrayProps {
+  children: ReactNode;
+}
+
+/**
+ * ~30px visible strip; its last 12px sit under the card's rounded top. It
+ * grows and fades in when it has content and collapses (keeping the last
+ * content while it closes) when it has none.
+ */
+const ComposerTray = ({ children }: ComposerTrayProps) => {
+  const open = Boolean(children);
+  const [shown, setShown] = useState<ReactNode>(children);
+
+  useEffect(() => {
+    if (children) {
+      setShown(children);
+    }
+  }, [children]);
+
+  return (
+    <div
+      aria-hidden={!open}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity,margin] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-opacity",
+        open
+          ? "-mb-3 grid-rows-[1fr] opacity-100"
+          : "mb-0 grid-rows-[0fr] opacity-0"
+      )}
+      data-slot="composer-tray"
+      inert={!open}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div className={cn(STRIP, "rounded-t-2xl px-3 pb-3")}>
+          <div className="flex h-7.5 min-w-0 items-center gap-1.5">
+            {children || shown}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface ComposerDockFooterProps {
+  children: ReactNode;
+}
+
+/** ~30px visible strip below the card; its first 12px sit under the card. */
+const ComposerDockFooter = ({ children }: ComposerDockFooterProps) => (
+  <div
+    className={cn(STRIP, "-mt-3 rounded-b-2xl px-1.5 pt-3")}
+    data-slot="composer-dock-footer"
+  >
+    <div className="flex h-7.5 min-w-0 items-center gap-1.5">{children}</div>
+  </div>
+);
 
 export const ComposerFrame = ({
   children,
   className,
+  footer,
   onFiles,
+  tray,
 }: ComposerFrameProps) => {
   const [dragging, setDragging] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -116,12 +202,13 @@ export const ComposerFrame = ({
     };
   }, []);
 
-  return (
+  const docked = tray !== undefined || Boolean(footer);
+  const frame = (
     <div
       className={cn(
-        "bg-surface-2 border-border relative flex flex-col rounded-2xl border p-1 transition-[border-color,box-shadow]",
-        "focus-within:border-border-strong focus-within:shadow-[0_6px_20px_-12px_rgba(0,0,0,0.25)]",
-        className
+        "group/composer relative flex flex-col",
+        FRAME,
+        docked ? undefined : className
       )}
       data-dragging={dragging || undefined}
       data-slot="composer"
@@ -141,16 +228,33 @@ export const ComposerFrame = ({
       ) : null}
     </div>
   );
+
+  if (!docked) {
+    return frame;
+  }
+  return (
+    <div className={cn("flex flex-col", className)} data-slot="composer-dock">
+      {tray === undefined ? null : <ComposerTray>{tray}</ComposerTray>}
+      {frame}
+      {footer ? <ComposerDockFooter>{footer}</ComposerDockFooter> : null}
+    </div>
+  );
 };
 
 interface ComposerHeaderProps {
   children?: ReactNode;
+  /** Extra classes for the chip list (padding inside the single card). */
+  className?: string;
   /** The header collapses (animated) when there is nothing to show. */
   open: boolean;
 }
 
 /** Context row above the body: attachments, mentioned threads. */
-export const ComposerHeader = ({ children, open }: ComposerHeaderProps) => (
+export const ComposerHeader = ({
+  children,
+  className,
+  open,
+}: ComposerHeaderProps) => (
   <div
     aria-hidden={!open}
     className={cn(
@@ -162,26 +266,12 @@ export const ComposerHeader = ({ children, open }: ComposerHeaderProps) => (
     <div className="min-h-0 overflow-hidden">
       <ul
         aria-label="Attached context"
-        className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-1.5"
+        className={cn("flex flex-wrap gap-1.5 px-1 pt-0.5 pb-1.5", className)}
       >
         {children}
       </ul>
     </div>
   </div>
-);
-
-export const ComposerBody = ({
-  className,
-  ...props
-}: ComponentProps<"div">) => (
-  <div
-    className={cn(
-      "bg-background relative rounded-xl shadow-[0_1px_2px_rgba(0,0,0,.06),0_0_0_1px_var(--border)] dark:shadow-[0_0_0_1px_var(--border)]",
-      className
-    )}
-    data-slot="composer-body"
-    {...props}
-  />
 );
 
 /** Borderless auto-growing textarea: 3 lines minimum, 10 then it scrolls. */
@@ -260,40 +350,33 @@ export const AttachmentChip = ({
   );
 };
 
-interface ContextChipProps {
+interface ComposerTrayChipProps {
   icon: ReactNode;
   label: string;
-  meta?: string;
   onRemove: () => void;
   removeLabel: string;
 }
 
-/** 40px chip for a referenced thread or agent, same shape as attachments. */
-export const ContextChip = ({
+/** Compact 20px removable chip for the docked tray (mentions, references). */
+export const ComposerTrayChip = ({
   icon,
   label,
-  meta,
   onRemove,
   removeLabel,
-}: ContextChipProps) => (
-  <li className="bg-background animate-pop-in relative flex h-10 max-w-[240px] items-center gap-2 rounded-lg py-1 pr-7 pl-1 shadow-[0_0_0_1px_var(--border)]">
-    <span className="bg-sunken grid size-8 shrink-0 place-items-center rounded-md">
+}: ComposerTrayChipProps) => (
+  <li className="bg-background text-fg-2 animate-pop-in rounded-pill inline-flex h-5 min-w-0 shrink-0 items-center gap-1 pr-0.5 pl-[3px] shadow-[0_0_0_1px_var(--border)]">
+    <span className="grid size-3.5 shrink-0 place-items-center overflow-hidden">
       {icon}
     </span>
-    <span className="flex min-w-0 flex-col leading-tight">
-      <span className="truncate text-sm font-medium">{label}</span>
-      {meta ? (
-        <span className="text-fg-3 text-2xs font-mono">{meta}</span>
-      ) : null}
-    </span>
+    <span className="max-w-[160px] truncate">{label}</span>
     <button
       aria-label={removeLabel}
-      className="text-fg-3 hover:text-foreground hover:bg-surface-2 rounded-pill absolute top-1/2 right-1 grid size-5 -translate-y-1/2 place-items-center outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      className="text-fg-3 hover:text-foreground hover:bg-surface-2 grid size-4 shrink-0 place-items-center rounded-full transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
       onClick={onRemove}
       onMouseDown={keepFocus}
       type="button"
     >
-      <XIcon className="size-3" />
+      <XIcon className="size-2.5" />
     </button>
   </li>
 );
@@ -304,7 +387,7 @@ interface ComposerToolButtonProps {
   onClick: () => void;
 }
 
-/** Ghost round `icon-sm` footer control (attach, mention…) with a tooltip. */
+/** Quiet 28px round ghost footer control (attach, mention…) with a tooltip. */
 export const ComposerToolButton = ({
   children,
   label,
@@ -314,7 +397,7 @@ export const ComposerToolButton = ({
     <TooltipTrigger asChild>
       <Button
         aria-label={label}
-        className="rounded-full"
+        className="text-fg-3 hover:text-foreground size-7 rounded-full"
         onClick={onClick}
         onMouseDown={keepFocus}
         size="icon-sm"
@@ -383,6 +466,8 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
   contextUsage?: ContextUsage;
   /** Hides the permission-mode picker (it is on by default). */
   hidePermissionMode?: boolean;
+  /** Quiet content before the pickers (e.g. the keyboard hint). */
+  hint?: ReactNode;
   /** Shows the permission-mode picker disabled with this tooltip. */
   permissionModeDisabledReason?: string;
 }
@@ -391,11 +476,13 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
 export const ComposerSubmit = ({
   action,
   contextUsage,
+  hint,
   hidePermissionMode = false,
   permissionModeDisabledReason,
   ...send
 }: ComposerSubmitProps) => (
   <span className="ml-auto flex items-center gap-1 pl-2">
+    {hint}
     {hidePermissionMode ? null : (
       <PermissionModePicker disabledReason={permissionModeDisabledReason} />
     )}
@@ -404,7 +491,17 @@ export const ComposerSubmit = ({
   </span>
 );
 
-/** 30px circular primary send; spinner while sending (DESIGN.md 5.1 loading). */
+// Empty: a muted `surface-3` disc on the popover card. Ready: the filled primary disc. Sending: primary.
+const sendState = (disabled: boolean, loading: boolean) => {
+  if (loading) {
+    return "disabled:opacity-80";
+  }
+  if (disabled) {
+    return "disabled:bg-surface-3 disabled:text-fg-3 disabled:opacity-100 disabled:shadow-none";
+  }
+};
+
+/** 32px circular send; muted while empty, primary when ready, spinner while sending. */
 export const SendButton = ({
   disabled,
   label,
@@ -417,7 +514,10 @@ export const SendButton = ({
       <Button
         aria-busy={loading || undefined}
         aria-label={label}
-        className="relative size-7.5 rounded-full p-0 [&_svg]:size-4"
+        className={cn(
+          "relative size-8 rounded-full p-0 duration-140 active:scale-[0.92] motion-reduce:active:scale-100 [&_svg]:size-4 [&_svg]:opacity-100",
+          sendState(disabled, loading)
+        )}
         disabled={disabled || loading}
         onClick={onClick}
         onMouseDown={keepFocus}

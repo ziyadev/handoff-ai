@@ -28,14 +28,13 @@ import { LogoTile } from "#/components/brand/logo.tsx";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { PaletteItem } from "#/components/command-palette.tsx";
 import { usePaletteGroups } from "#/components/command-palette.tsx";
+import { ComposerStrip } from "#/components/composer/chat-composer.tsx";
 import {
-  ComposerBody,
   ComposerFooter,
   ComposerFrame,
-  ComposerHeader,
   ComposerSubmit,
   ComposerTextarea,
-  ContextChip,
+  ComposerTrayChip,
 } from "#/components/composer/composer-frame.tsx";
 import type {
   Effort,
@@ -296,16 +295,16 @@ interface ThreadChipProps {
 const ThreadChip = ({ onRemove, thread }: ThreadChipProps) => {
   const remove = useCallback(() => onRemove(thread.key), [onRemove, thread]);
   return (
-    <ContextChip
+    <ComposerTrayChip
       icon={
         <StatusIcon
+          className="size-3.5"
           status={
             listStatusGlyph[toListStatus(thread.status, thread.attention)]
           }
         />
       }
-      label={thread.title}
-      meta={thread.key}
+      label={`${thread.key} ${thread.title}`}
       onRemove={remove}
       removeLabel={`Remove reference to ${thread.key}`}
     />
@@ -384,8 +383,11 @@ const OrchestratorPicker = ({
   );
 };
 
-// The hero composer (DESIGN.md 12 Composer): a frame inside a frame. The body
-// hands work off and, while typing, shows the ⌘K palette's matches inline.
+// The hero composer (DESIGN.md 12 Composer): the shared elevated card. The
+// card holds what defines the task (text, repository, orchestrator, send); the
+// docked footer strip holds secondary settings (permission mode, model) and
+// the key hint; referenced threads dock above as a tray. While typing, the
+// card shows the ⌘K palette's matches inline.
 const ComposerForm = ({
   agentId,
   autoFocus,
@@ -544,47 +546,81 @@ const ComposerForm = ({
     <div className="relative">
       <ComposerFrame
         className={mode === "sheet" ? "mx-3 mb-3" : undefined}
+        footer={
+          <ComposerStrip
+            action={handOffLabel.toLowerCase()}
+            permissionModeDisabledReason={PERMISSION_MODES_SOON}
+          >
+            {orchestrator && models.length > 0 ? (
+              <ModelPicker
+                effort={effort}
+                effortUnavailable={
+                  selectedModel?.supportsEffort === false
+                    ? EFFORT_UNAVAILABLE
+                    : undefined
+                }
+                heading={`${orchestrator.name} model`}
+                models={models}
+                onEffortChange={setEffort}
+                onModelChange={setModelId}
+                value={modelId}
+              />
+            ) : null}
+          </ComposerStrip>
+        }
         onFiles={rejectFiles}
+        tray={
+          headerOpen ? (
+            <>
+              <span className="text-fg-4 shrink-0">Linked</span>
+              <ul
+                aria-label="Referenced threads"
+                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+              >
+                {threads.map((thread) => (
+                  <ThreadChip
+                    key={thread.key}
+                    onRemove={hideRef}
+                    thread={thread}
+                  />
+                ))}
+              </ul>
+            </>
+          ) : null
+        }
       >
-        <ComposerHeader open={headerOpen}>
-          {threads.map((thread) => (
-            <ThreadChip key={thread.key} onRemove={hideRef} thread={thread} />
-          ))}
-        </ComposerHeader>
-        <ComposerBody>
-          <ComposerTextarea
-            aria-activedescendant={open ? optionId(listId, active) : undefined}
-            aria-autocomplete="list"
-            aria-controls={open ? listId : undefined}
-            aria-expanded={open}
-            aria-label="Describe what to hand off, or search"
-            autoFocus={autoFocus}
-            onBlur={onBlur}
-            onChange={onChange}
-            onFocus={onFocus}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            placeholder="Describe what to hand off… the first line becomes the title"
-            readOnly={sending}
-            ref={textareaRef}
-            role="combobox"
-            value={text}
+        <ComposerTextarea
+          aria-activedescendant={open ? optionId(listId, active) : undefined}
+          aria-autocomplete="list"
+          aria-controls={open ? listId : undefined}
+          aria-expanded={open}
+          aria-label="Describe what to hand off, or search"
+          autoFocus={autoFocus}
+          onBlur={onBlur}
+          onChange={onChange}
+          onFocus={onFocus}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          placeholder="Describe what to hand off… the first line becomes the title"
+          readOnly={sending}
+          ref={textareaRef}
+          role="combobox"
+          value={text}
+        />
+        {mode === "sheet" && open ? (
+          <ComposerResults
+            activeIndex={active}
+            groups={matches}
+            handOffLabel={handOffLabel}
+            handOffTarget={handOffTarget}
+            id={listId}
+            mode="sheet"
+            onActivate={setActiveIndex}
+            onSelect={select}
+            text={text}
           />
-          {mode === "sheet" && open ? (
-            <ComposerResults
-              activeIndex={active}
-              groups={matches}
-              handOffLabel={handOffLabel}
-              handOffTarget={handOffTarget}
-              id={listId}
-              mode="sheet"
-              onActivate={setActiveIndex}
-              onSelect={select}
-              text={text}
-            />
-          ) : null}
-        </ComposerBody>
-        <ComposerFooter>
+        ) : null}
+        <ComposerFooter className="gap-0.5 px-2 pt-0.5 pb-2">
           <AttachSoonButton />
           <RepositoryPicker
             data={data}
@@ -596,28 +632,13 @@ const ComposerForm = ({
             onChange={setAgentId}
             value={agentId}
           />
-          {orchestrator && models.length > 0 ? (
-            <ModelPicker
-              effort={effort}
-              effortUnavailable={
-                selectedModel?.supportsEffort === false
-                  ? EFFORT_UNAVAILABLE
-                  : undefined
-              }
-              heading={`${orchestrator.name} model`}
-              models={models}
-              onEffortChange={setEffort}
-              onModelChange={setModelId}
-              value={modelId}
-            />
-          ) : null}
           <ComposerSubmit
             action={handOffLabel.toLowerCase()}
             disabled={!hasText || sending}
+            hidePermissionMode
             label={sendLabel}
             loading={sending}
             onClick={onHandOff}
-            permissionModeDisabledReason={PERMISSION_MODES_SOON}
           />
         </ComposerFooter>
       </ComposerFrame>
