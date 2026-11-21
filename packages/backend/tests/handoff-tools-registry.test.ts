@@ -1,0 +1,185 @@
+import { describe, expect, mock, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { ConvexError } from "convex/values";
+
+// Keeps the Handoff tool registry from going stale
+// (docs/handoff-mcp-design.md, "Keeping it from going stale"): every public
+// mutation/action of an admin module is backed by a tool or excluded with a
+// reason, every module with public writes is classified, the tools follow
+// the naming/annotation rules, and the doc's table is the generated one.
+
+mock.module("../convex/workspaces", () => ({
+  resolveActive: () => Promise.resolve(null),
+  requireActive: () => {
+    throw new ConvexError("No active workspace.");
+  },
+  requirePermission: () => {
+    throw new ConvexError("No active workspace.");
+  },
+}));
+
+const { HANDOFF_TOOLS, EXCLUDED } = await import(
+  "../convex/handoffTools/index"
+);
+const { withToolTable } = await import("../convex/handoffTools/table");
+
+const CONVEX_DIR = fileURLToPath(new URL("../convex/", import.meta.url));
+const DOC = fileURLToPath(
+  new URL("../../../docs/handoff-mcp-design.md", import.meta.url)
+);
+
+/** Modules that hold workspace administration (their public writes need a tool or a reason). */
+const ADMIN_MODULES = [
+  "agentRoles",
+  "orchestrators",
+  "repositories",
+  "repoPrep",
+  "signalSources",
+  "signals",
+  "integrations",
+  "integrationTools",
+  "harnesses",
+  "threads",
+  "sessions",
+  "workspaces",
+  "githubApp",
+  "inbox",
+] as const;
+
+/** Modules with public writes that aren't workspace administration. */
+const NON_ADMIN_MODULES: Record<string, string> = {
+  apiTokens:
+    "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
+  avatars: "The signed-in user's own profile picture.",
+  preferences: "The signed-in user's own UI preferences.",
+  threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
+};
+
+const PUBLIC_WRITE = /export const \w+ = (?:mutation|action)\(/u;
+const PUBLIC_WRITE_NAMES =
+  /export const (?<name>\w+) = (?:mutation|action)\(/gu;
+const TOOL_NAME = /^[a-z]+_[a-z_]+$/u;
+const DESCRIPTION_MAX = 200;
+
+interface Registered {
+  isAction?: boolean;
+  isMutation?: boolean;
+  isPublic?: boolean;
+}
+
+const publicWrites = async (module: string): Promise<string[]> => {
+  const exports = (await import(`../convex/${module}`)) as Record<
+    string,
+    unknown
+  >;
+  return Object.entries(exports)
+    .filter(([, value]) => {
+      const fn = value as Registered | null;
+      return (
+        typeof fn === "function" &&
+        fn.isPublic === true &&
+        (fn.isMutation === true || fn.isAction === true)
+      );
+    })
+    .map(([name]) => `${module}:${name}`);
+};
+
+/**
+ * Public writes of a module: registered functions with the Convex flags,
+ * plus a source scan (workspaces.ts is mocked in bun tests, so its imported
+ * exports aren't the registered functions).
+ */
+const publicWritesOf = async (module: string): Promise<string[]> => {
+  const source = readFileSync(`${CONVEX_DIR}${module}.ts`, "utf8");
+  const scanned = [...source.matchAll(PUBLIC_WRITE_NAMES)].map(
+    (match) => `${module}:${match.groups?.name}`
+  );
+  return [...new Set([...(await publicWrites(module)), ...scanned])];
+};
+
+const backed = new Set(HANDOFF_TOOLS.flatMap((tool) => tool.backs));
+
+describe("handoff tool registry", () => {
+  test("every admin public write has a tool or an exclusion reason", async () => {
+    const missing: string[] = [];
+    const all: string[] = [];
+    for (const module of ADMIN_MODULES) {
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of imports.
+      const names = await publicWritesOf(module);
+      all.push(...names);
+      missing.push(
+        ...names.filter((name) => !(backed.has(name) || name in EXCLUDED))
+      );
+    }
+    expect(missing).toEqual([]);
+    // No stale entries: everything backed or excluded still exists.
+    const known = new Set(all);
+    const stale = [...backed, ...Object.keys(EXCLUDED)].filter(
+      (name) => !known.has(name)
+    );
+    expect(stale).toEqual([]);
+    for (const [name, reason] of Object.entries(EXCLUDED)) {
+      expect({ name, reason: reason.length > 10 }).toEqual({
+        name,
+        reason: true,
+      });
+    }
+  });
+
+  test("every module with public writes is classified", () => {
+    const unclassified = readdirSync(CONVEX_DIR)
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+      .map((file) => file.slice(0, -".ts".length))
+      .filter((module) =>
+        PUBLIC_WRITE.test(readFileSync(`${CONVEX_DIR}${module}.ts`, "utf8"))
+      )
+      .filter(
+        (module) =>
+          !(
+            (ADMIN_MODULES as readonly string[]).includes(module) ||
+            module in NON_ADMIN_MODULES
+          )
+      );
+    expect(unclassified).toEqual([]);
+  });
+
+  test("names, annotations, approvals and descriptions follow the rules", () => {
+    const names = HANDOFF_TOOLS.map((tool) => tool.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const tool of HANDOFF_TOOLS) {
+      const problems: string[] = [];
+      if (!TOOL_NAME.test(tool.name)) {
+        problems.push("name");
+      }
+      if (!tool.name.startsWith(`${tool.area}_`)) {
+        problems.push("area prefix");
+      }
+      if (tool.description.length > DESCRIPTION_MAX) {
+        problems.push("description length");
+      }
+      const isWrite = tool.kind !== "read";
+      if (isWrite === tool.annotations.readOnlyHint) {
+        problems.push("readOnlyHint");
+      }
+      if (isWrite && !tool.preview) {
+        problems.push("preview");
+      }
+      if (!isWrite && tool.backs.length > 0) {
+        problems.push("a read backs a write");
+      }
+      if (tool.annotations.destructiveHint && tool.approval !== "always-ask") {
+        problems.push("destructive without always-ask");
+      }
+      expect({ tool: tool.name, problems }).toEqual({
+        tool: tool.name,
+        problems: [],
+      });
+    }
+  });
+
+  test("the design doc's tool table is the generated one", () => {
+    const doc = readFileSync(DOC, "utf8");
+    expect(withToolTable(doc, HANDOFF_TOOLS)).toBe(doc);
+  });
+});

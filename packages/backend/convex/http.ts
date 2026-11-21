@@ -7,6 +7,7 @@ import {
   handleHarnessCallback,
 } from "./harnessCallback";
 import { CALLBACK_PATH, handleOAuthCallback } from "./integrationOAuth";
+import { handleMcpRequest, MCP_PATH, methodNotAllowed } from "./mcpServer";
 import {
   handleGithubDelivery,
   handleSignalDelivery,
@@ -53,5 +54,20 @@ http.route({
   method: "POST",
   handler: httpAction(handleGithubDelivery),
 });
+
+// The Handoff MCP server (mcpServer.ts): stateless streamable HTTP, bearer
+// API tokens. No SSE stream or sessions, so GET and DELETE answer 405.
+http.route({
+  path: MCP_PATH,
+  method: "POST",
+  handler: httpAction(handleMcpRequest),
+});
+for (const method of ["GET", "DELETE"] as const) {
+  http.route({
+    path: MCP_PATH,
+    method,
+    handler: httpAction(() => Promise.resolve(methodNotAllowed())),
+  });
+}
 
 export default http;

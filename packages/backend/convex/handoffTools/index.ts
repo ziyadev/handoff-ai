@@ -1,0 +1,134 @@
+import { handoffError } from "./actor";
+import { ORCHESTRATOR_TOOLS } from "./orchestrators";
+import { REPO_TOOLS } from "./repositories";
+import { ROLE_TOOLS } from "./roles";
+import { RULE_TOOLS } from "./rules";
+import { SOURCE_TOOLS } from "./signalSources";
+import { SIGNAL_TOOLS } from "./signals";
+import { THREAD_TOOLS } from "./threads";
+import type { AnyHandoffTool } from "./types";
+import { WORKER_TOOLS } from "./worker";
+import {
+  HARNESS_TOOLS,
+  MCP_TOOLS,
+  SESSION_TOOLS,
+  WORKSPACE_TOOLS,
+} from "./workspace";
+
+// The Handoff tool registry (docs/handoff-mcp-design.md). Order is fixed
+// (areas, then reads before writes) so tools/list output is stable for
+// prompt caching. tests/handoff-tools-registry.test.ts checks that every
+// public mutation/action of the admin modules is backed by a tool here or
+// listed in EXCLUDED with a reason; `bun run tools:list` regenerates the
+// design doc's table from this list.
+
+export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
+  ...WORKSPACE_TOOLS,
+  ...ROLE_TOOLS,
+  ...REPO_TOOLS,
+  ...ORCHESTRATOR_TOOLS,
+  ...RULE_TOOLS,
+  ...SOURCE_TOOLS,
+  ...SIGNAL_TOOLS,
+  ...THREAD_TOOLS,
+  ...SESSION_TOOLS,
+  ...HARNESS_TOOLS,
+  ...MCP_TOOLS,
+];
+
+// Worker tools (worker.ts) resolve by name too, but aren't in HANDOFF_TOOLS:
+// they're a harness run's own reporting, not workspace administration.
+const BY_NAME = new Map(
+  [...HANDOFF_TOOLS, ...WORKER_TOOLS].map((tool) => [tool.name, tool])
+);
+
+export const toolByName = (name: string): AnyHandoffTool | undefined =>
+  BY_NAME.get(name);
+
+export const requireTool = (name: string): AnyHandoffTool => {
+  const tool = BY_NAME.get(name);
+  if (!tool) {
+    throw handoffError("not_found", `Unknown Handoff tool "${name}".`);
+  }
+  return tool;
+};
+
+const SECRET =
+  "Takes or returns a secret in plain text: values would pass through model context and logs (and several flows need a browser).";
+const IDENTITY =
+  "Workspace identity or irreversible change with no agent use case.";
+const PRIVILEGE =
+  "Member or permission change: privilege escalation, the top prompt-injection target; a model can't judge it.";
+const HUMAN_LOOP =
+  "Human-in-the-loop by definition: an agent must not answer approvals or drive sessions as a person.";
+const CASCADE =
+  "Destructive disconnect or removal that cascades; candidate for a v2 always-ask tool.";
+const GITHUB_UI = "GitHub App install flow: runs in the GitHub UI.";
+const PER_USER = "Per-user UI state, not workspace configuration.";
+
+/**
+ * Admin public mutations/actions that deliberately have no tool, with the
+ * reason (`module:function` -> reason). The registry test fails on any
+ * other public write without a tool.
+ */
+export const EXCLUDED: Readonly<Record<string, string>> = {
+  "repositories:setSecret": SECRET,
+  "repositories:removeSecret": SECRET,
+  "signalSources:setSigningSecret": SECRET,
+  "signalSources:rotateSecret": SECRET,
+  "signalSources:revealSecret": SECRET,
+  "signalSources:connectPosthog": SECRET,
+  "signalSources:connectPosthogWithIntegration": SECRET,
+  "signalSources:posthogProjectOptions": SECRET,
+  "signalSources:connectVercel": SECRET,
+  "signalSources:connectLinear": SECRET,
+  "harnesses:connectWithToken": SECRET,
+  "harnesses:startLogin": SECRET,
+  "harnesses:submitClaudeCode": SECRET,
+  "harnesses:cancelLogin": SECRET,
+  "harnesses:testConnection":
+    "Sends a real prompt on a member's own harness plan; run it from Settings > Harnesses.",
+  "harnesses:refreshConnections":
+    "Re-checks a member's own harness logins (their plan, their tokens); UI-driven.",
+  "integrations:startAuthorization": SECRET,
+  "integrations:cancelAuthRequest": SECRET,
+  "integrationTools:refreshTools":
+    "Re-discovers an MCP server's tools with stored credentials (personal ones too); UI-driven.",
+  "workspaces:generateIconUploadUrl": IDENTITY,
+  "workspaces:saveIcon": IDENTITY,
+  "workspaces:removeIcon": IDENTITY,
+  "workspaces:ensureDefault": IDENTITY,
+  "orchestrators:ensureDefaults":
+    "Seeds the default team on first visit; no agent use case.",
+  "threads:resolveApproval": HUMAN_LOOP,
+  "threads:sendMessage": HUMAN_LOOP,
+  "threads:addLink":
+    "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
+  "threads:removeLink":
+    "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
+  "threads:restoreLink":
+    "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
+  "sessions:takeOver": HUMAN_LOOP,
+  "sessions:handBack": HUMAN_LOOP,
+  "sessions:sendAsDriver": HUMAN_LOOP,
+  "sessions:stop": HUMAN_LOOP,
+  "repositories:remove": CASCADE,
+  "repositories:disconnectInstallation": CASCADE,
+  "integrations:disconnect": CASCADE,
+  "signalSources:remove": CASCADE,
+  "harnesses:disconnect": CASCADE,
+  "githubApp:startInstall": GITHUB_UI,
+  "githubApp:addRepositories": GITHUB_UI,
+  "githubApp:listAvailable": GITHUB_UI,
+  "inbox:markRead": PER_USER,
+  "inbox:markUnread": PER_USER,
+  "inbox:markAllRead": PER_USER,
+  "inbox:markThreadRead": PER_USER,
+  "inbox:archive": PER_USER,
+  "inbox:unarchive": PER_USER,
+};
+
+/** Member and permission writes go through Better Auth's own endpoints (no Convex function). */
+export const EXCLUDED_AREAS: Readonly<Record<string, string>> = {
+  "member roles, removal, invites, permission matrix": PRIVILEGE,
+};
