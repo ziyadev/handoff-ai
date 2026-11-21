@@ -60,6 +60,7 @@ import type { StagedUpload } from "./multipart.ts";
 import { stageMultipartUpload } from "./multipart.ts";
 import { logWarning } from "./redact.ts";
 import type {
+  LoginReadBack,
   RemoteControlStartInput,
   RemoteControlStopInput,
 } from "./remote-control-spec.ts";
@@ -78,6 +79,7 @@ import {
   killCommand,
   killStrayCommand,
   launchCommand,
+  loginLostAfterRun,
   newTranscriptIdCommand,
   parseBridgeUrl,
   parseClaudeCredentials,
@@ -1581,20 +1583,21 @@ export class RunSession {
   /**
    * Writes the login in `fileText` to the vault when it differs from what
    * was last synced (compare-and-swap on the vault record: a newer login
-   * or a disconnect wins, and then nothing is written any more).
+   * or a disconnect wins, and then nothing is written any more). Throws
+   * when the vault write fails.
    */
   private async syncCredentials(
     state: SessionState,
     rc: RemoteControlState,
     fileText: string
-  ): Promise<void> {
+  ): Promise<LoginReadBack> {
     const check = parseClaudeCredentials(fileText);
     if (!(check.ok && rc.credId)) {
-      return;
+      return { kind: "unread" };
     }
     const digest = await credentialsDigest(check.plaintext);
     if (digest === rc.syncedDigest) {
-      return;
+      return { kind: "unchanged" };
     }
     const driver = {
       organizationId: state.organizationId,
@@ -1611,6 +1614,7 @@ export class RunSession {
       syncedDigest: digest,
       ...(credId ? { credId } : { credId: undefined }),
     });
+    return { kind: "rotated", saved: true };
   }
 
   /** Ends Remote Control (if on) and waits for it, bounded. */
@@ -1649,8 +1653,9 @@ export class RunSession {
    * `/exit` (then Ctrl+C, then kill), the login read back to the vault and
    * deleted, changes committed (tokens scrubbed) and pushed unless the
    * session itself is ending. Whatever fails, the lease is released, the
-   * state cleared and `remote-control-ended` posted (`credentialsLost` when
-   * a written login could not be read back), then queued turns run.
+   * state cleared and `remote-control-ended` posted (`credentialsLost` only
+   * when the CLI rotated the login and the vault never got it), then queued
+   * turns run.
    */
   private async doEndRemoteControl(
     reason: RemoteControlEndReason,
@@ -1727,9 +1732,11 @@ export class RunSession {
 
   /**
    * Reads the login file back (the CLI may have rotated the refresh token),
-   * syncs a change to the vault, and deletes the file. `lost` = a written
-   * login could not be read (the vault copy may be dead). `tokens` = every
-   * token value seen (for the commit scrub); never logged.
+   * syncs a change to the vault, and deletes the file. `lost` = the CLI
+   * rotated the login and the vault never got it (`loginLostAfterRun`); an
+   * unreadable file (e.g. the container is gone) keeps the copy synced on
+   * the last tick. `tokens` = every token value seen (for the commit
+   * scrub); never logged.
    */
   private async returnCredentials(
     container: Container,
@@ -1754,16 +1761,26 @@ export class RunSession {
       )
     );
     const tokens = fileText ? credentialSecrets(fileText) : [];
-    const read = fileText !== undefined && fileText.length > 0;
-    try {
-      if (read) {
-        await this.syncCredentials(state, rc, fileText ?? "");
+    const driver = {
+      organizationId: state.organizationId,
+      userId: rc.driverUserId,
+    };
+    const vault = this.vaultOf(driver);
+    let readBack: LoginReadBack = { kind: "unread" };
+    if (fileText) {
+      try {
+        readBack = await this.syncCredentials(state, rc, fileText);
+      } catch (failure) {
+        // The CLI rotated the login and the vault never got it.
+        readBack = { kind: "rotated", saved: false };
+        logWarning(
+          "remote control credentials write-back failed:",
+          errorMessage(failure)
+        );
       }
-      const driver = {
-        organizationId: state.organizationId,
-        userId: rc.driverUserId,
-      };
-      const current = await this.vaultOf(driver).readCredential(
+    }
+    try {
+      const current = await vault.readCredential(
         driver,
         rc.provider ?? REMOTE_CONTROL_PROVIDER
       );
@@ -1772,11 +1789,23 @@ export class RunSession {
       }
     } catch (failure) {
       logWarning(
-        "remote control credentials write-back failed:",
+        "remote control credentials read failed:",
         errorMessage(failure)
       );
     }
-    return { lost: rc.credsWritten === true && !read, tokens };
+    const lost = rc.credsWritten === true && loginLostAfterRun(readBack);
+    if (lost && (rc.provider ?? REMOTE_CONTROL_PROVIDER) === "claude-code") {
+      // The vault's own status says so too (a status check keeps it).
+      await vault
+        .markClaudeNeedsReconnect()
+        .catch((failure: unknown) =>
+          logWarning(
+            "remote control reconnect mark failed:",
+            errorMessage(failure)
+          )
+        );
+    }
+    return { lost, tokens };
   }
 
   /**

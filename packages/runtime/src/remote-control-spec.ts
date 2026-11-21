@@ -215,6 +215,27 @@ export const credentialSecrets = (plaintext: string): string[] => {
   );
 };
 
+/**
+ * What reading the login back at the end of a Remote Control run found:
+ * `unread` (the container is gone or the file couldn't be read), the same
+ * login as last synced, or one the CLI rotated, with whether the vault
+ * took it (`saved`; a newer login or a disconnect meanwhile also counts).
+ */
+export type LoginReadBack =
+  | { kind: "unread" }
+  | { kind: "unchanged" }
+  | { kind: "rotated"; saved: boolean };
+
+/**
+ * Whether the vault's copy of the login is dead after a run. Only a
+ * rotation the vault never got kills it (the CLI threw the old refresh
+ * token away). An unreadable file is not a loss: the vault holds what was
+ * synced on every tick, and if that copy really is stale the next refresh
+ * fails and marks the login for a reconnect then.
+ */
+export const loginLostAfterRun = (readBack: LoginReadBack): boolean =>
+  readBack.kind === "rotated" && !readBack.saved;
+
 /** `$CLAUDE_CONFIG_DIR/.credentials.json` as the CLI writes it. */
 export const parseClaudeCredentials = (fileText: string): CredentialsCheck => {
   const json = parseJson(fileText);

@@ -14,6 +14,7 @@ import {
   isBridgeUrl,
   killStrayCommand,
   launchCommand,
+  loginLostAfterRun,
   newTranscriptIdCommand,
   parseBridgeUrl,
   parseClaudeCredentials,
@@ -116,6 +117,15 @@ describe("remote control login credentials", () => {
     expect(rotated && JSON.parse(rotated.plaintext).refreshToken).toBe(
       "sk-ant-ort01-new"
     );
+  });
+
+  test("the login is lost only when a rotation never reached the vault", () => {
+    // The container went away (idle, restart): the vault keeps the copy
+    // synced on the last tick, so no new sign-in is asked for.
+    expect(loginLostAfterRun({ kind: "unread" })).toBe(false);
+    expect(loginLostAfterRun({ kind: "unchanged" })).toBe(false);
+    expect(loginLostAfterRun({ kind: "rotated", saved: true })).toBe(false);
+    expect(loginLostAfterRun({ kind: "rotated", saved: false })).toBe(true);
   });
 });
 

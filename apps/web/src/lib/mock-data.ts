@@ -44,7 +44,6 @@ export const entityColor = {
 export type EntityColor = keyof typeof entityColor;
 
 export interface Counts {
-  harnessDisconnected: boolean;
   members: number;
   myThreads: number;
   needsReview: number;
@@ -58,7 +57,6 @@ export const counts: Counts = {
   newSignals: 7,
   onlineAgents: 8,
   members: 12,
-  harnessDisconnected: true,
 };
 
 export interface MockThread {
@@ -275,7 +273,7 @@ export interface HarnessStatus {
   state: HarnessState;
 }
 
-/** Harness health (sample data); Devin matches `counts.harnessDisconnected`. */
+/** Harness health (sample data). */
 export const harnessStatus: HarnessStatus[] = [
   { name: "Claude Code", state: "connected", liveRuns: 2 },
   { name: "Codex", state: "connected", liveRuns: 1 },

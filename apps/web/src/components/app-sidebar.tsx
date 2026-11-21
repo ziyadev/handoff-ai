@@ -1,3 +1,5 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -44,7 +46,6 @@ import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
 import { badgeText, inboxCountsQuery } from "#/lib/inbox.ts";
-import { counts } from "#/lib/mock-data.ts";
 import { isLive } from "#/lib/sessions.ts";
 import { signalStatsQuery } from "#/lib/signals.ts";
 import { threadListQuery, workspaceSessionsQuery } from "#/lib/threads.ts";
@@ -59,15 +60,21 @@ type Badge =
   | { kind: "unread"; value: number }
   | { kind: "count"; value: number }
   | { kind: "live"; value: number }
-  | { kind: "alert" };
+  /** The user must act; `label` says why (screen readers and tooltip). */
+  | { kind: "alert"; label: string };
 
 type Badges = Partial<Record<NavItem["to"], Badge>>;
 
 const CLOSED_THREADS = new Set(["done", "failed", "cancelled"]);
 
+const claudeConnectionQuery = convexQuery(api.harnesses.claudeConnection, {});
+
+const CLAUDE_ATTENTION = "Claude sign-in needs attention";
+
 /**
- * Sidebar counts: open threads you opened, open signals and running
- * sessions and the inbox are live (Convex); the harness alert is still mock.
+ * Sidebar counts (all live from Convex): the inbox, open threads you
+ * opened, open signals, running sessions, and an alert on Harnesses only
+ * when the Claude login is dead and worker turns need a new sign-in.
  */
 const useBadges = (): Badges => {
   const { data: threads } = useQuery(threadListQuery);
@@ -75,6 +82,7 @@ const useBadges = (): Badges => {
   const { data: stats } = useQuery(signalStatsQuery);
   const { data: members } = useQuery(membersQuery);
   const { data: inbox } = useQuery(inboxCountsQuery);
+  const { data: claude } = useQuery(claudeConnectionQuery);
   const viewerId = members?.members.find((member) => member.isViewer)?.userId;
   const mine = (threads ?? []).filter(
     (thread) =>
@@ -96,7 +104,9 @@ const useBadges = (): Badges => {
         ? { kind: "count", value: stats.open }
         : undefined,
     "/sessions": { kind: "live", value: live },
-    "/harnesses": counts.harnessDisconnected ? { kind: "alert" } : undefined,
+    "/harnesses": claude?.needsReconnect
+      ? { kind: "alert", label: CLAUDE_ATTENTION }
+      : undefined,
   };
 };
 
@@ -124,7 +134,14 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
         </span>
       );
     default:
-      return <span className="bg-red ml-auto size-1.5 rounded-full" />;
+      return (
+        <span
+          className="bg-red ml-auto size-1.5 shrink-0 rounded-full"
+          title={badge.label}
+        >
+          <span className="sr-only">{badge.label}</span>
+        </span>
+      );
   }
 };
 
@@ -150,16 +167,19 @@ const RailDot = ({ badge }: { badge?: Badge }) => {
   );
 };
 
-const shortcutTooltip = (item: NavItem) => ({
+const shortcutTooltip = (item: NavItem, badge?: Badge) => ({
   children: (
-    <span className="flex items-center gap-1.5">
-      {item.label}
-      {item.goKey ? (
-        <>
-          <Kbd>G</Kbd>
-          <Kbd>{item.goKey.toUpperCase()}</Kbd>
-        </>
-      ) : null}
+    <span className="flex flex-col gap-0.5">
+      <span className="flex items-center gap-1.5">
+        {item.label}
+        {item.goKey ? (
+          <>
+            <Kbd>G</Kbd>
+            <Kbd>{item.goKey.toUpperCase()}</Kbd>
+          </>
+        ) : null}
+      </span>
+      {badge?.kind === "alert" ? <span>{badge.label}</span> : null}
     </span>
   ),
 });
@@ -173,7 +193,7 @@ const NavEntry = ({ item }: { item: NavItem }) => {
       <SidebarMenuButton
         asChild
         isActive={pathname === item.to || pathname.startsWith(`${item.to}/`)}
-        tooltip={shortcutTooltip(item)}
+        tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>
           <item.icon />

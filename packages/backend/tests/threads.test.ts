@@ -1364,6 +1364,45 @@ describe("continue in Claude (Remote Control)", () => {
     });
   });
 
+  test("a full login stays ready across Remote Control runs that keep it", async () => {
+    await db.insert("harnessConnections", {
+      organizationId: ORG,
+      userId: USER,
+      harnessId: "claude-code",
+      status: "connected",
+      credentialKind: "full",
+      plan: "team",
+      connectedAt: 1,
+      lastCheckedAt: 1,
+      health: "ok",
+    });
+    const ready = {
+      connected: true,
+      kind: "full",
+      subscriptionType: "team",
+      needsReconnect: false,
+      needsUpgrade: false,
+      remoteControlReady: true,
+    };
+    expect(await run(harnesses.claudeConnection, {})).toEqual(ready);
+    const { sessionId } = await idleWorker();
+    // The container went away mid-run ("exited"), then a normal stop: the
+    // runtime reports no lost login, so no new sign-in is asked for.
+    for (const remoteControlReason of ["exited", "stopped"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: runs one after another.
+      await run(sessions.startRemoteControl, { sessionId });
+      expect(sessionOf(sessionId).remoteControl).toMatchObject({
+        status: "starting",
+      });
+      await runEvent(sessionId, {
+        event: "remote-control-ended",
+        remoteControlReason,
+      });
+      expect(await run(harnesses.claudeConnection, {})).toEqual(ready);
+    }
+    expect(rows("harnessConnections")[0]?.needsReconnect).toBeUndefined();
+  });
+
   test("an older separate Remote Control sign-in stays usable until reconnect", async () => {
     await db.insert("harnessConnections", {
       organizationId: ORG,
