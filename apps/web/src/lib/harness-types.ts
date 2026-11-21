@@ -10,9 +10,9 @@ export type HarnessRuntime = "local" | "cloud";
  * Live (backed by Convex + the harness runtime; single-token model, see
  * docs/harness-auth-plan.md): each harness is connected once with one static
  * token, stored encrypted and injected into every task container.
- * - `claude-paste`: `claude setup-token` runs in a Handoff container; the
- *   user signs in to Claude in a popup and pastes the code it shows back,
- *   and the 1-year token it prints is stored.
+ * - `claude-paste`: a claude.ai sign-in runs in a Handoff container; the
+ *   user signs in to Claude in a popup and pastes the code it shows back.
+ *   It also powers "Continue in Claude".
  * - `token`: the user pastes the token (Claude `setup-token` output, a
  *   fine-grained GitHub PAT, a Cursor API key); it is validated with a real
  *   prompt before it is stored.

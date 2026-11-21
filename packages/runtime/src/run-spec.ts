@@ -15,6 +15,7 @@ import {
   isSafeBranch,
   PREP_INSTANCES,
   parseEnv,
+  SNAPSHOT_DIRS,
   SNAPSHOT_PREFIX,
   WORKDIR,
 } from "./repo-prep-spec.ts";
@@ -70,12 +71,35 @@ export interface RunStopInput extends Owner {
   sessionId: string;
 }
 
+/** `POST /run/suspend`: same reference as stop. */
+export type RunSuspendInput = RunStopInput;
+
+export interface RunResumeInput extends RunStopInput {
+  /** Optional fresh installation token (a fallback clone may need it). */
+  gitToken?: string;
+}
+
+/** Why a session was suspended: Convex asked, or 30 min without turns. */
+export type SuspendReason = "manual" | "idle";
+
 export type RunEvent =
   | "started"
   | "items"
   | "turn-finished"
   | "failed"
-  | "stopped";
+  | "stopped"
+  | "suspended"
+  | "resumed"
+  | "remote-control-started"
+  | "remote-control-ended";
+
+/** `remote-control-ended` only: why (see remote-control-spec.ts). */
+export type RemoteControlEndReason =
+  | "exited"
+  | "stopped"
+  | "timeout"
+  | "error"
+  | "session-ended";
 
 /** A commit the turn added (short subject line). */
 export interface TurnCommit {
@@ -106,13 +130,24 @@ export interface RunResult {
 
 export interface RunCallback {
   cliSessionId?: string;
+  /**
+   * `remote-control-ended` only: the CLI may have rotated the login's
+   * refresh token and it could not be read back (reconnect needed).
+   */
+  credentialsLost?: boolean;
   error?: string;
   event: RunEvent;
   items?: SessionItem[];
   kind: "run";
   organizationId: string;
+  /** `suspended` only: why. */
+  reason?: SuspendReason;
+  /** `remote-control-ended` only: why. */
+  remoteControlReason?: RemoteControlEndReason;
   result?: RunResult;
   sessionId: string;
+  /** `remote-control-started` only: the claude.ai session URL. */
+  url?: string;
   userId: string;
 }
 
@@ -150,7 +185,7 @@ const isUserId = (value: unknown): value is string =>
   value.length <= MAX_USER_ID_LENGTH &&
   !CONTROL_CHARS.test(value);
 
-const isToken = (value: unknown): value is string =>
+export const isToken = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length <= MAX_TOKEN_LENGTH &&
   !WHITESPACE.test(value) &&
@@ -322,7 +357,7 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   };
 };
 
-const parseRunnerRef = (
+export const parseRunnerRef = (
   body: unknown
 ): Parsed<SessionRef & { runnerName: string }> => {
   const ref = parseSessionRef(body);
@@ -368,6 +403,26 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
 /** Validates a `POST /run/stop` body. */
 export const parseRunStop = (body: unknown): Parsed<RunStopInput> =>
   parseRunnerRef(body);
+
+/** Validates a `POST /run/suspend` body. */
+export const parseRunSuspend = (body: unknown): Parsed<RunSuspendInput> =>
+  parseRunnerRef(body);
+
+/** Validates a `POST /run/resume` body. */
+export const parseRunResume = (body: unknown): Parsed<RunResumeInput> => {
+  const ref = parseRunnerRef(body);
+  if (!ref.ok) {
+    return ref;
+  }
+  const { gitToken } = body as Record<string, unknown>;
+  if (gitToken !== undefined && !isToken(gitToken)) {
+    return fail("Invalid gitToken.");
+  }
+  return {
+    ok: true,
+    value: { ...ref.value, ...(gitToken ? { gitToken } : {}) },
+  };
+};
 
 /** A setup or turn step failed, with a message fit for the transcript. */
 export class RunFailure extends Error {}
@@ -557,6 +612,116 @@ export const restoreCommand = (): string[] => [
   "sh",
   "-c",
   `rm -rf ${WORKDIR} && mkdir -p ${AGENT_HOME} && zstd -d -q -c | tar -C ${AGENT_HOME} -xf -`,
+];
+
+// --- Suspend / resume --------------------------------------------------------
+
+/** Suspended sessions' workspaces, in the repo snapshot bucket. */
+export const SESSION_SNAPSHOT_PREFIX = "session-snapshots/v1";
+
+/** The turn a suspend may cut: its prompt left the queue when it started. */
+export interface InFlightTurn {
+  prompt: string;
+  /** The CLI streamed output for it (it took the prompt). */
+  recorded: boolean;
+}
+
+/**
+ * The queue after a suspend. A cut turn's prompt goes back to the head
+ * unless the saved Claude Code transcript already holds it (the CLI took it
+ * and `--resume` will carry it): cut during setup, on another harness, or
+ * without a saved transcript, it would be lost otherwise.
+ */
+export const queueAfterSuspend = (input: {
+  harnessId: TokenHarnessId;
+  inFlight?: InFlightTurn;
+  queue: readonly string[];
+  transcriptsSaved: boolean;
+}): string[] => {
+  const { inFlight, queue } = input;
+  if (!inFlight) {
+    return [...queue];
+  }
+  const inTranscript =
+    inFlight.recorded &&
+    input.harnessId === "claude-code" &&
+    input.transcriptsSaved;
+  return inTranscript ? [...queue] : [inFlight.prompt, ...queue];
+};
+
+/** One per session, overwritten on every suspend, deleted on stop. */
+export const sessionSnapshotKey = ({
+  organizationId,
+  sessionId,
+}: Owner & { sessionId: string }): string =>
+  `${SESSION_SNAPSHOT_PREFIX}/${organizationId}/${sessionId}.tar.zst`;
+
+const CLI_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+
+/**
+ * Prints the CLI conversation files to keep across a suspend, relative to
+ * /home/agent, one per line: Claude Code's transcript
+ * (`.claude/projects/<cwd>/<id>.jsonl`) and its per-session directory
+ * (subagent transcripts, large tool results). Never the rest of the config
+ * dir (credentials, settings). Other harnesses: nothing (their
+ * conversation starts over after a resume). `$1` = CLI session id.
+ */
+export const transcriptPathsCommand = (
+  harnessId: TokenHarnessId,
+  cliSessionId: string | undefined
+): string[] | undefined => {
+  if (
+    harnessId !== "claude-code" ||
+    !cliSessionId ||
+    !CLI_SESSION_ID.test(cliSessionId)
+  ) {
+    return;
+  }
+  return [
+    "sh",
+    "-c",
+    [
+      `cd ${AGENT_HOME} || exit 90`,
+      'for f in .claude/projects/*/"$1".jsonl .claude/projects/*/"$1"; do if [ -e "$f" ]; then printf "%s\\n" "$f"; fi; done',
+      "exit 0",
+    ].join("\n"),
+    "transcripts",
+    cliSessionId,
+  ];
+};
+
+const TRANSCRIPT_PATH =
+  /^\.claude\/projects\/[^/\s]+\/[A-Za-z0-9_-]+(?:\.jsonl)?$/u;
+
+/** The transcript paths `transcriptPathsCommand` printed (others dropped). */
+export const parseTranscriptPaths = (stdout: string): string[] =>
+  stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => TRANSCRIPT_PATH.test(line) && !line.includes(".."));
+
+/**
+ * Writes a zstd tar (relative to /home/agent) of the work tree, the tool
+ * caches and the given CLI transcript paths (`$@`) to stdout. Same status
+ * handling as the repo-prep snapshot; restore with `restoreCommand`.
+ */
+export const sessionSnapshotCommand = (transcripts: readonly string[]) => [
+  "sh",
+  "-c",
+  [
+    `cd ${AGENT_HOME} || exit 90`,
+    "[ -d work/.git ] || exit 93",
+    `for d in work ${SNAPSHOT_DIRS.join(" ")}; do if [ -e "$d" ]; then set -- "$@" "$d"; fi; done`,
+    "status=/tmp/handoff-tar-status",
+    'rm -f "$status"',
+    `{ tar -C ${AGENT_HOME} -cf - "$@"; echo $? > "$status"; } | zstd -T0 -3 -q -c`,
+    "z=$?",
+    't=$(cat "$status" 2>/dev/null || echo 99)',
+    'if [ "$t" -ge 2 ]; then echo "tar exited with code $t" >&2; exit 91; fi',
+    'if [ "$z" -ne 0 ]; then echo "zstd exited with code $z" >&2; exit 92; fi',
+  ].join("\n"),
+  "snapshot",
+  ...transcripts,
 ];
 
 /**

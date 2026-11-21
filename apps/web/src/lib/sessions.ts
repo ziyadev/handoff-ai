@@ -11,6 +11,11 @@ import { toast } from "sonner";
 import type { SessionDriverView } from "#/components/sessions/session-types.ts";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import { getModelsForHarness } from "#/lib/models.ts";
+import type {
+  RemoteControlTarget,
+  RemoteControlView,
+} from "#/lib/remote-control.ts";
+import { CLAUDE_CODE_HARNESS_ID } from "#/lib/remote-control.ts";
 import { useNow } from "#/lib/signals.ts";
 import type { Participant } from "#/lib/thread-types.ts";
 import type { SessionView } from "#/lib/threads.ts";
@@ -35,6 +40,7 @@ const sessionStateLabel: Record<SessionState, string> = {
   running: "Running",
   waiting: "Waiting",
   paused: "Paused",
+  suspended: "Paused",
   finished: "Finished",
   failed: "Failed",
 };
@@ -45,6 +51,7 @@ const sessionPipTone: Record<SessionState, PipTone> = {
   running: "working",
   waiting: "attention",
   paused: "idle",
+  suspended: "idle",
   finished: "done",
   failed: "error",
 };
@@ -54,6 +61,7 @@ export interface SessionDisplayInput {
   driver: { kind: "agent" | "human" };
   endReason?: SessionView["endReason"];
   state: SessionState;
+  suspendReason?: SessionView["suspendReason"];
 }
 
 /**
@@ -70,6 +78,9 @@ export const sessionDisplay = (
   }
   if (session.state === "waiting" && session.driver.kind === "agent") {
     return { label: "Idle", tone: "idle" };
+  }
+  if (session.state === "suspended" && session.suspendReason === "idle") {
+    return { label: "Asleep", tone: "idle" };
   }
   return {
     label: sessionStateLabel[session.state],
@@ -89,7 +100,48 @@ export const isLive = (state: SessionState) =>
   state === "starting" ||
   state === "running" ||
   state === "waiting" ||
-  state === "paused";
+  state === "paused" ||
+  state === "suspended";
+
+/** What "Continue in Claude" needs to know about a session. */
+export const remoteTargetOf = (view: {
+  harnessId: string;
+  remoteControl?: RemoteControlView;
+  state: SessionState;
+}): RemoteControlTarget => ({
+  claude: view.harnessId === CLAUDE_CODE_HARNESS_ID,
+  superseded: false,
+  running: view.state === "running",
+  remoteControl: view.remoteControl,
+});
+
+/** Worker power control a session offers: pause a live one, start a suspended or ended one. */
+export type SessionControl = "pause" | "start";
+
+export const sessionControl = (
+  state: SessionState
+): SessionControl | undefined => {
+  // A finished or failed worker restarts where it left off (backend: only
+  // the latest session of its agent; callers hide it on older runs).
+  if (state === "suspended" || state === "finished" || state === "failed") {
+    return "start";
+  }
+  if (state === "running" || state === "waiting" || state === "paused") {
+    return "pause";
+  }
+  return undefined;
+};
+
+/** "Paused · workspace saved" (manual) or "Asleep · workspace saved" (idle), with age. */
+export const suspendedNote = (
+  suspended: { at?: number; reason?: "manual" | "idle" },
+  now: number
+) => {
+  const head = suspended.reason === "idle" ? "Asleep" : "Paused";
+  const ago =
+    suspended.at === undefined ? "" : ` · ${formatAgoAt(suspended.at, now)}`;
+  return `${head} · workspace saved${ago}`;
+};
 
 export const isEnded = (state: SessionState) =>
   state === "finished" || state === "failed";
@@ -114,9 +166,12 @@ export interface SessionSummary {
   lastActivity: string;
   model: string;
   pr?: { number: number; url: string };
+  /** "Continue in Claude" state; absent when it was never started. */
+  remoteControl?: RemoteControlView;
   role: string;
   roleId: string;
   state: SessionState;
+  suspended?: { at?: number; reason?: "manual" | "idle" };
   task: string;
   thread: { id: string; key: string; title: string };
   updatedAt: number;
@@ -165,6 +220,11 @@ export const toSessionSummary = (
       ? { number: view.prNumber, url: view.prUrl }
       : undefined,
   state: view.state,
+  remoteControl: view.remoteControl,
+  suspended:
+    view.state === "suspended"
+      ? { at: view.suspendedAt, reason: view.suspendReason }
+      : undefined,
   driver: toDriver(view.driver, members),
   endReason: view.endReason,
   error: view.error
@@ -247,6 +307,8 @@ export const useSessionActions = (
   const takeOverMutation = useMutation(api.sessions.takeOver);
   const handBackMutation = useMutation(api.sessions.handBack);
   const stopMutation = useMutation(api.sessions.stop);
+  const suspendMutation = useMutation(api.sessions.suspend);
+  const resumeMutation = useMutation(api.sessions.resume);
   const sendMutation = useMutation(api.sessions.sendAsDriver);
   const { data: members } = useQuery(membersQuery);
   const viewerName = firstName(
@@ -294,6 +356,18 @@ export const useSessionActions = (
           `Stopped ${agentOf(id)}'s session. Its sandbox is shutting down.`,
           "Couldn't stop the session."
         ),
+      suspend: (id: string) =>
+        run(
+          () => suspendMutation({ sessionId: asSessionId(id) }),
+          `Pausing ${agentOf(id)}. Its workspace is being saved.`,
+          "Couldn't pause the session."
+        ),
+      resume: (id: string) =>
+        run(
+          () => resumeMutation({ sessionId: asSessionId(id) }),
+          `Starting ${agentOf(id)}'s workspace.`,
+          "Couldn't start the session."
+        ),
       send: (id: string, text: string) =>
         run(
           () => sendMutation({ sessionId: asSessionId(id), text }),
@@ -304,9 +378,11 @@ export const useSessionActions = (
   }, [
     handBackMutation,
     nameOf,
+    resumeMutation,
     run,
     sendMutation,
     stopMutation,
+    suspendMutation,
     takeOverMutation,
     viewerName,
   ]);

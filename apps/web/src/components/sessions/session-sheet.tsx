@@ -4,7 +4,10 @@ import {
   CircleAlertIcon,
   Maximize2Icon,
   MessagesSquareIcon,
+  MonitorSmartphoneIcon,
   MoreHorizontalIcon,
+  PauseIcon,
+  PlayIcon,
   SquareIcon,
   SquareTerminalIcon,
   XIcon,
@@ -15,9 +18,25 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
+  ContinueInClaudeButton,
+  RemoteBadge,
+  RemoteControlPanel,
+  useContinueInClaude,
+} from "#/components/sessions/remote-control.tsx";
+import {
   DriveComposer,
   IdleFooter,
+  RemoteLockedFooter,
 } from "#/components/sessions/session-drive.tsx";
+import {
+  driverFirstName,
+  isSelfDriver,
+} from "#/components/sessions/session-parts.tsx";
+import {
+  SessionPowerButton,
+  SuspendedNote,
+  usePowerToggle,
+} from "#/components/sessions/session-power.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type {
   SessionRunOption,
@@ -71,6 +90,12 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import { harnessIdFromName } from "#/lib/models.ts";
+import {
+  BUSY_REASON,
+  canOfferRemoteControl,
+  isRemoteLive,
+  REMOTE_LOCK_REASON,
+} from "#/lib/remote-control.ts";
 
 // One session drawer (DESIGN.md 5.16) for the thread page and /sessions. Each
 // page adapts its own data into `SessionSheetData` (session-types.ts), so the
@@ -167,12 +192,22 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
 };
 
 const SessionMenu = ({
+  onPowerToggle,
   onStop,
   session,
 }: {
+  onPowerToggle: () => Promise<boolean>;
   onStop: () => void;
   session: SessionSheetData;
 }) => {
+  const power = usePowerToggle(onPowerToggle);
+  const { control, remote } = session;
+  const continueInClaude = useContinueInClaude(session.sessionId);
+  const canContinue =
+    remote !== undefined &&
+    canOfferRemoteControl(remote) &&
+    !isRemoteLive(remote.remoteControl);
+  const remoteLocked = isRemoteLive(remote?.remoteControl);
   const [confirming, setConfirming] = useState(false);
   const askToStop = useCallback(() => setConfirming(true), []);
   const canStop = session.harness !== undefined && !session.ended;
@@ -202,6 +237,26 @@ const SessionMenu = ({
               <DropdownMenuSeparator />
             </>
           ) : null}
+          {canContinue ? (
+            <DropdownMenuItem
+              disabled={remote.running || continueInClaude.pending}
+              onSelect={continueInClaude.start}
+              title={remote.running ? BUSY_REASON : undefined}
+            >
+              <MonitorSmartphoneIcon />
+              Continue in Claude
+            </DropdownMenuItem>
+          ) : null}
+          {control ? (
+            <DropdownMenuItem
+              disabled={power.pending || remoteLocked}
+              onSelect={power.toggle}
+              title={remoteLocked ? REMOTE_LOCK_REASON : undefined}
+            >
+              {control === "pause" ? <PauseIcon /> : <PlayIcon />}
+              {control === "pause" ? "Pause session" : "Start worker"}
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem
             disabled={!canStop}
             onSelect={askToStop}
@@ -212,6 +267,7 @@ const SessionMenu = ({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {continueInClaude.dialog}
       <AlertDialog onOpenChange={setConfirming} open={confirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -279,9 +335,11 @@ const OpenWorkspaceButton = ({ sessionId }: { sessionId: string }) => {
 };
 
 const SessionHeader = ({
+  onPowerToggle,
   onStop,
   session,
 }: {
+  onPowerToggle: () => Promise<boolean>;
   onStop: () => void;
   session: SessionSheetData;
 }) => {
@@ -321,6 +379,7 @@ const SessionHeader = ({
           >
             {session.state.label}
           </Badge>
+          <RemoteBadge remote={session.remote?.remoteControl} />
         </div>
         <SheetDescription className="text-fg-3 mt-px text-xs [overflow-wrap:anywhere]">
           {meta.map((part, index) => (
@@ -343,7 +402,30 @@ const SessionHeader = ({
         {session.sessionId ? (
           <OpenWorkspaceButton sessionId={session.sessionId} />
         ) : null}
-        <SessionMenu onStop={onStop} session={session} />
+        {session.remote ? (
+          <ContinueInClaudeButton
+            name={session.agent}
+            sessionId={session.sessionId}
+            target={session.remote}
+          />
+        ) : null}
+        {session.control ? (
+          <SessionPowerButton
+            control={session.control}
+            disabledReason={
+              isRemoteLive(session.remote?.remoteControl)
+                ? REMOTE_LOCK_REASON
+                : undefined
+            }
+            name={session.agent}
+            onToggle={onPowerToggle}
+          />
+        ) : null}
+        <SessionMenu
+          onPowerToggle={onPowerToggle}
+          onStop={onStop}
+          session={session}
+        />
         <SheetClose asChild>
           <Button aria-label="Close session" size="icon-sm" variant="ghost">
             <XIcon />
@@ -470,8 +552,10 @@ const RunError = ({
 const SessionBody = ({
   onHandBack,
   onSelectRun,
+  onResume,
   onSend,
   onStop,
+  onSuspend,
   onTakeOver,
   session,
 }: SessionSheetActions & {
@@ -483,15 +567,44 @@ const SessionBody = ({
   const handBack = useCallback(() => onHandBack(id), [id, onHandBack]);
   const stop = useCallback(() => onStop(id), [id, onStop]);
   const send = useCallback((text: string) => onSend(id, text), [id, onSend]);
+  const powerToggle = useCallback(
+    () => (session.control === "start" ? onResume(id) : onSuspend(id)),
+    [id, onResume, onSuspend, session.control]
+  );
   const selfDriving = session.driver.kind === "human" && session.driver.self;
+  const remote = session.remote?.remoteControl;
+  let footer = <IdleFooter onTakeOver={takeOver} session={session} />;
+  if (isRemoteLive(remote)) {
+    footer = <RemoteLockedFooter onHandBack={handBack} session={session} />;
+  } else if (selfDriving) {
+    footer = (
+      <DriveComposer onHandBack={handBack} onSend={send} session={session} />
+    );
+  }
 
   return (
     <>
-      <SessionHeader onStop={stop} session={session} />
+      <SessionHeader
+        onPowerToggle={powerToggle}
+        onStop={stop}
+        session={session}
+      />
+      {session.suspended ? (
+        <SuspendedNote suspended={session.suspended} />
+      ) : null}
       {session.runs && session.runs.length > 1 && onSelectRun ? (
         <RunSwitcher onSelectRun={onSelectRun} runs={session.runs} />
       ) : null}
       <SessionDetails session={session} />
+      {remote && session.sessionId ? (
+        <RemoteControlPanel
+          agent={session.agent}
+          mine={isSelfDriver(session.driver)}
+          owner={driverFirstName(session.driver)}
+          remote={remote}
+          sessionId={session.sessionId}
+        />
+      ) : null}
       {session.error ? (
         <RunError detail={session.errorDetail} error={session.error} />
       ) : null}
@@ -503,17 +616,7 @@ const SessionBody = ({
         live={session.live}
         sessionId={session.sessionId}
       />
-      <div className="shrink-0 border-t px-6 py-3 max-sm:px-4">
-        {selfDriving ? (
-          <DriveComposer
-            onHandBack={handBack}
-            onSend={send}
-            session={session}
-          />
-        ) : (
-          <IdleFooter onTakeOver={takeOver} session={session} />
-        )}
-      </div>
+      <div className="shrink-0 border-t px-6 py-3 max-sm:px-4">{footer}</div>
     </>
   );
 };

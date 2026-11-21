@@ -26,7 +26,7 @@ import { createLocalStore } from "#/lib/local-store.ts";
 // Convex (`api.harnesses.*`, see docs/harness-auth-plan.md "Interfaces"): reads are a
 // reactive query; each harness is connected with one static token (pasted,
 // or for Claude created in-app: a sign-in is an attempt row the UI watches
-// while `claude setup-token` runs in a container).
+// while the claude.ai sign-in runs in a container).
 // Components use the hooks below.
 //
 // Static facts (names, auth methods, models, docs) live in harness-catalog.ts,

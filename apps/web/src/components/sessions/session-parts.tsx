@@ -8,7 +8,12 @@ import type {
 import { pipBadgeVariant } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import type { SessionDisplayInput, SessionSummary } from "#/lib/sessions.ts";
-import { isEnded, sessionDisplay } from "#/lib/sessions.ts";
+import {
+  isEnded,
+  remoteTargetOf,
+  sessionControl,
+  sessionDisplay,
+} from "#/lib/sessions.ts";
 import type { Participant, SessionItem } from "#/lib/thread-types.ts";
 
 export { isLive } from "#/lib/sessions.ts";
@@ -40,6 +45,16 @@ export const isHumanDriving = (
   driver: SessionDriverView
 ): driver is Extract<SessionDriverView, { kind: "human" }> =>
   driver.kind === "human";
+
+/** The signed-in viewer is the one driving (while Remote Control is live, the connected user). */
+export const isSelfDriver = (driver: SessionDriverView): boolean =>
+  driver.kind === "human" && driver.self;
+
+/** First name of the person driving; "Someone" when nobody is. */
+export const driverFirstName = (driver: SessionDriverView): string =>
+  driver.kind === "human"
+    ? (driver.name.split(" ")[0] ?? driver.name)
+    : "Someone";
 
 /** "Agent driving" or "Maya is driving" (a person took over). */
 export const DriverLabel = ({
@@ -110,6 +125,13 @@ export const toSessionSheetData = (
     live: session.state === "running" || session.state === "starting",
     ended,
     canDrive: !ended,
+    control: sessionControl(session.state),
+    remote: remoteTargetOf({
+      harnessId: session.harnessId,
+      remoteControl: session.remoteControl,
+      state: session.state,
+    }),
+    suspended: session.suspended,
     state: sessionDisplay(session),
     driver: session.driver,
   };

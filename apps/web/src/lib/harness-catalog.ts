@@ -117,7 +117,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
         label: "Sign in with Claude",
         provider: "Claude",
         description:
-          "Use your Claude Pro or Max plan. Sign in on claude.ai and Handoff creates a long-lived Claude token for your agents.",
+          "Sign in with your claude.ai account (Pro, Max, Team or Enterprise). One sign-in runs your agents and powers Continue in Claude.",
         recommended: true,
       },
       {

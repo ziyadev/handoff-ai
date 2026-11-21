@@ -17,18 +17,30 @@ import {
 import { deleteLegacyClaudeHome } from "./legacy-home.ts";
 import { logWarning } from "./redact.ts";
 import {
+  parseRemoteControlStart,
+  parseRemoteControlStop,
+} from "./remote-control-spec.ts";
+import {
   parseRepoRef,
   parseStartBody,
   repoPrepName,
 } from "./repo-prep-spec.ts";
 import {
   parseRunMessage,
+  parseRunResume,
   parseRunStart,
   parseRunStop,
+  parseRunSuspend,
   sessionRunnerName,
 } from "./run-spec.ts";
-import type { HarnessId } from "./types.ts";
-import { errorMessage, isTokenHarnessId, ok, userKey } from "./types.ts";
+import type { HarnessId, LoginMode } from "./types.ts";
+import {
+  errorMessage,
+  isTokenHarnessId,
+  ok,
+  REMOTE_CONTROL_PROVIDER,
+  userKey,
+} from "./types.ts";
 
 export { LoginSession } from "./login-session.ts";
 export { RepoPrep } from "./repo-prep.ts";
@@ -47,7 +59,18 @@ const parked = (harnessId: HarnessId): Response =>
     `${harnessId} can't be connected right now (coming soon).`
   );
 
-/** POST /login/start (Claude `setup-token` only). */
+/** `mode` of a login start: absent = setup-token; anything else is refused. */
+const loginModeOf = (value: unknown): LoginMode | undefined => {
+  if (value === undefined || value === null || value === "setup-token") {
+    return "setup-token";
+  }
+  return value === "remote-control" ? value : undefined;
+};
+
+/**
+ * POST /login/start (Claude only): `claude setup-token`, or with
+ * `mode: "remote-control"` the full claude.ai login Remote Control needs.
+ */
 const startLogin = async (request: Request, env: Env): Promise<Response> => {
   const body = await readBody(request, ["harnessId", "attemptId"]);
   if (!body.ok) {
@@ -59,8 +82,49 @@ const startLogin = async (request: Request, env: Env): Promise<Response> => {
       ? parked(harnessId)
       : badRequest(`${harnessId} connects with a token, not a login.`);
   }
+  const mode = loginModeOf((body.value as { mode?: unknown }).mode);
+  if (!mode) {
+    return badRequest("Unknown login mode.");
+  }
   const session = env.LOGIN.getByName(attemptId);
-  return respond(await session.start(owner, harnessId, attemptId));
+  return respond(await session.start(owner, harnessId, attemptId, mode));
+};
+
+/**
+ * POST /connection/remote-control/status | /disconnect: the full claude.ai
+ * login Remote Control uses (metadata only; never the tokens).
+ */
+const remoteControlLogin = async (
+  request: Request,
+  env: Env,
+  action: string
+): Promise<Response> => {
+  const body = await readBody(request, []);
+  if (!body.ok) {
+    return badRequest(body.message);
+  }
+  const vault = env.VAULT.getByName(userKey(body.value.owner));
+  if (action === "status") {
+    const main = await vault.connection("claude-code");
+    const { account } =
+      main.account?.credentialKind === "full"
+        ? main
+        : await vault.connection(REMOTE_CONTROL_PROVIDER);
+    return respond(
+      ok({
+        connected: await vault.hasRemoteControlLogin(),
+        ...(account?.plan ? { subscriptionType: account.plan } : {}),
+        ...(account?.expiresAt === undefined
+          ? {}
+          : { expiresAt: account.expiresAt }),
+      })
+    );
+  }
+  if (action === "disconnect") {
+    await vault.deleteCredential(REMOTE_CONTROL_PROVIDER);
+    return respond(ok({ ok: true }));
+  }
+  return notFound();
 };
 
 /** POST /connection/token: validate a pasted token with a real prompt, store it. */
@@ -85,6 +149,13 @@ const connection = async (
   if (action === "token") {
     return tokenRoute(request, env);
   }
+  if (action.startsWith("remote-control/")) {
+    return remoteControlLogin(
+      request,
+      env,
+      action.slice("remote-control/".length)
+    );
+  }
   const body = await readBody(request, ["harnessId"]);
   if (!body.ok) {
     return badRequest(body.message);
@@ -92,12 +163,27 @@ const connection = async (
   const { owner, harnessId } = body.value;
   const vault = env.VAULT.getByName(userKey(owner));
   if (action === "status") {
-    // Metadata only (no container): a stored token = connected.
-    return respond(ok(await vault.connection(harnessId)));
+    // Metadata only (no container): a stored token = connected. Claude
+    // also says which kind of login it is (claude-credential.ts).
+    const status = await vault.connection(harnessId);
+    if (harnessId !== "claude-code") {
+      return respond(ok(status));
+    }
+    return respond(
+      ok({
+        ...status,
+        kind: status.account?.credentialKind === "full" ? "full" : "legacy",
+        needsReconnect: status.account?.needsReconnect === true,
+      })
+    );
   }
   if (action === "disconnect") {
     // Codex stays here so its parked auth.json can still be deleted.
     await vault.deleteCredential(harnessId);
+    if (harnessId === "claude-code") {
+      // One Claude login: the earlier separate Remote Control entry too.
+      await vault.deleteCredential(REMOTE_CONTROL_PROVIDER);
+    }
     if (harnessId === "claude-code") {
       await deleteLegacyClaudeHome(env, owner);
     }
@@ -172,13 +258,46 @@ const repoPrep = async (
   return notFound();
 };
 
-/** POST /run/start | /message | /stop (docs/threads-runtime-design.md). */
+/**
+ * POST /run/remote-control/start | /stop: "Continue in Claude" for a
+ * session (Claude Code Remote Control in the session's container). Start
+ * answers at once (202); the URL arrives as a `remote-control-started`
+ * run callback.
+ */
+const remoteControlRun = async (
+  json: unknown,
+  env: Env,
+  action: string
+): Promise<Response> => {
+  if (action === "start") {
+    const body = parseRemoteControlStart(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runRemoteControlStart(body.value), 202);
+  }
+  if (action === "stop") {
+    const body = parseRemoteControlStop(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runRemoteControlStop(body.value), 202);
+  }
+  return notFound();
+};
+
+/** POST /run/start | /message | /stop | /suspend | /resume (docs/threads-runtime-design.md). */
 const run = async (
   request: Request,
   env: Env,
   action: string
 ): Promise<Response> => {
   const json = await readJson(request);
+  if (action.startsWith("remote-control/")) {
+    return remoteControlRun(json, env, action.slice("remote-control/".length));
+  }
   if (action === "start") {
     const body = parseRunStart(json);
     if (!body.ok) {
@@ -204,6 +323,22 @@ const run = async (
     }
     const runner = env.RUNNER.getByName(body.value.runnerName);
     return respond(await runner.runStop(body.value));
+  }
+  if (action === "suspend") {
+    const body = parseRunSuspend(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runSuspend(body.value), 202);
+  }
+  if (action === "resume") {
+    const body = parseRunResume(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runResume(body.value), 202);
   }
   return notFound();
 };

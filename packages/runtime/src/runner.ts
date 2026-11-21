@@ -7,7 +7,7 @@
  *   var on the exec, and the container is destroyed afterwards;
  * - harness run sessions (`runStart` / `runMessage` / `runStop`), addressed
  *   by `session:<sessionId>` (`session.ts`): the container lives across
- *   turns until stop or 30 min idle.
+ *   turns until stop or suspend (asked for, or after 30 min idle).
  *
  * Tokens don't refresh, so any number of runners can use the same token in
  * parallel.
@@ -18,9 +18,15 @@ import type { Env } from "./env.ts";
 import type { ProbeOutcome } from "./probe.ts";
 import { logWarning } from "./redact.ts";
 import type {
+  RemoteControlStartInput,
+  RemoteControlStopInput,
+} from "./remote-control-spec.ts";
+import type {
   RunMessageInput,
+  RunResumeInput,
   RunStartInput,
   RunStopInput,
+  RunSuspendInput,
 } from "./run-spec.ts";
 import type { RunQueued, RunStarted } from "./session.ts";
 import { RunSession } from "./session.ts";
@@ -58,6 +64,30 @@ export class TaskRunner extends DurableObject<Env> {
   /** `POST /run/stop`: kills the running turn and ends the session. */
   runStop(input: RunStopInput): Promise<Result<{ stopped: boolean }>> {
     return this.session.stop(input);
+  }
+
+  /** `POST /run/suspend`: returns at once; snapshots and frees the container in the background. */
+  runSuspend(input: RunSuspendInput): Result<{ suspended: boolean }> {
+    return this.session.suspend(input);
+  }
+
+  /** `POST /run/resume`: restores a suspended session's container. */
+  runResume(input: RunResumeInput): Promise<Result<{ resumed: boolean }>> {
+    return this.session.resume(input);
+  }
+
+  /** `POST /run/remote-control/start`: answers at once, URL via callback. */
+  runRemoteControlStart(
+    input: RemoteControlStartInput
+  ): Promise<Result<{ starting: boolean }>> {
+    return this.session.startRemoteControl(input);
+  }
+
+  /** `POST /run/remote-control/stop`: `/exit`, then kill after a grace period. */
+  runRemoteControlStop(
+    input: RemoteControlStopInput
+  ): Promise<Result<{ stopping: boolean }>> {
+    return this.session.stopRemoteControl(input);
   }
 
   /** Only run sessions set alarms (watchdog + idle teardown). */

@@ -1,4 +1,6 @@
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
+import type { RemoteControlTarget } from "#/lib/remote-control.ts";
+import type { SessionControl } from "#/lib/sessions.ts";
 import type {
   Participant,
   ParticipantColor,
@@ -28,6 +30,8 @@ export interface SessionSheetData {
   branch?: string;
   /** The agent's session can be taken over (a worker that is still alive). */
   canDrive: boolean;
+  /** Pause (live) or Start (suspended); absent when the session ended or has no runner yet. */
+  control?: SessionControl;
   cost: number;
   driver: SessionDriverView;
   ended: boolean;
@@ -46,6 +50,8 @@ export interface SessionSheetData {
   model: string;
   /** The pull request opened from the session's branch. */
   pr?: { number: number; url: string };
+  /** "Continue in Claude" (Remote Control) state; absent for the orchestrator. */
+  remote?: RemoteControlTarget;
   repo?: string;
   role: string;
   /** The worker's runs on this thread, oldest first (shown when there are several). */
@@ -59,6 +65,8 @@ export interface SessionSheetData {
   /** Session id for `/sessions/$sessionId`; absent when there's no workspace (orchestrator). */
   sessionId?: string;
   state: { label: string; tone: PipTone };
+  /** Set while the session is suspended (workspace saved). */
+  suspended?: { at?: number; reason?: "manual" | "idle" };
   /** What the worker was asked to do. */
   task?: string;
   /** Present when the sheet is opened outside its thread. */
@@ -80,7 +88,9 @@ export interface SessionRunOption {
 
 export interface SessionSheetActions {
   onHandBack: (id: string) => void;
+  onResume: (id: string) => Promise<boolean>;
   onSend: (id: string, text: string) => Promise<boolean>;
   onStop: (id: string) => void;
+  onSuspend: (id: string) => Promise<boolean>;
   onTakeOver: (id: string) => void;
 }

@@ -16,6 +16,10 @@ import type {
  * instance size at runtime through `ctx.container.start()`; the image is
  * exposed to the class as `ctx.container.images.Harness`.
  */
+const DAY_S = 24 * 60 * 60;
+/** Suspended sessions older than this resume from a fresh clone instead. */
+const SESSION_SNAPSHOT_MAX_AGE_S = 30 * DAY_S;
+
 export const Harness = Cloudflare.Container("Harness", {
   schedulingPolicy: "durable_object",
   context: `${import.meta.dirname}/container`,
@@ -37,7 +41,22 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
       containers: [Harness],
     }),
     // Repository sandbox snapshots (zstd tars of /home/agent), newest only.
-    REPO_SNAPSHOTS: Cloudflare.R2.Bucket("RepoSnapshots"),
+    // Also suspended run sessions (`session-snapshots/v1/...`): deleted on
+    // stop or resume; the age rule catches ones a lost stop left behind.
+    REPO_SNAPSHOTS: Cloudflare.R2.Bucket("RepoSnapshots", {
+      lifecycleRules: [
+        {
+          id: "expire-session-snapshots",
+          prefix: "session-snapshots/",
+          deleteObjectsTransition: {
+            condition: { type: "Age", maxAge: SESSION_SNAPSHOT_MAX_AGE_S },
+          },
+          abortMultipartUploadsTransition: {
+            condition: { type: "Age", maxAge: DAY_S },
+          },
+        },
+      ],
+    }),
     // One per org + user: the encrypted harness tokens + login locks.
     VAULT: Cloudflare.DurableObject<UserVault>("UserVault"),
     // Legacy per-user Claude home archives (pre single-token model). Only

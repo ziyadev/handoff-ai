@@ -3,6 +3,7 @@
  * user's one static token lives encrypted in their `UserVault` (provider =
  * harness id) and is handed to a fresh `TaskRunner` container per run.
  */
+import { parseStoredClaude } from "./claude-credential.ts";
 import type { Env } from "./env.ts";
 import { deleteLegacyClaudeHome } from "./legacy-home.ts";
 import { notLoggedIn, probeError, probeResult, timedOut } from "./probe.ts";
@@ -81,7 +82,14 @@ export const testConnection = async (
     return notLoggedIn(0);
   }
   const { account } = await vault.connection(harnessId);
-  const { test } = await runProbe(env, harnessId, stored.plaintext, account);
+  // A full Claude login: probe with its access token (never the refresh
+  // token; an expired one shows up as a failing test).
+  const parsed =
+    harnessId === "claude-code"
+      ? parseStoredClaude(stored.plaintext)
+      : undefined;
+  const token = parsed?.kind === "full" ? parsed.accessToken : stored.plaintext;
+  const { test } = await runProbe(env, harnessId, token, account);
   return test;
 };
 

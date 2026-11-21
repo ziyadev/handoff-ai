@@ -258,8 +258,10 @@ function SessionsPage() {
       <SessionSheet
         onClose={closeSheet}
         onHandBack={actions.handBack}
+        onResume={actions.resume}
         onSend={actions.send}
         onStop={actions.stop}
+        onSuspend={actions.suspend}
         onTakeOver={actions.takeOver}
         session={sheetData}
       />

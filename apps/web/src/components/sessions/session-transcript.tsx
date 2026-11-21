@@ -1,5 +1,12 @@
 import { cn } from "cn";
-import { LightbulbIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  FileTextIcon,
+  LightbulbIcon,
+  PencilIcon,
+  TerminalIcon,
+  WrenchIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { Markdown } from "#/components/markdown.tsx";
@@ -9,6 +16,11 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "#/components/ui/collapsible.tsx";
 import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
 import { stripAnsi } from "#/lib/strip-ansi.ts";
 import type {
@@ -103,6 +115,54 @@ const ToolCommand = ({
   );
 };
 
+const toolIcon = (tool: string) => {
+  if (tool === "Bash") {
+    return TerminalIcon;
+  }
+  if (tool === "Read") {
+    return FileTextIcon;
+  }
+  if (tool === "Edit" || tool === "Write") {
+    return PencilIcon;
+  }
+  return WrenchIcon;
+};
+
+/** The call's command on one line (the full text shows when expanded). */
+const summaryOf = (call: ToolCall) =>
+  stripAnsi(call.command).split("\n")[0] ?? "";
+
+const ToolStatus = ({
+  call,
+  live,
+  result,
+}: {
+  call?: ToolCall;
+  live: boolean;
+  result?: ToolResult;
+}) => {
+  const failed = result?.exitCode !== undefined && result.exitCode !== 0;
+  if (failed) {
+    return <Badge variant="red">exit {result?.exitCode}</Badge>;
+  }
+  if (call && !result && live) {
+    return (
+      <span className="text-fg-3 flex shrink-0 items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          className="bg-st-progress size-1.5 animate-pulse rounded-full"
+        />
+        running…
+      </span>
+    );
+  }
+  return null;
+};
+
+/**
+ * One tool call as a compact row (icon, tool, command, status). The command
+ * and its output stay folded until the row is opened.
+ */
 const ToolBlock = ({
   call,
   result,
@@ -115,43 +175,54 @@ const ToolBlock = ({
   sessionId: string | undefined;
 }) => {
   const tone = exitTone(result?.exitCode);
+  const Icon = call ? toolIcon(call.tool) : TerminalIcon;
+  const expandable = Boolean(call || result);
   return (
-    <div className="bg-sunken overflow-hidden rounded-lg border font-mono text-xs">
-      {call ? (
-        <div className="flex items-baseline gap-2 px-3 py-2">
-          <span className="text-fg-3 shrink-0">{call.tool}</span>
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            <ToolCommand call={call} sessionId={sessionId} />
-          </span>
-        </div>
-      ) : null}
-      {result ? (
-        <div className={cn("relative", call && "border-divider border-t")}>
-          <pre
-            className={cn(
-              "text-fg-2 overflow-x-auto px-3 py-2 leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap",
-              tone && "pr-14"
-            )}
-          >
-            {stripAnsi(result.output)}
-          </pre>
-          {tone ? (
-            <span className={cn("absolute top-2 right-3", tone)}>
-              exit {result.exitCode}
+    <Collapsible className="group/tool bg-sunken overflow-hidden rounded-lg border font-mono text-xs">
+      <CollapsibleTrigger
+        className="hover:bg-surface-2 flex h-8 w-full items-center gap-2 px-2.5 text-left outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] disabled:pointer-events-none"
+        disabled={!expandable}
+      >
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="text-fg-3 size-3 shrink-0 transition-transform duration-200 group-data-[state=open]/tool:rotate-90"
+        />
+        <Icon aria-hidden="true" className="text-fg-3 size-3.5 shrink-0" />
+        <span className="text-fg-2 shrink-0 font-medium">
+          {call?.tool ?? "Output"}
+        </span>
+        <span className="text-fg-3 min-w-0 flex-1 truncate">
+          {call ? summaryOf(call) : null}
+        </span>
+        <ToolStatus call={call} live={live} result={result} />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {call ? (
+          <div className="border-divider flex items-baseline gap-2 border-t px-3 py-2">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <ToolCommand call={call} sessionId={sessionId} />
             </span>
-          ) : null}
-        </div>
-      ) : null}
-      {call && !result && live ? (
-        <p className="border-divider text-fg-3 flex items-center gap-2 border-t px-3 py-2">
-          <span
-            aria-hidden="true"
-            className="bg-st-progress size-1.5 animate-pulse rounded-full"
-          />
-          running…
-        </p>
-      ) : null}
-    </div>
+          </div>
+        ) : null}
+        {result ? (
+          <div className="border-divider relative border-t">
+            <pre
+              className={cn(
+                "text-fg-2 max-h-80 overflow-auto px-3 py-2 leading-[1.6] [overflow-wrap:anywhere] whitespace-pre-wrap",
+                tone && "pr-14"
+              )}
+            >
+              {stripAnsi(result.output)}
+            </pre>
+            {tone ? (
+              <span className={cn("absolute top-2 right-3", tone)}>
+                exit {result.exitCode}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </CollapsibleContent>
+    </Collapsible>
   );
 };
 

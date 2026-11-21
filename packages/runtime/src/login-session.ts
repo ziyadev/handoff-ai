@@ -10,6 +10,12 @@
  *   captures the 1-year token it prints, encrypts it into `UserVault` at
  *   once (never logged, never sent to Convex). Single-token model, see
  *   docs/harness-auth-plan.md.
+ * - Claude, `mode: "remote-control"` (what Convex always asks for now):
+ *   drives `claude auth login --claudeai` the same way and stores the full
+ *   claude.ai login it writes (`claudeAiOauth`) as the user's one Claude
+ *   credential (`claude-code`), for worker turns and Remote Control alike
+ *   (claude-credential.ts). It replaces a legacy setup-token and the
+ *   earlier separate Remote Control entry.
  * - Codex (parked, unreachable: the Worker refuses Codex logins): runs
  *   `codex app-server`, encrypts the resulting `auth.json` into `UserVault`.
  *
@@ -25,18 +31,29 @@ import { probeCodex } from "./codex-probe.ts";
 import { storeToken } from "./connections.ts";
 import { ensureStarted, getContainer, holdInMemory } from "./container.ts";
 import type { Env } from "./env.ts";
+import { deleteLegacyClaudeHome } from "./legacy-home.ts";
 import { probeError } from "./probe.ts";
 import { logWarning } from "./redact.ts";
+import { parseClaudeCredentials } from "./remote-control-spec.ts";
 import type {
+  Account,
   ApiError,
   Attempt,
   AttemptStatus,
   ConnectionTest,
   HarnessId,
+  LoginMode,
   Owner,
   Result,
 } from "./types.ts";
-import { errorMessage, fail, isTerminal, ok, userKey } from "./types.ts";
+import {
+  errorMessage,
+  fail,
+  isTerminal,
+  ok,
+  REMOTE_CONTROL_PROVIDER,
+  userKey,
+} from "./types.ts";
 
 const LOGIN_TTL_MS = 15 * 60 * 1000;
 const TICK_MS = 30_000;
@@ -55,6 +72,15 @@ interface AttemptRow extends Record<string, SqlStorageValue> {
 const sameOwner = (a: Owner, b: Owner): boolean =>
   a.organizationId === b.organizationId && a.userId === b.userId;
 
+const modeOf = (attempt: Pick<Attempt, "mode">): LoginMode =>
+  attempt.mode ?? "setup-token";
+
+/** The vault lock an attempt holds: one login per user + harness + mode. */
+const lockOf = (attempt: Pick<Attempt, "harnessId" | "mode">): string =>
+  modeOf(attempt) === "remote-control"
+    ? REMOTE_CONTROL_PROVIDER
+    : attempt.harnessId;
+
 const internalError = (message: string): ApiError => ({
   code: "internal",
   message,
@@ -66,7 +92,7 @@ const invalidCode = (message: string): ApiError => ({
 });
 
 type ClaudeSubmit =
-  | { kind: "connected" }
+  | { kind: "connected"; account?: Account }
   | { kind: "retry"; error: ApiError; authorizeUrl: string }
   | { kind: "failed"; error: ApiError };
 
@@ -96,33 +122,42 @@ export class LoginSession extends DurableObject<Env> {
   async start(
     owner: Owner,
     harnessId: HarnessId,
-    attemptId: string
+    attemptId: string,
+    mode: LoginMode = "setup-token"
   ): Promise<Result<Attempt>> {
     const existing = this.load();
     if (existing) {
       const sameRequest =
         sameOwner(existing.owner, owner) &&
-        existing.attempt.harnessId === harnessId;
+        existing.attempt.harnessId === harnessId &&
+        modeOf(existing.attempt) === mode;
       return sameRequest
         ? ok(existing.attempt)
         : fail(409, "invalid_state", "This attemptId is already in use.");
     }
     const expiresAt = Date.now() + LOGIN_TTL_MS;
+    const modeField = mode === "remote-control" ? { mode } : {};
     const acquired = await this.vault(owner).acquireLogin(
-      harnessId,
+      lockOf({ harnessId, ...modeField }),
       attemptId,
       expiresAt
     );
     if (!acquired) {
       return fail(409, "busy", "Another login for this harness is running.");
     }
-    this.save(owner, { attemptId, harnessId, status: "starting", expiresAt });
+    this.save(owner, {
+      attemptId,
+      harnessId,
+      status: "starting",
+      expiresAt,
+      ...modeField,
+    });
     await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
     try {
       return ok(
         harnessId === "codex"
           ? await this.startCodex()
-          : await this.startClaude()
+          : await this.startClaude(mode)
       );
     } catch (error) {
       logWarning(`${harnessId} login start failed:`, errorMessage(error));
@@ -165,12 +200,17 @@ export class LoginSession extends DurableObject<Env> {
       );
     }
     this.update({ status: "verifying", error: undefined });
-    const result = await this.pasteClaudeCode(owner, pasted);
+    const result =
+      modeOf(attempt) === "remote-control"
+        ? await this.pasteRemoteControlCode(owner, pasted)
+        : await this.pasteClaudeCode(owner, pasted);
     if (this.load()?.attempt.status !== "verifying") {
       return this.get(); // Cancelled or expired meanwhile.
     }
     if (result.kind === "connected") {
-      return ok(await this.finish("connected", { account: {} }));
+      return ok(
+        await this.finish("connected", { account: result.account ?? {} })
+      );
     }
     if (result.kind === "retry") {
       return ok(
@@ -292,18 +332,86 @@ export class LoginSession extends DurableObject<Env> {
     }
   }
 
-  private async spawnClaude(): Promise<string> {
+  private async spawnClaude(mode: LoginMode): Promise<string> {
     this.claude?.close();
     const container = getContainer(this.ctx);
     await ensureStarted(container);
     holdInMemory(container);
-    this.claude = await ClaudeLogin.spawn(container);
+    this.claude = await ClaudeLogin.spawn(container, mode);
     return this.claude.authorizeUrl;
   }
 
-  private async startClaude(): Promise<Attempt> {
-    const authorizeUrl = await this.spawnClaude();
+  private async startClaude(mode: LoginMode): Promise<Attempt> {
+    const authorizeUrl = await this.spawnClaude(mode);
     return this.update({ status: "awaiting-user", authorizeUrl });
+  }
+
+  /**
+   * Remote Control login: pastes the code into `claude auth login`, then
+   * stores the `claudeAiOauth` it wrote (encrypted, its own vault entry).
+   * Only the verdict and plan/expiry metadata leave this method.
+   */
+  private async pasteRemoteControlCode(
+    owner: Owner,
+    code: string
+  ): Promise<ClaudeSubmit> {
+    const driver = this.claude;
+    if (!driver?.alive) {
+      return {
+        kind: "failed",
+        error: internalError("The sign-in process is gone. Start again."),
+      };
+    }
+    try {
+      const outcome = await driver.submitAuthLogin(code);
+      if (outcome.kind === "incomplete") {
+        return {
+          kind: "retry",
+          error: invalidCode("Paste the full code, including the # part."),
+          authorizeUrl: driver.authorizeUrl,
+        };
+      }
+      if (outcome.kind === "timeout") {
+        return {
+          kind: "failed",
+          error: { code: "timeout", message: "Claude did not answer in time." },
+        };
+      }
+      if (outcome.kind === "rejected") {
+        const authorizeUrl = await this.spawnClaude("remote-control");
+        return {
+          kind: "retry",
+          error: invalidCode(`Claude rejected the code: ${outcome.reason}`),
+          authorizeUrl,
+        };
+      }
+      const check = parseClaudeCredentials(await driver.takeCredentialsFile());
+      if (!check.ok) {
+        return { kind: "failed", error: internalError(check.reason) };
+      }
+      const account: Account = {
+        credentialKind: "full",
+        ...(check.meta.subscriptionType
+          ? { plan: check.meta.subscriptionType }
+          : {}),
+        ...(check.meta.expiresAt === undefined
+          ? {}
+          : { expiresAt: check.meta.expiresAt }),
+      };
+      const vault = this.vault(owner);
+      await vault.storeCredential(owner, "claude-code", check.plaintext, {
+        account,
+      });
+      await vault.deleteCredential(REMOTE_CONTROL_PROVIDER);
+      await deleteLegacyClaudeHome(this.env, owner);
+      return { kind: "connected", account };
+    } catch (error) {
+      logWarning("claude remote-control login failed:", errorMessage(error));
+      return {
+        kind: "failed",
+        error: internalError("Claude sign-in failed."),
+      };
+    }
   }
 
   /**
@@ -342,7 +450,7 @@ export class LoginSession extends DurableObject<Env> {
       }
       // PKCE state is per process: a retry needs a fresh `setup-token`
       // and a new authorize URL.
-      const authorizeUrl = await this.spawnClaude();
+      const authorizeUrl = await this.spawnClaude("setup-token");
       return {
         kind: "retry",
         error: invalidCode(`Claude rejected the code: ${outcome.reason}`),
@@ -391,10 +499,7 @@ export class LoginSession extends DurableObject<Env> {
   private async teardown({ attempt, owner }: Stored): Promise<void> {
     await this.ctx.storage.deleteAlarm();
     try {
-      await this.vault(owner).releaseLogin(
-        attempt.harnessId,
-        attempt.attemptId
-      );
+      await this.vault(owner).releaseLogin(lockOf(attempt), attempt.attemptId);
       this.codex?.close();
       this.codex = undefined;
       this.claude?.close();

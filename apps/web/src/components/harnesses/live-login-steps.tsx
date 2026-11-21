@@ -37,8 +37,8 @@ import type {
 import { HarnessError } from "#/lib/harness-types.ts";
 import { harnessErrorCodeOf, useHarnessClient } from "#/lib/harnesses.ts";
 
-// Live sign-in for Claude (paste the code back; `claude setup-token` runs in
-// a Handoff container and the 1-year token it prints is stored encrypted)
+// Live sign-in for Claude (paste the code back; the claude.ai sign-in runs in
+// a Handoff container and its credentials are stored encrypted)
 // and Codex (device code; parked, coming soon). These steps start the CLI,
 // watch the attempt in Convex and finish when the backend reports
 // `connected`. Interfaces: docs/harness-auth-plan.md, "Interfaces".
@@ -510,17 +510,18 @@ export const ClaudePasteStep = ({
                 aria-hidden="true"
                 className="mt-px size-3 shrink-0"
               />
-              Handoff never sees your password. It keeps the Claude token
-              (encrypted) so your agents can run; disconnect to delete it.
+              Handoff never sees your password. It keeps your Claude sign-in
+              (encrypted) so your agents can run and open in Claude; disconnect
+              to delete it.
             </p>
           </div>
         }
         harness={harness}
         title="Sign in with Claude"
       >
-        Use your Claude Pro or Max plan. A Claude window opens: sign in there,
-        then copy the code it shows you back here. Handoff then gets a 1-year
-        Claude token for your agents.
+        Sign in with your claude.ai account (Pro, Max, Team or Enterprise). A
+        Claude window opens: sign in there, then copy the code it shows you back
+        here.
       </Intro>
     );
   }

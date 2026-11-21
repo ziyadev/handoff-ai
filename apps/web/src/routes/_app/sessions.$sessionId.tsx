@@ -48,7 +48,6 @@ const WorkspaceSkeleton = () => (
 
 function SessionWorkspaceRoute() {
   const { sessionId } = Route.useParams();
-  const search = Route.useSearch();
   const { session, threadId } = useSessionDetail(sessionId);
 
   if (session === undefined) {
@@ -68,7 +67,5 @@ function SessionWorkspaceRoute() {
     );
   }
 
-  return (
-    <SessionWorkspace search={search} session={session} threadId={threadId} />
-  );
+  return <SessionWorkspace session={session} threadId={threadId} />;
 }

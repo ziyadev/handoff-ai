@@ -9,13 +9,34 @@
  *   items streamed to Convex in batches (`kind: "run"` callbacks);
  * - after each turn: commit and push the work branch, diff stats vs base;
  * - turns are serialized (a queue in storage); stop kills the running exec;
- *   the container is destroyed after 30 min without turns.
+ * - suspend (asked by Convex, or after 30 min without turns) kills the
+ *   running exec, snapshots the work tree and the CLI transcript to R2 and
+ *   destroys the container; the CLI session id is kept, so the next turn
+ *   (or resume) restores both and `--resume`s the same conversation.
+ * - Remote Control ("Continue in Claude", Claude Code only): the same CLI
+ *   conversation runs interactively in tmux (`claude --resume <id>
+ *   --remote-control`) under the driving person's full claude.ai login,
+ *   so they continue it from claude.ai. Refused while a turn runs or is
+ *   queued ("the worker is busy"); a suspended session is restored first.
+ *   While it runs, `-p` turns wait in the queue, the idle watchdog is off
+ *   (max 8 h) and the alarm checks the process every 30 s. When it ends
+ *   (`/exit`, crash, stop, timeout) the refreshed login goes back to the
+ *   vault, the credentials file is deleted, changes are committed and
+ *   pushed, and queued messages run with `--resume`.
  *
  * State lives in the DO's SQLite KV (it survives eviction); the git token
  * and repo env are sealed there with `CRED_KEY`. The harness token is read
  * from `UserVault` on every turn and only ever lives in the exec's env.
  */
 import { postCallback } from "./callback.ts";
+import {
+  ACCESS_FLOOR_MS,
+  claudeRefreshCommand,
+  claudeRefreshEnv,
+  forcedRefreshFile,
+  parseStoredClaude,
+  refreshedLogin,
+} from "./claude-credential.ts";
 import type { StreamResult } from "./container.ts";
 import {
   ensureStarted,
@@ -35,7 +56,46 @@ import {
   mcpWriteCommand,
   mcpWriteInput,
 } from "./mcp.ts";
+import type { StagedUpload } from "./multipart.ts";
+import { stageMultipartUpload } from "./multipart.ts";
 import { logWarning } from "./redact.ts";
+import type {
+  RemoteControlStartInput,
+  RemoteControlStopInput,
+} from "./remote-control-spec.ts";
+import {
+  aliveCommand,
+  bridgeProbeCommand,
+  CLAUDE_JSON_FILE,
+  CREDENTIALS_FILE,
+  captureCommand,
+  credentialSecrets,
+  credentialsDigest,
+  credentialsFileContent,
+  exitKeysCommand,
+  gitExcludeCommand,
+  interruptKeysCommand,
+  killCommand,
+  killStrayCommand,
+  launchCommand,
+  newTranscriptIdCommand,
+  parseBridgeUrl,
+  parseClaudeCredentials,
+  parseSize,
+  parseTranscriptId,
+  readFileCommand,
+  redactEmails,
+  remoteControlEnv,
+  removeCredentialsCommand,
+  SETTINGS_FILE,
+  scrubInput,
+  scrubTokensCommand,
+  seedClaudeJson,
+  seedSettingsJson,
+  TOKENS_STILL_STAGED,
+  transcriptSizeCommand,
+  writeFileCommand,
+} from "./remote-control-spec.ts";
 import type { PrepInstance } from "./repo-prep-spec.ts";
 import {
   AGENT_HOME,
@@ -48,13 +108,18 @@ import {
   WORKDIR,
 } from "./repo-prep-spec.ts";
 import type {
+  InFlightTurn,
+  RemoteControlEndReason,
   RunCallback,
   RunMessageInput,
   RunRepo,
   RunResult,
+  RunResumeInput,
   RunStartInput,
   RunStopInput,
+  RunSuspendInput,
   SessionItem,
+  SuspendReason,
 } from "./run-spec.ts";
 import {
   checkoutCommand,
@@ -69,18 +134,37 @@ import {
   MAX_RUN_ERROR,
   parseCommitOutput,
   parseHead,
+  parseTranscriptPaths,
   pushCommand,
   pushGitToken,
+  queueAfterSuspend,
   RunFailure,
   restoreCommand,
   scrub,
   sessionRunnerName,
+  sessionSnapshotCommand,
+  sessionSnapshotKey,
+  transcriptPathsCommand,
   turnCostUsd,
 } from "./run-spec.ts";
 import type { TurnSummary } from "./run-stream.ts";
 import { createTurnParser, headAndTail, turnCommand } from "./run-stream.ts";
-import type { Owner, Result, TokenHarnessId } from "./types.ts";
-import { errorMessage, fail, ok, userKey } from "./types.ts";
+import { CONFLICTING_ENV } from "./tokens.ts";
+import type {
+  Account,
+  Owner,
+  Result,
+  TokenHarnessId,
+  VaultProvider,
+} from "./types.ts";
+import {
+  errorMessage,
+  fail,
+  ok,
+  RC_LEASE_KEY,
+  REMOTE_CONTROL_PROVIDER,
+  userKey,
+} from "./types.ts";
 
 const TICK_MS = 60_000;
 export const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -93,14 +177,76 @@ const COMMIT_TIMEOUT_MS = 2 * 60 * 1000;
 const PUSH_TIMEOUT_MS = 3 * 60 * 1000;
 const HEAD_TIMEOUT_MS = 30_000;
 const MCP_WRITE_TIMEOUT_MS = 30_000;
+const TRANSCRIPTS_TIMEOUT_MS = 30_000;
+const SESSION_SNAPSHOT_TIMEOUT_MS = 10 * 60 * 1000;
 /** How long stop waits for the killed turn to flush its items. */
 const STOP_SETTLE_MS = 15_000;
 const STDERR_TAIL_CHARS = 16_000;
 const LOG_TAIL = 2000;
 const STATE_KEY = "session";
 const SEAL_PROVIDER = "run-session";
+/** Remote Control: URL wait, liveness checks, lifetime, shutdown. */
+const RC_START_TIMEOUT_MS = 90_000;
+const RC_POLL_MS = 2000;
+const RC_TICK_MS = 30_000;
+export const RC_MAX_MS = 8 * 60 * 60 * 1000;
+const RC_EXIT_GRACE_MS = 15_000;
+const RC_INTERRUPT_GRACE_MS = 5000;
+/** How long stop / suspend wait for Remote Control to wind down. */
+const RC_END_SETTLE_MS = 60_000;
+const RC_COMMAND_TIMEOUT_MS = 30_000;
+const RC_PANE_TAIL = 600;
+/**
+ * Vault lock: one Remote Control per user at a time (both would share one
+ * refresh token, and a rotation by one would log the other out).
+ */
+const RC_LEASE = RC_LEASE_KEY;
+const RC_LEASE_SLACK_MS = 10 * 60 * 1000;
+const RC_COMMIT_PROMPT = "Remote Control session";
+/** A turn waits this long for someone else's Claude login refresh. */
+const CLAUDE_WAIT_MS = 90_000;
+const CLAUDE_WAIT_POLL_MS = 5000;
+const CLAUDE_REFRESH_TIMEOUT_MS = 90_000;
+const CLAUDE_RECONNECT =
+  "Your Claude login expired. Reconnect Claude in Settings and try again.";
 
-type SessionStatus = "idle" | "running" | "stopped";
+type SessionStatus =
+  | "idle"
+  | "running"
+  | "stopped"
+  | "suspending"
+  | "suspended";
+
+/** A Remote Control run (Claude Code interactive in tmux). */
+interface RemoteControlState {
+  /** Vault credential id the login came from (write-back compare-and-swap). */
+  credId?: string;
+  /** The login was written to the container (a lost read-back matters). */
+  credsWritten?: boolean;
+  /** Whose full claude.ai login (vault) it runs under. */
+  driverUserId: string;
+  /** Per start: a stale launch never touches a newer run. */
+  generation: string;
+  /** HEAD at launch: the commits made in Remote Control are pushed after. */
+  headAtStart?: string;
+  name: string;
+  /** Vault entry the login came from (`claude-code`, or the older one). */
+  provider?: VaultProvider;
+  startedAt: number;
+  status: "starting" | "active" | "ending";
+  /** SHA-256 of the login last synced to the vault (periodic write-back). */
+  syncedDigest?: string;
+  /** Transcript size at launch (older `bridge_status` lines are skipped). */
+  transcriptOffset?: number;
+  url?: string;
+}
+
+/** The workspace a suspend saved to R2 (restored by the next `prepare`). */
+interface SuspendSnapshot {
+  key: string;
+  /** The CLI transcript is in it: keep `cliSessionId` after the restore. */
+  transcripts: boolean;
+}
 
 interface SessionState {
   /**
@@ -109,7 +255,14 @@ interface SessionState {
    */
   cliCostUsd?: number;
   cliSessionId?: string;
+  /**
+   * A Remote Control login file may be in the container: nothing else runs
+   * until it is deleted (`prepare` deletes it first).
+   */
+  credentialsOnDisk?: boolean;
   harnessId: TokenHarnessId;
+  /** The running turn's prompt (off the queue), until the turn ends. */
+  inFlight?: InFlightTurn;
   instance: PrepInstance;
   lastActivityAt: number;
   model?: string;
@@ -118,13 +271,21 @@ interface SessionState {
   queue: string[];
   /** The running container has the repo checked out. */
   ready: boolean;
+  /** Set while Remote Control runs: turns wait in the queue meanwhile. */
+  remoteControl?: RemoteControlState;
   repo: RunRepo;
+  /** A message or resume came in while suspending: wake once it is done. */
+  resumeAfterSuspend?: boolean;
   /** `{ gitToken, env }`, sealed with CRED_KEY. */
   sealed: EncryptedRecord;
   sessionId: string;
   snapshotKey?: string;
   startedNotified: boolean;
   status: SessionStatus;
+  /** Set while suspending (an evicted suspend is finished by the alarm). */
+  suspendReason?: SuspendReason;
+  /** Set while suspended (and until the next container is ready). */
+  suspendSnapshot?: SuspendSnapshot;
   /** Turns started so far; item ids are `t<turn>-<n>`. */
   turns: number;
   userId: string;
@@ -152,6 +313,10 @@ const settle = (promise: Promise<unknown>, ms: number): Promise<void> =>
   });
 
 const minutes = (ms: number): number => Math.round(ms / 60_000);
+
+/** It takes no turns: stopped, or saved away (or being saved). */
+const isHalted = (status: SessionStatus): boolean =>
+  status === "stopped" || status === "suspending" || status === "suspended";
 
 /** Why a turn failed, if it did. */
 const turnError = (
@@ -230,6 +395,59 @@ const writeMcpConfig = async (
   return [];
 };
 
+/** The CLI conversation's files in the container (Claude Code only). */
+const transcriptPaths = async (
+  container: Container,
+  state: Pick<SessionState, "cliSessionId" | "harnessId">
+): Promise<string[]> => {
+  const cmd = transcriptPathsCommand(state.harnessId, state.cliSessionId);
+  if (!cmd) {
+    return [];
+  }
+  const result = await runWithTimeout(container, cmd, {
+    env: { HOME: AGENT_HOME },
+    timeoutMs: TRANSCRIPTS_TIMEOUT_MS,
+  });
+  return result.exitCode === 0 && !result.timedOut
+    ? parseTranscriptPaths(result.stdout)
+    : [];
+};
+
+/**
+ * The state once a suspend saved (or failed to save) the workspace: a cut
+ * turn's prompt goes back on the queue unless the saved transcript has it,
+ * and without a saved transcript the CLI conversation starts over.
+ */
+const suspendedState = (
+  current: SessionState,
+  snapshot: SuspendSnapshot | undefined
+): SessionState => {
+  const {
+    suspendSnapshot: _old,
+    inFlight,
+    resumeAfterSuspend: _wake,
+    suspendReason: _why,
+    cliSessionId,
+    cliCostUsd,
+    ...rest
+  } = current;
+  const kept = snapshot?.transcripts === true;
+  return {
+    ...rest,
+    status: "suspended",
+    ready: false,
+    ...(kept && cliSessionId ? { cliSessionId } : {}),
+    ...(kept && cliCostUsd !== undefined ? { cliCostUsd } : {}),
+    queue: queueAfterSuspend({
+      harnessId: current.harnessId,
+      queue: current.queue,
+      transcriptsSaved: kept,
+      ...(inFlight ? { inFlight } : {}),
+    }),
+    ...(snapshot ? { suspendSnapshot: snapshot } : {}),
+  };
+};
+
 export interface RunStarted {
   runnerName: string;
 }
@@ -239,9 +457,167 @@ export interface RunQueued {
   queued: number;
 }
 
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const remoteControlAccount = (meta: {
+  expiresAt?: number;
+  subscriptionType?: string;
+}): Account => ({
+  credentialKind: "full",
+  ...(meta.subscriptionType ? { plan: meta.subscriptionType } : {}),
+  ...(meta.expiresAt === undefined ? {} : { expiresAt: meta.expiresAt }),
+});
+
+/**
+ * Refreshes the full Claude login with the CLI itself: in a throwaway
+ * config dir (mode 700, deleted after), the login with its expiry forced
+ * into the past, one tiny `claude -p` (the CLI refreshes before calling
+ * the API), then the rotated login read back. Undefined when it didn't
+ * rotate. Token values only travel over exec stdin/stdout.
+ */
+const refreshClaudeInContainer = async (
+  container: Container,
+  plaintext: string
+): Promise<{ accessToken: string; plaintext: string } | undefined> => {
+  const dir = `/tmp/handoff-claude-refresh-${crypto.randomUUID()}`;
+  try {
+    await writeContainerFile(
+      container,
+      `${dir}/.credentials.json`,
+      forcedRefreshFile(plaintext)
+    );
+    await runWithTimeout(container, claudeRefreshCommand(), {
+      cwd: dir,
+      env: claudeRefreshEnv(dir),
+      timeoutMs: CLAUDE_REFRESH_TIMEOUT_MS,
+    });
+    const fileText = await readContainerFile(
+      container,
+      `${dir}/.credentials.json`
+    );
+    return refreshedLogin(plaintext, fileText, Date.now());
+  } finally {
+    await runWithTimeout(container, ["rm", "-rf", dir], {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    }).catch(() => undefined);
+  }
+};
+
+const readContainerFile = async (
+  container: Container,
+  path: string
+): Promise<string> => {
+  const result = await runWithTimeout(container, readFileCommand(path), {
+    timeoutMs: RC_COMMAND_TIMEOUT_MS,
+  });
+  return result.exitCode === 0 && !result.timedOut ? result.stdout : "";
+};
+
+const writeContainerFile = async (
+  container: Container,
+  path: string,
+  content: string
+): Promise<void> => {
+  const result = await runWithTimeout(container, writeFileCommand(path), {
+    stdin: new Blob([content]).stream(),
+    timeoutMs: RC_COMMAND_TIMEOUT_MS,
+  });
+  if (result.timedOut || result.exitCode !== 0) {
+    throw new RunFailure("Could not prepare Claude Code for Remote Control.");
+  }
+};
+
+/** Trust for the work tree, onboarding done, no bypass disclaimer. */
+const seedRemoteControlConfig = async (container: Container): Promise<void> => {
+  const [claudeJson, settings] = await Promise.all([
+    readContainerFile(container, CLAUDE_JSON_FILE),
+    readContainerFile(container, SETTINGS_FILE),
+  ]);
+  await writeContainerFile(
+    container,
+    CLAUDE_JSON_FILE,
+    seedClaudeJson(claudeJson)
+  );
+  await writeContainerFile(
+    container,
+    SETTINGS_FILE,
+    seedSettingsJson(settings)
+  );
+};
+
+const remoteControlAlive = async (container: Container): Promise<boolean> => {
+  if (!container.running) {
+    return false;
+  }
+  try {
+    const result = await runWithTimeout(container, aliveCommand(), {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    });
+    return result.exitCode === 0 && !result.timedOut;
+  } catch {
+    return false;
+  }
+};
+
+const paneTail = async (
+  container: Container,
+  secretList: string[]
+): Promise<string> => {
+  try {
+    const result = await runWithTimeout(container, captureCommand(), {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    });
+    return redactEmails(
+      cleanLog(result.stdout.trim(), secretList, RC_PANE_TAIL)
+    );
+  } catch {
+    return "";
+  }
+};
+
+const waitUntilGone = async (
+  container: Container,
+  deadline: number
+): Promise<void> => {
+  if (!(await remoteControlAlive(container)) || Date.now() >= deadline) {
+    return;
+  }
+  await delay(1000);
+  return waitUntilGone(container, deadline);
+};
+
+/** Graceful `/exit`, then Ctrl+C twice, then tmux goes. */
+const quitRemoteControl = async (container: Container): Promise<void> => {
+  const steps: [string[], number][] = [
+    [exitKeysCommand(), RC_EXIT_GRACE_MS],
+    [interruptKeysCommand(), RC_INTERRUPT_GRACE_MS],
+  ];
+  for (const [keys, grace] of steps) {
+    // biome-ignore lint/performance/noAwaitInLoops: one way out after the other
+    if (!(await remoteControlAlive(container))) {
+      break;
+    }
+    await runWithTimeout(container, keys, {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    }).catch(() => undefined);
+    await waitUntilGone(container, Date.now() + grace);
+  }
+  await runWithTimeout(container, killCommand(), {
+    timeoutMs: RC_COMMAND_TIMEOUT_MS,
+  }).catch(() => undefined);
+};
+
 export class RunSession {
   private active?: ActiveDrain;
   private callbacks: Promise<void> = Promise.resolve();
+  /** A stop's background half (snapshot, teardown) in progress. */
+  private stopping?: Promise<void>;
+  /** Remote Control launching / winding down (in memory). */
+  private rcStarting?: Promise<void>;
+  private rcEnding?: Promise<void>;
+  /** A suspend in progress (in memory; the state says `suspending`). */
+  private suspending?: Promise<void>;
   private readonly ctx: DurableObjectState;
   private readonly env: Env;
   private secrets?: RunSecrets;
@@ -296,23 +672,30 @@ export class RunSession {
   }
 
   async message(input: RunMessageInput): Promise<Result<RunQueued>> {
-    const state = this.load();
-    if (!(state && sameSession(state, input))) {
+    const first = this.load();
+    if (!(first && sameSession(first, input))) {
       return fail(404, "not_found", "No such session.");
     }
-    if (state.status === "stopped") {
+    if (first.status === "stopped") {
       return fail(409, "invalid_state", "This session was stopped.");
     }
-    if (input.gitToken || input.mcpServers) {
-      const secrets = {
-        ...(await this.unseal(state)),
-        ...(input.gitToken ? { gitToken: input.gitToken } : {}),
-        ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
-      };
-      const sealed = await this.seal(state, secrets);
-      this.secrets = secrets;
-      this.update((current) => ({ ...current, sealed }));
+    await this.storeSecrets(first, input);
+    // Re-read after the await: a suspend may have moved on meanwhile.
+    const loaded = this.load() ?? first;
+    if (loaded.status === "stopped") {
+      return fail(409, "invalid_state", "This session was stopped.");
     }
+    if (loaded.status === "suspending") {
+      // Don't wait for the snapshot: queue it, wake when the suspend is done.
+      const queued = this.update((current) => ({
+        ...current,
+        queue: [...current.queue, input.text],
+        resumeAfterSuspend: true,
+      }));
+      return ok({ queued: queued?.queue.length ?? 1 });
+    }
+    // A message wakes a suspended session (the turn restores the workspace).
+    const state = loaded.status === "suspended" ? this.wake(loaded) : loaded;
     const next = this.update((current) => ({
       ...current,
       queue: [...current.queue, input.text],
@@ -322,6 +705,25 @@ export class RunSession {
     return ok({ queued: ahead + (state.status === "running" ? 1 : 0) });
   }
 
+  /** Seals a fresh git token / MCP servers a request brought. */
+  private async storeSecrets(
+    state: SessionState,
+    input: { gitToken?: string; mcpServers?: McpServer[] }
+  ): Promise<void> {
+    if (!(input.gitToken || input.mcpServers)) {
+      return;
+    }
+    const secrets = {
+      ...(await this.unseal(state)),
+      ...(input.gitToken ? { gitToken: input.gitToken } : {}),
+      ...(input.mcpServers ? { mcpServers: input.mcpServers } : {}),
+    };
+    const sealed = await this.seal(state, secrets);
+    this.secrets = secrets;
+    this.update((current) => ({ ...current, sealed }));
+  }
+
+  /** Doesn't wait for a suspend in progress: it sees `stopped` and cleans up. */
   async stop(input: RunStopInput): Promise<Result<{ stopped: boolean }>> {
     const state = this.load();
     if (!(state && sameSession(state, input))) {
@@ -330,23 +732,1164 @@ export class RunSession {
     if (state.status === "stopped") {
       return ok({ stopped: false });
     }
-    this.update((current) => ({ ...current, status: "stopped", queue: [] }));
+    this.update((current) => {
+      const { inFlight: _cut, resumeAfterSuspend: _wake, ...rest } = current;
+      return { ...rest, status: "stopped", queue: [] };
+    });
+    const run = this.active;
+    run?.controller.abort();
+    // The alarm finishes a stop the DO was evicted in the middle of.
+    await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    const work = this.finishStop(state, run)
+      .catch((error: unknown) => {
+        logWarning("run stop failed:", errorMessage(error));
+      })
+      .finally(() => {
+        if (this.stopping === work) {
+          this.stopping = undefined;
+        }
+      });
+    this.stopping = work;
+    this.ctx.waitUntil(work);
+    return ok({ stopped: true });
+  }
+
+  /**
+   * The background half of a stop: the cut turn settles, Remote Control
+   * hands its login back, the workspace and transcript are kept in R2 (a
+   * reopen continues them; the bucket's 30-day expiry cleans up) and the
+   * container goes. A reopen asked for meanwhile runs right after.
+   */
+  private async finishStop(
+    state: SessionState,
+    run: ActiveDrain | undefined
+  ): Promise<void> {
+    if (run) {
+      await settle(run.promise, STOP_SETTLE_MS);
+    }
+    // Remote Control: hand the (maybe refreshed) login back first.
+    await this.endRemoteControlFor("session-ended");
+    await this.saveAndFree();
+    const after = this.load();
+    if (after?.resumeAfterSuspend) {
+      // Reopened while stopping: no `stopped` (Convex already reopened it).
+      this.reopen(after);
+      await this.kick(true);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+      this.post(after ?? state, { event: "stopped" });
+    }
+    await this.callbacks;
+  }
+
+  /**
+   * Saves the workspace (+ CLI transcript) to the session snapshot when the
+   * container has it checked out (else an older snapshot stands), then
+   * destroys the container.
+   */
+  private async saveAndFree(): Promise<void> {
+    const latest = this.load();
+    const snapshot = latest?.ready
+      ? await this.saveSessionSnapshot(latest)
+      : latest?.suspendSnapshot;
+    await this.destroyContainer();
+    this.update((current) => {
+      const { suspendSnapshot: _old, ...rest } = current;
+      return {
+        ...rest,
+        ready: false,
+        ...(snapshot ? { suspendSnapshot: snapshot } : {}),
+      };
+    });
+  }
+
+  /**
+   * Stopped -> idle: a finished or failed session comes back. The next
+   * drain restores the kept snapshot (and `--resume`s its transcript), or
+   * clones the work branch and starts a new CLI conversation.
+   */
+  private reopen(state: SessionState): SessionState {
+    const kept = state.suspendSnapshot?.transcripts === true;
+    const next =
+      this.update((current) => {
+        const {
+          inFlight: _cut,
+          resumeAfterSuspend: _wake,
+          suspendReason: _why,
+          remoteControl: _rc,
+          cliSessionId,
+          cliCostUsd,
+          ...rest
+        } = current;
+        return {
+          ...rest,
+          status: "idle",
+          ready: false,
+          queue: [],
+          lastActivityAt: Date.now(),
+          ...(kept && cliSessionId ? { cliSessionId } : {}),
+          ...(kept && cliCostUsd !== undefined ? { cliCostUsd } : {}),
+        };
+      }) ?? state;
+    this.post(next, { event: "resumed" });
+    return next;
+  }
+
+  /**
+   * `POST /run/suspend`: returns at once; in the background it kills the
+   * running turn, saves the work tree and the CLI transcript to R2 and
+   * destroys the container, then posts `suspended`. Queued prompts wait for
+   * the resume. Idempotent.
+   */
+  suspend(input: RunSuspendInput): Result<{ suspended: boolean }> {
+    const state = this.load();
+    if (!(state && sameSession(state, input))) {
+      return fail(404, "not_found", "No such session.");
+    }
+    if (state.status === "stopped") {
+      return fail(409, "invalid_state", "This session was stopped.");
+    }
+    if (state.status === "suspending" || state.status === "suspended") {
+      return ok({ suspended: false });
+    }
+    // Marks the state `suspending` synchronously, then runs in the background.
+    this.suspendNow("manual");
+    return ok({ suspended: true });
+  }
+
+  /**
+   * `POST /run/resume`: wakes a suspended session. Queued prompts run now;
+   * otherwise the container is brought back (workspace + transcript
+   * restored) and waits for the next message. During a suspend it only
+   * marks the session to wake once the snapshot is saved. Idempotent.
+   */
+  async resume(input: RunResumeInput): Promise<Result<{ resumed: boolean }>> {
+    const first = this.load();
+    if (!(first && sameSession(first, input))) {
+      return fail(404, "not_found", "No such session.");
+    }
+    await this.storeSecrets(first, input);
+    if (this.load()?.status === "stopped") {
+      // Reopen a finished / failed session (after a stop in progress).
+      if (this.stopping) {
+        this.update((current) => ({ ...current, resumeAfterSuspend: true }));
+        return ok({ resumed: true });
+      }
+      this.reopen(this.load() ?? first);
+      await this.kick(true);
+      await this.callbacks;
+      return ok({ resumed: true });
+    }
+    const state = this.load() ?? first;
+    if (state.status === "suspending") {
+      this.update((current) => ({ ...current, resumeAfterSuspend: true }));
+      return ok({ resumed: true });
+    }
+    if (state.status !== "suspended") {
+      return ok({ resumed: false });
+    }
+    this.wake(state);
+    await this.kick(true);
+    await this.callbacks;
+    return ok({ resumed: true });
+  }
+
+  /** Suspended -> idle (the next drain restores the container). */
+  private wake(state: SessionState): SessionState {
+    const next =
+      this.update((current) => ({
+        ...current,
+        status: "idle",
+        ready: false,
+        lastActivityAt: Date.now(),
+      })) ?? state;
+    this.post(next, { event: "resumed" });
+    return next;
+  }
+
+  /**
+   * Suspends in the background (one at a time; a second call joins it).
+   * The state says `suspending` until done, and the alarm finishes a
+   * suspend the DO was evicted in the middle of.
+   */
+  private suspendNow(reason: SuspendReason): Promise<void> {
+    if (this.suspending) {
+      return this.suspending;
+    }
+    const work = this.doSuspend(reason)
+      .catch((error: unknown) => {
+        logWarning("run suspend failed:", errorMessage(error));
+      })
+      .finally(() => {
+        if (this.suspending === work) {
+          this.suspending = undefined;
+        }
+      });
+    this.suspending = work;
+    this.ctx.waitUntil(work);
+    return work;
+  }
+
+  private async doSuspend(reason: SuspendReason): Promise<void> {
+    const before = this.load();
+    if (
+      !before ||
+      before.status === "stopped" ||
+      before.status === "suspended"
+    ) {
+      return;
+    }
+    // Synchronous, before any await: nothing new starts from here on.
+    this.update((current) => ({
+      ...current,
+      status: "suspending",
+      suspendReason: current.suspendReason ?? reason,
+    }));
+    // Evicted mid-suspend: the alarm runs it again.
+    await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    // Remote Control ends first (the login goes back to the vault; the
+    // snapshot never holds credentials).
+    await this.endRemoteControlFor("session-ended");
     const run = this.active;
     run?.controller.abort();
     if (run) {
       await settle(run.promise, STOP_SETTLE_MS);
     }
+    const latest = this.load() ?? before;
+    if (latest.status === "stopped") {
+      return; // Stopped meanwhile: stop cleaned up.
+    }
+    const snapshot = latest.ready
+      ? await this.saveSessionSnapshot(latest)
+      : latest.suspendSnapshot; // Never got ready again: the old one stands.
     await this.destroyContainer();
-    await this.ctx.storage.deleteAlarm();
-    this.post(state, { event: "stopped" });
+    const after = this.load();
+    if (!after || after.status === "stopped") {
+      // Stopped meanwhile: the snapshot is kept for a reopen.
+      if (after && snapshot) {
+        this.update((current) => ({
+          ...current,
+          ready: false,
+          suspendSnapshot: snapshot,
+        }));
+      }
+      return;
+    }
+    // No await from reading `after` to the wake: a message arriving later
+    // sees `suspended` and wakes the session itself.
+    const suspended = this.update((current) =>
+      suspendedState(current, snapshot)
+    );
+    if (!suspended) {
+      return;
+    }
+    this.post(suspended, {
+      event: "suspended",
+      reason: after.suspendReason ?? reason,
+    });
+    if (after.resumeAfterSuspend) {
+      this.wake(suspended);
+      await this.kick(true);
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
     await this.callbacks;
-    return ok({ stopped: true });
   }
 
-  /** Watchdog: lost turns, queued turns after eviction, idle teardown. */
+  /**
+   * Streams the work tree, tool caches and CLI transcript into R2; undefined
+   * when it failed (the resume then clones and the conversation starts over).
+   */
+  private async saveSessionSnapshot(
+    state: SessionState
+  ): Promise<SuspendSnapshot | undefined> {
+    const container = getContainer(this.ctx);
+    if (!container.running) {
+      return;
+    }
+    const key = sessionSnapshotKey(state);
+    try {
+      const transcripts = await transcriptPaths(container, state);
+      const result = await runStreaming<StagedUpload>(
+        container,
+        sessionSnapshotCommand(transcripts),
+        {
+          stderr: "pipe",
+          timeoutMs: SESSION_SNAPSHOT_TIMEOUT_MS,
+          consume: (stdout) =>
+            stageMultipartUpload(this.env.REPO_SNAPSHOTS, key, stdout),
+        }
+      );
+      const upload = result.value;
+      const failed =
+        result.timedOut ||
+        result.exitCode !== 0 ||
+        result.consumeError !== undefined ||
+        !upload;
+      if (failed) {
+        await upload?.abort();
+        logWarning(
+          `run suspend snapshot failed (exit ${result.exitCode}):`,
+          cleanLog(
+            result.consumeError === undefined
+              ? result.stderrTail
+              : errorMessage(result.consumeError),
+            [],
+            LOG_TAIL
+          )
+        );
+        await this.deleteSessionSnapshot(state);
+        return;
+      }
+      await upload.complete();
+      return { key, transcripts: transcripts.length > 0 };
+    } catch (error) {
+      logWarning("run suspend snapshot failed:", errorMessage(error));
+      await this.deleteSessionSnapshot(state);
+    }
+  }
+
+  private async deleteSessionSnapshot(state: SessionState): Promise<void> {
+    try {
+      await this.env.REPO_SNAPSHOTS.delete(sessionSnapshotKey(state));
+    } catch (error) {
+      logWarning("run session snapshot delete failed:", errorMessage(error));
+    }
+  }
+
+  // --- Remote Control ("Continue in Claude") ---------------------------------------
+
+  /**
+   * `POST /run/remote-control/start`: checks and claims at once, then
+   * launches in the background (the URL comes as `remote-control-started`).
+   * Refused while a turn runs or waits ("busy": the person retries once the
+   * worker is idle), for other harnesses, without a CLI conversation, or
+   * without the driver's claude.ai login (`not_logged_in`). Idempotent per
+   * session: a repeated (or concurrent) start by the same driver only
+   * refreshes the git token and never gives up the first call's lease.
+   */
+  async startRemoteControl(
+    input: RemoteControlStartInput
+  ): Promise<Result<{ starting: boolean }>> {
+    const state = this.load();
+    if (!(state && sameSession(state, input))) {
+      return fail(404, "not_found", "No such session.");
+    }
+    const refused = this.remoteControlRefusal(state, input.driverUserId);
+    if (refused) {
+      return refused;
+    }
+    await this.storeSecrets(state, input);
+    if (state.remoteControl) {
+      return ok({ starting: false }); // Same driver: already on.
+    }
+    const driver = {
+      organizationId: state.organizationId,
+      userId: input.driverUserId,
+    };
+    const vault = this.vaultOf(driver);
+    if (!(await vault.hasRemoteControlLogin())) {
+      return fail(
+        409,
+        "not_logged_in",
+        "Connect your Claude account for Remote Control first."
+      );
+    }
+    // Keyed by session: a concurrent start of this session gets it too.
+    const leased = await vault.acquireRemoteControlLease(
+      state.sessionId,
+      Date.now() + RC_MAX_MS + RC_LEASE_SLACK_MS
+    );
+    if (leased === "refreshing") {
+      return fail(
+        409,
+        "busy",
+        "Your Claude login is being refreshed. Try again in a moment."
+      );
+    }
+    if (leased === "busy") {
+      return fail(
+        409,
+        "busy",
+        "Your Claude account is already in Remote Control in another session. End that one first."
+      );
+    }
+    // Re-check after the awaits: a turn (or a concurrent start) came first.
+    const latest = this.load();
+    if (latest?.remoteControl) {
+      // Same driver: that start owns the (shared) lease; keep it.
+      return latest.remoteControl.driverUserId === input.driverUserId
+        ? ok({ starting: false })
+        : this.releaseLeaseWith(
+            driver,
+            state.sessionId,
+            fail(409, "busy", "Someone else has this session in Claude Code.")
+          );
+    }
+    const again =
+      latest && this.remoteControlRefusal(latest, input.driverUserId);
+    if (!latest || again) {
+      return this.releaseLeaseWith(
+        driver,
+        state.sessionId,
+        again ?? fail(404, "not_found", "No such session.")
+      );
+    }
+    // A suspended (or finished / failed) session comes back first: the
+    // launch restores it.
+    if (latest.status === "suspended") {
+      this.wake(latest);
+    } else if (latest.status === "stopped") {
+      this.reopen(latest);
+    }
+    const generation = crypto.randomUUID();
+    this.update((current) => ({
+      ...current,
+      remoteControl: {
+        status: "starting",
+        driverUserId: input.driverUserId,
+        generation,
+        name: input.name,
+        startedAt: Date.now(),
+      },
+    }));
+    await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
+    const work = this.launchRemoteControl(generation).finally(() => {
+      if (this.rcStarting === work) {
+        this.rcStarting = undefined;
+      }
+    });
+    this.rcStarting = work;
+    this.ctx.waitUntil(work);
+    return ok({ starting: true });
+  }
+
+  /**
+   * `POST /run/remote-control/stop`: winds it down in the background (a
+   * fresh git token is kept for the push after it). `stopping: false` =
+   * nothing runs here (Convex may then mark it ended).
+   */
+  async stopRemoteControl(
+    input: RemoteControlStopInput
+  ): Promise<Result<{ stopping: boolean }>> {
+    const state = this.load();
+    if (!(state && sameSession(state, input))) {
+      return fail(404, "not_found", "No such session.");
+    }
+    await this.storeSecrets(state, input);
+    if (!this.load()?.remoteControl) {
+      return ok({ stopping: false });
+    }
+    this.endRemoteControl("stopped");
+    return ok({ stopping: true });
+  }
+
+  private async releaseLeaseWith<T>(
+    driver: Owner,
+    sessionId: string,
+    result: Result<T>
+  ): Promise<Result<T>> {
+    await this.vaultOf(driver)
+      .releaseLogin(RC_LEASE, sessionId)
+      .catch((failure: unknown) =>
+        logWarning(
+          "remote control lease release failed:",
+          errorMessage(failure)
+        )
+      );
+    return result;
+  }
+
+  /** Why Remote Control can't start now (another driver's run: busy). */
+  private remoteControlRefusal(
+    state: SessionState,
+    driverUserId: string
+  ): Result<{ starting: boolean }> | undefined {
+    if (state.status === "stopped" && this.stopping) {
+      return fail(
+        409,
+        "busy",
+        "The session is still stopping. Try again in a moment."
+      );
+    }
+    if (state.harnessId !== "claude-code") {
+      return fail(
+        400,
+        "bad_request",
+        "Continue in Claude only works for Claude Code workers."
+      );
+    }
+    if (state.remoteControl) {
+      return state.remoteControl.driverUserId === driverUserId
+        ? undefined
+        : fail(409, "busy", "Someone else has this session in Claude Code.");
+    }
+    if (state.status === "suspending") {
+      return fail(
+        409,
+        "busy",
+        "The session is being paused. Try again in a moment."
+      );
+    }
+    if (this.active || state.status === "running" || state.queue.length > 0) {
+      return fail(
+        409,
+        "busy",
+        "The worker is busy with a turn. Try again when it is idle."
+      );
+    }
+  }
+
+  /** This launch's run is still the current one and still starting. */
+  private isLaunching(generation: string): boolean {
+    const rc = this.load()?.remoteControl;
+    return rc?.generation === generation && rc.status === "starting";
+  }
+
+  /**
+   * Restores the workspace if needed, clears stray processes, writes the
+   * driver's login (mode 600) and the config seeds, starts the CLI in tmux
+   * and waits up to 90 s for the session URL. Every step re-checks the
+   * generation: a stale launch never writes a login. Any failure ends
+   * Remote Control with an error.
+   */
+  private async launchRemoteControl(generation: string): Promise<void> {
+    const state = this.load();
+    const rc = state?.remoteControl;
+    if (!(state && rc)) {
+      return;
+    }
+    let secretList: string[] = [];
+    try {
+      const secrets = await this.unseal(state);
+      secretList = secretsOf([
+        ...Object.values(secrets.env),
+        ...(secrets.gitToken
+          ? [secrets.gitToken, gitAuthHeader(secrets.gitToken)]
+          : []),
+      ]);
+      await this.prepare(secrets, new AbortController().signal, secretList);
+      if (!this.isLaunching(generation)) {
+        return; // Stopped meanwhile: the end cleans up.
+      }
+      // No conversation to resume (never had one, or it wasn't kept): a
+      // fresh one, whose id is recorded once it connects.
+      const cliSessionId = this.load()?.cliSessionId;
+      const driver = {
+        organizationId: state.organizationId,
+        userId: rc.driverUserId,
+      };
+      const stored = await this.vaultOf(driver).remoteControlLogin(driver);
+      if (!stored) {
+        throw new RunFailure(
+          "Your Claude account isn't connected for Remote Control anymore."
+        );
+      }
+      secretList = secretsOf([
+        ...secretList,
+        ...credentialSecrets(stored.plaintext),
+      ]);
+      const container = getContainer(this.ctx);
+      const digest = await this.writeLogin(container, generation, stored);
+      if (digest === undefined) {
+        return; // Stopped meanwhile.
+      }
+      const size = await runWithTimeout(
+        container,
+        transcriptSizeCommand(cliSessionId ?? ""),
+        { timeoutMs: RC_COMMAND_TIMEOUT_MS }
+      );
+      const offset = parseSize(size.stdout);
+      await runWithTimeout(container, killCommand(), {
+        timeoutMs: RC_COMMAND_TIMEOUT_MS,
+      });
+      const launch = await runWithTimeout(
+        container,
+        launchCommand(cliSessionId, rc.name),
+        {
+          env: remoteControlEnv(secrets.env, CONFLICTING_ENV),
+          timeoutMs: RC_COMMAND_TIMEOUT_MS,
+        }
+      );
+      if (launch.timedOut || launch.exitCode !== 0) {
+        throw new RunFailure(
+          `Could not start Claude Code (exit ${launch.exitCode}): ${cleanLog(launch.stderr, secretList, LOG_TAIL)}`
+        );
+      }
+      if (!this.isLaunching(generation)) {
+        // Stopped while launching, after its shutdown already ran: same
+        // clean-up (read the login back, delete it).
+        await quitRemoteControl(container);
+        await this.returnCredentials(container, state, {
+          ...rc,
+          credId: stored.credId,
+          provider: stored.provider,
+          credsWritten: true,
+          syncedDigest: digest,
+        });
+        return;
+      }
+      this.updateRemoteControlIf(generation, { transcriptOffset: offset });
+      const url = await this.waitForBridgeUrl(
+        container,
+        {
+          cliSessionId: cliSessionId ?? "",
+          offset,
+          deadline: Date.now() + RC_START_TIMEOUT_MS,
+          generation,
+        },
+        secretList
+      );
+      if (!url) {
+        return; // Stopped meanwhile.
+      }
+      if (!cliSessionId) {
+        await this.adoptNewConversation(container, generation);
+      }
+      const active = this.updateRemoteControlIf(generation, {
+        status: "active",
+        url,
+      });
+      if (active) {
+        this.post(active, { event: "remote-control-started", url });
+      }
+    } catch (error) {
+      this.failLaunch(generation, error, secretList);
+    }
+  }
+
+  /** A launch failed: ends this generation's run with a scrubbed error. */
+  private failLaunch(
+    generation: string,
+    error: unknown,
+    secretList: string[]
+  ): void {
+    const message =
+      error instanceof RunFailure
+        ? error.message
+        : `Remote Control failed to start: ${errorMessage(error)}`;
+    if (!(error instanceof RunFailure)) {
+      logWarning(
+        "remote control start failed:",
+        cleanLog(message, secretList, MAX_RUN_ERROR)
+      );
+    }
+    if (this.load()?.remoteControl?.generation === generation) {
+      this.endRemoteControl(
+        "error",
+        cleanLog(message, secretList, MAX_RUN_ERROR)
+      );
+    }
+  }
+
+  /**
+   * Clears stray processes, keeps config dirs out of git, seeds the CLI
+   * config, then (still this generation) writes the login file. Returns
+   * the login's digest, or undefined when the run was stopped meanwhile.
+   */
+  private async writeLogin(
+    container: Container,
+    generation: string,
+    stored: { credId: string; plaintext: string; provider: VaultProvider }
+  ): Promise<string | undefined> {
+    const head = await this.currentHead();
+    // Nothing from earlier turns may outlive into the window the login
+    // sits on disk; the work tree never commits a config dir.
+    await runWithTimeout(container, killStrayCommand(), {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    });
+    await runWithTimeout(container, gitExcludeCommand(), {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    });
+    await seedRemoteControlConfig(container);
+    if (!this.isLaunching(generation)) {
+      return;
+    }
+    const digest = await credentialsDigest(stored.plaintext);
+    this.update((current) =>
+      current.remoteControl?.generation === generation
+        ? {
+            ...current,
+            credentialsOnDisk: true,
+            remoteControl: {
+              ...current.remoteControl,
+              credId: stored.credId,
+              provider: stored.provider,
+              credsWritten: true,
+              syncedDigest: digest,
+              ...(head ? { headAtStart: head } : {}),
+            },
+          }
+        : current
+    );
+    await writeContainerFile(
+      container,
+      CREDENTIALS_FILE,
+      credentialsFileContent(stored.plaintext)
+    );
+    return digest;
+  }
+
+  /** A fresh Remote Control conversation becomes the session's CLI one. */
+  private async adoptNewConversation(
+    container: Container,
+    generation: string
+  ): Promise<void> {
+    const found = await runWithTimeout(container, newTranscriptIdCommand(), {
+      timeoutMs: RC_COMMAND_TIMEOUT_MS,
+    });
+    const id = parseTranscriptId(found.stdout);
+    if (!(id && this.load()?.remoteControl?.generation === generation)) {
+      return;
+    }
+    this.update((current) => {
+      const { cliCostUsd: _other, ...rest } = current;
+      return { ...rest, cliSessionId: id };
+    });
+  }
+
+  /**
+   * Polls the transcript for the `bridge_status` URL. Undefined when the
+   * run was stopped meanwhile; throws when the CLI exits or the deadline
+   * passes (with the pane's last lines, scrubbed).
+   */
+  private async waitForBridgeUrl(
+    container: Container,
+    probe: {
+      cliSessionId: string;
+      deadline: number;
+      generation: string;
+      offset: number;
+    },
+    secretList: string[]
+  ): Promise<string | undefined> {
+    if (!this.isLaunching(probe.generation)) {
+      return;
+    }
+    const found = await runWithTimeout(
+      container,
+      bridgeProbeCommand(probe.cliSessionId, probe.offset),
+      { timeoutMs: RC_COMMAND_TIMEOUT_MS }
+    );
+    const url = parseBridgeUrl(found.stdout);
+    if (url) {
+      return url;
+    }
+    if (!(await remoteControlAlive(container))) {
+      throw new RunFailure(
+        "Claude Code exited before Remote Control connected. Check that your Claude plan includes Remote Control, then try again."
+      );
+    }
+    if (Date.now() >= probe.deadline) {
+      const pane = await paneTail(container, secretList);
+      throw new RunFailure(
+        `Remote Control didn't connect within ${Math.round(RC_START_TIMEOUT_MS / 1000)} seconds.${pane ? ` Last screen: ${pane}` : ""}`
+      );
+    }
+    await delay(RC_POLL_MS);
+    return this.waitForBridgeUrl(container, probe, secretList);
+  }
+
+  /**
+   * Alarm while Remote Control runs: lifetime, liveness, lost launches, and
+   * the login written back to the vault whenever the CLI rotated it.
+   */
+  private async remoteControlTick(rc: RemoteControlState): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
+    if (rc.status === "ending") {
+      // Evicted mid-shutdown: finish it.
+      await (this.rcEnding ?? this.endRemoteControl("stopped"));
+      return;
+    }
+    if (rc.status === "starting") {
+      const lost =
+        !this.rcStarting &&
+        Date.now() - rc.startedAt > RC_START_TIMEOUT_MS + RC_TICK_MS;
+      if (lost) {
+        await this.endRemoteControl(
+          "error",
+          "Remote Control was interrupted while starting. Try again."
+        );
+      }
+      return;
+    }
+    if (Date.now() - rc.startedAt >= RC_MAX_MS) {
+      await this.endRemoteControl("timeout");
+      return;
+    }
+    const container = getContainer(this.ctx);
+    if (!(await remoteControlAlive(container))) {
+      await this.endRemoteControl("exited");
+      return;
+    }
+    holdInMemory(container);
+    const state = this.load();
+    if (state?.remoteControl) {
+      try {
+        const fileText = await readContainerFile(container, CREDENTIALS_FILE);
+        await this.syncCredentials(state, state.remoteControl, fileText);
+      } catch (failure) {
+        logWarning(
+          "remote control credentials sync failed:",
+          errorMessage(failure)
+        );
+      }
+    }
+  }
+
+  /**
+   * Writes the login in `fileText` to the vault when it differs from what
+   * was last synced (compare-and-swap on the vault record: a newer login
+   * or a disconnect wins, and then nothing is written any more).
+   */
+  private async syncCredentials(
+    state: SessionState,
+    rc: RemoteControlState,
+    fileText: string
+  ): Promise<void> {
+    const check = parseClaudeCredentials(fileText);
+    if (!(check.ok && rc.credId)) {
+      return;
+    }
+    const digest = await credentialsDigest(check.plaintext);
+    if (digest === rc.syncedDigest) {
+      return;
+    }
+    const driver = {
+      organizationId: state.organizationId,
+      userId: rc.driverUserId,
+    };
+    const credId = await this.vaultOf(driver).swapCredential(
+      driver,
+      rc.provider ?? REMOTE_CONTROL_PROVIDER,
+      rc.credId,
+      check.plaintext,
+      { account: remoteControlAccount(check.meta) }
+    );
+    this.updateRemoteControlIf(rc.generation, {
+      syncedDigest: digest,
+      ...(credId ? { credId } : { credId: undefined }),
+    });
+  }
+
+  /** Ends Remote Control (if on) and waits for it, bounded. */
+  private async endRemoteControlFor(
+    reason: RemoteControlEndReason
+  ): Promise<void> {
+    if (!this.load()?.remoteControl) {
+      return;
+    }
+    await settle(this.endRemoteControl(reason), RC_END_SETTLE_MS);
+  }
+
+  /** One shutdown at a time; a second call joins it. */
+  private endRemoteControl(
+    reason: RemoteControlEndReason,
+    error?: string
+  ): Promise<void> {
+    if (this.rcEnding) {
+      return this.rcEnding;
+    }
+    const work = this.doEndRemoteControl(reason, error)
+      .catch((failure: unknown) => {
+        logWarning("remote control shutdown failed:", errorMessage(failure));
+      })
+      .finally(() => {
+        if (this.rcEnding === work) {
+          this.rcEnding = undefined;
+        }
+      });
+    this.rcEnding = work;
+    this.ctx.waitUntil(work);
+    return work;
+  }
+
+  /**
+   * `/exit` (then Ctrl+C, then kill), the login read back to the vault and
+   * deleted, changes committed (tokens scrubbed) and pushed unless the
+   * session itself is ending. Whatever fails, the lease is released, the
+   * state cleared and `remote-control-ended` posted (`credentialsLost` when
+   * a written login could not be read back), then queued turns run.
+   */
+  private async doEndRemoteControl(
+    reason: RemoteControlEndReason,
+    error?: string
+  ): Promise<void> {
+    const before = this.load();
+    if (!before?.remoteControl) {
+      return;
+    }
+    const { generation } = before.remoteControl;
+    this.updateRemoteControlIf(generation, { status: "ending" });
+    if (this.rcStarting) {
+      // The launch sees `ending` within one poll and returns.
+      await settle(this.rcStarting, RC_COMMAND_TIMEOUT_MS);
+    }
+    const state = this.load() ?? before;
+    const rc = state.remoteControl ?? before.remoteControl;
+    let result: RunResult | undefined;
+    let pushError: string | undefined;
+    let credentialsLost = false;
+    try {
+      const container = getContainer(this.ctx);
+      if (container.running) {
+        await quitRemoteControl(container);
+      }
+      const returned = await this.returnCredentials(container, state, rc);
+      credentialsLost = returned.lost;
+      const pushes =
+        reason !== "session-ended" &&
+        reason !== "error" &&
+        !isHalted(state.status) &&
+        container.running;
+      if (pushes) {
+        ({ result, error: pushError } = await this.pushAfterRemoteControl(
+          state,
+          rc,
+          returned.tokens
+        ));
+      }
+    } catch (failure) {
+      logWarning("remote control shutdown step failed:", errorMessage(failure));
+    } finally {
+      await this.vaultOf({
+        organizationId: state.organizationId,
+        userId: rc.driverUserId,
+      })
+        .releaseLogin(RC_LEASE, state.sessionId)
+        .catch((failure: unknown) =>
+          logWarning(
+            "remote control lease release failed:",
+            errorMessage(failure)
+          )
+        );
+      this.update((current) => {
+        if (current.remoteControl?.generation !== generation) {
+          return current;
+        }
+        const { remoteControl: _gone, ...rest } = current;
+        return { ...rest, lastActivityAt: Date.now() };
+      });
+    }
+    const message = error ?? pushError;
+    this.post(this.load() ?? state, {
+      event: "remote-control-ended",
+      remoteControlReason: reason,
+      ...(message ? { error: message } : {}),
+      ...(result ? { result } : {}),
+      ...(credentialsLost ? { credentialsLost } : {}),
+    });
+    await this.afterDrain();
+    await this.callbacks;
+  }
+
+  /**
+   * Reads the login file back (the CLI may have rotated the refresh token),
+   * syncs a change to the vault, and deletes the file. `lost` = a written
+   * login could not be read (the vault copy may be dead). `tokens` = every
+   * token value seen (for the commit scrub); never logged.
+   */
+  private async returnCredentials(
+    container: Container,
+    state: SessionState,
+    rc: RemoteControlState
+  ): Promise<{ lost: boolean; tokens: string[] }> {
+    let fileText: string | undefined;
+    try {
+      if (container.running) {
+        fileText = await readContainerFile(container, CREDENTIALS_FILE);
+      }
+    } catch (failure) {
+      logWarning(
+        "remote control credentials read-back failed:",
+        errorMessage(failure)
+      );
+    }
+    await this.ensureCredentialsGone(container).catch((failure: unknown) =>
+      logWarning(
+        "remote control credentials cleanup failed:",
+        errorMessage(failure)
+      )
+    );
+    const tokens = fileText ? credentialSecrets(fileText) : [];
+    const read = fileText !== undefined && fileText.length > 0;
+    try {
+      if (read) {
+        await this.syncCredentials(state, rc, fileText ?? "");
+      }
+      const driver = {
+        organizationId: state.organizationId,
+        userId: rc.driverUserId,
+      };
+      const current = await this.vaultOf(driver).readCredential(
+        driver,
+        rc.provider ?? REMOTE_CONTROL_PROVIDER
+      );
+      if (current) {
+        tokens.push(...credentialSecrets(current.plaintext));
+      }
+    } catch (failure) {
+      logWarning(
+        "remote control credentials write-back failed:",
+        errorMessage(failure)
+      );
+    }
+    return { lost: rc.credsWritten === true && !read, tokens };
+  }
+
+  /**
+   * Deletes a Remote Control login file before anything else runs; a gone
+   * container took it along. Throws when it can't be deleted (turns then
+   * fail closed instead of running next to it).
+   */
+  private async ensureCredentialsGone(container: Container): Promise<void> {
+    if (!this.load()?.credentialsOnDisk) {
+      return;
+    }
+    if (container.running) {
+      const removed = await runWithTimeout(
+        container,
+        removeCredentialsCommand(),
+        { timeoutMs: RC_COMMAND_TIMEOUT_MS }
+      );
+      if (removed.timedOut || removed.exitCode !== 0) {
+        throw new RunFailure(
+          "Could not delete the Remote Control login from the sandbox."
+        );
+      }
+    }
+    this.update((current) => {
+      const { credentialsOnDisk: _gone, ...rest } = current;
+      return rest;
+    });
+  }
+
+  /**
+   * Commits what changed in Remote Control (any login token in the work
+   * tree is replaced first; a token still staged refuses the commit) and
+   * pushes with the latest git token. A failed push keeps the commits in
+   * the workspace (the next snapshot and turn carry them).
+   */
+  private async pushAfterRemoteControl(
+    state: SessionState,
+    rc: RemoteControlState,
+    tokens: readonly string[]
+  ): Promise<{ result?: RunResult; error?: string }> {
+    let secretList: string[] = [];
+    try {
+      const secrets = await this.unseal(this.load() ?? state);
+      secretList = secretsOf([
+        ...tokens,
+        ...Object.values(secrets.env),
+        ...(secrets.gitToken
+          ? [secrets.gitToken, gitAuthHeader(secrets.gitToken)]
+          : []),
+      ]);
+      const container = getContainer(this.ctx);
+      const scan = await runWithTimeout(container, scrubTokensCommand(), {
+        stdin: new Blob([scrubInput(tokens)]).stream(),
+        timeoutMs: RC_COMMAND_TIMEOUT_MS,
+      });
+      if (scan.exitCode === TOKENS_STILL_STAGED) {
+        return {
+          error:
+            "Didn't commit the Remote Control changes: they contain your Claude login's tokens. Remove them from the workspace first.",
+        };
+      }
+      if (scan.timedOut || scan.exitCode !== 0) {
+        return {
+          error:
+            "Didn't commit the Remote Control changes: the credential check failed.",
+        };
+      }
+      const scrubbed = parseSize(scan.stdout);
+      const git = await this.commitAndPush(
+        {
+          prompt: RC_COMMIT_PROMPT,
+          turn: state.turns,
+          ...(rc.headAtStart ? { turnStart: rc.headAtStart } : {}),
+        },
+        secrets,
+        secretList
+      );
+      const notes = [
+        ...(scrubbed > 0
+          ? [
+              `Removed your Claude login's tokens from ${scrubbed} file(s) before committing.`,
+            ]
+          : []),
+        ...(git.error
+          ? [
+              `${clampHead(scrub(git.error, secretList), MAX_RUN_ERROR)} The commits stay in the workspace and go out with the worker's next turn.`,
+            ]
+          : []),
+      ];
+      return {
+        result: { text: "", ...git.result },
+        ...(notes.length > 0 ? { error: notes.join(" ") } : {}),
+      };
+    } catch (failure) {
+      return {
+        error: cleanLog(
+          `Could not push the Remote Control changes: ${errorMessage(failure)}`,
+          secretList,
+          MAX_RUN_ERROR
+        ),
+      };
+    }
+  }
+
+  private updateRemoteControl(
+    patch: Partial<RemoteControlState>
+  ): SessionState | undefined {
+    return this.update((current) =>
+      current.remoteControl
+        ? { ...current, remoteControl: { ...current.remoteControl, ...patch } }
+        : current
+    );
+  }
+
+  /** `updateRemoteControl`, only while `generation` is the current run. */
+  private updateRemoteControlIf(
+    generation: string,
+    patch: Partial<RemoteControlState>
+  ): SessionState | undefined {
+    const state = this.load();
+    if (state?.remoteControl?.generation !== generation) {
+      return;
+    }
+    return this.updateRemoteControl(patch);
+  }
+
+  private vaultOf(owner: Owner) {
+    return this.env.VAULT.getByName(userKey(owner));
+  }
+
+  /** Watchdog: lost turns, queued turns after eviction, idle suspend. */
   async alarm(): Promise<void> {
     const state = this.load();
-    if (!state || state.status === "stopped") {
+    if (state?.status === "suspending") {
+      // Still going, or the DO was evicted mid-suspend: (re)run it.
+      await (this.suspending ?? this.suspendNow(state.suspendReason ?? "idle"));
+      return;
+    }
+    if (!state || isHalted(state.status)) {
+      if (state?.remoteControl) {
+        // Stopped / suspended with Remote Control left over: lease, login.
+        await this.endRemoteControl("session-ended");
+      }
+      if (state?.status === "stopped" && !this.stopping) {
+        // A stop evicted mid-way: keep the workspace, free the container.
+        if (getContainer(this.ctx).running) {
+          await this.saveAndFree();
+          this.post(state, { event: "stopped" });
+        }
+        await this.ctx.storage.deleteAlarm();
+      }
+      return;
+    }
+    if (state.remoteControl) {
+      await this.remoteControlTick(state.remoteControl);
       return;
     }
     if (this.active) {
@@ -355,31 +1898,29 @@ export class RunSession {
     }
     if (state.status === "running") {
       // The DO lost the in-memory turn (eviction / restart). The CLI may
-      // still be running in the container, so start over clean.
-      this.update((current) => ({
-        ...current,
-        status: "idle",
-        ready: false,
-        lastActivityAt: Date.now(),
-      }));
-      await this.destroyContainer();
+      // still be running in the container; `failed` ends the session in
+      // Convex, so free everything now.
       this.post(state, { event: "failed", error: "The turn was interrupted." });
+      await this.halt();
+      return;
     }
-    const pending = this.load();
-    if (pending && pending.queue.length > 0) {
+    if (state.queue.length > 0) {
       await this.kick();
       return;
     }
-    if (pending && Date.now() - pending.lastActivityAt >= IDLE_TIMEOUT_MS) {
-      this.update((latest) => ({ ...latest, ready: false }));
-      await this.destroyContainer();
+    if (Date.now() - state.lastActivityAt >= IDLE_TIMEOUT_MS) {
+      // Idle: keep the workspace and the conversation, free the container.
+      await this.suspendNow("idle");
       return;
     }
     await this.afterDrain();
   }
 
-  /** Starts draining the queue unless a drain is already running. */
-  private async kick(): Promise<void> {
+  /**
+   * Starts draining the queue unless a drain is already running. `warm`:
+   * with nothing queued, still bring the container back (resume).
+   */
+  private async kick(warm = false): Promise<void> {
     await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
     if (this.active) {
       return;
@@ -387,7 +1928,13 @@ export class RunSession {
     const controller = new AbortController();
     const drain: ActiveDrain = { controller, promise: Promise.resolve() };
     this.active = drain;
-    drain.promise = this.drain(controller.signal).finally(async () => {
+    const work = async (): Promise<void> => {
+      if (warm) {
+        await this.warm(controller.signal);
+      }
+      await this.drain(controller.signal);
+    };
+    drain.promise = work().finally(async () => {
       if (this.active === drain) {
         this.active = undefined;
       }
@@ -398,10 +1945,50 @@ export class RunSession {
     this.ctx.waitUntil(drain.promise);
   }
 
+  /**
+   * Resume with nothing queued: restore the container now so the next
+   * message starts fast. Best effort: a failure is retried by that turn.
+   */
+  private async warm(signal: AbortSignal): Promise<void> {
+    const state = this.load();
+    if (
+      !state ||
+      isHalted(state.status) ||
+      state.queue.length > 0 ||
+      signal.aborted
+    ) {
+      return;
+    }
+    let secretList: string[] = [];
+    try {
+      const secrets = await this.unseal(state);
+      secretList = secretsOf([
+        ...Object.values(secrets.env),
+        ...(secrets.gitToken
+          ? [secrets.gitToken, gitAuthHeader(secrets.gitToken)]
+          : []),
+      ]);
+      await this.prepare(secrets, signal, secretList);
+    } catch (error) {
+      if (!signal.aborted) {
+        logWarning(
+          "run resume warm-up failed:",
+          cleanLog(errorMessage(error), secretList, MAX_RUN_ERROR)
+        );
+      }
+    }
+    this.update((current) => ({ ...current, lastActivityAt: Date.now() }));
+  }
+
   /** A message may have arrived while the drain was winding down. */
   private async afterDrain(): Promise<void> {
     const state = this.load();
-    if (!state || state.status === "stopped") {
+    if (!state || isHalted(state.status)) {
+      return;
+    }
+    if (state.remoteControl) {
+      // Queued turns wait for Remote Control to end; the alarm watches it.
+      await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
       return;
     }
     if (state.queue.length > 0) {
@@ -417,7 +2004,8 @@ export class RunSession {
     if (
       !state ||
       prompt === undefined ||
-      state.status === "stopped" ||
+      isHalted(state.status) ||
+      state.remoteControl !== undefined ||
       signal.aborted
     ) {
       return;
@@ -428,15 +2016,42 @@ export class RunSession {
       queue: current.queue.slice(1),
       turns: turn,
       status: "running",
+      inFlight: { prompt, recorded: false },
     }));
-    await this.turn(prompt, turn, signal);
+    const outcome = await this.turn(prompt, turn, signal);
+    if (outcome !== "aborted") {
+      // Reported (finished or failed): a suspend must not re-run it.
+      this.update((current) => {
+        const { inFlight: _done, ...rest } = current;
+        return rest;
+      });
+    }
+    if (signal.aborted) {
+      return; // Stop / suspend owns the state now.
+    }
     this.update((current) =>
       current.status === "running"
         ? { ...current, status: "idle", lastActivityAt: Date.now() }
         : current
     );
+    if (outcome === "failed") {
+      // Convex ends the session on `failed`: free the container now.
+      await this.halt();
+      return;
+    }
     // One turn at a time, in order: the next prompt waits for this one.
     return this.drain(signal);
+  }
+
+  /** The session failed for good: container, alarm and snapshot go. */
+  private async halt(): Promise<void> {
+    this.update((current) => {
+      const { inFlight: _cut, ...rest } = current;
+      return { ...rest, status: "stopped", queue: [] };
+    });
+    // Kept (best effort) so the failed session can be reopened.
+    await this.saveAndFree();
+    await this.ctx.storage.deleteAlarm();
   }
 
   /** One turn: setup if needed, the CLI exec, then commit + push. */
@@ -444,17 +2059,15 @@ export class RunSession {
     prompt: string,
     turn: number,
     signal: AbortSignal
-  ): Promise<void> {
+  ): Promise<"aborted" | "failed" | "ok"> {
     const state = this.load();
     if (!state) {
-      return;
+      return "ok";
     }
     let secretList: string[] = [];
     try {
       const secrets = await this.unseal(state);
-      const token = await this.harnessToken(state);
       secretList = secretsOf([
-        token,
         ...Object.values(secrets.env),
         ...(secrets.gitToken
           ? [secrets.gitToken, gitAuthHeader(secrets.gitToken)]
@@ -463,8 +2076,11 @@ export class RunSession {
       ]);
       await this.prepare(secrets, signal, secretList);
       if (signal.aborted) {
-        return;
+        return "aborted";
       }
+      // After setup: a Claude login refresh runs in this container.
+      const token = await this.harnessToken(state);
+      secretList = secretsOf([token, ...secretList]);
       const turnStart = await this.currentHead();
       const summary = await this.runCli(
         prompt,
@@ -475,7 +2091,7 @@ export class RunSession {
         secretList
       );
       if (signal.aborted) {
-        return;
+        return "aborted";
       }
       // Push with the latest git token (a follow-up may have sent a fresh
       // one while this turn ran); scrub it from the output too.
@@ -507,28 +2123,42 @@ export class RunSession {
           ? { error: clampHead(scrub(error, secretList), MAX_RUN_ERROR) }
           : {}),
       });
+      return summary.error ? "failed" : "ok";
     } catch (error) {
       if (signal.aborted) {
-        return;
+        return "aborted";
       }
-      const message =
-        error instanceof RunFailure
-          ? error.message
-          : `Run failed: ${errorMessage(error)}`;
-      if (!(error instanceof RunFailure)) {
-        logWarning(
-          "run turn failed:",
-          cleanLog(message, secretList, MAX_RUN_ERROR)
-        );
-      }
-      this.post(this.load() ?? state, {
-        event: "failed",
-        error: cleanLog(message, secretList, MAX_RUN_ERROR),
-      });
+      this.postTurnFailure(state, error, secretList);
+      return "failed";
     }
   }
 
+  /** A turn threw: `failed` with a transcript-safe message. */
+  private postTurnFailure(
+    state: SessionState,
+    error: unknown,
+    secretList: string[]
+  ): void {
+    const message =
+      error instanceof RunFailure
+        ? error.message
+        : `Run failed: ${errorMessage(error)}`;
+    if (!(error instanceof RunFailure)) {
+      logWarning(
+        "run turn failed:",
+        cleanLog(message, secretList, MAX_RUN_ERROR)
+      );
+    }
+    this.post(this.load() ?? state, {
+      event: "failed",
+      error: cleanLog(message, secretList, MAX_RUN_ERROR),
+    });
+  }
+
   private async harnessToken(state: SessionState): Promise<string> {
+    if (state.harnessId === "claude-code") {
+      return this.claudeTurnToken(state, Date.now() + CLAUDE_WAIT_MS);
+    }
     const vault = this.env.VAULT.getByName(userKey(state));
     const stored = await vault.readCredential(state, state.harnessId);
     if (!stored) {
@@ -537,6 +2167,74 @@ export class RunSession {
       );
     }
     return stored.plaintext;
+  }
+
+  /**
+   * The Claude access token for this turn (never the refresh token): the
+   * vault's current one, or, as the one refresher, a fresh one this
+   * container got from the CLI (claude-credential.ts). Waits while someone
+   * else refreshes.
+   */
+  private async claudeTurnToken(
+    state: SessionState,
+    deadline: number
+  ): Promise<string> {
+    const vault = this.vaultOf(state);
+    const lease = await vault.beginClaudeTurn(state);
+    if (lease.action === "use") {
+      return lease.token;
+    }
+    if (lease.action === "none") {
+      throw new RunFailure(
+        "Claude is not connected for this user. Connect it in Settings and try again."
+      );
+    }
+    if (lease.action === "expired") {
+      throw new RunFailure(CLAUDE_RECONNECT);
+    }
+    if (lease.action === "wait") {
+      if (Date.now() >= deadline) {
+        throw new RunFailure(
+          "Your Claude login is being refreshed. Try again in a minute."
+        );
+      }
+      await delay(CLAUDE_WAIT_POLL_MS);
+      return this.claudeTurnToken(state, deadline);
+    }
+    const rotated = await refreshClaudeInContainer(
+      getContainer(this.ctx),
+      lease.plaintext
+    ).catch((error: unknown) => {
+      logWarning("claude login refresh failed:", errorMessage(error));
+    });
+    await vault.finishClaudeRefresh(
+      state,
+      { credId: lease.credId, lockId: lease.lockId },
+      rotated
+        ? {
+            plaintext: rotated.plaintext,
+            account: {
+              ...(await vault.connection("claude-code")).account,
+              credentialKind: "full",
+              needsReconnect: undefined,
+            },
+          }
+        : undefined
+    );
+    if (rotated) {
+      return rotated.accessToken;
+    }
+    // The refresh failed: the old token while it lasts, else reconnect.
+    const old = parseStoredClaude(lease.plaintext);
+    const remaining =
+      old?.kind === "full" && old.expiresAt !== undefined
+        ? old.expiresAt - Date.now()
+        : 0;
+    if (old?.kind === "full" && remaining >= ACCESS_FLOOR_MS) {
+      return old.accessToken;
+    }
+    await vault.markClaudeNeedsReconnect();
+    throw new RunFailure(CLAUDE_RECONNECT);
   }
 
   /** Makes sure the container runs with the repo on the work branch. */
@@ -550,6 +2248,7 @@ export class RunSession {
     if (!state) {
       throw new RunFailure("The session is gone.");
     }
+    await this.ensureCredentialsGone(container);
     if (state.ready && container.running) {
       holdInMemory(container);
       return;
@@ -564,12 +2263,37 @@ export class RunSession {
     }
     const clean = (text: string): string =>
       cleanLog(text, secretList, LOG_TAIL);
-    await this.checkoutRepo(container, state, secrets, clean);
-    // A fresh container has no CLI history: the conversation starts over.
+    const resumed = state.suspendSnapshot
+      ? await this.restoreSessionSnapshot(
+          container,
+          state.suspendSnapshot,
+          clean
+        )
+      : false;
+    if (!resumed) {
+      await this.checkoutRepo(container, state, secrets, clean);
+    }
+    const keepConversation = resumed && state.suspendSnapshot?.transcripts;
+    // A fresh container has no CLI history unless the suspend saved it.
     const ready = this.update((current) => {
-      const { cliSessionId: _lost, cliCostUsd: _lostCost, ...rest } = current;
-      return { ...rest, ready: true };
+      const {
+        cliSessionId,
+        cliCostUsd,
+        suspendSnapshot: _restored,
+        ...rest
+      } = current;
+      return {
+        ...rest,
+        ready: true,
+        ...(keepConversation && cliSessionId ? { cliSessionId } : {}),
+        ...(keepConversation && cliCostUsd !== undefined ? { cliCostUsd } : {}),
+      };
     });
+    // Restored: drop it. A suspend that just began (it aborts first, then
+    // waits for this drain) writes its own snapshot to the same key.
+    if (state.suspendSnapshot && !signal.aborted) {
+      await this.deleteSessionSnapshot(state);
+    }
     if (ready && !ready.startedNotified) {
       this.update((current) => ({ ...current, startedNotified: true }));
       this.post(ready, { event: "started" });
@@ -623,6 +2347,35 @@ export class RunSession {
     }
   }
 
+  /**
+   * Unpacks a suspend's snapshot (work tree already on the work branch,
+   * transcript); false (clone + checkout instead) when missing or broken.
+   */
+  private async restoreSessionSnapshot(
+    container: Container,
+    snapshot: SuspendSnapshot,
+    clean: (text: string) => string
+  ): Promise<boolean> {
+    const object = await this.env.REPO_SNAPSHOTS.get(snapshot.key);
+    if (!object) {
+      logWarning("run session snapshot missing:", snapshot.key);
+      return false;
+    }
+    const result = await runWithTimeout(container, restoreCommand(), {
+      env: { HOME: AGENT_HOME },
+      stdin: object.body,
+      timeoutMs: RESTORE_TIMEOUT_MS,
+    });
+    if (result.timedOut || result.exitCode !== 0) {
+      logWarning(
+        `run session snapshot restore failed (exit ${result.exitCode}):`,
+        clean(result.stderr)
+      );
+      return false;
+    }
+    return true;
+  }
+
   /** Unpacks the snapshot; false (clone instead) when it is missing. */
   private async restoreSnapshot(
     container: Container,
@@ -671,6 +2424,12 @@ export class RunSession {
       parser.summary().cliSessionId ?? presetId;
     const batcher = createItemBatcher({
       send: async (items) => {
+        // The CLI took the prompt: its transcript has it now.
+        this.update((current) =>
+          current.inFlight && !current.inFlight.recorded
+            ? { ...current, inFlight: { ...current.inFlight, recorded: true } }
+            : current
+        );
         this.post(this.load() ?? state, {
           event: "items",
           items,

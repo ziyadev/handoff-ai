@@ -13,10 +13,17 @@ import {
   parseCommitOutput,
   parseHead,
   parseRunMessage,
+  parseRunResume,
   parseRunStart,
   parseRunStop,
+  parseRunSuspend,
+  parseTranscriptPaths,
   pushGitToken,
+  queueAfterSuspend,
   sessionRunnerName,
+  sessionSnapshotCommand,
+  sessionSnapshotKey,
+  transcriptPathsCommand,
   turnCostUsd,
 } from "../src/run-spec.ts";
 import {
@@ -632,5 +639,122 @@ describe("turn-end instructions", () => {
     expect(RUN_SYSTEM_PROMPT).toContain(
       "Only if the handoff tools aren't available"
     );
+  });
+});
+
+describe("suspend and resume", () => {
+  const ref = {
+    organizationId: "org_1",
+    userId: "user-1",
+    sessionId: "sess1",
+    runnerName: "session:sess1",
+  };
+
+  test("suspend and resume bodies use the session's runner", () => {
+    expect(parseRunSuspend(ref).ok).toBe(true);
+    expect(parseRunSuspend({ ...ref, runnerName: "session:other" }).ok).toBe(
+      false
+    );
+    expect(parseRunResume(ref).ok).toBe(true);
+    const fresh = parseRunResume({ ...ref, gitToken: GIT_TOKEN });
+    expect(fresh.ok && fresh.value.gitToken).toBe(GIT_TOKEN);
+    expect(parseRunResume({ ...ref, gitToken: "a b" }).ok).toBe(false);
+  });
+
+  test("one snapshot key per session, under the org", () => {
+    expect(sessionSnapshotKey(ref)).toBe(
+      "session-snapshots/v1/org_1/sess1.tar.zst"
+    );
+  });
+
+  test("only Claude Code transcripts are kept, by a safe id", () => {
+    const cmd = transcriptPathsCommand("claude-code", "abc-123");
+    expect(cmd?.at(-1)).toBe("abc-123");
+    expect(cmd?.join(" ")).not.toContain("credentials");
+    expect(transcriptPathsCommand("claude-code", undefined)).toBeUndefined();
+    expect(transcriptPathsCommand("claude-code", "../x")).toBeUndefined();
+    expect(transcriptPathsCommand("cursor", "abc-123")).toBeUndefined();
+  });
+
+  test("transcript paths stay inside .claude/projects", () => {
+    expect(
+      parseTranscriptPaths(
+        [
+          ".claude/projects/-home-agent-work/abc-123.jsonl",
+          ".claude/projects/-home-agent-work/abc-123",
+          ".claude/.credentials.json",
+          ".claude/projects/../x/abc.jsonl",
+          "",
+        ].join("\n")
+      )
+    ).toEqual([
+      ".claude/projects/-home-agent-work/abc-123.jsonl",
+      ".claude/projects/-home-agent-work/abc-123",
+    ]);
+  });
+
+  test("the snapshot tars the work tree plus the transcript args", () => {
+    const cmd = sessionSnapshotCommand([
+      ".claude/projects/-home-agent-work/abc-123.jsonl",
+    ]);
+    expect(cmd.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(cmd[2]).toContain("for d in work .cache");
+    expect(cmd.slice(3)).toEqual([
+      "snapshot",
+      ".claude/projects/-home-agent-work/abc-123.jsonl",
+    ]);
+  });
+});
+
+describe("queue after a suspend", () => {
+  const cut = { prompt: "Fix the bug", recorded: true };
+
+  test("no cut turn: the queue stays", () => {
+    expect(
+      queueAfterSuspend({
+        harnessId: "claude-code",
+        queue: ["next"],
+        transcriptsSaved: true,
+      })
+    ).toEqual(["next"]);
+  });
+
+  test("a turn the saved Claude transcript holds isn't re-run", () => {
+    expect(
+      queueAfterSuspend({
+        harnessId: "claude-code",
+        inFlight: cut,
+        queue: ["next"],
+        transcriptsSaved: true,
+      })
+    ).toEqual(["next"]);
+  });
+
+  test("cut before the CLI took it, without a transcript, or on another harness: re-queued first", () => {
+    const requeued = ["Fix the bug", "next"];
+    expect(
+      queueAfterSuspend({
+        harnessId: "claude-code",
+        inFlight: { ...cut, recorded: false },
+        queue: ["next"],
+        transcriptsSaved: true,
+      })
+    ).toEqual(requeued);
+    expect(
+      queueAfterSuspend({
+        harnessId: "claude-code",
+        inFlight: cut,
+        queue: ["next"],
+        transcriptsSaved: false,
+      })
+    ).toEqual(requeued);
+    expect(
+      queueAfterSuspend({
+        harnessId: "cursor",
+        inFlight: cut,
+        queue: ["next"],
+        transcriptsSaved: true,
+      })
+    ).toEqual(requeued);
   });
 });

@@ -6,6 +6,12 @@
  * connection test, later agent runs).
  */
 import { DurableObject } from "cloudflare:workers";
+import type { StoredClaude } from "./claude-credential.ts";
+import {
+  decideTurnCredential,
+  parseStoredClaude,
+  REFRESH_LOCK_MS,
+} from "./claude-credential.ts";
 import type { EncryptedRecord } from "./crypto.ts";
 import {
   decryptRecord,
@@ -14,7 +20,31 @@ import {
   importKek,
 } from "./crypto.ts";
 import type { Env } from "./env.ts";
-import type { Account, HarnessId, Owner } from "./types.ts";
+import type { Account, Owner, VaultProvider } from "./types.ts";
+import { RC_LEASE_KEY, REMOTE_CONTROL_PROVIDER } from "./types.ts";
+
+const CLAUDE = "claude-code";
+
+/** What a worker turn gets (`beginClaudeTurn`); never a refresh token. */
+export type ClaudeTurnLease =
+  | { action: "use"; token: string }
+  | { action: "wait" }
+  | { action: "expired" }
+  | { action: "none" }
+  | {
+      action: "refresh";
+      credId: string;
+      lockId: string;
+      /** The full login: only the refresher's container ever sees it. */
+      plaintext: string;
+    };
+
+/** The full claude.ai login Remote Control runs under, and where it lives. */
+export interface RemoteControlLogin {
+  credId: string;
+  plaintext: string;
+  provider: VaultProvider;
+}
 
 interface CredentialRow extends Record<string, SqlStorageValue> {
   account: string;
@@ -61,6 +91,11 @@ export class UserVault extends DurableObject<Env> {
         attempt_id TEXT NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS claude_refresh (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        lock_id TEXT NOT NULL,
+        until INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS credentials (
         provider TEXT PRIMARY KEY,
         cred_id TEXT NOT NULL,
@@ -75,8 +110,11 @@ export class UserVault extends DurableObject<Env> {
     `);
   }
 
-  /** Takes the per-user + harness login lock; false = another attempt holds it. */
-  acquireLogin(harnessId: HarnessId, attemptId: string, expiresAt: number) {
+  /**
+   * Takes a per-user lock (a harness login, the Remote Control login, or a
+   * running Remote Control lease); false = another holder has it.
+   */
+  acquireLogin(harnessId: string, attemptId: string, expiresAt: number) {
     const [holder] = this.ctx.storage.sql
       .exec<{ attempt_id: string; expires_at: number }>(
         "SELECT attempt_id, expires_at FROM logins WHERE harness_id = ?",
@@ -99,7 +137,7 @@ export class UserVault extends DurableObject<Env> {
     return true;
   }
 
-  releaseLogin(harnessId: HarnessId, attemptId: string): void {
+  releaseLogin(harnessId: string, attemptId: string): void {
     this.ctx.storage.sql.exec(
       "DELETE FROM logins WHERE harness_id = ? AND attempt_id = ?",
       harnessId,
@@ -110,7 +148,7 @@ export class UserVault extends DurableObject<Env> {
   /** Encrypts and stores a credential blob (Codex `auth.json`). */
   async storeCredential(
     owner: Owner,
-    provider: HarnessId,
+    provider: VaultProvider,
     plaintext: string,
     identity: Identity
   ): Promise<void> {
@@ -124,7 +162,7 @@ export class UserVault extends DurableObject<Env> {
    */
   async readCredential(
     owner: Owner,
-    provider: HarnessId
+    provider: VaultProvider
   ): Promise<StoredCredential | undefined> {
     const [row] = this.ctx.storage.sql
       .exec<SealedRow>(
@@ -163,7 +201,7 @@ export class UserVault extends DurableObject<Env> {
    */
   async replaceCredential(
     owner: Owner,
-    provider: HarnessId,
+    provider: VaultProvider,
     expectedCredId: string,
     plaintext: string,
     identity: Identity
@@ -176,7 +214,175 @@ export class UserVault extends DurableObject<Env> {
     return true;
   }
 
-  connection(provider: HarnessId): Connection {
+  /**
+   * `replaceCredential` that returns the new record id (undefined when a
+   * newer login or a disconnect replaced the expected one), so a caller
+   * writing back repeatedly can keep its compare-and-swap going.
+   */
+  async swapCredential(
+    owner: Owner,
+    provider: VaultProvider,
+    expectedCredId: string,
+    plaintext: string,
+    identity: Identity
+  ): Promise<string | undefined> {
+    const sealed = await this.seal(owner, provider, plaintext, identity);
+    if (this.currentCredId(provider) !== expectedCredId) {
+      return;
+    }
+    this.write(provider, sealed);
+    return sealed.credId;
+  }
+
+  /**
+   * The Claude credential for one worker turn (see claude-credential.ts):
+   * the current access token, or (to exactly one caller at a time, and
+   * never while Remote Control holds the user's lease) the full login to
+   * refresh, under a lock finished by `finishClaudeRefresh`.
+   */
+  async beginClaudeTurn(owner: Owner): Promise<ClaudeTurnLease> {
+    const stored = await this.readCredential(owner, CLAUDE);
+    const parsed = stored ? parseStoredClaude(stored.plaintext) : undefined;
+    if (!(stored && parsed)) {
+      return { action: "none" };
+    }
+    // Synchronous from here: the lock check and take can't interleave.
+    const now = Date.now();
+    const decision = decideTurnCredential({
+      stored: parsed,
+      now,
+      refreshing: this.refreshLockUntil() > now,
+      remoteControlActive: this.remoteControlLeaseUntil() > now,
+    });
+    if (decision.action !== "refresh") {
+      return decision;
+    }
+    const lockId = crypto.randomUUID();
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO claude_refresh (id, lock_id, until) VALUES (1, ?, ?)",
+      lockId,
+      now + REFRESH_LOCK_MS
+    );
+    return {
+      action: "refresh",
+      credId: stored.credId,
+      lockId,
+      plaintext: stored.plaintext,
+    };
+  }
+
+  /**
+   * Ends a refresh: the rotated login (if any) replaces the record it came
+   * from (compare-and-swap: a new login or a disconnect meanwhile wins),
+   * and the lock goes. Returns whether the login was written.
+   */
+  async finishClaudeRefresh(
+    owner: Owner,
+    refresh: { credId: string; lockId: string },
+    rotated?: { account: Account; plaintext: string }
+  ): Promise<boolean> {
+    const sealed = rotated
+      ? await this.seal(owner, CLAUDE, rotated.plaintext, {
+          account: rotated.account,
+        })
+      : undefined;
+    const holds = this.refreshLockId() === refresh.lockId;
+    // Written even if the lock lapsed: the CLI already rotated the refresh
+    // token, so the record it came from is dead without this write.
+    const written =
+      sealed !== undefined && this.currentCredId(CLAUDE) === refresh.credId;
+    if (written) {
+      this.write(CLAUDE, sealed);
+    }
+    if (holds) {
+      this.ctx.storage.sql.exec("DELETE FROM claude_refresh WHERE id = 1");
+    }
+    return written;
+  }
+
+  /** The Claude login is dead: Settings shows "reconnect". */
+  markClaudeNeedsReconnect(): void {
+    const { account } = this.connection(CLAUDE);
+    if (!account || account.needsReconnect) {
+      return;
+    }
+    this.ctx.storage.sql.exec(
+      "UPDATE credentials SET account = ? WHERE provider = ?",
+      JSON.stringify({ ...account, needsReconnect: true }),
+      CLAUDE
+    );
+  }
+
+  /**
+   * The full claude.ai login for Remote Control: the user's Claude
+   * credential when it is one, else a login from the earlier separate
+   * Remote Control sign-in. Undefined = only a setup-token (reconnect).
+   */
+  async remoteControlLogin(
+    owner: Owner
+  ): Promise<RemoteControlLogin | undefined> {
+    const main = await this.readCredential(owner, CLAUDE);
+    const parsed: StoredClaude | undefined = main
+      ? parseStoredClaude(main.plaintext)
+      : undefined;
+    if (main && parsed?.kind === "full") {
+      return { ...main, provider: CLAUDE };
+    }
+    const older = await this.readCredential(owner, REMOTE_CONTROL_PROVIDER);
+    return older ? { ...older, provider: REMOTE_CONTROL_PROVIDER } : undefined;
+  }
+
+  /** Whether a full login exists (metadata only, no decryption). */
+  hasRemoteControlLogin(): boolean {
+    const main = this.connection(CLAUDE);
+    return (
+      (main.connected && main.account?.credentialKind === "full") ||
+      this.connection(REMOTE_CONTROL_PROVIDER).connected
+    );
+  }
+
+  /**
+   * Takes the user's Remote Control lease (one run at a time), refused
+   * while a central refresh is rotating the login (the run would start on
+   * a refresh token about to die).
+   */
+  acquireRemoteControlLease(
+    sessionId: string,
+    until: number
+  ): "ok" | "busy" | "refreshing" {
+    if (this.refreshLockUntil() > Date.now()) {
+      return "refreshing";
+    }
+    return this.acquireLogin(RC_LEASE_KEY, sessionId, until) ? "ok" : "busy";
+  }
+
+  private refreshLockUntil(): number {
+    const [row] = this.ctx.storage.sql
+      .exec<{ until: number }>("SELECT until FROM claude_refresh WHERE id = 1")
+      .toArray();
+    return row?.until ?? 0;
+  }
+
+  private refreshLockId(): string | undefined {
+    const [row] = this.ctx.storage.sql
+      .exec<{ lock_id: string }>(
+        "SELECT lock_id FROM claude_refresh WHERE id = 1"
+      )
+      .toArray();
+    return row?.lock_id;
+  }
+
+  private remoteControlLeaseUntil(): number {
+    const [row] = this.ctx.storage.sql
+      .exec<{ expires_at: number }>(
+        "SELECT expires_at FROM logins WHERE harness_id = ?",
+        RC_LEASE_KEY
+      )
+      .toArray();
+    return row?.expires_at ?? 0;
+  }
+
+  connection(provider: VaultProvider): Connection {
     const [row] = this.ctx.storage.sql
       .exec<CredentialRow>(
         "SELECT account, fingerprint FROM credentials WHERE provider = ?",
@@ -189,14 +395,14 @@ export class UserVault extends DurableObject<Env> {
     return { connected: true, account: JSON.parse(row.account) as Account };
   }
 
-  deleteCredential(provider: HarnessId): void {
+  deleteCredential(provider: VaultProvider): void {
     this.ctx.storage.sql.exec(
       "DELETE FROM credentials WHERE provider = ?",
       provider
     );
   }
 
-  private currentCredId(provider: HarnessId): string | undefined {
+  private currentCredId(provider: VaultProvider): string | undefined {
     const [row] = this.ctx.storage.sql
       .exec<{ cred_id: string }>(
         "SELECT cred_id FROM credentials WHERE provider = ?",
@@ -208,7 +414,7 @@ export class UserVault extends DurableObject<Env> {
 
   private async seal(
     owner: Owner,
-    provider: HarnessId,
+    provider: VaultProvider,
     plaintext: string,
     identity: Identity
   ): Promise<Sealed> {
@@ -225,7 +431,7 @@ export class UserVault extends DurableObject<Env> {
   }
 
   /** Synchronous (no await), so a compare-and-swap check stays atomic. */
-  private write(provider: HarnessId, sealed: Sealed): void {
+  private write(provider: VaultProvider, sealed: Sealed): void {
     const { credId, record } = sealed;
     this.ctx.storage.sql.exec(
       `INSERT OR REPLACE INTO credentials

@@ -20,6 +20,25 @@ export type TokenHarnessId = (typeof TOKEN_HARNESS_IDS)[number];
 export const isTokenHarnessId = (id: string): id is TokenHarnessId =>
   (TOKEN_HARNESS_IDS as readonly string[]).includes(id);
 
+/**
+ * `UserVault` entry of the full-scope claude.ai login (`claude auth login`)
+ * Remote Control needs. Separate from the `claude-code` setup-token that
+ * `-p` workers use (that one is never touched by Remote Control).
+ */
+export const REMOTE_CONTROL_PROVIDER = "claude-remote-control";
+
+/**
+ * `UserVault` lock name of a running Remote Control (one per user): while
+ * it is held, that run's CLI refreshes the Claude login, nobody else.
+ */
+export const RC_LEASE_KEY = "remote-control-lease";
+
+/** What a `UserVault` credential row is keyed by. */
+export type VaultProvider = HarnessId | typeof REMOTE_CONTROL_PROVIDER;
+
+/** Login flavours: `setup-token` (default) or the full claude.ai login. */
+export type LoginMode = "remote-control" | "setup-token";
+
 export type AttemptStatus =
   | "starting"
   | "awaiting-user"
@@ -58,9 +77,15 @@ export interface ApiError {
 }
 
 export interface Account {
+  /** Claude: `full` = claude.ai login; absent = legacy setup-token. */
+  credentialKind?: "full";
   email?: string;
+  /** Remote Control login only: refresh token expiry (ms), when known. */
+  expiresAt?: number;
   /** Account name when the vendor has no email for us (GitHub login). */
   label?: string;
+  /** Claude: the login is dead (refresh failed, token expired). */
+  needsReconnect?: boolean;
   plan?: string;
 }
 
@@ -71,6 +96,8 @@ export interface Attempt {
   error?: ApiError;
   expiresAt: number;
   harnessId: HarnessId;
+  /** Absent = `setup-token`; `remote-control` = full claude.ai login. */
+  mode?: LoginMode;
   status: AttemptStatus;
   userCode?: string;
   verificationUrl?: string;

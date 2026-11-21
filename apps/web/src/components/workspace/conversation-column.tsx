@@ -1,28 +1,21 @@
 import { cn } from "cn";
-import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import { useCallback, useState } from "react";
-import { AgentAvatar } from "#/components/entity-avatars.tsx";
+import { RemoteControlPanel } from "#/components/sessions/remote-control.tsx";
 import type { ComposerDraft } from "#/components/sessions/session-drive.tsx";
 import {
   DriveComposer,
   IdleFooter,
+  RemoteLockedFooter,
 } from "#/components/sessions/session-drive.tsx";
+import {
+  driverFirstName,
+  isSelfDriver,
+} from "#/components/sessions/session-parts.tsx";
 import { TranscriptEmpty } from "#/components/sessions/session-sheet.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
-import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
-import { AvatarWithPip } from "#/components/thread/thread-parts.tsx";
-import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
-import { Button } from "#/components/ui/button.tsx";
-import { Kbd } from "#/components/ui/kbd.tsx";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "#/components/ui/tooltip.tsx";
 
-/** Toggles the conversation column (as `]` toggles the thread panel). */
-export const CONVERSATION_SHORTCUT = "]";
+import { isRemoteLive } from "#/lib/remote-control.ts";
 
 const TASK_CLAMP_CHARS = 140;
 
@@ -92,10 +85,36 @@ export const ConversationPanel = ({
 }: ConversationPanelProps) => {
   const selfDriving =
     sheetData.driver.kind === "human" && sheetData.driver.self;
+  const remote = sheetData.remote?.remoteControl;
+  const remoteLive = isRemoteLive(remote);
+  let footer = <IdleFooter onTakeOver={onTakeOver} session={sheetData} />;
+  if (remoteLive) {
+    footer = <RemoteLockedFooter onHandBack={onHandBack} session={sheetData} />;
+  } else if (selfDriving) {
+    footer = (
+      <DriveComposer
+        handBackLabel={handBackLabel}
+        onHandBack={onHandBack}
+        onSend={onSend}
+        prefill={draft}
+        session={sheetData}
+      />
+    );
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {sheetData.task ? (
         <PinnedTask task={sheetData.task} threadKey={sheetData.thread?.key} />
+      ) : null}
+      {remote && sheetData.sessionId ? (
+        <RemoteControlPanel
+          agent={sheetData.agent}
+          className="px-4"
+          mine={isSelfDriver(sheetData.driver)}
+          owner={driverFirstName(sheetData.driver)}
+          remote={remote}
+          sessionId={sheetData.sessionId}
+        />
       ) : null}
       <SessionTranscript
         authors={sheetData.authors}
@@ -106,115 +125,7 @@ export const ConversationPanel = ({
         live={sheetData.live}
         sessionId={sheetData.sessionId}
       />
-      <div className="shrink-0 border-t p-3">
-        {selfDriving ? (
-          <DriveComposer
-            handBackLabel={handBackLabel}
-            onHandBack={onHandBack}
-            onSend={onSend}
-            prefill={draft}
-            session={sheetData}
-          />
-        ) : (
-          <IdleFooter onTakeOver={onTakeOver} session={sheetData} />
-        )}
-      </div>
+      <div className="shrink-0 border-t p-3">{footer}</div>
     </div>
-  );
-};
-
-const ShortcutTip = ({ label }: { label: string }) => (
-  <span className="flex items-center gap-1.5">
-    {label} <Kbd>{CONVERSATION_SHORTCUT}</Kbd>
-  </span>
-);
-
-/** Left column of the workspace: resizable (320–480), `]` collapses it to a 52px rail. */
-export const useConversationColumn = () =>
-  usePanelWidth<HTMLElement>({
-    storageKey: "handoff:ws-conv",
-    defaultWidth: 360,
-    minWidth: 320,
-    maxWidth: () => 480,
-    railWidth: 52,
-    snapWidth: 240,
-    side: "left",
-  });
-
-type ColumnState = ReturnType<typeof useConversationColumn>;
-
-export const ConversationColumn = ({
-  column,
-  ...panel
-}: ConversationPanelProps & { column: ColumnState }) => {
-  const { sheetData: session } = panel;
-  const expand = useCallback(() => column.setCollapsed(false), [column]);
-  const collapse = useCallback(() => column.setCollapsed(true), [column]);
-
-  return (
-    <aside
-      aria-label="Conversation"
-      className={cn(
-        "bg-background relative flex w-(--panel-w) shrink-0 flex-col border-r max-sm:hidden",
-        column.animate &&
-          "transition-[width] duration-140 ease-[cubic-bezier(0.23,1,0.32,1)]"
-      )}
-      ref={column.containerRef}
-      style={column.style}
-    >
-      <PanelResizeHandle
-        className="-right-1 left-auto"
-        handleProps={column.handleProps}
-        label="Resize conversation"
-      />
-      {column.collapsed ? (
-        <div className="flex flex-col items-center gap-3 py-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="Show conversation"
-                onClick={expand}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <PanelLeftOpenIcon />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              <ShortcutTip label="Show conversation" />
-            </TooltipContent>
-          </Tooltip>
-          <AvatarWithPip label={session.state.label} tone={session.state.tone}>
-            <AgentAvatar harness={session.harness} size={24} />
-          </AvatarWithPip>
-        </div>
-      ) : (
-        <>
-          <div className="flex h-9 shrink-0 items-center gap-2 border-b pr-1.5 pl-4">
-            <h2 className="text-sm font-medium">Conversation</h2>
-            <span className="text-fg-3 text-2xs font-medium tabular-nums">
-              {session.transcript.length}
-            </span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="Hide conversation"
-                  className="ml-auto"
-                  onClick={collapse}
-                  size="icon-sm"
-                  variant="ghost"
-                >
-                  <PanelLeftCloseIcon />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                <ShortcutTip label="Hide conversation" />
-              </TooltipContent>
-            </Tooltip>
-          </div>
-          <ConversationPanel {...panel} />
-        </>
-      )}
-    </aside>
   );
 };

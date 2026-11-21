@@ -17,6 +17,7 @@ import {
   formatRelative,
   Spinner,
 } from "#/components/harnesses/harness-ui.tsx";
+import { RemoteControlStatus } from "#/components/harnesses/remote-control-settings.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import {
   Alert,
@@ -293,6 +294,9 @@ export const ConnectedPanel = ({
           <UsageStrip usage={connection.usage} />
         </div>
       ) : null}
+      {harness.id === "claude-code" ? (
+        <RemoteControlStatus onReconnect={onReconnect} />
+      ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
         <Button disabled={testing} onClick={test} variant="secondary">
           {testing ? <Spinner /> : <ActivityIcon />}
@@ -305,7 +309,7 @@ export const ConnectedPanel = ({
         <span className="ml-auto max-sm:ml-0">
           <ConfirmAction
             confirmLabel="Disconnect"
-            description={`Threads assigned to ${harness.name} stop picking up work, and its stored token is deleted from Handoff. You can reconnect at any time.`}
+            description={`Threads assigned to ${harness.name} stop picking up work, and its stored credentials are deleted from Handoff.${harness.id === "claude-code" ? " Your running Continue in Claude sessions end too." : ""} You can reconnect at any time.`}
             onConfirm={disconnect}
             title={`Disconnect ${harness.name}?`}
             triggerLabel="Disconnect"

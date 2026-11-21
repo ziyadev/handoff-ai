@@ -12,13 +12,11 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
-import type { WorkspaceSearch } from "#/components/workspace/types.ts";
 import { harnessIconId } from "#/lib/models.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
 import { sessionDisplay } from "#/lib/sessions.ts";
 
 interface SessionSwitcherProps {
-  search: WorkspaceSearch;
   session: SessionSummary;
   /** Every session of the same thread (the current one included). */
   siblings: SessionSummary[];
@@ -26,10 +24,9 @@ interface SessionSwitcherProps {
 
 /**
  * The current session as a pill (agent, harness, state); the menu lists every
- * session in the same thread and switches while keeping the tab.
+ * session in the same thread and switches.
  */
 export const SessionSwitcher = ({
-  search,
   session,
   siblings,
 }: SessionSwitcherProps) => (
@@ -65,7 +62,6 @@ export const SessionSwitcher = ({
               aria-current={current ? "page" : undefined}
               className="[--pip-ring:var(--popover)] data-[highlighted]:[--pip-ring:var(--surface-2)]"
               params={{ sessionId: item.id }}
-              search={{ tab: search.tab }}
               to="/sessions/$sessionId"
             >
               <AvatarWithPip label={display.label} tone={display.tone}>
