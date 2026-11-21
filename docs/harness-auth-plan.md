@@ -2,6 +2,8 @@
 
 Handoff doc for a fresh Claude Code session. Read top to bottom before doing anything. No secrets live in this file.
 
+**Current model (2026-11-21): section 9, "Single-token model".** Claude, GitHub Copilot and Cursor each connect with one static token; Codex is parked. Sections 2-7 describe how Phase 1 got there (per-user Claude container login, Codex device code) and are kept as history; where they disagree with section 9, section 9 wins.
+
 Visual explainer: https://claude.ai/artifact/31gBLMLMKkyGtz65TwdTFY
 
 ## 0. How to work
@@ -31,6 +33,8 @@ Visual explainer: https://claude.ai/artifact/31gBLMLMKkyGtz65TwdTFY
 
 ### Claude
 
+> Superseded by section 9 (single-token model). The bullets below are the Phase 1 history.
+
 - Anthropic legal (https://code.claude.com/docs/en/legal-and-compliance) forbids third parties to "collect, store, or intermediate Claude.ai credentials". It allows an end user to sign in to the unmodified Claude Code binary with their own subscription in hosted sandboxes (Commercial Terms).
 - Precedents:
   - Threadlines added `setup-token` capture in https://github.com/Threadlines/threadlines/pull/108 and removed it in https://github.com/Threadlines/threadlines/pull/826; it now only runs `claude auth login` in the user's container.
@@ -45,6 +49,8 @@ Visual explainer: https://claude.ai/artifact/31gBLMLMKkyGtz65TwdTFY
 - Still email Anthropic sales to confirm.
 
 ### Codex
+
+> Parked (coming soon) since 2026-11-21, see section 9.
 
 - ChatGPT device-code login via `codex app-server` (JSON-RPC over stdio, no PTY): `account/login/start` `{ type: "chatgptDeviceCode" }`. Don't scrape `codex login --device-auth` stdout (section 5 keeps it for reference).
 - OpenAI docs label ChatGPT auth in CI as "advanced, trusted private" and recommend API keys for automation. "Sign in with ChatGPT" for hosted commercial apps is waitlisted: https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt. Gray area; the user accepted it.
@@ -177,7 +183,7 @@ Unverified details: the `dockerfile` option; whether `alchemy dev` needs a Cloud
   - Paste prompt: `/Paste code here( if prompted)?/i`
   - Error: `/OAuth error:\s*(.+)/`, followed by "Press Enter to retry" (retry = new URL / new PKCE).
 - **Success (`auth login`):** "Login successful", then verify with `claude auth status` (JSON; exit 0 = logged in; fields `loggedIn`, `authMethod` = `"claude.ai"`, `loginExpiresAt`; email/org only present for claude.ai logins).
-- `setup-token` success text is "Your OAuth token (valid for 1 year):" + token `/sk-ant-oat\d+-[A-Za-z0-9_-]{20,}/`. **NOT used** (policy).
+- `setup-token` success text is "Your OAuth token (valid for 1 year):" + token `/sk-ant-oat\d+-[A-Za-z0-9_-]{20,}/`. Used since the single-token model (section 9).
 - **Paste format** must be `<code>#<state>`. The CLI rejects input without `#` ("That doesn't look like the full code..."). Validate in the UI: trim, strip control chars, require `#`.
 - **Submitting:** write the code, wait ~300ms, write `\r` (or bracketed paste `\x1b[200~...\x1b[201~\r`). State and PKCE are per-process, so the paste must go back into the **same PTY**.
 - The paste prompt shows immediately when there's no `DISPLAY` on Linux. The flow starts automatically.
@@ -299,3 +305,37 @@ Unverified details: the `dockerfile` option; whether `alchemy dev` needs a Cloud
 - Alchemy v2 beta, DO container scheduling beta, and the Sandbox/Container class churn. Pin every version.
 - Containers can restart without notice; disk is ephemeral.
 - Plan limits are shared with the user's own usage of Claude/ChatGPT.
+
+## 9. Single-token model (2026-11-21, user approved)
+
+### What
+
+Every task runs in its own container. The user connects each harness **once** with **one static token**; it is stored encrypted per user in `UserVault` (same KEK/DEK AES-256-GCM envelope, AAD `{ v, orgId, userId, provider: <harnessId>, credId }`) and injected as an env var into each task container. Nothing refreshes, so parallel containers are safe. Contract details: `docs/harness-auth-contract.md`.
+
+| Harness                                        | Token                                                                                                                                              | Env var                   | How the user gets it                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude (`claude-code`, UI name "Claude Agent") | `claude setup-token` output: 1 year, scope `user:inference`                                                                                        | `CLAUDE_CODE_OAUTH_TOKEN` | In-app "Sign in with Claude" (the Worker runs `claude setup-token` in a throwaway container, same paste-code screens as section 5, captures the token from the PTY, encrypts it at once, destroys the container), or "Paste a token" (user runs `claude setup-token` on their own machine) |
+| GitHub Copilot CLI (`github-copilot`)          | Fine-grained PAT of the user's own account with the account permission "Copilot Requests" (classic `ghp_` tokens are not supported by Copilot CLI) | `COPILOT_GITHUB_TOKEN`    | https://github.com/settings/personal-access-tokens/new (our link pre-fills name, 1-year expiry and `copilot_requests=write`)                                                                                                                                                               |
+| Cursor CLI (`cursor`)                          | Cursor user API key                                                                                                                                | `CURSOR_API_KEY`          | https://cursor.com/dashboard/api                                                                                                                                                                                                                                                           |
+
+Connecting (paste) sends one real prompt (`Reply with exactly: HANDOFF_OK`) with the token in a fresh container and stores the token only if it passes (or is only rate limited). "Test connection" does the same with the stored token. Pinned CLIs in `packages/runtime/container/Dockerfile`: Claude Code 2.1.329, `@github/copilot` 1.0.114, Cursor CLI `2026.11.19-f005e9d` (the package `cursor.com/install` downloads, checked against its SHA-256), Codex 0.171.0 (parked).
+
+### Why
+
+`docs/auth-experiments.md`: a Claude interactive login copied into parallel containers breaks as soon as one copy refreshes (the old access token dies at once and the other copies' refresh tokens are rejected, L6/S4). Serializing Claude runs per user (the old `ClaudeHome` container) avoids that but rules out parallel tasks. `claude setup-token` tokens don't refresh at all, and Copilot PATs and Cursor API keys are static by design, so "one token, many containers" has no race. It also removes the per-user long-lived container and the R2 home persistence: `ClaudeHome` and `home-store.ts` are deleted; the `CLAUDE_HOMES` bucket binding stays only so old archives can be deleted (`legacy-home.ts`; Claude disconnect, a new Claude token, and the one-off `harnessCleanup.switchToTokens`). Remove the binding once every deployment ran the switch.
+
+### Policy note (deliberate decision, confirm with Anthropic)
+
+Anthropic's terms say third parties may not "collect, store, or intermediate" Claude.ai credentials. A `setup-token` token is such a credential and we store it (encrypted) and inject it into containers we run. The user knows this wording and accepts it as a **deliberate decision**; it is not assumed to be compliant. It stays a **launch blocker until Anthropic confirms in writing** (email Anthropic before launch; also ask whether in-app `setup-token` capture is acceptable or only user-pasted tokens). Precedent going the other way: Threadlines removed `setup-token` capture (section 3). Mitigations: inference-only scope, encrypted at rest with a per-record key, never logged (redaction + exact-token scrubbing), never sent to Convex or the browser after it is pasted, deleted on disconnect and workspace deletion. Don't call it "Claude Code" in marketing-style UI copy ("Claude Agent").
+
+GitHub and Cursor document env-var tokens for CI and headless use (https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli, https://cursor.com/docs/cli/reference/authentication); usage counts against the user's own plan.
+
+### Codex: parked
+
+Codex is `availability: "coming-soon"` in the catalog, its connect flow is hidden, no public Convex function accepts `codex`, and the Worker answers `400 parked` except for status/disconnect. The user's existing Codex connection was disconnected by `harnessCleanup.switchToTokens` (encrypted `auth.json` deleted from `UserVault`, Convex row deleted). The runtime code (`codex.ts`, `codex-probe.ts`, the `LoginSession` device-code driver) stays in the repo, unreachable. Why parked rather than switched: Codex has no static subscription token; ChatGPT logins refresh. The experiments show per-task copies of `auth.json` do work for Codex (10-day access tokens, a grace window on rotated refresh tokens, no family revocation; C1-C13), so it can come back with "newest-copy handout + compare-and-swap write-back" (`auth-experiments.md`, rules 1-4). To revisit.
+
+### Verified locally (2026-11-21)
+
+- Worker: shape checks reject malformed tokens with 400 `invalid_token` before any container; well-shaped fake tokens are rejected by the vendors through the real CLIs (`invalid_token`: Claude "401 OAuth access token is invalid", GitHub "Bad credentials" from `/user`, Cursor "The provided API key is invalid") and nothing is stored; codex answers `parked`; `claude setup-token` in-app: authorize URL in ~1 s, a wrong code gives `invalid_code` with a new URL; cancel destroys the container.
+- Convex `harnessCleanup.switchToTokens` removed the old Claude and Codex rows (2/2) and their runtime credentials; the R2 bucket holds no Claude home any more.
+- Real tokens: see the E2E results in this section once the user has connected (`bun run test:e2e:harness`, 2 runs + 5 parallel runs per harness + negatives).

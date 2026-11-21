@@ -1,17 +1,32 @@
-# Harness auth contract (Phase 1)
+# Harness auth contract
 
 Shared interface between `packages/runtime` (Worker), `packages/backend` (Convex) and `apps/web`.
-Built in parallel; change it only by updating this file. Background: `docs/harness-auth-plan.md`.
+Change it only by updating this file. Background and decisions: `docs/harness-auth-plan.md` (section 9, "Single-token model").
 
-Harness ids: `claude-code`, `codex` (same as `apps/web/src/lib/harness-catalog.ts`).
+Harness ids (same as `apps/web/src/lib/harness-catalog.ts`):
 
-## Attempt status
+- Live: `claude-code`, `github-copilot`, `cursor`. Each is connected once with **one static token**.
+- Parked: `codex` (coming soon). Stored rows may still carry it; no public Convex function accepts it, and the Worker answers `400 parked` to anything but `/connection/status` and `/connection/disconnect` for it.
+
+## Single-token model
+
+| Harness          | Token                                                                             | Shape check (Convex and Worker)                                | Injected as               |
+| ---------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------- |
+| `claude-code`    | `claude setup-token` output (1 year, inference only), in-app or pasted            | `^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$`                           | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `github-copilot` | Fine-grained PAT of the user's own account with the "Copilot Requests" permission | `^github_pat_[A-Za-z0-9_]{20,}$` (`ghp_` gets its own message) | `COPILOT_GITHUB_TOKEN`    |
+| `cursor`         | Cursor user API key (dashboard, API Keys)                                         | `^[A-Za-z0-9_-]{20,}$`, not another vendor's prefix            | `CURSOR_API_KEY`          |
+
+- Pasted tokens are cleaned first (whitespace and control characters removed), max 512 chars. Error messages never echo the token.
+- The token is stored only in the Worker: encrypted in the user's `UserVault` (`provider` = harness id, per-record DEK wrapped by `CRED_KEY`, AAD `{ v, orgId, userId, provider, credId }`). It passes through a Convex action on its way there (web -> Convex -> Worker) but Convex never stores, logs or returns it. Worker logs go through `redact()` (Claude, GitHub, Cursor token shapes, JWTs) and anything a run sends back is also scrubbed of the exact token it used.
+- Every run (today: the connection test; later: agent tasks) gets a **fresh container** (`TaskRunner` DO, random name) with the token as an env var on the exec, and every other credential var (`ANTHROPIC_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, ...) unset. The container is destroyed afterwards. Tokens don't refresh, so any number of containers can use one token at once.
+
+## Attempt status (in-app Claude sign-in only)
 
 `"starting" | "awaiting-user" | "verifying" | "connected" | "error" | "expired" | "cancelled"`
 
-- `awaiting-user`: Codex has `verificationUrl` + `userCode`; Claude has `authorizeUrl` and waits for the pasted code.
-- `verifying`: Claude code submitted / Codex approved, CLI is finishing and status is being checked.
-- Terminal: `connected`, `error`, `expired`, `cancelled`.
+- `awaiting-user`: `authorizeUrl` is set; waiting for the pasted `<code>#<state>`.
+- `verifying`: code submitted; the CLI is exchanging it for the token.
+- Terminal: `connected` (the token is already encrypted in the vault), `error`, `expired`, `cancelled`.
 
 ## Worker HTTP API (`packages/runtime`)
 
@@ -20,61 +35,81 @@ Every body carries `{ userId, organizationId }` derived server-side by Convex. R
 
 | Method | Path                       | Body                                               | Response                  |
 | ------ | -------------------------- | -------------------------------------------------- | ------------------------- |
-| POST   | `/login/start`             | `{ userId, organizationId, harnessId, attemptId }` | `Attempt`                 |
+| POST   | `/login/start`             | `{ userId, organizationId, harnessId, attemptId }` | `Attempt` (Claude only)   |
 | GET    | `/login/:attemptId`        | (none)                                             | `Attempt`                 |
-| POST   | `/login/:attemptId/code`   | `{ userId, organizationId, code }`                 | `Attempt` (Claude only)   |
+| POST   | `/login/:attemptId/code`   | `{ userId, organizationId, code }`                 | `Attempt`                 |
 | POST   | `/login/:attemptId/cancel` | `{ userId, organizationId }`                       | `Attempt`                 |
+| POST   | `/connection/token`        | `{ userId, organizationId, harnessId, token }`     | `TokenConnect`            |
 | POST   | `/connection/status`       | `{ userId, organizationId, harnessId }`            | `{ connected, account? }` |
-| POST   | `/connection/disconnect`   | `{ userId, organizationId, harnessId }`            | `{ ok: true }`            |
 | POST   | `/connection/test`         | `{ userId, organizationId, harnessId }`            | `ConnectionTest`          |
-| POST   | `/connection/restart`      | `{ userId, organizationId, harnessId }`            | `{ ok: true }`            |
+| POST   | `/connection/disconnect`   | `{ userId, organizationId, harnessId }`            | `{ ok: true }`            |
 
-`attemptId` is generated by Convex (the `harnessLoginAttempts` document id). The `LoginSession` DO is addressed by `attemptId`; the `UserVault` DO by `${organizationId}:${userId}`.
+`attemptId` is generated by Convex (the `harnessLoginAttempts` document id). The `LoginSession` DO is addressed by `attemptId`, the `UserVault` DO by `${organizationId}:${userId}`, a `TaskRunner` by `run:<harnessId>:<uuid>` (one per run).
 
 ```ts
+type Account = { email?: string; label?: string; plan?: string }; // label: e.g. the GitHub login
+
 type Attempt = {
   attemptId: string;
-  harnessId: "claude-code" | "codex";
+  harnessId: "claude-code";
   status: AttemptStatus;
   expiresAt: number; // ms epoch
-  verificationUrl?: string; // codex
-  userCode?: string; // codex
-  authorizeUrl?: string; // claude
-  account?: { email?: string; plan?: string };
+  authorizeUrl?: string;
+  account?: Account;
   error?: { code: string; message: string };
 };
-```
 
-`/connection/test` sends one tiny real prompt (`Reply with exactly: HANDOFF_OK`) through the user's own login with the unmodified CLI and answers 200 with the verdict (a failed prompt is `ok: false`, not an HTTP error):
-
-- Claude: `claude -p "<prompt>" --max-turns 1 --model haiku --tools "" --output-format json --no-session-persistence` in the user's `ClaudeHome` container, same env rules as login (`HOME`/`CLAUDE_CONFIG_DIR` = the user's home, `ANTHROPIC_API_KEY` etc. unset). It boots a container only when a saved home exists (no home = `not_logged_in`), and saves the home again after the run. One Claude operation at a time per user.
-- Codex: in a fresh container (the `LoginSession` instance named `probe:codex:${organizationId}:${userId}`, so one at a time per user), restore the decrypted `auth.json` into `CODEX_HOME`, run `codex exec --skip-git-repo-check --ephemeral --sandbox read-only --json` (`model_reasoning_effort="low"`), then ALWAYS encrypt the possibly refreshed `auth.json` back into `UserVault` (compare-and-swap: a newer login wins), then destroy the container. No vault record = `not_logged_in`.
-- The CLI gets 90s (`timeout` after that). Passes when the reply contains `HANDOFF_OK`.
-
-`/connection/status` for Claude restores the saved home into a fresh container when needed (so it never reports a stopped container as logged out).
-
-`/connection/restart` destroys the user's Claude container without saving (like a crash, eviction or deploy); the next use restores the saved home. Codex: no-op (every Codex run gets a fresh container). Used by the e2e persistence test.
-
-Claude home persistence: after a successful login and after every run, the Worker archives `/home/claude/.claude` (gzipped tar, made inside the container) and stores it encrypted in R2 (`CLAUDE_HOMES`, key `claude-home/v1/<org>/<user>.json`, same envelope scheme as `UserVault`, AAD `{ v, orgId, userId, provider: "claude-home", credId }`). A fresh container gets it restored before any `claude` exec. The archive is opaque bytes: never parsed, logged or sent to Convex. `/connection/disconnect` deletes it (and logs out + destroys the container); deleting a workspace makes Convex call `/connection/disconnect` for every member with a connection or login attempt there.
-
-```ts
 type ConnectionTest = {
   ok: boolean;
   reply?: string; // what the CLI answered (redacted, max 300 chars)
   durationMs: number;
-  account?: { email?: string; plan?: string };
+  account?: Account;
   error?: {
-    code: "not_logged_in" | "rate_limited" | "timeout" | "internal";
+    code:
+      | "not_logged_in"
+      | "invalid_token"
+      | "forbidden"
+      | "rate_limited"
+      | "timeout"
+      | "internal";
     message: string;
   };
 };
+
+type TokenConnect = {
+  connected: boolean; // true = stored
+  account?: Account;
+  test: ConnectionTest; // the prompt that validated it
+};
 ```
 
-Error codes worth handling in the UI: `device_code_disabled` (Codex: "Enable device code login in your ChatGPT security settings"), `invalid_code` (Claude paste without `#`, or rejected by the CLI; user may retry while still `awaiting-user`), `timeout`, `busy` (another login for the same user + harness is running), `internal`; from `/connection/test` also `not_logged_in` (reconnect) and `rate_limited` (the plan's usage limit).
+### In-app Claude sign-in (`/login/*`)
+
+`LoginSession` starts its own throwaway container and drives `claude setup-token` (Claude Code 2.1.329) in a PTY (cols 500; `TERM=xterm-256color`, `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, credential vars unset). The authorize URL (`scope=user:inference`) is read from the OSC 8 hyperlink. The pasted `<code>#<state>` is typed into the same PTY, 300 ms pause, `\r`. On `Your OAuth token (valid for 1 year):` the token (`sk-ant-oat\d+-...`, only accepted once followed by a non-token character) is encrypted into `UserVault` right away, any legacy Claude home archive is deleted, the attempt becomes `connected` and the container is destroyed. `OAuth error: <reason>` means a rejected code: the process is replaced (PKCE is per process) and the attempt goes back to `awaiting-user` with a new `authorizeUrl` and `error.code = "invalid_code"`. Attempts expire after 15 minutes. One open sign-in per user (`busy`).
+
+### `/connection/token`
+
+Shape check (400 `invalid_token` if it fails, before anything runs); for Copilot also `GET https://api.github.com/user` with the token (401 = `invalid_token` without starting a container; the login becomes `account.label`). Then the test prompt below in a fresh container. The token is stored only if the test passes, or fails with `rate_limited` (the token works; the plan is just out of usage). A rejected token answers 200 with `connected: false` and the test's error; nothing is stored and an existing token is kept.
+
+### `/connection/test`
+
+One tiny real prompt, `Reply with exactly: HANDOFF_OK`, with the stored token, in a fresh container; passes when the reply contains `HANDOFF_OK`. The CLI gets 90 s (`timeout` after that). No stored token = `not_logged_in` (no container is started).
+
+- Claude: `claude -p "<prompt>" --max-turns 1 --model haiku --tools "" --output-format json --no-session-persistence`.
+- GitHub Copilot (CLI 1.0.114): `copilot -p "<prompt>" --silent --no-color --no-ask-user --no-auto-update --no-custom-instructions --disable-builtin-mcps` (stdout is only the answer; errors on stderr with a non-zero exit).
+- Cursor (CLI 2026.11.19-f005e9d): `cursor-agent --print --output-format json --mode ask --trust "<prompt>"`, then `cursor-agent status --format json` for the account email.
+
+Failures are mapped from the CLI output: 401 / "OAuth access token is invalid" / "Bad credentials" / "API key is invalid" -> `invalid_token`; 403 / no Copilot access / subscription required -> `forbidden`; 429 / usage limit -> `rate_limited`; else `internal`.
+
+### `/connection/status` and `/connection/disconnect`
+
+Status is metadata only (a stored token = `connected`, plus the stored account); it starts no container. Disconnect deletes the stored token (and for Claude any legacy home archive in R2); it doesn't revoke the token at the vendor. Deleting a workspace makes Convex call `/connection/disconnect` for every harness of every member with a connection or attempt there.
+
+Error codes worth handling in the UI: `invalid_token` (rejected token: paste a new one), `forbidden` (no subscription / org policy), `rate_limited`, `timeout`, `invalid_code` (Claude paste without `#` or rejected), `busy`, `parked`, `internal`; from `/connection/test` also `not_logged_in`.
 
 ## Worker -> Convex callback
 
-On every status change the Worker POSTs to the Convex site URL `POST /harness/callback` (`httpAction` in `packages/backend/convex/http.ts`) with the same bearer secret and body `{ userId, organizationId, ...Attempt }`. Convex updates the attempt row and, on `connected`, upserts the connection row. The Worker needs `CONVEX_SITE_URL` (env/config) for this.
+On every attempt status change the Worker POSTs to the Convex site URL `POST /harness/callback` (`httpAction` in `packages/backend/convex/http.ts`) with the same bearer secret and body `{ userId, organizationId, ...Attempt }`. Convex updates the attempt row and, on `connected`, upserts the connection row. The Worker needs `CONVEX_SITE_URL` (env/config) for this. Attempts never carry the token.
 
 ## Base URLs
 
@@ -83,22 +118,24 @@ On every status change the Worker POSTs to the Convex site URL `POST /harness/ca
 | Local dev (`bun run dev`) | `http://localhost:1337` (`alchemy dev`) | `http://127.0.0.1:3211` (local Convex deployment) |
 | Deployed                  | the deployed Worker's https URL         | `https://<deployment>.convex.site`                |
 
-Plain http is fine for these two origins (both sides only use them as configured base URLs). Vendor URLs in an `Attempt` (`verificationUrl`, `authorizeUrl`) must be https; Convex rejects an attempt carrying anything else.
+Plain http is fine for these two origins (both sides only use them as configured base URLs). `authorizeUrl` in an `Attempt` must be https; Convex rejects an attempt carrying anything else.
 
 ## Convex API (`packages/backend/convex/harnesses.ts`)
 
 Tables (metadata only, never tokens):
 
-- `harnessConnections`: `organizationId, userId, harnessId, status ("connected" | "disconnected" | "error"), accountEmail?, plan?, connectedAt, lastCheckedAt, health ("ok" | "degraded" | "failing")`, index by org+user+harness.
-- `harnessLoginAttempts`: `organizationId, userId, harnessId, status, verificationUrl?, userCode?, authorizeUrl?, expiresAt, error?, createdAt, updatedAt`.
+- `harnessConnections`: `organizationId, userId, harnessId, status ("connected" | "disconnected" | "error"), accountEmail?, accountLabel?, plan?, connectedAt, lastCheckedAt, health ("ok" | "degraded" | "failing")`, index by org+user+harness.
+- `harnessLoginAttempts`: `organizationId, userId, harnessId, status, authorizeUrl?, expiresAt, error?, createdAt, updatedAt` (plus the parked Codex fields `verificationUrl?`, `userCode?`).
 
-Functions (all require an active workspace member; mutating ones require `harness:manage` where the plan's permission model applies):
+Functions (all require an active workspace member acting on their own harnesses; public ones take only live harness ids):
 
 - `query harnesses.connections({})` -> connection rows for the viewer in the active org.
-- `action harnesses.startLogin({ harnessId })` -> `{ attemptId }` (creates the row, calls `/login/start`, rate limited).
-- `query harnesses.loginAttempt({ attemptId })` -> attempt row (viewer's own only); the web polls this via `watchQuery`.
-- `action harnesses.submitClaudeCode({ attemptId, code })` -> void (validate: trim, strip control chars, require `#`).
+- `action harnesses.connectWithToken({ harnessId, token })` -> `{ connected, account?, test }` (shape check first, rate limited `harnessTokenSubmit`; on `connected` upserts the row with `connectedAt`, account fields and the test's health).
+- `action harnesses.startLogin({ harnessId: "claude-code" })` -> `{ attemptId }` (creates the row, calls `/login/start`, rate limited).
+- `query harnesses.loginAttempt({ attemptId })` -> attempt row (viewer's own only); the web watches it via `watchQuery`.
+- `action harnesses.submitClaudeCode({ attemptId, code })` -> void (trim, strip control chars, require `#`).
 - `action harnesses.cancelLogin({ attemptId })` -> void.
 - `action harnesses.disconnect({ harnessId })` -> void.
-- `action harnesses.refreshConnections({})` -> null (calls `/connection/status` for the viewer's rows not checked in the last minute; a lost login turns a `connected` row into `error`/`failing`, which the web shows as "Authorization expired" + Reconnect; an unreachable Worker changes nothing). The web calls it when the harnesses page opens.
-- `action harnesses.testConnection({ harnessId })` -> `{ ok, account?, reply?, durationMs?, error? }` (calls `/connection/test`, rate limited; updates `lastCheckedAt`/health: pass = `connected`/`ok`, `not_logged_in` = `error`/`failing`, anything else = `degraded` with the status kept).
+- `action harnesses.testConnection({ harnessId })` -> `{ ok, account?, reply?, durationMs?, error? }` (rate limited; pass = `connected`/`ok`; `not_logged_in` or `invalid_token` = `error`/`failing` (Reconnect); `forbidden` = `failing`, status kept; anything else = `degraded`).
+- `action harnesses.refreshConnections({})` -> null (calls `/connection/status` for the viewer's live, non-disconnected rows not checked in the last minute; a missing token turns a `connected` row into `error`/`failing`; an unreachable Worker changes nothing). The web calls it when the harnesses page opens.
+- `internalAction harnessCleanup.switchToTokens({ before? })`: one-off per deployment when moving to the single-token model. Deletes the runtime credential of every Codex connection and every Claude connection made before `before` (old container logins: the R2 home archive), then their rows.
