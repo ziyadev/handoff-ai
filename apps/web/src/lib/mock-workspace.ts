@@ -6,8 +6,8 @@
 
 import type { MockSession } from "#/lib/mock-sessions.ts";
 import { sessionById } from "#/lib/mock-sessions.ts";
-import type { SessionItem } from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
+import type { SessionItem } from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 export type ChangeStatus = "added" | "modified" | "deleted";
 

@@ -12,7 +12,6 @@ import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import {
   DriverLabel,
   SessionStateChip,
-  sessionPipTone,
 } from "#/components/sessions/session-parts.tsx";
 import { AvatarWithPip, formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -23,11 +22,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
-import type { MockSession } from "#/lib/mock-sessions.ts";
-import { sessionStateLabel } from "#/lib/mock-sessions.ts";
-import { harnessIdFromName } from "#/lib/models.ts";
+import { harnessIconId } from "#/lib/models.ts";
+import type { SessionSummary } from "#/lib/sessions.ts";
+import { sessionDisplay } from "#/lib/sessions.ts";
 
-/** Wide-table columns (container ≥ 3xl): avatar · agent/thread · state · sandbox · cost · menu. */
+/** Wide-table columns (container ≥ 3xl): avatar · agent/thread · state · harness/branch · cost · menu. */
 export const SESSION_COLUMNS =
   "@3xl:grid-cols-[26px_minmax(0,1fr)_150px_minmax(150px,190px)_64px_26px] @3xl:gap-x-4";
 
@@ -36,7 +35,7 @@ const RowMenu = ({
   session,
 }: {
   onOpen: () => void;
-  session: MockSession;
+  session: SessionSummary;
 }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
@@ -86,10 +85,11 @@ export const SessionRow = ({
 }: {
   onOpen: (id: string) => void;
   selected: boolean;
-  session: MockSession;
+  session: SessionSummary;
 }) => {
   const open = useCallback(() => onOpen(session.id), [onOpen, session.id]);
-  const { sandbox, thread } = session;
+  const { thread } = session;
+  const display = sessionDisplay(session);
   return (
     <li
       className={cn(
@@ -100,10 +100,7 @@ export const SessionRow = ({
       )}
     >
       <span className="row-span-3 mt-0.5 @3xl:row-span-1 @3xl:mt-0">
-        <AvatarWithPip
-          label={sessionStateLabel[session.state]}
-          tone={sessionPipTone[session.state]}
-        >
+        <AvatarWithPip label={display.label} tone={display.tone}>
           <AgentAvatar harness={session.harness} size={26} />
         </AvatarWithPip>
       </span>
@@ -148,22 +145,38 @@ export const SessionRow = ({
       </span>
 
       <div className="col-span-3 col-start-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 @3xl:col-span-1 @3xl:col-start-3 @3xl:row-start-1 @3xl:flex-col @3xl:items-start">
-        <SessionStateChip state={session.state} />
+        <SessionStateChip session={session} />
         <DriverLabel session={session} />
       </div>
 
       <div className="text-fg-3 col-span-3 col-start-2 min-w-0 text-xs leading-[1.5] @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-1">
         <p className="text-fg-2 flex min-w-0 items-center gap-1.5">
           <HarnessIcon
-            harness={harnessIdFromName(session.harness)}
+            harness={harnessIconId(session.harnessId)}
             label={session.harness}
             size={12}
           />
           <span className="truncate">{session.model}</span>
         </p>
         <p className="truncate">
-          <span className="font-mono text-[11px]">{sandbox.vm}</span> ·{" "}
-          {sandbox.region} · {sandbox.uptime}
+          {session.branch ? (
+            <span className="font-mono text-[11px]">{session.branch}</span>
+          ) : (
+            "No branch yet"
+          )}
+          {session.pr ? (
+            <>
+              {" · "}
+              <a
+                className="hover:text-foreground relative z-10 tabular-nums underline-offset-3 hover:underline"
+                href={session.pr.url}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                #{session.pr.number}
+              </a>
+            </>
+          ) : null}
         </p>
       </div>
     </li>

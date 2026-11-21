@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
   GitBranchIcon,
-  GitPullRequestDraftIcon,
   GitPullRequestIcon,
   HandIcon,
   MessagesSquareIcon,
@@ -34,35 +33,24 @@ import {
 } from "#/components/ui/dropdown-menu.tsx";
 import { SessionSwitcher } from "#/components/workspace/session-switcher.tsx";
 import type { WorkspaceSearch } from "#/components/workspace/types.ts";
-import { threadAgentForSession } from "#/lib/mock-thread-details/index.ts";
-import type { WorkspaceData } from "#/lib/mock-workspace.ts";
-import type { LiveSession } from "#/lib/session-store.ts";
-import { useSessionPullRequest } from "#/lib/session-store.ts";
-import { isViewerId, useViewer } from "#/lib/viewer.ts";
-
-export const isEnded = (session: LiveSession) =>
-  session.state === "finished" || session.state === "failed";
+import type { SessionSummary } from "#/lib/sessions.ts";
+import { isEnded } from "#/lib/sessions.ts";
 
 interface DriveControlProps {
   onHandBack: () => void;
   onTakeOver: () => void;
-  /** Comments queued for hand-back (submitted while driving). */
-  queued: number;
-  session: LiveSession;
+  session: SessionSummary;
 }
 
 /** Take over (primary) / "<Name> is driving" + Hand back. */
 export const DriveControl = ({
   onHandBack,
   onTakeOver,
-  queued,
   session,
 }: DriveControlProps) => {
-  const viewer = useViewer();
   const { driver } = session;
   if (isHumanDriving(driver)) {
-    const self = isViewerId(driver.userId);
-    const name = self ? viewer.name : driver.name;
+    const { self, name } = driver;
     return (
       <span className="flex min-w-0 items-center gap-2">
         <span
@@ -71,7 +59,7 @@ export const DriveControl = ({
         >
           <UserAvatar
             color={driver.color}
-            image={self ? viewer.image : null}
+            image={driver.image}
             name={name}
             size={18}
           />
@@ -82,15 +70,13 @@ export const DriveControl = ({
         {self ? (
           <Button onClick={onHandBack} size="sm" variant="secondary">
             <Undo2Icon />
-            {queued > 0
-              ? `Hand back with ${queued} ${queued === 1 ? "comment" : "comments"}`
-              : "Hand back"}
+            Hand back
           </Button>
         ) : null}
       </span>
     );
   }
-  if (isEnded(session)) {
+  if (isEnded(session.state)) {
     return <span className="text-fg-3 text-sm">Session ended</span>;
   }
   return (
@@ -101,25 +87,21 @@ export const DriveControl = ({
   );
 };
 
-const PullRequestChip = ({ sessionId }: { sessionId: string }) => {
-  const pr = useSessionPullRequest(sessionId);
+const PullRequestChip = ({ pr }: { pr: SessionSummary["pr"] }) => {
   if (!pr) {
     return null;
   }
-  const draft = pr.state === "draft";
-  const Icon = draft ? GitPullRequestDraftIcon : GitPullRequestIcon;
   return (
-    <Badge asChild variant={draft ? "default" : "green"}>
-      <Link
-        aria-label={`Pull request #${pr.number}, ${draft ? "draft" : "ready for review"}: review changes`}
-        params={{ sessionId }}
-        search={{ tab: "changes" }}
-        to="/sessions/$sessionId"
+    <Badge asChild variant="green">
+      <a
+        aria-label={`Pull request #${pr.number} on GitHub (opens in a new tab)`}
+        href={pr.url}
+        rel="noopener noreferrer"
+        target="_blank"
       >
-        <Icon aria-hidden="true" />
+        <GitPullRequestIcon aria-hidden="true" />
         <span className="tabular-nums">#{pr.number}</span>
-        {draft ? "Draft" : "Ready"}
-      </Link>
+      </a>
     </Badge>
   );
 };
@@ -129,13 +111,10 @@ const WorkspaceMenu = ({
   session,
 }: {
   onStop: () => void;
-  session: LiveSession;
+  session: SessionSummary;
 }) => {
   const [confirming, setConfirming] = useState(false);
   const askToStop = useCallback(() => setConfirming(true), []);
-  const threadAgent = threadAgentForSession(session.id);
-  const agentId = threadAgent?.agentId;
-  const inMockThread = threadAgent !== undefined;
   return (
     <>
       <DropdownMenu>
@@ -148,9 +127,7 @@ const WorkspaceMenu = ({
           <DropdownMenuItem asChild>
             <Link
               params={{ threadId: session.thread.id }}
-              search={
-                inMockThread && agentId ? { session: agentId } : undefined
-              }
+              search={{ session: session.agentKey }}
               to="/threads/$threadId"
             >
               <MessagesSquareIcon />
@@ -162,7 +139,7 @@ const WorkspaceMenu = ({
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            disabled={isEnded(session)}
+            disabled={isEnded(session.state)}
             onSelect={askToStop}
             variant="destructive"
           >
@@ -176,9 +153,8 @@ const WorkspaceMenu = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Stop {session.agent}'s session?</AlertDialogTitle>
             <AlertDialogDescription>
-              The agent stops mid-task and its sandbox {session.sandbox.vm}{" "}
-              shuts down. Its transcript and changes stay in the thread. This
-              can't be undone.
+              The agent stops mid-task and its sandbox shuts down. Its
+              transcript and pushed changes stay. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -192,13 +168,12 @@ const WorkspaceMenu = ({
 };
 
 interface WorkspaceHeaderProps {
-  data: WorkspaceData;
   onHandBack: () => void;
   onStop: () => void;
   onTakeOver: () => void;
-  queued: number;
   search: WorkspaceSearch;
-  session: LiveSession;
+  session: SessionSummary;
+  siblings: SessionSummary[];
 }
 
 /**
@@ -206,29 +181,29 @@ interface WorkspaceHeaderProps {
  * drive control, cost and the … menu. Below 640px: switcher + drive only.
  */
 export const WorkspaceHeader = ({
-  data,
   onHandBack,
   onStop,
   onTakeOver,
-  queued,
   search,
   session,
+  siblings,
 }: WorkspaceHeaderProps) => (
   <header className="bg-background flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-3 max-sm:px-2">
-    <SessionSwitcher search={search} session={session} />
-    <span className="text-fg-3 max-wide:hidden flex min-w-0 items-center gap-1">
-      <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
-      <span className="sr-only">Branch </span>
-      <span className="truncate font-mono text-[11px]">{data.branch}</span>
-    </span>
+    <SessionSwitcher search={search} session={session} siblings={siblings} />
+    {session.branch ? (
+      <span className="text-fg-3 max-wide:hidden flex min-w-0 items-center gap-1">
+        <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+        <span className="sr-only">Branch </span>
+        <span className="truncate font-mono text-[11px]">{session.branch}</span>
+      </span>
+    ) : null}
     <span className="max-sm:hidden">
-      <PullRequestChip sessionId={session.id} />
+      <PullRequestChip pr={session.pr} />
     </span>
     <div className="ml-auto flex shrink-0 items-center gap-1.5">
       <DriveControl
         onHandBack={onHandBack}
         onTakeOver={onTakeOver}
-        queued={queued}
         session={session}
       />
       <span className="text-fg-2 px-1 text-xs tabular-nums max-sm:hidden">

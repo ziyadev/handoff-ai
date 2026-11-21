@@ -1,6 +1,9 @@
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
-import type { EntityColor } from "#/lib/mock-data.ts";
-import type { SessionItem } from "#/lib/mock-thread.ts";
+import type {
+  Participant,
+  ParticipantColor,
+  SessionItem,
+} from "#/lib/thread-types.ts";
 
 // The shape every session view renders (sheet, workspace conversation). Each
 // page adapts its own data into `SessionSheetData`, so the views never know
@@ -9,7 +12,7 @@ import type { SessionItem } from "#/lib/mock-thread.ts";
 export type SessionDriverView =
   | { kind: "agent" }
   | {
-      color?: EntityColor;
+      color?: ParticipantColor;
       image?: string | null;
       kind: "human";
       name: string;
@@ -19,11 +22,21 @@ export type SessionDriverView =
 
 export interface SessionSheetData {
   agent: string;
+  /** Authors of transcript messages (people and agents), by participant id. */
+  authors?: ReadonlyMap<string, Participant>;
+  /** The session's work branch, once it exists. */
+  branch?: string;
   /** The agent's session can be taken over (a worker that is still alive). */
   canDrive: boolean;
   cost: number;
   driver: SessionDriverView;
   ended: boolean;
+  /** Why the session failed, one short sentence. */
+  error?: string;
+  /** The CLI's raw output when it differs from `error`. */
+  errorDetail?: string;
+  /** The agent's @handle (`fixer-2`), shown next to its name. */
+  handle?: string;
   /** Harness display name; absent for the orchestrator. */
   harness?: string;
   /** The id the page's actions take (an agent id on the thread page). */
@@ -31,8 +44,12 @@ export interface SessionSheetData {
   /** Show an in-progress marker on a trailing tool call. */
   live: boolean;
   model: string;
+  /** The pull request opened from the session's branch. */
+  pr?: { number: number; url: string };
   repo?: string;
   role: string;
+  /** The worker's runs on this thread, oldest first (shown when there are several). */
+  runs?: SessionRunOption[];
   sandbox?: {
     region?: string;
     size?: string;
@@ -42,14 +59,28 @@ export interface SessionSheetData {
   /** Session id for `/sessions/$sessionId`; absent when there's no workspace (orchestrator). */
   sessionId?: string;
   state: { label: string; tone: PipTone };
+  /** What the worker was asked to do. */
+  task?: string;
   /** Present when the sheet is opened outside its thread. */
   thread?: { id: string; key: string; title: string };
   transcript: SessionItem[];
 }
 
+/** One run of a worker, for the sheet's run switcher. */
+export interface SessionRunOption {
+  /** "Cursor · Harness default". */
+  detail: string;
+  /** Session id. */
+  id: string;
+  /** "Run 2". */
+  label: string;
+  selected: boolean;
+  state: { label: string; tone: PipTone };
+}
+
 export interface SessionSheetActions {
   onHandBack: (id: string) => void;
-  onSend: (id: string, text: string) => void;
+  onSend: (id: string, text: string) => Promise<boolean>;
   onStop: (id: string) => void;
   onTakeOver: (id: string) => void;
 }

@@ -3,7 +3,7 @@ import { CheckIcon, MessageSquareIcon, UndoIcon } from "lucide-react";
 import { useCallback } from "react";
 import { Button } from "#/components/ui/button.tsx";
 import { plural } from "#/components/workspace/changes/changes-model.ts";
-import type { ReviewVerdict } from "#/lib/mock-thread.ts";
+import type { ReviewVerdict } from "#/lib/thread-types.ts";
 
 interface ReviewBarProps {
   agent: string;

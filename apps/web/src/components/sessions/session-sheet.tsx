@@ -1,14 +1,17 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ChevronRightIcon,
+  CircleAlertIcon,
   Maximize2Icon,
   MessagesSquareIcon,
   MoreHorizontalIcon,
   SquareIcon,
+  SquareTerminalIcon,
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { EmptyState } from "#/components/empty-state.tsx";
 import { AgentAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
@@ -17,6 +20,7 @@ import {
 } from "#/components/sessions/session-drive.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type {
+  SessionRunOption,
   SessionSheetActions,
   SessionSheetData,
 } from "#/components/sessions/session-types.ts";
@@ -24,6 +28,7 @@ import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import {
   AvatarWithPip,
   formatUsd,
+  PipDot,
   pipBadgeVariant,
 } from "#/components/thread/thread-parts.tsx";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
@@ -59,12 +64,12 @@ import {
   SheetDescription,
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
+import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
 
 // One session drawer (DESIGN.md 5.16) for the thread page and /sessions. Each
@@ -85,24 +90,32 @@ const SessionAvatar = ({
   session.harness ? (
     <AgentAvatar harness={session.harness} size={size} />
   ) : (
-    <OrchestratorAvatar orchestratorId={LEAD_ID} size={size} />
+    <OrchestratorAvatar isLead size={size} />
   );
 
-const SandboxDetails = ({ session }: { session: SessionSheetData }) => {
+const SessionDetails = ({ session }: { session: SessionSheetData }) => {
   const { sandbox } = session;
-  const facts: { label: string; mono?: boolean; value: string | undefined }[] =
-    [
-      { label: "VM", value: sandbox?.vm, mono: true },
-      { label: "Region", value: sandbox?.region },
-      { label: "Size", value: sandbox?.size },
-      {
-        label: session.ended ? "Runtime" : "Uptime",
-        value: sandbox?.uptime,
-      },
-      { label: "Model", value: session.model },
-      { label: "Repo", value: session.repo, mono: true },
-    ];
+  const facts: {
+    href?: string;
+    label: string;
+    mono?: boolean;
+    value: string | undefined;
+  }[] = [
+    { label: "Model", value: session.model },
+    { label: "Repo", value: session.repo, mono: true },
+    { label: "Branch", value: session.branch, mono: true },
+    {
+      label: "Pull request",
+      value: session.pr ? `#${session.pr.number}` : undefined,
+      href: session.pr?.url,
+    },
+    { label: "VM", value: sandbox?.vm, mono: true },
+    { label: "Region", value: sandbox?.region },
+  ];
   const shown = facts.filter((fact) => fact.value);
+  const summary = [session.branch, session.pr ? `#${session.pr.number}` : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Collapsible className="shrink-0 border-b">
       <CollapsibleTrigger className="group/sandbox text-fg-2 hover:text-foreground flex h-9 w-full items-center gap-1.5 px-6 text-xs font-medium outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] max-sm:px-4">
@@ -110,12 +123,17 @@ const SandboxDetails = ({ session }: { session: SessionSheetData }) => {
           aria-hidden="true"
           className="text-fg-3 size-3.5 transition-transform duration-200 group-data-[state=open]/sandbox:rotate-90"
         />
-        Sandbox details
-        <span className="text-fg-3 ml-auto truncate font-normal">
-          {[sandbox?.region, sandbox?.size].filter(Boolean).join(" · ")}
+        Session details
+        <span className="text-fg-3 ml-auto truncate font-mono text-[11px] font-normal">
+          {summary}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
+        {session.task ? (
+          <p className="text-fg-2 px-6 pb-2 pl-11 text-sm leading-[1.55] [overflow-wrap:anywhere] whitespace-pre-line max-sm:px-4 max-sm:pl-9">
+            {session.task}
+          </p>
+        ) : null}
         <dl className="grid grid-cols-3 gap-x-4 gap-y-2.5 px-6 pt-0.5 pb-3.5 pl-11 text-xs max-sm:grid-cols-2 max-sm:px-4 max-sm:pl-9">
           {shown.map((fact) => (
             <div className="min-w-0" key={fact.label}>
@@ -127,7 +145,18 @@ const SandboxDetails = ({ session }: { session: SessionSheetData }) => {
                     : "truncate leading-[18px] tabular-nums"
                 }
               >
-                {fact.value}
+                {fact.href ? (
+                  <a
+                    className="text-brand underline-offset-3 hover:underline"
+                    href={fact.href}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    {fact.value}
+                  </a>
+                ) : (
+                  fact.value
+                )}
               </dd>
             </div>
           ))}
@@ -188,8 +217,7 @@ const SessionMenu = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Stop {session.agent}'s session?</AlertDialogTitle>
             <AlertDialogDescription>
-              The agent stops mid-task and its sandbox
-              {session.sandbox ? ` ${session.sandbox.vm}` : ""} shuts down. Its
+              The agent stops mid-task and its sandbox shuts down. Its
               transcript stays in the thread. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -257,22 +285,28 @@ const SessionHeader = ({
   onStop: () => void;
   session: SessionSheetData;
 }) => {
+  // A worker's header names the harness and model this run used.
   const meta = [
-    session.role,
-    session.sandbox?.vm,
+    ...(session.harness ? [session.harness, session.model] : [session.role]),
+    session.branch,
     formatUsd(session.cost),
-  ].filter(Boolean);
+  ].filter((part): part is string => Boolean(part));
   return (
     <div className="flex min-h-[58px] shrink-0 items-center gap-3 border-b py-2.5 pr-2.5 pl-6 max-sm:pl-4">
       <AvatarWithPip label={session.state.label} tone={session.state.tone}>
         <SessionAvatar session={session} size={26} />
       </AvatarWithPip>
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <SheetTitle className="truncate text-base font-semibold">
             {session.agent}
             <span className="sr-only"> session</span>
           </SheetTitle>
+          {session.handle ? (
+            <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+              @{session.handle}
+            </span>
+          ) : null}
           {session.harness ? (
             <HarnessIcon
               className="text-fg-2 shrink-0"
@@ -288,13 +322,13 @@ const SessionHeader = ({
             {session.state.label}
           </Badge>
         </div>
-        <SheetDescription className="text-fg-3 mt-px truncate text-xs">
+        <SheetDescription className="text-fg-3 mt-px text-xs [overflow-wrap:anywhere]">
           {meta.map((part, index) => (
             <span key={part}>
               {index > 0 ? " · " : null}
               <span
                 className={
-                  part === session.sandbox?.vm
+                  part === session.branch
                     ? "font-mono text-[11px]"
                     : "tabular-nums"
                 }
@@ -320,13 +354,130 @@ const SessionHeader = ({
   );
 };
 
+/** What the transcript shows before the first item arrives. */
+export const TranscriptEmpty = ({ session }: { session: SessionSheetData }) => {
+  let title = "Nothing here yet";
+  let description = "The transcript fills in as the agent works.";
+  if (!session.sessionId) {
+    title = "No session";
+    description =
+      "This agent runs inside Handoff. Its messages are in the thread.";
+  } else if (session.ended) {
+    description = "The session ended before the agent wrote anything.";
+  } else if (session.live) {
+    title = "Starting up";
+    description =
+      "The sandbox is getting ready. Steps show up here as they run.";
+  }
+  return (
+    <EmptyState
+      description={description}
+      icon={SquareTerminalIcon}
+      title={title}
+    />
+  );
+};
+
+/** "Run 1 · Cursor · Failed | Run 2 · Claude Code · Sonnet 5.5 · Running" (DESIGN.md 5.3). */
+const RunSwitcher = ({
+  onSelectRun,
+  runs,
+}: {
+  onSelectRun: (sessionId: string) => void;
+  runs: SessionRunOption[];
+}) => {
+  const selected = runs.find((run) => run.selected)?.id ?? "";
+  const select = useCallback(
+    (value: string) => {
+      if (value) {
+        onSelectRun(value);
+      }
+    },
+    [onSelectRun]
+  );
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-6 py-2 max-sm:px-4">
+      <ToggleGroup
+        aria-label="Runs"
+        className="max-w-full flex-wrap"
+        onValueChange={select}
+        type="single"
+        value={selected}
+      >
+        {runs.map((run) => (
+          <ToggleGroupItem
+            aria-label={`${run.label}, ${run.detail}, ${run.state.label}`}
+            className="max-w-full shrink"
+            key={run.id}
+            value={run.id}
+          >
+            <PipDot tone={run.state.tone} />
+            <span className="shrink-0">{run.label}</span>
+            <span
+              className="text-fg-3 min-w-0 truncate font-normal"
+              title={run.detail}
+            >
+              {run.detail}
+            </span>
+            <span className="text-fg-3 shrink-0 font-normal">
+              · {run.state.label}
+            </span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </div>
+  );
+};
+
+/** The run's error in one sentence; the CLI's raw output folds out below. */
+const RunError = ({
+  detail,
+  error,
+}: {
+  detail: string | undefined;
+  error: string;
+}) => (
+  <Collapsible className="shrink-0 border-b bg-[color-mix(in_srgb,var(--red)_10%,transparent)]">
+    <div
+      className="text-fg-2 flex gap-2 px-6 py-2.5 text-sm max-sm:px-4"
+      role="alert"
+    >
+      <CircleAlertIcon
+        aria-hidden="true"
+        className="text-red mt-0.5 size-3.5 shrink-0"
+      />
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
+      {detail ? (
+        <CollapsibleTrigger className="group/raw text-fg-3 hover:text-foreground flex shrink-0 items-center gap-1 rounded-xs text-xs font-medium outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
+          Output
+          <ChevronRightIcon
+            aria-hidden="true"
+            className="size-3 transition-transform duration-200 group-data-[state=open]/raw:rotate-90"
+          />
+        </CollapsibleTrigger>
+      ) : null}
+    </div>
+    {detail ? (
+      <CollapsibleContent>
+        <pre className="bg-sunken mx-6 mb-3 max-h-48 overflow-auto rounded-lg border p-3 font-mono text-xs leading-[1.5] [overflow-wrap:anywhere] whitespace-pre-wrap max-sm:mx-4">
+          {detail}
+        </pre>
+      </CollapsibleContent>
+    ) : null}
+  </Collapsible>
+);
+
 const SessionBody = ({
   onHandBack,
+  onSelectRun,
   onSend,
   onStop,
   onTakeOver,
   session,
-}: SessionSheetActions & { session: SessionSheetData }) => {
+}: SessionSheetActions & {
+  onSelectRun?: (sessionId: string) => void;
+  session: SessionSheetData;
+}) => {
   const { id } = session;
   const takeOver = useCallback(() => onTakeOver(id), [id, onTakeOver]);
   const handBack = useCallback(() => onHandBack(id), [id, onHandBack]);
@@ -337,8 +488,16 @@ const SessionBody = ({
   return (
     <>
       <SessionHeader onStop={stop} session={session} />
-      <SandboxDetails session={session} />
+      {session.runs && session.runs.length > 1 && onSelectRun ? (
+        <RunSwitcher onSelectRun={onSelectRun} runs={session.runs} />
+      ) : null}
+      <SessionDetails session={session} />
+      {session.error ? (
+        <RunError detail={session.errorDetail} error={session.error} />
+      ) : null}
       <SessionTranscript
+        authors={session.authors}
+        empty={<TranscriptEmpty session={session} />}
         items={session.transcript}
         label={`${session.agent}'s transcript`}
         live={session.live}
@@ -361,6 +520,8 @@ const SessionBody = ({
 
 interface SessionSheetProps extends SessionSheetActions {
   onClose: () => void;
+  /** Shows another run of the same worker (thread page). */
+  onSelectRun?: (sessionId: string) => void;
   /** The open session; undefined closes the sheet. */
   session: SessionSheetData | undefined;
 }

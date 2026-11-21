@@ -5,14 +5,14 @@
 // Convex; the Sessions page keeps changes in local state.
 
 import type { EntityColor, HarnessName } from "#/lib/mock-data.ts";
+import { threadFixtures } from "#/lib/mock-thread-details/index.ts";
+import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
 import type {
   AgentParticipant,
   AgentState,
   Participant,
   SessionItem,
-} from "#/lib/mock-thread.ts";
-import { threadFixtures } from "#/lib/mock-thread-details/index.ts";
-import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
+} from "#/lib/thread-types.ts";
 
 export type SessionState =
   | "running"
@@ -122,7 +122,7 @@ const sessionsFor = (fixture: ThreadFixture): MockSession[] => {
       id: agent.sessionId,
       agent: agent.name,
       role: agent.role,
-      harness: agent.harness,
+      harness: agent.harness as HarnessName,
       model: agent.model,
       thread: { id: detail.id, key: detail.key, title: detail.title },
       repo: detail.repo,

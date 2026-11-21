@@ -1,20 +1,21 @@
-import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { LightbulbIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
+import { useCallback } from "react";
+import { Markdown } from "#/components/markdown.tsx";
+import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import {
-  MessageBody,
+  MentionHandlesProvider,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import { sessionAuthors } from "#/lib/mock-sessions.ts";
+import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
+import { stripAnsi } from "#/lib/strip-ansi.ts";
 import type {
   Participant,
   ReviewVerdict,
   SessionItem,
-} from "#/lib/mock-thread.ts";
-import { hasChange, workspaceForSession } from "#/lib/mock-workspace.ts";
+} from "#/lib/thread-types.ts";
 import { useViewer, withViewer } from "#/lib/viewer.ts";
 
 type ToolCall = Extract<SessionItem, { type: "tool-call" }>;
@@ -24,10 +25,6 @@ type ReviewItem = Extract<SessionItem, { type: "review" }>;
 type Block =
   | Exclude<SessionItem, ToolCall | ToolResult>
   | { call?: ToolCall; id: string; result?: ToolResult; type: "tool" };
-
-const authorsById = new Map<string, Participant>(
-  sessionAuthors.map((author) => [author.id, author])
-);
 
 /** `path` or `path:12-18`, as Read/Edit tool calls print them. */
 const FILE_ARG = /^(?<path>[\w./-]+?)(?::(?<line>\d+(?:-\d+)?))?$/u;
@@ -45,7 +42,7 @@ const toBlocks = (items: SessionItem[]): Block[] => {
       } else {
         blocks.push({ type: "tool", id: item.id, result: item });
       }
-    } else {
+    } else if (item.type !== "thought" || item.text.trim()) {
       blocks.push(item);
     }
   }
@@ -60,60 +57,20 @@ const exitTone = (code: number | undefined) => {
 };
 
 /**
- * Where a file in the session's workspace opens: Changes when the session
- * changed it, otherwise Files. Undefined when there's no workspace or file.
+ * A repo path from a transcript or update. Sessions don't expose their files
+ * yet (no diff or tree from the backend), so it renders as plain mono text;
+ * `line` and `sessionId` are kept for when the workspace can open files.
  */
-const workspaceTarget = (
-  sessionId: string | undefined,
-  path: string,
-  line?: string
-) => {
-  const data = sessionId ? workspaceForSession(sessionId) : undefined;
-  if (!(sessionId && data && path in data.files)) {
-    return;
-  }
-  return {
-    sessionId,
-    search: {
-      tab: hasChange(data, path) ? ("changes" as const) : ("files" as const),
-      file: path,
-      line,
-    },
-  };
-};
-
-/** A repo path that opens in the session workspace when it has one. */
 export const WorkspaceFileLink = ({
   children,
   className,
-  line,
-  path,
-  sessionId,
 }: {
   children: ReactNode;
   className?: string;
   line?: string;
   path: string;
   sessionId: string | undefined;
-}) => {
-  const target = workspaceTarget(sessionId, path, line);
-  if (!target) {
-    return <span className={className}>{children}</span>;
-  }
-  return (
-    <Link
-      className={cn(
-        "hover:text-foreground decoration-border-strong underline-offset-3 hover:underline",
-        className
-      )}
-      params={{ sessionId: target.sessionId }}
-      search={target.search}
-      to="/sessions/$sessionId"
-    >
-      {children}
-    </Link>
-  );
-};
+}) => <span className={className}>{children}</span>;
 
 const ToolCommand = ({
   call,
@@ -131,7 +88,7 @@ const ToolCommand = ({
     return (
       <>
         {call.tool === "Bash" ? "$ " : null}
-        {call.command}
+        {stripAnsi(call.command)}
       </>
     );
   }
@@ -141,7 +98,7 @@ const ToolCommand = ({
       path={path}
       sessionId={sessionId}
     >
-      {call.command}
+      {stripAnsi(call.command)}
     </WorkspaceFileLink>
   );
 };
@@ -176,7 +133,7 @@ const ToolBlock = ({
               tone && "pr-14"
             )}
           >
-            {result.output}
+            {stripAnsi(result.output)}
           </pre>
           {tone ? (
             <span className={cn("absolute top-2 right-3", tone)}>
@@ -266,10 +223,12 @@ const ReviewBlock = ({
 };
 
 const TranscriptBlock = ({
+  authors,
   block,
   live,
   sessionId,
 }: {
+  authors: ReadonlyMap<string, Participant> | undefined;
   block: Block;
   live: boolean;
   sessionId: string | undefined;
@@ -300,7 +259,7 @@ const TranscriptBlock = ({
       </p>
     );
   }
-  const known = authorsById.get(block.authorId);
+  const known = authors?.get(block.authorId);
   const author = known && withViewer(known, viewer);
   if (block.type === "review") {
     return <ReviewBlock author={author} item={block} sessionId={sessionId} />;
@@ -310,9 +269,10 @@ const TranscriptBlock = ({
       <ParticipantAvatar participant={author} size={22} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{author?.name ?? "Unknown"}</p>
-        <p className="text-base leading-[1.55] [overflow-wrap:anywhere]">
-          <MessageBody body={block.text} />
-        </p>
+        <Markdown
+          className="text-base leading-[1.55] [overflow-wrap:anywhere]"
+          text={block.text}
+        />
       </div>
     </div>
   );
@@ -320,14 +280,20 @@ const TranscriptBlock = ({
 
 /** Thought / tool call + terminal output / message / review transcript of one session. */
 export const SessionTranscript = ({
+  authors,
   className,
+  empty,
   items,
   label,
   live,
   sessionId,
 }: {
+  /** People and agents who author transcript messages, by participant id. */
+  authors?: ReadonlyMap<string, Participant>;
   /** Overrides the list's padding (the workspace column is narrower). */
   className?: string;
+  /** Shown instead of the list when there are no items yet. */
+  empty?: ReactNode;
   items: SessionItem[];
   label: string;
   /** Show an in-progress marker on a trailing tool call without output. */
@@ -335,29 +301,67 @@ export const SessionTranscript = ({
   /** Links Read/Edit files and review comments into this session's workspace. */
   sessionId?: string;
 }) => {
-  const listRef = useRef<HTMLOListElement>(null);
+  const showEmpty = items.length === 0 && Boolean(empty);
+  // Follow new items and streaming output only while the reader is at the end.
+  const scroll = useStickToBottom<HTMLDivElement, HTMLOListElement>({
+    itemCount: items.length,
+    ready: !showEmpty,
+  });
+  const { scrollToBottom } = scroll;
+  const jumpToLatest = useCallback(
+    () => scrollToBottom({ behavior: "smooth" }),
+    [scrollToBottom]
+  );
 
-  // Follow the transcript as new items arrive.
-  useEffect(() => {
-    if (items.length > 0) {
-      listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
-    }
-  }, [items.length]);
+  if (showEmpty) {
+    return (
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pt-4 pb-6 max-sm:px-4",
+          className
+        )}
+      >
+        {empty}
+      </div>
+    );
+  }
 
-  return (
-    <ol
-      aria-label={label}
-      className={cn(
-        "flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 pt-4 pb-6 max-sm:px-4",
-        className
-      )}
-      ref={listRef}
-    >
-      {toBlocks(items).map((block) => (
-        <li key={block.id}>
-          <TranscriptBlock block={block} live={live} sessionId={sessionId} />
-        </li>
-      ))}
-    </ol>
+  const list = (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto" ref={scroll.scrollRef}>
+        <ol
+          aria-label={label}
+          className={cn(
+            "flex flex-col gap-3.5 px-6 pt-4 pb-6 max-sm:px-4",
+            className
+          )}
+          ref={scroll.contentRef}
+        >
+          {toBlocks(items).map((block) => (
+            <li key={block.id}>
+              <TranscriptBlock
+                authors={authors}
+                block={block}
+                live={live}
+                sessionId={sessionId}
+              />
+            </li>
+          ))}
+        </ol>
+      </div>
+      <JumpToLatest
+        noun="update"
+        onClick={jumpToLatest}
+        unreadCount={scroll.unreadCount}
+        visible={!scroll.isAtBottom}
+      />
+    </div>
+  );
+  return authors ? (
+    <MentionHandlesProvider participants={authors}>
+      {list}
+    </MentionHandlesProvider>
+  ) : (
+    list
   );
 };

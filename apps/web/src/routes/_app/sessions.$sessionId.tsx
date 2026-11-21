@@ -3,15 +3,16 @@ import { SquareTerminalIcon } from "lucide-react";
 import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { SessionWorkspace } from "#/components/workspace/session-workspace.tsx";
-import { sessionById } from "#/lib/mock-sessions.ts";
 import { seo } from "#/lib/seo.ts";
+import { useSessionDetail } from "#/lib/sessions.ts";
 
 const LINE_PARAM = /^\d+(?:-\d+)?$/u;
 
-// `tab` switches push history; `file` / `line` are written with
-// `replace: true` (see session-workspace.tsx). Bad values fall back to
-// undefined so a stale link still opens the workspace.
+// `tab` switches push history; `file` / `line` are kept for when the
+// workspace can open files. Bad values fall back to undefined so a stale
+// link still opens the workspace.
 const searchSchema = z.object({
   tab: z
     .enum(["chat", "changes", "files", "terminal", "preview"])
@@ -22,27 +23,38 @@ const searchSchema = z.object({
   line: z.coerce.string().regex(LINE_PARAM).optional().catch(undefined),
 });
 
-// MOCK: sessions come from lib/mock-sessions.ts + the shared session store.
+// One harness session from Convex (api.sessions.get), live.
 export const Route = createFileRoute("/_app/sessions/$sessionId")({
   validateSearch: searchSchema,
-  head: ({ params }) => {
-    const session = sessionById(params.sessionId);
-    return {
-      meta: seo({
-        title: session
-          ? `${session.agent} · ${session.thread.key}`
-          : "Session not found",
-      }),
-    };
-  },
+  head: () => ({ meta: seo({ title: "Session" }) }),
   component: SessionWorkspaceRoute,
 });
+
+const WorkspaceSkeleton = () => (
+  <div aria-busy="true" className="flex h-full min-h-0 flex-col">
+    <span className="sr-only">Loading session</span>
+    <div className="flex h-[46px] items-center gap-2 border-b px-3">
+      <Skeleton className="size-[22px] rounded-md" />
+      <Skeleton className="rounded-pill h-3.5 w-32" />
+      <Skeleton className="rounded-pill h-5 w-16" />
+    </div>
+    <div className="flex flex-col gap-3 p-4">
+      <Skeleton className="h-14 w-[340px] max-w-full rounded-lg" />
+      <Skeleton className="rounded-pill h-3.5 w-72 max-w-full" />
+      <Skeleton className="rounded-pill h-3.5 w-56 max-w-full" />
+    </div>
+  </div>
+);
 
 function SessionWorkspaceRoute() {
   const { sessionId } = Route.useParams();
   const search = Route.useSearch();
+  const { session, threadId } = useSessionDetail(sessionId);
 
-  if (!sessionById(sessionId)) {
+  if (session === undefined) {
+    return <WorkspaceSkeleton />;
+  }
+  if (session === null) {
     return (
       <EmptyState
         description="It may have been deleted, or the link is from another workspace."
@@ -56,5 +68,7 @@ function SessionWorkspaceRoute() {
     );
   }
 
-  return <SessionWorkspace search={search} sessionId={sessionId} />;
+  return (
+    <SessionWorkspace search={search} session={session} threadId={threadId} />
+  );
 }

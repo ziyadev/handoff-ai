@@ -1,61 +1,56 @@
 import { cn } from "cn";
 import { BotIcon } from "lucide-react";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
-import type { SessionSheetData } from "#/components/sessions/session-types.ts";
-import type { PipTone } from "#/components/thread/thread-parts.tsx";
+import type {
+  SessionDriverView,
+  SessionSheetData,
+} from "#/components/sessions/session-types.ts";
 import { pipBadgeVariant } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import type {
-  MockSession,
-  SessionDriver,
-  SessionState,
-} from "#/lib/mock-sessions.ts";
-import { sessionStateLabel } from "#/lib/mock-sessions.ts";
-import type { Viewer } from "#/lib/viewer.ts";
-import { isViewerId, useViewer } from "#/lib/viewer.ts";
+import type { SessionDisplayInput, SessionSummary } from "#/lib/sessions.ts";
+import { isEnded, sessionDisplay } from "#/lib/sessions.ts";
+import type { Participant, SessionItem } from "#/lib/thread-types.ts";
 
-/** Session states on the shared pip / badge tones (thread-parts `PipTone`). */
-export const sessionPipTone: Record<SessionState, PipTone> = {
-  running: "working",
-  waiting: "attention",
-  paused: "idle",
-  sleeping: "idle",
-  finished: "done",
-  failed: "error",
-};
+export { isLive } from "#/lib/sessions.ts";
 
 /** DESIGN.md 5.9 tinted badge with a leading dot; pulses while running. */
-export const SessionStateChip = ({ state }: { state: SessionState }) => (
-  <Badge variant={pipBadgeVariant[sessionPipTone[state]]}>
-    <span
-      aria-hidden="true"
-      className={cn(
-        "size-1.5 rounded-full bg-current",
-        state === "running" && "motion-safe:animate-pulse"
-      )}
-    />
-    {sessionStateLabel[state]}
-  </Badge>
-);
+export const SessionStateChip = ({
+  session,
+}: {
+  session: SessionDisplayInput;
+}) => {
+  const { label, tone } = sessionDisplay(session);
+  const { state } = session;
+  return (
+    <Badge variant={pipBadgeVariant[tone]}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 rounded-full bg-current",
+          (state === "running" || state === "starting") &&
+            "motion-safe:animate-pulse"
+        )}
+      />
+      {label}
+    </Badge>
+  );
+};
 
 export const isHumanDriving = (
-  driver: SessionDriver
-): driver is Extract<SessionDriver, { kind: "human" }> =>
+  driver: SessionDriverView
+): driver is Extract<SessionDriverView, { kind: "human" }> =>
   driver.kind === "human";
 
-/** "Fixer" (agent) or "Maya is driving" (human took over). */
+/** "Agent driving" or "Maya is driving" (a person took over). */
 export const DriverLabel = ({
   session,
   className,
 }: {
   className?: string;
-  session: MockSession;
+  session: Pick<SessionSummary, "driver">;
 }) => {
   const { driver } = session;
-  const viewer = useViewer();
   if (isHumanDriving(driver)) {
-    const you = isViewerId(driver.userId);
-    const name = you ? viewer.name : driver.name;
     return (
       <span
         className={cn(
@@ -65,11 +60,11 @@ export const DriverLabel = ({
       >
         <UserAvatar
           color={driver.color}
-          image={you ? viewer.image : null}
-          name={name}
+          image={driver.image}
+          name={driver.name}
           size={16}
         />
-        <span className="truncate">{name.split(" ")[0]} is driving</span>
+        <span className="truncate">{driver.name.split(" ")[0]} is driving</span>
       </span>
     );
   }
@@ -90,43 +85,32 @@ export const DriverLabel = ({
   );
 };
 
-export const isLive = (state: SessionState) =>
-  state === "running" || state === "waiting" || state === "paused";
-
-/** Adapts a /sessions mock row for the shared session sheet. */
+/** Adapts a session (and its transcript) for the shared session views. */
 export const toSessionSheetData = (
-  session: MockSession,
-  viewer: Viewer
+  session: SessionSummary,
+  transcript: SessionItem[],
+  authors?: ReadonlyMap<string, Participant>
 ): SessionSheetData => {
-  const { driver } = session;
-  const ended = session.state === "finished" || session.state === "failed";
+  const ended = isEnded(session.state);
   return {
     id: session.id,
     sessionId: session.id,
     agent: session.agent,
+    authors,
     harness: session.harness,
     role: session.role,
     model: session.model,
     cost: session.cost,
-    repo: session.repo,
-    sandbox: session.sandbox,
+    branch: session.branch,
+    pr: session.pr,
+    error: session.error,
+    task: session.task,
     thread: session.thread,
-    transcript: session.transcript,
-    live: session.state === "running",
+    transcript,
+    live: session.state === "running" || session.state === "starting",
     ended,
     canDrive: !ended,
-    state: {
-      label: sessionStateLabel[session.state],
-      tone: sessionPipTone[session.state],
-    },
-    driver: isHumanDriving(driver)
-      ? {
-          kind: "human",
-          self: isViewerId(driver.userId),
-          name: isViewerId(driver.userId) ? viewer.name : driver.name,
-          color: driver.color,
-          image: isViewerId(driver.userId) ? viewer.image : null,
-        }
-      : { kind: "agent" },
+    state: sessionDisplay(session),
+    driver: session.driver,
   };
 };

@@ -7,7 +7,7 @@ import {
   DriveComposer,
   IdleFooter,
 } from "#/components/sessions/session-drive.tsx";
-import { sessionPipTone } from "#/components/sessions/session-parts.tsx";
+import { TranscriptEmpty } from "#/components/sessions/session-sheet.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
@@ -20,8 +20,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { sessionStateLabel } from "#/lib/mock-sessions.ts";
-import type { LiveSession } from "#/lib/session-store.ts";
 
 /** Toggles the conversation column (as `]` toggles the thread panel). */
 export const CONVERSATION_SHORTCUT = "]";
@@ -29,11 +27,11 @@ export const CONVERSATION_SHORTCUT = "]";
 const TASK_CLAMP_CHARS = 140;
 
 const PinnedTask = ({
-  session,
+  threadKey,
   task,
 }: {
-  session: LiveSession;
   task: string;
+  threadKey: string | undefined;
 }) => {
   const [expanded, setExpanded] = useState(false);
   const toggle = useCallback(() => setExpanded((open) => !open), []);
@@ -46,7 +44,7 @@ const PinnedTask = ({
       <p className="text-fg-3 text-2xs mb-1 flex items-center gap-1.5 font-semibold tracking-[0.06em] uppercase">
         Task
         <span className="text-fg-4 font-mono text-[11px] font-normal tracking-normal normal-case">
-          {session.thread.key}
+          {threadKey}
         </span>
       </p>
       <p
@@ -77,12 +75,10 @@ export interface ConversationPanelProps {
   /** Hand-back label with queued review comments. */
   handBackLabel?: string;
   onHandBack: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean>;
   onTakeOver: () => void;
-  session: LiveSession;
   /** The session adapted for the shared session views. */
   sheetData: SessionSheetData;
-  task: string;
 }
 
 /** Pinned task, the session transcript and the drive composer. */
@@ -92,21 +88,23 @@ export const ConversationPanel = ({
   onHandBack,
   onSend,
   onTakeOver,
-  session,
   sheetData,
-  task,
 }: ConversationPanelProps) => {
   const selfDriving =
     sheetData.driver.kind === "human" && sheetData.driver.self;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PinnedTask session={session} task={task} />
+      {sheetData.task ? (
+        <PinnedTask task={sheetData.task} threadKey={sheetData.thread?.key} />
+      ) : null}
       <SessionTranscript
+        authors={sheetData.authors}
         className="px-4 pt-3.5 pb-4 max-sm:px-4"
-        items={session.transcript}
-        label={`${session.agent}'s transcript`}
+        empty={<TranscriptEmpty session={sheetData} />}
+        items={sheetData.transcript}
+        label={`${sheetData.agent}'s transcript`}
         live={sheetData.live}
-        sessionId={session.id}
+        sessionId={sheetData.sessionId}
       />
       <div className="shrink-0 border-t p-3">
         {selfDriving ? (
@@ -149,7 +147,7 @@ export const ConversationColumn = ({
   column,
   ...panel
 }: ConversationPanelProps & { column: ColumnState }) => {
-  const { session } = panel;
+  const { sheetData: session } = panel;
   const expand = useCallback(() => column.setCollapsed(false), [column]);
   const collapse = useCallback(() => column.setCollapsed(true), [column]);
 
@@ -186,10 +184,7 @@ export const ConversationColumn = ({
               <ShortcutTip label="Show conversation" />
             </TooltipContent>
           </Tooltip>
-          <AvatarWithPip
-            label={sessionStateLabel[session.state]}
-            tone={sessionPipTone[session.state]}
-          >
+          <AvatarWithPip label={session.state.label} tone={session.state.tone}>
             <AgentAvatar harness={session.harness} size={24} />
           </AvatarWithPip>
         </div>

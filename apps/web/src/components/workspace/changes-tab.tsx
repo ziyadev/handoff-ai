@@ -62,8 +62,6 @@ import type { ChangesTabProps } from "#/components/workspace/types.ts";
 import { WorkspaceToolbar } from "#/components/workspace/workspace-toolbar.tsx";
 import { isTypingTarget } from "#/hooks/use-go-shortcuts.ts";
 import { useMediaQuery } from "#/hooks/use-media-query.ts";
-import type { ReviewVerdict } from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
 import type {
   ChangedFile,
   DiffSide,
@@ -78,6 +76,8 @@ import {
   submitReview,
   updateComment,
 } from "#/lib/session-store.ts";
+import type { ReviewVerdict } from "#/lib/thread-types.ts";
+import { YOU_ID } from "#/lib/thread-types.ts";
 
 // Changes tab of the Session Workspace: the session's diff against its base,
 // reviewed in place. Changed-file list on the left (a picker on phones), every

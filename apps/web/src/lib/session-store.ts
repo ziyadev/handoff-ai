@@ -5,16 +5,6 @@ import type {
   SessionState,
 } from "#/lib/mock-sessions.ts";
 import { mockSessionList, sessionById } from "#/lib/mock-sessions.ts";
-import type {
-  Activity,
-  AgentParticipant,
-  AgentState,
-  ApprovalState,
-  ReviewVerdict,
-  SessionItem,
-  ThreadLink,
-} from "#/lib/mock-thread.ts";
-import { YOU_ID } from "#/lib/mock-thread.ts";
 import {
   agentIdForSession,
   sessionIdForAgent,
@@ -25,6 +15,16 @@ import {
 import type { ReviewComment } from "#/lib/mock-workspace.ts";
 import { workspaceBySession } from "#/lib/mock-workspace.ts";
 import { linkNoun } from "#/lib/thread-links.ts";
+import type {
+  Activity,
+  AgentParticipant,
+  AgentState,
+  ApprovalState,
+  ReviewVerdict,
+  SessionItem,
+  ThreadLink,
+} from "#/lib/thread-types.ts";
+import { mentionedAgents, YOU_ID } from "#/lib/thread-types.ts";
 import type { Viewer } from "#/lib/viewer.ts";
 
 // MOCK: one module-level store for every agent session, shared by the thread
@@ -79,7 +79,6 @@ export const agentPatchKey = (threadId: string, agentId: string) =>
 
 const REPLY_DELAY_MS = 1000;
 const REVIEW_REPLY_DELAY_MS = 1200;
-const MENTION = /@(?<handle>[\w-]+)/gu;
 
 const initialState: SessionStoreState = {
   activities: Object.fromEntries(
@@ -526,22 +525,6 @@ export const submitReview = (
 // ---------------------------------------------------------------------------
 // Thread actions (the mock thread page)
 // ---------------------------------------------------------------------------
-
-/** Agents mentioned in `text`, in order, without duplicates. */
-export const mentionedAgents = (
-  text: string,
-  agents: AgentParticipant[]
-): AgentParticipant[] => {
-  const found: AgentParticipant[] = [];
-  for (const match of text.matchAll(MENTION)) {
-    const handle = match.groups?.handle?.toLowerCase();
-    const agent = agents.find((item) => item.handle === handle);
-    if (agent && !found.includes(agent)) {
-      found.push(agent);
-    }
-  }
-  return found;
-};
 
 /** The viewer posts in the thread; mentioned agents answer a second later. */
 export const postThreadMessage = (

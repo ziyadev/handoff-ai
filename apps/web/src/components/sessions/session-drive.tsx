@@ -2,13 +2,7 @@ import { HandIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatComposer } from "#/components/composer/chat-composer.tsx";
-import {
-  AttachButton,
-  AttachmentChip,
-} from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
-import { MOCK_CONTEXT_USAGE } from "#/components/composer/context-ring.tsx";
-import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
 import { Button } from "#/components/ui/button.tsx";
@@ -33,13 +27,14 @@ interface DriveComposerProps {
   /** Hand-back button label, e.g. "Hand back with 3 comments". */
   handBackLabel?: string;
   onHandBack: () => void;
-  onSend: (text: string) => void;
+  /** Resolves false when the send failed, so the text can be restored. */
+  onSend: (text: string) => Promise<boolean>;
   prefill?: ComposerDraft;
   session: SessionSheetData;
 }
 
 export const DriveComposer = ({
-  contextUsage = MOCK_CONTEXT_USAGE,
+  contextUsage,
   handBackLabel = "Hand back",
   onHandBack,
   onSend,
@@ -62,18 +57,29 @@ export const DriveComposer = ({
     }
   }, [prefill]);
 
-  const attachments = useAttachments();
+  const [sending, setSending] = useState(false);
+  const inFlight = useRef(false);
   const change = useCallback((value: string) => setText(value), []);
-  const send = useCallback(() => {
+  const send = useCallback(async () => {
     const body = text.trim();
-    if (!body) {
+    if (!body || inFlight.current) {
       return;
     }
-    onSend(body);
+    inFlight.current = true;
+    setSending(true);
     setText("");
-    attachments.clear();
-  }, [attachments, onSend, text]);
-  const files = attachments.attachments;
+    let sent: boolean;
+    try {
+      sent = await onSend(body);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+    if (sent === false) {
+      setText((current) => (current ? `${body}\n${current}` : body));
+      textareaRef.current?.focus();
+    }
+  }, [onSend, text]);
 
   return (
     <ChatComposer
@@ -97,25 +103,13 @@ export const DriveComposer = ({
         </>
       }
       contextUsage={contextUsage}
-      header={
-        files.length > 0
-          ? files.map((file) => (
-              <AttachmentChip
-                attachment={file}
-                key={file.id}
-                onRemove={attachments.remove}
-              />
-            ))
-          : null
-      }
       label={`Message ${session.agent}'s session`}
       onChange={change}
-      onFiles={attachments.add}
       onSubmit={send}
       placeholder={`Tell ${session.agent} what to do…`}
+      sending={sending}
       submitLabel="Send to session"
       textareaRef={textareaRef}
-      tools={<AttachButton onFiles={attachments.add} />}
       value={text}
     />
   );
