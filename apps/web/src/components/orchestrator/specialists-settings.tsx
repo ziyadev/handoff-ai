@@ -7,35 +7,34 @@ import { Button } from "#/components/ui/button.tsx";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
-import type { Orchestrator, RecallPolicy } from "#/lib/mock-orchestrators.ts";
-import { recallPolicyLabel, weekStat } from "#/lib/mock-orchestrators.ts";
-
-const recallPolicies = Object.keys(recallPolicyLabel) as RecallPolicy[];
+import type { OrchestratorView, RecallPolicy } from "#/lib/team-types.ts";
+import { recallPolicies, recallPolicyLabel } from "#/lib/team-types.ts";
 
 const isRecallPolicy = (value: string): value is RecallPolicy =>
   recallPolicies.some((policy) => policy === value);
 
 const SpecialistRow = ({
   specialist,
-  enabled,
+  readOnly,
   onToggle,
 }: {
-  enabled: boolean;
-  onToggle: (id: string, enabled: boolean) => void;
-  specialist: Orchestrator;
+  onToggle: (specialist: OrchestratorView, enabled: boolean) => void;
+  readOnly: boolean;
+  specialist: OrchestratorView;
 }) => {
   const id = useId();
   const toggle = useCallback(
-    (next: boolean) => onToggle(specialist.id, next),
-    [onToggle, specialist.id]
+    (next: boolean) => onToggle(specialist, next),
+    [onToggle, specialist]
   );
+  const enabled = specialist.acceptsHandoffs;
   const paused = specialist.status === "paused";
-  const handOffs = Number(weekStat(specialist, "Hand-offs"));
   return (
     <li
       className={cn(
@@ -46,7 +45,8 @@ const SpecialistRow = ({
       <OrchestratorAvatar
         className="specialist-body"
         corner
-        orchestratorId={specialist.id}
+        icon={specialist.icon}
+        isLead={false}
         size={28}
       />
       <div className="specialist-body min-w-0 flex-1">
@@ -60,9 +60,8 @@ const SpecialistRow = ({
           {specialist.scope.join(", ") || "No scope yet"}
           <span className="text-fg-3">
             {" "}
-            · {specialist.rules.length}{" "}
-            {specialist.rules.length === 1 ? "rule" : "rules"} · {handOffs} this
-            week
+            · {specialist.roleCount}{" "}
+            {specialist.roleCount === 1 ? "role" : "roles"}
           </span>
         </p>
       </div>
@@ -80,37 +79,34 @@ const SpecialistRow = ({
           <ArrowUpRightIcon />
         </Link>
       </Button>
-      <Switch checked={enabled} id={id} onCheckedChange={toggle} />
+      <Switch
+        checked={enabled}
+        disabled={readOnly}
+        id={id}
+        onCheckedChange={toggle}
+      />
     </li>
   );
 };
 
 interface SpecialistsSettingsProps {
-  delegatesTo: string[];
-  onDelegatesTo: (ids: string[]) => void;
   onRecallPolicy: (policy: RecallPolicy) => void;
+  /** Saves `acceptsHandoffs` on that specialist right away. */
+  onToggleHandoffs: (specialist: OrchestratorView, enabled: boolean) => void;
+  readOnly: boolean;
   recallPolicy: RecallPolicy;
-  specialists: Orchestrator[];
+  specialists: OrchestratorView[];
 }
 
 /** Lead only: which specialists it may hand work to, and when it recalls. */
 export const SpecialistsSettings = ({
   specialists,
-  delegatesTo,
   recallPolicy,
-  onDelegatesTo,
+  readOnly,
+  onToggleHandoffs,
   onRecallPolicy,
 }: SpecialistsSettingsProps) => {
   const id = useId();
-  const toggle = useCallback(
-    (specialistId: string, enabled: boolean) =>
-      onDelegatesTo(
-        enabled
-          ? [...delegatesTo, specialistId]
-          : delegatesTo.filter((item) => item !== specialistId)
-      ),
-    [delegatesTo, onDelegatesTo]
-  );
   const changeRecall = useCallback(
     (value: string) => {
       if (isRecallPolicy(value)) {
@@ -131,22 +127,24 @@ export const SpecialistsSettings = ({
           <ul aria-label="Specialists Handoff can hand work to">
             {specialists.map((specialist) => (
               <SpecialistRow
-                enabled={delegatesTo.includes(specialist.id)}
-                key={specialist.id}
-                onToggle={toggle}
+                key={specialist._id}
+                onToggle={onToggleHandoffs}
+                readOnly={readOnly}
                 specialist={specialist}
               />
             ))}
           </ul>
         )}
-        <Link
-          className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
-          search={{ new: true }}
-          to="/orchestrators"
-        >
-          <PlusIcon aria-hidden="true" className="size-3.5" />
-          New orchestrator
-        </Link>
+        {readOnly ? null : (
+          <Link
+            className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
+            search={{ new: true }}
+            to="/orchestrators"
+          >
+            <PlusIcon aria-hidden="true" className="size-3.5" />
+            New orchestrator
+          </Link>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3.5 py-3">
         <div className="min-w-0 flex-1 basis-[220px]">
@@ -158,16 +156,22 @@ export const SpecialistsSettings = ({
             Anyone in the thread can also recall a specialist.
           </p>
         </div>
-        <Select onValueChange={changeRecall} value={recallPolicy}>
+        <Select
+          disabled={readOnly}
+          onValueChange={changeRecall}
+          value={recallPolicy}
+        >
           <SelectTrigger className="w-[230px]" id={`${id}-recall`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {recallPolicies.map((policy) => (
-              <SelectItem key={policy} value={policy}>
-                {recallPolicyLabel[policy]}
-              </SelectItem>
-            ))}
+            <SelectGroup>
+              {recallPolicies.map((policy) => (
+                <SelectItem key={policy} value={policy}>
+                  {recallPolicyLabel[policy]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
       </div>

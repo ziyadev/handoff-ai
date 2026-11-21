@@ -8,48 +8,45 @@ import {
   FormField,
   SheetForm,
 } from "#/components/agent-roles/edit-sheet.tsx";
-import { RoleAvatar } from "#/components/agent-roles/role-parts.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { TeamRoleAvatar } from "#/components/orchestrator/orchestrator-parts.tsx";
+import type { OrchestratorTemplate } from "#/components/orchestrator/orchestrator-templates.ts";
+import {
+  orchestratorTemplateIds,
+  orchestratorTemplates,
+} from "#/components/orchestrator/orchestrator-templates.ts";
 import { ScopeTags } from "#/components/orchestrator/scope-tags.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
-import type { AgentRole } from "#/lib/mock-agent-roles.ts";
 import {
-  createOrchestrator,
-  uniqueOrchestratorSlug,
-  uniqueRoleId,
+  toastTeamError,
   useAgentRoles,
+  useCreateOrchestrator,
   useOrchestrators,
-} from "#/lib/mock-orchestrator-store.ts";
+} from "#/lib/team.ts";
 import type {
-  OrchestratorIcon,
-  OrchestratorTemplate,
-} from "#/lib/mock-orchestrators.ts";
-import {
-  newSpecialist,
-  orchestratorTemplateIds,
-  orchestratorTemplates,
-  specialistIcons,
-} from "#/lib/mock-orchestrators.ts";
-
-/** Placeholder id so the draft avatar renders as a specialist tile. */
-const DRAFT_ID = "draft";
-
-type SpecialistIcon = Exclude<OrchestratorIcon, "logo">;
+  AgentRoleId,
+  AgentRoleView,
+  SpecialistIcon,
+} from "#/lib/team-types.ts";
+import { specialistIcons } from "#/lib/team-types.ts";
 
 interface Draft {
   charter: string;
   icon: SpecialistIcon;
   name: string;
-  roleIds: string[];
+  roleIds: AgentRoleId[];
   scope: string[];
   template: OrchestratorTemplate;
 }
 
-const draftFrom = (template: OrchestratorTemplate): Draft => {
+const draftFrom = (
+  template: OrchestratorTemplate,
+  roles: AgentRoleView[]
+): Draft => {
   const defaults = orchestratorTemplates[template];
   return {
     template,
@@ -57,7 +54,9 @@ const draftFrom = (template: OrchestratorTemplate): Draft => {
     icon: defaults.icon,
     charter: defaults.charter,
     scope: defaults.scope,
-    roleIds: defaults.roleIds,
+    roleIds: roles
+      .filter((role) => defaults.roleSlugs.includes(role.slug))
+      .map((role) => role._id),
   };
 };
 
@@ -96,7 +95,7 @@ const IconOption = ({
         type="radio"
         value={icon}
       />
-      <OrchestratorAvatar icon={icon} orchestratorId={DRAFT_ID} size={26} />
+      <OrchestratorAvatar icon={icon} isLead={false} size={26} />
     </label>
   );
 };
@@ -108,19 +107,19 @@ const TeamOption = ({
   onToggle,
 }: {
   checked: boolean;
-  onToggle: (id: string, on: boolean) => void;
+  onToggle: (id: AgentRoleId, on: boolean) => void;
   owner: string | undefined;
-  role: AgentRole;
+  role: AgentRoleView;
 }) => {
   const id = useId();
   const toggle = useCallback(
-    (state: boolean | "indeterminate") => onToggle(role.id, state === true),
-    [onToggle, role.id]
+    (state: boolean | "indeterminate") => onToggle(role._id, state === true),
+    [onToggle, role._id]
   );
   return (
     <li className="border-divider flex items-center gap-3 border-t px-3.5 py-2.5 first:border-t-0">
       <Checkbox checked={checked} id={id} onCheckedChange={toggle} />
-      <RoleAvatar role={role} size={26} />
+      <TeamRoleAvatar role={role} size={26} />
       <div className="min-w-0 flex-1">
         <label className="text-sm font-medium" htmlFor={id}>
           {role.name}
@@ -139,19 +138,24 @@ const TeamOption = ({
 const NewOrchestratorForm = ({ formId }: { formId: string }) => {
   const id = useId();
   const navigate = useNavigate();
-  const roles = useAgentRoles();
-  const orchestrators = useOrchestrators();
-  const [draft, setDraft] = useState<Draft>(() => draftFrom("security"));
+  const { roles } = useAgentRoles();
+  const { orchestrators } = useOrchestrators();
+  const create = useCreateOrchestrator();
+  const [submitting, setSubmitting] = useState(false);
+  const [draft, setDraft] = useState<Draft>(() => draftFrom("security", roles));
   const update = useCallback(
     (patch: Partial<Draft>) =>
       setDraft((current) => ({ ...current, ...patch })),
     []
   );
-  const onTemplate = useCallback((value: string) => {
-    if (isTemplate(value)) {
-      setDraft(draftFrom(value));
-    }
-  }, []);
+  const onTemplate = useCallback(
+    (value: string) => {
+      if (isTemplate(value)) {
+        setDraft(draftFrom(value, roles));
+      }
+    },
+    [roles]
+  );
   const onName = useCallback(
     (event: ChangeEvent<HTMLInputElement>) =>
       update({ name: event.target.value }),
@@ -168,7 +172,7 @@ const NewOrchestratorForm = ({ formId }: { formId: string }) => {
   );
   const onScope = useCallback((scope: string[]) => update({ scope }), [update]);
   const onToggleRole = useCallback(
-    (roleId: string, on: boolean) =>
+    (roleId: AgentRoleId, on: boolean) =>
       setDraft((current) => ({
         ...current,
         roleIds: on
@@ -178,44 +182,42 @@ const NewOrchestratorForm = ({ formId }: { formId: string }) => {
     []
   );
   const ownerName = (orchestratorId: string) =>
-    orchestrators.find((item) => item.id === orchestratorId)?.name;
+    orchestrators.find((item) => item._id === orchestratorId)?.name;
 
-  const submit = useCallback(() => {
+  const submit = useCallback(async () => {
     const name = draft.name.trim();
     if (!name) {
       toast.error("Give the orchestrator a name");
       return;
     }
-    const slug = uniqueOrchestratorSlug(name);
-    const team = roles
-      .filter((role) => draft.roleIds.includes(role.id))
-      .map((role) => ({
-        ...role,
-        id: uniqueRoleId(`${slug}-${role.id}`),
-        orchestratorId: slug,
-        stats: { sessionsThisWeek: 0, successRate: 0, avgCost: 0 },
-      }));
-    createOrchestrator(
-      newSpecialist({
-        id: slug,
-        slug,
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const { slug } = await create({
         name,
         icon: draft.icon,
         charter: draft.charter.trim(),
         scope: draft.scope,
         autonomy: orchestratorTemplates[draft.template].autonomy,
-        roleIds: team.map((role) => role.id),
-      }),
-      team
-    );
-    toast.success(`Created ${name}`, {
-      description: "Handoff can hand work to it once you add routing rules.",
-    });
-    navigate({
-      to: "/orchestrators/$orchestratorId",
-      params: { orchestratorId: slug },
-    });
-  }, [draft, navigate, roles]);
+        copyRoleIds: roles
+          .filter((role) => draft.roleIds.includes(role._id))
+          .map((role) => role._id),
+      });
+      toast.success(`Created ${name}`, {
+        description: "Handoff can hand work to it once you add routing rules.",
+      });
+      await navigate({
+        to: "/orchestrators/$orchestratorId",
+        params: { orchestratorId: slug },
+      });
+    } catch (error) {
+      toastTeamError(error, "Couldn't create the orchestrator. Try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }, [create, draft, navigate, roles, submitting]);
 
   return (
     <SheetForm id={formId} onSubmit={submit}>
@@ -238,12 +240,7 @@ const NewOrchestratorForm = ({ formId }: { formId: string }) => {
       </div>
 
       <header className="mt-5 flex items-center gap-3.5">
-        <OrchestratorAvatar
-          corner
-          icon={draft.icon}
-          orchestratorId={DRAFT_ID}
-          size={48}
-        />
+        <OrchestratorAvatar corner icon={draft.icon} isLead={false} size={48} />
         <div className="min-w-0 flex-1">
           <Input
             aria-label="Name"
@@ -305,10 +302,15 @@ const NewOrchestratorForm = ({ formId }: { formId: string }) => {
           original.
         </p>
         <ul className="overflow-hidden rounded-xl border">
+          {roles.length === 0 ? (
+            <li className="text-fg-3 px-3.5 py-3 text-sm">
+              No roles in this workspace yet.
+            </li>
+          ) : null}
           {roles.map((role) => (
             <TeamOption
-              checked={draft.roleIds.includes(role.id)}
-              key={role.id}
+              checked={draft.roleIds.includes(role._id)}
+              key={role._id}
               onToggle={onToggleRole}
               owner={ownerName(role.orchestratorId)}
               role={role}

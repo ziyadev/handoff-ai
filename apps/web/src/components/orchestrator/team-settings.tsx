@@ -1,29 +1,28 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
-import {
-  modelName,
-  PermissionBadge,
-  RoleAvatar,
-} from "#/components/agent-roles/role-parts.tsx";
-import type { AgentRole } from "#/lib/mock-agent-roles.ts";
-import { NEW_ROLE_ID } from "#/lib/mock-agent-roles.ts";
+import { PermissionBadge } from "#/components/agent-roles/role-parts.tsx";
+import { TeamRoleAvatar } from "#/components/orchestrator/orchestrator-parts.tsx";
+import { getModelsForHarness } from "#/lib/models.ts";
+import type { AgentRoleView } from "#/lib/team-types.ts";
+import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 
-const RoleRow = ({ role }: { role: AgentRole }) => (
+const modelName = (role: AgentRoleView) =>
+  getModelsForHarness(role.harnessId).find((model) => model.id === role.modelId)
+    ?.name ?? role.modelId;
+
+const RoleRow = ({ role }: { role: AgentRoleView }) => (
   <li className="border-divider border-t first:border-t-0">
     <Link
       className="group hover:bg-surface-2 focus-visible:bg-surface-2 flex items-center gap-3 px-3.5 py-2.5 transition-colors outline-none"
-      search={{ role: role.id }}
+      search={{ role: role.slug }}
       to="/agents"
     >
-      <RoleAvatar role={role} size={28} />
+      <TeamRoleAvatar role={role} size={28} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{role.name}</p>
         <p className="text-fg-2 truncate text-xs">
-          {role.purpose}
-          <span className="text-fg-3">
-            {" "}
-            · {modelName(role.harness, role.modelId)}
-          </span>
+          {role.purpose || "No purpose yet"}
+          <span className="text-fg-3"> · {modelName(role)}</span>
         </p>
       </div>
       <span className="max-sm:hidden">
@@ -37,13 +36,15 @@ const RoleRow = ({ role }: { role: AgentRole }) => (
   </li>
 );
 
-/** A specialist's own worker roles, each opening in /agents. */
+/** An orchestrator's own worker roles, each opening on the agent roles page. */
 export const TeamSettings = ({
-  orchestratorId,
+  orchestratorSlug,
   roles,
+  canManage,
 }: {
-  orchestratorId: string;
-  roles: AgentRole[];
+  canManage: boolean;
+  orchestratorSlug: string;
+  roles: AgentRoleView[];
 }) => (
   <div className="overflow-hidden rounded-xl border">
     {roles.length === 0 ? (
@@ -53,17 +54,19 @@ export const TeamSettings = ({
     ) : (
       <ul aria-label="Team roles">
         {roles.map((role) => (
-          <RoleRow key={role.id} role={role} />
+          <RoleRow key={role._id} role={role} />
         ))}
       </ul>
     )}
-    <Link
-      className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
-      search={{ role: NEW_ROLE_ID, owner: orchestratorId }}
-      to="/agents"
-    >
-      <PlusIcon aria-hidden="true" className="size-3.5" />
-      Add role
-    </Link>
+    {canManage ? (
+      <Link
+        className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
+        search={{ role: NEW_ROLE_ID, owner: orchestratorSlug }}
+        to="/agents"
+      >
+        <PlusIcon aria-hidden="true" className="size-3.5" />
+        Add role
+      </Link>
+    ) : null}
   </div>
 );

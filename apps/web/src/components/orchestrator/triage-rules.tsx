@@ -1,11 +1,14 @@
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
+  ArrowDownIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
   BellRingIcon,
   EyeOffIcon,
   ForwardIcon,
   MessagesSquareIcon,
+  PencilIcon,
   PlusIcon,
   RadioTowerIcon,
   Trash2Icon,
@@ -21,19 +24,27 @@ import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
-import type { AgentRole } from "#/lib/mock-agent-roles.ts";
 import type {
+  AgentRoleId,
+  AgentRoleView,
+  OrchestratorId,
+  OrchestratorView,
+  RuleAction,
+  RuleId,
   SignalSource,
-  TriageAction,
-  TriageRule,
-} from "#/lib/mock-orchestrator.ts";
-import { actionLabel, sourceLabel } from "#/lib/mock-orchestrator.ts";
-import type { Orchestrator } from "#/lib/mock-orchestrators.ts";
+} from "#/lib/team-types.ts";
+import {
+  actionLabel,
+  ruleActions,
+  signalSources,
+  sourceLabel,
+} from "#/lib/team-types.ts";
 
 /**
  * `triage`: the lead's rules for every incoming signal (open a thread, hand
@@ -42,37 +53,53 @@ import type { Orchestrator } from "#/lib/mock-orchestrators.ts";
  */
 export type TriageRulesMode = "triage" | "routing";
 
-const sources = Object.keys(sourceLabel) as SignalSource[];
+/** A rule being edited. `id` is set once it exists on the server. */
+export interface RuleDraft {
+  action: RuleAction;
+  assignRoleId?: AgentRoleId;
+  condition: string;
+  enabled: boolean;
+  id?: RuleId;
+  /** Stable React key (the id, or a temporary one for new rules). */
+  key: string;
+  routeToOrchestratorId?: OrchestratorId;
+  source: SignalSource;
+}
 
-const modeActions: Record<TriageRulesMode, TriageAction[]> = {
+const CONDITION_MAX = 500;
+
+const modeActions: Record<TriageRulesMode, RuleAction[]> = {
   triage: ["open-thread", "hand-off", "notify", "ignore"],
-  routing: ["open-thread", "notify"],
+  routing: ["open-thread", "notify", "ignore"],
 };
 
-const routingActionLabel: Record<TriageAction, string> = {
+const routingActionLabel: Record<RuleAction, string> = {
   ...actionLabel,
   "open-thread": "Take it on",
 };
 
-const labelFor = (mode: TriageRulesMode, action: TriageAction) =>
+const labelFor = (mode: TriageRulesMode, action: RuleAction) =>
   mode === "routing" ? routingActionLabel[action] : actionLabel[action];
 
-const actionIcon: Record<TriageAction, LucideIcon> = {
+const actionIcon: Record<RuleAction, LucideIcon> = {
   "open-thread": MessagesSquareIcon,
   ignore: EyeOffIcon,
   notify: BellRingIcon,
   "hand-off": ForwardIcon,
 };
 
-const routingIcon: Record<TriageAction, LucideIcon> = {
+const routingIcon: Record<RuleAction, LucideIcon> = {
   ...actionIcon,
   "open-thread": UserCheckIcon,
 };
 
 const isSource = (value: string): value is SignalSource =>
-  sources.some((source) => source === value);
-const isAction = (value: string): value is TriageAction =>
-  Object.keys(actionLabel).some((action) => action === value);
+  signalSources.some((source) => source === value);
+const isAction = (value: string): value is RuleAction =>
+  ruleActions.some((action) => action === value);
+
+const ROW_ACTION =
+  "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100";
 
 const SourceIcon = ({ source }: { source: SignalSource }) =>
   source === "any" ? (
@@ -81,14 +108,18 @@ const SourceIcon = ({ source }: { source: SignalSource }) =>
     <IntegrationIcon name={source} size={14} />
   );
 
-const HandOffTarget = ({ target }: { target: Orchestrator | undefined }) => {
+const HandOffTarget = ({
+  target,
+}: {
+  target: OrchestratorView | undefined;
+}) => {
   if (!target) {
-    return <span className="text-red">to a deleted orchestrator</span>;
+    return <span className="text-red">to an archived orchestrator</span>;
   }
   return (
     <span className="inline-flex items-center gap-1">
       to
-      <OrchestratorAvatar orchestratorId={target.id} size={14} />
+      <OrchestratorAvatar icon={target.icon} isLead={target.isLead} size={14} />
       <span className="text-foreground font-medium">{target.name}</span>
       {target.status === "paused" ? (
         <span className="text-fg-3">(paused, Handoff keeps it)</span>
@@ -99,8 +130,10 @@ const HandOffTarget = ({ target }: { target: Orchestrator | undefined }) => {
 
 interface RuleContext {
   mode: TriageRulesMode;
-  roles: AgentRole[];
-  specialists: Orchestrator[];
+  readOnly: boolean;
+  roles: AgentRoleView[];
+  /** Hand-off targets (other specialists). */
+  targets: OrchestratorView[];
 }
 
 const ActionChip = ({
@@ -108,15 +141,18 @@ const ActionChip = ({
   context,
 }: {
   context: RuleContext;
-  rule: TriageRule;
+  rule: RuleDraft;
 }) => {
   const Icon = (context.mode === "routing" ? routingIcon : actionIcon)[
     rule.action
   ];
-  const role = context.roles.find((item) => item.id === rule.assignRole);
+  const role =
+    rule.action === "open-thread"
+      ? context.roles.find((item) => item._id === rule.assignRoleId)
+      : undefined;
   const target =
     rule.action === "hand-off"
-      ? context.specialists.find((item) => item.id === rule.routeTo)
+      ? context.targets.find((item) => item._id === rule.routeToOrchestratorId)
       : undefined;
   return (
     <span className="text-fg-2 inline-flex flex-wrap items-center gap-1.5 text-xs">
@@ -131,23 +167,103 @@ const ActionChip = ({
   );
 };
 
+interface RowHandlers {
+  onEdit: (key: string) => void;
+  onMove: (key: string, offset: -1 | 1) => void;
+  onRemove: (key: string) => void;
+  onToggle: (key: string, enabled: boolean) => void;
+}
+
+const RuleControls = ({
+  rule,
+  index,
+  count,
+  handlers,
+}: {
+  count: number;
+  handlers: RowHandlers;
+  index: number;
+  rule: RuleDraft;
+}) => {
+  const up = useCallback(
+    () => handlers.onMove(rule.key, -1),
+    [handlers, rule.key]
+  );
+  const down = useCallback(
+    () => handlers.onMove(rule.key, 1),
+    [handlers, rule.key]
+  );
+  const edit = useCallback(
+    () => handlers.onEdit(rule.key),
+    [handlers, rule.key]
+  );
+  const remove = useCallback(
+    () => handlers.onRemove(rule.key),
+    [handlers, rule.key]
+  );
+  return (
+    <span className="flex">
+      <Button
+        aria-label={`Move up: ${rule.condition}`}
+        className={ROW_ACTION}
+        disabled={index === 0}
+        onClick={up}
+        size="icon-sm"
+        variant="ghost"
+      >
+        <ArrowUpIcon />
+      </Button>
+      <Button
+        aria-label={`Move down: ${rule.condition}`}
+        className={ROW_ACTION}
+        disabled={index === count - 1}
+        onClick={down}
+        size="icon-sm"
+        variant="ghost"
+      >
+        <ArrowDownIcon />
+      </Button>
+      <Button
+        aria-label={`Edit rule: ${rule.condition}`}
+        className={ROW_ACTION}
+        onClick={edit}
+        size="icon-sm"
+        variant="ghost"
+      >
+        <PencilIcon />
+      </Button>
+      <Button
+        aria-label={`Delete rule: ${rule.condition}`}
+        className={ROW_ACTION}
+        onClick={remove}
+        size="icon-sm"
+        variant="ghost"
+      >
+        <Trash2Icon />
+      </Button>
+    </span>
+  );
+};
+
 const RuleRow = ({
   rule,
+  index,
+  count,
   context,
-  onToggle,
-  onRemove,
+  handlers,
 }: {
   context: RuleContext;
-  onRemove: (id: string) => void;
-  onToggle: (id: string, enabled: boolean) => void;
-  rule: TriageRule;
+  count: number;
+  handlers: RowHandlers;
+  index: number;
+  rule: RuleDraft;
 }) => {
   const switchId = useId();
+  const { onToggle } = handlers;
   const toggle = useCallback(
-    (enabled: boolean) => onToggle(rule.id, enabled),
-    [onToggle, rule.id]
+    (enabled: boolean) => onToggle(rule.key, enabled),
+    [onToggle, rule.key]
   );
-  const remove = useCallback(() => onRemove(rule.id), [onRemove, rule.id]);
   return (
     <li
       className={cn(
@@ -165,25 +281,20 @@ const RuleRow = ({
           </span>
           {rule.condition}
         </label>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <ActionChip context={context} rule={rule} />
-          <span className="text-fg-3 text-xs tabular-nums">
-            {rule.matches} {rule.matches === 1 ? "match" : "matches"} this week
-          </span>
-        </div>
+        <ActionChip context={context} rule={rule} />
       </div>
-      <Button
-        aria-label={`Delete rule: ${rule.condition}`}
-        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100"
-        onClick={remove}
-        size="icon-sm"
-        variant="ghost"
-      >
-        <Trash2Icon />
-      </Button>
+      {context.readOnly ? null : (
+        <RuleControls
+          count={count}
+          handlers={handlers}
+          index={index}
+          rule={rule}
+        />
+      )}
       <Switch
         checked={rule.enabled}
         className="mt-1.5"
+        disabled={context.readOnly}
         id={switchId}
         onCheckedChange={toggle}
       />
@@ -193,24 +304,43 @@ const RuleRow = ({
 
 const NO_ROLE = "none";
 
-const AddRuleForm = ({
+type RuleFields = Omit<RuleDraft, "enabled" | "id" | "key">;
+
+/** Shared by "Add rule" and editing a rule in place. */
+const RuleForm = ({
   context,
-  onAdd,
+  initial,
+  submitLabel,
+  onSave,
   onCancel,
 }: {
   context: RuleContext;
-  onAdd: (rule: TriageRule) => void;
+  initial?: RuleFields;
   onCancel: () => void;
+  onSave: (fields: RuleFields) => void;
+  submitLabel: string;
 }) => {
-  const { mode, roles, specialists } = context;
+  const { mode, roles, targets } = context;
   const actions = modeActions[mode].filter(
-    (item) => item !== "hand-off" || specialists.length > 0
+    (item) =>
+      item !== "hand-off" || targets.length > 0 || initial?.action === item
   );
-  const [source, setSource] = useState<SignalSource>("github");
-  const [condition, setCondition] = useState("");
-  const [action, setAction] = useState<TriageAction>("open-thread");
-  const [role, setRole] = useState(roles[0]?.id ?? NO_ROLE);
-  const [target, setTarget] = useState(specialists[0]?.id ?? "");
+  if (initial && !actions.includes(initial.action)) {
+    actions.push(initial.action);
+  }
+  const [source, setSource] = useState<SignalSource>(
+    initial?.source ?? "github"
+  );
+  const [condition, setCondition] = useState(initial?.condition ?? "");
+  const [action, setAction] = useState<RuleAction>(
+    initial?.action ?? "open-thread"
+  );
+  const [role, setRole] = useState<string>(
+    initial ? (initial.assignRoleId ?? NO_ROLE) : (roles[0]?._id ?? NO_ROLE)
+  );
+  const [target, setTarget] = useState<string>(
+    initial?.routeToOrchestratorId ?? targets[0]?._id ?? ""
+  );
   const onSource = useCallback((value: string) => {
     if (isSource(value)) {
       setSource(value);
@@ -225,24 +355,27 @@ const AddRuleForm = ({
     (event: ChangeEvent<HTMLInputElement>) => setCondition(event.target.value),
     []
   );
-  const add = useCallback(() => {
+  const save = useCallback(() => {
     if (!condition.trim()) {
       toast.error("Describe when the rule should match");
       return;
     }
-    const handsOff = action === "hand-off";
-    onAdd({
-      id: `r-${Date.now()}`,
+    const assignRole = roles.find((item) => item._id === role);
+    const routeTo = targets.find((item) => item._id === target);
+    if (action === "hand-off" && !routeTo) {
+      toast.error("Pick the specialist to hand off to");
+      return;
+    }
+    onSave({
       source,
       condition: condition.trim(),
       action,
-      assignRole:
-        action === "open-thread" && role !== NO_ROLE ? role : undefined,
-      routeTo: handsOff ? target : undefined,
-      enabled: true,
-      matches: 0,
+      assignRoleId:
+        action === "open-thread" && assignRole ? assignRole._id : undefined,
+      routeToOrchestratorId:
+        action === "hand-off" && routeTo ? routeTo._id : undefined,
     });
-  }, [action, condition, onAdd, role, source, target]);
+  }, [action, condition, onSave, role, roles, source, target, targets]);
 
   return (
     <div className="bg-sunken border-divider flex flex-col gap-2.5 border-t px-3.5 py-3">
@@ -256,18 +389,21 @@ const AddRuleForm = ({
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {sources.map((item) => (
-              <SelectItem key={item} value={item}>
-                <SourceIcon source={item} />
-                {sourceLabel[item]}
-              </SelectItem>
-            ))}
+            <SelectGroup>
+              {signalSources.map((item) => (
+                <SelectItem key={item} value={item}>
+                  <SourceIcon source={item} />
+                  {sourceLabel[item]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
         <Input
           aria-label="Condition"
           autoFocus
           className="h-6.5 min-w-0 flex-1 basis-[220px] text-sm"
+          maxLength={CONDITION_MAX}
           onChange={onCondition}
           placeholder={
             mode === "routing"
@@ -284,11 +420,13 @@ const AddRuleForm = ({
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
-            {actions.map((item) => (
-              <SelectItem key={item} value={item}>
-                {labelFor(mode, item)}
-              </SelectItem>
-            ))}
+            <SelectGroup>
+              {actions.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {labelFor(mode, item)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
         {action === "hand-off" ? (
@@ -301,12 +439,18 @@ const AddRuleForm = ({
               <SelectValue placeholder="Choose a specialist" />
             </SelectTrigger>
             <SelectContent position="popper">
-              {specialists.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  <OrchestratorAvatar orchestratorId={item.id} size={14} />
-                  to {item.name}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                {targets.map((item) => (
+                  <SelectItem key={item._id} value={item._id}>
+                    <OrchestratorAvatar
+                      icon={item.icon}
+                      isLead={item.isLead}
+                      size={14}
+                    />
+                    to {item.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         ) : null}
@@ -320,12 +464,14 @@ const AddRuleForm = ({
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
-              <SelectItem value={NO_ROLE}>Let it decide</SelectItem>
-              {roles.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  with {item.name}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                <SelectItem value={NO_ROLE}>Let it decide</SelectItem>
+                {roles.map((item) => (
+                  <SelectItem key={item._id} value={item._id}>
+                    with {item.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         ) : null}
@@ -333,8 +479,8 @@ const AddRuleForm = ({
           <Button onClick={onCancel} size="sm" variant="ghost">
             Cancel
           </Button>
-          <Button onClick={add} size="sm">
-            Add rule
+          <Button onClick={save} size="sm">
+            {submitLabel}
           </Button>
         </span>
       </div>
@@ -344,43 +490,89 @@ const AddRuleForm = ({
 
 interface TriageRulesProps {
   mode?: TriageRulesMode;
-  onChange: (rules: TriageRule[]) => void;
+  onChange: (rules: RuleDraft[]) => void;
+  /** Enabling or disabling one rule (saved right away when it exists). */
+  onToggle: (key: string, enabled: boolean) => void;
+  readOnly?: boolean;
   /** Roles a rule can start with (the orchestrator's own team). */
-  roles: AgentRole[];
-  rules: TriageRule[];
-  /** Hand-off targets, in triage mode. */
-  specialists?: Orchestrator[];
+  roles: AgentRoleView[];
+  rules: RuleDraft[];
+  /** Hand-off targets: other specialists. */
+  targets?: OrchestratorView[];
 }
+
+let nextTempKey = 0;
+const tempKey = () => {
+  nextTempKey += 1;
+  return `new-${nextTempKey}`;
+};
 
 export const TriageRules = ({
   rules,
   onChange,
+  onToggle,
   roles,
-  specialists = [],
+  targets = [],
   mode = "triage",
+  readOnly = false,
 }: TriageRulesProps) => {
   const [adding, setAdding] = useState(false);
-  const context: RuleContext = { mode, roles, specialists };
-  const toggle = useCallback(
-    (id: string, enabled: boolean) =>
-      onChange(
-        rules.map((rule) => (rule.id === id ? { ...rule, enabled } : rule))
-      ),
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const context: RuleContext = { mode, readOnly, roles, targets };
+  const remove = useCallback(
+    (key: string) => onChange(rules.filter((rule) => rule.key !== key)),
     [onChange, rules]
   );
-  const remove = useCallback(
-    (id: string) => onChange(rules.filter((rule) => rule.id !== id)),
+  const move = useCallback(
+    (key: string, offset: -1 | 1) => {
+      const from = rules.findIndex((item) => item.key === key);
+      const to = from + offset;
+      if (from < 0 || to < 0 || to >= rules.length) {
+        return;
+      }
+      const next = [...rules];
+      const [moved] = next.splice(from, 1);
+      if (moved) {
+        next.splice(to, 0, moved);
+      }
+      onChange(next);
+    },
     [onChange, rules]
   );
   const add = useCallback(
-    (rule: TriageRule) => {
-      onChange([...rules, rule]);
+    (fields: RuleFields) => {
+      onChange([...rules, { ...fields, key: tempKey(), enabled: true }]);
       setAdding(false);
     },
     [onChange, rules]
   );
-  const startAdding = useCallback(() => setAdding(true), []);
+  const saveEdit = useCallback(
+    (fields: RuleFields) => {
+      onChange(
+        rules.map((rule) =>
+          rule.key === editingKey ? { ...rule, ...fields } : rule
+        )
+      );
+      setEditingKey(null);
+    },
+    [editingKey, onChange, rules]
+  );
+  const startEditing = useCallback((key: string) => {
+    setEditingKey(key);
+    setAdding(false);
+  }, []);
+  const stopEditing = useCallback(() => setEditingKey(null), []);
+  const startAdding = useCallback(() => {
+    setAdding(true);
+    setEditingKey(null);
+  }, []);
   const stopAdding = useCallback(() => setAdding(false), []);
+  const handlers: RowHandlers = {
+    onEdit: startEditing,
+    onMove: move,
+    onRemove: remove,
+    onToggle,
+  };
 
   return (
     <div className="overflow-hidden rounded-xl border">
@@ -398,28 +590,72 @@ export const TriageRules = ({
             : "Triage rules, checked in order"
         }
       >
-        {rules.map((rule) => (
-          <RuleRow
-            context={context}
-            key={rule.id}
-            onRemove={remove}
-            onToggle={toggle}
-            rule={rule}
-          />
-        ))}
+        {rules.map((rule, index) =>
+          rule.key === editingKey ? (
+            <li
+              className="border-divider border-t first:border-t-0 [&>div]:border-t-0"
+              key={rule.key}
+            >
+              <RuleForm
+                context={context}
+                initial={rule}
+                onCancel={stopEditing}
+                onSave={saveEdit}
+                submitLabel="Done"
+              />
+            </li>
+          ) : (
+            <RuleRow
+              context={context}
+              count={rules.length}
+              handlers={handlers}
+              index={index}
+              key={rule.key}
+              rule={rule}
+            />
+          )
+        )}
       </ol>
-      {adding ? (
-        <AddRuleForm context={context} onAdd={add} onCancel={stopAdding} />
-      ) : (
-        <button
-          className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
-          onClick={startAdding}
-          type="button"
-        >
-          <PlusIcon aria-hidden="true" className="size-3.5" />
-          Add rule
-        </button>
+      {readOnly ? null : (
+        <AddRuleFooter
+          adding={adding}
+          context={context}
+          onAdd={add}
+          onCancel={stopAdding}
+          onStart={startAdding}
+        />
       )}
     </div>
   );
 };
+
+const AddRuleFooter = ({
+  adding,
+  context,
+  onAdd,
+  onCancel,
+  onStart,
+}: {
+  adding: boolean;
+  context: RuleContext;
+  onAdd: (fields: RuleFields) => void;
+  onCancel: () => void;
+  onStart: () => void;
+}) =>
+  adding ? (
+    <RuleForm
+      context={context}
+      onCancel={onCancel}
+      onSave={onAdd}
+      submitLabel="Add rule"
+    />
+  ) : (
+    <button
+      className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
+      onClick={onStart}
+      type="button"
+    >
+      <PlusIcon aria-hidden="true" className="size-3.5" />
+      Add rule
+    </button>
+  );

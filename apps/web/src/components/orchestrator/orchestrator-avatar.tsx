@@ -9,9 +9,8 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { LogoMark, LogoTile } from "#/components/brand/logo.tsx";
-import { useOrchestratorById } from "#/lib/mock-orchestrator-store.ts";
-import type { OrchestratorIcon } from "#/lib/mock-orchestrators.ts";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
+import { LEAD_ID, orchestratorById } from "#/lib/mock-orchestrators.ts";
+import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
 /** Lucide glyph for each specialist icon. The lead uses the app logo instead. */
 export const orchestratorIconMap: Record<
@@ -34,12 +33,33 @@ interface OrchestratorAvatarProps {
   className?: string;
   /** Show the tiny logo mark that tags a specialist as an orchestrator. */
   corner?: boolean;
-  /** Overrides the stored icon (icon pickers, drafts). */
   icon?: OrchestratorIcon;
-  orchestratorId: string;
+  isLead?: boolean;
+  /**
+   * Mock orchestrator id (threads, sessions and signals still read
+   * `mock-orchestrators.ts`). Ignored when `icon` or `isLead` is given.
+   */
+  orchestratorId?: string;
   /** Tile edge in px. */
   size?: number;
 }
+
+const resolveLook = ({
+  icon,
+  isLead,
+  orchestratorId,
+}: Pick<OrchestratorAvatarProps, "icon" | "isLead" | "orchestratorId">) => {
+  if (icon !== undefined || isLead !== undefined) {
+    return { icon: icon ?? "shield", isLead: isLead === true };
+  }
+  if (orchestratorId === undefined) {
+    return { icon: "shield" as const, isLead: false };
+  }
+  return {
+    icon: orchestratorById(orchestratorId)?.icon ?? "shield",
+    isLead: orchestratorId === LEAD_ID,
+  };
+};
 
 /**
  * The lead is the app logo tile. A specialist is a neutral tile with a lucide
@@ -48,16 +68,20 @@ interface OrchestratorAvatarProps {
 export function OrchestratorAvatar({
   className,
   corner = false,
-  icon: iconOverride,
+  icon: iconProp,
+  isLead: isLeadProp,
   orchestratorId,
   size = 22,
 }: OrchestratorAvatarProps) {
-  const orchestrator = useOrchestratorById(orchestratorId);
-  if (orchestratorId === LEAD_ID) {
+  const { icon, isLead } = resolveLook({
+    icon: iconProp,
+    isLead: isLeadProp,
+    orchestratorId,
+  });
+  if (isLead) {
     return <LogoTile className={className} size={size} />;
   }
 
-  const icon = iconOverride ?? orchestrator?.icon ?? "shield";
   const Icon = orchestratorIconMap[icon === "logo" ? "shield" : icon];
   const cornerSize = Math.round(size * CORNER_RATIO);
   const showCorner = corner && size >= CORNER_MIN_SIZE;

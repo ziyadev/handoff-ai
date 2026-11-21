@@ -3,19 +3,22 @@ import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
-import { orchestratorModels } from "#/lib/mock-orchestrator.ts";
+import { orchestratorModels } from "#/lib/team-types.ts";
 
 /** Model the orchestrator itself runs on (workers use their role's model). */
 export const ModelPicker = ({
   value,
   onChange,
   label = "Orchestrator model",
+  readOnly = false,
 }: {
   label?: string;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   value: string;
 }) => {
@@ -31,17 +34,22 @@ export const ModelPicker = ({
           use the model set on their role.
         </p>
       </div>
-      <Select onValueChange={onChange} value={value}>
+      <Select disabled={readOnly} onValueChange={onChange} value={value}>
         <SelectTrigger className="w-[200px]" id={id}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper">
-          {orchestratorModels.map((model) => (
-            <SelectItem key={model.id} value={model.id}>
-              <ProviderIcon provider={model.provider} size={14} />
-              {model.name}
-            </SelectItem>
-          ))}
+          <SelectGroup>
+            {orchestratorModels.map((model) => (
+              <SelectItem key={model.id} value={model.id}>
+                <ProviderIcon provider={model.provider} size={14} />
+                {model.name}
+              </SelectItem>
+            ))}
+            {orchestratorModels.some((model) => model.id === value) ? null : (
+              <SelectItem value={value}>{value}</SelectItem>
+            )}
+          </SelectGroup>
         </SelectContent>
       </Select>
     </div>

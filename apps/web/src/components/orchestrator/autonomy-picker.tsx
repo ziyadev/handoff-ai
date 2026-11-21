@@ -2,8 +2,8 @@ import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import { HandIcon, LightbulbIcon, ZapIcon } from "lucide-react";
 import { useCallback, useId } from "react";
-import type { Autonomy } from "#/lib/mock-orchestrator.ts";
-import { autonomyInfo, autonomyLevels } from "#/lib/mock-orchestrator.ts";
+import type { Autonomy } from "#/lib/team-types.ts";
+import { autonomyInfo, autonomyLevels } from "#/lib/team-types.ts";
 
 const autonomyIcon: Record<Autonomy, LucideIcon> = {
   suggest: LightbulbIcon,
@@ -29,7 +29,7 @@ const AutonomyCard = ({
     <label
       className={cn(
         "relative flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3 transition-colors",
-        "has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
+        "has-[:disabled]:pointer-events-none has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
         checked
           ? "border-brand-line bg-brand-soft"
           : "hover:bg-surface-2 hover:border-border-strong"
@@ -71,13 +71,18 @@ const AutonomyCard = ({
 export const AutonomyPicker = ({
   value,
   onChange,
+  readOnly = false,
 }: {
   onChange: (value: Autonomy) => void;
+  readOnly?: boolean;
   value: Autonomy;
 }) => {
   const name = useId();
   return (
-    <fieldset className="grid gap-2.5 border-0 p-0 md:grid-cols-3">
+    <fieldset
+      className="grid gap-2.5 border-0 p-0 md:grid-cols-3"
+      disabled={readOnly}
+    >
       <legend className="sr-only">Autonomy</legend>
       {autonomyLevels.map((level) => (
         <AutonomyCard

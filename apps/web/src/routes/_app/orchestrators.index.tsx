@@ -7,14 +7,19 @@ import { NewOrchestratorSheet } from "#/components/orchestrator/new-orchestrator
 import {
   LeadCard,
   NewOrchestratorCard,
+  OrchestratorCardsSkeleton,
   SpecialistCard,
 } from "#/components/orchestrator/orchestrator-cards.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import {
-  useAgentRoles,
-  useOrchestrators,
-} from "#/lib/mock-orchestrator-store.ts";
 import { seo } from "#/lib/seo.ts";
+import {
+  agentRolesQuery,
+  orchestratorsQuery,
+  useAgentRoles,
+  useCanManageTeam,
+  useOrchestrators,
+} from "#/lib/team.ts";
+import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/orchestrators/")({
   // `?new=true` opens the create sheet (deep-linkable, Back closes it).
@@ -22,6 +27,12 @@ export const Route = createFileRoute("/_app/orchestrators/")({
     new: z.boolean().optional().catch(undefined),
   }),
   head: () => ({ meta: seo({ title: "Orchestrators" }) }),
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(orchestratorsQuery),
+      context.queryClient.ensureQueryData(agentRolesQuery),
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+    ]),
   component: OrchestratorsPage,
 });
 
@@ -35,8 +46,10 @@ const GroupHeading = ({ title, count }: { count?: number; title: string }) => (
 function OrchestratorsPage() {
   const { new: creating } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
-  const orchestrators = useOrchestrators();
-  const roles = useAgentRoles();
+  const canManage = useCanManageTeam();
+  const { orchestrators, isPending } = useOrchestrators();
+  const { roles } = useAgentRoles();
+  // The list comes back in position order with the lead first.
   const lead = orchestrators.find((item) => item.isLead);
   const specialists = orchestrators.filter((item) => !item.isLead);
 
@@ -52,37 +65,54 @@ function OrchestratorsPage() {
   return (
     <AppPage
       actions={
-        <Button onClick={openCreate}>
-          <PlusIcon />
-          New orchestrator
-        </Button>
+        canManage ? (
+          <Button onClick={openCreate}>
+            <PlusIcon />
+            New orchestrator
+          </Button>
+        ) : null
       }
       subtitle="Handoff leads every thread. Specialists take the work it hands them and report back."
       title="Orchestrators"
     >
-      {lead ? (
-        <section aria-label="Lead orchestrator" className="mb-7">
-          <GroupHeading title="Lead" />
-          <LeadCard lead={lead} roles={roles} specialists={specialists} />
-        </section>
+      {isPending ? (
+        <OrchestratorCardsSkeleton />
+      ) : (
+        <>
+          {lead ? (
+            <section aria-label="Lead orchestrator" className="mb-7">
+              <GroupHeading title="Lead" />
+              <LeadCard lead={lead} roles={roles} specialists={specialists} />
+            </section>
+          ) : null}
+
+          <section aria-label="Specialists">
+            <GroupHeading count={specialists.length} title="Specialists" />
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-3">
+              {specialists.map((specialist, index) => (
+                <SpecialistCard
+                  index={index}
+                  key={specialist._id}
+                  orchestrator={specialist}
+                  roles={roles}
+                />
+              ))}
+              {canManage ? (
+                <NewOrchestratorCard index={specialists.length} />
+              ) : null}
+            </div>
+            {specialists.length === 0 && !canManage ? (
+              <p className="text-fg-3 text-sm">
+                No specialists yet. Handoff does all the work itself.
+              </p>
+            ) : null}
+          </section>
+        </>
+      )}
+
+      {canManage ? (
+        <NewOrchestratorSheet onClose={closeCreate} open={creating === true} />
       ) : null}
-
-      <section aria-label="Specialists">
-        <GroupHeading count={specialists.length} title="Specialists" />
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-3">
-          {specialists.map((specialist, index) => (
-            <SpecialistCard
-              index={index}
-              key={specialist.id}
-              orchestrator={specialist}
-              roles={roles}
-            />
-          ))}
-          <NewOrchestratorCard index={specialists.length} />
-        </div>
-      </section>
-
-      <NewOrchestratorSheet onClose={closeCreate} open={creating === true} />
     </AppPage>
   );
 }

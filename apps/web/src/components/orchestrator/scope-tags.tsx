@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { XIcon } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
@@ -7,23 +8,32 @@ const TRAILING_COMMA = /,$/u;
 
 const ScopeTag = ({
   tag,
+  readOnly,
   onRemove,
 }: {
   onRemove: (tag: string) => void;
+  readOnly: boolean;
   tag: string;
 }) => {
   const remove = useCallback(() => onRemove(tag), [onRemove, tag]);
   return (
-    <li className="rounded-pill border-border bg-surface-2 text-fg-2 inline-flex h-6 items-center gap-1 border pr-0.5 pl-2 text-xs font-medium">
+    <li
+      className={cn(
+        "rounded-pill border-border bg-surface-2 text-fg-2 inline-flex h-6 items-center gap-1 border pl-2 text-xs font-medium",
+        readOnly ? "pr-2" : "pr-0.5"
+      )}
+    >
       {tag}
-      <button
-        aria-label={`Remove ${tag}`}
-        className="text-fg-3 hover:bg-surface-3 hover:text-foreground grid size-[18px] place-items-center rounded-full transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
-        onClick={remove}
-        type="button"
-      >
-        <XIcon aria-hidden="true" className="size-3" />
-      </button>
+      {readOnly ? null : (
+        <button
+          aria-label={`Remove ${tag}`}
+          className="text-fg-3 hover:bg-surface-3 hover:text-foreground grid size-[18px] place-items-center rounded-full transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          onClick={remove}
+          type="button"
+        >
+          <XIcon aria-hidden="true" className="size-3" />
+        </button>
+      )}
     </li>
   );
 };
@@ -34,10 +44,12 @@ export const ScopeTags = ({
   onChange,
   label = "Scope",
   id,
+  readOnly = false,
 }: {
   id?: string;
   label?: string;
   onChange: (value: string[]) => void;
+  readOnly?: boolean;
   value: string[];
 }) => {
   const [draft, setDraft] = useState("");
@@ -79,13 +91,19 @@ export const ScopeTags = ({
       {value.length > 0 ? (
         <ul aria-label={label} className="contents">
           {value.map((tag) => (
-            <ScopeTag key={tag} onRemove={remove} tag={tag} />
+            <ScopeTag
+              key={tag}
+              onRemove={remove}
+              readOnly={readOnly}
+              tag={tag}
+            />
           ))}
         </ul>
       ) : null}
       <input
         aria-label={`Add to ${label.toLowerCase()}`}
-        className="placeholder:text-fg-3 h-6 min-w-[120px] flex-1 bg-transparent px-1.5 text-sm outline-none"
+        className="placeholder:text-fg-3 h-6 min-w-[120px] flex-1 bg-transparent px-1.5 text-sm outline-none disabled:hidden"
+        disabled={readOnly}
         id={id}
         maxLength={TAG_MAX}
         onBlur={add}

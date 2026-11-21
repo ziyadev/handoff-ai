@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   EllipsisIcon,
+  EyeIcon,
   PauseCircleIcon,
   PauseIcon,
   PlayIcon,
@@ -15,18 +17,21 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { AutonomyPicker } from "#/components/orchestrator/autonomy-picker.tsx";
 import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
 import { ConfigSection } from "#/components/orchestrator/config-section.tsx";
-import { DecisionLog } from "#/components/orchestrator/decision-log.tsx";
+import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
 import { ModelPicker } from "#/components/orchestrator/model-picker.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
   LeadBadge,
+  ListSkeleton,
   OrchestratorStatusBadge,
 } from "#/components/orchestrator/orchestrator-parts.tsx";
 import { ScopeTags } from "#/components/orchestrator/scope-tags.tsx";
 import { SpecialistsSettings } from "#/components/orchestrator/specialists-settings.tsx";
 import { TeamSettings } from "#/components/orchestrator/team-settings.tsx";
 import { TriageRules } from "#/components/orchestrator/triage-rules.tsx";
+import type { OrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
+import { useOrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import {
   AlertDialog,
@@ -42,34 +47,55 @@ import { Button } from "#/components/ui/button.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Input } from "#/components/ui/input.tsx";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
-import { recentDecisions } from "#/lib/mock-orchestrator.ts";
+import { seo } from "#/lib/seo.ts";
 import {
-  removeOrchestrator,
-  saveOrchestrator,
+  agentRolesQuery,
+  isConflict,
+  orchestratorBySlugQuery,
+  orchestratorsQuery,
+  toastTeamError,
   useAgentRoles,
+  useArchiveOrchestrator,
+  useCanManageTeam,
   useOrchestratorBySlug,
   useOrchestrators,
-} from "#/lib/mock-orchestrator-store.ts";
-import type { Orchestrator } from "#/lib/mock-orchestrators.ts";
-import { orchestratorBySlug } from "#/lib/mock-orchestrators.ts";
-import { seo } from "#/lib/seo.ts";
+  useUpdateOrchestrator,
+} from "#/lib/team.ts";
+import type { OrchestratorDetail, OrchestratorView } from "#/lib/team-types.ts";
+import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
-// MOCK: the param is the orchestrator's slug ("handoff", "security"). Edits
-// stay in a local draft until saved into the shared orchestrator store.
+// The param is the orchestrator's slug ("handoff" is the lead). Edits stay in
+// a local draft (use-orchestrator-draft.ts) until saved to Convex.
 export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
-  head: ({ params }) => ({
-    meta: seo({
-      title: orchestratorBySlug(params.orchestratorId)?.name ?? "Orchestrator",
-    }),
+  loader: async ({ context, params }) => {
+    const [orchestrator] = await Promise.all([
+      context.queryClient.ensureQueryData(
+        orchestratorBySlugQuery(params.orchestratorId)
+      ),
+      context.queryClient.ensureQueryData(orchestratorsQuery),
+      context.queryClient.ensureQueryData(agentRolesQuery),
+      context.queryClient.ensureQueryData(activeWorkspaceQuery),
+    ]);
+    return { name: orchestrator?.name ?? null };
+  },
+  head: ({ loaderData }) => ({
+    meta: seo({ title: loaderData?.name ?? "Orchestrator" }),
   }),
   component: OrchestratorDetailPage,
 });
+
+type SetField = <K extends keyof OrchestratorDraft>(
+  key: K
+) => (value: OrchestratorDraft[K]) => void;
 
 /** DESIGN.md 4.1 `.page`, with a header that carries the avatar. */
 const DetailPage = ({
@@ -85,36 +111,23 @@ const DetailPage = ({
   </div>
 );
 
-const DecisionsAside = ({ orchestrator }: { orchestrator: Orchestrator }) => {
-  const decisions = recentDecisions.filter(
-    (decision) => decision.orchestratorId === orchestrator.id
-  );
-  return (
-    <aside
-      aria-labelledby="decisions"
-      className="wide:sticky wide:top-4 bg-card rounded-xl border"
-    >
-      <div className="flex items-center gap-2 px-3.5 pt-3 pb-1">
-        <h2 className="text-base font-semibold" id="decisions">
-          Recent decisions
-        </h2>
-        <span className="text-fg-3 ml-auto text-xs">Last 24 hours</span>
-      </div>
-      <div className="px-3.5 pb-2">
-        {decisions.length > 0 ? (
-          <DecisionLog decisions={decisions} />
-        ) : (
-          <p className="text-fg-3 py-3 text-sm">
-            Nothing yet. Decisions show up here once Handoff hands{" "}
-            {orchestrator.name} its first piece of work.
-          </p>
-        )}
-      </div>
-    </aside>
-  );
-};
+const ActivityAside = () => (
+  <aside
+    aria-labelledby="activity"
+    className="wide:sticky wide:top-4 bg-card rounded-xl border"
+  >
+    <div className="flex items-center gap-2 px-3.5 pt-3 pb-1">
+      <h2 className="text-base font-semibold" id="activity">
+        Recent decisions
+      </h2>
+    </div>
+    <p className="text-fg-3 px-3.5 pt-1 pb-3 text-sm">
+      No activity yet. Decisions show up here once orchestrators start running.
+    </p>
+  </aside>
+);
 
-const DeleteDialog = ({
+const ArchiveDialog = ({
   name,
   open,
   onOpenChange,
@@ -128,16 +141,18 @@ const DeleteDialog = ({
   <AlertDialog onOpenChange={onOpenChange} open={open}>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
+        <AlertDialogTitle>Archive {name}?</AlertDialogTitle>
         <AlertDialogDescription>
-          Handoff stops handing work to it, and its hand-off rules are removed.
-          Its roles move to Handoff's team. Threads it worked on keep their
-          history.
+          Handoff stops handing work to it. Its routing rules and any rules
+          handing off to it are removed, and its roles move to Handoff's team.
+          Threads it worked on keep their history.
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <AlertDialogAction onClick={onConfirm}>Delete {name}</AlertDialogAction>
+        <AlertDialogAction onClick={onConfirm}>
+          Archive {name}
+        </AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>
@@ -146,11 +161,11 @@ const DeleteDialog = ({
 const SpecialistMenu = ({
   orchestrator,
   onTogglePause,
-  onDelete,
+  onArchive,
 }: {
-  onDelete: () => void;
+  onArchive: () => void;
   onTogglePause: () => void;
-  orchestrator: Orchestrator;
+  orchestrator: OrchestratorDetail;
 }) => (
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
@@ -163,15 +178,23 @@ const SpecialistMenu = ({
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
-      <DropdownMenuItem onSelect={onTogglePause}>
-        {orchestrator.status === "paused" ? <PlayIcon /> : <PauseIcon />}
-        {orchestrator.status === "paused" ? "Resume" : "Pause"}
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={onDelete} variant="destructive">
-        <Trash2Icon />
-        Delete orchestrator
-      </DropdownMenuItem>
+      <DropdownMenuGroup>
+        <DropdownMenuItem onSelect={onTogglePause}>
+          {orchestrator.status === "paused" ? <PlayIcon /> : <PauseIcon />}
+          {orchestrator.status === "paused" ? "Resume" : "Pause"}
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      {orchestrator.isLead ? null : (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={onArchive} variant="destructive">
+              <Trash2Icon />
+              Archive orchestrator
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </>
+      )}
     </DropdownMenuContent>
   </DropdownMenu>
 );
@@ -179,11 +202,13 @@ const SpecialistMenu = ({
 const CharterFields = ({
   draft,
   set,
+  readOnly,
+  isLead = false,
 }: {
-  draft: Orchestrator;
-  set: <K extends keyof Orchestrator>(
-    key: K
-  ) => (value: Orchestrator[K]) => void;
+  draft: OrchestratorDraft;
+  isLead?: boolean;
+  readOnly: boolean;
+  set: SetField;
 }) => {
   const id = useId();
   const setName = set("name");
@@ -202,12 +227,18 @@ const CharterFields = ({
         <Input
           className="max-w-[320px]"
           id={`${id}-name`}
+          maxLength={64}
           onChange={onName}
+          readOnly={readOnly}
           value={draft.name}
         />
       </FormField>
       <FormField
-        hint="Handoff reads this when it decides whether to hand work here."
+        hint={
+          isLead
+            ? "Specialists read this when Handoff hands them work."
+            : "Handoff reads this when it decides whether to hand work here."
+        }
         htmlFor={`${id}-charter`}
         label="What it owns"
       >
@@ -216,6 +247,7 @@ const CharterFields = ({
           id={`${id}-charter`}
           onChange={onCharter}
           placeholder="What kind of work this orchestrator takes on, what it reports back and what it must never do."
+          readOnly={readOnly}
           value={draft.charter}
         />
       </FormField>
@@ -227,6 +259,7 @@ const CharterFields = ({
         <ScopeTags
           id={`${id}-scope`}
           onChange={set("scope")}
+          readOnly={readOnly}
           value={draft.scope}
         />
       </FormField>
@@ -234,27 +267,126 @@ const CharterFields = ({
   );
 };
 
+const DelegationToggle = ({
+  name,
+  value,
+  onChange,
+  readOnly,
+}: {
+  name: string;
+  onChange: (value: boolean) => void;
+  readOnly: boolean;
+  value: boolean;
+}) => {
+  const id = useId();
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border px-3.5 py-3">
+      <div className="min-w-0 flex-1 basis-[220px]">
+        <label className="text-sm font-medium" htmlFor={id}>
+          Takes hand-offs from Handoff
+        </label>
+        <p className="text-fg-2 text-xs">
+          When off, Handoff keeps this kind of work on its own team and {name}{" "}
+          only runs when someone asks.
+        </p>
+      </div>
+      <Switch
+        checked={value}
+        disabled={readOnly}
+        id={id}
+        onCheckedChange={onChange}
+      />
+    </div>
+  );
+};
+
+const useMembers = () => useQuery(membersQuery).data;
+
+const onCallOptionsOf = (data: ReturnType<typeof useMembers>): OnCallOption[] =>
+  (data?.members ?? []).map((member) => ({
+    userId: member.userId,
+    name: member.isViewer ? `${member.name} (you)` : member.name,
+    image: member.image,
+  }));
+
+interface SectionProps {
+  draft: OrchestratorDraft;
+  orchestrator: OrchestratorDetail;
+  readOnly: boolean;
+  set: SetField;
+  toggleRule: (key: string, enabled: boolean) => void;
+}
+
+const useTeamContext = (orchestrator: OrchestratorDetail) => {
+  const { orchestrators } = useOrchestrators();
+  const { roles, isPending: rolesPending } = useAgentRoles();
+  const members = useMembers();
+  return useMemo(
+    () => ({
+      specialists: orchestrators.filter((item) => !item.isLead),
+      targets: orchestrators.filter(
+        (item) => !item.isLead && item._id !== orchestrator._id
+      ),
+      team: roles.filter((role) => role.orchestratorId === orchestrator._id),
+      rolesPending,
+      members: onCallOptionsOf(members),
+    }),
+    [members, orchestrator._id, orchestrators, roles, rolesPending]
+  );
+};
+
+const useToggleHandoffs = () => {
+  const update = useUpdateOrchestrator();
+  return useCallback(
+    async (specialist: OrchestratorView, enabled: boolean) => {
+      try {
+        await update({
+          id: specialist._id,
+          expectedRevision: specialist.revision,
+          patch: { acceptsHandoffs: enabled },
+        });
+      } catch (error) {
+        toastTeamError(
+          error,
+          isConflict(error)
+            ? `${specialist.name} changed in the meantime. Try again.`
+            : "Couldn't update the specialist. Try again."
+        );
+      }
+    },
+    [update]
+  );
+};
+
 const LeadSections = ({
   draft,
+  orchestrator,
+  readOnly,
   set,
-}: {
-  draft: Orchestrator;
-  set: <K extends keyof Orchestrator>(
-    key: K
-  ) => (value: Orchestrator[K]) => void;
-}) => {
-  const orchestrators = useOrchestrators();
-  const roles = useAgentRoles();
-  const specialists = orchestrators.filter((item) => !item.isLead);
-  const team = roles.filter((role) => role.orchestratorId === draft.id);
+  toggleRule,
+}: SectionProps) => {
+  const { specialists, targets, team, members } = useTeamContext(orchestrator);
+  const toggleHandoffs = useToggleHandoffs();
   return (
     <>
+      <ConfigSection
+        description="What Handoff owns and how it works with people."
+        id="charter"
+        title="Charter"
+      >
+        <CharterFields draft={draft} isLead readOnly={readOnly} set={set} />
+      </ConfigSection>
+
       <ConfigSection
         description="How far Handoff goes before a person steps in. Approval gates on roles apply at every level."
         id="autonomy"
         title="Autonomy"
       >
-        <AutonomyPicker onChange={set("autonomy")} value={draft.autonomy} />
+        <AutonomyPicker
+          onChange={set("autonomy")}
+          readOnly={readOnly}
+          value={draft.autonomy}
+        />
       </ConfigSection>
 
       <ConfigSection
@@ -264,9 +396,11 @@ const LeadSections = ({
       >
         <TriageRules
           onChange={set("rules")}
+          onToggle={toggleRule}
+          readOnly={readOnly}
           roles={team}
           rules={draft.rules}
-          specialists={specialists}
+          targets={targets}
         />
       </ConfigSection>
 
@@ -276,11 +410,23 @@ const LeadSections = ({
         title="Specialists"
       >
         <SpecialistsSettings
-          delegatesTo={draft.delegatesTo ?? []}
-          onDelegatesTo={set("delegatesTo")}
           onRecallPolicy={set("recallPolicy")}
+          onToggleHandoffs={toggleHandoffs}
+          readOnly={readOnly}
           recallPolicy={draft.recallPolicy ?? "over-budget"}
           specialists={specialists}
+        />
+      </ConfigSection>
+
+      <ConfigSection
+        description="Worker roles Handoff delegates to. Each role sets its own harness, model, tools and guardrails."
+        id="team"
+        title="Team"
+      >
+        <TeamSettings
+          canManage={!readOnly}
+          orchestratorSlug={orchestrator.slug}
+          roles={team}
         />
       </ConfigSection>
 
@@ -290,12 +436,12 @@ const LeadSections = ({
         title="Budgets"
       >
         <BudgetSettings
-          monthlyCap={draft.monthlyCap}
-          monthSpend={draft.monthSpend}
-          onMonthlyCap={set("monthlyCap")}
-          onPerThreadCap={set("perThreadCap")}
+          monthlyCap={draft.monthlyCapUsd}
+          onMonthlyCap={set("monthlyCapUsd")}
+          onPerThreadCap={set("perThreadCapUsd")}
           onWarnAt={set("warnAtPercent")}
-          perThreadCap={draft.perThreadCap}
+          perThreadCap={draft.perThreadCapUsd}
+          readOnly={readOnly}
           warnAtPercent={draft.warnAtPercent}
         />
       </ConfigSection>
@@ -306,15 +452,21 @@ const LeadSections = ({
         title="Escalation"
       >
         <EscalationSettings
-          onCall={draft.onCallId}
-          onOnCall={set("onCallId")}
+          members={members}
+          onCall={draft.onCallUserId}
+          onOnCall={set("onCallUserId")}
           onTriggers={set("escalations")}
+          readOnly={readOnly}
           triggers={draft.escalations}
         />
       </ConfigSection>
 
       <ConfigSection id="model" title="Model">
-        <ModelPicker onChange={set("modelId")} value={draft.modelId} />
+        <ModelPicker
+          onChange={set("modelId")}
+          readOnly={readOnly}
+          value={draft.modelId}
+        />
       </ConfigSection>
     </>
   );
@@ -322,15 +474,13 @@ const LeadSections = ({
 
 const SpecialistSections = ({
   draft,
+  orchestrator,
+  readOnly,
   set,
-}: {
-  draft: Orchestrator;
-  set: <K extends keyof Orchestrator>(
-    key: K
-  ) => (value: Orchestrator[K]) => void;
-}) => {
-  const roles = useAgentRoles();
-  const team = roles.filter((role) => role.orchestratorId === draft.id);
+  toggleRule,
+}: SectionProps) => {
+  const { targets, team, members } = useTeamContext(orchestrator);
+  const name = draft.name || "this orchestrator";
   return (
     <>
       <ConfigSection
@@ -338,20 +488,31 @@ const SpecialistSections = ({
         id="charter"
         title="Charter"
       >
-        <CharterFields draft={draft} set={set} />
+        <CharterFields draft={draft} readOnly={readOnly} set={set} />
       </ConfigSection>
 
       <ConfigSection
-        description={`Handoff hands work to ${draft.name || "this orchestrator"} when one of these matches. The first match wins.`}
+        description={`Handoff hands work to ${name} when one of these matches. The first match wins.`}
         id="routing"
         title="Routing"
       >
-        <TriageRules
-          mode="routing"
-          onChange={set("rules")}
-          roles={team}
-          rules={draft.rules}
-        />
+        <div className="flex flex-col gap-4">
+          <DelegationToggle
+            name={name}
+            onChange={set("acceptsHandoffs")}
+            readOnly={readOnly}
+            value={draft.acceptsHandoffs}
+          />
+          <TriageRules
+            mode="routing"
+            onChange={set("rules")}
+            onToggle={toggleRule}
+            readOnly={readOnly}
+            roles={team}
+            rules={draft.rules}
+            targets={targets}
+          />
+        </div>
       </ConfigSection>
 
       <ConfigSection
@@ -359,7 +520,11 @@ const SpecialistSections = ({
         id="team"
         title="Team"
       >
-        <TeamSettings orchestratorId={draft.id} roles={team} />
+        <TeamSettings
+          canManage={!readOnly}
+          orchestratorSlug={orchestrator.slug}
+          roles={team}
+        />
       </ConfigSection>
 
       <ConfigSection
@@ -367,7 +532,11 @@ const SpecialistSections = ({
         id="autonomy"
         title="Autonomy"
       >
-        <AutonomyPicker onChange={set("autonomy")} value={draft.autonomy} />
+        <AutonomyPicker
+          onChange={set("autonomy")}
+          readOnly={readOnly}
+          value={draft.autonomy}
+        />
       </ConfigSection>
 
       <ConfigSection
@@ -377,10 +546,12 @@ const SpecialistSections = ({
       >
         <EscalationSettings
           escalateTo={draft.escalateTo}
-          onCall={draft.onCallId}
+          members={members}
+          onCall={draft.onCallUserId}
           onEscalateTo={set("escalateTo")}
-          onOnCall={set("onCallId")}
+          onOnCall={set("onCallUserId")}
           onTriggers={set("escalations")}
+          readOnly={readOnly}
           triggers={draft.escalations}
         />
       </ConfigSection>
@@ -391,12 +562,12 @@ const SpecialistSections = ({
         title="Budget"
       >
         <BudgetSettings
-          monthlyCap={draft.monthlyCap}
-          monthSpend={draft.monthSpend}
-          onMonthlyCap={set("monthlyCap")}
-          onPerThreadCap={set("perThreadCap")}
+          monthlyCap={draft.monthlyCapUsd}
+          onMonthlyCap={set("monthlyCapUsd")}
+          onPerThreadCap={set("perThreadCapUsd")}
           onWarnAt={set("warnAtPercent")}
-          perThreadCap={draft.perThreadCap}
+          perThreadCap={draft.perThreadCapUsd}
+          readOnly={readOnly}
           unit="hand-off"
           warnAtPercent={draft.warnAtPercent}
         />
@@ -406,6 +577,7 @@ const SpecialistSections = ({
         <ModelPicker
           label={`${draft.name || "Orchestrator"} model`}
           onChange={set("modelId")}
+          readOnly={readOnly}
           value={draft.modelId}
         />
       </ConfigSection>
@@ -413,7 +585,7 @@ const SpecialistSections = ({
   );
 };
 
-const subtitleFor = (orchestrator: Orchestrator) =>
+const subtitleFor = (orchestrator: OrchestratorDetail) =>
   orchestrator.isLead ? (
     "Always on every thread. Triages signals, plans the work, hands off to specialists and owns the final merge."
   ) : (
@@ -430,65 +602,79 @@ const subtitleFor = (orchestrator: Orchestrator) =>
     </>
   );
 
-function OrchestratorEditor({ saved }: { saved: Orchestrator }) {
+const HeaderActions = ({
+  orchestrator,
+  dirty,
+  saving,
+  onDiscard,
+  onSave,
+  onTogglePause,
+  onArchive,
+}: {
+  dirty: boolean;
+  onArchive: () => void;
+  onDiscard: () => void;
+  onSave: () => void;
+  onTogglePause: () => void;
+  orchestrator: OrchestratorDetail;
+  saving: boolean;
+}) => (
+  <div className="ml-auto flex gap-1.5 max-sm:w-full">
+    {dirty ? (
+      <Button disabled={saving} onClick={onDiscard} variant="ghost">
+        Discard
+      </Button>
+    ) : null}
+    <Button disabled={!dirty || saving} onClick={onSave}>
+      {saving ? "Saving…" : "Save changes"}
+    </Button>
+    <SpecialistMenu
+      onArchive={onArchive}
+      onTogglePause={onTogglePause}
+      orchestrator={orchestrator}
+    />
+  </div>
+);
+
+function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
   const navigate = useNavigate();
-  const [draft, setDraft] = useState<Orchestrator>(saved);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const dirty = useMemo(
-    () => JSON.stringify(draft) !== JSON.stringify(saved),
-    [draft, saved]
-  );
-  const set = useCallback(
-    <K extends keyof Orchestrator>(key: K) =>
-      (value: Orchestrator[K]) =>
-        setDraft((current) => ({ ...current, [key]: value })),
-    []
-  );
-  const save = useCallback(() => {
-    const name = draft.name.trim();
-    if (!name) {
-      toast.error("Give the orchestrator a name");
-      return;
+  const canManage = useCanManageTeam();
+  const readOnly = !canManage;
+  const archive = useArchiveOrchestrator();
+  const { draft, dirty, saving, set, save, discard, toggleRule, toggleStatus } =
+    useOrchestratorDraft(saved);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+
+  const onSave = useCallback(async () => {
+    if (await save()) {
+      toast.success(`${draft.name.trim()} saved`, {
+        description: saved.isLead
+          ? "New signals use these settings right away."
+          : "The next hand-off uses these settings.",
+      });
     }
-    const next = { ...draft, name };
-    saveOrchestrator(next);
-    setDraft(next);
-    toast.success(`${name} saved`, {
-      description: saved.isLead
-        ? "New signals use these settings right away."
-        : "The next hand-off uses these settings.",
-    });
-  }, [draft, saved.isLead]);
-  const discard = useCallback(() => setDraft(saved), [saved]);
-  const togglePause = useCallback(() => {
-    const status = saved.status === "paused" ? "online" : "paused";
-    saveOrchestrator({ ...saved, status });
-    setDraft((current) => ({ ...current, status }));
-    toast.success(
-      status === "paused" ? `Paused ${saved.name}` : `Resumed ${saved.name}`,
-      {
-        description:
-          status === "paused"
-            ? "Handoff keeps this work on its own team until you resume."
-            : "Handoff can hand work to it again.",
-      }
-    );
-  }, [saved]);
-  const askDelete = useCallback(() => setConfirmDelete(true), []);
-  const confirmDeletion = useCallback(() => {
-    navigate({ to: "/orchestrators" });
-    removeOrchestrator(saved.id);
-    toast.success(`Deleted ${saved.name}`, {
-      description: "Its roles moved to Handoff's team.",
-    });
-  }, [navigate, saved.id, saved.name]);
+  }, [draft.name, save, saved.isLead]);
+  const askArchive = useCallback(() => setConfirmArchive(true), []);
+  const confirmArchival = useCallback(async () => {
+    const { _id: id, name } = saved;
+    await navigate({ to: "/orchestrators" });
+    try {
+      await archive({ id });
+      toast.success(`Archived ${name}`, {
+        description: "Its roles moved to Handoff's team.",
+      });
+    } catch (error) {
+      toastTeamError(error, `Couldn't archive ${name}. Try again.`);
+    }
+  }, [archive, navigate, saved]);
 
   const header = (
     <div className="mb-5 flex flex-wrap items-start gap-3">
       <OrchestratorAvatar
         className="mt-0.5"
         corner
-        orchestratorId={saved.id}
+        icon={saved.icon}
+        isLead={saved.isLead}
         size={36}
       />
       <div className="min-w-0 flex-1 basis-[280px]">
@@ -499,73 +685,115 @@ function OrchestratorEditor({ saved }: { saved: Orchestrator }) {
         </h1>
         <p className="text-fg-2 mt-1 text-base">{subtitleFor(saved)}</p>
       </div>
-      <div className="ml-auto flex gap-1.5 max-sm:w-full">
-        {dirty ? (
-          <Button onClick={discard} variant="ghost">
-            Discard
-          </Button>
-        ) : null}
-        <Button disabled={!dirty} onClick={save}>
-          Save changes
-        </Button>
-        {saved.isLead ? null : (
-          <SpecialistMenu
-            onDelete={askDelete}
-            onTogglePause={togglePause}
-            orchestrator={saved}
-          />
-        )}
-      </div>
+      {readOnly ? null : (
+        <HeaderActions
+          dirty={dirty}
+          onArchive={askArchive}
+          onDiscard={discard}
+          onSave={onSave}
+          onTogglePause={toggleStatus}
+          orchestrator={saved}
+          saving={saving}
+        />
+      )}
     </div>
   );
+  const sectionProps: SectionProps = {
+    draft,
+    orchestrator: saved,
+    readOnly,
+    set,
+    toggleRule,
+  };
 
   return (
     <DetailPage header={header}>
+      {readOnly ? (
+        <Alert className="mb-5" variant="info">
+          <EyeIcon />
+          <AlertDescription className="text-foreground">
+            You can view this orchestrator. Changing it needs the “Manage agents
+            and orchestrators” permission.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {saved.status === "paused" ? (
         <Alert className="mb-5" variant="warn">
           <PauseCircleIcon />
           <AlertDescription className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="min-w-0 flex-1">
-              {saved.name} is paused. Handoff keeps this work on its own team
-              until you resume it.
+              {saved.name} is paused.{" "}
+              {saved.isLead
+                ? "New signals are logged but nothing is triaged until you resume it."
+                : "Handoff keeps this work on its own team until you resume it."}
             </span>
-            <Button onClick={togglePause} size="sm" variant="secondary">
-              <PlayIcon />
-              Resume
-            </Button>
+            {readOnly ? null : (
+              <Button onClick={toggleStatus} size="sm" variant="secondary">
+                <PlayIcon />
+                Resume
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       ) : null}
       <div className="wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-x-8 gap-y-10">
         <div className="min-w-0">
           {saved.isLead ? (
-            <LeadSections draft={draft} set={set} />
+            <LeadSections {...sectionProps} />
           ) : (
-            <SpecialistSections draft={draft} set={set} />
+            <SpecialistSections {...sectionProps} />
           )}
         </div>
-        <DecisionsAside orchestrator={saved} />
+        <ActivityAside />
       </div>
       {saved.isLead ? null : (
-        <DeleteDialog
+        <ArchiveDialog
           name={saved.name}
-          onConfirm={confirmDeletion}
-          onOpenChange={setConfirmDelete}
-          open={confirmDelete}
+          onConfirm={confirmArchival}
+          onOpenChange={setConfirmArchive}
+          open={confirmArchive}
         />
       )}
     </DetailPage>
   );
 }
 
+const DetailSkeleton = () => (
+  <DetailPage
+    header={
+      <div aria-hidden="true" className="mb-5 flex items-start gap-3">
+        <Skeleton className="size-9 rounded-xl" />
+        <div className="flex flex-1 flex-col gap-2">
+          <Skeleton className="rounded-pill h-5 w-48" />
+          <Skeleton className="rounded-pill h-3 w-80 max-w-full" />
+        </div>
+      </div>
+    }
+  >
+    <div className="wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-x-8 gap-y-10">
+      <div className="flex flex-col gap-8">
+        <ListSkeleton rows={3} />
+        <ListSkeleton rows={4} />
+      </div>
+      <Skeleton className="h-[120px] rounded-xl" />
+    </div>
+  </DetailPage>
+);
+
 function OrchestratorDetailPage() {
   const { orchestratorId } = Route.useParams();
-  const orchestrator = useOrchestratorBySlug(orchestratorId);
+  const { orchestrator } = useOrchestratorBySlug(orchestratorId);
+  // Seeds an empty workspace, so /orchestrators/handoff works on day one.
+  const { isPending: teamPending } = useOrchestrators();
+
+  if (orchestrator === undefined || (orchestrator === null && teamPending)) {
+    return <DetailSkeleton />;
+  }
 
   if (!orchestrator) {
     return (
       <EmptyState
-        description="It may have been deleted, or the link is from another workspace."
+        description="It may have been archived, or the link is from another workspace."
         icon={WorkflowIcon}
         title="Orchestrator not found"
       >
@@ -576,5 +804,5 @@ function OrchestratorDetailPage() {
     );
   }
 
-  return <OrchestratorEditor key={orchestrator.id} saved={orchestrator} />;
+  return <OrchestratorEditor key={orchestrator._id} saved={orchestrator} />;
 }
