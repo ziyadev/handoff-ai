@@ -765,3 +765,98 @@ export const insertRepositories = internalMutation({
     return results.reduce<number>((sum, value) => sum + value, 0);
   },
 });
+
+/**
+ * Picks the workspace's installations whose repo metadata is older than
+ * `minAgeMs` and stamps them as synced now, so concurrent page opens don't
+ * all call GitHub (githubApp.refreshRepositories).
+ */
+export const claimRepoSync = internalMutation({
+  args: { organizationId: v.string(), minAgeMs: v.number() },
+  returns: v.array(
+    v.object({
+      _id: v.id("githubInstallations"),
+      installationId: v.number(),
+    })
+  ),
+  handler: async (ctx, { organizationId, minAgeMs }) => {
+    const now = Date.now();
+    const installations = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_INSTALLATIONS);
+    const due = installations.filter(
+      (row) =>
+        row.suspendedAt === undefined &&
+        (row.reposSyncedAt === undefined || now - row.reposSyncedAt >= minAgeMs)
+    );
+    await Promise.all(
+      due.map((row) =>
+        ctx.db.patch("githubInstallations", row._id, { reposSyncedAt: now })
+      )
+    );
+    return due.map((row) => ({
+      _id: row._id,
+      installationId: row.installationId,
+    }));
+  },
+});
+
+const metadataKeys = [
+  "owner",
+  "name",
+  "fullName",
+  "description",
+  "defaultBranch",
+  "private",
+  "language",
+  "htmlUrl",
+  "cloneUrl",
+  "pushedAt",
+] as const;
+
+/** Updates GitHub metadata of repositories the workspace already added (never inserts). */
+export const syncRepositoryMetadata = internalMutation({
+  args: {
+    organizationId: v.string(),
+    installationId: v.id("githubInstallations"),
+    repos: v.array(repoArgs),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, installationId, repos }) => {
+    await Promise.all(
+      repos.map(async (repo) => {
+        const existing = await ctx.db
+          .query("repositories")
+          .withIndex("by_organizationId_and_githubRepoId", (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("githubRepoId", repo.githubRepoId)
+          )
+          .first();
+        if (!existing || existing.installationId !== installationId) {
+          return;
+        }
+        const changed = metadataKeys.some((key) => existing[key] !== repo[key]);
+        if (!changed) {
+          return;
+        }
+        await ctx.db.patch("repositories", existing._id, {
+          owner: repo.owner,
+          name: repo.name,
+          fullName: repo.fullName,
+          description: repo.description,
+          defaultBranch: repo.defaultBranch,
+          private: repo.private,
+          language: repo.language,
+          htmlUrl: repo.htmlUrl,
+          cloneUrl: repo.cloneUrl,
+          pushedAt: repo.pushedAt,
+        });
+      })
+    );
+    return null;
+  },
+});

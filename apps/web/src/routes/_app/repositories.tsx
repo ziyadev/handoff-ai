@@ -29,6 +29,7 @@ import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { RepositoriesOverview } from "#/lib/repositories.ts";
 import {
   repositoriesOverviewQuery,
+  useRefreshRepositories,
   useStartGithubInstall,
 } from "#/lib/repositories.ts";
 import { seo } from "#/lib/seo.ts";
@@ -207,6 +208,7 @@ function RepositoriesPage() {
   const { repo: repoId, github, reason, add } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: overview } = useQuery(repositoriesOverviewQuery);
+  useRefreshRepositories(repoId);
   const { start: connect, pending: connecting } = useStartGithubInstall();
   const [addOpen, setAddOpen] = useState(false);
   const handledReturn = useRef(false);

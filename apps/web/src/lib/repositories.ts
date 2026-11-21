@@ -3,7 +3,7 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { formatDateValue } from "#/lib/format-date.ts";
 
@@ -168,6 +168,24 @@ export const useStartGithubInstall = () => {
     }
   }, [startInstall]);
   return { start, pending };
+};
+
+/**
+ * Re-reads the saved repositories' GitHub metadata (last push, default
+ * branch, ...) when the page opens and whenever `repoId` (the open sheet)
+ * changes. Throttled server-side; the overview query updates reactively.
+ */
+export const useRefreshRepositories = (repoId: string | undefined) => {
+  const refresh = useAction(api.githubApp.refreshRepositories);
+  useEffect(() => {
+    // `repoId` is the trigger: opening a repository re-checks GitHub.
+    if (repoId === "") {
+      return;
+    }
+    refresh({}).catch(() => {
+      // Best-effort: the page keeps showing the last known metadata.
+    });
+  }, [refresh, repoId]);
 };
 
 const MINUTE = 60_000;

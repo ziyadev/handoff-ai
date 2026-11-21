@@ -299,6 +299,68 @@ export const addRepositories = action({
   },
 });
 
+/** Minimum time between two GitHub metadata refreshes of one installation. */
+const REPO_SYNC_INTERVAL_MS = 60_000;
+
+/**
+ * Re-reads the added repositories' metadata (last push, default branch,
+ * description, ...) from GitHub. Nothing else keeps it current (webhooks
+ * don't touch it, and they don't reach a local dev backend), so the
+ * Repositories page calls this when it opens. Open to every member: it only
+ * refreshes public-to-the-workspace fields, throttled per installation.
+ */
+export const refreshRepositories = action({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const config = githubAppConfig();
+    if (!config) {
+      return null;
+    }
+    const viewer: Viewer | null = await ctx.runQuery(
+      internal.repositories.viewer,
+      {}
+    );
+    if (!viewer) {
+      return null;
+    }
+    const due: Array<{
+      _id: Id<"githubInstallations">;
+      installationId: number;
+    }> = await ctx.runMutation(internal.repositories.claimRepoSync, {
+      organizationId: viewer.organizationId,
+      minAgeMs: REPO_SYNC_INTERVAL_MS,
+    });
+    if (due.length === 0) {
+      return null;
+    }
+    const state: WorkspaceState = await ctx.runQuery(
+      internal.repositories.workspaceState,
+      { organizationId: viewer.organizationId }
+    );
+    const added = new Set(state.addedRepoIds);
+    await Promise.all(
+      due.map(async (row) => {
+        try {
+          const repos = await listInstallationRepos(
+            await installationToken(config, row.installationId)
+          );
+          await ctx.runMutation(internal.repositories.syncRepositoryMetadata, {
+            organizationId: viewer.organizationId,
+            installationId: row._id,
+            repos: repos
+              .filter((repo) => added.has(repo.githubRepoId))
+              .map(repoFields),
+          });
+        } catch {
+          // Best-effort: the page keeps the last known metadata.
+        }
+      })
+    );
+    return null;
+  },
+});
+
 // ---------------------------------------------------------------------------
 // GET /github/setup (HTTP action): GitHub's post-install redirect.
 

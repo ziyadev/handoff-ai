@@ -7,8 +7,9 @@
  * `/harness/callback` (`kind: "repo-prep"`).
  *
  * The run lives in memory after `start` returns; SQLite holds its state and
- * a 30 s alarm fails it ("Prep was interrupted.") when the in-memory run is
- * gone or the overall deadline passes.
+ * a 30 s alarm fails it when the in-memory run is gone (the Worker restarted
+ * or was redeployed, e.g. an `alchemy dev` rebuild on a source change) or the
+ * overall deadline passes.
  */
 import { DurableObject } from "cloudflare:workers";
 import { postCallback } from "./callback.ts";
@@ -65,7 +66,10 @@ const SETTLE_MS = 20_000;
 /** Raw output kept before redaction (more than the tail, see `cleanLog`). */
 const RAW_TAIL_CHARS = 32_000;
 const COMMIT_SHA = /^[0-9a-f]{40,64}$/u;
-const INTERRUPTED = "Prep was interrupted.";
+const minutes = (ms: number): number => Math.round(ms / 60_000);
+const INTERRUPTED =
+  "Prep was interrupted: the runtime restarted while it ran. Try again.";
+const OVERDUE = `Prep didn't finish within ${minutes(DEADLINE_MS)} minutes.`;
 
 interface PrepState {
   commitSha?: string;
@@ -127,8 +131,6 @@ const settle = (promise: Promise<unknown>, ms: number): Promise<void> =>
       resolve();
     });
   });
-
-const minutes = (ms: number): number => Math.round(ms / 60_000);
 
 export class RepoPrep extends DurableObject<Env> {
   private active?: ActiveRun;
@@ -235,7 +237,9 @@ export class RepoPrep extends DurableObject<Env> {
     const { state } = stored;
     const lost = this.active?.prepId !== state.prepId;
     if (lost || Date.now() >= state.deadline) {
-      await this.finish(state.prepId, "failed", { error: INTERRUPTED });
+      await this.finish(state.prepId, "failed", {
+        error: lost ? INTERRUPTED : OVERDUE,
+      });
       await this.destroyContainer();
       return;
     }

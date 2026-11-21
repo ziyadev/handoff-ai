@@ -127,6 +127,9 @@ export const githubInstallationFields = {
   connectedBy: v.string(),
   connectedAt: v.number(),
   updatedAt: v.number(),
+  // Last time the added repositories' metadata (pushedAt, default branch, ...)
+  // was re-read from GitHub (githubApp.refreshRepositories, throttled).
+  reposSyncedAt: v.optional(v.number()),
 };
 
 // Short-lived state for the install redirect (ties GitHub's callback back to

@@ -130,6 +130,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "githubApp:startInstall": GITHUB_UI,
   "githubApp:addRepositories": GITHUB_UI,
   "githubApp:listAvailable": GITHUB_UI,
+  "githubApp:refreshRepositories":
+    "Background refresh of GitHub metadata the Repositories page runs on open; nothing for an agent to decide.",
   "inbox:markRead": PER_USER,
   "inbox:markUnread": PER_USER,
   "inbox:markAllRead": PER_USER,
