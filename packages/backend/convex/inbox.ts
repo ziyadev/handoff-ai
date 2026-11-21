@@ -1,0 +1,521 @@
+import {
+  paginationOptsValidator,
+  paginationResultValidator,
+} from "convex/server";
+import { ConvexError, v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
+import type {
+  InboxActor,
+  InboxDetail,
+  InboxFilter,
+  InboxView,
+} from "./inboxModel";
+import {
+  INBOX_BULK_MAX,
+  INBOX_COUNT_CAP,
+  INBOX_PAGE_MAX,
+  inboxCountsValidator,
+  inboxFilterValidator,
+  inboxViewValidator,
+  kindOfFilter,
+  tailOf,
+} from "./inboxModel";
+import { markThreadItemsRead, notifyActivity } from "./inboxNotify";
+import { migrations } from "./migrations";
+import { getAvatarUrl } from "./profile";
+import type { ThreadActor } from "./threadAccess";
+import { requireThread, threadReader } from "./threadAccess";
+import type { MemberInfo } from "./threadCore";
+import { workspaceMembers } from "./threadCore";
+import type { ActivityInput } from "./threadModel";
+import {
+  agentDisplayName,
+  changeRows,
+  threadKey,
+  userIdOfKey,
+} from "./threadModel";
+
+// The viewer's inbox in the active workspace (rows written by inboxNotify.ts).
+// Reads and writes are limited to the viewer's own rows; approving, denying
+// and replying go through threads.resolveApproval / threads.sendMessage.
+
+const SESSION_TAIL_MAX = 1200;
+const MAX_APPROVALS_PER_THREAD = 100;
+
+// ---- Reads -------------------------------------------------------------------------
+
+const orderedRows = (
+  ctx: QueryCtx,
+  actor: ThreadActor,
+  filter: InboxFilter
+) => {
+  const { organizationId, userId } = actor;
+  const kind = kindOfFilter[filter];
+  if (kind) {
+    return ctx.db
+      .query("inboxItems")
+      .withIndex(
+        "by_orgId_and_userId_and_kind_and_archivedAt_and_createdAt",
+        (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("userId", userId)
+            .eq("kind", kind)
+            .eq("archivedAt", undefined)
+      )
+      .order("desc");
+  }
+  if (filter === "unread") {
+    return ctx.db
+      .query("inboxItems")
+      .withIndex("by_organizationId_and_userId_and_readAt_and_createdAt", (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("userId", userId)
+          .eq("readAt", undefined)
+      )
+      .order("desc");
+  }
+  if (filter === "archived") {
+    return ctx.db
+      .query("inboxItems")
+      .withIndex(
+        "by_organizationId_and_userId_and_archivedAt_and_createdAt",
+        (q) =>
+          q
+            .eq("organizationId", organizationId)
+            .eq("userId", userId)
+            .gt("archivedAt", 0)
+      )
+      .order("desc");
+  }
+  return ctx.db
+    .query("inboxItems")
+    .withIndex(
+      "by_organizationId_and_userId_and_archivedAt_and_createdAt",
+      (q) =>
+        q
+          .eq("organizationId", organizationId)
+          .eq("userId", userId)
+          .eq("archivedAt", undefined)
+    )
+    .order("desc");
+};
+
+const SYSTEM_ACTOR: InboxActor = {
+  kind: "system",
+  key: "system",
+  name: "Handoff",
+  image: null,
+};
+
+const actorOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  actorKey: string | undefined,
+  members: readonly MemberInfo[],
+  viewerId: string
+): Promise<InboxActor> => {
+  if (!actorKey) {
+    return SYSTEM_ACTOR;
+  }
+  const userId = userIdOfKey(actorKey);
+  if (userId) {
+    const member = members.find((row) => row.userId === userId);
+    return {
+      kind: "human",
+      key: actorKey,
+      userId,
+      isYou: userId === viewerId,
+      name: member?.name ?? "Former member",
+      image: (await getAvatarUrl(ctx, userId)) ?? member?.image ?? null,
+    };
+  }
+  const agent = await ctx.db
+    .query("threadAgents")
+    .withIndex("by_threadId_and_key", (q) =>
+      q.eq("threadId", thread._id).eq("key", actorKey)
+    )
+    .unique();
+  if (!agent) {
+    return { kind: "system", key: actorKey, name: `@${actorKey}`, image: null };
+  }
+  if (agent.kind === "orchestrator") {
+    const orchestrator = await ctx.db.get(
+      "orchestrators",
+      agent.orchestratorId
+    );
+    return {
+      kind: "orchestrator",
+      key: agent.key,
+      name: agent.name,
+      image: null,
+      icon: orchestrator?.icon,
+      isLead: agent.orchestratorId === thread.leadOrchestratorId,
+    };
+  }
+  return {
+    kind: "worker",
+    key: agent.key,
+    name: agentDisplayName(agent.name, agent.key),
+    image: null,
+    harnessId: agent.harnessId,
+  };
+};
+
+const nameOfKey = (key: string | undefined, members: readonly MemberInfo[]) => {
+  const userId = userIdOfKey(key);
+  if (!userId) {
+    return key ? `@${key}` : undefined;
+  }
+  return members.find((row) => row.userId === userId)?.name ?? "Former member";
+};
+
+const detailOf = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">,
+  members: readonly MemberInfo[]
+): Promise<InboxDetail | null> => {
+  const activity = row.activityId
+    ? await ctx.db.get("threadActivities", row.activityId)
+    : null;
+  if (row.kind === "failure") {
+    const session = row.sessionId
+      ? await ctx.db.get("sessions", row.sessionId)
+      : null;
+    const raw = session?.error ?? "";
+    return {
+      kind: "failure",
+      reason: row.title,
+      ...(raw && raw !== row.title
+        ? { tail: tailOf(raw, SESSION_TAIL_MAX) }
+        : {}),
+      ...(session ? { sessionAgentKey: session.agentKey } : {}),
+    };
+  }
+  if (activity?.type === "approval") {
+    return {
+      kind: "approval",
+      question: activity.question,
+      detail: activity.detail,
+      state: activity.state,
+      resolvedByName: nameOfKey(activity.resolvedBy, members),
+      resolvedAt: activity.resolvedAt,
+      ...(activity.change && activity.purpose?.kind === "workspace_change"
+        ? {
+            change: {
+              target: activity.change.target.label,
+              rows: changeRows(activity.change.before, activity.change.after),
+              capability: activity.purpose.capability,
+            },
+          }
+        : {}),
+    };
+  }
+  if (activity?.type === "message") {
+    return { kind: "mention", body: activity.body };
+  }
+  if (row.kind !== "review") {
+    return null;
+  }
+  // A "ready for review" row points at its event; find the PR card.
+  const card =
+    activity?.type === "pr"
+      ? activity
+      : (
+          await ctx.db
+            .query("threadActivities")
+            .withIndex("by_threadId_and_type_and_at", (q) =>
+              q.eq("threadId", row.threadId).eq("type", "pr")
+            )
+            .order("desc")
+            .take(MAX_APPROVALS_PER_THREAD)
+        ).find(
+          (item) => item.type === "pr" && item.sessionId === row.sessionId
+        );
+  if (card?.type !== "pr") {
+    return null;
+  }
+  return {
+    kind: "review",
+    number: card.number,
+    title: card.title,
+    url: card.url,
+    branch: card.branch,
+    state: card.state,
+    additions: card.additions,
+    deletions: card.deletions,
+    files: card.files,
+    checks: card.checks,
+  };
+};
+
+const toView = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">,
+  members: readonly MemberInfo[]
+): Promise<InboxView | null> => {
+  const viewerId = row.userId;
+  const thread = await ctx.db.get("threads", row.threadId);
+  if (!thread) {
+    return null;
+  }
+  const [actor, detail] = await Promise.all([
+    actorOf(ctx, thread, row.actorKey, members, viewerId),
+    detailOf(ctx, row, members),
+  ]);
+  return {
+    _id: row._id,
+    kind: row.kind,
+    title: row.title,
+    preview: row.preview,
+    createdAt: row.createdAt,
+    readAt: row.readAt,
+    archivedAt: row.archivedAt,
+    resolvedAt:
+      row.resolvedAt ??
+      (detail?.kind === "approval" && detail.state !== "pending"
+        ? (detail.resolvedAt ?? row.createdAt)
+        : undefined),
+    activityId: row.activityId,
+    sessionId: row.sessionId,
+    thread: {
+      _id: thread._id,
+      key: threadKey(thread.number),
+      title: thread.title,
+      status: thread.status,
+    },
+    actor,
+    detail,
+  };
+};
+
+const EMPTY_PAGE = { page: [], isDone: true, continueCursor: "" };
+
+/** The viewer's inbox, newest first, one filter at a time (paginated). */
+export const list = query({
+  args: {
+    filter: inboxFilterValidator,
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(inboxViewValidator),
+  handler: async (ctx, { filter, paginationOpts }) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return EMPTY_PAGE;
+    }
+    if (paginationOpts.numItems > INBOX_PAGE_MAX) {
+      throw new ConvexError(`Ask for at most ${INBOX_PAGE_MAX} items.`);
+    }
+    // Bound each page's reads; a short page comes back with a splitCursor.
+    const result = await orderedRows(ctx, actor, filter).paginate({
+      ...paginationOpts,
+      maximumRowsRead: Math.min(
+        paginationOpts.maximumRowsRead ?? INBOX_PAGE_MAX,
+        INBOX_PAGE_MAX
+      ),
+    });
+    const members = await workspaceMembers(ctx, actor.organizationId);
+    const views = await Promise.all(
+      result.page.map((row) => toView(ctx, row, members))
+    );
+    return {
+      ...result,
+      page: views.filter((view): view is InboxView => view !== null),
+    };
+  },
+});
+
+/** Badge numbers: unread (per kind too) and approvals still waiting (capped at 100). */
+export const counts = query({
+  args: {},
+  returns: inboxCountsValidator,
+  handler: async (ctx) => {
+    const byKind = { approval: 0, mention: 0, review: 0, failure: 0 };
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return { unread: 0, approvalsPending: 0, byKind };
+    }
+    const { organizationId, userId } = actor;
+    const [unread, pending] = await Promise.all([
+      orderedRows(ctx, actor, "unread").take(INBOX_COUNT_CAP),
+      ctx.db
+        .query("inboxItems")
+        .withIndex(
+          "by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt",
+          (q) =>
+            q
+              .eq("organizationId", organizationId)
+              .eq("userId", userId)
+              .eq("kind", "approval")
+              .eq("resolvedAt", undefined)
+              .eq("archivedAt", undefined)
+        )
+        .take(INBOX_COUNT_CAP),
+    ]);
+    // Resolved rows (answered approvals, recovered failures) need nothing;
+    // older ones may predate resolve-implies-read, so they never count.
+    const open = unread.filter((row) => row.resolvedAt === undefined);
+    for (const row of open) {
+      byKind[row.kind] += 1;
+    }
+    return { unread: open.length, approvalsPending: pending.length, byKind };
+  },
+});
+
+// ---- Writes ------------------------------------------------------------------------
+
+const requireReader = async (ctx: MutationCtx): Promise<ThreadActor> => {
+  const actor = await threadReader(ctx);
+  if (!actor) {
+    throw new ConvexError("No active workspace.");
+  }
+  return actor;
+};
+
+/** One of the viewer's own rows, or "not found". */
+const ownRow = async (
+  ctx: MutationCtx,
+  id: Id<"inboxItems">
+): Promise<Doc<"inboxItems">> => {
+  const actor = await requireReader(ctx);
+  const row = await ctx.db.get("inboxItems", id);
+  if (
+    row?.userId !== actor.userId ||
+    row.organizationId !== actor.organizationId
+  ) {
+    throw new ConvexError("Inbox item not found.");
+  }
+  return row;
+};
+
+export const markRead = mutation({
+  args: { id: v.id("inboxItems") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ownRow(ctx, id);
+    if (row.readAt === undefined) {
+      await ctx.db.patch("inboxItems", row._id, { readAt: Date.now() });
+    }
+    return null;
+  },
+});
+
+/** Back to unread (not for archived rows: unarchive first). */
+export const markUnread = mutation({
+  args: { id: v.id("inboxItems") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ownRow(ctx, id);
+    if (row.archivedAt === undefined && row.readAt !== undefined) {
+      await ctx.db.patch("inboxItems", row._id, { readAt: undefined });
+    }
+    return null;
+  },
+});
+
+/** Marks up to 200 unread rows read; returns how many were left unread. */
+export const markAllRead = mutation({
+  args: {},
+  returns: v.object({ marked: v.number(), remaining: v.boolean() }),
+  handler: async (ctx) => {
+    const actor = await requireReader(ctx);
+    const rows = await ctx.db
+      .query("inboxItems")
+      .withIndex("by_organizationId_and_userId_and_readAt_and_createdAt", (q) =>
+        q
+          .eq("organizationId", actor.organizationId)
+          .eq("userId", actor.userId)
+          .eq("readAt", undefined)
+      )
+      .take(INBOX_BULK_MAX + 1);
+    const batch = rows.slice(0, INBOX_BULK_MAX);
+    const now = Date.now();
+    for (const row of batch) {
+      // biome-ignore lint/performance/noAwaitInLoops: bounded batch, one patch each.
+      await ctx.db.patch("inboxItems", row._id, { readAt: now });
+    }
+    return { marked: batch.length, remaining: rows.length > INBOX_BULK_MAX };
+  },
+});
+
+/**
+ * Marks the viewer's unread rows on one thread read (at most 200 per call).
+ * Pending approvals stay pending. The thread page uses threadPresence.viewing,
+ * which does this too.
+ */
+export const markThreadRead = mutation({
+  args: { threadId: v.id("threads") },
+  returns: v.object({ marked: v.number() }),
+  handler: async (ctx, { threadId }) => {
+    const actor = await requireReader(ctx);
+    await requireThread(ctx, threadId, actor.organizationId);
+    const marked = await markThreadItemsRead(
+      ctx,
+      actor.userId,
+      actor.organizationId,
+      threadId
+    );
+    return { marked };
+  },
+});
+
+/** Archives (and marks read) one row. */
+export const archive = mutation({
+  args: { id: v.id("inboxItems") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ownRow(ctx, id);
+    if (row.archivedAt === undefined) {
+      const now = Date.now();
+      await ctx.db.patch("inboxItems", row._id, {
+        archivedAt: now,
+        readAt: row.readAt ?? now,
+      });
+    }
+    return null;
+  },
+});
+
+export const unarchive = mutation({
+  args: { id: v.id("inboxItems") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    const row = await ownRow(ctx, id);
+    if (row.archivedAt !== undefined) {
+      await ctx.db.patch("inboxItems", row._id, { archivedAt: undefined });
+    }
+    return null;
+  },
+});
+
+// ---- Backfill ------------------------------------------------------------------------
+
+/**
+ * Inbox rows for approvals that were already pending before the inbox
+ * existed (no historical mentions). Idempotent (rows dedupe per activity).
+ * Run: bunx convex run migrations:run '{fn: "inbox:backfillPendingApprovals"}'
+ */
+export const backfillPendingApprovals = migrations.define({
+  table: "threads",
+  migrateOne: async (ctx, thread) => {
+    const approvals = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", thread._id).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_APPROVALS_PER_THREAD);
+    for (const row of approvals) {
+      if (row.type !== "approval" || row.state !== "pending") {
+        continue;
+      }
+      const { _id, _creationTime, at, threadId, organizationId, ...input } =
+        row;
+      // biome-ignore lint/performance/noAwaitInLoops: few pending approvals per thread.
+      await notifyActivity(ctx, thread, _id, input as ActivityInput, { at });
+    }
+  },
+});
