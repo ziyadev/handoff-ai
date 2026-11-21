@@ -108,9 +108,9 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
   },
   {
     id: "integration:manage",
-    label: "Manage integrations",
+    label: "Manage MCPs and repositories",
     description:
-      "Connect and configure integrations shared with the workspace.",
+      "Connect and configure MCP servers shared with the workspace, connect GitHub and manage repositories.",
     grants: { integration: ["manage"] },
   },
   {
