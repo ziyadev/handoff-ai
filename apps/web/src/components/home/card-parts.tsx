@@ -2,7 +2,9 @@ import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
 
 interface CompactEmptyProps {
   children?: ReactNode;
@@ -58,4 +60,36 @@ export const ThreadKey = ({ value }: { value: string }) => (
   <span className="text-fg-3 shrink-0 font-mono text-[11px] whitespace-nowrap">
     {value}
   </span>
+);
+
+/** Compact error state for a card whose query failed. */
+export const CardError = ({ what }: { what: string }) => (
+  <CompactEmpty
+    description="Check your connection; it retries on its own."
+    icon={TriangleAlertIcon}
+    iconClassName="text-red"
+    title={`Couldn't load ${what}`}
+  />
+);
+
+const SKELETON_KEYS = ["a", "b", "c"] as const;
+
+/** Placeholder rows while a card's query loads. */
+export const RowsSkeleton = ({ rows = 3 }: { rows?: number }) => (
+  <div aria-busy="true" className="flex flex-col">
+    <span className="sr-only">Loading</span>
+    {SKELETON_KEYS.slice(0, rows).map((key) => (
+      <div
+        className="border-divider flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2"
+        key={key}
+      >
+        <Skeleton className="size-5 shrink-0 rounded-md" />
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Skeleton className="h-3.5 w-3/5" />
+          <Skeleton className="h-3 w-2/5" />
+        </span>
+        <Skeleton className="h-3 w-8 shrink-0" />
+      </div>
+    ))}
+  </div>
 );

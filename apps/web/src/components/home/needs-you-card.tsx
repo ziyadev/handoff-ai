@@ -2,19 +2,23 @@ import { Link } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import {
   AtSignIcon,
+  CircleAlertIcon,
   CircleCheckIcon,
   GitPullRequestIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { UserAvatar } from "#/components/entity-avatars.tsx";
 import {
   CardCount,
+  CardError,
   CompactEmpty,
   MoreRow,
+  RowsSkeleton,
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
-import { AgentFace } from "#/components/home/home-avatars.tsx";
-import { MessageBody } from "#/components/thread/thread-parts.tsx";
+import {
+  MessageBody,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -23,7 +27,7 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
-import type { NeedsYouItem, NeedsYouKind } from "#/lib/mock-home.ts";
+import type { NeedsYouItem, NeedsYouKind } from "#/lib/home-cards.ts";
 
 const MAX_ROWS = 5;
 
@@ -53,25 +57,20 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
     variant: "default",
     action: "Reply",
   },
+  failure: {
+    label: "Failed",
+    icon: CircleAlertIcon,
+    variant: "default",
+    action: "Open",
+  },
 };
 
 /** Approvals first (they block agents), then PRs, then mentions. */
-const kindOrder: NeedsYouKind[] = ["approval", "pr", "mention"];
+const kindOrder: NeedsYouKind[] = ["approval", "pr", "failure", "mention"];
 const sortNeedsYou = (items: NeedsYouItem[]) =>
   [...items].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind)
   );
-
-const FromAvatar = ({ from }: { from: NeedsYouItem["from"] }) => {
-  if (from.color) {
-    return <UserAvatar color={from.color} name={from.name} size={20} />;
-  }
-  return (
-    <AgentFace
-      agent={{ name: from.name, harness: from.harness, state: "needs-you" }}
-    />
-  );
-};
 
 const PrDelta = ({ pr }: { pr: NonNullable<NeedsYouItem["pr"]> }) => (
   <span className="shrink-0 tabular-nums max-sm:hidden">
@@ -87,11 +86,12 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
     <li className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
       <Link
         className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
-        params={{ threadId: item.threadId }}
+        hash={item.link.hash}
+        params={{ threadId: item.link.threadId }}
         to="/threads/$threadId"
       >
         <span className="mt-px">
-          <FromAvatar from={item.from} />
+          <ParticipantAvatar participant={item.from} size={20} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-base font-[450]">
@@ -103,7 +103,7 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
               {meta.label}
             </Badge>
             <ThreadKey value={item.threadKey} />
-            <span className="truncate">{item.from.name}</span>
+            <span className="truncate">{item.fromName}</span>
             {item.pr ? <PrDelta pr={item.pr} /> : null}
           </span>
         </span>
@@ -113,7 +113,11 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
       </Link>
       <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-sm:hidden">
         <Button asChild size="sm" variant="secondary">
-          <Link params={{ threadId: item.threadId }} to="/threads/$threadId">
+          <Link
+            hash={item.link.hash}
+            params={{ threadId: item.link.threadId }}
+            to="/threads/$threadId"
+          >
             {meta.action}
           </Link>
         </Button>
@@ -122,8 +126,52 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
   );
 };
 
+interface NeedsYouCardProps {
+  isError: boolean;
+  isPending: boolean;
+  items: NeedsYouItem[];
+}
+
+const NeedsYouBody = ({
+  isError,
+  isPending,
+  visible,
+}: {
+  isError: boolean;
+  isPending: boolean;
+  visible: NeedsYouItem[];
+}) => {
+  if (isPending) {
+    return <RowsSkeleton />;
+  }
+  if (isError) {
+    return <CardError what="your inbox" />;
+  }
+  if (visible.length === 0) {
+    return (
+      <CompactEmpty
+        description="Approvals, PRs to review and mentions land here."
+        icon={CircleCheckIcon}
+        iconClassName="text-green"
+        title="You're all caught up"
+      />
+    );
+  }
+  return (
+    <ul className="flex flex-col">
+      {visible.map((item) => (
+        <NeedsYouRow item={item} key={item.id} />
+      ))}
+    </ul>
+  );
+};
+
 // DESIGN.md 12: approvals, PRs to review and @mentions waiting on you.
-export const NeedsYouCard = ({ items }: { items: NeedsYouItem[] }) => {
+export const NeedsYouCard = ({
+  items,
+  isPending,
+  isError,
+}: NeedsYouCardProps) => {
   const sorted = sortNeedsYou(items);
   const visible = sorted.slice(0, MAX_ROWS);
 
@@ -131,7 +179,7 @@ export const NeedsYouCard = ({ items }: { items: NeedsYouItem[] }) => {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Needs you <CardCount value={items.length} />
+          Needs you {isPending ? null : <CardCount value={items.length} />}
         </CardTitle>
         <CardAction>
           <Button asChild size="sm" variant="ghost">
@@ -139,20 +187,7 @@ export const NeedsYouCard = ({ items }: { items: NeedsYouItem[] }) => {
           </Button>
         </CardAction>
       </CardHeader>
-      {visible.length === 0 ? (
-        <CompactEmpty
-          description="Approvals, PRs to review and mentions land here."
-          icon={CircleCheckIcon}
-          iconClassName="text-green"
-          title="You're all caught up"
-        />
-      ) : (
-        <ul className="flex flex-col">
-          {visible.map((item) => (
-            <NeedsYouRow item={item} key={item.id} />
-          ))}
-        </ul>
-      )}
+      <NeedsYouBody isError={isError} isPending={isPending} visible={visible} />
       <MoreRow count={sorted.length - visible.length} to="/inbox" />
     </Card>
   );

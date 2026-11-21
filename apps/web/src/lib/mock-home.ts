@@ -9,11 +9,11 @@
 import type { EntityColor, HarnessName } from "#/lib/mock-data.ts";
 import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
 import { mockSessionList } from "#/lib/mock-sessions.ts";
-import type { AgentState } from "#/lib/mock-thread.ts";
 import { threadCost, threadFixtures } from "#/lib/mock-thread-details/index.ts";
 import type { ThreadFixture } from "#/lib/mock-thread-details/shared.ts";
 import type { ThreadSource } from "#/lib/mock-threads.ts";
 import { formatAgo } from "#/lib/mock-threads.ts";
+import type { AgentState } from "#/lib/thread-types.ts";
 
 export interface HomeHuman {
   color: EntityColor;
@@ -129,7 +129,7 @@ const liveThreadFor = (fixture: ThreadFixture): LiveThread => {
     }
     agents.push({
       name: participant.name,
-      harness: participant.harness,
+      harness: participant.harness as HarnessName | undefined,
       state: participant.status,
     });
     if (participant.id === LEAD_ID && participant.activity) {

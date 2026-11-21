@@ -1,5 +1,13 @@
-import { Link } from "@tanstack/react-router";
-import { InfoIcon, PaperclipIcon, SendHorizontalIcon } from "lucide-react";
+import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import {
+  DEFAULT_REASONING_EFFORT,
+  TITLE_MAX,
+} from "@handoff/backend/convex/threadModel";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useMutation } from "convex/react";
+import { InfoIcon, PlusIcon, SendHorizontalIcon } from "lucide-react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -9,7 +17,6 @@ import type {
 } from "react";
 import {
   useCallback,
-  useEffect,
   useId,
   useImperativeHandle,
   useMemo,
@@ -17,15 +24,11 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import {
-  HarnessIcon,
-  ProviderIcon,
-} from "#/components/brand-icons/brand-icon.tsx";
+import { LogoTile } from "#/components/brand/logo.tsx";
+import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { PaletteItem } from "#/components/command-palette.tsx";
 import { usePaletteGroups } from "#/components/command-palette.tsx";
 import {
-  AttachButton,
-  AttachmentChip,
   ComposerBody,
   ComposerFooter,
   ComposerFrame,
@@ -39,9 +42,6 @@ import type {
   PickerModel,
 } from "#/components/composer/model-picker.tsx";
 import { ModelPicker } from "#/components/composer/model-picker.tsx";
-import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
-import { useAttachments } from "#/components/composer/use-attachments.ts";
-import { EntityTile } from "#/components/entity-avatars.tsx";
 import { matchComposerText } from "#/components/home/composer-matches.ts";
 import {
   ComposerResults,
@@ -50,8 +50,11 @@ import {
 } from "#/components/home/composer-results.tsx";
 import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
+import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import {
   Sheet,
   SheetContent,
@@ -60,14 +63,26 @@ import {
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import { useHomePreferences } from "#/lib/home-preferences.ts";
-import type { MockAgent, MockThread } from "#/lib/mock-data.ts";
-import { agents, projects, recentThreads } from "#/lib/mock-data.ts";
 import {
-  getDefaultModel,
-  getModelsForHarness,
-  harnessIdFromName,
-} from "#/lib/models.ts";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip.tsx";
+import { useHomePreferences } from "#/lib/home-preferences.ts";
+import type { Repository } from "#/lib/repositories.ts";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { useOrchestrators } from "#/lib/team.ts";
+import type { OrchestratorView } from "#/lib/team-types.ts";
+import type { OrchestratorModelOption, ThreadListRow } from "#/lib/threads.ts";
+import {
+  listStatusGlyph,
+  orchestratorModelsQuery,
+  providerIconId,
+  threadErrorMessage,
+  threadListQuery,
+  threadParam,
+  toListStatus,
+} from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 export interface ComposerHandle {
@@ -76,57 +91,182 @@ export interface ComposerHandle {
 }
 
 const PHONE_QUERY = "(max-width: 639px)";
-/** Brief pending state on send so the button's loading state is visible. */
-const SEND_DELAY_MS = 450;
 const THREAD_KEY = /\b[A-Z]{2,5}-\d+\b/gu;
+const WHITESPACE = /\s+/gu;
+/** Titles come from the first line, cut at a word near this length. */
+const TITLE_SOFT_MAX = Math.min(TITLE_MAX, 120);
+/** Picker value for "let Handoff pick a repository". */
+const AUTO_REPO = "";
+/** Picker glyph size (matches the orchestrator avatars). */
+const REPO_ICON_SIZE = 16;
+const ATTACHMENTS_SOON = "Attachments coming soon";
+// Workers run without per-thread permission modes yet; say so on the picker.
+const PERMISSION_MODES_SOON = "Permission modes coming soon";
+const EFFORT_UNAVAILABLE = "This model runs without an effort level.";
+const PILL_LINK_CLASS =
+  "border-border-strong text-fg-4 hover:text-fg-2 inline-flex h-6.5 items-center rounded-md border-[1.3px] border-dashed px-[7px] text-sm";
 
-const projectGroups: PickerGroup[] = [
+const EMPTY_THREADS: ThreadListRow[] = [];
+const EMPTY_MODELS: OrchestratorModelOption[] = [];
+const EMPTY_REPOS: Repository[] = [];
+
+/** Thread title from the composer text: its first line, trimmed to fit. */
+const titleFrom = (text: string): string => {
+  const firstLine =
+    text
+      .split("\n")
+      .map((line) => line.replace(WHITESPACE, " ").trim())
+      .find((line) => line.length > 0) ?? "";
+  if (firstLine.length <= TITLE_SOFT_MAX) {
+    return firstLine;
+  }
+  const cut = firstLine.slice(0, TITLE_SOFT_MAX - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > TITLE_SOFT_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+};
+
+interface HandOffPick {
+  effort: Effort;
+  model: OrchestratorModelOption | undefined;
+  orchestrator: OrchestratorView | undefined;
+  repositoryId: string;
+}
+
+/**
+ * `api.threads.create` args from the composer. The whole text is the brief
+ * (the creator's first message) unless the title already says all of it.
+ * The picked orchestrator (the lead, or a specialist that gets it as a
+ * hand-off) runs on the picked model; effort only for models that take one.
+ */
+const threadArgs = (text: string, pick: HandOffPick) => {
+  const trimmed = text.trim();
+  const title = titleFrom(trimmed);
+  const { effort, model, orchestrator, repositoryId } = pick;
+  return {
+    title,
+    brief: trimmed === title ? "" : trimmed,
+    repositoryId:
+      repositoryId === AUTO_REPO
+        ? undefined
+        : (repositoryId as Id<"repositories">),
+    orchestratorId: orchestrator?._id,
+    modelId: model?.id,
+    effort: model?.supportsEffort ? effort : undefined,
+  };
+};
+
+/** Orchestrators the lead can route to: the lead plus open specialists. */
+const handoffTargets = (orchestrators: readonly OrchestratorView[]) =>
+  orchestrators.filter((item) => item.isLead || item.acceptsHandoffs);
+
+const orchestratorGroups = (
+  orchestrators: readonly OrchestratorView[]
+): PickerGroup[] => {
+  const toOption = (item: OrchestratorView) => ({
+    id: item._id,
+    label: item.name,
+    meta: item.status === "paused" ? "Paused" : undefined,
+    icon: (
+      <OrchestratorAvatar icon={item.icon} isLead={item.isLead} size={16} />
+    ),
+  });
+  const lead = orchestrators.filter((item) => item.isLead);
+  const specialists = orchestrators.filter((item) => !item.isLead);
+  return [
+    { id: "lead", heading: "Lead", options: lead.map(toOption) },
+    {
+      id: "specialists",
+      heading: "Specialists",
+      options: specialists.map(toOption),
+    },
+  ].filter((group) => group.options.length > 0);
+};
+
+const repositoryGroups = (
+  repositories: readonly Repository[]
+): PickerGroup[] => [
   {
-    id: "projects",
-    options: projects.map((project) => ({
-      id: project.id,
-      label: project.name,
-      icon: <EntityTile color={project.color} label={project.name} />,
+    id: "auto",
+    options: [
+      {
+        id: AUTO_REPO,
+        label: "Let Handoff pick",
+        icon: <LogoTile size={REPO_ICON_SIZE} />,
+      },
+    ],
+  },
+  {
+    id: "repositories",
+    heading: "Repositories",
+    options: repositories.map((repo) => ({
+      id: repo._id,
+      label: repo.fullName,
+      icon: <RepoTile className="rounded-[5px]" size={REPO_ICON_SIZE} />,
     })),
   },
 ];
 
-const agentGroups: PickerGroup[] = [
-  ...new Set(agents.map((agent) => agent.harness)),
-].map((harness) => ({
-  id: harness,
-  heading: harness,
-  options: agents
-    .filter((agent) => agent.harness === harness)
-    .map((agent) => ({
-      id: agent.id,
-      label: agent.name,
-      meta: agent.liveRuns ? `${agent.liveRuns} running` : undefined,
-      icon: (
-        <HarnessIcon harness={harnessIdFromName(agent.harness)} size={16} />
-      ),
-    })),
-}));
-
-const defaultAgentId =
-  agents.find((agent) => agent.status !== "error")?.id ?? "";
-
-const threadsByKey = new Map(
-  recentThreads.map((thread) => [thread.key, thread])
-);
+const modelOptions = (
+  models: readonly OrchestratorModelOption[]
+): PickerModel[] =>
+  models.map((model) => ({
+    id: model.id,
+    label: model.label,
+    hint: model.isDefault ? "Default" : undefined,
+    icon: <ProviderIcon provider={providerIconId(model.provider)} size={14} />,
+  }));
 
 /** Known threads referenced by key in the text, in order of first mention. */
-const referencedThreads = (text: string): MockThread[] => {
+const referencedThreads = (
+  text: string,
+  byKey: ReadonlyMap<string, ThreadListRow>
+): ThreadListRow[] => {
   const keys = new Set(text.match(THREAD_KEY) ?? []);
-  return [...keys].flatMap((key) => threadsByKey.get(key) ?? []);
+  return [...keys].flatMap((key) => byKey.get(key) ?? []);
 };
 
 const openShortcuts = () =>
   window.dispatchEvent(new Event("handoff:open-shortcuts"));
 
+// No upload path for thread creation yet: say so instead of holding files
+// that would silently be dropped on hand off.
+const rejectFiles = () => {
+  toast(ATTACHMENTS_SOON, {
+    description: "Describe the files or paste links in the text for now.",
+  });
+};
+
+const AttachSoonButton = () => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <Button
+        aria-disabled="true"
+        aria-label={`Attach files (${ATTACHMENTS_SOON.toLowerCase()})`}
+        className="rounded-full opacity-50"
+        onClick={rejectFiles}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+      >
+        <PlusIcon className="size-4" />
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent>{ATTACHMENTS_SOON}</TooltipContent>
+  </Tooltip>
+);
+
+interface ComposerData {
+  models: readonly OrchestratorModelOption[];
+  orchestrators: readonly OrchestratorView[];
+  orchestratorsPending: boolean;
+  repositories: readonly Repository[];
+  reposPending: boolean;
+  threadsByKey: ReadonlyMap<string, ThreadListRow>;
+}
+
 interface ComposerState {
   agentId: string;
-  attachments: AttachmentsState;
+  data: ComposerData;
   effort: Effort;
   modelId: string;
   projectId: string;
@@ -150,14 +290,20 @@ interface ComposerFormProps extends ComposerState {
 
 interface ThreadChipProps {
   onRemove: (key: string) => void;
-  thread: MockThread;
+  thread: ThreadListRow;
 }
 
 const ThreadChip = ({ onRemove, thread }: ThreadChipProps) => {
   const remove = useCallback(() => onRemove(thread.key), [onRemove, thread]);
   return (
     <ContextChip
-      icon={<StatusIcon status={thread.status} />}
+      icon={
+        <StatusIcon
+          status={
+            listStatusGlyph[toListStatus(thread.status, thread.attention)]
+          }
+        />
+      }
       label={thread.title}
       meta={thread.key}
       onRemove={remove}
@@ -166,21 +312,84 @@ const ThreadChip = ({ onRemove, thread }: ThreadChipProps) => {
   );
 };
 
-const modelOptions = (agent: MockAgent | undefined): PickerModel[] =>
-  agent
-    ? getModelsForHarness(harnessIdFromName(agent.harness)).map((model) => ({
-        id: model.id,
-        label: model.name,
-        icon: <ProviderIcon provider={model.provider} size={14} />,
-      }))
-    : [];
+const PillSkeleton = () => <Skeleton className="h-6.5 w-24 rounded-md" />;
+
+interface RepositoryPickerProps {
+  data: ComposerData;
+  onChange: (id: string) => void;
+  value: string;
+}
+
+const RepositoryPicker = ({ data, onChange, value }: RepositoryPickerProps) => {
+  const groups = useMemo(
+    () => repositoryGroups(data.repositories),
+    [data.repositories]
+  );
+  if (data.reposPending) {
+    return <PillSkeleton />;
+  }
+  if (data.repositories.length === 0) {
+    return (
+      <Link className={PILL_LINK_CLASS} to="/repositories">
+        Connect a repository…
+      </Link>
+    );
+  }
+  return (
+    <EntityPicker
+      emptyLabel="Let Handoff pick"
+      groups={groups}
+      label="Repository"
+      onChange={onChange}
+      searchPlaceholder="Search repositories…"
+      value={value}
+    />
+  );
+};
+
+interface OrchestratorPickerProps {
+  data: ComposerData;
+  onChange: (id: string) => void;
+  value: string;
+}
+
+const OrchestratorPicker = ({
+  data,
+  onChange,
+  value,
+}: OrchestratorPickerProps) => {
+  const groups = useMemo(
+    () => orchestratorGroups(data.orchestrators),
+    [data.orchestrators]
+  );
+  if (data.orchestratorsPending) {
+    return <PillSkeleton />;
+  }
+  if (data.orchestrators.length === 0) {
+    return (
+      <Link className={PILL_LINK_CLASS} to="/orchestrators">
+        Set up an orchestrator…
+      </Link>
+    );
+  }
+  return (
+    <EntityPicker
+      emptyLabel="Choose an orchestrator"
+      groups={groups}
+      label="Orchestrator"
+      onChange={onChange}
+      searchPlaceholder="Search orchestrators…"
+      value={value}
+    />
+  );
+};
 
 // The hero composer (DESIGN.md 12 Composer): a frame inside a frame. The body
 // hands work off and, while typing, shows the ⌘K palette's matches inline.
 const ComposerForm = ({
   agentId,
-  attachments,
   autoFocus,
+  data,
   effort,
   mode,
   modelId,
@@ -218,17 +427,22 @@ const ComposerForm = ({
   const open = focused && hasText && !dismissed;
   // The hand-off row is the default; arrows move from there and wrap.
   const active = Math.min(activeIndex, handOffIndex);
-  const agent = agents.find((item) => item.id === agentId);
-  const handOffLabel = agent ? "Hand off" : "Save draft";
-  const handOffTarget = agent ? `to ${agent.name}` : "as a draft";
-  const sendLabel = agent ? `Hand off to ${agent.name}` : "Save draft";
-  const models = useMemo(() => modelOptions(agent), [agent]);
+  const orchestrator = data.orchestrators.find((item) => item._id === agentId);
+  const handOffLabel = "Hand off";
+  const handOffTarget = orchestrator ? `to ${orchestrator.name}` : "to Handoff";
+  const sendLabel = orchestrator
+    ? `Hand off to ${orchestrator.name}`
+    : "Hand off";
+  const models = useMemo(() => modelOptions(data.models), [data.models]);
+  const selectedModel = data.models.find((model) => model.id === modelId);
   const threads = useMemo(
-    () => referencedThreads(text).filter((t) => !hiddenRefs.has(t.key)),
-    [hiddenRefs, text]
+    () =>
+      referencedThreads(text, data.threadsByKey).filter(
+        (thread) => !hiddenRefs.has(thread.key)
+      ),
+    [data.threadsByKey, hiddenRefs, text]
   );
-  const { add, attachments: files, remove } = attachments;
-  const headerOpen = files.length > 0 || threads.length > 0;
+  const headerOpen = threads.length > 0;
 
   const hideRef = useCallback(
     (key: string) => setHiddenRefs((current) => new Set(current).add(key)),
@@ -266,16 +480,15 @@ const ComposerForm = ({
     [setText]
   );
 
-  const onPaste = useCallback(
-    (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      const pasted = Array.from(event.clipboardData.files);
-      if (pasted.length > 0) {
-        event.preventDefault();
-        add(pasted);
-      }
-    },
-    [add]
-  );
+  // Pasted files can't be attached yet; pasted text still goes through.
+  const onPaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const hasFiles = event.clipboardData.files.length > 0;
+    const hasPlainText = event.clipboardData.getData("text/plain").length > 0;
+    if (hasFiles && !hasPlainText) {
+      event.preventDefault();
+      rejectFiles();
+    }
+  }, []);
 
   const move = useCallback(
     (step: number) => {
@@ -331,12 +544,9 @@ const ComposerForm = ({
     <div className="relative">
       <ComposerFrame
         className={mode === "sheet" ? "mx-3 mb-3" : undefined}
-        onFiles={add}
+        onFiles={rejectFiles}
       >
         <ComposerHeader open={headerOpen}>
-          {files.map((file) => (
-            <AttachmentChip attachment={file} key={file.id} onRemove={remove} />
-          ))}
           {threads.map((thread) => (
             <ThreadChip key={thread.key} onRemove={hideRef} thread={thread} />
           ))}
@@ -354,7 +564,8 @@ const ComposerForm = ({
             onFocus={onFocus}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            placeholder="Describe what to hand off… paste or drop files to attach"
+            placeholder="Describe what to hand off… the first line becomes the title"
+            readOnly={sending}
             ref={textareaRef}
             role="combobox"
             value={text}
@@ -374,36 +585,26 @@ const ComposerForm = ({
           ) : null}
         </ComposerBody>
         <ComposerFooter>
-          <AttachButton onFiles={add} />
-          <EntityPicker
-            emptyLabel="No project"
-            groups={projectGroups}
-            label="Project"
+          <AttachSoonButton />
+          <RepositoryPicker
+            data={data}
             onChange={setProjectId}
-            searchPlaceholder="Search projects…"
             value={projectId}
           />
-          {agents.length > 0 ? (
-            <EntityPicker
-              emptyLabel="Choose an agent"
-              groups={agentGroups}
-              label="Agent"
-              onChange={setAgentId}
-              searchPlaceholder="Search agents…"
-              value={agentId}
-            />
-          ) : (
-            <Link
-              className="border-border-strong text-fg-4 hover:text-fg-2 inline-flex h-6.5 items-center rounded-md border-[1.3px] border-dashed px-[7px] text-sm"
-              to="/harnesses"
-            >
-              Connect a harness…
-            </Link>
-          )}
-          {agent && models.length > 0 ? (
+          <OrchestratorPicker
+            data={data}
+            onChange={setAgentId}
+            value={agentId}
+          />
+          {orchestrator && models.length > 0 ? (
             <ModelPicker
               effort={effort}
-              heading={agent.harness}
+              effortUnavailable={
+                selectedModel?.supportsEffort === false
+                  ? EFFORT_UNAVAILABLE
+                  : undefined
+              }
+              heading={`${orchestrator.name} model`}
               models={models}
               onEffortChange={setEffort}
               onModelChange={setModelId}
@@ -412,10 +613,11 @@ const ComposerForm = ({
           ) : null}
           <ComposerSubmit
             action={handOffLabel.toLowerCase()}
-            disabled={!hasText}
+            disabled={!hasText || sending}
             label={sendLabel}
             loading={sending}
             onClick={onHandOff}
+            permissionModeDisabledReason={PERMISSION_MODES_SOON}
           />
         </ComposerFooter>
       </ComposerFrame>
@@ -452,7 +654,6 @@ const MobileComposer = ({
 }: MobileComposerProps) => {
   const openSheet = useCallback(() => onOpenChange(true), [onOpenChange]);
   const closeSheet = useCallback(() => onOpenChange(false), [onOpenChange]);
-  const fileCount = state.attachments.attachments.length;
 
   return (
     <div className="sm:hidden">
@@ -464,12 +665,6 @@ const MobileComposer = ({
         <span className="min-w-0 flex-1 truncate">
           {state.text.trim() || "Describe what to hand off…"}
         </span>
-        {fileCount > 0 ? (
-          <span className="text-fg-2 flex items-center gap-0.5 text-xs tabular-nums">
-            <PaperclipIcon className="size-3" />
-            {fileCount}
-          </span>
-        ) : null}
         <span className="bg-primary text-primary-foreground grid size-6.5 place-items-center rounded-full">
           <SendHorizontalIcon className="size-3.5" />
         </span>
@@ -484,7 +679,7 @@ const MobileComposer = ({
               New thread
             </SheetTitle>
             <SheetDescription className="sr-only">
-              Describe the work and hand it off to an agent.
+              Describe the work and hand it off to an orchestrator.
             </SheetDescription>
           </SheetHeader>
           <ComposerForm
@@ -501,6 +696,28 @@ const MobileComposer = ({
   );
 };
 
+/** Live pickers' data: orchestrators, repositories, models, known threads. */
+const useComposerData = (): ComposerData => {
+  const { orchestrators, isPending: orchestratorsPending } = useOrchestrators();
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  const { data: models } = useQuery(orchestratorModelsQuery);
+  const { data: threads } = useQuery(threadListQuery);
+  const targets = useMemo(() => handoffTargets(orchestrators), [orchestrators]);
+  const threadsByKey = useMemo(
+    () =>
+      new Map((threads ?? EMPTY_THREADS).map((thread) => [thread.key, thread])),
+    [threads]
+  );
+  return {
+    models: models ?? EMPTY_MODELS,
+    orchestrators: targets,
+    orchestratorsPending,
+    repositories: overview?.repositories ?? EMPTY_REPOS,
+    reposPending: overview === undefined,
+    threadsByKey,
+  };
+};
+
 interface HandoffComposerProps {
   handle?: Ref<ComposerHandle>;
 }
@@ -508,28 +725,38 @@ interface HandoffComposerProps {
 export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const { workspace } = useActiveWorkspace();
   const canCreate = useCan("thread:create");
+  const navigate = useNavigate();
+  const create = useMutation(api.threads.create);
+  const data = useComposerData();
   const [prefs, patchPrefs] = useHomePreferences();
   const [text, setText] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  const [effort, setEffort] = useState<Effort>("medium");
-  // Chosen model per harness, so switching agents keeps each harness's pick.
-  const [modelByHarness, setModelByHarness] = useState<Record<string, string>>(
-    {}
-  );
-  const attachments = useAttachments();
+  const sendingRef = useRef(false);
+  // Orchestrators have no effort setting; the runtime default applies.
+  const [effort, setEffort] = useState<Effort>(DEFAULT_REASONING_EFFORT);
+  // Chosen model per orchestrator, so switching keeps each one's pick.
+  const [modelByOrchestrator, setModelByOrchestrator] = useState<
+    Record<string, string>
+  >({});
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  const agentId = agents.some((agent) => agent.id === prefs.lastAgentId)
-    ? prefs.lastAgentId
-    : defaultAgentId;
-  const projectId = prefs.lastProjectId;
-  const harnessId = harnessIdFromName(
-    agents.find((agent) => agent.id === agentId)?.harness ?? ""
-  );
+  // Stored ids are device-local; only trust them while they still exist.
+  const lead = data.orchestrators.find((item) => item.isLead);
+  const orchestrator =
+    data.orchestrators.find((item) => item._id === prefs.lastAgentId) ?? lead;
+  const agentId = orchestrator?._id ?? "";
+  const projectId = data.repositories.some(
+    (repo) => repo._id === prefs.lastProjectId
+  )
+    ? prefs.lastProjectId
+    : AUTO_REPO;
   const modelId =
-    modelByHarness[harnessId] ?? getDefaultModel(harnessId)?.id ?? "";
+    modelByOrchestrator[agentId] ??
+    orchestrator?.modelId ??
+    data.models.find((model) => model.isDefault)?.id ??
+    "";
 
   const setAgentId = useCallback(
     (id: string) => patchPrefs({ lastAgentId: id }),
@@ -541,8 +768,8 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   );
   const setModelId = useCallback(
     (id: string) =>
-      setModelByHarness((current) => ({ ...current, [harnessId]: id })),
-    [harnessId]
+      setModelByOrchestrator((current) => ({ ...current, [agentId]: id })),
+    [agentId]
   );
 
   const focus = useCallback(() => {
@@ -556,25 +783,57 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
 
   useImperativeHandle(handle, () => ({ focus }), [focus]);
 
-  const handOff = useCallback(() => {
-    if (text.trim()) {
-      setSending(true);
-    }
-  }, [text]);
-
-  // No threads backend yet: say so, and keep the text and files so nothing is lost.
-  useEffect(() => {
-    if (!sending) {
+  // api.threads.create: the text becomes the title (+ brief), the picked
+  // orchestrator wakes to plan it, then we open the new thread. On failure
+  // the text stays so nothing is lost.
+  const handOff = useCallback(async () => {
+    if (!text.trim() || sendingRef.current) {
       return;
     }
-    const timer = window.setTimeout(() => {
+    sendingRef.current = true;
+    setSending(true);
+    let key: string;
+    try {
+      ({ key } = await create(
+        threadArgs(text, {
+          effort,
+          model: data.models.find((model) => model.id === modelId),
+          orchestrator,
+          repositoryId: projectId,
+        })
+      ));
+    } catch (error) {
+      toast.error(
+        threadErrorMessage(error, "Couldn't hand this off. Try again.")
+      );
+      return;
+    } finally {
+      sendingRef.current = false;
       setSending(false);
-      toast("Threads backend coming soon", {
-        description: "Your text and files are still in the composer.",
-      });
-    }, SEND_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [sending]);
+    }
+    setText("");
+    setSheetOpen(false);
+    toast.success(`Opened ${key}`, {
+      description: `${orchestrator?.name ?? "Handoff"} is planning the work.`,
+    });
+    await navigate({
+      to: "/threads/$threadId",
+      params: { threadId: threadParam(key) },
+    });
+  }, [
+    create,
+    data.models,
+    effort,
+    modelId,
+    navigate,
+    orchestrator,
+    projectId,
+    text,
+  ]);
+
+  const onHandOff = useCallback(() => {
+    handOff().catch(() => undefined);
+  }, [handOff]);
 
   // Permissions arrive with the workspace; don't flash the role notice.
   if (!workspace) {
@@ -594,7 +853,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
 
   const state: ComposerState = {
     agentId,
-    attachments,
+    data,
     effort,
     modelId,
     projectId,
@@ -614,13 +873,13 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
           {...state}
           mode="inline"
           onFocusComposer={focus}
-          onHandOff={handOff}
+          onHandOff={onHandOff}
           textareaRef={textareaRef}
         />
       </div>
       <MobileComposer
         {...state}
-        onHandOff={handOff}
+        onHandOff={onHandOff}
         onOpenChange={setSheetOpen}
         open={sheetOpen}
       />

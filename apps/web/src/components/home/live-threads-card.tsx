@@ -3,12 +3,15 @@ import { MessagesSquareIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   CardCount,
+  CardError,
   CompactEmpty,
   MoreRow,
+  RowsSkeleton,
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
 import { ParticipantStack } from "#/components/home/home-avatars.tsx";
-import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Card,
@@ -16,8 +19,7 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
-import type { LiveThread } from "#/lib/mock-home.ts";
-import { LEAD_ID } from "#/lib/mock-orchestrators.ts";
+import type { LiveThread } from "#/lib/home-cards.ts";
 
 const MAX_ROWS = 4;
 
@@ -39,31 +41,41 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
         </span>
         <span className="text-fg-3 shrink-0 text-xs">{thread.updated}</span>
       </span>
-      <span className="text-fg-2 flex min-w-0 items-start gap-1.5 text-sm">
-        <OrchestratorAvatar
-          className="mt-px"
-          orchestratorId={LEAD_ID}
-          size={16}
-        />
-        <span className="line-clamp-2 min-w-0">
-          <span className="sr-only">Handoff: </span>
-          {thread.orchestratorLine}
+      {thread.line ? (
+        <span className="text-fg-2 flex min-w-0 items-start gap-1.5 text-sm">
+          {thread.lineAuthor ? (
+            <ParticipantAvatar
+              className="mt-px"
+              participant={thread.lineAuthor}
+              size={16}
+            />
+          ) : null}
+          <span className="line-clamp-2 min-w-0">
+            {thread.lineAuthorName ? (
+              <span className="sr-only">{thread.lineAuthorName}: </span>
+            ) : null}
+            {thread.line}
+          </span>
         </span>
-      </span>
+      ) : null}
       <span className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
-        {/* The orchestrator already leads the status line; stack workers. */}
-        <ParticipantStack
-          agents={thread.agents.filter((agent) => agent.harness)}
-          humans={thread.humans}
-        />
+        {/* The status line names its author; stack workers here. */}
+        <ParticipantStack agents={thread.agents} humans={thread.humans} />
         <span className="ml-auto flex min-w-0 items-center gap-2.5">
           {thread.source ? (
             <span className="flex shrink-0 items-center gap-1 max-sm:hidden">
-              <IntegrationIcon name={thread.source.toLowerCase()} size={12} />
-              {thread.source}
+              <SourceIcon size={12} source={thread.source.kind} />
+              {thread.source.label}
             </span>
           ) : null}
-          <span className="truncate font-mono text-[11px]">{thread.repo}</span>
+          {thread.repo ? (
+            <span className="flex min-w-0 items-center gap-1">
+              <IntegrationIcon name="github" size={12} />
+              <span className="truncate font-mono text-[11px]">
+                {thread.repo}
+              </span>
+            </span>
+          ) : null}
           <span className="shrink-0 tabular-nums">{thread.cost}</span>
         </span>
       </span>
@@ -72,21 +84,59 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
 );
 
 interface LiveThreadsCardProps {
+  isError: boolean;
+  isPending: boolean;
   onCompose: () => void;
   threads: LiveThread[];
 }
+
+const LiveThreadsBody = ({
+  isError,
+  isPending,
+  onCompose,
+  visible,
+}: Omit<LiveThreadsCardProps, "threads"> & { visible: LiveThread[] }) => {
+  if (isPending) {
+    return <RowsSkeleton rows={2} />;
+  }
+  if (isError) {
+    return <CardError what="threads" />;
+  }
+  if (visible.length === 0) {
+    return (
+      <CompactEmpty
+        description="Hand off a problem above, or let a signal open one."
+        icon={MessagesSquareIcon}
+        title="No threads in progress"
+      >
+        <Button onClick={onCompose} size="sm" variant="ghost">
+          Write one above
+        </Button>
+      </CompactEmpty>
+    );
+  }
+  return (
+    <ul className="flex flex-col">
+      {visible.map((thread) => (
+        <LiveThreadRow key={thread.key} thread={thread} />
+      ))}
+    </ul>
+  );
+};
 
 // Threads the orchestrator is driving right now, latest activity first.
 export const LiveThreadsCard = ({
   threads,
   onCompose,
+  isPending,
+  isError,
 }: LiveThreadsCardProps) => {
   const visible = threads.slice(0, MAX_ROWS);
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Live threads <CardCount value={threads.length} />
+          Live threads {isPending ? null : <CardCount value={threads.length} />}
         </CardTitle>
         <CardAction>
           <Button asChild size="sm" variant="ghost">
@@ -94,23 +144,12 @@ export const LiveThreadsCard = ({
           </Button>
         </CardAction>
       </CardHeader>
-      {visible.length === 0 ? (
-        <CompactEmpty
-          description="Hand off a problem above, or let a signal open one."
-          icon={MessagesSquareIcon}
-          title="No threads in progress"
-        >
-          <Button onClick={onCompose} size="sm" variant="ghost">
-            Write one above
-          </Button>
-        </CompactEmpty>
-      ) : (
-        <ul className="flex flex-col">
-          {visible.map((thread) => (
-            <LiveThreadRow key={thread.key} thread={thread} />
-          ))}
-        </ul>
-      )}
+      <LiveThreadsBody
+        isError={isError}
+        isPending={isPending}
+        onCompose={onCompose}
+        visible={visible}
+      />
       <MoreRow count={threads.length - visible.length} to="/threads" />
     </Card>
   );

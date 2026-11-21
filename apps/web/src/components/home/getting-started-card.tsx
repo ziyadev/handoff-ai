@@ -4,6 +4,11 @@ import { cn } from "cn";
 import { CheckIcon, CircleCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import {
+  HarnessIcon,
+  IntegrationIcon,
+} from "#/components/brand-icons/brand-icon.tsx";
+import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import {
   Alert,
   AlertAction,
   AlertDescription,
@@ -17,12 +22,14 @@ import {
 } from "#/components/ui/card.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 
-import type { SetupSteps } from "#/lib/mock-home.ts";
+import { Skeleton } from "#/components/ui/skeleton.tsx";
+import type { SetupSteps } from "#/lib/home-cards.ts";
 
 interface StepRowProps {
   action: ReactNode;
   done: boolean;
   hint: string;
+  logos?: ReactNode;
   title: string;
 }
 
@@ -41,7 +48,7 @@ const StepCheck = ({ done }: { done: boolean }) => (
   </span>
 );
 
-const StepRow = ({ action, done, hint, title }: StepRowProps) => (
+const StepRow = ({ action, done, hint, logos, title }: StepRowProps) => (
   <li className="border-divider flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2">
     <StepCheck done={done} />
     <span className="flex min-w-0 flex-1 flex-col">
@@ -53,6 +60,11 @@ const StepRow = ({ action, done, hint, title }: StepRowProps) => (
       </span>
       <span className="text-fg-2 truncate text-sm">{hint}</span>
     </span>
+    {logos ? (
+      <span aria-hidden="true" className="flex shrink-0 items-center gap-1.5">
+        {logos}
+      </span>
+    ) : null}
     {done ? null : <span className="shrink-0">{action}</span>}
   </li>
 );
@@ -64,23 +76,50 @@ const LinkAction = ({ label, to }: { label: string; to: LinkProps["to"] }) => (
 );
 
 interface GettingStartedCardProps {
+  isPending: boolean;
   onDismiss: () => void;
   steps: SetupSteps;
 }
+
+const SKELETON_STEPS = ["harness", "mcp", "autonomy"] as const;
+
+const SetupSkeleton = () => (
+  <Card aria-busy="true">
+    <CardHeader>
+      <CardTitle>Get started</CardTitle>
+      <span className="sr-only">Loading setup progress</span>
+    </CardHeader>
+    <ul className="flex flex-col">
+      {SKELETON_STEPS.map((step) => (
+        <li
+          className="border-divider flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2"
+          key={step}
+        >
+          <Skeleton className="size-4 shrink-0 rounded-full" />
+          <span className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-1/3" />
+            <Skeleton className="h-3 w-1/2" />
+          </span>
+        </li>
+      ))}
+    </ul>
+  </Card>
+);
 
 const PERCENT = 100;
 
 // DESIGN.md 12: three setup steps with progress; Skip hides it for good.
 export const GettingStartedCard = ({
+  isPending,
   onDismiss,
   steps,
 }: GettingStartedCardProps) => {
-  const done = [
-    steps.harnessConnected,
-    steps.sentryConnected,
-    steps.autonomySet,
-  ];
+  const done = [steps.harnessConnected, steps.mcpConnected, steps.autonomySet];
   const doneCount = done.filter(Boolean).length;
+
+  if (isPending) {
+    return <SetupSkeleton />;
+  }
 
   if (doneCount === done.length) {
     return (
@@ -120,13 +159,28 @@ export const GettingStartedCard = ({
         <StepRow
           action={<LinkAction label="Connect" to="/harnesses" />}
           done={steps.harnessConnected}
-          hint="Claude Code or Codex runs your worker agents"
+          hint="Claude, Copilot, Cursor or OpenCode runs your worker agents"
+          logos={
+            <>
+              <HarnessIcon harness="claude-code" size={16} />
+              <HarnessIcon harness="github-copilot" size={16} />
+              <HarnessIcon harness="cursor" size={16} />
+              <HarnessIcon harness="opencode" size={16} />
+            </>
+          }
           title="Connect a harness"
         />
         <StepRow
           action={<LinkAction label="Connect" to="/mcps" />}
-          done={steps.sentryConnected}
-          hint="Sentry alerts open threads on their own"
+          done={steps.mcpConnected}
+          hint="Give agents tools like Sentry, PostHog and Linear"
+          logos={
+            <>
+              <IntegrationIcon name="sentry" size={16} />
+              <IntegrationIcon name="posthog" size={16} />
+              <IntegrationIcon name="linear" size={16} />
+            </>
+          }
           title="Connect an MCP server"
         />
         <StepRow
@@ -143,6 +197,7 @@ export const GettingStartedCard = ({
           }
           done={steps.autonomySet}
           hint="Choose what it may do before asking you"
+          logos={<OrchestratorAvatar icon="shield" isLead size={18} />}
           title="Set orchestrator autonomy"
         />
       </ul>

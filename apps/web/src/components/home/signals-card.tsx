@@ -4,8 +4,10 @@ import { RadioTowerIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   CardCount,
+  CardError,
   CompactEmpty,
   MoreRow,
+  RowsSkeleton,
 } from "#/components/home/card-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -14,7 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
-import type { HomeSignal, SignalOutcome } from "#/lib/mock-home.ts";
+import type { HomeSignal, SignalOutcome } from "#/lib/home-cards.ts";
 
 const MAX_ROWS = 5;
 
@@ -22,14 +24,15 @@ const outcomeMeta: Record<SignalOutcome, { dot: string; label: string }> = {
   opened: { dot: "bg-st-progress", label: "Opened" },
   grouped: { dot: "bg-st-review", label: "Grouped" },
   ignored: { dot: "bg-st-backlog", label: "Ignored" },
+  pending: { dot: "bg-st-todo", label: "Waiting" },
 };
 
-const outcomes: SignalOutcome[] = ["opened", "grouped", "ignored"];
+const outcomes: SignalOutcome[] = ["opened", "grouped", "pending", "ignored"];
 
 const SignalBody = ({ signal }: { signal: HomeSignal }) => (
   <>
     <span className="mt-0.5 shrink-0">
-      <IntegrationIcon name={signal.source.toLowerCase()} size={16} />
+      <IntegrationIcon name={signal.source} size={16} />
     </span>
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span
@@ -48,7 +51,9 @@ const SignalBody = ({ signal }: { signal: HomeSignal }) => (
             outcomeMeta[signal.outcome].dot
           )}
         />
-        <span className="truncate">{signal.action}</span>
+        <span className="truncate">
+          {signal.sourceLabel} · {signal.action}
+        </span>
       </span>
     </span>
     <span className="text-fg-3 shrink-0 text-xs tabular-nums">
@@ -103,14 +108,58 @@ const OutcomeTally = ({ signals }: { signals: HomeSignal[] }) => (
   </ul>
 );
 
-// Alerts from Sentry / PostHog / ClickHouse and what the orchestrator did.
-export const SignalsCard = ({ signals }: { signals: HomeSignal[] }) => {
+interface SignalsCardProps {
+  isError: boolean;
+  isPending: boolean;
+  signals: HomeSignal[];
+}
+
+const SignalsBody = ({
+  isError,
+  isPending,
+  signals,
+  visible,
+}: SignalsCardProps & { visible: HomeSignal[] }) => {
+  if (isPending) {
+    return <RowsSkeleton />;
+  }
+  if (isError) {
+    return <CardError what="signals" />;
+  }
+  if (visible.length === 0) {
+    return (
+      <CompactEmpty
+        description="Connect Sentry, PostHog or ClickHouse and alerts open threads on their own."
+        icon={RadioTowerIcon}
+        title="No signals today"
+      />
+    );
+  }
+  return (
+    <>
+      <OutcomeTally signals={signals} />
+      <ul className="flex flex-col">
+        {visible.map((signal) => (
+          <SignalRow key={signal.id} signal={signal} />
+        ))}
+      </ul>
+    </>
+  );
+};
+
+// Alerts from connected sources and what happened to each.
+export const SignalsCard = ({
+  signals,
+  isPending,
+  isError,
+}: SignalsCardProps) => {
   const visible = signals.slice(0, MAX_ROWS);
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Signals today <CardCount value={signals.length} />
+          Signals today{" "}
+          {isPending ? null : <CardCount value={signals.length} />}
         </CardTitle>
         <CardAction>
           <Button asChild size="sm" variant="ghost">
@@ -118,22 +167,12 @@ export const SignalsCard = ({ signals }: { signals: HomeSignal[] }) => {
           </Button>
         </CardAction>
       </CardHeader>
-      {visible.length === 0 ? (
-        <CompactEmpty
-          description="Connect Sentry, PostHog or ClickHouse and alerts open threads on their own."
-          icon={RadioTowerIcon}
-          title="No signals today"
-        />
-      ) : (
-        <>
-          <OutcomeTally signals={signals} />
-          <ul className="flex flex-col">
-            {visible.map((signal) => (
-              <SignalRow key={signal.id} signal={signal} />
-            ))}
-          </ul>
-        </>
-      )}
+      <SignalsBody
+        isError={isError}
+        isPending={isPending}
+        signals={signals}
+        visible={visible}
+      />
       <MoreRow count={signals.length - visible.length} to="/signals" />
     </Card>
   );
