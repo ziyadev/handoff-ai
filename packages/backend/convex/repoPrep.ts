@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import {
   action,
@@ -187,6 +187,83 @@ const workerFailure = (error: unknown) => {
   return failure;
 };
 
+/** Who starts or stops a prep (checked by the caller). */
+export interface PrepActor {
+  organizationId: string;
+  userId: string;
+}
+
+/**
+ * Builds (or rebuilds) the repository's sandbox snapshot. Shared by
+ * `prepare` and the Handoff tools; the caller checked `integration:manage`.
+ */
+export const startPrep = async (
+  ctx: ActionCtx,
+  viewer: PrepActor,
+  repositoryId: Id<"repositories">
+): Promise<{ prepId: string }> => {
+  if (!workerConfigured()) {
+    throw new ConvexError(
+      "The sandbox runtime isn't configured on this deployment (HARNESS_WORKER_URL)."
+    );
+  }
+  const config = requireGithubAppConfig();
+  const target: PrepTarget | null = await ctx.runQuery(
+    internal.repoPrep.loadTarget,
+    { repositoryId, organizationId: viewer.organizationId }
+  );
+  if (!target) {
+    throw new ConvexError("Repository not found.");
+  }
+  const prepId = crypto.randomUUID();
+  await ctx.runMutation(internal.repoPrep.begin, {
+    repositoryId,
+    prepId,
+    fingerprint: target.fingerprint,
+    userId: viewer.userId,
+  });
+  try {
+    const secretEntries = await Promise.all(
+      target.secrets.map(
+        async (secret) =>
+          [secret.name, await decryptSecret(secret.valueEnc)] as const
+      )
+    );
+    const token = await installationToken(config, target.installationId, {
+      repositoryIds: [target.githubRepoId],
+      permissions: { contents: "read" },
+    });
+    await startRepoPrep(
+      { organizationId: viewer.organizationId, userId: viewer.userId },
+      {
+        repositoryId,
+        prepId,
+        repo: {
+          fullName: target.fullName,
+          cloneUrl: target.cloneUrl,
+          branch: target.branch,
+        },
+        installCommand: target.installCommand,
+        env: Object.fromEntries(secretEntries),
+        token,
+        instance: INSTANCE_BY_SIZE[target.sandboxSize],
+      }
+    );
+  } catch (error) {
+    const failure = workerFailure(error);
+    await ctx.runMutation(internal.repoPrep.applyEvent, {
+      organizationId: viewer.organizationId,
+      userId: viewer.userId,
+      repositoryId,
+      prepId,
+      status: "failed",
+      error: String(failure.data),
+    });
+    throw failure;
+  }
+  return { prepId };
+};
+
 /** Builds (or rebuilds) the repository's sandbox snapshot. */
 export const prepare = action({
   args: { repositoryId: v.id("repositories") },
@@ -197,94 +274,52 @@ export const prepare = action({
         "The sandbox runtime isn't configured on this deployment (HARNESS_WORKER_URL)."
       );
     }
-    const config = requireGithubAppConfig();
-    const viewer = await requireManager(ctx);
-    const target: PrepTarget | null = await ctx.runQuery(
-      internal.repoPrep.loadTarget,
-      { repositoryId, organizationId: viewer.organizationId }
-    );
-    if (!target) {
-      throw new ConvexError("Repository not found.");
-    }
-    const prepId = crypto.randomUUID();
-    await ctx.runMutation(internal.repoPrep.begin, {
-      repositoryId,
-      prepId,
-      fingerprint: target.fingerprint,
-      userId: viewer.userId,
-    });
-    try {
-      const secretEntries = await Promise.all(
-        target.secrets.map(
-          async (secret) =>
-            [secret.name, await decryptSecret(secret.valueEnc)] as const
-        )
-      );
-      const token = await installationToken(config, target.installationId, {
-        repositoryIds: [target.githubRepoId],
-        permissions: { contents: "read" },
-      });
-      await startRepoPrep(
-        { organizationId: viewer.organizationId, userId: viewer.userId },
-        {
-          repositoryId,
-          prepId,
-          repo: {
-            fullName: target.fullName,
-            cloneUrl: target.cloneUrl,
-            branch: target.branch,
-          },
-          installCommand: target.installCommand,
-          env: Object.fromEntries(secretEntries),
-          token,
-          instance: INSTANCE_BY_SIZE[target.sandboxSize],
-        }
-      );
-    } catch (error) {
-      const failure = workerFailure(error);
-      await ctx.runMutation(internal.repoPrep.applyEvent, {
-        organizationId: viewer.organizationId,
-        userId: viewer.userId,
-        repositoryId,
-        prepId,
-        status: "failed",
-        error: String(failure.data),
-      });
-      throw failure;
-    }
-    return { prepId };
+    requireGithubAppConfig();
+    return await startPrep(ctx, await requireManager(ctx), repositoryId);
   },
 });
+
+/**
+ * Stops the repository's running prep (false = none was running). Shared
+ * by `cancel` and the Handoff tools; the caller checked access.
+ */
+export const cancelPrep = async (
+  ctx: ActionCtx,
+  viewer: PrepActor,
+  repositoryId: Id<"repositories">
+): Promise<boolean> => {
+  const prepId: string | null = await ctx.runQuery(
+    internal.repoPrep.runningPrepId,
+    { repositoryId, organizationId: viewer.organizationId }
+  );
+  if (!prepId) {
+    return false;
+  }
+  try {
+    await cancelRepoPrep(
+      { organizationId: viewer.organizationId, userId: viewer.userId },
+      repositoryId
+    );
+  } catch (error) {
+    throw workerFailure(error);
+  }
+  // The Worker also reports "cancelled"; this covers a lost callback.
+  await ctx.runMutation(internal.repoPrep.applyEvent, {
+    organizationId: viewer.organizationId,
+    userId: viewer.userId,
+    repositoryId,
+    prepId,
+    status: "cancelled",
+  });
+  return true;
+};
 
 /** Stops the repository's running prep. */
 export const cancel = action({
   args: { repositoryId: v.id("repositories") },
   returns: v.null(),
   handler: async (ctx, { repositoryId }) => {
-    const viewer = await requireManager(ctx);
-    const prepId: string | null = await ctx.runQuery(
-      internal.repoPrep.runningPrepId,
-      { repositoryId, organizationId: viewer.organizationId }
-    );
-    if (!prepId) {
-      return null;
-    }
-    try {
-      await cancelRepoPrep(
-        { organizationId: viewer.organizationId, userId: viewer.userId },
-        repositoryId
-      );
-    } catch (error) {
-      throw workerFailure(error);
-    }
-    // The Worker also reports "cancelled"; this covers a lost callback.
-    await ctx.runMutation(internal.repoPrep.applyEvent, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
-      repositoryId,
-      prepId,
-      status: "cancelled",
-    });
+    await cancelPrep(ctx, await requireManager(ctx), repositoryId);
     return null;
   },
 });

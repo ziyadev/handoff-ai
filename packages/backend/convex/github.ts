@@ -441,3 +441,325 @@ export const revokeUserToken = async (
     // The token expires on its own (8h); nothing else depends on revoking it.
   }
 };
+
+// ---------------------------------------------------------------------------
+// Pull requests (threads: `open_pull_request`)
+
+export interface GithubPullRequest {
+  additions: number;
+  changedFiles: number;
+  deletions: number;
+  draft: boolean;
+  htmlUrl: string;
+  number: number;
+  title: string;
+}
+
+const parsePullRequest = (raw: unknown): GithubPullRequest | null => {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const number = num(raw.number);
+  const htmlUrl = str(raw.html_url);
+  if (number === undefined || !htmlUrl) {
+    return null;
+  }
+  return {
+    number,
+    htmlUrl,
+    title: str(raw.title) ?? `#${number}`,
+    draft: raw.draft === true,
+    additions: num(raw.additions) ?? 0,
+    deletions: num(raw.deletions) ?? 0,
+    changedFiles: num(raw.changed_files) ?? 0,
+  };
+};
+
+const repoPath = (fullName: string) =>
+  fullName
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+
+/** The open pull request from `head` (a branch of the same repository), if any. */
+export const findOpenPullRequest = async (
+  token: string,
+  fullName: string,
+  head: string
+): Promise<GithubPullRequest | null> => {
+  const owner = fullName.split("/")[0] ?? "";
+  const body = await githubFetch(
+    `/repos/${repoPath(fullName)}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}&per_page=1`,
+    token
+  );
+  const first = Array.isArray(body) ? body[0] : undefined;
+  if (!first) {
+    return null;
+  }
+  // The list omits the diff stats; read the PR itself.
+  const number = isRecord(first) ? num(first.number) : undefined;
+  if (number === undefined) {
+    return null;
+  }
+  return parsePullRequest(
+    await githubFetch(`/repos/${repoPath(fullName)}/pulls/${number}`, token)
+  );
+};
+
+/**
+ * Opens a pull request from `head` into `base`. When one is already open from
+ * that branch (GitHub 422), returns that one instead.
+ */
+export const createPullRequest = async (
+  token: string,
+  fullName: string,
+  input: {
+    base: string;
+    body: string;
+    draft?: boolean;
+    head: string;
+    title: string;
+  }
+): Promise<GithubPullRequest> => {
+  try {
+    const parsed = parsePullRequest(
+      await githubFetch(`/repos/${repoPath(fullName)}/pulls`, token, {
+        method: "POST",
+        body: {
+          title: input.title,
+          body: input.body,
+          head: input.head,
+          base: input.base,
+          draft: input.draft ?? false,
+        },
+      })
+    );
+    if (!parsed) {
+      throw new GithubApiError(
+        502,
+        "GitHub returned an unreadable pull request."
+      );
+    }
+    return parsed;
+  } catch (error) {
+    if (error instanceof GithubApiError && error.status === 422) {
+      const existing = await findOpenPullRequest(token, fullName, input.head);
+      if (existing) {
+        return existing;
+      }
+    }
+    throw error;
+  }
+};
+
+/** One pull request by number, with its state (open/closed/merged). */
+export interface GithubPullRequestState extends GithubPullRequest {
+  headSha?: string;
+  merged: boolean;
+  nodeId?: string;
+  state: "closed" | "open";
+}
+
+export const getPullRequest = async (
+  token: string,
+  fullName: string,
+  number: number
+): Promise<GithubPullRequestState | null> => {
+  const raw = await githubFetch(
+    `/repos/${repoPath(fullName)}/pulls/${number}`,
+    token
+  );
+  const parsed = parsePullRequest(raw);
+  if (!(parsed && isRecord(raw))) {
+    return null;
+  }
+  const head = isRecord(raw.head) ? raw.head : {};
+  return {
+    ...parsed,
+    state: raw.state === "closed" ? "closed" : "open",
+    merged: raw.merged === true || typeof raw.merged_at === "string",
+    nodeId: str(raw.node_id),
+    headSha: str(head.sha),
+  };
+};
+
+/** Marks a draft pull request ready for review (GraphQL; REST can't). */
+export const markPullRequestReady = async (
+  token: string,
+  nodeId: string
+): Promise<void> => {
+  const body = await githubFetch("https://api.github.com/graphql", token, {
+    method: "POST",
+    body: {
+      query:
+        "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+      variables: { id: nodeId },
+    },
+  });
+  const errors =
+    isRecord(body) && Array.isArray(body.errors) ? body.errors : [];
+  const [first] = errors;
+  if (first) {
+    const message =
+      isRecord(first) && typeof first.message === "string"
+        ? first.message
+        : "GitHub refused the change.";
+    throw new GithubApiError(422, `GitHub: ${message}`);
+  }
+};
+
+/** A branch's head commit (sha + committer date in ms), or null if missing. */
+export const getBranchHead = async (
+  token: string,
+  fullName: string,
+  branch: string
+): Promise<{ committedAt?: number; sha: string } | null> => {
+  try {
+    const raw = await githubFetch(
+      `/repos/${repoPath(fullName)}/branches/${encodeURIComponent(branch)}`,
+      token
+    );
+    const commit = isRecord(raw) && isRecord(raw.commit) ? raw.commit : null;
+    const sha = commit ? str(commit.sha) : undefined;
+    if (!sha) {
+      return null;
+    }
+    const inner = commit && isRecord(commit.commit) ? commit.commit : null;
+    const committer =
+      inner && isRecord(inner.committer) ? inner.committer : null;
+    return { sha, committedAt: committer ? time(committer.date) : undefined };
+  } catch (error) {
+    if (error instanceof GithubApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+};
+
+export interface GithubCheck {
+  /** `check:<id>` or `status:<context>`. */
+  key: string;
+  name: string;
+  status: "failed" | "passed" | "running";
+}
+
+const CHECK_FAILED = new Set([
+  "failure",
+  "timed_out",
+  "startup_failure",
+  "cancelled",
+  "action_required",
+]);
+const MAX_CHECK_RUNS = 100;
+
+const parseCheckRun = (run: unknown): GithubCheck | null => {
+  const id = isRecord(run) ? num(run.id) : undefined;
+  if (!isRecord(run) || id === undefined) {
+    return null;
+  }
+  const conclusion = str(run.conclusion);
+  let status: GithubCheck["status"] = "running";
+  if (str(run.status) === "completed") {
+    status = conclusion && CHECK_FAILED.has(conclusion) ? "failed" : "passed";
+  }
+  return { key: `check:${id}`, name: str(run.name) ?? "check", status };
+};
+
+const STATUS_STATES: Record<string, GithubCheck["status"]> = {
+  success: "passed",
+  failure: "failed",
+  error: "failed",
+};
+
+const parseCommitStatus = (entry: unknown): GithubCheck | null => {
+  const context = isRecord(entry) ? str(entry.context) : undefined;
+  if (!(isRecord(entry) && context)) {
+    return null;
+  }
+  return {
+    key: `status:${context}`,
+    name: context,
+    status: STATUS_STATES[str(entry.state) ?? ""] ?? "running",
+  };
+};
+
+const listOf = (body: unknown, field: string): unknown[] => {
+  const value = isRecord(body) ? body[field] : undefined;
+  return Array.isArray(value) ? value : [];
+};
+
+/**
+ * CI for one commit: its check runs (Checks API) plus commit statuses
+ * (legacy Status API; skipped when the token can't read them).
+ */
+export const listCommitChecks = async (
+  token: string,
+  fullName: string,
+  sha: string
+): Promise<GithubCheck[]> => {
+  const base = `/repos/${repoPath(fullName)}/commits/${encodeURIComponent(sha)}`;
+  const runs = await githubFetch(
+    `${base}/check-runs?per_page=${MAX_CHECK_RUNS}&filter=latest`,
+    token
+  );
+  const checks = listOf(runs, "check_runs")
+    .map(parseCheckRun)
+    .filter((check): check is GithubCheck => check !== null);
+  try {
+    const combined = await githubFetch(`${base}/status`, token);
+    for (const entry of listOf(combined, "statuses")) {
+      const check = parseCommitStatus(entry);
+      if (check) {
+        checks.push(check);
+      }
+    }
+  } catch (error) {
+    // Commit statuses need the "Commit statuses" permission; checks still count.
+    const unreadable =
+      error instanceof GithubApiError &&
+      (error.status === 403 || error.status === 404);
+    if (!unreadable) {
+      throw error;
+    }
+  }
+  return checks;
+};
+
+// ---------------------------------------------------------------------------
+// Merging (threads: `merge_pull_request`, orchestratorMerge.ts)
+
+/** Installation token scope for merging: write contents + PRs, read checks. */
+export const MERGE_PERMISSIONS: Record<string, "read" | "write"> = {
+  checks: "read",
+  contents: "write",
+  pull_requests: "write",
+};
+
+export type MergeMethod = "merge" | "rebase" | "squash";
+
+/**
+ * Merges a pull request (REST PUT /pulls/{n}/merge). `sha` makes GitHub
+ * refuse (409) when the head moved since it was checked.
+ */
+export const mergePullRequest = async (
+  token: string,
+  fullName: string,
+  number: number,
+  input: { method: MergeMethod; sha?: string }
+): Promise<{ merged: boolean; sha?: string }> => {
+  const body = await githubFetch(
+    `/repos/${repoPath(fullName)}/pulls/${number}/merge`,
+    token,
+    {
+      method: "PUT",
+      body: {
+        merge_method: input.method,
+        ...(input.sha ? { sha: input.sha } : {}),
+      },
+    }
+  );
+  return {
+    merged: isRecord(body) && body.merged === true,
+    sha: isRecord(body) ? str(body.sha) : undefined,
+  };
+};

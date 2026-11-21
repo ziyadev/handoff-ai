@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   action,
   internalMutation,
@@ -100,7 +100,7 @@ const setupState = (
   return row.snapshot.fingerprint === fingerprint ? "ready" : "outdated";
 };
 
-const toSetupView = (
+export const toSetupView = (
   row: Doc<"repositories">,
   secrets: Doc<"repositorySecrets">[]
 ) => {
@@ -284,6 +284,69 @@ const cleanCommand = (value: string | null) => {
   return trimmed === "" ? undefined : trimmed;
 };
 
+export interface RepositorySettingsPatch {
+  // Empty = any agent role may work on the repository.
+  allowedRoleIds?: Id<"agentRoles">[];
+  installCommand?: string | null;
+  sandboxSize?: Doc<"repositories">["sandboxSize"];
+  testCommand?: string | null;
+}
+
+/** Checks role ids for `allowedRoleIds` (unique, capped, active roles of the workspace). */
+export const checkAllowedRoles = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  ids: readonly Id<"agentRoles">[]
+): Promise<Id<"agentRoles">[]> => {
+  const allowedRoleIds = [...new Set(ids)];
+  if (allowedRoleIds.length > MAX_ALLOWED_ROLES) {
+    throw new ConvexError(`Pick at most ${MAX_ALLOWED_ROLES} roles.`);
+  }
+  const roles = await Promise.all(
+    allowedRoleIds.map((id) => ctx.db.get("agentRoles", id))
+  );
+  for (const role of roles) {
+    if (
+      !role ||
+      role.organizationId !== organizationId ||
+      role.archivedAt !== undefined
+    ) {
+      throw new ConvexError("One of the selected roles no longer exists.");
+    }
+  }
+  return allowedRoleIds;
+};
+
+/**
+ * Applies a partial settings patch (omitted = unchanged). Shared by
+ * `updateSettings` and the Handoff tools; the caller checked access.
+ */
+export const updateRepositorySettings = async (
+  ctx: MutationCtx,
+  row: Doc<"repositories">,
+  patch: RepositorySettingsPatch
+): Promise<void> => {
+  const fields: Partial<Doc<"repositories">> = { updatedAt: Date.now() };
+  if (patch.installCommand !== undefined) {
+    fields.installCommand = cleanCommand(patch.installCommand);
+  }
+  if (patch.testCommand !== undefined) {
+    fields.testCommand = cleanCommand(patch.testCommand);
+  }
+  if (patch.sandboxSize !== undefined) {
+    fields.sandboxSize = patch.sandboxSize;
+  }
+  if (patch.allowedRoleIds !== undefined) {
+    const allowed = await checkAllowedRoles(
+      ctx,
+      row.organizationId,
+      patch.allowedRoleIds
+    );
+    fields.allowedRoleIds = allowed.length > 0 ? allowed : undefined;
+  }
+  await ctx.db.patch("repositories", row._id, fields);
+};
+
 /** Sandbox setup used when an agent run clones this repository. */
 export const updateSettings = mutation({
   args: {
@@ -295,31 +358,9 @@ export const updateSettings = mutation({
     allowedRoleIds: v.array(v.id("agentRoles")),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const row = await requireRepository(ctx, args.repositoryId);
-    const allowedRoleIds = [...new Set(args.allowedRoleIds)];
-    if (allowedRoleIds.length > MAX_ALLOWED_ROLES) {
-      throw new ConvexError(`Pick at most ${MAX_ALLOWED_ROLES} roles.`);
-    }
-    const roles = await Promise.all(
-      allowedRoleIds.map((id) => ctx.db.get("agentRoles", id))
-    );
-    for (const role of roles) {
-      if (
-        !role ||
-        role.organizationId !== row.organizationId ||
-        role.archivedAt !== undefined
-      ) {
-        throw new ConvexError("One of the selected roles no longer exists.");
-      }
-    }
-    await ctx.db.patch("repositories", row._id, {
-      installCommand: cleanCommand(args.installCommand),
-      testCommand: cleanCommand(args.testCommand),
-      sandboxSize: args.sandboxSize,
-      allowedRoleIds: allowedRoleIds.length > 0 ? allowedRoleIds : undefined,
-      updatedAt: Date.now(),
-    });
+  handler: async (ctx, { repositoryId, ...patch }) => {
+    const row = await requireRepository(ctx, repositoryId);
+    await updateRepositorySettings(ctx, row, patch);
     return null;
   },
 });
