@@ -16,27 +16,17 @@ import type {
 } from "#/components/threads/board/board-model.ts";
 import {
   BOARD_COLUMNS,
-  boardStatusLabel,
   CANCELLED_COLUMN,
   confirmsWhenLive,
   MOVE_TARGETS,
 } from "#/components/threads/board/board-model.ts";
 import { ThreadCardGhost } from "#/components/threads/board/thread-card.tsx";
+import { ConfirmStatusDialog } from "#/components/threads/confirm-status-dialog.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   useSetThreadPriority,
   useSetThreadStatus,
 } from "#/components/threads/thread-writes.ts";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog.tsx";
 import { useNow } from "#/lib/signals.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { useCan } from "#/lib/workspace.ts";
@@ -67,52 +57,6 @@ interface PendingMove {
   card: BoardCard;
   status: ThreadStatus;
 }
-
-/**
- * Asks before closing a thread an agent is still working on. A person's move
- * doesn't stop sessions; it tells the orchestrator, which decides.
- */
-const ConfirmMoveDialog = ({
-  onCancel,
-  onConfirm,
-  pending,
-}: {
-  onCancel: () => void;
-  onConfirm: () => void;
-  pending: PendingMove | null;
-}) => {
-  const change = useCallback(
-    (open: boolean) => {
-      if (!open) {
-        onCancel();
-      }
-    },
-    [onCancel]
-  );
-  const label = pending ? boardStatusLabel[pending.status] : "";
-  return (
-    <AlertDialog onOpenChange={change} open={pending !== null}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Move {pending?.card.key} to {label}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {pending?.status === "backlog"
-              ? "Agents are still working on this thread. Parking it in Backlog won't stop them, and the thread may move back to In progress when they report."
-              : `An agent is still working on this thread. Moving it doesn't stop that work by itself: the orchestrator is told you moved it to ${label} and decides what to wrap up.`}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
-            Move to {label}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-};
 
 interface BoardViewProps {
   filters: BoardFilters;
@@ -232,10 +176,12 @@ export const BoardView = ({
             overlayRoot
           )
         : null}
-      <ConfirmMoveDialog
+      <ConfirmStatusDialog
         onCancel={cancel}
         onConfirm={confirm}
-        pending={pending}
+        pending={
+          pending ? { key: pending.card.key, status: pending.status } : null
+        }
       />
     </DndContext>
   );

@@ -1,12 +1,19 @@
 import { Migrations } from "@convex-dev/migrations";
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
-import type { DataModel } from "./_generated/dataModel";
+import type { DataModel, Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import {
+  isClosedThread,
+  orchestratorTurnRunning,
+  sessionIsActive,
+} from "./agentActivity";
 import {
   seededOrchestratorCapsPatch,
   seededRoleBudgetPatch,
 } from "./budgetModel";
+import { settleLead } from "./orchestratorWake";
 import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
 import schema from "./schema";
@@ -218,6 +225,74 @@ export const threadPlanCounts = migrations.define({
   },
 });
 
+/** A stale worker's status from its (ended or saved away) session. */
+const staleWorkerStatus = (
+  session: Doc<"sessions"> | null
+): Doc<"threadAgents">["status"] => {
+  if (session?.state === "failed") {
+    return "error";
+  }
+  return session?.state === "suspended" ? "paused" : "done";
+};
+
+// "Working now": thread agents left `working` with nothing running (legacy
+// leads inserted working and never settled, an old turn that outlived its
+// replacement, workers whose session ended). Settles each one the way its
+// end path would; rows with real activity (a turn running, an open session)
+// are left alone. Idempotent.
+export const settleStaleAgent = async (
+  ctx: MutationCtx,
+  doc: Doc<"threadAgents">
+): Promise<Partial<Doc<"threadAgents">> | undefined> => {
+  if (doc.status !== "working") {
+    return;
+  }
+  const thread = await ctx.db.get("threads", doc.threadId);
+  if (!thread) {
+    return;
+  }
+  if (doc.kind === "worker") {
+    const session = doc.sessionId
+      ? await ctx.db.get("sessions", doc.sessionId)
+      : null;
+    if (sessionIsActive(session)) {
+      return;
+    }
+    return {
+      status: staleWorkerStatus(session),
+      activity: session?.state === "suspended" ? "Paused" : "Stopped",
+      activityStartedAt: undefined,
+    };
+  }
+  if (orchestratorTurnRunning(doc, thread)) {
+    return;
+  }
+  if (doc.orchestratorId === thread.leadOrchestratorId) {
+    await settleLead(ctx, thread);
+    return;
+  }
+  const agents = await threadAgents(ctx, thread._id);
+  const ownWorkersBusy = agents.some(
+    (agent) =>
+      agent.kind === "worker" &&
+      agent.delegatedByKey === doc.key &&
+      agent.status === "working"
+  );
+  if (ownWorkersBusy && !isClosedThread(thread)) {
+    return;
+  }
+  return {
+    status: "done" as const,
+    activity: "Idle",
+    activityStartedAt: undefined,
+  };
+};
+
+export const settleStaleWorkingAgents = migrations.define({
+  table: "threadAgents",
+  migrateOne: async (ctx, doc) => await settleStaleAgent(ctx, doc),
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -230,4 +305,5 @@ export const runAll = migrations.runner([
   internal.migrations.clearSeededRoleBudgets,
   internal.migrations.clearSeededOrchestratorCaps,
   internal.migrations.threadPlanCounts,
+  internal.migrations.settleStaleWorkingAgents,
 ]);

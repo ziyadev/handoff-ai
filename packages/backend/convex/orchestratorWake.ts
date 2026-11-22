@@ -538,6 +538,11 @@ export const endTurn = async (
   );
   const owner = await loadOwner(ctx, threadId, agentKey);
   if (!owner || owner.state.turnSeq !== turnSeq) {
+    // A replaced turn (watchdog) may have shown its agent working or left
+    // a live row after the newer turn settled: settle again when idle.
+    if (owner && !owner.state.running) {
+      await settle(ctx, owner);
+    }
     return "stale";
   }
   if (!owner.state.running) {
@@ -644,13 +649,14 @@ export const releaseHold = internalMutation({
 });
 
 /**
- * Drops a specialist's queued events (it was recalled); a running turn ends
- * on its own and finds the agent paused.
+ * Drops one queue's events (`agentKey` undefined = the lead's): a recalled
+ * specialist, or a closed thread (quietOrchestrators). A running turn ends
+ * on its own.
  */
 export const dropPendingEvents = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
-  agentKey: string
+  agentKey: string | undefined
 ) => {
   const now = Date.now();
   const rows = await pendingEventsQuery(
@@ -664,4 +670,52 @@ export const dropPendingEvents = async (
       ctx.db.patch("orchestratorEvents", row._id, { consumedAt: now })
     )
   );
+};
+
+/**
+ * A thread was closed: its orchestrators go quiet. With `dropWakes` (a
+ * person or another thread closed it) every queue's pending events are
+ * dropped and its holds lifted, so nothing starts a new turn. Each
+ * orchestrator not mid-turn is settled now (status from the closed thread,
+ * live row cleared); a running turn settles when it ends, and can't start
+ * work again (threadOps.delegate refuses on a thread closed during the
+ * turn).
+ */
+export const quietOrchestrators = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  dropWakes: boolean
+): Promise<void> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return;
+  }
+  const agents = await threadAgents(ctx, threadId);
+  const owners: TurnOwner[] = [
+    { thread, specialist: null, state: thread.orchestrator },
+    ...agents
+      .filter((agent) => isSpecialistAgent(agent, thread))
+      .map((agent) => ({
+        thread,
+        specialist: agent,
+        state: agent.turn ?? IDLE_STATE,
+      })),
+  ];
+  for (const owner of owners) {
+    if (dropWakes) {
+      // biome-ignore lint/performance/noAwaitInLoops: few orchestrators per thread.
+      await dropPendingEvents(ctx, threadId, ownerKey(owner));
+    }
+    if (owner.state.running) {
+      continue;
+    }
+    if (dropWakes) {
+      await writeState(ctx, owner, {
+        ...unheld(owner.state),
+        running: false,
+        pendingWakes: 0,
+      });
+    }
+    await settle(ctx, owner);
+  }
 };

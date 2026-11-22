@@ -1,12 +1,15 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { CheckIcon, ChevronDownIcon, UsersIcon } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { ThreadCost } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
+import { confirmsWhenLive } from "#/components/threads/board/board-model.ts";
+import type { PendingStatusMove } from "#/components/threads/confirm-status-dialog.tsx";
+import { ConfirmStatusDialog } from "#/components/threads/confirm-status-dialog.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PriorityIcon,
@@ -141,17 +144,43 @@ const StatusOption = ({
   );
 };
 
-/** DESIGN.md 5.9 status pill that opens a status picker (`thread:create`). */
+/**
+ * DESIGN.md 5.9 status pill that opens a status picker (`thread:create`).
+ * Closing (or parking) a thread whose agents are working asks first.
+ */
 const StatusControl = ({
   attention,
+  live,
   onSetStatus,
   status,
+  threadKey,
 }: {
   attention: "none" | "needs-you";
+  /** An agent on the thread is working right now. */
+  live: boolean;
   onSetStatus: (status: ThreadStatus) => void;
   status: ThreadStatus;
+  threadKey: string;
 }) => {
   const canEdit = useCan("thread:create");
+  const [pending, setPending] = useState<PendingStatusMove | null>(null);
+  const request = useCallback(
+    (next: ThreadStatus) => {
+      if (live && confirmsWhenLive(next)) {
+        setPending({ key: threadKey, status: next });
+        return;
+      }
+      onSetStatus(next);
+    },
+    [live, onSetStatus, threadKey]
+  );
+  const confirm = useCallback(() => {
+    if (pending) {
+      onSetStatus(pending.status);
+    }
+    setPending(null);
+  }, [onSetStatus, pending]);
+  const cancel = useCallback(() => setPending(null), []);
   // Needs-you wins over "Running" while the thread is open (as in the list).
   const shown = toListStatus(status, attention);
   const shownLabel = listStatusLabel[shown];
@@ -165,29 +194,36 @@ const StatusControl = ({
     return <Badge>{pill}</Badge>;
   }
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          aria-label={`Status: ${shownLabel}. Change status`}
-          className="bg-surface-2 text-fg-2 hover:bg-surface-3 rounded-pill inline-flex h-5 items-center gap-[5px] border px-[7px] text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
-          type="button"
-        >
-          {pill}
-          <ChevronDownIcon aria-hidden="true" className="text-fg-3 size-3" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-[200px]">
-        <DropdownMenuLabel>Move thread to</DropdownMenuLabel>
-        {THREAD_STATUSES.map((item) => (
-          <StatusOption
-            current={item === status}
-            key={item}
-            onSetStatus={onSetStatus}
-            status={item}
-          />
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <ConfirmStatusDialog
+        onCancel={cancel}
+        onConfirm={confirm}
+        pending={pending}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            aria-label={`Status: ${shownLabel}. Change status`}
+            className="bg-surface-2 text-fg-2 hover:bg-surface-3 rounded-pill inline-flex h-5 items-center gap-[5px] border px-[7px] text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+            type="button"
+          >
+            {pill}
+            <ChevronDownIcon aria-hidden="true" className="text-fg-3 size-3" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-[200px]">
+          <DropdownMenuLabel>Move thread to</DropdownMenuLabel>
+          {THREAD_STATUSES.map((item) => (
+            <StatusOption
+              current={item === status}
+              key={item}
+              onSetStatus={request}
+              status={item}
+            />
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 };
 
@@ -287,6 +323,9 @@ export const ThreadHeader = ({
   threadId,
 }: ThreadHeaderProps) => {
   const attention = threadAttention(thread, participants);
+  const live = participants.some(
+    (participant) => isAgent(participant) && participant.status === "working"
+  );
   return (
     <header className="max-nav:px-4 max-nav:pt-4 flex shrink-0 flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
       <div className="flex items-start gap-3">
@@ -309,8 +348,10 @@ export const ThreadHeader = ({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <StatusControl
           attention={attention}
+          live={live}
           onSetStatus={onSetStatus}
           status={thread.status}
+          threadKey={thread.key}
         />
         <PriorityControl priority={thread.priority} threadId={threadId} />
         <SourceBadge source={thread.source} />

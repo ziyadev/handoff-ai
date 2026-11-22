@@ -3,6 +3,11 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
+import {
+  isClosedThread,
+  orchestratorIsBusy,
+  sessionIsActive,
+} from "./agentActivity";
 import { monthKey } from "./budgetModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import { DAY_MS } from "./retention";
@@ -12,6 +17,7 @@ import {
   attentionValidator,
   CLOSED_THREAD_STATUSES,
   isTerminalSession,
+  MAX_THREAD_AGENTS,
   sessionStateValidator,
   threadKey,
   threadPriorityValidator,
@@ -231,10 +237,11 @@ const workingAgentValidator = v.object({
 
 /**
  * Agents working right now in the active workspace (thread agents with
- * status `working`: an orchestrator mid-turn or waiting on its workers, a
- * worker running). `threadIds` are the distinct threads (the nav count and
- * the board's live filter); group `agents` by `orchestratorId` / `roleId`
- * for the Working / Idle state on team cards.
+ * status `working`, checked against real activity: an orchestrator mid-turn
+ * or waiting on a worker whose session is open, a worker whose session is
+ * open; never on a closed thread). `threadIds` are the distinct threads
+ * (the nav count and the board's live filter); group `agents` by
+ * `orchestratorId` / `roleId` for the Working / Idle state on team cards.
  */
 export const workingNow = query({
   args: {},
@@ -254,30 +261,49 @@ export const workingNow = query({
       )
       .take(MAX_WORKING);
     const getThread = threadGetter(ctx);
-    const agents = (
-      await Promise.all(
-        rows.map(async (agent) => {
-          const thread = await getThread(agent.threadId);
-          return thread
-            ? [
-                {
-                  threadId: thread._id,
-                  threadKey: threadKey(thread.number),
-                  threadTitle: thread.title,
-                  threadStatus: thread.status,
-                  agentKey: agent.key,
-                  name: agent.name,
-                  kind: agent.kind,
-                  orchestratorId: agent.orchestratorId,
-                  roleId: agent.roleId,
-                  activity: agent.activity,
-                  activityStartedAt: agent.activityStartedAt,
-                },
-              ]
-            : [];
-        })
+    // Cross-check every row against real activity (agentActivity.ts):
+    // workers by their session, orchestrators by their turn or a busy
+    // worker on the thread; nothing on a closed thread.
+    const checked = await Promise.all(
+      rows.map(async (agent) => {
+        const thread = await getThread(agent.threadId);
+        if (!thread || isClosedThread(thread)) {
+          return null;
+        }
+        const busy =
+          agent.kind === "worker"
+            ? sessionIsActive(
+                agent.sessionId
+                  ? await ctx.db.get("sessions", agent.sessionId)
+                  : null
+              )
+            : undefined;
+        return { agent, thread, busy };
+      })
+    );
+    const live = checked.filter((row) => row !== null);
+    const busyWorkerThreads = new Set(
+      live.filter((row) => row.busy === true).map((row) => row.thread._id)
+    );
+    const agents = live
+      .filter(({ agent, thread, busy }) =>
+        agent.kind === "worker"
+          ? busy === true
+          : orchestratorIsBusy(agent, thread, busyWorkerThreads.has(thread._id))
       )
-    ).flat();
+      .map(({ agent, thread }) => ({
+        threadId: thread._id,
+        threadKey: threadKey(thread.number),
+        threadTitle: thread.title,
+        threadStatus: thread.status,
+        agentKey: agent.key,
+        name: agent.name,
+        kind: agent.kind,
+        orchestratorId: agent.orchestratorId,
+        roleId: agent.roleId,
+        activity: agent.activity,
+        activityStartedAt: agent.activityStartedAt,
+      }));
     return {
       threadIds: [...new Set(agents.map((agent) => agent.threadId))],
       agents,
@@ -286,6 +312,18 @@ export const workingNow = query({
 });
 
 // ---- Orchestrators ---------------------------------------------------------------------------
+
+/** Whether a worker of the thread is working (its agent row). */
+const hasWorkingWorker = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">
+): Promise<boolean> =>
+  (
+    await ctx.db
+      .query("threadAgents")
+      .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
+      .take(MAX_THREAD_AGENTS)
+  ).some((agent) => agent.kind === "worker" && agent.status === "working");
 
 const orchestratorNowValidator = v.object({
   threadId: v.id("threads"),
@@ -345,7 +383,8 @@ const tookTurn = (agent: Doc<"threadAgents">, thread: Doc<"threads">) => {
 
 /**
  * An orchestrator's Now and Recent work (null when it isn't in the active
- * workspace). Now: threads where it is working or needs a person. Recent:
+ * workspace). Now: open threads where it is working (mid-turn or waiting on
+ * a working worker) or needs a person. Recent:
  * closed threads it took a turn on, among the RECENT_SCAN it joined last,
  * newest closed first.
  * Live phase labels come from threads.liveForWorkspace.
@@ -397,7 +436,17 @@ export const orchestratorActivity = query({
       await Promise.all(
         [...working, ...needsYou].map(async (agent) => {
           const thread = await getThread(agent.threadId);
-          if (!thread) {
+          if (!thread || isClosedThread(thread)) {
+            return [];
+          }
+          if (
+            agent.status === "working" &&
+            !orchestratorIsBusy(
+              agent,
+              thread,
+              await hasWorkingWorker(ctx, thread._id)
+            )
+          ) {
             return [];
           }
           return [
@@ -701,7 +750,9 @@ export const roleActivity = query({
           .filter((session) => !isTerminalSession(session.state))
           .map(async (session) => {
             const thread = await getThread(session.threadId);
-            return thread
+            // A closed thread's work was stopped (only a person-driven
+            // session may outlive it): it isn't Now.
+            return thread && !isClosedThread(thread)
               ? [
                   {
                     sessionId: session._id,

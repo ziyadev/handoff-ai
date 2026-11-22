@@ -41,6 +41,7 @@ import {
   dropPendingEvents,
   isSpecialistAgent,
   markTurnVisible,
+  quietOrchestrators,
   settleLead,
   wakeOrchestrator,
   wakeOwner,
@@ -352,6 +353,29 @@ export const switchNote = (
  * run.
  */
 /** The inputs `delegate` checks before anything starts (readable refusals). */
+/**
+ * The thread is closed and that happened after the delegating
+ * orchestrator's current turn started: the turn must not start work again
+ * (a later turn, e.g. on a person's message, may reopen it).
+ */
+const closedDuringTurn = (
+  thread: Doc<"threads">,
+  from: Doc<"threadAgents"> | null
+): boolean => {
+  if (
+    !CLOSED_THREAD_STATUSES.has(thread.status) ||
+    thread.closedAt === undefined
+  ) {
+    return false;
+  }
+  const state = isSpecialistAgent(from, thread)
+    ? from.turn
+    : thread.orchestrator;
+  return (
+    state?.turnStartedAt !== undefined && state.turnStartedAt <= thread.closedAt
+  );
+};
+
 const checkDelegation = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
@@ -371,6 +395,12 @@ const checkDelegation = async (
   }
   const fromKey = await actorKeyOf(ctx, thread, input.delegatedByKey);
   const from = await findAgent(ctx, thread._id, fromKey);
+  if (closedDuringTurn(thread, from)) {
+    throw threadError(
+      "conflict",
+      "delegate refused, nothing was started: the thread was closed during your turn. Don't start new work; say one short line or wait."
+    );
+  }
   // The monthly cap of whoever delegates (budgetModel.ts) comes first.
   const capped = await monthlyCapRefusal(
     ctx,
@@ -741,7 +771,9 @@ export const stopSession = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
   session: Doc<"sessions">,
-  actorKey: string
+  actorKey: string,
+  /** False when the whole thread closes: nobody is woken per worker. */
+  wakeOwnerOnHumanStop = true
 ) => {
   if (isTerminalSession(session.state)) {
     return;
@@ -767,7 +799,7 @@ export const stopSession = async (
     kind: "recalled",
     text: `stopped @${session.agentKey}'s session`,
   });
-  if (actorKey.startsWith(USER_KEY_PREFIX)) {
+  if (wakeOwnerOnHumanStop && actorKey.startsWith(USER_KEY_PREFIX)) {
     await afterHumanStop(ctx, thread._id, session.agentKey);
   }
 };
@@ -824,6 +856,44 @@ export const stopWorker = internalMutation({
     return null;
   },
 });
+
+/**
+ * A thread closed (done / failed / cancelled): stops its work. Every
+ * agent-driven worker session that hasn't ended is stopped (`stopped`, its
+ * agent `done`), suspended ones too, so nothing is left to resume; sessions
+ * a person drives are left to them. Then the orchestrators go quiet
+ * (quietOrchestrators): with `dropWakes` their queued events are dropped,
+ * and every one not mid-turn is settled. Shared by the orchestrator's
+ * set_status and a person's move (threads.moveThreadStatus). Returns the
+ * stopped workers' keys. Reopening later starts fresh work as usual.
+ */
+export const stopThreadWork = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  actorKey: string,
+  dropWakes: boolean
+): Promise<string[]> => {
+  const thread = await requireThreadDoc(ctx, threadId);
+  const stopped: string[] = [];
+  for (const agent of await threadAgents(ctx, threadId)) {
+    const session =
+      agent.kind === "worker" && agent.sessionId
+        ? // biome-ignore lint/performance/noAwaitInLoops: few workers, stopped in order.
+          await ctx.db.get("sessions", agent.sessionId)
+        : null;
+    if (
+      !session ||
+      isTerminalSession(session.state) ||
+      session.driver.kind !== "agent"
+    ) {
+      continue;
+    }
+    await stopSession(ctx, thread, session, actorKey, false);
+    stopped.push(agent.key);
+  }
+  await quietOrchestrators(ctx, threadId, dropWakes);
+  return stopped;
+};
 
 // ---- request_approval / set_status ----------------------------------------------------------
 
@@ -1158,7 +1228,8 @@ export const setStatus = internalMutation({
     note: v.optional(v.string()),
     actorKey: v.optional(v.string()),
   },
-  returns: v.null(),
+  /** Closing stops the workers (stopThreadWork); their keys. */
+  returns: v.object({ stoppedWorkers: v.array(v.string()) }),
   handler: async (ctx, { threadId, status, note, actorKey }) => {
     const thread = await requireThreadDoc(ctx, threadId);
     if (status === "done") {
@@ -1177,7 +1248,11 @@ export const setStatus = internalMutation({
     }
     await setThreadStatus(ctx, thread, status, actor);
     await settleTodosOnClose(ctx, threadId, status);
-    return null;
+    // Its own turn is running: events that arrive meanwhile stay queued.
+    const stoppedWorkers = CLOSED_THREAD_STATUSES.has(status)
+      ? await stopThreadWork(ctx, threadId, actor, false)
+      : [];
+    return { stoppedWorkers };
   },
 });
 

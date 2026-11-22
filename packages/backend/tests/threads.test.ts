@@ -1827,6 +1827,64 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(thread(threadId).closedAt).toBeUndefined();
   });
 
+  test("a person closing the thread stops its work and wakes nobody", async () => {
+    const { threadId, delegate } = await setup();
+    const first = await delegate();
+    const second = await delegate();
+    db.patch("sessions", second.sessionId, {
+      state: "suspended",
+      suspendReason: "idle",
+    });
+    // A wake queued behind a running turn.
+    await run(orchestratorWake.wake, { threadId, reason: "ci" });
+    expect(thread(threadId).orchestrator.running).toBe(true);
+    await run(threads.setStatus, { threadId, status: "done" });
+    const session = (id: string) =>
+      rows("sessions").find((row) => row._id === id);
+    for (const id of [first.sessionId, second.sessionId]) {
+      expect(session(id)).toMatchObject({
+        state: "finished",
+        endReason: "stopped",
+      });
+    }
+    expect(
+      rows("threadAgents")
+        .filter((row) => row.kind === "worker")
+        .map((row) => row.status)
+    ).toEqual(["done", "done"]);
+    expect(
+      rows("orchestratorEvents").filter((row) => row.consumedAt === undefined)
+    ).toHaveLength(0);
+    const texts = rows("threadActivities")
+      .filter((row) => row.type === "event")
+      .map((row) => row.text);
+    expect(texts).toContain(`stopped @${first.agentKey}'s session`);
+    expect(texts).toContain(`stopped @${second.agentKey}'s session`);
+    // The running turn can't start work again...
+    expect(await errorText(delegate())).toContain(
+      "the thread was closed during your turn"
+    );
+    // ...and ends idle with nothing left to run.
+    scheduled = [];
+    await run(orchestratorRuntime.finishTurn, {
+      threadId,
+      turnSeq: thread(threadId).orchestrator.turnSeq,
+      consumedIds: [],
+    });
+    expect(thread(threadId).orchestrator.running).toBe(false);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+    const lead = rows("threadAgents").find(
+      (row) => row.kind === "orchestrator"
+    );
+    expect(lead?.status).not.toBe("working");
+    // Reopening works as usual: the lead wakes and can delegate again.
+    await run(threads.setStatus, { threadId, status: "todo" });
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
+    await runNext("orchestratorRuntime:turn");
+    const third = await delegate();
+    expect(session(third.sessionId)?.state).toBe("starting");
+  });
+
   test("catalog ids map to each CLI; unknown ones run on the harness default", () => {
     expect(harnessModels.cliModelFor("claude-code", "claude-sonnet-5-5")).toBe(
       "claude-sonnet-5-5"

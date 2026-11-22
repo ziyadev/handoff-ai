@@ -258,6 +258,11 @@ interface FakeCalls {
   mutations: { args: unknown; name: string }[];
 }
 
+/** What mutations return when a test doesn't say (the real return shapes). */
+const DEFAULT_MUTATION_RESULTS: Record<string, unknown> = {
+  "threadOps:setStatus": { stoppedWorkers: [] },
+};
+
 const fakeCtx = (
   calls: FakeCalls,
   behaviour: {
@@ -269,7 +274,11 @@ const fakeCtx = (
     runMutation: (ref: never, args: unknown) => {
       const name = getFunctionName(ref);
       calls.mutations.push({ name, args });
-      return Promise.resolve(behaviour.mutation?.(name, args) ?? null);
+      return Promise.resolve(
+        behaviour.mutation?.(name, args) ??
+          DEFAULT_MUTATION_RESULTS[name] ??
+          null
+      );
     },
     runQuery: (ref: never, args: unknown) =>
       Promise.resolve(behaviour.query?.(getFunctionName(ref), args) ?? null),

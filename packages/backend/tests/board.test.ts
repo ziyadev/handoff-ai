@@ -38,6 +38,7 @@ const threads = await import("../convex/threads");
 const threadBoard = await import("../convex/threadBoard");
 const threadTodos = await import("../convex/threadTodos");
 const teamActivity = await import("../convex/teamActivity");
+const { settleStaleAgent } = await import("../convex/migrations");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -473,5 +474,93 @@ describe("teammate pages", () => {
       successRate: 1,
     });
     expect(stats.monthSpendUsd).toBe(0);
+  });
+});
+
+describe("working now only counts real activity", () => {
+  interface Working {
+    agents: (Row & { agentKey: string })[];
+    threadIds: string[];
+  }
+  const workingNow = async () =>
+    await run<Working>(teamActivity.workingNow, {});
+  const idle = { running: false, pendingWakes: 0, lastTurnAt: 1 };
+
+  const addWorker = async (threadId: string, sessionState: string) => {
+    const sessionId = await addSessionRow(threadId, "agentRoles:1", {
+      state: sessionState,
+    });
+    const agentId = await db.insert("threadAgents", {
+      threadId,
+      organizationId: ORG,
+      key: `fixer-${sessionState}`,
+      kind: "worker",
+      orchestratorId: leadAgent(threadId).orchestratorId,
+      roleId: "agentRoles:1",
+      modelId: "m",
+      name: "Fixer",
+      roleLabel: "Fixer",
+      status: "working",
+      costUsd: 0,
+      sessionId,
+    });
+    return agentId;
+  };
+
+  test("a closed thread with a row left working isn't working", async () => {
+    const { threadId } = await create();
+    await db.patch("threads", threadId, { status: "done", orchestrator: idle });
+    await db.patch("threadAgents", leadAgent(threadId)._id, {
+      status: "working",
+    });
+    expect(await workingNow()).toEqual({ threadIds: [], agents: [] });
+    const done = await run<BoardResult>(threadBoard.column, {
+      status: "done",
+    });
+    expect(done.cards[0]?.live).toBe(false);
+    const lead = rows("orchestrators").find((row) => row.isLead) as Row;
+    const activity = await run<{ now: Row[] }>(
+      teamActivity.orchestratorActivity,
+      { orchestratorId: lead._id }
+    );
+    expect(activity.now).toEqual([]);
+  });
+
+  test("an idle lead and an ended session aren't working; an open session is", async () => {
+    const { threadId } = await create();
+    await db.patch("threads", threadId, { orchestrator: idle });
+    await db.patch("threadAgents", leadAgent(threadId)._id, {
+      status: "working",
+    });
+    await addWorker(threadId, "finished");
+    expect((await workingNow()).agents).toEqual([]);
+    await addWorker(threadId, "running");
+    const working = await workingNow();
+    // The lead waits on a worker whose session really runs.
+    expect(working.agents.map((agent) => agent.agentKey).sort()).toEqual([
+      "fixer-running",
+      "handoff",
+    ]);
+    expect(working.threadIds).toEqual([threadId]);
+  });
+
+  test("the migration settles stale rows and leaves real ones", async () => {
+    const { threadId } = await create();
+    await db.patch("threads", threadId, { status: "done", orchestrator: idle });
+    const lead = leadAgent(threadId);
+    await db.patch("threadAgents", lead._id, { status: "working" });
+    const ended = await addWorker(threadId, "failed");
+    const open = await addWorker(threadId, "running");
+    const agent = (id: string) =>
+      rows("threadAgents").find((row) => row._id === id) as never;
+    expect(
+      await settleStaleAgent(ctx as never, agent(lead._id))
+    ).toBeUndefined();
+    expect(leadAgent(threadId).status).toBe("done");
+    expect(await settleStaleAgent(ctx as never, agent(ended))).toMatchObject({
+      status: "error",
+    });
+    expect(await settleStaleAgent(ctx as never, agent(open))).toBeUndefined();
+    expect((agent(open) as Row).status).toBe("working");
   });
 });

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
+import { threadIsLive } from "./agentActivity";
 import { harnessIdValidator } from "./harnessProtocol";
 import { roleColorValidator, roleIconValidator } from "./roleLook";
 import { orchestratorIconValidator } from "./teamModel";
@@ -80,7 +81,10 @@ export const boardCardValidator = v.object({
   budgetLimitUsd: v.number(),
   createdAt: v.number(),
   updatedAt: v.number(),
-  /** An agent of the thread is working right now (pulsing dot). */
+  /**
+   * An agent of the open thread is working right now (pulsing dot); never
+   * on a closed thread (agentActivity.threadIsLive).
+   */
   live: v.boolean(),
   /** The viewer created it or took part. */
   involvesViewer: v.boolean(),
@@ -280,7 +284,7 @@ export const column = query({
           budgetLimitUsd: thread.budgetLimitUsd,
           createdAt: thread.createdAt,
           updatedAt: thread.updatedAt,
-          live: agents.some((agent) => agent.status === "working"),
+          live: threadIsLive(thread, agents),
           involvesViewer:
             thread.createdBy === actor.userId ||
             (thread.humanUserIds ?? []).includes(actor.userId),

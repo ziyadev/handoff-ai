@@ -105,6 +105,7 @@ beforeEach(async () => {
     organizationId: ORG,
     number: 7,
     title: "Checkout crash",
+    orchestrator: { running: false, pendingWakes: 0 },
   });
 });
 
@@ -337,7 +338,7 @@ describe("set_status and the plan", () => {
       { id: "t3", status: "cancelled" },
     ]);
     await db.patch("threads", threadId, { status: "done" });
-    expect(await runSetStatus("done")).toBeNull();
+    expect(await runSetStatus("done")).toEqual({ stoppedWorkers: [] });
   });
 
   test("cancelled closes the open items", async () => {

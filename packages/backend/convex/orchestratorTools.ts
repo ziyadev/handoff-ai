@@ -341,39 +341,6 @@ export const orchestratorToolSchemas = {
   }),
 } as const;
 
-/** Closing a thread stops the workers' sessions (containers) still open. */
-const CLOSED_STATUSES = new Set<string>(["done", "failed", "cancelled"]);
-
-const stopOpenWorkers = async (
-  ctx: ActionCtx,
-  threadId: Id<"threads">
-): Promise<string[]> => {
-  const state: {
-    agents: {
-      driver?: string;
-      key: string;
-      kind: string;
-      sessionState?: string;
-    }[];
-  } | null = await ctx.runQuery(internal.threadOps.getState, { threadId });
-  const open = (state?.agents ?? []).filter(
-    (agent) =>
-      agent.kind === "worker" &&
-      agent.driver === "agent" &&
-      agent.sessionState !== undefined &&
-      agent.sessionState !== "finished" &&
-      agent.sessionState !== "failed"
-  );
-  for (const agent of open) {
-    // biome-ignore lint/performance/noAwaitInLoops: few workers, in order.
-    await ctx.runMutation(internal.threadOps.stopWorker, {
-      threadId,
-      agentKey: agent.key,
-    });
-  }
-  return open.map((agent) => agent.key);
-};
-
 export type OrchestratorToolName = keyof typeof orchestratorToolSchemas;
 type ToolInput<Name extends OrchestratorToolName> = z.infer<
   (typeof orchestratorToolSchemas)[Name]
@@ -871,19 +838,20 @@ export const orchestratorToolHandlers: {
     const text = note?.trim()
       ? checkOrchestratorMessage(normalizeMessage(note))
       : undefined;
-    await ctx.runMutation(internal.threadOps.setStatus, {
-      threadId: scope.threadId,
-      status,
-      note: text,
-    });
+    // Closing stops the workers in the same mutation (stopThreadWork).
+    const { stoppedWorkers } = await ctx.runMutation(
+      internal.threadOps.setStatus,
+      {
+        threadId: scope.threadId,
+        status,
+        note: text,
+      }
+    );
     if (text) {
       scope.turn.posted += 1;
     }
-    const stopped = CLOSED_STATUSES.has(status)
-      ? await stopOpenWorkers(ctx, scope.threadId)
-      : [];
-    return stopped.length > 0
-      ? { status, stoppedWorkers: stopped.map((key) => `@${key}`) }
+    return stoppedWorkers.length > 0
+      ? { status, stoppedWorkers: stoppedWorkers.map((key) => `@${key}`) }
       : { status };
   },
   hand_off: async (ctx, scope, { orchestrator, summary, task, reason }) => {

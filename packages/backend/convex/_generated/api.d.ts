@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as agentActivity from "../agentActivity.js";
 import type * as agentLive from "../agentLive.js";
 import type * as agentRoles from "../agentRoles.js";
 import type * as apiTokenModel from "../apiTokenModel.js";
@@ -158,6 +159,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  agentActivity: typeof agentActivity;
   agentLive: typeof agentLive;
   agentRoles: typeof agentRoles;
   apiTokenModel: typeof apiTokenModel;

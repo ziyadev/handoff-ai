@@ -87,11 +87,14 @@ export const MOVE_TARGETS: readonly ThreadStatus[] = [
 ];
 
 /**
- * Moving a live thread here asks first: a person's move never stops running
- * sessions (Done / Cancelled tell the orchestrator; Backlog wakes nobody).
+ * Moving a live thread here asks first: Done / Cancelled / Failed stop its
+ * running agents; Backlog parks it without stopping them.
  */
 export const confirmsWhenLive = (status: ThreadStatus) =>
-  status === "done" || status === "cancelled" || status === "backlog";
+  status === "done" ||
+  status === "cancelled" ||
+  status === "failed" ||
+  status === "backlog";
 
 export const COLUMN_PAGE = 50;
 export const COLUMN_MAX = 200;

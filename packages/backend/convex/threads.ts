@@ -85,6 +85,7 @@ import {
 import {
   handOffToSpecialist,
   setThreadStatus,
+  stopThreadWork,
   takesHandoffs,
 } from "./threadOps";
 import {
@@ -1093,12 +1094,13 @@ const firstWake = async (
 };
 
 /**
- * The wake for a status move, or null for none. Backlog is a parking lot:
- * moving a thread there doesn't wake its orchestrator (the status event in
- * the timeline tells it on its next turn). A thread that never started
- * (created in backlog, never woken) wakes as a new thread once it moves to
- * an open status, so it reads the brief and plans; moving it to a closed
- * status wakes nobody. Otherwise it wakes with the status move.
+ * The wake for a status move, or null for none. Backlog is a parking lot
+ * and closing a thread stops its work, so moving it to backlog or a closed
+ * status wakes nobody (the status event in the timeline tells the
+ * orchestrator on its next turn). A thread that never started (created in
+ * backlog, never woken) wakes as a new thread once it moves to an open
+ * status, so it reads the brief and plans. Otherwise it wakes with the
+ * status move.
  */
 const statusWake = async (
   ctx: MutationCtx,
@@ -1107,15 +1109,14 @@ const statusWake = async (
   authorName: string,
   userId: string
 ): Promise<WakeInput | null> => {
-  if (status === "backlog") {
+  // Parked, or closed (its work was stopped, stopThreadWork): nothing for
+  // the orchestrator to do; it reads the status event on its next turn.
+  if (status === "backlog" || CLOSED_THREAD_STATUSES.has(status)) {
     return null;
   }
   const label = THREAD_STATUS_LABELS[status];
   if (await neverStarted(ctx, thread)) {
-    // Closed before it ever started: nothing for it to do.
-    return CLOSED_THREAD_STATUSES.has(status)
-      ? null
-      : await firstWake(ctx, thread, label, authorName, userId);
+    return await firstWake(ctx, thread, label, authorName, userId);
   }
   return {
     kind: "status",
@@ -1126,11 +1127,11 @@ const statusWake = async (
 
 /**
  * Moves a thread to another status (event + orchestrator wake; false when
- * unchanged; closing it cancels open plan items). Moving to backlog doesn't
- * wake the orchestrator; leaving backlog does (statusWake). It doesn't stop
- * running worker sessions: the woken orchestrator decides (its own
- * set_status to a closed status stops them). Shared by `setStatus` and the
- * Handoff tools.
+ * unchanged). Closing it (done / failed / cancelled) cancels open plan
+ * items and stops its work like the orchestrator's own set_status: worker
+ * sessions stopped, queued wakes dropped, agents settled (stopThreadWork),
+ * no wake. Moving to backlog doesn't wake the orchestrator; leaving backlog
+ * does (statusWake). Shared by `setStatus` and the Handoff tools.
  */
 export const moveThreadStatus = async (
   ctx: MutationCtx,
@@ -1144,6 +1145,9 @@ export const moveThreadStatus = async (
   // A person (or another thread's orchestrator) closing it: nobody checked
   // the open plan items, so they're cancelled, never marked done.
   await settleTodosOnClose(ctx, thread._id, status);
+  if (changed && CLOSED_THREAD_STATUSES.has(status)) {
+    await stopThreadWork(ctx, thread._id, author.key, true);
+  }
   const wake = changed
     ? await statusWake(ctx, thread, status, author.name, actor.userId)
     : null;

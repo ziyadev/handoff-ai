@@ -114,4 +114,4 @@ Resolved (owner, Phase 1 backend):
 Still open:
 
 5. Routines: a new thread per run (clean history, more threads) or one standing thread per routine that each run appends to?
-6. A person moving a thread to Done / Cancelled (`threads.setStatus`) doesn't stop its live worker sessions; only the orchestrator's own `set_status` does (the move wakes it and it decides). Keep that, or stop sessions on a person's close too (the board's confirm dialog assumes they stop)?
+6. ~~Should a person closing a thread stop its sessions?~~ Resolved: yes. Closing (done / failed / cancelled), by a person or the orchestrator, stops every agent-driven worker session (suspended ones too), drops queued orchestrator wakes and settles the agents; a turn already running can't delegate again. Sessions a person drives are left to them. Moving to Backlog doesn't stop running workers (park vs. stop is still open).
