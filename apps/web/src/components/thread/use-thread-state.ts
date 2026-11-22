@@ -102,7 +102,8 @@ const resolveLinks = (
 const toDetail = (
   bundle: ThreadBundle,
   participants: Participant[],
-  now: number
+  now: number,
+  warnAtPercent: number | undefined
 ): ThreadDetail => {
   const { thread } = bundle;
   return {
@@ -111,7 +112,11 @@ const toDetail = (
     title: thread.title,
     status: thread.status,
     attention: thread.attention,
-    budget: { limit: thread.budgetLimitUsd, used: thread.costUsd },
+    budget: {
+      limit: thread.budgetLimitUsd,
+      used: thread.costUsd,
+      warnAtPercent,
+    },
     opened: formatOpened(thread.createdAt, now),
     participants,
     repo: thread.repoFullName ?? NO_REPO,
@@ -675,9 +680,16 @@ export const useThreadState = (key: string) => {
       return driver?.kind === "human" && driver.userId === viewerUserId;
     })?.id ?? null;
 
+  /** The thread cap's warn-at comes from the lead (orchestratorBudget). */
+  const leadWarnAtPercent = orchestrators?.find(
+    (item) => item._id === bundle?.thread.leadOrchestratorId
+  )?.warnAtPercent;
   const thread = useMemo(
-    () => (bundle ? toDetail(bundle, participants, now) : undefined),
-    [bundle, now, participants]
+    () =>
+      bundle
+        ? toDetail(bundle, participants, now, leadWarnAtPercent)
+        : undefined,
+    [bundle, leadWarnAtPercent, now, participants]
   );
 
   let status: "loading" | "missing" | "ready" = "ready";

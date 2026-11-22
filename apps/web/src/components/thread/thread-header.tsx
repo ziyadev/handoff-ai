@@ -3,10 +3,8 @@ import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
-import {
-  formatUsd,
-  ParticipantAvatar,
-} from "#/components/thread/thread-parts.tsx";
+import { ThreadCost } from "#/components/thread/thread-cost.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -37,33 +35,6 @@ import {
 } from "#/lib/threads.ts";
 import { isViewerId } from "#/lib/viewer.ts";
 import { useCan } from "#/lib/workspace.ts";
-
-const PERCENT = 100;
-
-const Budget = ({ used, limit }: { limit: number; used: number }) => {
-  const ratio = limit > 0 ? Math.min(used / limit, 1) : 0;
-  return (
-    <span className="text-fg-3 flex items-center gap-2 text-xs">
-      <span className="tabular-nums">
-        <span className="text-fg-2">{formatUsd(used)}</span> of{" "}
-        {formatUsd(limit)}
-      </span>
-      <span
-        aria-label={`Budget ${Math.round(ratio * PERCENT)}% used`}
-        aria-valuemax={PERCENT}
-        aria-valuemin={0}
-        aria-valuenow={Math.round(ratio * PERCENT)}
-        className="bg-surface-3 h-1 w-14 overflow-hidden rounded-full"
-        role="progressbar"
-      >
-        <span
-          className="bg-primary animate-grow-x block h-full origin-left rounded-full"
-          style={{ transform: `scaleX(${ratio})` }}
-        />
-      </span>
-    </span>
-  );
-};
 
 const MAX_VISIBLE = 5;
 const STACK_SIZE = 22;
@@ -307,7 +278,7 @@ export const ThreadHeader = ({
           <IntegrationIcon name="github" size={12} />
           <span className="font-mono text-[11px]">{thread.repo}</span>
         </span>
-        <Budget limit={thread.budget.limit} used={thread.budget.used} />
+        <ThreadCost budget={thread.budget} participants={participants} />
         <span className="text-fg-3 text-xs max-sm:hidden">
           Opened {thread.opened}
         </span>

@@ -408,7 +408,11 @@ export interface ThreadLink {
 export interface ThreadDetail {
   /** The thread is blocked on a person; wins over `status` while open. */
   attention?: "none" | "needs-you";
-  budget: { limit: number; used: number };
+  /**
+   * Spend and cap in USD (`limit` 0 = no cap). `warnAtPercent` is the lead's
+   * warn-at, when its settings are loaded.
+   */
+  budget: { limit: number; used: number; warnAtPercent?: number };
   /** Route param (lowercased key, "hnd-12"). */
   id: string;
   key: string;
