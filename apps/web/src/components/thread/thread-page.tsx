@@ -24,6 +24,8 @@ import {
   agentDisplay,
   MentionHandlesProvider,
 } from "#/components/thread/thread-parts.tsx";
+import { hasOpenTodos, ThreadPlan } from "#/components/thread/thread-plan.tsx";
+import { ThreadRefsProvider } from "#/components/thread/thread-refs.tsx";
 import type { OpenSession } from "#/components/thread/thread-timeline.tsx";
 import { ThreadTimeline } from "#/components/thread/thread-timeline.tsx";
 import {
@@ -223,6 +225,29 @@ type ReadyState = ThreadState & {
  * Thread detail: header, timeline + composer in the centre, and a resizable
  * "In this thread" panel on the right (a sheet below 1100px).
  */
+/** Whether `target` intersects the scroll viewport; undefined until first measured. */
+const useInViewport = (
+  root: HTMLElement | null,
+  target: HTMLElement | null
+): boolean | undefined => {
+  const [visible, setVisible] = useState<boolean | undefined>();
+  useEffect(() => {
+    if (!target) {
+      setVisible(undefined);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(entry?.isIntersecting ?? false),
+      { root }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [root, target]);
+  return visible;
+};
+
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
 export const ThreadPage = ({
   state,
   runId,
@@ -239,6 +264,45 @@ export const ThreadPage = ({
   const jumpToLatest = useCallback(
     () => scrollToBottom({ behavior: "smooth" }),
     [scrollToBottom]
+  );
+  const [planEl, setPlanEl] = useState<HTMLElement | null>(null);
+  const planAnchorId = useMemo(
+    () =>
+      [...state.activities]
+        .reverse()
+        .find((item) => item.type === "event" && item.kind === "plan-started")
+        ?.id,
+    [state.activities]
+  );
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const { scrollRef } = scroll;
+  const attachScroll = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollRef(node);
+      setScrollEl(node);
+    },
+    [scrollRef]
+  );
+  const planInView = useInViewport(scrollEl, planEl);
+  const planOpen = hasOpenTodos(state.todos);
+  const showPinned =
+    planOpen && (planAnchorId === undefined || planInView === false);
+  const showPlanInThread = useCallback(() => {
+    const reduced = window.matchMedia(REDUCED_MOTION_QUERY).matches;
+    planEl?.scrollIntoView({
+      behavior: reduced ? "auto" : "smooth",
+      block: "center",
+    });
+  }, [planEl]);
+  const planCard = (
+    <ThreadPlan
+      announce
+      byId={state.byId}
+      onOpenSession={onOpenSession}
+      ref={setPlanEl}
+      todos={state.todos}
+      variant="inline"
+    />
   );
   const composerRef = useRef<ThreadComposerHandle | null>(null);
   const typers = useTypers(state.threadId);
@@ -472,7 +536,7 @@ export const ThreadPage = ({
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               className="relative min-h-0 flex-1 overflow-y-auto"
-              ref={scroll.scrollRef}
+              ref={attachScroll}
             >
               {/* min-h-full + justify-end: a short thread sits on the composer like a chat. */}
               <div
@@ -484,6 +548,7 @@ export const ThreadPage = ({
                   byId={state.byId}
                   onOpenSession={onOpenSession}
                   onResolveApproval={state.resolveApproval}
+                  plan={{ anchorId: planAnchorId, card: planCard }}
                   threadId={state.threadId}
                 />
                 {state.timelinePending ? (
@@ -502,6 +567,16 @@ export const ThreadPage = ({
             />
           </div>
           <div className="max-nav:px-4 mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
+            {showPinned ? (
+              <ThreadPlan
+                announce={planAnchorId === undefined}
+                byId={state.byId}
+                onOpenSession={onOpenSession}
+                onShowInThread={planAnchorId ? showPlanInThread : undefined}
+                todos={state.todos}
+                variant="pinned"
+              />
+            ) : null}
             <PendingApprovalBar
               approvals={state.pendingApprovals}
               byId={state.byId}
@@ -584,6 +659,16 @@ export const ThreadView = ({
   threadKey: string;
 }) => {
   const state = useThreadState(threadKey);
+  const refTexts = useMemo(
+    () =>
+      state.activities.flatMap((item) => {
+        if (item.type === "message" && !item.pending) {
+          return [item.body];
+        }
+        return [];
+      }),
+    [state.activities]
+  );
   if (state.status === "loading") {
     return <ThreadPageSkeleton />;
   }
@@ -592,11 +677,13 @@ export const ThreadView = ({
   }
   return (
     <MentionHandlesProvider participants={state.byId}>
-      <ThreadPage
-        key={threadKey}
-        state={{ ...state, thread: state.thread }}
-        {...props}
-      />
+      <ThreadRefsProvider selfKey={threadKey} texts={refTexts}>
+        <ThreadPage
+          key={threadKey}
+          state={{ ...state, thread: state.thread }}
+          {...props}
+        />
+      </ThreadRefsProvider>
     </MentionHandlesProvider>
   );
 };

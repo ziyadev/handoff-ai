@@ -10,6 +10,7 @@ import {
   reportStalled,
   stepsCostUsd,
 } from "../convex/orchestratorAgent";
+import { liveLabelFor } from "../convex/orchestratorLive";
 import {
   checkOrchestratorModelId,
   DEFAULT_ORCHESTRATOR_MODEL,
@@ -19,7 +20,10 @@ import {
 } from "../convex/orchestratorModels";
 import type { TurnContext } from "../convex/orchestratorPrompt";
 import {
+  baseInstructions,
+  buildInstructions,
   buildTurnContext,
+  buildTurnState,
   formatEvents,
   TIMELINE_TAIL,
 } from "../convex/orchestratorPrompt";
@@ -30,6 +34,7 @@ import {
   normalizeMessage,
   runTool,
   toolErrorMessage,
+  toolNamesFor,
 } from "../convex/orchestratorTools";
 
 // Orchestrator runtime (docs/threads-runtime-design.md): model id mapping,
@@ -642,5 +647,270 @@ describe("one approval per turn", () => {
     expect(JSON.stringify(first)).toContain("older pending request");
     expect((await ask()).ok).toBe(false);
     expect(calls.mutations).toHaveLength(1);
+  });
+});
+
+describe("thread plan", () => {
+  const openGate = () => ({
+    policy: "allow",
+    approved: false,
+    approvalId: null,
+    pendingApproval: false,
+    repositoryId: null,
+  });
+
+  test("update_todos is the lead's tool only", () => {
+    expect(toolNamesFor(false)).toContain("update_todos");
+    expect(toolNamesFor(true)).not.toContain("update_todos");
+  });
+
+  test("update_todos writes the plan and returns it", async () => {
+    const calls: FakeCalls = { mutations: [] };
+    const todos = [{ id: "t1", title: "Find it", status: "pending" }];
+    const ctx = fakeCtx(calls, {
+      mutation: (name) => (name === "threadTodos:write" ? { todos } : null),
+    });
+    const scope = scopeFor();
+    const result = await runTool("update_todos", ctx, scope, {
+      items: [{ title: "Find it" }],
+    });
+    expect(result).toEqual({ ok: true, todos });
+    expect(calls.mutations).toEqual([
+      {
+        name: "threadTodos:write",
+        args: { threadId: THREAD_ID, items: [{ title: "Find it" }] },
+      },
+    ]);
+    expect(scope.turn.posted).toBe(0);
+    expect(scope.turn.actions).toEqual([]);
+  });
+
+  test("delegate passes todoIds for the lead and drops them for a specialist", async () => {
+    const calls: FakeCalls = { mutations: [] };
+    const ctx = fakeCtx(calls, {
+      query: openGate,
+      mutation: (name) =>
+        name === "threadOps:delegate"
+          ? {
+              agentKey: "fixer",
+              branch: "b",
+              followUp: false,
+              sessionId: "s",
+              linkedTodos: ["t2"],
+              unknownTodos: ["t9"],
+              stillOpenTodos: ["t1"],
+            }
+          : null,
+    });
+    const lead = await runTool("delegate", ctx, scopeFor(), {
+      role: "fixer",
+      summary: "Fix it",
+      task: "Fix the null cart id.",
+      todoIds: ["t2", "t9"],
+    });
+    expect(lead.ok).toBe(true);
+    expect(JSON.stringify(lead)).toContain(
+      "Unknown plan items ignored: t9. t1 is still in progress for @fixer; mark it done or cancelled."
+    );
+    await runTool(
+      "delegate",
+      ctx,
+      { ...scopeFor(), agentKey: "qa" },
+      {
+        role: "fixer",
+        summary: "Fix it",
+        task: "Fix the null cart id.",
+        todoIds: ["t2"],
+      }
+    );
+    const sent = calls.mutations.map(
+      (call) => (call.args as { todoIds?: string[] }).todoIds
+    );
+    expect(sent).toEqual([["t2", "t9"], undefined]);
+  });
+
+  test("the lead's turn state shows the plan with who is on each item", () => {
+    const context = baseContext({
+      agents: [
+        {
+          key: "handoff",
+          kind: "orchestrator",
+          name: "Handoff",
+          status: "working",
+        },
+        {
+          key: "investigator",
+          kind: "worker",
+          name: "Investigator",
+          status: "done",
+        },
+        { key: "fixer", kind: "worker", name: "Fixer", status: "working" },
+        { key: "fixer-2", kind: "worker", name: "Fixer", status: "needs-you" },
+      ],
+      decisions: [
+        { key: "ci_scope", text: "Lint is out of scope.", byKey: "handoff" },
+      ],
+      todos: [
+        {
+          id: "t1",
+          title: "Find why checkout 500s",
+          status: "done",
+          assigneeKey: "investigator",
+        },
+        {
+          id: "t2",
+          title: "Fix it with a regression test",
+          status: "in_progress",
+          assigneeKey: "fixer",
+        },
+        {
+          id: "t3",
+          title: "Cover the cron path",
+          status: "in_progress",
+          assigneeKey: "fixer-2",
+        },
+        { id: "t4", title: "Open the PR", status: "pending" },
+        {
+          id: "t5",
+          title: "Review the PR",
+          status: "pending",
+          plannedRole: "reviewer",
+        },
+      ],
+    });
+    const text = buildTurnState(context);
+    expect(text).toContain(
+      [
+        "Plan (people see it; update_todos changes it):",
+        "- t1 [done] Find why checkout 500s (@investigator)",
+        "- t2 [in_progress] Fix it with a regression test (@fixer, working)",
+        "- t3 [in_progress] Cover the cron path (@fixer-2, not working now: needs-you. Read its report, then update this item)",
+        "- t4 [pending] Open the PR",
+        "- t5 [pending] Review the PR (planned: @reviewer)",
+      ].join("\n")
+    );
+    expect(text.indexOf("Decisions so far")).toBeLessThan(
+      text.indexOf("Plan (")
+    );
+    expect(text.indexOf("Plan (")).toBeLessThan(
+      text.indexOf("Agents on this thread:")
+    );
+    expect(buildTurnState(baseContext())).toContain(
+      "Plan: none yet (update_todos creates it for multi-step work)."
+    );
+    const specialist = buildTurnState(
+      baseContext({
+        todos: context.todos,
+        specialist: { budgetCapUsd: 5, leadKey: "handoff", spentUsd: 1 },
+      })
+    );
+    expect(specialist).not.toContain("update_todos");
+  });
+});
+
+describe("thread memory tools", () => {
+  const withGrant = (grant: { mode: string; tools: string[] }): ToolScope => ({
+    ...scopeFor(),
+    handoff: {
+      grant: grant as never,
+      autonomous: false,
+      organizationId: "org_1",
+      threadKey: "HND-1",
+    },
+  });
+
+  test("the lead and specialists get search_threads and read_thread", () => {
+    for (const names of [toolNamesFor(false), toolNamesFor(true)]) {
+      expect(names).toContain("search_threads");
+      expect(names).toContain("read_thread");
+    }
+    const without = toolNamesFor(false, true, false);
+    expect(without).not.toContain("search_threads");
+    expect(without).not.toContain("read_thread");
+  });
+
+  test("search_threads runs threads_search through the registry", async () => {
+    const calls: FakeCalls = { mutations: [] };
+    const seen: unknown[] = [];
+    const ctx = fakeCtx(calls, {
+      query: (name, args) => {
+        seen.push({ name, args });
+        return { threads: [{ key: "HND-12", title: "Checkout crash" }] };
+      },
+    });
+    const result = await runTool(
+      "search_threads",
+      ctx,
+      withGrant({ mode: "read", tools: [] }),
+      { query: "checkout crash" }
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      result: { threads: [{ key: "HND-12" }] },
+    });
+    expect(seen).toMatchObject([
+      {
+        name: "handoffTools/internals:read",
+        args: { tool: "threads_search", input: { query: "checkout crash" } },
+      },
+    ]);
+  });
+
+  test("the past-threads guidance is in the prompt only with the memory tools", () => {
+    const PAST = "- Past threads:";
+    const withRead = buildInstructions(
+      baseContext({ handoff: { mode: "read", tools: [] } })
+    );
+    expect(withRead).toContain(PAST);
+    expect(withRead).toContain("haven't read in this thread");
+    expect(withRead).toContain("Same crash as HND-12");
+    // The bullet sits right after the Plan bullet.
+    expect(withRead.indexOf(PAST)).toBeGreaterThan(withRead.indexOf("- Plan:"));
+    for (const context of [
+      baseContext(),
+      baseContext({ handoff: { mode: "off", tools: [] } }),
+      baseContext({ handoff: { mode: "custom", tools: ["roles_list"] } }),
+    ]) {
+      const text = buildInstructions(context);
+      expect(text).not.toContain(PAST);
+      expect(text).not.toContain("HND-12");
+    }
+    expect(
+      buildInstructions(
+        baseContext({ handoff: { mode: "custom", tools: ["threads_search"] } })
+      )
+    ).toContain(PAST);
+    const specialist = baseInstructions(true, true);
+    expect(specialist).toContain("search_threads once");
+    expect(specialist.indexOf("search_threads once")).toBeLessThan(
+      specialist.indexOf("- Every turn must call a tool.")
+    );
+    expect(baseInstructions(true, false)).not.toContain("search_threads");
+  });
+
+  test("search_threads is refused when the grant leaves threads_search out", async () => {
+    const result = await runTool(
+      "search_threads",
+      fakeCtx({ mutations: [] }),
+      withGrant({ mode: "custom", tools: ["roles_list"] }),
+      { query: "checkout" }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain("threads_search");
+  });
+});
+
+describe("live labels for past threads", () => {
+  test("search_threads and read_thread say what they read", () => {
+    expect(liveLabelFor("search_threads", { query: "checkout" }).label).toBe(
+      "Searching past threads"
+    );
+    expect(liveLabelFor("read_thread", { thread: "hnd-12" }).label).toBe(
+      "Reading HND-12"
+    );
+    expect(liveLabelFor("read_thread", { thread: "<b>x</b>" }).label).toBe(
+      "Reading a past thread"
+    );
+    expect(liveLabelFor("read_thread", {}).label).toBe("Reading a past thread");
   });
 });

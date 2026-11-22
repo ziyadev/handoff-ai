@@ -36,6 +36,16 @@ export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
   ...MCP_TOOLS,
 ];
 
+/**
+ * Registry reads a worker's session token may call too (surface "worker"):
+ * searching and reading past threads. Listed after WORKER_TOOLS.
+ */
+export const WORKER_READ_TOOLS: readonly AnyHandoffTool[] =
+  HANDOFF_TOOLS.filter((tool) => tool.surfaces.includes("worker"));
+export const WORKER_READ_TOOL_NAMES = WORKER_READ_TOOLS.map(
+  (tool) => tool.name
+);
+
 // Worker tools (worker.ts) resolve by name too, but aren't in HANDOFF_TOOLS:
 // they're a harness run's own reporting, not workspace administration.
 const BY_NAME = new Map(

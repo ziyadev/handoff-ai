@@ -103,6 +103,21 @@ export interface AgentParticipant {
 
 export type Participant = HumanParticipant | AgentParticipant;
 
+export type ThreadTodoStatus = "pending" | "in_progress" | "done" | "cancelled";
+
+/** One step of a thread's plan, as the orchestrator keeps it (api.threadTodos.list). */
+export interface ThreadTodo {
+  /** Agent key of the assignee ("fixer-2"), when one is set. */
+  assigneeKey?: string;
+  /** Short id within the thread ("t3"). */
+  id: string;
+  roleId?: string;
+  sessionId?: string;
+  status: ThreadTodoStatus;
+  title: string;
+  updatedAt: number;
+}
+
 export interface Fact {
   label: string;
   mono?: boolean;
@@ -249,6 +264,14 @@ export interface PullRequestActivity extends ActivityBase {
   url?: string;
 }
 
+/** Another thread a message mentions by key, resolved live (api.threads.refs). */
+export interface ThreadRef {
+  attention: "none" | "needs-you";
+  key: string;
+  status: ThreadStatus;
+  title: string;
+}
+
 export type EventKind =
   | "opened"
   | "status"
@@ -259,11 +282,15 @@ export type EventKind =
   | "review"
   | "linked"
   | "recalled"
-  | "escalated";
+  | "escalated"
+  | "plan-started"
+  | "plan-finished";
 
 export interface EventActivity extends ActivityBase {
   actorId?: string;
   kind: EventKind;
+  /** Counts on plan-started / plan-finished events. */
+  plan?: { cancelled: number; done: number; total: number };
   /** Rendered after the actor's name, e.g. "moved the thread to Running". */
   text: string;
   type: "event";

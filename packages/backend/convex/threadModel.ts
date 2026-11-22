@@ -180,6 +180,11 @@ export const threadFields = {
    * key, newest last, capped at MAX_DECISIONS; shown in its context.
    */
   decisions: v.optional(v.array(decisionValidator)),
+  /**
+   * Highest plan item seq issued (threadTodos.ts), so ids stay unique after a
+   * re-plan deletes items. Patched only when items are added.
+   */
+  todoSeq: v.optional(v.number()),
   /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
   createdAt: v.number(),
@@ -368,6 +373,9 @@ export const EVENT_KINDS = [
   "linked",
   "recalled",
   "escalated",
+  // The thread plan (threadTodos.ts) got its first open item / settled.
+  "plan-started",
+  "plan-finished",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -380,8 +388,18 @@ export const eventKindValidator = v.union(
   v.literal("review"),
   v.literal("linked"),
   v.literal("recalled"),
-  v.literal("escalated")
+  v.literal("escalated"),
+  v.literal("plan-started"),
+  v.literal("plan-finished")
 );
+
+/** Plan counts on a plan-started / plan-finished event. */
+export const planCountsValidator = v.object({
+  done: v.number(),
+  cancelled: v.number(),
+  total: v.number(),
+});
+export type PlanCounts = Infer<typeof planCountsValidator>;
 
 export const findingValidator = v.object({
   id: v.string(),
@@ -576,6 +594,8 @@ export const eventActivityValidator = v.object({
   kind: eventKindValidator,
   /** Rendered after the actor's name ("moved the thread to In progress"). */
   text: v.string(),
+  /** plan-started / plan-finished: the plan's counts at that moment. */
+  plan: v.optional(planCountsValidator),
 });
 export const handoffActivityValidator = v.object({
   ...activityBase,

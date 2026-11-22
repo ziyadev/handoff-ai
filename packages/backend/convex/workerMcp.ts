@@ -5,6 +5,7 @@ import type { ActionCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { displayPrefix, generateToken, hashToken } from "./apiTokenModel";
 import { workerMcpUrl } from "./apiTokens";
+import { WORKER_READ_TOOL_NAMES } from "./handoffTools/index";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import { getIntegrationProvider } from "./integrationProviders";
 import { accessTokenFor, isAuthExpiredError } from "./integrationTokens";
@@ -351,7 +352,7 @@ export const handoffServerForSession = async (
     name: HANDOFF_SERVER_NAME,
     url,
     headers: { Authorization: `Bearer ${token}` },
-    allowedTools: [...WORKER_TOOL_NAMES],
+    allowedTools: [...WORKER_TOOL_NAMES, ...WORKER_READ_TOOL_NAMES],
   };
 };
 

@@ -20,7 +20,12 @@ import type { AuthResult } from "./apiTokens";
 import { memberPermissions } from "./handoffTools/actor";
 import { callHandoffTool } from "./handoffTools/call";
 import { auditActorOf, effectiveApproval } from "./handoffTools/define";
-import { HANDOFF_TOOLS, mcpAccessOf, toolByName } from "./handoffTools/index";
+import {
+  HANDOFF_TOOLS,
+  mcpAccessOf,
+  toolByName,
+  WORKER_READ_TOOLS,
+} from "./handoffTools/index";
 import type { Actor, AnyHandoffTool } from "./handoffTools/types";
 import { WORKER_TOOLS } from "./handoffTools/worker";
 import type { PermissionMap } from "./permissions";
@@ -155,16 +160,17 @@ const canWrite = (actor: Actor) =>
 
 /**
  * The tools an actor sees in tools/list, in registry order (stable for
- * prompt caching): worker tools for a session token; for a member, the MCP
- * tools their capabilities allow, writes only with a write token, and never
- * always-ask tools (they need the Handoff UI).
+ * prompt caching): worker tools plus the thread search/read tools for a
+ * session token; for a member, the MCP tools their capabilities allow,
+ * writes only with a write token, and never always-ask tools (they need the
+ * Handoff UI).
  */
 export const visibleTools = (
   actor: Actor,
   permissions: PermissionMap | null
 ): AnyHandoffTool[] => {
   if (actor.kind === "worker") {
-    return [...WORKER_TOOLS];
+    return [...WORKER_TOOLS, ...WORKER_READ_TOOLS];
   }
   if (actor.kind !== "user" || !permissions) {
     return [];

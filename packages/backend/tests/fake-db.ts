@@ -81,6 +81,24 @@ const indexFields = (table: string, index: string): string[] => {
   return found.fields;
 };
 
+const SEARCH_WORD = /[\p{L}\p{N}_]+/gu;
+
+const searchWords = (text: unknown): string[] =>
+  typeof text === "string" ? (text.toLowerCase().match(SEARCH_WORD) ?? []) : [];
+
+/** How many query words prefix a word of `text` (Convex-style prefix search). */
+const searchMatches = (text: unknown, query: string): number => {
+  const words = searchWords(text);
+  return searchWords(query).filter((term) =>
+    words.some((word) => word.startsWith(term))
+  ).length;
+};
+
+interface SearchBuilder {
+  eq: (field: string, value: unknown) => SearchBuilder;
+  search: (field: string, text: string) => SearchBuilder;
+}
+
 type FilterExpr = (doc: Doc) => unknown;
 interface FilterBuilder {
   and: (...items: unknown[]) => FilterExpr;
@@ -246,6 +264,44 @@ export class FakeDb {
         .map((doc) => structuredClone(doc));
     };
     return {
+      /**
+       * Full-text search: rows matching every `eq` filter where a query word
+       * prefixes a word of the search field, most matched words first.
+       */
+      withSearchIndex: (
+        _index: string,
+        build: (q: SearchBuilder) => unknown
+      ) => {
+        const filters: Condition[] = [];
+        const state: { search?: { field: string; text: string } } = {};
+        const builder: SearchBuilder = {
+          search: (field, text) => {
+            state.search = { field, text };
+            return builder;
+          },
+          eq: (field, value) => {
+            filters.push({ field, op: "eq", value });
+            return builder;
+          },
+        };
+        build(builder);
+        const run = (): Doc[] => {
+          const query = state.search;
+          if (!query) {
+            throw new Error("withSearchIndex: missing search()");
+          }
+          return this.rows(table)
+            .filter((doc) => filters.every((item) => matches(doc, item)))
+            .map((doc) => ({
+              doc,
+              hits: searchMatches(doc[query.field], query.text),
+            }))
+            .filter((row) => row.hits > 0)
+            .sort((a, b) => b.hits - a.hits)
+            .map((row) => structuredClone(row.doc));
+        };
+        return queryResult(run);
+      },
       withIndex: (
         index: string,
         build: (

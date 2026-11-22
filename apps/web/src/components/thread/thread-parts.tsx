@@ -4,6 +4,10 @@ import { createContext, Fragment, useContext, useMemo } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import {
+  THREAD_REF,
+  ThreadRefInline,
+} from "#/components/thread/thread-refs.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import type {
   AgentParticipant,
@@ -228,6 +232,30 @@ export const ParticipantAvatar = ({
   );
 };
 
+/** Plain text with `HND-12` thread keys as links (plain when unresolved). */
+const withThreadRefs = (text: string, keyPrefix: string): ReactNode[] => {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(THREAD_REF)) {
+    const start = match.index ?? 0;
+    if (start > cursor) {
+      parts.push(text.slice(cursor, start));
+    }
+    parts.push(
+      <ThreadRefInline
+        key={`${keyPrefix}-ref-${start}`}
+        label={match[0]}
+        refKey={`HND-${match.groups?.n ?? ""}`}
+      />
+    );
+    cursor = start + match[0].length;
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+};
+
 const withMentions = (
   text: string,
   keyPrefix: string,
@@ -241,7 +269,9 @@ const withMentions = (
     }
     const start = match.index ?? 0;
     if (start > cursor) {
-      parts.push(text.slice(cursor, start));
+      parts.push(
+        ...withThreadRefs(text.slice(cursor, start), `${keyPrefix}-${cursor}`)
+      );
     }
     parts.push(
       <span
@@ -254,7 +284,7 @@ const withMentions = (
     cursor = start + match[0].length;
   }
   if (cursor < text.length) {
-    parts.push(text.slice(cursor));
+    parts.push(...withThreadRefs(text.slice(cursor), `${keyPrefix}-${cursor}`));
   }
   return parts;
 };

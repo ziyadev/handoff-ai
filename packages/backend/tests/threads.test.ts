@@ -2881,3 +2881,56 @@ describe("threads.create hand-off picks (orchestrator, model, effort)", () => {
     expect(rows("threads")).toHaveLength(1);
   });
 });
+
+describe("thread references (threads.refs)", () => {
+  const insertThread = async (organizationId: string, number: number) =>
+    await db.insert("threads", {
+      organizationId,
+      number,
+      title: `Thread ${number}`,
+      status: "progress",
+      attention: number === 2 ? "needs-you" : "none",
+      source: { kind: "manual", label: "Manual" },
+      leadOrchestratorId: "orchestrators:lead",
+      budgetLimitUsd: 10,
+      costUsd: 0,
+      orchestrator: { running: false, pendingWakes: 0 },
+      createdAt: number,
+      updatedAt: number,
+    });
+
+  test("resolves known keys in order, drops unknown, malformed and other-workspace keys", async () => {
+    await insertThread(ORG, 1);
+    await insertThread(ORG, 2);
+    await insertThread("org_other", 50);
+    const refs = await run<unknown[]>(threads.refs, {
+      keys: ["HND-2", "nope", "hnd-1", "HND-1", "HND-99", "HND-50", "HND-x"],
+    });
+    expect(refs).toEqual([
+      {
+        key: "HND-2",
+        title: "Thread 2",
+        status: "progress",
+        attention: "needs-you",
+      },
+      {
+        key: "HND-1",
+        title: "Thread 1",
+        status: "progress",
+        attention: "none",
+      },
+    ]);
+  });
+
+  test("resolves at most 40 keys", async () => {
+    const keys: string[] = [];
+    for (let number = 1; number <= 45; number += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: rows in order
+      await insertThread(ORG, number);
+      keys.push(`HND-${number}`);
+    }
+    const refs = await run<{ key: string }[]>(threads.refs, { keys });
+    expect(refs).toHaveLength(40);
+    expect(refs.at(-1)?.key).toBe("HND-40");
+  });
+});

@@ -53,6 +53,7 @@ import {
   threadLinkFields,
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
+import { threadTodoFields } from "./threadTodoModel";
 import { workerReportFields } from "./workerReportModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
@@ -70,7 +71,12 @@ export default defineSchema({
       "organizationId",
       "status",
       "updatedAt",
-    ]),
+    ])
+    // Cross-thread search (threadSearch.ts) over every thread's title.
+    .searchIndex("search_title", {
+      searchField: "title",
+      filterFields: ["organizationId"],
+    }),
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),
@@ -82,6 +88,11 @@ export default defineSchema({
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
     .index("by_organizationId", ["organizationId"]),
+  // The thread plan the lead keeps with update_todos (threadTodos.ts).
+  threadTodos: defineTable(threadTodoFields).index("by_threadId_and_position", [
+    "threadId",
+    "position",
+  ]),
   // Per-thread worker harness/model overrides (threadRoleOverrides.ts).
   threadRoleOverrides: defineTable(threadRoleOverrideFields).index(
     "by_threadId_and_roleId",

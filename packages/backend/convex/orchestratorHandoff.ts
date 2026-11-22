@@ -414,34 +414,54 @@ export const runHandoffWrite = async (
   return await fileApproval(ctx, scope, tool, input, preview, inputHash);
 };
 
-/** handoff_call. */
-export const runHandoffCall = async (
-  ctx: ActionCtx,
-  scope: HandoffCallScope,
-  input: { input?: unknown; tool: string }
-): Promise<Record<string, unknown>> => {
-  const name = input.tool.trim();
+const orchestratorTool = (name: string): AnyHandoffTool => {
   const tool = toolByName(name);
   if (!tool?.surfaces.includes("orchestrator")) {
     return refuse(
       `No workspace tool "${name}". Use handoff_search_tools to find the right one.`
     );
   }
+  return tool;
+};
+
+/**
+ * Runs one registry read tool for the orchestrator (handoff_call reads, and
+ * first-class tools such as search_threads): grant check, call, clipped result.
+ */
+export const runHandoffRead = async (
+  ctx: ActionCtx,
+  scope: HandoffCallScope,
+  toolName: string,
+  input: unknown
+): Promise<Record<string, unknown>> => {
+  const tool = orchestratorTool(toolName);
+  if (tool.kind !== "read") {
+    return refuse(`${tool.name} isn't a read tool.`);
+  }
   if (!handoffToolAllowed(scope.handoff.grant, tool)) {
     return refuse(grantRefusal(scope, tool));
   }
+  const read = await callHandoffTool(ctx, actorFor(scope), tool.name, input, {
+    mode: "apply",
+  });
+  if (!read.ok) {
+    return refuse(read.error);
+  }
+  return { result: "result" in read ? clipResult(read.result) : null };
+};
+
+/** handoff_call. */
+export const runHandoffCall = async (
+  ctx: ActionCtx,
+  scope: HandoffCallScope,
+  input: { input?: unknown; tool: string }
+): Promise<Record<string, unknown>> => {
+  const tool = orchestratorTool(input.tool.trim());
   if (tool.kind === "read") {
-    const read = await callHandoffTool(
-      ctx,
-      actorFor(scope),
-      tool.name,
-      input.input ?? {},
-      { mode: "apply" }
-    );
-    if (!read.ok) {
-      return refuse(read.error);
-    }
-    return { result: "result" in read ? clipResult(read.result) : null };
+    return await runHandoffRead(ctx, scope, tool.name, input.input ?? {});
+  }
+  if (!handoffToolAllowed(scope.handoff.grant, tool)) {
+    return refuse(grantRefusal(scope, tool));
   }
   return await runHandoffWrite(ctx, scope, tool, input.input ?? {}, {
     // Autonomous runs `approval` tools only with a `write` grant.

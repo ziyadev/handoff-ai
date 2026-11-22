@@ -101,6 +101,7 @@ import {
   workBranch,
 } from "./threadModel";
 import { roleRunFor } from "./threadRoleOverrides";
+import { linkTodos, openTodoIds, settleTodosOnClose } from "./threadTodos";
 
 // The orchestrator's internal API (docs/threads-runtime-design.md,
 // "Orchestrator tools"): plain helpers plus thin internal mutations, so the
@@ -597,14 +598,34 @@ export const delegate = internalMutation({
     task: v.string(),
     repositoryId: v.optional(v.id("repositories")),
     delegatedByKey: v.optional(v.string()),
+    /** Plan items this task covers (threadTodos.linkTodos). */
+    todoIds: v.optional(v.array(v.string())),
   },
   returns: v.object({
     agentKey: v.string(),
     branch: v.string(),
     followUp: v.boolean(),
     sessionId: v.id("sessions"),
+    linkedTodos: v.array(v.string()),
+    unknownTodos: v.array(v.string()),
+    /** The worker's other plan items still in progress (reused worker). */
+    stillOpenTodos: v.array(v.string()),
   }),
-  handler: async (ctx, args) => await delegateWork(ctx, args),
+  handler: async (ctx, { todoIds, ...args }) => {
+    const result = await delegateWork(ctx, args);
+    const { linked, stillOpen, unknown } = await linkTodos(
+      ctx,
+      args.threadId,
+      todoIds ?? [],
+      { agentKey: result.agentKey, sessionId: result.sessionId }
+    );
+    return {
+      ...result,
+      linkedTodos: linked,
+      unknownTodos: unknown,
+      stillOpenTodos: stillOpen,
+    };
+  },
 });
 
 // ---- message_worker / stop_worker ---------------------------------------------------------
@@ -1129,11 +1150,22 @@ export const setStatus = internalMutation({
   returns: v.null(),
   handler: async (ctx, { threadId, status, note, actorKey }) => {
     const thread = await requireThreadDoc(ctx, threadId);
+    if (status === "done") {
+      const open = await openTodoIds(ctx, threadId);
+      if (open.length > 0) {
+        const one = open.length === 1;
+        throw threadError(
+          "conflict",
+          `${one ? "Plan item" : "Plan items"} ${open.join(", ")} ${one ? "is" : "are"} still open: mark ${one ? "it" : "them"} done or cancelled first.`
+        );
+      }
+    }
     const actor = await actorKeyOf(ctx, thread, actorKey);
     if (note?.trim()) {
       await postAgentMessage(ctx, threadId, note, actor);
     }
     await setThreadStatus(ctx, thread, status, actor);
+    await settleTodosOnClose(ctx, threadId, status);
     return null;
   },
 });

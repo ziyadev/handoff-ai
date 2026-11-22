@@ -381,7 +381,7 @@ describe("/mcp endpoint", () => {
     expect(unknown?.error?.code).toBe(-32_602);
   });
 
-  test("a session token sees only worker tools and can't call admin tools", async () => {
+  test("a session token sees only worker and thread memory tools", async () => {
     const lead = rows("orchestrators").find((row) => row.isLead);
     const threadId = await db.insert("threads", {
       organizationId: ORG,
@@ -422,9 +422,24 @@ describe("/mcp endpoint", () => {
       "report_result",
       "post_progress",
       "ask_orchestrator",
+      "threads_search",
+      "threads_read",
     ]);
     const admin = await callTool(token, "roles_list", {});
     expect(admin?.error?.code).toBe(-32_602);
+    // Thread memory: a worker reads threads but can't list or change them.
+    const read = await callTool(token, "threads_read", { thread: "HND-3" });
+    expect(read?.result?.isError).toBeUndefined();
+    expect(read?.result?.content?.[0]?.text).toContain('"key":"HND-3"');
+    const searched = await callTool(token, "threads_search", {
+      query: "login",
+    });
+    expect(searched?.result?.isError).toBeUndefined();
+    // Its own thread is left out of its search.
+    expect(searched?.result?.content?.[0]?.text).not.toContain("HND-3");
+    expect((await callTool(token, "threads_list", {}))?.error?.code).toBe(
+      -32_602
+    );
     const tooLong = await callTool(token, "report_result", {
       status: "done",
       summary: "A long sentence. ".repeat(20),

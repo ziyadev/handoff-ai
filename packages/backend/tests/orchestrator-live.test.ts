@@ -10,7 +10,12 @@ import {
   liveLabelFor,
   partialJsonStringField,
   shortLinkLabel,
+  shownDraft,
 } from "../convex/orchestratorLive";
+import {
+  messageLength as countedLength,
+  ORCHESTRATOR_MESSAGE_MAX,
+} from "../convex/threadModel";
 
 // Live progress labels for an orchestrator turn (`agentLive` rows).
 
@@ -308,5 +313,138 @@ describe("draft reply", () => {
     capture({ type: "text-delta", id: "t", text: "Hidden" });
     await reporter.flush();
     expect(writes).toEqual(["Looking", "On", "On it.", ""]);
+  });
+
+  test("shows partial text with light checks only", () => {
+    expect(shownDraft("  ")).toBe("");
+    expect(shownDraft("# Heading-like ")).toBe("# Heading-like");
+    expect(shownDraft("- a")).toBe("- a");
+    expect(shownDraft("Summary: on it")).toBe("Summary: on it");
+  });
+
+  test("freezes a draft past the cap at the cap, with an ellipsis", () => {
+    const long = "word ".repeat(100);
+    const frozen = shownDraft(long);
+    expect(frozen.endsWith("\u2026")).toBe(true);
+    expect(countedLength(frozen)).toBeLessThanOrEqual(ORCHESTRATOR_MESSAGE_MAX);
+    expect(frozen.length).toBeGreaterThan(ORCHESTRATOR_MESSAGE_MAX - 10);
+    // More text streaming in keeps the same frozen draft.
+    expect(shownDraft(`${long}more words`)).toBe(frozen);
+    // A URL counts as URL_CHARS and is never cut in half.
+    const url = `https://example.com/${"x".repeat(300)}`;
+    const withUrl = shownDraft(`${"a".repeat(270)} ${url} tail`);
+    expect(withUrl).toBe(`${"a".repeat(270)}\u2026`);
+    expect(shownDraft(`See ${url} ok`)).toBe(`See ${url} ok`);
+  });
+
+  test("keeps a refused post_message draft until the retry replaces it", async () => {
+    const writes: string[] = [];
+    const reporter = createDraftReporter({
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    const capture = createDraftCapture({
+      reporter,
+      canShow: () => true,
+      onWriting: () => undefined,
+    });
+    const long = "x".repeat(ORCHESTRATOR_MESSAGE_MAX + 20);
+    capture({ type: "start-step" });
+    capture({ type: "tool-input-start", id: "c1", toolName: "post_message" });
+    capture({
+      type: "tool-input-delta",
+      id: "c1",
+      delta: `{"text":"${long}"}`,
+    });
+    await reporter.flush();
+    const frozen = `${"x".repeat(ORCHESTRATOR_MESSAGE_MAX - 1)}\u2026`;
+    expect(writes).toEqual([frozen]);
+    // The tool refused it: the next step keeps the bubble, plain text and an
+    // empty body don't replace it, the retry's first characters do.
+    capture({ type: "start-step" });
+    capture({ type: "text-delta", id: "t", text: "Too long, retrying" });
+    capture({ type: "tool-input-start", id: "c2", toolName: "post_message" });
+    capture({ type: "tool-input-delta", id: "c2", delta: '{"text":"' });
+    await reporter.flush();
+    expect(writes).toEqual([frozen]);
+    capture({ type: "tool-input-delta", id: "c2", delta: 'Short."}' });
+    await reporter.flush();
+    expect(writes).toEqual([frozen, "Short."]);
+  });
+
+  test("clears last step's narration, not a refused post_message", async () => {
+    const writes: string[] = [];
+    const reporter = createDraftReporter({
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    const capture = createDraftCapture({
+      reporter,
+      canShow: () => true,
+      onWriting: () => undefined,
+    });
+    capture({ type: "start-step" });
+    capture({ type: "text-delta", id: "t", text: "Sending it to the fixer" });
+    await reporter.flush();
+    capture({ type: "start-step" });
+    await reporter.flush();
+    expect(writes).toEqual(["Sending it to the fixer", ""]);
+    capture({ type: "tool-input-start", id: "c1", toolName: "post_message" });
+    capture({
+      type: "tool-input-delta",
+      id: "c1",
+      delta: '{"text":"Too long"}',
+    });
+    await reporter.flush();
+    capture({ type: "start-step" });
+    await reporter.flush();
+    expect(writes).toEqual(["Sending it to the fixer", "", "Too long"]);
+  });
+
+  test("a frozen draft never shrinks when a URL streams in at the cap", async () => {
+    const writes: string[] = [];
+    const reporter = createDraftReporter({
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+      write: (draft) => {
+        writes.push(draft);
+        return Promise.resolve();
+      },
+    });
+    const capture = createDraftCapture({
+      reporter,
+      canShow: () => true,
+      onWriting: () => undefined,
+    });
+    const lead = "a".repeat(ORCHESTRATOR_MESSAGE_MAX - 2);
+    capture({ type: "start-step" });
+    capture({ type: "tool-input-start", id: "c1", toolName: "post_message" });
+    capture({ type: "tool-input-delta", id: "c1", delta: `{"text":"${lead} ` });
+    await reporter.flush();
+    for (const delta of [
+      "ht",
+      "tp",
+      "s:",
+      "//",
+      "example.com/page",
+      ' more"}',
+    ]) {
+      capture({ type: "tool-input-delta", id: "c1", delta });
+      // biome-ignore lint/performance/noAwaitInLoops: each delta is checked in order
+      await reporter.flush();
+    }
+    const frozen = `${lead}\u2026`;
+    expect(writes).toEqual([lead, frozen]);
+    // The pure cut also never lands inside a scheme that is still arriving.
+    expect(shownDraft(`${lead} htt`)).toBe(frozen);
+    expect(shownDraft(`${lead} https:/`)).toBe(frozen);
   });
 });

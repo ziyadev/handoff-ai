@@ -3,10 +3,12 @@ import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRightIcon,
+  CircleCheckIcon,
   CircleDotIcon,
   CornerDownRightIcon,
   HandIcon,
   LinkIcon,
+  ListChecksIcon,
   MessageSquareDiffIcon,
   SquareTerminalIcon,
   TriangleAlertIcon,
@@ -33,6 +35,7 @@ import {
   ThreadAttachmentsProvider,
 } from "#/components/thread/message-attachments.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import { ThreadRefCards } from "#/components/thread/thread-refs.tsx";
 import {
   ApprovalCard,
   BriefDisclosure,
@@ -170,6 +173,8 @@ const eventIcon: Record<EventKind, LucideIcon> = {
   linked: LinkIcon,
   recalled: UndoDotIcon,
   escalated: TriangleAlertIcon,
+  "plan-started": ListChecksIcon,
+  "plan-finished": CircleCheckIcon,
 };
 
 /**
@@ -179,7 +184,45 @@ const eventIcon: Record<EventKind, LucideIcon> = {
  */
 const LEGACY_ROUTED_TEXT = "was asked a question";
 
+const planFinishedText = (event: EventActivity): string => {
+  const { plan } = event;
+  if (!plan) {
+    return event.text;
+  }
+  const cancelled = plan.cancelled > 0 ? ` · ${plan.cancelled} cancelled` : "";
+  return `Plan finished · ${plan.done} done${cancelled}`;
+};
+
+const PlanEventLine = ({ event }: { event: EventActivity }) => {
+  const Icon = eventIcon[event.kind];
+  const text =
+    event.kind === "plan-finished" ? planFinishedText(event) : event.text;
+  return (
+    <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
+      <span className="grid w-6 shrink-0 place-items-center">
+        <Icon
+          aria-hidden="true"
+          className={cn(
+            "size-3.5",
+            event.kind === "plan-finished" ? "text-green" : "text-fg-4"
+          )}
+          strokeWidth={1.8}
+        />
+      </span>
+      <p className="min-w-0 flex-1">
+        {text}
+        <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
+          {event.at}
+        </time>
+      </p>
+    </div>
+  );
+};
+
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
+  if (event.kind === "plan-started" || event.kind === "plan-finished") {
+    return <PlanEventLine event={event} />;
+  }
   const Icon = eventIcon[event.kind];
   const legacyRouted =
     event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT;
@@ -448,6 +491,8 @@ interface TimelineItemProps {
   /** Absent when recalling a hand-off isn't available. */
   onRecall?: (orchestratorId: string) => void;
   onResolveApproval: (id: string, state: ApprovalAnswer) => void;
+  /** The live plan card, rendered in place of the `anchorId` plan-started event. */
+  plan?: { anchorId: string | undefined; card: ReactNode };
 }
 
 const TimelineItem = ({
@@ -457,6 +502,7 @@ const TimelineItem = ({
   onOpenSession,
   onRecall,
   onResolveApproval,
+  plan,
 }: TimelineItemProps & { context: HandoffContext }) => {
   switch (item.type) {
     case "signal":
@@ -477,6 +523,7 @@ const TimelineItem = ({
             className="text-base leading-[1.55] [overflow-wrap:anywhere]"
             text={item.body}
           />
+          {item.pending ? null : <ThreadRefCards text={item.body} />}
           <MessageAttachments activityId={item.id} />
         </Authored>
       );
@@ -549,6 +596,13 @@ const TimelineItem = ({
       );
     }
     case "event":
+      if (
+        item.kind === "plan-started" &&
+        plan?.anchorId !== undefined &&
+        item.id === plan.anchorId
+      ) {
+        return <div className="py-2.5">{plan.card}</div>;
+      }
       return <EventLine byId={byId} event={item} />;
     default:
       return null;

@@ -86,6 +86,7 @@ import {
   PERMISSION_MODE_LABELS,
 } from "./threadPermissions";
 import { clearTyping } from "./threadPresence";
+import { settleTodosOnClose } from "./threadTodos";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
 // any member. Writes (create, messages, approvals, status, links):
@@ -315,6 +316,62 @@ export const get = query({
       ...(await permissionFields(ctx, thread)),
       viewerKey: userKey(actor.userId),
     };
+  },
+});
+
+/** Thread keys one `refs` call resolves (the rest are ignored). */
+const MAX_REFS = 40;
+
+/**
+ * Thread references ("HND-12" in a message) resolved in the active
+ * workspace, in input order: unknown, malformed and duplicate keys are left
+ * out. Live, so a card shows the referenced thread's current status.
+ */
+export const refs = query({
+  args: { keys: v.array(v.string()) },
+  returns: v.array(
+    v.object({
+      key: v.string(),
+      title: v.string(),
+      status: threadStatusValidator,
+      attention: attentionValidator,
+    })
+  ),
+  handler: async (ctx, { keys }) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return [];
+    }
+    const { organizationId } = actor;
+    const numbers = [
+      ...new Set(
+        keys
+          .map(parseThreadKey)
+          .filter((number): number is number => number !== null)
+      ),
+    ].slice(0, MAX_REFS);
+    const threads = await Promise.all(
+      numbers.map((number) =>
+        ctx.db
+          .query("threads")
+          .withIndex("by_organizationId_and_number", (q) =>
+            q.eq("organizationId", organizationId).eq("number", number)
+          )
+          .first()
+      )
+    );
+    return threads.flatMap((thread) =>
+      thread
+        ? [
+            {
+              key: threadKey(thread.number),
+              title: thread.title,
+              status: thread.status,
+              attention: thread.attention,
+            },
+          ]
+        : []
+    );
   },
 });
 
@@ -952,7 +1009,8 @@ export const devResolveApproval = internalMutation({
 
 /**
  * Moves a thread to another status (event + orchestrator wake; false when
- * unchanged). Shared by `setStatus` and the Handoff tools.
+ * unchanged; closing it cancels open plan items). Shared by `setStatus` and
+ * the Handoff tools.
  */
 export const moveThreadStatus = async (
   ctx: MutationCtx,
@@ -963,6 +1021,9 @@ export const moveThreadStatus = async (
 ): Promise<boolean> => {
   const author = await authorOf(ctx, actor, by);
   const changed = await setThreadStatus(ctx, thread, status, author.key);
+  // A person (or another thread's orchestrator) closing it: nobody checked
+  // the open plan items, so they're cancelled, never marked done.
+  await settleTodosOnClose(ctx, thread._id, status);
   if (changed) {
     await wakeOrchestrator(ctx, thread._id, {
       kind: "status",

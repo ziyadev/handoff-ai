@@ -35,6 +35,8 @@ import {
   planModeRefusal,
   roleGateApplies,
 } from "./threadPermissions";
+import { todoId } from "./threadTodoModel";
+import { listTodoRows } from "./threadTodos";
 
 // Reads (and two small writes) for the orchestrator runtime
 // (orchestratorAgent.ts): the per-turn context, tool gates (the thread's
@@ -479,6 +481,18 @@ export const load = internalQuery({
         name: member.name,
       })),
       timeline: await loadTimelineTail(ctx, threadId),
+      todos: selfAgent
+        ? undefined
+        : (await listTodoRows(ctx, threadId)).map((row) => ({
+            id: todoId(row.seq),
+            title: row.title,
+            status: row.status,
+            assigneeKey: row.assigneeKey,
+            plannedRole:
+              row.assigneeKey === undefined && row.roleId !== undefined
+                ? roleSlugs.get(row.roleId)
+                : undefined,
+          })),
       ...handoffContext(thread, self),
     };
     const overBudget =

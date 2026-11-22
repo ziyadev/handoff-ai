@@ -534,6 +534,7 @@ export const toActivity = (
         type: "event",
         actorId: optionalId(map, row.actorId),
         kind: row.kind,
+        plan: row.plan,
         text: row.text,
       };
     case "handoff":

@@ -1,0 +1,491 @@
+import { cn } from "cn";
+import { ChevronRightIcon, ListChecksIcon, UserIcon } from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  RoleAvatar,
+  WorkerAvatar,
+} from "#/components/agent-roles/role-avatar.tsx";
+import { StatusIcon } from "#/components/status-icon.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import type { OpenSession } from "#/components/thread/thread-timeline.tsx";
+import { Button } from "#/components/ui/button.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "#/components/ui/collapsible.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip.tsx";
+import type { ThreadStatus } from "#/lib/mock-data.ts";
+import { useAgentRoles } from "#/lib/team.ts";
+import type {
+  AgentParticipant,
+  AgentState,
+  Participant,
+  ThreadTodo,
+  ThreadTodoStatus,
+} from "#/lib/thread-types.ts";
+
+const glyphStatus: Record<ThreadTodoStatus, ThreadStatus> = {
+  pending: "todo",
+  in_progress: "progress",
+  done: "done",
+  cancelled: "cancelled",
+};
+
+const statusWord: Record<ThreadTodoStatus, string> = {
+  pending: "Pending",
+  in_progress: "In progress",
+  done: "Done",
+  cancelled: "Cancelled",
+};
+
+const titleTone: Record<ThreadTodoStatus, string> = {
+  pending: "text-fg-2",
+  in_progress: "text-foreground",
+  done: "text-fg-3 line-through",
+  cancelled: "text-fg-4 line-through",
+};
+
+const segmentTone: Record<ThreadTodoStatus, string> = {
+  pending: "bg-transparent",
+  in_progress: "bg-amber",
+  done: "bg-green",
+  cancelled: "bg-transparent",
+};
+
+const agentSuffix: Record<AgentState, string | undefined> = {
+  working: undefined,
+  done: "reported",
+  "needs-you": "needs you",
+  error: "failed",
+  paused: "paused",
+};
+
+const isOpenItem = (todo: ThreadTodo): boolean =>
+  todo.status === "pending" || todo.status === "in_progress";
+
+const workerOf = (
+  byId: Map<string, Participant>,
+  key: string | undefined
+): AgentParticipant | undefined => {
+  const found = key === undefined ? undefined : byId.get(key);
+  return found && found.kind === "worker" ? found : undefined;
+};
+
+type AgentRole = ReturnType<typeof useAgentRoles>["roles"][number];
+
+type Owner =
+  | { agent: AgentParticipant; kind: "agent" }
+  | { kind: "planned"; role: AgentRole | undefined; roleId: string }
+  | { kind: "none" };
+
+const GENERIC_ROLE = "Worker";
+
+const ownerOf = (
+  todo: ThreadTodo,
+  byId: Map<string, Participant>,
+  roles: readonly AgentRole[]
+): Owner => {
+  const found = todo.assigneeKey ? byId.get(todo.assigneeKey) : undefined;
+  if (found && found.kind !== "human") {
+    return { kind: "agent", agent: found };
+  }
+  if (todo.roleId && !todo.assigneeKey) {
+    return {
+      kind: "planned",
+      role: roles.find((item) => item._id === todo.roleId),
+      roleId: todo.roleId,
+    };
+  }
+  return { kind: "none" };
+};
+
+const roleName = (role: AgentRole | undefined): string =>
+  role?.name ?? GENERIC_ROLE;
+
+const PLANNED_RING =
+  "rounded-md opacity-60 outline-1 outline-dashed outline-border-strong outline-offset-1";
+
+const PlannedAvatar = ({ role }: { role: AgentRole | undefined }) => (
+  <span aria-hidden="true" className={cn("inline-flex", PLANNED_RING)}>
+    <RoleAvatar badge={false} role={role ?? { name: GENERIC_ROLE }} size={20} />
+  </span>
+);
+
+const UnassignedAvatar = () => (
+  <span
+    aria-hidden="true"
+    className="border-border-strong text-fg-4 grid size-5 shrink-0 place-items-center rounded-full border-[1.3px] border-dashed"
+  >
+    <UserIcon className="size-[11px]" strokeWidth={1.8} />
+  </span>
+);
+
+const AssigneeButton = ({
+  onOpenSession,
+  todo,
+  worker,
+}: {
+  onOpenSession: OpenSession;
+  todo: ThreadTodo;
+  worker: AgentParticipant;
+}) => {
+  const open = useCallback(
+    () => onOpenSession(worker.id, todo.sessionId),
+    [onOpenSession, todo.sessionId, worker.id]
+  );
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          aria-label={`Open @${worker.handle}'s session`}
+          className="hover:bg-surface-3 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1 transition-colors"
+          onClick={open}
+          type="button"
+        >
+          <WorkerAvatar
+            harness={worker.harness}
+            name={worker.name}
+            roleId={worker.roleId}
+            roleLabel={worker.role}
+            size="sm"
+          />
+          <span className="text-fg-2 text-xs max-sm:hidden">
+            @{worker.handle}
+          </span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{worker.name}</TooltipContent>
+    </Tooltip>
+  );
+};
+
+interface AssigneeProps {
+  onOpenSession: OpenSession;
+  owner: Owner;
+  todo: ThreadTodo;
+}
+
+const Assignee = ({ onOpenSession, owner, todo }: AssigneeProps) => {
+  if (owner.kind === "agent") {
+    const { agent } = owner;
+    if (agent.kind === "worker") {
+      return (
+        <AssigneeButton
+          onOpenSession={onOpenSession}
+          todo={todo}
+          worker={agent}
+        />
+      );
+    }
+    return (
+      <span className="flex h-6 shrink-0 items-center gap-1.5 px-1">
+        <ParticipantAvatar participant={agent} size={20} />
+        <span className="text-fg-2 text-xs max-sm:hidden">{agent.name}</span>
+      </span>
+    );
+  }
+  if (owner.kind === "planned") {
+    const label = roleName(owner.role);
+    return (
+      <span
+        className="flex h-6 shrink-0 items-center gap-1.5 px-1"
+        title={`Planned for ${label}`}
+      >
+        <PlannedAvatar role={owner.role} />
+        <span className="text-fg-3 text-xs max-sm:hidden">{label}</span>
+        <span className="sr-only">Planned for {label}</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className="flex h-6 shrink-0 items-center gap-1.5 px-1"
+      title="Unassigned"
+    >
+      <UnassignedAvatar />
+      <span className="text-fg-3 text-xs max-sm:hidden">Unassigned</span>
+      <span className="sr-only">Unassigned</span>
+    </span>
+  );
+};
+
+const MAX_STACK = 4;
+
+interface StackOwner {
+  key: string;
+  label: string;
+  node: ReactNode;
+}
+
+const stackOwners = (
+  todos: ThreadTodo[],
+  byId: Map<string, Participant>,
+  roles: readonly AgentRole[]
+): StackOwner[] => {
+  const agents = new Map<string, StackOwner>();
+  const planned = new Map<string, StackOwner>();
+  for (const todo of todos) {
+    const owner = ownerOf(todo, byId, roles);
+    if (owner.kind === "agent" && !agents.has(owner.agent.id)) {
+      agents.set(owner.agent.id, {
+        key: owner.agent.id,
+        label: owner.agent.name,
+        node: <ParticipantAvatar participant={owner.agent} size={20} />,
+      });
+    }
+    if (owner.kind === "planned" && !planned.has(owner.roleId)) {
+      planned.set(owner.roleId, {
+        key: `planned:${owner.roleId}`,
+        label: `${roleName(owner.role)} (planned)`,
+        node: <PlannedAvatar role={owner.role} />,
+      });
+    }
+  }
+  return [...agents.values(), ...planned.values()];
+};
+
+const OwnerStack = ({ owners }: { owners: StackOwner[] }) => {
+  if (owners.length === 0) {
+    return null;
+  }
+  const shown = owners.slice(0, MAX_STACK);
+  const extra = owners.length - shown.length;
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex items-center [&>*+*]:-ml-[5px]"
+    >
+      {shown.map((owner) => (
+        <span
+          className="inline-flex rounded-md shadow-[0_0_0_1.5px_var(--card)]"
+          key={owner.key}
+        >
+          {owner.node}
+        </span>
+      ))}
+      {extra > 0 ? (
+        <span className="bg-surface-3 text-fg-2 grid size-5 place-items-center rounded-full text-[10px] font-semibold shadow-[0_0_0_1.5px_var(--card)]">
+          +{extra}
+        </span>
+      ) : null}
+    </span>
+  );
+};
+
+interface PlanRowProps {
+  byId: Map<string, Participant>;
+  justDone: boolean;
+  onOpenSession: OpenSession;
+  roles: readonly AgentRole[];
+  todo: ThreadTodo;
+}
+
+const PlanRow = ({
+  byId,
+  justDone,
+  onOpenSession,
+  roles,
+  todo,
+}: PlanRowProps) => {
+  const owner = ownerOf(todo, byId, roles);
+  const worker =
+    owner.kind === "agent" ? workerOf(byId, owner.agent.id) : undefined;
+  const live = todo.status === "in_progress" && worker?.status === "working";
+  const suffix =
+    todo.status === "in_progress" && worker
+      ? agentSuffix[worker.status]
+      : undefined;
+  return (
+    <li className="border-divider flex min-h-[34px] items-center gap-2.5 border-t px-3.5">
+      <span aria-hidden="true">
+        <StatusIcon
+          className={cn(
+            live && "motion-safe:animate-pulse",
+            justDone && "motion-safe:animate-[pop-check_240ms_ease-out]"
+          )}
+          status={glyphStatus[todo.status]}
+        />
+      </span>
+      <span className="sr-only">{statusWord[todo.status]}: </span>
+      <span
+        className={cn("flex-1 truncate text-sm", titleTone[todo.status])}
+        title={todo.title}
+      >
+        {todo.title}
+        {suffix ? <span className="text-fg-3 text-xs"> · {suffix}</span> : null}
+      </span>
+      <Assignee onOpenSession={onOpenSession} owner={owner} todo={todo} />
+    </li>
+  );
+};
+
+interface ThreadPlanProps {
+  /** Owns the polite count announcement; render it on only one copy. */
+  announce?: boolean;
+  byId: Map<string, Participant>;
+  onOpenSession: OpenSession;
+  /** Pinned copy only: scrolls the inline card into view. */
+  onShowInThread?: () => void;
+  ref?: Ref<HTMLElement>;
+  todos: ThreadTodo[];
+  /** Inline sits in the timeline, open; pinned floats above the composer, collapsed. */
+  variant: "inline" | "pinned";
+}
+
+/** True while any step is pending or in progress. */
+export const hasOpenTodos = (todos: ThreadTodo[]): boolean =>
+  todos.some(isOpenItem);
+
+export const ThreadPlan = ({
+  announce = false,
+  byId,
+  onOpenSession,
+  onShowInThread,
+  ref,
+  todos,
+  variant,
+}: ThreadPlanProps) => {
+  const pinned = variant === "pinned";
+  const { roles } = useAgentRoles();
+  const [open, setOpen] = useState(!pinned);
+
+  // Statuses as last committed: a row animates its check only when it flips
+  // to done while mounted, never on expand or first load.
+  const prevStatuses = useRef<Map<string, ThreadTodoStatus> | null>(null);
+  const justDone = new Set<string>();
+  for (const todo of todos) {
+    const before = prevStatuses.current?.get(todo.id);
+    if (before !== undefined && before !== "done" && todo.status === "done") {
+      justDone.add(todo.id);
+    }
+  }
+  useEffect(() => {
+    prevStatuses.current = new Map(todos.map((todo) => [todo.id, todo.status]));
+  }, [todos]);
+
+  const counted = todos.filter((todo) => todo.status !== "cancelled");
+  if (todos.length === 0) {
+    return null;
+  }
+  const done = counted.filter((todo) => todo.status === "done").length;
+  const total = counted.length;
+  const current =
+    todos.find((todo) => todo.status === "in_progress") ??
+    todos.find((todo) => todo.status === "pending");
+  const owners = stackOwners(todos, byId, roles);
+  const ownersText =
+    owners.length > 0
+      ? `, owners: ${owners.map((owner) => owner.label).join(", ")}`
+      : "";
+  const summary = `${done} of ${total} steps done`;
+  const hasCount = total > 0;
+  const triggerSummary = `Plan, ${hasCount ? summary : "no active steps"}${
+    current ? `, current: ${current.title}` : ""
+  }${ownersText}`;
+
+  return (
+    <section
+      aria-label={pinned ? "Pinned plan" : "Plan"}
+      className={cn(pinned && "animate-rise-in mb-2")}
+      ref={ref}
+    >
+      {announce ? (
+        <span aria-live="polite" className="sr-only">
+          {hasCount ? summary : ""}
+        </span>
+      ) : null}
+      <Collapsible
+        className="bg-card overflow-hidden rounded-xl border"
+        onOpenChange={setOpen}
+        open={open}
+      >
+        <div className="flex items-center">
+          <CollapsibleTrigger asChild>
+            <button
+              className="hover:bg-surface-2 flex h-9 min-w-0 flex-1 items-center gap-2.5 px-3.5 text-left transition-colors"
+              type="button"
+            >
+              <ListChecksIcon
+                aria-hidden="true"
+                className="text-fg-3 size-3.5"
+                strokeWidth={1.8}
+              />
+              <span className="text-sm font-semibold">Plan</span>
+              {open ? (
+                <span className="flex-1" />
+              ) : (
+                <span className="text-fg-2 min-w-0 flex-1 truncate text-sm">
+                  {current?.title}
+                </span>
+              )}
+              <OwnerStack owners={owners} />
+              <span className="sr-only">{triggerSummary}</span>
+              {hasCount ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="bg-surface-3 flex h-1.5 w-24 gap-0.5 overflow-hidden rounded-full max-sm:hidden"
+                  >
+                    {counted.map((todo) => (
+                      <span
+                        className={cn(
+                          "flex-1 transition-colors",
+                          segmentTone[todo.status]
+                        )}
+                        key={todo.id}
+                      />
+                    ))}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="text-fg-2 text-xs tabular-nums"
+                  >
+                    {done}/{total}
+                  </span>
+                </>
+              ) : null}
+              <ChevronRightIcon
+                aria-hidden="true"
+                className={cn(
+                  "text-fg-3 size-3.5 transition-transform",
+                  open && "rotate-90"
+                )}
+                strokeWidth={1.8}
+              />
+            </button>
+          </CollapsibleTrigger>
+          {onShowInThread ? (
+            <Button
+              className="mr-2 shrink-0"
+              onClick={onShowInThread}
+              size="sm"
+              variant="ghost"
+            >
+              Show in thread
+            </Button>
+          ) : null}
+        </div>
+        <CollapsibleContent>
+          <ol className="max-h-[min(264px,40vh)] overflow-y-auto">
+            {todos.map((todo) => (
+              <PlanRow
+                byId={byId}
+                justDone={justDone.has(todo.id)}
+                key={todo.id}
+                onOpenSession={onOpenSession}
+                roles={roles}
+                todo={todo}
+              />
+            ))}
+          </ol>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+};

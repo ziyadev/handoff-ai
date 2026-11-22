@@ -22,6 +22,7 @@ import type {
   ThreadDetail,
   ThreadLink,
   ThreadStatus,
+  ThreadTodo,
 } from "#/lib/thread-types.ts";
 import type { SessionView, ThreadBundle } from "#/lib/threads.ts";
 import {
@@ -468,6 +469,9 @@ export const useThreadState = (key: string) => {
   const { data: liveRows } = useQuery(
     convexQuery(api.threads.liveFor, threadId ? { threadId } : "skip")
   );
+  const { data: todoRows } = useQuery(
+    convexQuery(api.threadTodos.list, threadId ? { threadId } : "skip")
+  );
   const { data: orchestrators } = useQuery(orchestratorsQuery);
   const { data: models } = useQuery(orchestratorModelsQuery);
   const threadSessions = useThreadSessions(threadId);
@@ -710,6 +714,8 @@ export const useThreadState = (key: string) => {
     status,
     thread,
     threadId,
+    /** The orchestrator's plan, in order. */
+    todos: (todoRows ?? EMPTY_ROWS) as ThreadTodo[],
   };
 };
 

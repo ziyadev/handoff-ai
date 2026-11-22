@@ -1,8 +1,10 @@
 import type { LivePhase } from "./threadModel";
 import {
-  checkOrchestratorMessage,
   clipLine,
+  messageLength,
+  ORCHESTRATOR_MESSAGE_MAX,
   THREAD_STATUS_LABELS,
+  URL_CHARS,
 } from "./threadModel";
 
 // Live progress of an orchestrator turn (`agentLive` rows, agentLive.ts): what the lead or
@@ -49,6 +51,8 @@ export const QUIET_TOOLS: ReadonlySet<string> = new Set(["wait"]);
 
 const HANDLE_MAX = 40;
 const LEADING_AT = /^@+/u;
+/** A thread key safe to show in a live label ("HND-12"). */
+const THREAD_KEY_LABEL = /^HND-\d{1,9}$/u;
 const UNSAFE_HANDLE_CHARS = /[^\w.-]/gu;
 const GITHUB_REF =
   /^https?:\/\/github\.com\/[^/]+\/(?<repo>[^/]+)\/(?:pull|issues)\/(?<n>\d+)/u;
@@ -120,6 +124,16 @@ export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
       );
     case "note_decision":
       return tool("Noting a decision");
+    case "update_todos":
+      return tool("Updating the plan");
+    case "search_threads":
+      return tool("Searching past threads");
+    case "read_thread": {
+      const key = field(input, "thread").trim().toUpperCase();
+      return tool(
+        THREAD_KEY_LABEL.test(key) ? `Reading ${key}` : "Reading a past thread"
+      );
+    }
     case "handoff_search_tools":
       return tool("Looking up workspace tools");
     case "handoff_call":
@@ -544,25 +558,71 @@ export interface DraftChunk {
   type: string;
 }
 
-/** A draft as people may see it: "" unless it could post as a message. */
-const shownDraft = (draft: string): string => {
-  if (!draft.trim()) {
-    return "";
+const ELLIPSIS = "\u2026";
+const URL_IN_TEXT = /https?:\/\/\S+/gu;
+/** A URL still streaming in at the end: "h", "htt", "https:/"... */
+const PARTIAL_URL_END = /(?<=^|\s)h(?:t(?:t(?:ps?(?::\/{0,2})?)?)?)?$/u;
+
+/**
+ * Where to cut `text` so its start counts at most `room` toward the message
+ * cap (each URL as URL_CHARS, like messageLength); a URL is never cut in half.
+ */
+const cutAtCount = (text: string, room: number): number => {
+  let counted = 0;
+  let index = 0;
+  for (const match of text.matchAll(URL_IN_TEXT)) {
+    const plain = match.index - index;
+    if (counted + plain > room) {
+      return index + room - counted;
+    }
+    counted += plain;
+    if (counted + URL_CHARS > room) {
+      return match.index;
+    }
+    counted += URL_CHARS;
+    index = match.index + match[0].length;
   }
-  try {
-    return checkOrchestratorMessage(draft);
-  } catch {
-    return "";
+  const end = Math.min(text.length, index + room - counted);
+  // Not inside a URL that hasn't fully arrived either.
+  const partial = PARTIAL_URL_END.exec(text.slice(index));
+  const partialAt = partial ? index + partial.index : text.length;
+  return end > partialAt && end < text.length ? partialAt : end;
+};
+
+/**
+ * The longest start of `text` that still fits the message cap with an
+ * ellipsis after it. Drafts only grow at the end, so the cut stays put while
+ * the rest streams in.
+ */
+const frozenAtLimit = (text: string): string => {
+  const room = ORCHESTRATOR_MESSAGE_MAX - ELLIPSIS.length;
+  return clipDraft(text, cutAtCount(text, room)).trimEnd();
+};
+
+/**
+ * A draft as people may see it, with light checks only (partial text is
+ * often not a valid message yet): trimmed, "" when blank, and past the
+ * message cap frozen at the cap with a trailing ellipsis, so it never blinks
+ * out mid-stream.
+ */
+export const shownDraft = (draft: string): string => {
+  const trimmed = draft.trim();
+  if (!trimmed || messageLength(trimmed) <= ORCHESTRATOR_MESSAGE_MAX) {
+    return trimmed;
   }
+  return `${frozenAtLimit(trimmed)}${ELLIPSIS}`;
 };
 
 /**
  * Turns a model stream's chunks into the turn's draft reply: the partial
  * `text` of a `post_message` call (tool-input-start / tool-input-delta), or
- * else the step's plain text (text-delta) for the trailing-text path. Each
- * step (start-step) starts a fresh draft. `canShow` false (the turn already
- * posted or reported) keeps it empty; `onWriting` runs when a post_message
- * call starts streaming.
+ * else plain text (text-delta) for the trailing-text path. A draft stays up
+ * across steps until new text replaces it, so a refused post_message keeps
+ * its bubble and the retry shows as a rewrite; once a post_message body was
+ * shown this turn, plain text never replaces it. Posting the message (or
+ * the turn ending) clears it. `canShow` false (the turn already posted or
+ * reported) keeps it empty; `onWriting` runs when a post_message call starts
+ * streaming.
  */
 export const createDraftCapture = (options: {
   canShow: () => boolean;
@@ -572,22 +632,49 @@ export const createDraftCapture = (options: {
   const { reporter } = options;
   const inputs = new Map<string, string>();
   let text = "";
-  const show = (draft: string) => {
-    reporter.set(options.canShow() ? shownDraft(draft) : "");
+  let postShown = false;
+  // A draft past the cap, kept as first cut so it never shrinks (one per
+  // source: "text" or a post_message call id).
+  let frozen: { draft: string; source: string } | undefined;
+  /** Shows `draft`; a blank one keeps what is up until real text arrives. */
+  const show = (draft: string, source: string) => {
+    if (!options.canShow()) {
+      reporter.set("");
+      return;
+    }
+    if (frozen?.source === source) {
+      return;
+    }
+    const shown = shownDraft(draft);
+    if (!shown) {
+      return;
+    }
+    if (messageLength(draft.trim()) > ORCHESTRATOR_MESSAGE_MAX) {
+      frozen = { draft: shown, source };
+    }
+    reporter.set(shown);
   };
   const startStep = () => {
     inputs.clear();
     text = "";
-    if (options.canShow()) {
-      reporter.open();
+    frozen = undefined;
+    if (!options.canShow()) {
+      reporter.set("");
+      return;
     }
-    reporter.set("");
+    reporter.open();
+    // Narration from the last step ("I'll send this to the fixer") goes; a
+    // refused post_message body stays until its retry replaces it.
+    if (!postShown) {
+      reporter.set("");
+    }
   };
   const addText = (delta: string | undefined) => {
-    // Text after a post_message started in this step never replaces it.
-    if (inputs.size === 0 && delta) {
+    // Plain text never replaces a post_message body (this step's or a
+    // refused one's from an earlier step).
+    if (inputs.size === 0 && !postShown && delta) {
       text += delta;
-      show(text);
+      show(text, "text");
     }
   };
   const startInput = (id: string | undefined, toolName: string | undefined) => {
@@ -604,8 +691,9 @@ export const createDraftCapture = (options: {
     const next = `${json}${delta ?? ""}`;
     inputs.set(id, next);
     const body = partialJsonStringField(next, "text");
-    if (body !== undefined) {
-      show(body);
+    if (body?.trim()) {
+      postShown = true;
+      show(body, id);
     }
   };
   return (chunk: DraftChunk) => {
