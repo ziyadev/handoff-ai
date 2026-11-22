@@ -123,10 +123,12 @@ import type * as signalVendors_vercelSetup from "../signalVendors/vercelSetup.js
 import type * as signalVendors_webhook from "../signalVendors/webhook.js";
 import type * as signals from "../signals.js";
 import type * as teamAccess from "../teamAccess.js";
+import type * as teamActivity from "../teamActivity.js";
 import type * as teamCleanup from "../teamCleanup.js";
 import type * as teamModel from "../teamModel.js";
 import type * as teamSeed from "../teamSeed.js";
 import type * as threadAccess from "../threadAccess.js";
+import type * as threadBoard from "../threadBoard.js";
 import type * as threadCi from "../threadCi.js";
 import type * as threadCiPoll from "../threadCiPoll.js";
 import type * as threadCleanup from "../threadCleanup.js";
@@ -271,10 +273,12 @@ declare const fullApi: ApiFromModules<{
   "signalVendors/webhook": typeof signalVendors_webhook;
   signals: typeof signals;
   teamAccess: typeof teamAccess;
+  teamActivity: typeof teamActivity;
   teamCleanup: typeof teamCleanup;
   teamModel: typeof teamModel;
   teamSeed: typeof teamSeed;
   threadAccess: typeof threadAccess;
+  threadBoard: typeof threadBoard;
   threadCi: typeof threadCi;
   threadCiPoll: typeof threadCiPoll;
   threadCleanup: typeof threadCleanup;

@@ -1,6 +1,7 @@
 import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import { harnessIdValidator } from "./harnessProtocol";
+import type { Severity } from "./signalModel";
 import { signalSourceKindValidator } from "./signalModel";
 
 // Shared model for threads (docs/threads-runtime-design.md): the thread, its
@@ -72,6 +73,73 @@ export const THREAD_STATUS_LABELS: Record<ThreadStatus, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
+
+/**
+ * Thread priority, Linear's scale: urgent > high > medium > low, and `none`
+ * (not triaged). People set it (threads.setPriority, the composer); a thread
+ * opened from a signal starts at its severity's priority
+ * (priorityForSeverity). The orchestrator never sets it. Stored without
+ * `none`: an unset `threads.priority` is `none`, so the board index can walk
+ * one level at a time (BOARD_PRIORITY_ORDER).
+ */
+export const THREAD_PRIORITIES = [
+  "urgent",
+  "high",
+  "medium",
+  "low",
+  "none",
+] as const;
+export type ThreadPriority = (typeof THREAD_PRIORITIES)[number];
+export const threadPriorityValidator = v.union(
+  v.literal("urgent"),
+  v.literal("high"),
+  v.literal("medium"),
+  v.literal("low"),
+  v.literal("none")
+);
+/** What `threads.priority` stores (`none` = unset). */
+export const storedPriorityValidator = v.union(
+  v.literal("urgent"),
+  v.literal("high"),
+  v.literal("medium"),
+  v.literal("low")
+);
+export type StoredPriority = Infer<typeof storedPriorityValidator>;
+export const THREAD_PRIORITY_LABELS: Record<ThreadPriority, string> = {
+  urgent: "Urgent",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  none: "No priority",
+};
+/** Stored value of a priority (`none` -> unset). */
+export const storedPriority = (
+  priority: ThreadPriority
+): StoredPriority | undefined => (priority === "none" ? undefined : priority);
+/** Board order within a column: highest first, unset (`none`) last. */
+export const BOARD_PRIORITY_ORDER: readonly (StoredPriority | undefined)[] = [
+  "urgent",
+  "high",
+  "medium",
+  "low",
+  undefined,
+];
+
+/** A signal's default thread priority from its severity. */
+export const PRIORITY_FOR_SEVERITY: Record<Severity, StoredPriority> = {
+  critical: "urgent",
+  high: "high",
+  medium: "medium",
+  low: "low",
+  info: "low",
+};
+
+/** Statuses that close a thread (its `closedAt` is set). */
+export const CLOSED_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
+  "done",
+  "failed",
+  "cancelled",
+]);
 
 export const attentionValidator = v.union(
   v.literal("none"),
@@ -187,6 +255,16 @@ export const threadFields = {
   todoSeq: v.optional(v.number()),
   /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
+  /** Unset = `none` (THREAD_PRIORITIES). */
+  priority: v.optional(storedPriorityValidator),
+  /**
+   * Plan progress for cards (threadTodos.ts syncPlanCounts): items marked
+   * done, and items not cancelled. Unset = no plan yet.
+   */
+  planDone: v.optional(v.number()),
+  planTotal: v.optional(v.number()),
+  /** When it last moved to done / failed / cancelled; unset while open. */
+  closedAt: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

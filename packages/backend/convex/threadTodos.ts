@@ -20,7 +20,9 @@ import {
 // `update_todos` (write) and `delegate` links items to the worker
 // (linkTodos); people read it above the composer (list). Kept off the thread
 // doc and out of the timeline so plan edits don't re-run threads.get or add
-// activity rows. Must not import threadOps.ts (threadOps imports this).
+// activity rows; only the done / total counts are copied onto the thread
+// for board cards (syncPlanCounts). Must not import threadOps.ts (threadOps
+// imports this).
 
 const WHITESPACE_RUN = /\s+/gu;
 /** Role slugs named in the unknown-assignee error. */
@@ -48,6 +50,36 @@ const planCounts = (rows: Doc<"threadTodos">[]): PlanCounts => ({
   cancelled: rows.filter((row) => row.status === "cancelled").length,
   total: rows.length,
 });
+
+/** The thread's card counts for these plan rows (syncPlanCounts). */
+export const planCountFields = (
+  rows: Doc<"threadTodos">[]
+): { planDone: number; planTotal: number } => {
+  const plan = planCounts(rows);
+  return { planDone: plan.done, planTotal: plan.total - plan.cancelled };
+};
+
+/**
+ * Keeps the card counts on the thread (`planDone` / `planTotal`: done items
+ * and items not cancelled) in step with the plan, so the board doesn't read
+ * every thread's plan. Patches only when a count changed, so most plan
+ * edits don't touch the thread doc.
+ */
+const syncPlanCounts = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  rows: Doc<"threadTodos">[]
+): Promise<void> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return;
+  }
+  const { planDone, planTotal } = planCountFields(rows);
+  if (thread.planDone === planDone && thread.planTotal === planTotal) {
+    return;
+  }
+  await ctx.db.patch("threads", threadId, { planDone, planTotal });
+};
 
 /**
  * Timeline anchors for the plan: "plan-started" when it goes from no open
@@ -416,6 +448,7 @@ export const write = internalMutation({
       await replacePlan(ctx, rows, listed);
     }
     const after = await listTodoRows(ctx, threadId);
+    await syncPlanCounts(ctx, threadId, after);
     await announcePlanChange(ctx, thread, rows, after, replace === true);
     return {
       todos: after.map((row) => ({
@@ -489,12 +522,9 @@ export const linkTodos = async (
   const thread =
     unique.length > 0 ? await ctx.db.get("threads", threadId) : null;
   if (thread) {
-    await announcePlanChange(
-      ctx,
-      thread,
-      rows,
-      await listTodoRows(ctx, threadId)
-    );
+    const after = await listTodoRows(ctx, threadId);
+    await syncPlanCounts(ctx, threadId, after);
+    await announcePlanChange(ctx, thread, rows, after);
   }
   return { linked: unique.map((row) => todoId(row.seq)), stillOpen, unknown };
 };
@@ -531,12 +561,9 @@ const cancelOpenTodos = async (
         })
       )
   );
-  await announcePlanChange(
-    ctx,
-    thread,
-    rows,
-    await listTodoRows(ctx, threadId)
-  );
+  const after = await listTodoRows(ctx, threadId);
+  await syncPlanCounts(ctx, threadId, after);
+  await announcePlanChange(ctx, thread, rows, after);
 };
 
 /**

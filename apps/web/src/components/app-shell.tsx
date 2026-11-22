@@ -62,7 +62,7 @@ import { useAppearance } from "#/lib/appearance.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { usePreferences } from "#/lib/preferences.ts";
 import { isLive, useSessionDetail } from "#/lib/sessions.ts";
-import { useOrchestratorBySlug } from "#/lib/team.ts";
+import { useAgentRoles, useOrchestratorBySlug } from "#/lib/team.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { keyFromParam, workspaceSessionsQuery } from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
@@ -103,6 +103,8 @@ const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
 const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
 // An orchestrator detail page gets "Orchestrators / Security".
 const ORCHESTRATOR_PATH = /^\/orchestrators\/(?<slug>[^/]+)/u;
+// An agent role's teammate page gets "Agent roles / Fixer".
+const AGENT_PATH = /^\/agents\/(?<slug>[^/]+)/u;
 
 const crumbTitle = (pathname: string, threadId: string | undefined) => {
   if (threadId !== undefined) {
@@ -132,11 +134,16 @@ const TopBreadcrumbs = () => {
   const { orchestrator, isPending: orchestratorPending } =
     useOrchestratorBySlug(orchestratorSlug ?? "");
   const inOrchestrator = orchestratorSlug !== undefined;
-  const title =
-    session?.agent ??
-    (inOrchestrator
-      ? orchestratorCrumb(orchestrator?.name, orchestratorPending)
-      : crumbTitle(pathname, threadId));
+  const roleSlug = AGENT_PATH.exec(pathname)?.groups?.slug;
+  const inRole = roleSlug !== undefined;
+  const { roles, isPending: rolesPending } = useAgentRoles();
+  const roleName = roles.find((role) => role.slug === roleSlug)?.name;
+  let title = session?.agent ?? crumbTitle(pathname, threadId);
+  if (inOrchestrator) {
+    title = orchestratorCrumb(orchestrator?.name, orchestratorPending);
+  } else if (inRole) {
+    title = orchestratorCrumb(roleName, rolesPending);
+  }
   const { workspace } = useActiveWorkspace();
 
   return (
@@ -163,6 +170,16 @@ const TopBreadcrumbs = () => {
             <BreadcrumbItem className="max-sm:hidden">
               <BreadcrumbLink asChild>
                 <Link to="/orchestrators">Orchestrators</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
+        {inRole ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link to="/agents">Agent roles</Link>
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="max-sm:hidden" />

@@ -418,6 +418,8 @@ export interface ThreadDetail {
   key: string;
   opened: string;
   participants: Participant[];
+  /** Linear-style priority (`none` = not triaged). */
+  priority: "urgent" | "high" | "medium" | "low" | "none";
   repo: string;
   source: {
     /** Brand mark in the header; matches the signal card. */

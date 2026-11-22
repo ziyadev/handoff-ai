@@ -1,9 +1,13 @@
-// The thread list (api.threads.list, live): tabs split it by list status,
-// search and the source / repo filters narrow it.
+// /threads: a board (default; components/threads/board) or the list
+// (api.threads.list, live, split by status tabs). Search and the source /
+// repo filters narrow both.
 
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import {
   CircleAlertIcon,
+  KanbanIcon,
+  ListIcon,
   MessagesSquareIcon,
   PlusIcon,
   SearchIcon,
@@ -12,8 +16,13 @@ import {
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { StatusIcon } from "#/components/status-icon.tsx";
+import type { BoardFilters } from "#/components/threads/board/board-model.ts";
+import { BoardView } from "#/components/threads/board/board-view.tsx";
+import type { ThreadsViewMode } from "#/components/threads/board/view-preference.ts";
 import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
+import type { NewThreadStatus } from "#/components/threads/new-thread-dialog.tsx";
 import { NewThreadDialog } from "#/components/threads/new-thread-dialog.tsx";
 import {
   SourceIcon,
@@ -30,6 +39,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
+import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type {
   ThreadListItem,
   ThreadListStatus,
@@ -161,6 +173,41 @@ const RepoFilter = ({
   );
 };
 
+const ViewSwitch = ({
+  onChange,
+  value,
+}: {
+  onChange: (view: ThreadsViewMode) => void;
+  value: ThreadsViewMode;
+}) => {
+  const change = useCallback(
+    (next: string) => {
+      if (next === "board" || next === "list") {
+        onChange(next);
+      }
+    },
+    [onChange]
+  );
+  return (
+    <ToggleGroup
+      aria-label="View"
+      className="ml-auto"
+      onValueChange={change}
+      type="single"
+      value={value}
+    >
+      <ToggleGroupItem aria-label="Board view" value="board">
+        <KanbanIcon />
+        <span className="max-sm:hidden">Board</span>
+      </ToggleGroupItem>
+      <ToggleGroupItem aria-label="List view" value="list">
+        <ListIcon />
+        <span className="max-sm:hidden">List</span>
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+};
+
 const EMPTY_LIST: ThreadListItem[] = [];
 
 /** The workspace's threads as list rows (live). */
@@ -181,8 +228,28 @@ export const useThreadListItems = () => {
   return { threads, isPending: data === undefined && !isError, isError };
 };
 
-export const ThreadsView = () => {
+interface ThreadsViewProps {
+  onViewChange: (view: ThreadsViewMode) => void;
+  view: ThreadsViewMode;
+}
+
+export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   const { threads, isPending, isError } = useThreadListItems();
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [addStatus, setAddStatus] = useState<NewThreadStatus | null>(null);
+  const closeAdd = useCallback((open: boolean) => {
+    if (!open) {
+      setAddStatus(null);
+    }
+  }, []);
+  const toggleCancelled = useCallback(
+    () => setShowCancelled((current) => !current),
+    []
+  );
+  const add = useCallback((status: ThreadStatus) => {
+    setAddStatus(status === "backlog" ? "backlog" : "todo");
+  }, []);
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<string>(ALL);
@@ -197,6 +264,7 @@ export const ThreadsView = () => {
     setSource(ALL);
     setRepo(ALL);
     setTab("all");
+    setShowCancelled(false);
   }, []);
 
   // Search and the source/repo filters narrow the set; tabs split it.
@@ -231,8 +299,35 @@ export const ThreadsView = () => {
   }));
   const visible = filtered.filter((thread) => inTab(thread, tab));
 
+  // The board filters on the server where it can (repository id, source
+  // kind) and on the client for the rest (search, "No repository").
+  const repositoryId = overview?.repositories.find(
+    (item) => item.fullName === repo
+  )?._id as Id<"repositories"> | undefined;
+  const pickedSource = sources.find((item) => item === source);
+  const boardFilters = useMemo<BoardFilters>(
+    () => ({
+      repo: repo === ALL ? undefined : repo,
+      repositoryId,
+      search: query,
+      source: pickedSource,
+    }),
+    [pickedSource, query, repo, repositoryId]
+  );
+
+  // The board's columns load on their own; it only gives way to the
+  // "No threads yet" state.
+  const noThreads = !(isPending || isError) && threads.length === 0;
   let body: ReactNode;
-  if (isPending) {
+  if (view === "board" && !noThreads) {
+    body = (
+      <BoardView
+        filters={boardFilters}
+        onAdd={add}
+        showCancelled={showCancelled}
+      />
+    );
+  } else if (isPending) {
     body = <ThreadListSkeleton />;
   } else if (isError) {
     body = (
@@ -280,12 +375,14 @@ export const ThreadsView = () => {
 
   return (
     <div className="flex flex-col gap-3">
-      <FilterTabs
-        label="Thread status"
-        onChange={setTab}
-        options={tabs}
-        value={tab}
-      />
+      {view === "list" ? (
+        <FilterTabs
+          label="Thread status"
+          onChange={setTab}
+          options={tabs}
+          value={tab}
+        />
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 max-sm:basis-full sm:max-w-[320px]">
           <SearchIcon
@@ -303,8 +400,26 @@ export const ThreadsView = () => {
         </div>
         <SourceFilter onChange={setSource} sources={sources} value={source} />
         <RepoFilter onChange={setRepo} repos={repos} value={repo} />
+        {view === "board" ? (
+          <Button
+            aria-pressed={showCancelled}
+            className="aria-pressed:border-brand-line aria-pressed:bg-brand-soft aria-pressed:text-foreground"
+            onClick={toggleCancelled}
+            size="sm"
+            variant="secondary"
+          >
+            <StatusIcon status="cancelled" />
+            Cancelled
+          </Button>
+        ) : null}
+        <ViewSwitch onChange={onViewChange} value={view} />
       </div>
       {body}
+      <NewThreadDialog
+        initialStatus={addStatus ?? "todo"}
+        onOpenChange={closeAdd}
+        open={addStatus !== null}
+      />
     </div>
   );
 };

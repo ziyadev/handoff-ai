@@ -23,6 +23,7 @@ import type { LinkKind, LinkProvider, WakePayload } from "./threadModel";
 import {
   agentStatusValidator,
   clipLine,
+  PRIORITY_FOR_SEVERITY,
   TITLE_MAX,
   threadKey,
   userKey,
@@ -131,9 +132,9 @@ const wakePayloadOf = (signal: Doc<"signals">): WakePayload => {
 };
 
 /**
- * Opens the signal's thread (status `todo`) with its `signal` activity and
- * source link, marks the signal dispatched and wakes the orchestrator with
- * the signal and the rule. Returns the existing thread when there is one.
+ * Opens the signal's thread (status `todo`, priority from the signal's
+ * severity) with its `signal` activity and source link, marks the signal
+ * dispatched and wakes the orchestrator with the signal and the rule. Returns the existing thread when there is one.
  */
 export const openThreadForSignal = async (
   ctx: MutationCtx,
@@ -154,6 +155,8 @@ export const openThreadForSignal = async (
     organizationId: signal.organizationId,
     title: clipLine(signal.title, TITLE_MAX),
     status: "todo",
+    // People own priority; the signal's severity is only the starting point.
+    priority: PRIORITY_FOR_SEVERITY[signal.severity],
     source: {
       kind: signal.source,
       signalId: signal._id,

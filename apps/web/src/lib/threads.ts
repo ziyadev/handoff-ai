@@ -159,8 +159,9 @@ export const sourceLabel: Record<ThreadSource, string> = {
   manual: "Manual",
 };
 
-/** List-level state; "needs-you" is work blocked on a human. */
+/** List-level state; "needs-you" is work blocked on a human, "backlog" is parked. */
 export type ThreadListStatus =
+  | "backlog"
   | "running"
   | "needs-you"
   | "review"
@@ -170,6 +171,7 @@ export type ThreadListStatus =
   | "cancelled";
 
 export const listStatusLabel: Record<ThreadListStatus, string> = {
+  backlog: "Backlog",
   running: "Running",
   "needs-you": "Needs you",
   review: "In review",
@@ -181,6 +183,7 @@ export const listStatusLabel: Record<ThreadListStatus, string> = {
 
 /** Glyph for the DESIGN.md 2.3 status icon. */
 export const listStatusGlyph: Record<ThreadListStatus, ThreadStatus> = {
+  backlog: "backlog",
   running: "progress",
   "needs-you": "progress",
   review: "review",
@@ -191,7 +194,7 @@ export const listStatusGlyph: Record<ThreadListStatus, ThreadStatus> = {
 };
 
 const statusToList: Record<ThreadStatus, ThreadListStatus> = {
-  backlog: "queued",
+  backlog: "backlog",
   todo: "queued",
   progress: "running",
   review: "review",
@@ -634,6 +637,7 @@ export interface ThreadListItem {
   involvesViewer?: boolean;
   key: string;
   lastUpdate?: { authorKey: string; text: string };
+  priority: ThreadListRow["priority"];
   repo: string;
   source: ThreadSource;
   sourceRef?: string;
@@ -680,6 +684,7 @@ export const toListItem = (row: ThreadListRow): ThreadListItem => ({
   createdBy: row.createdBy,
   involvesViewer: row.involvesViewer,
   lastUpdate: row.lastUpdate,
+  priority: row.priority,
   updatedAt: row.updatedAt,
 });
 

@@ -11,6 +11,8 @@ import { TeamAvatar } from "#/components/agent-roles/role-parts.tsx";
 import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
 import { AppPage } from "#/components/app-page.tsx";
 import { LogoTile } from "#/components/brand/logo.tsx";
+import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
+import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { seo } from "#/lib/seo.ts";
@@ -29,7 +31,7 @@ import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
-export const Route = createFileRoute("/_app/agents")({
+export const Route = createFileRoute("/_app/agents/")({
   // `?role=<slug>` opens the role sheet (deep-linkable); `?role=new` creates
   // one, and `&owner=<orchestrator slug>` puts it on that orchestrator's team.
   validateSearch: z.object({
@@ -109,14 +111,17 @@ const TeamGroup = ({
   orchestrator,
   roles,
   offset,
+  working,
 }: {
   canManage: boolean;
   lastRuns: Map<string, RoleLastRun>;
   offset: number;
   orchestrator: OrchestratorView;
   roles: AgentRoleView[];
+  working: ReadonlyMap<string, WorkingAgent[]>;
 }) => {
   const headingId = `team-${orchestrator.slug}`;
+  const workingCount = roles.filter((role) => working.has(role._id)).length;
   return (
     <section aria-labelledby={headingId} className="mb-7 last:mb-0">
       <div className="group mb-2.5 flex items-center gap-2">
@@ -125,6 +130,15 @@ const TeamGroup = ({
           {orchestrator.name}'s team
         </h2>
         <span className="text-fg-3 text-xs tabular-nums">{roles.length}</span>
+        {workingCount > 0 ? (
+          <span className="text-fg-2 inline-flex items-center gap-1.5 text-xs tabular-nums">
+            <span
+              aria-hidden="true"
+              className="bg-st-progress size-1.5 rounded-full motion-safe:animate-pulse"
+            />
+            {workingCount} working
+          </span>
+        ) : null}
         {orchestrator.isLead ? (
           <span className="text-fg-3 text-xs max-sm:hidden">
             · Lead, on every thread
@@ -172,6 +186,7 @@ const TeamGroup = ({
               key={role._id}
               lastRun={lastRuns.get(role._id)}
               role={role}
+              working={working.get(role._id)}
             />
           ))}
         </div>
@@ -231,6 +246,7 @@ function AgentRolesPage() {
   const { roles, isPending: rolesPending } = useAgentRoles();
   const canManage = useCanManageTeam();
   const { sessions } = useWorkspaceSessions();
+  const { byRole } = useWorkingNow();
   const now = useNow();
   const lastRuns = useMemo(() => lastRunByRole(sessions, now), [sessions, now]);
   const isPending = orchestratorsPending || rolesPending;
@@ -276,6 +292,7 @@ function AgentRolesPage() {
             offset={group.offset}
             orchestrator={group.orchestrator}
             roles={group.roles}
+            working={byRole}
           />
         ))
       )}

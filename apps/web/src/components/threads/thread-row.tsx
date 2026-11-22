@@ -11,6 +11,7 @@ import {
   MessageBody,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
+import { PriorityIcon } from "#/components/threads/priority.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useNow } from "#/lib/signals.ts";
@@ -182,6 +183,10 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2 text-base max-sm:items-start">
+            <PriorityIcon
+              className="max-sm:mt-[3px]"
+              priority={thread.priority}
+            />
             <StatusIcon
               className="max-sm:mt-[3px]"
               status={listStatusGlyph[thread.status]}

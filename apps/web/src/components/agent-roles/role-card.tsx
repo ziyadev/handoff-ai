@@ -9,6 +9,8 @@ import {
   PermissionBadge,
 } from "#/components/agent-roles/role-parts.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
+import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
+import { WorkingLine } from "#/components/teammates/working-line.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { AgentRoleView } from "#/lib/team-types.ts";
@@ -16,21 +18,24 @@ import type { AgentRoleView } from "#/lib/team-types.ts";
 const MAX_STAGGER = 8;
 const STAGGER_MS = 30;
 
-/** DESIGN.md 5.6 project card, as a link that opens the role sheet. */
 /** The role's most recent run in any thread. */
 export interface RoleLastRun {
   ago: string;
   threadKey: string;
 }
 
+/** DESIGN.md 5.6 project card, as a link to the role's teammate page. */
 export const RoleCard = ({
   role,
   index,
   lastRun,
+  working,
 }: {
   index: number;
   lastRun?: RoleLastRun;
   role: AgentRoleView;
+  /** The role's agents working right now (teamActivity.workingNow). */
+  working?: readonly WorkingAgent[];
 }) => (
   <Link
     className={cn(
@@ -38,10 +43,9 @@ export const RoleCard = ({
       "hover:border-border-strong hover:-translate-y-0.5 hover:shadow-[0_4px_12px_-6px_rgba(0,0,0,.1)]",
       "focus-visible:border-ring focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
     )}
-    resetScroll={false}
-    search={{ role: role.slug }}
+    params={{ roleSlug: role.slug }}
     style={{ animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms` }}
-    to="/agents"
+    to="/agents/$roleSlug"
   >
     <div className="flex items-start gap-3">
       <RoleAvatar role={role} />
@@ -62,11 +66,15 @@ export const RoleCard = ({
       </span>
     </div>
     <div className="border-divider text-fg-3 mt-auto flex gap-2.5 border-t pt-2.5 text-xs">
-      <span className="truncate">
-        {lastRun
-          ? `Last run ${lastRun.ago} · ${lastRun.threadKey}`
-          : "No runs yet"}
-      </span>
+      {working && working.length > 0 ? (
+        <WorkingLine agents={working} />
+      ) : (
+        <span className="truncate">
+          {lastRun
+            ? `Idle · last run ${lastRun.ago} · ${lastRun.threadKey}`
+            : "Idle · no runs yet"}
+        </span>
+      )}
       <span className="ml-auto tabular-nums">
         {role.budgetPerSessionUsd > 0
           ? `Up to ${formatUsd(role.budgetPerSessionUsd)} / session`

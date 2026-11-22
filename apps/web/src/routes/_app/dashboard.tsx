@@ -1,9 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AppPage } from "#/components/app-page.tsx";
 import { GettingStartedCard } from "#/components/home/getting-started-card.tsx";
-import type { ComposerHandle } from "#/components/home/handoff-composer.tsx";
+import type {
+  ComposerHandle,
+  ComposerPreset,
+} from "#/components/home/handoff-composer.tsx";
 import { HandoffComposer } from "#/components/home/handoff-composer.tsx";
 import { HarnessAlert } from "#/components/home/harness-alert.tsx";
 import { HomeSummary } from "#/components/home/home-summary.tsx";
@@ -29,11 +38,30 @@ import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 interface HomeSearch {
   /** Set by "New thread" (`C`, + New, sidebar, palette) to focus the composer. */
   compose?: 1;
+  /** With `compose`: preselect this orchestrator (slug), e.g. "Hand off work". */
+  orchestrator?: string;
+  /** With `compose`: preselect the orchestrator that owns this role (slug). */
+  role?: string;
 }
 
+const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+
+const slugParam = (value: unknown): string | undefined =>
+  typeof value === "string" && SLUG.test(value) ? value : undefined;
+
 export const Route = createFileRoute("/_app/dashboard")({
-  validateSearch: (search: Record<string, unknown>): HomeSearch =>
-    search.compose === 1 || search.compose === "1" ? { compose: 1 } : {},
+  validateSearch: (search: Record<string, unknown>): HomeSearch => {
+    if (!(search.compose === 1 || search.compose === "1")) {
+      return {};
+    }
+    const orchestrator = slugParam(search.orchestrator);
+    const role = slugParam(search.role);
+    return {
+      compose: 1,
+      ...(orchestrator ? { orchestrator } : {}),
+      ...(role ? { role } : {}),
+    };
+  },
   head: () => ({ meta: seo({ title: "Home" }) }),
   // The composer's role gate and the setup steps read these; preload them so
   // Home paints without a permission flash.
@@ -132,7 +160,8 @@ function HomePage() {
   );
   const user = useCurrentUser();
   const [firstName] = user.name.split(" ");
-  const { compose } = Route.useSearch();
+  const { compose, orchestrator, role } = Route.useSearch();
+  const [preset, setPreset] = useState<ComposerPreset>();
   const navigate = Route.useNavigate();
   const composerRef = useRef<ComposerHandle | null>(null);
   const [prefs, patchPrefs] = useHomePreferences();
@@ -143,14 +172,18 @@ function HomePage() {
     [patchPrefs]
   );
 
-  // "New thread" lands here with ?compose=1: focus, then drop the param so a
-  // second `C` (or a reload) behaves the same.
+  // "New thread" lands here with ?compose=1: focus, then drop the params so a
+  // second `C` (or a reload) behaves the same. A teammate's "Hand off work"
+  // adds `orchestrator` / `role`, which the composer preselects.
   useEffect(() => {
     if (compose) {
+      if (orchestrator || role) {
+        setPreset({ orchestrator, role });
+      }
       composerRef.current?.focus();
       navigate({ search: {}, replace: true });
     }
-  }, [compose, navigate]);
+  }, [compose, navigate, orchestrator, role]);
 
   const needsYou = useNeedsYou();
   const threads = useLiveThreads();
@@ -192,7 +225,7 @@ function HomePage() {
     >
       <div className="animate-rise-in relative z-10 [animation-delay:35ms]">
         <HarnessAlert broken={harness.items} />
-        <HandoffComposer handle={composerRef} />
+        <HandoffComposer handle={composerRef} preset={preset} />
       </div>
       <div className="mt-4 flex flex-col gap-4">
         {showSetup ? (

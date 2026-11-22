@@ -10,6 +10,7 @@ import {
   OrchestratorCardsSkeleton,
   SpecialistCard,
 } from "#/components/orchestrator/orchestrator-cards.tsx";
+import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { seo } from "#/lib/seo.ts";
 import {
@@ -49,6 +50,7 @@ function OrchestratorsPage() {
   const canManage = useCanManageTeam();
   const { orchestrators, isPending } = useOrchestrators();
   const { roles } = useAgentRoles();
+  const { byOrchestrator } = useWorkingNow();
   // The list comes back in position order with the lead first.
   const lead = orchestrators.find((item) => item.isLead);
   const specialists = orchestrators.filter((item) => !item.isLead);
@@ -82,7 +84,12 @@ function OrchestratorsPage() {
           {lead ? (
             <section aria-label="Lead orchestrator" className="mb-7">
               <GroupHeading title="Lead" />
-              <LeadCard lead={lead} roles={roles} specialists={specialists} />
+              <LeadCard
+                lead={lead}
+                roles={roles}
+                specialists={specialists}
+                working={byOrchestrator.get(lead._id)}
+              />
             </section>
           ) : null}
 
@@ -95,6 +102,7 @@ function OrchestratorsPage() {
                   key={specialist._id}
                   orchestrator={specialist}
                   roles={roles}
+                  working={byOrchestrator.get(specialist._id)}
                 />
               ))}
               {canManage ? (

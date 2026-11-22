@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
+  ActivityIcon,
   CircleAlertIcon,
   EllipsisIcon,
   EyeIcon,
@@ -8,12 +9,14 @@ import {
   PauseCircleIcon,
   PauseIcon,
   PlayIcon,
+  Settings2Icon,
   Trash2Icon,
   WorkflowIcon,
 } from "lucide-react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { FormField } from "#/components/agent-roles/edit-sheet.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
@@ -37,6 +40,13 @@ import type { UnsavedBar } from "#/components/orchestrator/triage-rules.tsx";
 import { TriageRules } from "#/components/orchestrator/triage-rules.tsx";
 import type { OrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
 import { useOrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
+import { OrchestratorActivity } from "#/components/teammates/orchestrator-activity.tsx";
+import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
+import {
+  HandOffButton,
+  TeammateHeader,
+  WorkingBadge,
+} from "#/components/teammates/teammate-header.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import {
   AlertDialog,
@@ -60,6 +70,12 @@ import {
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "#/components/ui/tabs.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
 import { recentDecisionsQuery } from "#/lib/orchestrator-decisions.ts";
 import { seo } from "#/lib/seo.ts";
@@ -82,11 +98,16 @@ import type {
   OrchestratorId,
   OrchestratorView,
 } from "#/lib/team-types.ts";
+import { orchestratorModelsQuery } from "#/lib/threads.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
 // The param is the orchestrator's slug ("handoff" is the lead). Edits stay in
 // a local draft (use-orchestrator-draft.ts) until saved to Convex.
 export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
+  // `?tab=settings` opens the configuration; the default tab is Activity.
+  validateSearch: z.object({
+    tab: z.enum(["activity", "settings"]).optional().catch(undefined),
+  }),
   loader: async ({ context, params }) => {
     const [orchestrator] = await Promise.all([
       context.queryClient.ensureQueryData(
@@ -189,17 +210,17 @@ const ActivityAside = ({
 }: {
   orchestratorId: OrchestratorId;
 }) => (
-  <aside
-    aria-labelledby="activity"
-    className="wide:sticky wide:top-4 bg-card rounded-xl border"
+  <section
+    aria-labelledby="recent-decisions"
+    className="bg-card rounded-xl border"
   >
     <div className="flex items-center gap-2 px-3.5 pt-3 pb-1">
-      <h2 className="text-base font-semibold" id="activity">
+      <h2 className="text-base font-semibold" id="recent-decisions">
         Recent decisions
       </h2>
     </div>
     <DecisionsBody orchestratorId={orchestratorId} />
-  </aside>
+  </section>
 );
 
 const ArchiveDialog = ({
@@ -699,13 +720,16 @@ const subtitleFor = (orchestrator: OrchestratorDetail) =>
 
 const HeaderActions = ({
   orchestrator,
+  canManage,
   dirty,
   saving,
+  showSave,
   onDiscard,
   onSave,
   onTogglePause,
   onArchive,
 }: {
+  canManage: boolean;
   dirty: boolean;
   onArchive: () => void;
   onDiscard: () => void;
@@ -713,26 +737,68 @@ const HeaderActions = ({
   onTogglePause: () => void;
   orchestrator: OrchestratorDetail;
   saving: boolean;
+  /** Save / Discard: on the Settings tab, or while edits are unsaved. */
+  showSave: boolean;
 }) => (
-  <div className="ml-auto flex gap-1.5 max-sm:w-full">
-    {dirty ? (
+  <>
+    <HandOffButton label={`Hand work to ${orchestrator.name} from Home`} />
+    {canManage && showSave && dirty ? (
       <Button disabled={saving} onClick={onDiscard} variant="ghost">
         Discard
       </Button>
     ) : null}
-    <Button disabled={!dirty || saving} onClick={onSave}>
-      {saving ? "Saving…" : "Save changes"}
-    </Button>
-    <SpecialistMenu
-      onArchive={onArchive}
-      onTogglePause={onTogglePause}
-      orchestrator={orchestrator}
-    />
-  </div>
+    {canManage && showSave ? (
+      <Button disabled={!dirty || saving} onClick={onSave}>
+        {saving ? "Saving…" : "Save changes"}
+      </Button>
+    ) : null}
+    {canManage ? (
+      <SpecialistMenu
+        onArchive={onArchive}
+        onTogglePause={onTogglePause}
+        orchestrator={orchestrator}
+      />
+    ) : null}
+  </>
 );
+
+type DetailTab = "activity" | "settings";
+
+const isDetailTab = (value: string): value is DetailTab =>
+  value === "activity" || value === "settings";
+
+const TAB_TRIGGER =
+  "text-fg-2 hover:text-foreground data-[state=active]:text-foreground h-9 flex-none rounded-none px-2.5 text-sm font-medium group-data-[orientation=horizontal]/tabs:after:-bottom-px group-data-[orientation=horizontal]/tabs:after:inset-x-2 after:rounded-full";
+
+/** The orchestrator's model as the catalog names it. */
+const useModelLabel = (modelId: string) => {
+  const { data: models } = useQuery(orchestratorModelsQuery);
+  return models?.find((model) => model.id === modelId)?.label ?? modelId;
+};
 
 function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
   const navigate = useNavigate();
+  const { tab: tabParam } = Route.useSearch();
+  const tab: DetailTab = tabParam ?? "activity";
+  const { byOrchestrator } = useWorkingNow();
+  const modelLabel = useModelLabel(saved.modelId);
+  const onTab = useCallback(
+    (value: string) => {
+      if (!isDetailTab(value)) {
+        return;
+      }
+      navigate({
+        to: ".",
+        search: (prev) => ({
+          ...prev,
+          tab: value === "activity" ? undefined : value,
+        }),
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [navigate]
+  );
   const canManage = useCanManageTeam();
   const readOnly = !canManage;
   const archive = useArchiveOrchestrator();
@@ -764,24 +830,10 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
   }, [archive, navigate, saved]);
 
   const header = (
-    <div className="mb-5 flex flex-wrap items-start gap-3">
-      <OrchestratorAvatar
-        className="mt-0.5"
-        corner
-        icon={saved.icon}
-        isLead={saved.isLead}
-        size={36}
-      />
-      <div className="min-w-0 flex-1 basis-[280px]">
-        <h1 className="flex flex-wrap items-center gap-2 text-2xl leading-[1.2] font-semibold tracking-[-0.022em] text-balance max-sm:text-xl">
-          {saved.name}
-          {saved.isLead ? <LeadBadge /> : null}
-          <OrchestratorStatusBadge status={saved.status} />
-        </h1>
-        <p className="text-fg-2 mt-1 text-base">{subtitleFor(saved)}</p>
-      </div>
-      {readOnly ? null : (
+    <TeammateHeader
+      actions={
         <HeaderActions
+          canManage={canManage}
           dirty={dirty}
           onArchive={askArchive}
           onDiscard={discard}
@@ -789,9 +841,32 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
           onTogglePause={toggleStatus}
           orchestrator={saved}
           saving={saving}
+          showSave={tab === "settings" || dirty}
         />
-      )}
-    </div>
+      }
+      avatar={
+        <OrchestratorAvatar
+          corner
+          icon={saved.icon}
+          isLead={saved.isLead}
+          size={36}
+        />
+      }
+      badges={
+        <>
+          {saved.isLead ? <LeadBadge /> : null}
+          <OrchestratorStatusBadge status={saved.status} />
+          <WorkingBadge agents={byOrchestrator.get(saved._id)} />
+        </>
+      }
+      meta={[
+        saved.isLead ? "Lead orchestrator" : "Specialist orchestrator",
+        modelLabel,
+        `${saved.roleCount} ${saved.roleCount === 1 ? "role" : "roles"} on its team`,
+      ]}
+      name={saved.name}
+      subtitle={subtitleFor(saved)}
+    />
   );
   const sectionProps: SectionProps = {
     draft,
@@ -804,15 +879,6 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
 
   return (
     <DetailPage header={header}>
-      {readOnly ? (
-        <Alert className="mb-5" variant="info">
-          <EyeIcon />
-          <AlertDescription className="text-foreground">
-            You can view this orchestrator. Changing it needs the “Manage agents
-            and orchestrators” permission.
-          </AlertDescription>
-        </Alert>
-      ) : null}
       {saved.status === "paused" ? (
         <Alert className="mb-5" variant="warn">
           <PauseCircleIcon />
@@ -832,16 +898,44 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-x-8 gap-y-10">
-        <div className="min-w-0">
+      <Tabs className="gap-5" onValueChange={onTab} value={tab}>
+        <TabsList
+          aria-label={`${saved.name} views`}
+          className="h-auto w-full scrollbar-none justify-start gap-0.5 overflow-x-auto rounded-none border-b p-0 group-data-[orientation=horizontal]/tabs:h-auto"
+          variant="line"
+        >
+          <TabsTrigger className={TAB_TRIGGER} value="activity">
+            <ActivityIcon />
+            Activity
+          </TabsTrigger>
+          <TabsTrigger className={TAB_TRIGGER} value="settings">
+            <Settings2Icon />
+            Settings
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="activity">
+          <OrchestratorActivity
+            aside={<ActivityAside orchestratorId={saved._id} />}
+            orchestratorId={saved._id}
+          />
+        </TabsContent>
+        <TabsContent className="max-w-[808px] min-w-0" value="settings">
+          {readOnly ? (
+            <Alert className="mb-5" variant="info">
+              <EyeIcon />
+              <AlertDescription className="text-foreground">
+                You can view this orchestrator. Changing it needs the “Manage
+                agents and orchestrators” permission.
+              </AlertDescription>
+            </Alert>
+          ) : null}
           {saved.isLead ? (
             <LeadSections {...sectionProps} />
           ) : (
             <SpecialistSections {...sectionProps} />
           )}
-        </div>
-        <ActivityAside orchestratorId={saved._id} />
-      </div>
+        </TabsContent>
+      </Tabs>
       {saved.isLead ? null : (
         <ArchiveDialog
           name={saved.name}

@@ -119,6 +119,7 @@ const toDetail = (
     },
     opened: formatOpened(thread.createdAt, now),
     participants,
+    priority: thread.priority ?? "none",
     repo: thread.repoFullName ?? NO_REPO,
     source: {
       icon: thread.source.kind,

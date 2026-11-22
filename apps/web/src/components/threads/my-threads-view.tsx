@@ -33,6 +33,12 @@ const GROUPS: Group[] = [
     statuses: ["running", "queued"],
   },
   {
+    id: "backlog",
+    title: "Backlog",
+    glyph: "backlog",
+    statuses: ["backlog"],
+  },
+  {
     id: "done",
     title: "Recently done",
     glyph: "done",

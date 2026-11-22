@@ -77,6 +77,7 @@ import {
   agentDisplayName,
   approvalChangeValidator,
   approvalPurposeValidator,
+  CLOSED_THREAD_STATUSES,
   checkOrchestratorMessage,
   clipLine,
   DECISION_KEY_MAX,
@@ -217,7 +218,11 @@ const moveToProgress = async (
   if (thread.status === "progress") {
     return;
   }
-  await ctx.db.patch("threads", thread._id, { status: "progress" });
+  // Reopening a closed thread: it isn't closed any more.
+  await ctx.db.patch("threads", thread._id, {
+    status: "progress",
+    closedAt: undefined,
+  });
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "status",
@@ -1117,7 +1122,10 @@ export const finishWorkspaceChange = internalMutation({
   },
 });
 
-/** Sets the thread's status with a `status` event (no-op when unchanged). */
+/**
+ * Sets the thread's status with a `status` event (no-op when unchanged).
+ * Closing it stamps `closedAt`; reopening clears it.
+ */
 export const setThreadStatus = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
@@ -1127,7 +1135,10 @@ export const setThreadStatus = async (
   if (thread.status === status) {
     return false;
   }
-  await ctx.db.patch("threads", thread._id, { status });
+  await ctx.db.patch("threads", thread._id, {
+    status,
+    closedAt: CLOSED_THREAD_STATUSES.has(status) ? Date.now() : undefined,
+  });
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "status",

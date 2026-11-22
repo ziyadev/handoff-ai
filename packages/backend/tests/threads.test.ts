@@ -1695,6 +1695,8 @@ describe("signal dispatch", () => {
     const [created] = rows("threads");
     expect(created).toMatchObject({
       status: "todo",
+      // Severity high -> priority high (PRIORITY_FOR_SEVERITY).
+      priority: "high",
       repositoryId: shopId,
       repoFullName: "acme/shop",
       source: { kind: "sentry", signalId, issueKey: "SHOP-4F2" },
@@ -1815,6 +1817,15 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
 
   const agent = (key: string) =>
     rows("threadAgents").find((row) => row.key === key);
+
+  test("delegating on a closed thread reopens it and clears closedAt", async () => {
+    const { threadId, delegate } = await setup();
+    await run(threads.setStatus, { threadId, status: "cancelled" });
+    expect(typeof thread(threadId).closedAt).toBe("number");
+    await delegate();
+    expect(thread(threadId).status).toBe("progress");
+    expect(thread(threadId).closedAt).toBeUndefined();
+  });
 
   test("catalog ids map to each CLI; unknown ones run on the harness default", () => {
     expect(harnessModels.cliModelFor("claude-code", "claude-sonnet-5-5")).toBe(

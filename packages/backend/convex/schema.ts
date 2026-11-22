@@ -72,6 +72,14 @@ export default defineSchema({
       "status",
       "updatedAt",
     ])
+    // Board columns (threads.boardColumn): one priority level at a time,
+    // newest first within it.
+    .index("by_organizationId_and_status_and_priority_and_updatedAt", [
+      "organizationId",
+      "status",
+      "priority",
+      "updatedAt",
+    ])
     // Cross-thread search (threadSearch.ts) over every thread's title.
     .searchIndex("search_title", {
       searchField: "title",
@@ -83,7 +91,15 @@ export default defineSchema({
   threadAgents: defineTable(threadAgentFields)
     .index("by_threadId_and_key", ["threadId", "key"])
     // Threads an orchestrator joined, newest first (orchestratorDecisions.ts).
-    .index("by_orchestratorId_and_kind", ["orchestratorId", "kind"]),
+    .index("by_orchestratorId_and_kind", ["orchestratorId", "kind"])
+    // An orchestrator's active threads (teamActivity.orchestratorActivity).
+    .index("by_orchestratorId_and_kind_and_status", [
+      "orchestratorId",
+      "kind",
+      "status",
+    ])
+    // Agents working right now in a workspace (teamActivity.workingNow).
+    .index("by_organizationId_and_status", ["organizationId", "status"]),
   // Orchestrators' live progress during a turn (agentLive.ts).
   agentLive: defineTable(agentLiveFields)
     .index("by_threadId_and_agentKey", ["threadId", "agentKey"])
@@ -124,7 +140,16 @@ export default defineSchema({
     // Newest ended sessions of a thread ("Repeated failures", inboxNotify.ts).
     .index("by_threadId_and_endedAt", ["threadId", "endedAt"])
     .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
-    .index("by_branch", ["branch"]),
+    .index("by_branch", ["branch"])
+    // A role's ended runs, newest last (teamActivity.roleActivity Recent /
+    // roleStats).
+    .index("by_roleId_and_endedAt", ["roleId", "endedAt"])
+    // A role's open sessions by state, newest started last (Now).
+    .index("by_roleId_and_state_and_startedAt", [
+      "roleId",
+      "state",
+      "startedAt",
+    ]),
   sessionItems: defineTable(sessionItemValidator).index(
     "by_sessionId_and_seq",
     ["sessionId", "seq"]

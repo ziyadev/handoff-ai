@@ -14,6 +14,7 @@ import { seedMatchFor } from "./teamSeed";
 import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
 import { MAX_HUMAN_USERS, MAX_TIMELINE } from "./threadModel";
 import { orchestratorDefaultMode } from "./threadPermissions";
+import { listTodoRows, planCountFields } from "./threadTodos";
 
 // Data migrations for app tables (component tables, e.g. Better Auth's, are
 // owned by their components). Usage: README "Migrations".
@@ -203,6 +204,20 @@ export const clearSeededOrchestratorCaps = migrations.define({
   },
 });
 
+// Board cards: backfill `planDone` / `planTotal` (threadTodos.ts
+// syncPlanCounts keeps them current) on threads that have a plan. Threads
+// without plan items stay unset (read as 0/0).
+export const threadPlanCounts = migrations.define({
+  table: "threads",
+  migrateOne: async (ctx, doc) => {
+    if (doc.planTotal !== undefined) {
+      return;
+    }
+    const rows = await listTodoRows(ctx, doc._id);
+    return rows.length > 0 ? planCountFields(rows) : undefined;
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -214,4 +229,5 @@ export const runAll = migrations.runner([
   internal.migrations.orchestratorAutonomyToMode,
   internal.migrations.clearSeededRoleBudgets,
   internal.migrations.clearSeededOrchestratorCaps,
+  internal.migrations.threadPlanCounts,
 ]);

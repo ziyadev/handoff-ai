@@ -9,7 +9,7 @@ import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissio
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { InfoIcon, SendHorizontalIcon } from "lucide-react";
+import { ArchiveIcon, InfoIcon, SendHorizontalIcon } from "lucide-react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -19,6 +19,7 @@ import type {
 } from "react";
 import {
   useCallback,
+  useEffect,
   useId,
   useImperativeHandle,
   useMemo,
@@ -40,6 +41,7 @@ import {
   ComposerSubmit,
   ComposerTextarea,
   ComposerTrayChip,
+  keepFocus,
 } from "#/components/composer/composer-frame.tsx";
 import type {
   Effort,
@@ -59,7 +61,11 @@ import { EntityPicker } from "#/components/home/entity-picker.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import type { NewThreadStatus } from "#/components/threads/new-thread-dialog.tsx";
+import type { ThreadPriority } from "#/components/threads/priority.tsx";
+import { PriorityPicker } from "#/components/threads/priority.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import {
   Sheet,
   SheetContent,
@@ -68,10 +74,15 @@ import {
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "#/components/ui/tooltip.tsx";
 import { useHomePreferences } from "#/lib/home-preferences.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import { useOrchestrators } from "#/lib/team.ts";
+import { useAgentRoles, useOrchestrators } from "#/lib/team.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
 import type { OrchestratorModelOption, ThreadListRow } from "#/lib/threads.ts";
 import {
@@ -84,6 +95,14 @@ import {
   toListStatus,
 } from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
+
+/** A target picked from a link (`/dashboard?compose=1&orchestrator=<slug>`). */
+export interface ComposerPreset {
+  /** Orchestrator slug (the lead or a specialist that takes hand-offs). */
+  orchestrator?: string;
+  /** Agent role slug: preselects the orchestrator that owns the role. */
+  role?: string;
+}
 
 export interface ComposerHandle {
   /** Scrolls the composer into view and focuses it (opens the sheet on phones). */
@@ -128,7 +147,10 @@ interface HandOffPick {
   orchestrator: OrchestratorView | undefined;
   /** Picked in the composer; undefined = the lead's default mode. */
   permissionMode: PermissionMode | undefined;
+  priority: ThreadPriority;
   repositoryId: string;
+  /** `backlog` parks the thread: nobody is woken until it moves out. */
+  status: NewThreadStatus;
 }
 
 /**
@@ -144,7 +166,15 @@ const threadArgs = (
 ) => {
   const trimmed = text.trim();
   const title = titleFrom(trimmed);
-  const { effort, model, orchestrator, permissionMode, repositoryId } = pick;
+  const {
+    effort,
+    model,
+    orchestrator,
+    permissionMode,
+    priority,
+    repositoryId,
+    status,
+  } = pick;
   return {
     title,
     brief: trimmed === title ? "" : trimmed,
@@ -157,6 +187,8 @@ const threadArgs = (
     effort: model?.supportsEffort ? effort : undefined,
     permissionMode,
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+    status,
+    priority,
   };
 };
 
@@ -255,12 +287,14 @@ interface ComposerState {
   permissionMode: PermissionMode;
   /** True when a mode was picked (the thread overrides the default). */
   permissionModeOverridden: boolean;
+  priority: ThreadPriority;
   projectId: string;
   sending: boolean;
   setAgentId: (id: string) => void;
   setEffort: (effort: Effort) => void;
   setModelId: (id: string) => void;
   setPermissionMode: (mode: PermissionMode | null) => void;
+  setPriority: (priority: ThreadPriority) => void;
   setProjectId: (id: string) => void;
   setText: (text: string) => void;
   text: string;
@@ -272,6 +306,7 @@ interface ComposerFormProps extends ComposerState {
   onFocusComposer: () => void;
   onHandOff: () => void;
   onLeave?: () => void;
+  onSaveToBacklog: () => void;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -371,6 +406,46 @@ const OrchestratorPicker = ({
   );
 };
 
+const BACKLOG_NEEDS_LEAD =
+  "Backlog threads start with the lead. Pick the lead, or hand it off now.";
+
+/**
+ * Parks the thread in Backlog instead of handing it off. A specialist can't
+ * take a backlog thread (the backend refuses), so it's off while one is picked.
+ */
+const BacklogButton = ({
+  disabled,
+  needsLead,
+  onClick,
+}: {
+  disabled: boolean;
+  needsLead: boolean;
+  onClick: () => void;
+}) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      {/* The span keeps the tooltip on hover while the button is disabled. */}
+      <span className="inline-flex">
+        <Button
+          disabled={disabled || needsLead}
+          onClick={onClick}
+          onMouseDown={keepFocus}
+          size="sm"
+          variant="ghost"
+        >
+          <ArchiveIcon />
+          <span className="max-md:sr-only">Save to backlog</span>
+        </Button>
+      </span>
+    </TooltipTrigger>
+    <TooltipContent>
+      {needsLead
+        ? BACKLOG_NEEDS_LEAD
+        : "Park it in Backlog; nobody starts until it moves out"}
+    </TooltipContent>
+  </Tooltip>
+);
+
 // The hero composer (DESIGN.md 12 Composer): the shared elevated card. The
 // card holds what defines the task (text, repository, orchestrator, send); the
 // docked footer strip holds secondary settings (permission mode, model) and
@@ -388,14 +463,17 @@ const ComposerForm = ({
   onFocusComposer,
   onHandOff,
   onLeave,
+  onSaveToBacklog,
   permissionMode,
   permissionModeOverridden,
+  priority,
   projectId,
   sending,
   setAgentId,
   setEffort,
   setModelId,
   setPermissionMode,
+  setPriority,
   setProjectId,
   setText,
   text,
@@ -643,9 +721,21 @@ const ComposerForm = ({
             onChange={setAgentId}
             value={agentId}
           />
+          <PriorityPicker
+            onChange={setPriority}
+            onMouseDown={keepFocus}
+            value={priority}
+          />
           <ComposerSubmit
             action={handOffLabel.toLowerCase()}
             disabled={!hasText || sending || filesBlock}
+            hint={
+              <BacklogButton
+                disabled={!hasText || sending || filesBlock}
+                needsLead={orchestrator !== undefined && !orchestrator.isLead}
+                onClick={onSaveToBacklog}
+              />
+            }
             label={sendLabel}
             loading={sending}
             onClick={onHandOff}
@@ -672,6 +762,7 @@ const ComposerForm = ({
 interface MobileComposerProps extends ComposerState {
   onHandOff: () => void;
   onOpenChange: (open: boolean) => void;
+  onSaveToBacklog: () => void;
   open: boolean;
 }
 
@@ -681,6 +772,7 @@ const MobileComposer = ({
   open,
   onOpenChange,
   onHandOff,
+  onSaveToBacklog,
   ...state
 }: MobileComposerProps) => {
   const openSheet = useCallback(() => onOpenChange(true), [onOpenChange]);
@@ -720,6 +812,7 @@ const MobileComposer = ({
             onFocusComposer={openSheet}
             onHandOff={onHandOff}
             onLeave={closeSheet}
+            onSaveToBacklog={onSaveToBacklog}
           />
         </SheetContent>
       </Sheet>
@@ -749,11 +842,58 @@ const useComposerData = (): ComposerData => {
   };
 };
 
+/**
+ * The orchestrator id a preset points at: the named one, or the role's owner.
+ * Undefined when it isn't a hand-off target (then the current pick stays).
+ */
+const presetTarget = (
+  preset: ComposerPreset,
+  targets: readonly OrchestratorView[],
+  roles: ReturnType<typeof useAgentRoles>["roles"]
+): string | undefined => {
+  if (preset.orchestrator) {
+    return targets.find((item) => item.slug === preset.orchestrator)?._id;
+  }
+  const role = roles.find((item) => item.slug === preset.role);
+  return targets.find((item) => item._id === role?.orchestratorId)?._id;
+};
+
+/** Applies a link's preset once its orchestrators (and roles) have loaded. */
+const usePreset = (
+  preset: ComposerPreset | undefined,
+  data: ComposerData,
+  select: (id: string) => void
+) => {
+  const { roles, isPending: rolesPending } = useAgentRoles();
+  const applied = useRef<ComposerPreset | undefined>(undefined);
+  useEffect(() => {
+    const waiting =
+      data.orchestratorsPending || (preset?.role !== undefined && rolesPending);
+    if (!preset || applied.current === preset || waiting) {
+      return;
+    }
+    applied.current = preset;
+    const id = presetTarget(preset, data.orchestrators, roles);
+    if (id) {
+      select(id);
+    }
+  }, [
+    data.orchestrators,
+    data.orchestratorsPending,
+    preset,
+    roles,
+    rolesPending,
+    select,
+  ]);
+};
+
 interface HandoffComposerProps {
   handle?: Ref<ComposerHandle>;
+  /** Preselects an orchestrator (from `?compose=1&orchestrator=` / `&role=`). */
+  preset?: ComposerPreset;
 }
 
-export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
+export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   const { workspace } = useActiveWorkspace();
   const canCreate = useCan("thread:create");
   const navigate = useNavigate();
@@ -769,6 +909,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   const [effort, setEffort] = useState<Effort>(DEFAULT_REASONING_EFFORT);
   // Unset until picked: the thread then follows the lead's default mode.
   const [pickedMode, setPickedMode] = useState<PermissionMode>();
+  const [priority, setPriority] = useState<ThreadPriority>("none");
   const setPermissionMode = useCallback(
     (mode: PermissionMode | null) => setPickedMode(mode ?? undefined),
     []
@@ -806,6 +947,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     (id: string) => patchPrefs({ lastProjectId: id }),
     [patchPrefs]
   );
+  usePreset(preset, data, setAgentId);
   const setModelId = useCallback(
     (id: string) =>
       setModelByOrchestrator((current) => ({ ...current, [agentId]: id })),
@@ -824,68 +966,87 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
   useImperativeHandle(handle, () => ({ focus }), [focus]);
 
   // api.threads.create: the text becomes the title (+ brief), the picked
-  // orchestrator wakes to plan it, then we open the new thread. On failure
-  // the text stays so nothing is lost.
-  const handOff = useCallback(async () => {
-    if (
-      !text.trim() ||
-      sendingRef.current ||
-      attachments.uploading ||
-      attachments.failed
-    ) {
-      return;
-    }
-    sendingRef.current = true;
-    setSending(true);
-    let key: string;
-    try {
-      ({ key } = await create(
-        threadArgs(
-          text,
-          {
-            effort,
-            model: data.models.find((model) => model.id === modelId),
-            orchestrator,
-            permissionMode: pickedMode,
-            repositoryId: projectId,
-          },
-          attachments.attachmentIds
-        )
-      ));
-    } catch (error) {
-      toast.error(
-        threadErrorMessage(error, "Couldn't hand this off. Try again.")
-      );
-      return;
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-    setText("");
-    attachments.clear();
-    setSheetOpen(false);
-    toast.success(`Opened ${key}`, {
-      description: `${orchestrator?.name ?? "Handoff"} is planning the work.`,
-    });
-    await navigate({
-      to: "/threads/$threadId",
-      params: { threadId: threadParam(key) },
-    });
-  }, [
-    attachments,
-    create,
-    data.models,
-    effort,
-    modelId,
-    navigate,
-    orchestrator,
-    pickedMode,
-    projectId,
-    text,
-  ]);
+  // orchestrator wakes to plan it, then we open the new thread. "Save to
+  // backlog" parks it instead (nobody wakes) and stays here. On failure the
+  // text stays so nothing is lost.
+  const handOff = useCallback(
+    async (status: NewThreadStatus) => {
+      if (
+        !text.trim() ||
+        sendingRef.current ||
+        attachments.uploading ||
+        attachments.failed
+      ) {
+        return;
+      }
+      sendingRef.current = true;
+      setSending(true);
+      let key: string;
+      try {
+        ({ key } = await create(
+          threadArgs(
+            text,
+            {
+              effort,
+              model: data.models.find((model) => model.id === modelId),
+              orchestrator,
+              permissionMode: pickedMode,
+              priority,
+              repositoryId: projectId,
+              status,
+            },
+            attachments.attachmentIds
+          )
+        ));
+      } catch (error) {
+        toast.error(
+          threadErrorMessage(error, "Couldn't hand this off. Try again.")
+        );
+        return;
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
+      setText("");
+      setPriority("none");
+      attachments.clear();
+      setSheetOpen(false);
+      const target = {
+        to: "/threads/$threadId",
+        params: { threadId: threadParam(key) },
+      } as const;
+      if (status === "backlog") {
+        toast.success(`Saved ${key} to Backlog`, {
+          description: "Nobody starts on it until it moves out of Backlog.",
+          action: { label: "Open", onClick: () => navigate(target) },
+        });
+        return;
+      }
+      toast.success(`Opened ${key}`, {
+        description: `${orchestrator?.name ?? "Handoff"} is planning the work.`,
+      });
+      await navigate(target);
+    },
+    [
+      attachments,
+      create,
+      data.models,
+      effort,
+      modelId,
+      navigate,
+      orchestrator,
+      pickedMode,
+      priority,
+      projectId,
+      text,
+    ]
+  );
 
   const onHandOff = useCallback(() => {
-    handOff().catch(() => undefined);
+    handOff("todo").catch(() => undefined);
+  }, [handOff]);
+  const onSaveToBacklog = useCallback(() => {
+    handOff("backlog").catch(() => undefined);
   }, [handOff]);
 
   // Permissions arrive with the workspace; don't flash the role notice.
@@ -913,12 +1074,14 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
     modelId,
     permissionMode,
     permissionModeOverridden: pickedMode !== undefined,
+    priority,
     projectId,
     sending,
     setAgentId,
     setEffort,
     setModelId,
     setPermissionMode,
+    setPriority,
     setProjectId,
     setText,
     text,
@@ -932,6 +1095,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
           mode="inline"
           onFocusComposer={focus}
           onHandOff={onHandOff}
+          onSaveToBacklog={onSaveToBacklog}
           textareaRef={textareaRef}
         />
       </div>
@@ -939,6 +1103,7 @@ export const HandoffComposer = ({ handle }: HandoffComposerProps) => {
         {...state}
         onHandOff={onHandOff}
         onOpenChange={setSheetOpen}
+        onSaveToBacklog={onSaveToBacklog}
         open={sheetOpen}
       />
     </div>

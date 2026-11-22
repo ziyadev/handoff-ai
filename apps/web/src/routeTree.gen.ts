@@ -18,7 +18,6 @@ import { Route as authResetPasswordRouteImport } from './routes/(auth)/reset-pas
 import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
 import { Route as authSignUpRouteImport } from './routes/(auth)/sign-up'
 import { Route as authVerifyEmailRouteImport } from './routes/(auth)/verify-email'
-import { Route as AppAgentsRouteImport } from './routes/_app/agents'
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppHarnessesRouteImport } from './routes/_app/harnesses'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
@@ -30,6 +29,8 @@ import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSignalsRouteImport } from './routes/_app/signals'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
+import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
+import { Route as AppAgentsRoleSlugRouteImport } from './routes/_app/agents.$roleSlug'
 import { Route as AppOrchestratorsIndexRouteImport } from './routes/_app/orchestrators.index'
 import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_app/orchestrators.$orchestratorId'
 import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.index'
@@ -93,11 +94,6 @@ const authVerifyEmailRoute = authVerifyEmailRouteImport.update({
   path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppAgentsRoute = AppAgentsRouteImport.update({
-  id: '/agents',
-  path: '/agents',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppDashboardRoute = AppDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -152,6 +148,16 @@ const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
   id: '/invite/$invitationId',
   path: '/invite/$invitationId',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAgentsIndexRoute = AppAgentsIndexRouteImport.update({
+  id: '/agents/',
+  path: '/agents/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAgentsRoleSlugRoute = AppAgentsRoleSlugRouteImport.update({
+  id: '/agents/$roleSlug',
+  path: '/agents/$roleSlug',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppOrchestratorsIndexRoute = AppOrchestratorsIndexRouteImport.update({
   id: '/orchestrators/',
@@ -254,7 +260,6 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
   '/verify-email': typeof authVerifyEmailRoute
-  '/agents': typeof AppAgentsRoute
   '/dashboard': typeof AppDashboardRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
@@ -266,6 +271,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteWithChildren
   '/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
@@ -280,6 +286,7 @@ export interface FileRoutesByFullPath {
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/agents/': typeof AppAgentsIndexRoute
   '/orchestrators/': typeof AppOrchestratorsIndexRoute
   '/sessions/': typeof AppSessionsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -294,7 +301,6 @@ export interface FileRoutesByTo {
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
   '/verify-email': typeof authVerifyEmailRoute
-  '/agents': typeof AppAgentsRoute
   '/dashboard': typeof AppDashboardRoute
   '/harnesses': typeof AppHarnessesRoute
   '/inbox': typeof AppInboxRoute
@@ -305,6 +311,7 @@ export interface FileRoutesByTo {
   '/repositories': typeof AppRepositoriesRoute
   '/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
@@ -319,6 +326,7 @@ export interface FileRoutesByTo {
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/agents': typeof AppAgentsIndexRoute
   '/orchestrators': typeof AppOrchestratorsIndexRoute
   '/sessions': typeof AppSessionsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -335,7 +343,6 @@ export interface FileRoutesById {
   '/(auth)/sign-in': typeof authSignInRoute
   '/(auth)/sign-up': typeof authSignUpRoute
   '/(auth)/verify-email': typeof authVerifyEmailRoute
-  '/_app/agents': typeof AppAgentsRoute
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/harnesses': typeof AppHarnessesRoute
   '/_app/inbox': typeof AppInboxRoute
@@ -347,6 +354,7 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/signals': typeof AppSignalsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
+  '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
@@ -361,6 +369,7 @@ export interface FileRoutesById {
   '/_app/signals_/reveal': typeof AppSignalsRevealRoute
   '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/_app/agents/': typeof AppAgentsIndexRoute
   '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
   '/_app/sessions/': typeof AppSessionsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -377,7 +386,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/verify-email'
-    | '/agents'
     | '/dashboard'
     | '/harnesses'
     | '/inbox'
@@ -389,6 +397,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/signals'
     | '/invite/$invitationId'
+    | '/agents/$roleSlug'
     | '/orchestrators/$orchestratorId'
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
@@ -403,6 +412,7 @@ export interface FileRouteTypes {
     | '/signals/reveal'
     | '/threads/$threadId'
     | '/api/auth/$'
+    | '/agents/'
     | '/orchestrators/'
     | '/sessions/'
     | '/settings/'
@@ -417,7 +427,6 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/verify-email'
-    | '/agents'
     | '/dashboard'
     | '/harnesses'
     | '/inbox'
@@ -428,6 +437,7 @@ export interface FileRouteTypes {
     | '/repositories'
     | '/signals'
     | '/invite/$invitationId'
+    | '/agents/$roleSlug'
     | '/orchestrators/$orchestratorId'
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
@@ -442,6 +452,7 @@ export interface FileRouteTypes {
     | '/signals/reveal'
     | '/threads/$threadId'
     | '/api/auth/$'
+    | '/agents'
     | '/orchestrators'
     | '/sessions'
     | '/settings'
@@ -457,7 +468,6 @@ export interface FileRouteTypes {
     | '/(auth)/sign-in'
     | '/(auth)/sign-up'
     | '/(auth)/verify-email'
-    | '/_app/agents'
     | '/_app/dashboard'
     | '/_app/harnesses'
     | '/_app/inbox'
@@ -469,6 +479,7 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/signals'
     | '/invite/$invitationId'
+    | '/_app/agents/$roleSlug'
     | '/_app/orchestrators/$orchestratorId'
     | '/_app/sessions/$sessionId'
     | '/_app/settings/api-tokens'
@@ -483,6 +494,7 @@ export interface FileRouteTypes {
     | '/_app/signals_/reveal'
     | '/_app/threads/$threadId'
     | '/api/auth/$'
+    | '/_app/agents/'
     | '/_app/orchestrators/'
     | '/_app/sessions/'
     | '/_app/settings/'
@@ -568,13 +580,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof authVerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_app/agents': {
-      id: '/_app/agents'
-      path: '/agents'
-      fullPath: '/agents'
-      preLoaderRoute: typeof AppAgentsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/dashboard': {
       id: '/_app/dashboard'
       path: '/dashboard'
@@ -651,6 +656,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/invite/$invitationId'
       preLoaderRoute: typeof InviteInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/agents/': {
+      id: '/_app/agents/'
+      path: '/agents'
+      fullPath: '/agents/'
+      preLoaderRoute: typeof AppAgentsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/agents/$roleSlug': {
+      id: '/_app/agents/$roleSlug'
+      path: '/agents/$roleSlug'
+      fullPath: '/agents/$roleSlug'
+      preLoaderRoute: typeof AppAgentsRoleSlugRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/orchestrators/': {
       id: '/_app/orchestrators/'
@@ -812,7 +831,6 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
-  AppAgentsRoute: typeof AppAgentsRoute
   AppDashboardRoute: typeof AppDashboardRoute
   AppHarnessesRoute: typeof AppHarnessesRoute
   AppInboxRoute: typeof AppInboxRoute
@@ -823,17 +841,18 @@ interface AppRouteChildren {
   AppRepositoriesRoute: typeof AppRepositoriesRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppSignalsRoute: typeof AppSignalsRoute
+  AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
   AppSignalsRevealRoute: typeof AppSignalsRevealRoute
   AppThreadsThreadIdRoute: typeof AppThreadsThreadIdRoute
+  AppAgentsIndexRoute: typeof AppAgentsIndexRoute
   AppOrchestratorsIndexRoute: typeof AppOrchestratorsIndexRoute
   AppSessionsIndexRoute: typeof AppSessionsIndexRoute
   AppThreadsIndexRoute: typeof AppThreadsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
-  AppAgentsRoute: AppAgentsRoute,
   AppDashboardRoute: AppDashboardRoute,
   AppHarnessesRoute: AppHarnessesRoute,
   AppInboxRoute: AppInboxRoute,
@@ -844,10 +863,12 @@ const AppRouteChildren: AppRouteChildren = {
   AppRepositoriesRoute: AppRepositoriesRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppSignalsRoute: AppSignalsRoute,
+  AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,
   AppSignalsRevealRoute: AppSignalsRevealRoute,
   AppThreadsThreadIdRoute: AppThreadsThreadIdRoute,
+  AppAgentsIndexRoute: AppAgentsIndexRoute,
   AppOrchestratorsIndexRoute: AppOrchestratorsIndexRoute,
   AppSessionsIndexRoute: AppSessionsIndexRoute,
   AppThreadsIndexRoute: AppThreadsIndexRoute,

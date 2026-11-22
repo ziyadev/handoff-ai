@@ -12,6 +12,8 @@ import {
   OrchestratorStatusBadge,
   RoleStack,
 } from "#/components/orchestrator/orchestrator-parts.tsx";
+import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
+import { WorkingLine } from "#/components/teammates/working-line.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 
@@ -30,10 +32,13 @@ export const LeadCard = ({
   lead,
   roles,
   specialists,
+  working,
 }: {
   lead: OrchestratorView;
   roles: AgentRoleView[];
   specialists: OrchestratorView[];
+  /** The lead's agent rows working right now (teamActivity.workingNow). */
+  working?: readonly WorkingAgent[];
 }) => {
   const delegates = specialists.filter((item) => item.acceptsHandoffs);
   return (
@@ -57,7 +62,7 @@ export const LeadCard = ({
             </p>
           </div>
         </div>
-        <p className="text-fg-3 text-xs">No activity yet</p>
+        <WorkingLine agents={working} className="text-xs" />
       </div>
       <div className="border-divider text-fg-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-2.5 text-xs">
         <span className="inline-flex items-center gap-2">
@@ -121,10 +126,13 @@ export const SpecialistCard = ({
   orchestrator,
   roles,
   index,
+  working,
 }: {
   index: number;
   orchestrator: OrchestratorView;
   roles: AgentRoleView[];
+  /** Its agent rows working right now (teamActivity.workingNow). */
+  working?: readonly WorkingAgent[];
 }) => (
   <Link
     className={cn(CARD, "flex flex-col gap-3 p-3.5")}
@@ -160,7 +168,7 @@ export const SpecialistCard = ({
     <ScopeChips scope={orchestrator.scope} />
     <div className="border-divider text-fg-3 mt-auto flex items-center gap-2.5 border-t pt-2.5 text-xs">
       <RoleStack roles={teamOf(orchestrator, roles)} />
-      <span className="ml-auto whitespace-nowrap">No activity yet</span>
+      <WorkingLine agents={working} className="ml-auto" />
     </div>
   </Link>
 );

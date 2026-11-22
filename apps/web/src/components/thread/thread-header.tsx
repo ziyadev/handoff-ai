@@ -1,3 +1,4 @@
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { CheckIcon, ChevronDownIcon, UsersIcon } from "lucide-react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -6,7 +7,14 @@ import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { ThreadCost } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
+import type { ThreadPriority } from "#/components/threads/priority.tsx";
+import {
+  PriorityIcon,
+  PriorityPicker,
+  priorityLabel,
+} from "#/components/threads/priority.tsx";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
+import { useSetThreadPriority } from "#/components/threads/thread-writes.ts";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -183,6 +191,35 @@ const StatusControl = ({
   );
 };
 
+/** Priority pill + picker (`thread:create`); read-only badge otherwise. */
+const PriorityControl = ({
+  priority,
+  threadId,
+}: {
+  priority: ThreadPriority;
+  threadId: Id<"threads"> | undefined;
+}) => {
+  const canEdit = useCan("thread:create");
+  const setPriority = useSetThreadPriority();
+  const change = useCallback(
+    (next: ThreadPriority) => {
+      if (threadId) {
+        setPriority(threadId, next);
+      }
+    },
+    [setPriority, threadId]
+  );
+  if (!(canEdit && threadId)) {
+    return priority === "none" ? null : (
+      <Badge>
+        <PriorityIcon className="size-3" decorative priority={priority} />
+        {priorityLabel[priority]}
+      </Badge>
+    );
+  }
+  return <PriorityPicker onChange={change} value={priority} variant="pill" />;
+};
+
 const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
   const content = (
     <>
@@ -239,6 +276,7 @@ interface ThreadHeaderProps {
   onSetStatus: (status: ThreadStatus) => void;
   participants: Participant[];
   thread: ThreadDetail;
+  threadId?: Id<"threads">;
 }
 
 export const ThreadHeader = ({
@@ -246,6 +284,7 @@ export const ThreadHeader = ({
   participants,
   onOpenPanel,
   onSetStatus,
+  threadId,
 }: ThreadHeaderProps) => {
   const attention = threadAttention(thread, participants);
   return (
@@ -273,6 +312,7 @@ export const ThreadHeader = ({
           onSetStatus={onSetStatus}
           status={thread.status}
         />
+        <PriorityControl priority={thread.priority} threadId={threadId} />
         <SourceBadge source={thread.source} />
         <span className="text-fg-2 flex items-center gap-1.5 text-xs">
           <IntegrationIcon name="github" size={12} />

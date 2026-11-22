@@ -6,6 +6,12 @@ import { useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import type { ThreadPriority } from "#/components/threads/priority.tsx";
+import {
+  PRIORITIES,
+  PriorityIcon,
+  priorityLabel,
+} from "#/components/threads/priority.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Dialog,
@@ -34,9 +40,22 @@ const TEXTAREA_CLASS =
 /** Select value for "let Handoff pick" (the backend picks a prepared repo). */
 const AUTO_REPO = "auto";
 
+/** Where a new thread starts: `todo` wakes the lead, `backlog` parks it. */
+export type NewThreadStatus = "backlog" | "todo";
+
+const isPriority = (value: string): value is ThreadPriority =>
+  PRIORITIES.some((item) => item === value);
+
 // api.threads.create: the brief becomes the first message and the lead
-// orchestrator wakes to plan the work. Then we open the new thread.
-const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
+// orchestrator wakes to plan the work, then we open the new thread. "Save to
+// backlog" parks it instead: nobody is woken until it moves out of Backlog.
+const NewThreadForm = ({
+  initialStatus,
+  onDone,
+}: {
+  initialStatus: NewThreadStatus;
+  onDone: () => void;
+}) => {
   const navigate = useNavigate();
   const create = useMutation(api.threads.create);
   const canCreate = useCan("thread:create");
@@ -46,7 +65,13 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [repo, setRepo] = useState<string>(AUTO_REPO);
+  const [priority, setPriority] = useState<ThreadPriority>("none");
   const [saving, setSaving] = useState(false);
+  const changePriority = useCallback((value: string) => {
+    if (isPriority(value)) {
+      setPriority(value);
+    }
+  }, []);
 
   const changeTitle = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setTitle(event.target.value),
@@ -58,9 +83,8 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
   );
 
   const canSubmit = canCreate && title.trim().length > 0 && !saving;
-  const submit = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
+  const open = useCallback(
+    async (status: NewThreadStatus) => {
       if (!canSubmit) {
         return;
       }
@@ -71,15 +95,25 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
           brief: brief.trim(),
           repositoryId:
             repo === AUTO_REPO ? undefined : (repo as Id<"repositories">),
+          status,
+          priority,
         });
+        onDone();
+        const target = {
+          to: "/threads/$threadId",
+          params: { threadId: threadParam(key) },
+        } as const;
+        if (status === "backlog") {
+          toast.success(`Saved ${key} to Backlog`, {
+            description: "Nobody starts on it until it moves out of Backlog.",
+            action: { label: "Open", onClick: () => navigate(target) },
+          });
+          return;
+        }
         toast.success(`Opened ${key}`, {
           description: "Handoff is planning the work.",
         });
-        onDone();
-        await navigate({
-          to: "/threads/$threadId",
-          params: { threadId: threadParam(key) },
-        });
+        await navigate(target);
       } catch (error) {
         toast.error(
           threadErrorMessage(error, "Couldn't open the thread. Try again.")
@@ -87,8 +121,25 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
         setSaving(false);
       }
     },
-    [brief, canSubmit, create, navigate, onDone, repo, title]
+    [brief, canSubmit, create, navigate, onDone, priority, repo, title]
   );
+  // Enter submits the form with the primary choice.
+  const submit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      open(initialStatus).catch(() => undefined);
+    },
+    [initialStatus, open]
+  );
+  const other: NewThreadStatus =
+    initialStatus === "backlog" ? "todo" : "backlog";
+  const openOther = useCallback(() => {
+    open(other).catch(() => undefined);
+  }, [open, other]);
+  const primaryIdle =
+    initialStatus === "backlog" ? "Save to backlog" : "Open thread";
+  const primaryLabel = saving ? "Saving…" : primaryIdle;
+  const otherLabel = other === "backlog" ? "Save to backlog" : "Open now";
 
   const repoLabel =
     repositories.find((item) => item._id === repo)?.fullName ??
@@ -143,17 +194,45 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
           </FieldDescription>
         ) : null}
       </Field>
+      <Field>
+        <FieldLabel htmlFor="new-thread-priority">Priority</FieldLabel>
+        <Select onValueChange={changePriority} value={priority}>
+          <SelectTrigger className="w-full" id="new-thread-priority">
+            <SelectValue>
+              <PriorityIcon decorative priority={priority} />
+              {priorityLabel[priority]}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {PRIORITIES.map((item) => (
+              <SelectItem key={item} value={item}>
+                <PriorityIcon decorative priority={item} />
+                {priorityLabel[item]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
       {canCreate ? null : (
         <p className="text-fg-3 text-sm">
           Your role can't open threads in this workspace.
         </p>
       )}
       <DialogFooter className="-mx-4 -mb-4 border-t px-4 py-3">
+        <Button
+          className="sm:mr-auto"
+          disabled={!canSubmit}
+          onClick={openOther}
+          type="button"
+          variant="secondary"
+        >
+          {otherLabel}
+        </Button>
         <Button onClick={onDone} type="button" variant="ghost">
           Cancel
         </Button>
         <Button disabled={!canSubmit} type="submit">
-          {saving ? "Opening…" : "Open thread"}
+          {primaryLabel}
         </Button>
       </DialogFooter>
     </form>
@@ -161,11 +240,14 @@ const NewThreadForm = ({ onDone }: { onDone: () => void }) => {
 };
 
 interface NewThreadDialogProps {
+  /** `backlog` makes "Save to backlog" the primary action. Default `todo`. */
+  initialStatus?: NewThreadStatus;
   onOpenChange: (open: boolean) => void;
   open: boolean;
 }
 
 export const NewThreadDialog = ({
+  initialStatus = "todo",
   open,
   onOpenChange,
 }: NewThreadDialogProps) => {
@@ -180,7 +262,9 @@ export const NewThreadDialog = ({
             worker agents; you get pulled in for approvals and reviews.
           </DialogDescription>
         </DialogHeader>
-        {open ? <NewThreadForm onDone={close} /> : null}
+        {open ? (
+          <NewThreadForm initialStatus={initialStatus} onDone={close} />
+        ) : null}
       </DialogContent>
     </Dialog>
   );

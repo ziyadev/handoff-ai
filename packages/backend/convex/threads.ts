@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { threadLiveRows, workspaceLiveRows } from "./agentLive";
+import { MAX_MESSAGE_ATTACHMENTS } from "./attachmentModel";
 import {
   attachmentLinks,
   attachmentNote,
@@ -13,6 +14,7 @@ import { memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
 import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
+import type { WakeInput } from "./orchestratorWake";
 import {
   isSpecialistAgent,
   settleLead,
@@ -52,12 +54,14 @@ import type {
   OrchestratorModelChoice,
   PermissionMode,
   ReasoningEffort,
+  ThreadPriority,
   ThreadStatus,
 } from "./threadModel";
 import {
   agentStatusValidator,
   attentionValidator,
   BRIEF_MAX,
+  CLOSED_THREAD_STATUSES,
   HUMAN_MESSAGE_MAX,
   lastUpdateValidator,
   liveValidator,
@@ -67,10 +71,13 @@ import {
   parseThreadKey,
   permissionModeValidator,
   reasoningEffortValidator,
+  storedPriority,
+  THREAD_PRIORITY_LABELS,
   THREAD_STATUS_LABELS,
   TITLE_MAX,
   threadError,
   threadKey,
+  threadPriorityValidator,
   threadSourceValidator,
   threadStatusValidator,
   userKey,
@@ -118,6 +125,10 @@ const listRowValidator = v.object({
   repoFullName: v.optional(v.string()),
   costUsd: v.number(),
   budgetLimitUsd: v.number(),
+  priority: threadPriorityValidator,
+  /** Plan progress (done items / items not cancelled); 0/0 = no plan. */
+  planDone: v.number(),
+  planTotal: v.number(),
   lastUpdate: v.optional(lastUpdateValidator),
   createdBy: v.optional(v.string()),
   createdAt: v.number(),
@@ -190,6 +201,9 @@ export const list = query({
         repoFullName: thread.repoFullName,
         costUsd: thread.costUsd,
         budgetLimitUsd: thread.budgetLimitUsd,
+        priority: thread.priority ?? ("none" as const),
+        planDone: thread.planDone ?? 0,
+        planTotal: thread.planTotal ?? 0,
         lastUpdate: thread.lastUpdate,
         createdBy: thread.createdBy,
         createdAt: thread.createdAt,
@@ -577,6 +591,10 @@ export const createManualThread = async (
     permissionMode?: PermissionMode;
     /** The creator's uploads (attachments.register), sent with the brief. */
     attachmentIds?: readonly Id<"threadAttachments">[];
+    /** `backlog` parks it: nobody is woken until it moves out. Default `todo`. */
+    status?: "backlog" | "todo";
+    /** Default `none`. */
+    priority?: ThreadPriority;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -585,11 +603,18 @@ export const createManualThread = async (
     throw threadError("invalid", "Give the thread a title.");
   }
   const brief = checkText("Brief", args.brief, BRIEF_MAX);
+  const parked = args.status === "backlog";
   const { model, specialist } = await resolvePick(
     ctx,
     actor.organizationId,
     args
   );
+  if (parked && specialist) {
+    throw threadError(
+      "invalid",
+      "A backlog thread starts with the lead. Pick the lead, or start it now to hand it to a specialist."
+    );
+  }
   const repository = args.repositoryId
     ? await requireRepository(ctx, args.repositoryId, actor.organizationId)
     : pickRepository(
@@ -599,7 +624,8 @@ export const createManualThread = async (
   const thread = await createThread(ctx, {
     organizationId: actor.organizationId,
     title,
-    status: "todo",
+    status: parked ? "backlog" : "todo",
+    priority: args.priority ? storedPriority(args.priority) : undefined,
     source: { kind: "manual", label: "Manual" },
     repository,
     createdBy: actor.userId,
@@ -635,6 +661,12 @@ export const createManualThread = async (
     );
   }
   const key = threadKey(thread.number);
+  if (parked) {
+    // Parked: the lead joined but isn't woken; leaving backlog wakes it
+    // (moveThreadStatus), and it reads the brief from the timeline then.
+    await settleLead(ctx, await reloadThread(ctx, thread._id));
+    return { threadId: thread._id, key };
+  }
   if (specialist) {
     const task = brief ? `${title}\n\n${brief}` : title;
     await handOffToSpecialist(ctx, thread, specialist, {
@@ -663,7 +695,9 @@ export const createManualThread = async (
  * Starts a thread by hand: opening event, the brief as the creator's first
  * message, the lead (or the picked specialist) picks it up. `orchestratorId`,
  * `modelId` and `effort` are the composer's hand-off choices; omitted, the
- * lead wakes on its configured model.
+ * lead wakes on its configured model. `status: "backlog"` ("Add to
+ * backlog") parks it without waking anyone (no specialist pick then);
+ * `priority` defaults to `none`.
  */
 export const create = mutation({
   args: {
@@ -675,6 +709,8 @@ export const create = mutation({
     effort: v.optional(reasoningEffortValidator),
     permissionMode: v.optional(permissionModeValidator),
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
+    status: v.optional(v.union(v.literal("backlog"), v.literal("todo"))),
+    priority: v.optional(threadPriorityValidator),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
   handler: async (ctx, args) => {
@@ -1008,9 +1044,93 @@ export const devResolveApproval = internalMutation({
 });
 
 /**
+ * Whether no orchestrator of the thread was ever woken (it was created in
+ * backlog and hasn't been started). Wake events are kept until the thread
+ * is deleted, so any event means it started.
+ */
+const neverStarted = async (ctx: MutationCtx, thread: Doc<"threads">) =>
+  thread.orchestrator.lastTurnAt === undefined &&
+  (await ctx.db
+    .query("orchestratorEvents")
+    .withIndex("by_threadId_and_consumedAt_and_at", (q) =>
+      q.eq("threadId", thread._id)
+    )
+    .first()) === null;
+
+/**
+ * The first-turn wake of a thread that was parked from the start: like
+ * `createManualThread`'s, with the brief's attachments (payload
+ * `activityId`) so the lead sees them inlined.
+ */
+const firstWake = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  label: string,
+  authorName: string,
+  userId: string
+): Promise<WakeInput> => {
+  const brief = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "message")
+    )
+    .first();
+  const attached = brief
+    ? await ctx.db
+        .query("threadAttachments")
+        .withIndex("by_activityId", (q) => q.eq("activityId", brief._id))
+        .take(MAX_MESSAGE_ATTACHMENTS)
+    : [];
+  const key = threadKey(thread.number);
+  return {
+    kind: "thread-created",
+    text: `${authorName} moved ${key} "${thread.title}" out of Backlog to ${label}: pick it up (the brief is in the thread).${attachmentNote(attached)}`,
+    payload: {
+      userId,
+      ...(brief && attached.length > 0 ? { activityId: brief._id } : {}),
+    },
+  };
+};
+
+/**
+ * The wake for a status move, or null for none. Backlog is a parking lot:
+ * moving a thread there doesn't wake its orchestrator (the status event in
+ * the timeline tells it on its next turn). A thread that never started
+ * (created in backlog, never woken) wakes as a new thread once it moves to
+ * an open status, so it reads the brief and plans; moving it to a closed
+ * status wakes nobody. Otherwise it wakes with the status move.
+ */
+const statusWake = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  status: ThreadStatus,
+  authorName: string,
+  userId: string
+): Promise<WakeInput | null> => {
+  if (status === "backlog") {
+    return null;
+  }
+  const label = THREAD_STATUS_LABELS[status];
+  if (await neverStarted(ctx, thread)) {
+    // Closed before it ever started: nothing for it to do.
+    return CLOSED_THREAD_STATUSES.has(status)
+      ? null
+      : await firstWake(ctx, thread, label, authorName, userId);
+  }
+  return {
+    kind: "status",
+    text: `${authorName} moved the thread to ${label}.`,
+    payload: { status },
+  };
+};
+
+/**
  * Moves a thread to another status (event + orchestrator wake; false when
- * unchanged; closing it cancels open plan items). Shared by `setStatus` and
- * the Handoff tools.
+ * unchanged; closing it cancels open plan items). Moving to backlog doesn't
+ * wake the orchestrator; leaving backlog does (statusWake). It doesn't stop
+ * running worker sessions: the woken orchestrator decides (its own
+ * set_status to a closed status stops them). Shared by `setStatus` and the
+ * Handoff tools.
  */
 export const moveThreadStatus = async (
   ctx: MutationCtx,
@@ -1024,12 +1144,11 @@ export const moveThreadStatus = async (
   // A person (or another thread's orchestrator) closing it: nobody checked
   // the open plan items, so they're cancelled, never marked done.
   await settleTodosOnClose(ctx, thread._id, status);
-  if (changed) {
-    await wakeOrchestrator(ctx, thread._id, {
-      kind: "status",
-      text: `${author.name} moved the thread to ${THREAD_STATUS_LABELS[status]}.`,
-      payload: { status },
-    });
+  const wake = changed
+    ? await statusWake(ctx, thread, status, author.name, actor.userId)
+    : null;
+  if (wake) {
+    await wakeOrchestrator(ctx, thread._id, wake);
   }
   return changed;
 };
@@ -1083,6 +1202,33 @@ export const setStatus = mutation({
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
     await moveThreadStatus(ctx, actor, thread, status);
+    return null;
+  },
+});
+
+/**
+ * Sets the thread's priority (people only; the orchestrator has no tool for
+ * it). `none` clears it. Posts a small event; doesn't wake the orchestrator.
+ */
+export const setPriority = mutation({
+  args: { threadId: v.id("threads"), priority: threadPriorityValidator },
+  returns: v.null(),
+  handler: async (ctx, { threadId, priority }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    const next = storedPriority(priority);
+    if (thread.priority === next) {
+      return null;
+    }
+    await ctx.db.patch("threads", thread._id, { priority: next });
+    await postEvent(ctx, thread, {
+      actorId: userKey(actor.userId),
+      kind: "status",
+      text:
+        next === undefined
+          ? "cleared the priority"
+          : `set the priority to ${THREAD_PRIORITY_LABELS[priority]}`,
+    });
     return null;
   },
 });

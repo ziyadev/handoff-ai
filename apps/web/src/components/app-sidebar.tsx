@@ -5,12 +5,14 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { LucideIcon } from "lucide-react";
 import {
+  ActivityIcon,
   ChevronRightIcon,
   SearchIcon,
   SettingsIcon,
   SquarePenIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useCallback, useState } from "react";
 import type { NavItem } from "#/components/nav-items.ts";
 import {
   configureNav,
@@ -18,6 +20,11 @@ import {
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
+import {
+  useWorkingNow,
+  workingNowQuery,
+} from "#/components/teammates/teammate-data.ts";
+import { WorkingNowList } from "#/components/teammates/working-now-popover.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Collapsible,
@@ -25,6 +32,11 @@ import {
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "#/components/ui/popover.tsx";
 import {
   Sidebar,
   SidebarContent,
@@ -83,6 +95,7 @@ const useBadges = (): Badges => {
   const { data: members } = useQuery(membersQuery);
   const { data: inbox } = useQuery(inboxCountsQuery);
   const { data: claude } = useQuery(claudeConnectionQuery);
+  const { data: working } = useQuery(workingNowQuery);
   const viewerId = members?.members.find((member) => member.isViewer)?.userId;
   const mine = (threads ?? []).filter(
     (thread) =>
@@ -93,6 +106,12 @@ const useBadges = (): Badges => {
   const live = (sessions ?? []).filter((session) =>
     isLive(session.state)
   ).length;
+  const workingOf = (kind: "orchestrator" | "worker"): Badge | undefined => {
+    const count = (working?.agents ?? []).filter(
+      (agent) => agent.kind === kind
+    ).length;
+    return count > 0 ? { kind: "live", value: count } : undefined;
+  };
   return {
     "/inbox":
       inbox && inbox.unread > 0
@@ -104,6 +123,8 @@ const useBadges = (): Badges => {
         ? { kind: "count", value: stats.open }
         : undefined,
     "/sessions": { kind: "live", value: live },
+    "/agents": workingOf("worker"),
+    "/orchestrators": workingOf("orchestrator"),
     "/harnesses": claude?.needsReconnect
       ? { kind: "alert", label: CLAUDE_ATTENTION }
       : undefined,
@@ -202,6 +223,53 @@ const NavEntry = ({ item }: { item: NavItem }) => {
         </Link>
       </SidebarMenuButton>
       <RailDot badge={badge} />
+    </SidebarMenuItem>
+  );
+};
+
+const WORKING_LABEL = "Working now";
+
+/**
+ * DESIGN.md 8.3 "Active runs": agents working right now, with the pulse dot
+ * and count; opens a popover listing them (no per-agent sidebar list).
+ */
+const WorkingNowEntry = () => {
+  const { agents, threadCount } = useWorkingNow();
+  const { isMobile } = useSidebar();
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const badge: Badge = { kind: "live", value: agents.length };
+  return (
+    <SidebarMenuItem>
+      <Popover onOpenChange={setOpen} open={open}>
+        <SidebarMenuButton
+          asChild
+          isActive={open}
+          tooltip={{
+            children: `${WORKING_LABEL}: ${agents.length}`,
+          }}
+        >
+          <PopoverTrigger
+            aria-label={`${WORKING_LABEL}: ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`}
+          >
+            <ActivityIcon />
+            <span>{WORKING_LABEL}</span>
+            <NavBadge badge={badge} />
+          </PopoverTrigger>
+        </SidebarMenuButton>
+        <PopoverContent
+          align="start"
+          className="w-[320px]"
+          side={isMobile ? "bottom" : "right"}
+        >
+          <WorkingNowList
+            agents={agents}
+            onNavigate={close}
+            threadCount={threadCount}
+          />
+        </PopoverContent>
+      </Popover>
+      {agents.length > 0 ? <RailDot badge={badge} /> : null}
     </SidebarMenuItem>
   );
 };
@@ -342,6 +410,7 @@ export const AppSidebar = ({
             {primaryNav.map((item) => (
               <NavEntry item={item} key={item.to} />
             ))}
+            <WorkingNowEntry />
           </SidebarMenu>
         </SidebarGroup>
 

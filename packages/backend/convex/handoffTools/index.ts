@@ -134,6 +134,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "threads:sendMessage": HUMAN_LOOP,
   "threads:setPermissionMode":
     "A thread's permission mode is what people allow its orchestrators; an agent must never change its own.",
+  "threads:setPriority":
+    "Priority is set by people (signals only seed it from severity); orchestrators must not reprioritise work.",
   "threads:addLink":
     "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
   "threads:removeLink":

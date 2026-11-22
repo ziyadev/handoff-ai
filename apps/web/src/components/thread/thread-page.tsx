@@ -530,6 +530,7 @@ export const ThreadPage = ({
         onSetStatus={state.setStatus}
         participants={state.participants}
         thread={state.thread}
+        threadId={state.threadId}
       />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

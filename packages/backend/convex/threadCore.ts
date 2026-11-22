@@ -13,6 +13,7 @@ import type {
   EventKind,
   OrchestratorModelChoice,
   SessionItemInput,
+  StoredPriority,
   ThreadSource,
   ThreadStatus,
 } from "./threadModel";
@@ -143,6 +144,8 @@ export interface NewThread {
   /** Thread-level model / effort for the lead (composer hand off). */
   leadModel?: OrchestratorModelChoice;
   organizationId: string;
+  /** Unset = `none`. */
+  priority?: StoredPriority;
   repository: Doc<"repositories"> | null;
   source: ThreadSource;
   status: ThreadStatus;
@@ -180,6 +183,7 @@ export const createThread = async (
     number,
     title: input.title,
     status: input.status,
+    ...(input.priority ? { priority: input.priority } : {}),
     attention: "none",
     source: input.source,
     repositoryId: input.repository?._id,
