@@ -6,6 +6,7 @@
     "#/*": "./src/*"
   },
   "scripts": {
+    "brand-assets": "bun scripts/brand-assets/generate.ts",
     "build": "bun --bun vite build",
     "dev": "bun --bun vite dev --port 3000",
     "generate-routes": "bun --bun vite build",

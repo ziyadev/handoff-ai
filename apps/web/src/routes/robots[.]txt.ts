@@ -1,5 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { pageTitle } from "#/components/nav-items.ts";
 import { siteUrl } from "#/lib/seo.ts";
+
+/** Signed-in routes not listed in `pageTitle`, plus public pages that are noindex. */
+const EXTRA_DISALLOWED = [
+  "/api/",
+  "/invite/",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+  "/sessions",
+  "/integrations",
+  "/orchestrator",
+] as const;
+
+// `/privacy` and `/terms` are deliberately not disallowed: they carry a
+// noindex meta tag, which crawlers can only honour if they may fetch the page.
+const appSegments = Object.keys(pageTitle).map(
+  (path) => `/${path.split("/")[1]}`
+);
+
+const disallowed = [...new Set([...appSegments, ...EXTRA_DISALLOWED])];
 
 export const Route = createFileRoute("/robots.txt")({
   server: {
@@ -11,23 +32,7 @@ export const Route = createFileRoute("/robots.txt")({
             "Allow: /$",
             "Allow: /sign-in",
             "Allow: /sign-up",
-            "Disallow: /api/",
-            "Disallow: /dashboard",
-            "Disallow: /inbox",
-            "Disallow: /my-threads",
-            "Disallow: /threads",
-            "Disallow: /signals",
-            "Disallow: /sessions",
-            "Disallow: /repositories",
-            "Disallow: /agents",
-            "Disallow: /harnesses",
-            "Disallow: /mcps",
-            "Disallow: /integrations",
-            "Disallow: /orchestrator",
-            "Disallow: /settings",
-            "Disallow: /forgot-password",
-            "Disallow: /reset-password",
-            "Disallow: /verify-email",
+            ...disallowed.map((path) => `Disallow: ${path}`),
             "",
             `Sitemap: ${siteUrl}/sitemap.xml`,
             "",

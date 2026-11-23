@@ -9,11 +9,11 @@ import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { redirectIfAuthenticated } from "#/lib/auth-guard.ts";
 import { forgotPasswordSchema } from "#/lib/auth-schemas.ts";
-import { seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/(auth)/forgot-password")({
   beforeLoad: redirectIfAuthenticated,
-  head: () => ({ meta: seo({ title: "Reset password", noindex: true }) }),
+  head: () => pageHead(PUBLIC_PAGES.forgotPassword),
   component: ForgotPasswordPage,
 });
 

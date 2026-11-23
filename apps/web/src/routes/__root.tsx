@@ -16,13 +16,15 @@ import {
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import type { ReactNode } from "react";
 import { DevAgentation } from "#/components/dev-agentation.tsx";
+import { RootErrorPage } from "#/components/public/error-page.tsx";
+import { NotFoundPage } from "#/components/public/not-found-page.tsx";
 import { Toaster } from "#/components/ui/sonner.tsx";
 import { TooltipProvider } from "#/components/ui/tooltip.tsx";
 import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools.tsx";
 import { appearanceInitScript } from "#/lib/appearance.ts";
 import { authClient } from "#/lib/auth-client.ts";
 import { getAuthToken } from "#/lib/auth-functions.ts";
-import { seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, seo } from "#/lib/seo.ts";
 import appCss from "#/styles.css?url";
 
 interface RouterContext {
@@ -40,16 +42,23 @@ interface RootAuthContext {
 let clientAuth: RootAuthContext | undefined;
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  head: () => ({
+  head: ({ matches }: { matches: readonly { _notFound?: boolean }[] }) => ({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       ...seo(),
+      // Unknown URLs render the root notFoundComponent. The router flags the
+      // not-found boundary match (`_notFound`) before head() runs, so the 404
+      // gets its own title and noindex in SSR and on the client (HTTP status
+      // is already 404).
+      ...(matches.some((match) => match._notFound)
+        ? seo(PUBLIC_PAGES.notFound)
+        : []),
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
       { rel: "manifest", href: "/site.webmanifest" },
     ],
@@ -67,7 +76,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   // the first load ConvexBetterAuthProvider owns the token (it refreshes it
   // itself), and every auth transition (sign-in, sign-out, account deletion)
   // does a full page load, which resets this cache.
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context }): Promise<RootAuthContext> => {
     if (clientAuth) {
       return clientAuth;
     }
@@ -82,7 +91,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     }
     return auth;
   },
+  shellComponent: RootDocument,
   component: RootComponent,
+  notFoundComponent: NotFoundPage,
+  errorComponent: RootErrorPage,
 });
 
 function RootComponent() {
@@ -101,9 +113,7 @@ function RootComponent() {
       client={context.convexQueryClient.convexClient}
       initialToken={context.token}
     >
-      <RootDocument>
-        <Outlet />
-      </RootDocument>
+      <Outlet />
     </ConvexBetterAuthProvider>
   );
 }

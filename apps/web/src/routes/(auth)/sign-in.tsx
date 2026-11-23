@@ -14,7 +14,7 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { signInSchema } from "#/lib/auth-schemas.ts";
-import { canonicalLink, seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 const EMAIL_NOT_VERIFIED = 403;
 const VERIFY_CALLBACK_URL = "/verify-email?verified=true";
@@ -25,13 +25,7 @@ export const Route = createFileRoute("/(auth)/sign-in")({
     reset: z.boolean().optional(),
   }),
   beforeLoad: redirectIfAuthenticated,
-  head: () => ({
-    meta: seo({
-      title: "Sign in",
-      description: "Sign in to your Handoff AI workspace.",
-    }),
-    links: [canonicalLink("/sign-in")],
-  }),
+  head: () => pageHead(PUBLIC_PAGES.signIn),
   component: SignInPage,
 });
 

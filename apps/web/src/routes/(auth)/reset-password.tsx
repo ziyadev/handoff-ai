@@ -15,7 +15,7 @@ import {
   PASSWORDS_DONT_MATCH,
   resetPasswordSchema,
 } from "#/lib/auth-schemas.ts";
-import { seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 // Re-checked whenever either password field changes.
 const confirmPasswordValidators = {
@@ -33,9 +33,7 @@ export const Route = createFileRoute("/(auth)/reset-password")({
     token: z.string().optional(),
     error: z.string().optional(),
   }),
-  head: () => ({
-    meta: seo({ title: "Choose a new password", noindex: true }),
-  }),
+  head: () => pageHead(PUBLIC_PAGES.resetPassword),
   component: ResetPasswordPage,
 });
 

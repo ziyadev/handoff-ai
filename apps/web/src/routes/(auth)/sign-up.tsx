@@ -14,18 +14,12 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { MIN_PASSWORD_LENGTH, signUpSchema } from "#/lib/auth-schemas.ts";
-import { canonicalLink, seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/(auth)/sign-up")({
   validateSearch: z.object({ redirect: z.string().optional() }),
   beforeLoad: redirectIfAuthenticated,
-  head: () => ({
-    meta: seo({
-      title: "Create account",
-      description: "Create a Handoff AI account and start handing off work.",
-    }),
-    links: [canonicalLink("/sign-up")],
-  }),
+  head: () => pageHead(PUBLIC_PAGES.signUp),
   component: SignUpPage,
 });
 
@@ -67,7 +61,7 @@ function SignUpPage() {
 
   return (
     <AuthLayout
-      description="Hand off work to AI agents and review it in one calm queue."
+      description="Hand work to AI coding agents and see what every thread costs."
       footer={
         <>
           Already have an account?{" "}

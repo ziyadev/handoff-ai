@@ -123,7 +123,7 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
   );
 };
 
-const CARD_CLASS =
+export const CARD_CLASS =
   "bg-card shadow-card flex flex-col gap-2 rounded-lg px-3 py-2.5 text-left";
 
 /** The ghost under the pointer while dragging (DESIGN.md 5.7). */

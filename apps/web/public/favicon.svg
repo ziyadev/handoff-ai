@@ -7,17 +7,17 @@
   <title>Handoff AI</title>
   <style>
   .tile {
-    fill: #1d1c1a;
+    fill: #0d0f15;
   }
   .mark {
     stroke: #ffffff;
   }
   @media (prefers-color-scheme: dark) {
     .tile {
-      fill: #eceae5;
+      fill: #e6e8eb;
     }
     .mark {
-      stroke: #151514;
+      stroke: #0b0c0f;
     }
   }
   </style>

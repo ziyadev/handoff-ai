@@ -13,7 +13,7 @@ import { authClient, signOut } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { DEFAULT_AUTHED_PATH, requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery } from "#/lib/auth-user.ts";
-import { seo } from "#/lib/seo.ts";
+import { PUBLIC_PAGES, pageHead, siteHost } from "#/lib/seo.ts";
 import { setActiveWorkspace } from "#/lib/workspace.ts";
 
 const invitationQuery = (invitationId: string) =>
@@ -24,9 +24,7 @@ const invitationQuery = (invitationId: string) =>
 // redirect too) and come back here to accept with the invited address.
 export const Route = createFileRoute("/invite/$invitationId")({
   beforeLoad: requireAuth,
-  head: () => ({
-    meta: seo({ title: "Workspace invitation", noindex: true }),
-  }),
+  head: () => pageHead(PUBLIC_PAGES.invite),
   loader: ({ context, params }) =>
     Promise.all([
       context.queryClient.ensureQueryData(invitationQuery(params.invitationId)),
@@ -178,7 +176,7 @@ function InvitePage() {
               {workspace.name}
             </div>
             <div className="text-fg-3 truncate text-xs">
-              handoff.ai/{workspace.slug} · invited as {invitation.email}
+              {siteHost}/{workspace.slug} · invited as {invitation.email}
             </div>
           </div>
         </div>
