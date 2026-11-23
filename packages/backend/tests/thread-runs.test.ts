@@ -78,6 +78,12 @@ const handlerOf = (fn: unknown) => (fn as { _handler: Handler })._handler;
 let db: FakeDb;
 let mutations: string[];
 
+/** Better Auth's member list for `org_1` (runAs.runAsUsable checks it). */
+const memberCtx = () => ({
+  db,
+  runQuery: () => Promise.resolve([{ userId: "user_1" }]),
+});
+
 const actionCtx = () => ({
   runQuery: (ref: never, args: unknown) => {
     const name = getFunctionName(ref);
@@ -87,7 +93,7 @@ const actionCtx = () => ({
     if (name !== "threadRuns:runHandle") {
       throw new Error(`unexpected query ${name}`);
     }
-    return handlerOf(threadRuns.runHandle)({ db }, args);
+    return handlerOf(threadRuns.runHandle)(memberCtx(), args);
   },
   runMutation: (ref: never) => {
     mutations.push(getFunctionName(ref));
@@ -110,8 +116,15 @@ const seed = async (
       })
     : undefined;
   const roleId = await db.insert("agentRoles", { permission });
+  await db.insert("harnessConnections", {
+    organizationId: "org_1",
+    userId: "user_1",
+    harnessId: "claude-code",
+    status: "connected",
+  });
   return await db.insert("sessions", {
     organizationId: "org_1",
+    harnessId: "claude-code",
     roleId,
     repositoryId,
     runnerName: "session:s1",

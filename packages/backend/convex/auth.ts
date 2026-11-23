@@ -6,7 +6,7 @@ import {
   requireActionCtx,
   requireRunMutationCtx,
 } from "@convex-dev/better-auth/utils";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth/minimal";
 import { betterAuth } from "better-auth/minimal";
 import { organization } from "better-auth/plugins/organization";
@@ -42,6 +42,7 @@ const SEVEN_DAYS_IN_SECONDS = 7 * 24 * ONE_HOUR_IN_SECONDS;
 const MAX_ROLES_PER_WORKSPACE = 20;
 const SLUG_SUFFIX_LENGTH = 4;
 const SLUG_ATTEMPTS = 5;
+const LEADING_AT = /^@/u;
 
 // Triggers run inside the component's mutation (same transaction), see
 // https://labs.convex.dev/better-auth/triggers
@@ -167,11 +168,53 @@ export const ensureDefaultWorkspace = async (
   return created?.id ?? null;
 };
 
+/** Lowercased domains of SIGNUP_ALLOWED_DOMAINS ("@" and spaces tolerated). */
+const allowedSignupDomains = (): string[] =>
+  (env.SIGNUP_ALLOWED_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim().replace(LEADING_AT, "").toLowerCase())
+    .filter(Boolean);
+
+/**
+ * Sign-up gate (SIGNUP_ALLOWED_DOMAINS). Unset/empty = open sign-up (dev
+ * default). When set, only addresses on a listed domain, or with an unexpired
+ * pending workspace invitation, may create an account. Closes the open
+ * spend on the deployment-wide OPENROUTER_API_KEY.
+ */
+const assertSignupAllowed = async (
+  ctx: GenericCtx<DataModel>,
+  rawEmail: string
+) => {
+  const domains = allowedSignupDomains();
+  if (domains.length === 0) {
+    return;
+  }
+  const email = rawEmail.trim().toLowerCase();
+  if (domains.includes(email.slice(email.lastIndexOf("@") + 1))) {
+    return;
+  }
+  const invitation = await ctx.runQuery(components.betterAuth.adapter.findOne, {
+    model: "invitation",
+    where: [
+      { field: "email", value: email },
+      { field: "status", value: "pending" },
+      { field: "expiresAt", operator: "gt", value: Date.now() },
+    ],
+  });
+  if (!invitation) {
+    throw new APIError("FORBIDDEN", {
+      message:
+        "Sign-up is limited to invited teammates. Ask a workspace admin to invite you.",
+    });
+  }
+};
+
 export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
   return {
     // Static web origin (TanStack Start proxies /api/auth/* to Convex). Email
     // links are built from it, so it must be the app URL, not *.convex.site.
     baseURL: env.SITE_URL,
+    trustedOrigins: [env.SITE_URL],
     secret: env.BETTER_AUTH_SECRET,
     database: authComponent.adapter(ctx),
     emailAndPassword: {
@@ -219,6 +262,9 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
     databaseHooks: {
       user: {
         create: {
+          before: async (user) => {
+            await assertSignupAllowed(ctx, user.email);
+          },
           // Every new account gets a personal workspace.
           after: async (user) => {
             await ensureDefaultWorkspace(ctx, user.id);
@@ -238,6 +284,31 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
           },
         },
       },
+    },
+    hooks: {
+      // /organization/leave deletes the member without running the
+      // organization plugin's afterRemoveMember hook, so run the same cleanup
+      // here (removal by an admin goes through afterRemoveMember below).
+      after: createAuthMiddleware(async (hookCtx) => {
+        if (hookCtx.path !== "/organization/leave") {
+          return;
+        }
+        const returned: unknown = hookCtx.context.returned;
+        if (!returned || isAPIError(returned) || typeof returned !== "object") {
+          return;
+        }
+        const { organizationId, userId } = returned as {
+          organizationId?: unknown;
+          userId?: unknown;
+        };
+        if (typeof organizationId !== "string" || typeof userId !== "string") {
+          return;
+        }
+        await requireRunMutationCtx(ctx).runMutation(
+          internal.workspaces.memberRemoved,
+          { organizationId, userId }
+        );
+      }),
     },
     // Better Auth's built-in limiter (per IP + path). Stored in the component's
     // rateLimit table: in-memory storage would be per-isolate on Convex.
@@ -342,6 +413,12 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
             await requireRunMutationCtx(ctx).runMutation(
               internal.workspaces.deleteWorkspaceData,
               { organizationId: org.id }
+            );
+          },
+          afterRemoveMember: async ({ organization: org, user }) => {
+            await requireRunMutationCtx(ctx).runMutation(
+              internal.workspaces.memberRemoved,
+              { organizationId: org.id, userId: user.id }
             );
           },
           // The personal workspace keeps exactly one owner (its creator), so

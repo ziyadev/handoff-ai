@@ -32,6 +32,8 @@ const KIND_LABEL: Record<InboxKind, string> = {
   mention: "Mention",
   review: "Review",
   failure: "Failure",
+  assignment: "Assigned",
+  connection: "Connect",
 };
 
 /** Workspaces the user is currently a member of. */

@@ -12,13 +12,19 @@ export const INBOX_KINDS = [
   "mention",
   "review",
   "failure",
+  // A member was assigned a thread (threadAssign.ts -> notifyAssigned).
+  "assignment",
+  // A run is blocked until someone connects a harness (notifyConnectionNeeded).
+  "connection",
 ] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export const inboxKindValidator = v.union(
   v.literal("approval"),
   v.literal("mention"),
   v.literal("review"),
-  v.literal("failure")
+  v.literal("failure"),
+  v.literal("assignment"),
+  v.literal("connection")
 );
 
 /** Headline (question, message, PR title, failure reason). */
@@ -41,7 +47,23 @@ export const VIEW_FRESH_MS = 60_000;
 /** A heartbeat only rewrites `lastViewedAt` once it is this old (less OCC churn). */
 export const VIEW_THROTTLE_MS = 15_000;
 /** Kinds kept as one open row per (recipient, thread), updated in place. */
-export const COLLAPSED_KINDS: readonly InboxKind[] = ["failure", "review"];
+export const COLLAPSED_KINDS: readonly InboxKind[] = [
+  "failure",
+  "review",
+  "connection",
+];
+/**
+ * Kinds that stay in the To-do view until resolved, even once read: a
+ * pending approval, a thread assigned to you (until it closes or is
+ * reassigned), a run waiting for your connection.
+ */
+export const STANDING_KINDS: readonly InboxKind[] = [
+  "approval",
+  "assignment",
+  "connection",
+];
+/** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
+export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
 
 export const inboxItemFields = {
   organizationId: v.string(),
@@ -66,7 +88,7 @@ export const inboxItemFields = {
 
 /**
  * Filters. `open` is the default to-do view: unread rows that still need
- * something, plus approvals still pending (even once read). Kind filters
+ * something, plus unresolved STANDING_KINDS rows (even once read). Kind filters
  * narrow `open`. `read` and `archived` ("Done") are the hidden history;
  * `all` is everything not archived. `unread` backs the badge counts.
  */
@@ -146,6 +168,37 @@ export const pickRecipients = (input: {
   return pick(input.fallback);
 };
 
+/**
+ * Who hears about a blocked run (team-launch 1.4): the requester while still
+ * a member; else the thread's assignee; else the lead orchestrator's
+ * on-call; else the workspace owners. Only the first non-empty step is used.
+ */
+export const pickConnectionRecipients = (input: {
+  assigneeUserId?: string;
+  members: ReadonlySet<string>;
+  onCallUserId?: string | null;
+  ownerIds: readonly string[];
+  requesterUserIds: readonly string[];
+}): string[] => {
+  const chain: readonly (readonly string[])[] = [
+    input.requesterUserIds,
+    input.assigneeUserId ? [input.assigneeUserId] : [],
+    input.onCallUserId ? [input.onCallUserId] : [],
+    input.ownerIds,
+  ];
+  for (const step of chain) {
+    const picked = pickRecipients({
+      actorUserId: null,
+      candidates: step,
+      members: input.members,
+    });
+    if (picked.length > 0) {
+      return picked;
+    }
+  }
+  return [];
+};
+
 export const actorValidator = v.object({
   kind: v.union(
     v.literal("human"),
@@ -179,6 +232,8 @@ export const inboxDetailValidator = v.union(
       v.literal("denied"),
       v.literal("superseded")
     ),
+    /** `bypass`: withdrawn because approvals were turned off (Bypass permissions). */
+    supersededReason: v.optional(v.literal("bypass")),
     resolvedByName: v.optional(v.string()),
     resolvedAt: v.optional(v.number()),
     /** `workspace_change`: target label, before -> after rows, approver capability. */
@@ -224,6 +279,19 @@ export const inboxDetailValidator = v.union(
     /** Raw error tail from the session, when it was a session failure. */
     tail: v.optional(v.string()),
     sessionAgentKey: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("assignment"),
+    /** Still assigned to the recipient (false once reassigned or unassigned). */
+    current: v.boolean(),
+    assigneeUserId: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("connection"),
+    harnessId: v.string(),
+    /** The session's error (who has no connection, and what to do). */
+    reason: v.string(),
+    sessionAgentKey: v.optional(v.string()),
   })
 );
 export type InboxDetail = Infer<typeof inboxDetailValidator>;
@@ -261,6 +329,8 @@ export const inboxCountsValidator = v.object({
     mention: v.number(),
     review: v.number(),
     failure: v.number(),
+    assignment: v.number(),
+    connection: v.number(),
   }),
 });
 
@@ -276,6 +346,8 @@ export const NOTIFY_PREF_OF_KIND = {
   review: "notifyAssignments",
   approval: "notifyAgentQuestions",
   failure: "notifyRunFailures",
+  assignment: "notifyAssignments",
+  connection: "notifyRunFailures",
 } as const satisfies Record<InboxKind, string>;
 
 export type NotifyPrefKey = (typeof NOTIFY_PREF_OF_KIND)[InboxKind];

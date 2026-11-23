@@ -105,6 +105,7 @@ const toWorkerRuns = (runs: readonly SessionView[]): WorkerRun[] =>
           ? sessionControl(run.state)
           : undefined,
       remote: { ...remoteTargetOf(run), superseded: !latest },
+      runAs: run.runAs,
     };
   });
 
@@ -175,6 +176,7 @@ const toSessionData = (
       runOption(item, index, item._id === session?._id)
     ),
     driver,
+    runAs: session?.runAs,
   };
 };
 
@@ -550,6 +552,7 @@ export const ThreadPage = ({
                   onOpenSession={onOpenSession}
                   onResolveApproval={state.resolveApproval}
                   plan={{ anchorId: planAnchorId, card: planCard }}
+                  runsFor={state.runsFor}
                   threadId={state.threadId}
                 />
                 {state.timelinePending ? (

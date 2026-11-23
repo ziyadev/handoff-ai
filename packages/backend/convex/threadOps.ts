@@ -29,6 +29,7 @@ import {
 } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
 import { notifyThreadStatus, resolveInboxApproval } from "./inboxNotify";
+import { recordMemberSpend } from "./memberSpend";
 import {
   budgetNotice,
   monthlyCapRefusal,
@@ -65,6 +66,7 @@ import {
   sessionAgent,
   setAgentStatus,
   threadAgents,
+  threadPermissionOf,
   uniqueAgentKey,
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
@@ -104,6 +106,7 @@ import {
   threadStatusValidator,
   workBranch,
 } from "./threadModel";
+import { approvalsOff, BYPASS_APPROVAL_REFUSAL } from "./threadPermissions";
 import { roleRunFor } from "./threadRoleOverrides";
 import { linkTodos, openTodoIds, settleTodosOnClose } from "./threadTodos";
 
@@ -190,6 +193,8 @@ export interface Delegated {
   branch: string;
   /** Sent as a follow-up turn in the worker's open session (no new run). */
   followUp: boolean;
+  /** A new run for a worker whose last run failed. */
+  retry?: boolean;
   sessionId: Id<"sessions">;
 }
 
@@ -540,6 +545,10 @@ export const delegateWork = async (
       : {}),
     state: "starting",
     driver: { kind: "agent" },
+    // The requester (runAs.ts): the member who last drove the thread. The
+    // session runs on their connection or the workspace key, never anyone
+    // else's; a retry re-reads it here.
+    ...(thread.actingUserId ? { requestedByUserId: thread.actingUserId } : {}),
     costUsd: 0,
     startedAt: now,
     updatedAt: now,
@@ -598,7 +607,13 @@ export const delegateWork = async (
   await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
     sessionId,
   });
-  return { agentKey: key, branch, followUp: false, sessionId };
+  return {
+    agentKey: key,
+    branch,
+    followUp: false,
+    sessionId,
+    ...(reused?.last?.state === "failed" ? { retry: true } : {}),
+  };
 };
 
 /** New work for an idle worker whose session is open: one follow-up turn. */
@@ -657,6 +672,7 @@ export const delegate = internalMutation({
     agentKey: v.string(),
     branch: v.string(),
     followUp: v.boolean(),
+    retry: v.optional(v.boolean()),
     sessionId: v.id("sessions"),
     linkedTodos: v.array(v.string()),
     unknownTodos: v.array(v.string()),
@@ -1115,7 +1131,8 @@ const MAX_PENDING_APPROVALS_READ = 20;
  * timeline never blocks the asker, and the only open ask is the newest one
  * where people are (asking the same thing again re-surfaces it there).
  * Askers file at most one approval per turn, so older pending ones are
- * always from an earlier turn.
+ * always from an earlier turn. Refused in Bypass permissions (approvals are
+ * off) unless it's a `workspace_change`, which always asks a person.
  */
 export const requestApproval = internalMutation({
   args: {
@@ -1143,6 +1160,14 @@ export const requestApproval = internalMutation({
         "invalid",
         `request_approval: the question must be 1-${NOTE_MAX} characters.`
       );
+    }
+    // Bypass permissions sits on top of every approval rule: only workspace
+    // changes that always ask a person still file one.
+    if (
+      purpose?.kind !== "workspace_change" &&
+      approvalsOff(await threadPermissionOf(ctx, thread))
+    ) {
+      throw threadError("forbidden", BYPASS_APPROVAL_REFUSAL);
     }
     const author = await actorKeyOf(ctx, thread, authorKey);
     const normalized = purpose ? normalizePurpose(purpose) : undefined;
@@ -1949,15 +1974,27 @@ export const afterCost = async (
   input: {
     agent: Doc<"threadAgents"> | null;
     deltaUsd: number;
+    /** A worker turn's session: per-member usage (memberSpend). */
+    session?: Doc<"sessions">;
+    /** The session's cost before `addCost` (0 = its first cost). */
+    sessionCostBefore?: number;
     thread: Doc<"threads">;
     threadCostBefore: number;
   }
 ): Promise<void> => {
-  const { agent, deltaUsd, thread } = input;
+  const { agent, deltaUsd, thread, session } = input;
   if (!(Number.isFinite(deltaUsd) && deltaUsd > 0)) {
     return;
   }
   await recordSpend(ctx, { thread, agent, deltaUsd });
+  if (session) {
+    await recordMemberSpend(
+      ctx,
+      session,
+      deltaUsd,
+      (input.sessionCostBefore ?? session.costUsd) === 0
+    );
+  }
   await threadBudgetNotices(ctx, thread, input.threadCostBefore, deltaUsd);
   const specialist = await specialistOf(ctx, thread, agent);
   if (specialist) {

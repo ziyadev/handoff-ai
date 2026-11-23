@@ -335,6 +335,24 @@ export const sessionReportedAt = migrations.define({
   },
 });
 
+// Threads: `actingUserId` (the requester new worker sessions run as, runAs.ts)
+// for threads from before it existed: their creator, when that is a current
+// member. Without it every delegation on an older thread would be blocked
+// (`needs_connection`) unless the workspace has a key.
+export const threadActingUser = migrations.define({
+  table: "threads",
+  migrateOne: async (ctx, doc) => {
+    const { createdBy } = doc;
+    if (doc.actingUserId !== undefined || !createdBy) {
+      return;
+    }
+    const members = await workspaceMembers(ctx, doc.organizationId);
+    return members.some((member) => member.userId === createdBy)
+      ? { actingUserId: createdBy }
+      : undefined;
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -349,4 +367,5 @@ export const runAll = migrations.runner([
   internal.migrations.threadPlanCounts,
   internal.migrations.settleStaleWorkingAgents,
   internal.migrations.sessionReportedAt,
+  internal.migrations.threadActingUser,
 ]);

@@ -109,8 +109,13 @@ const DAY_MS = 86_400_000;
 export const recentSince = (days: number, now: number) =>
   Math.floor((now - days * DAY_MS) / HOUR_MS) * HOUR_MS;
 
+/** The toolbar's assignee choices that the board queries understand. */
+export type AssigneeScope = "me" | "unassigned";
+
 /** Filters the toolbar applies to every column. */
 export interface BoardFilters {
+  /** "me" = assigned to the viewer, "unassigned" = nobody; undefined = anyone. */
+  assignee?: AssigneeScope;
   /** Repository full name picked in the toolbar (or `NO_REPO`); undefined = all. */
   repo?: string;
   /** Resolved id of `repo`, when it is a connected repository. */
@@ -142,6 +147,7 @@ export const cardFitsArgs = (card: BoardCard, args: BoardColumnArgs) =>
   (args.repositoryId === undefined ||
     card.repositoryId === args.repositoryId) &&
   (args.sourceKind === undefined || card.source.kind === args.sourceKind) &&
+  (args.assignee !== "unassigned" || card.assigneeUserId === undefined) &&
   (args.leadOrchestratorId === undefined ||
     card.lead?.orchestratorId === args.leadOrchestratorId) &&
   (args.updatedSince === undefined || card.updatedAt >= args.updatedSince);

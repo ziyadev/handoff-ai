@@ -7,6 +7,7 @@ import {
   ON_CALL_GRACE_MS,
   onCallFor,
 } from "./budgetModel";
+import { harnessLabel } from "./harnessModels";
 import type { InboxKind, NotifyPrefs } from "./inboxModel";
 import {
   COLLAPSED_KINDS,
@@ -14,15 +15,19 @@ import {
   INBOX_BULK_MAX,
   INBOX_PREVIEW_MAX,
   INBOX_TITLE_MAX,
+  KEPT_WHILE_VIEWING,
   MAX_FALLBACK_RECIPIENTS,
+  pickConnectionRecipients,
   pickRecipients,
   tailOf,
   VIEW_FRESH_MS,
   wantsKind,
 } from "./inboxModel";
-import { effectivePermissions, hasCapability } from "./permissions";
+import { effectivePermissions, hasCapability, OWNER_ROLE } from "./permissions";
 import type { ActivityInput, ThreadStatus } from "./threadModel";
 import {
+  CLOSED_THREAD_STATUSES,
+  isBlockedSession,
   MAX_THREAD_AGENTS,
   MAX_TIMELINE,
   memberHandles,
@@ -38,6 +43,8 @@ import {
 //   sessions.failSession           -> notifySessionFailed
 //   threadOps.setThreadStatus      -> notifyThreadStatus (failed / recovered)
 //   threadRuns.recordPullRequestReady -> notifyPrReady
+//   threadAssign.assign            -> notifyAssigned / resolveAssignmentRows
+//   threadRuns (needs_connection)  -> notifyConnectionNeeded / resolveConnectionRows
 // Rows are deduped per (recipient, activity) and never go to the person who
 // caused them. Members viewing the thread (threadViewers heartbeat) get no
 // mention/review/failure rows and get approvals pre-read; failures and
@@ -51,7 +58,9 @@ import {
 // who isn't one of them gets it after ON_CALL_GRACE_MS if still pending
 // (inboxEscalation.approvalFallback). Thread failures, budget notices
 // (notifyEscalation) and, with "Repeated failures" on, a second failed
-// session in a row also reach the on-call.
+// session in a row also reach the on-call. A session blocked for want of a
+// harness connection (`needs_connection`) is not a failure here: it gets a
+// `connection` row instead and never counts toward "Repeated failures".
 // No threadCore import here (threadCore imports this file).
 
 interface Member {
@@ -281,7 +290,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
   for (const userId of input.recipients) {
     // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient.
     const viewing = await isViewing(ctx, threadId, userId, wallClock);
-    if (viewing && input.kind !== "approval") {
+    if (viewing && !KEPT_WHILE_VIEWING.includes(input.kind)) {
       continue;
     }
     const muted = !(
@@ -568,6 +577,35 @@ export const notifyActivity = async (
   });
 };
 
+/**
+ * Resolves (and reads) the thread's open rows of a kind, except those of
+ * `keepUserId`. Bounded per call.
+ */
+const resolveOpenRows = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  kind: InboxKind,
+  keepUserId?: string
+): Promise<void> => {
+  const open = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q.eq("threadId", threadId).eq("kind", kind).eq("resolvedAt", undefined)
+    )
+    .take(INBOX_BULK_MAX);
+  const now = Date.now();
+  for (const row of open) {
+    if (row.userId === keepUserId) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one patch per open row.
+    await ctx.db.patch("inboxItems", row._id, {
+      resolvedAt: now,
+      readAt: row.readAt ?? now,
+    });
+  }
+};
+
 /** Hook in `answerApproval`: every inbox row for it is resolved and read (nothing left to do). */
 export const resolveInboxApproval = async (
   ctx: MutationCtx,
@@ -612,6 +650,7 @@ const previousSessionFailed = async (
   const previous = rows.find(
     (row) =>
       row._id !== session._id &&
+      !isBlockedSession(row) &&
       (row.state === "failed" || row.state === "finished")
   );
   return previous?.state === "failed";
@@ -657,13 +696,18 @@ export const notifySessionFailed = async (
   session: Doc<"sessions">,
   summary: string
 ): Promise<void> => {
+  const stored = await ctx.db.get("sessions", session._id);
+  // A blocked run gets a `connection` row (notifyConnectionNeeded) instead.
+  if (isBlockedSession(stored ?? session)) {
+    return;
+  }
   const thread = await freshThread(ctx, session.threadId);
   if (!thread) {
     return;
   }
   const event = await latestEvent(ctx, thread._id);
   const actorKey = session.agentKey;
-  const raw = (await ctx.db.get("sessions", session._id))?.error ?? "";
+  const raw = stored?.error ?? "";
   await deliver(ctx, {
     thread,
     kind: "failure",
@@ -692,6 +736,11 @@ export const notifyThreadStatus = async (
   const thread = await freshThread(ctx, threadId);
   if (!thread) {
     return;
+  }
+  if (CLOSED_THREAD_STATUSES.has(status)) {
+    // Closed: nothing left to own or to connect for.
+    await resolveOpenRows(ctx, threadId, "assignment");
+    await resolveOpenRows(ctx, threadId, "connection");
   }
   if (status !== "failed") {
     const open = await ctx.db
@@ -832,4 +881,190 @@ export const notifyEscalation = async (
       })
     ),
   });
+};
+
+// ---- Assignment and blocked runs (docs/plans/team-launch.md 1.4, 2.7) -----------
+
+/** Display name of an actor key: a member's name, an agent's name, or `@key`. */
+const actorNameOf = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorKey: string,
+  members: readonly Member[]
+): Promise<string> => {
+  const userId = userIdOfKey(actorKey);
+  if (userId) {
+    return (
+      members.find((member) => member.userId === userId)?.name ?? "Someone"
+    );
+  }
+  const agent = await agentByKey(ctx, thread._id, actorKey);
+  return agent?.name ?? `@${actorKey}`;
+};
+
+/**
+ * Unassigning: the thread's open `assignment` rows are resolved (except
+ * `keepUserId`'s), so they leave the To-do view.
+ */
+export const resolveAssignmentRows = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  keepUserId?: string
+): Promise<void> => {
+  await resolveOpenRows(ctx, threadId, "assignment", keepUserId);
+};
+
+/**
+ * Hook in `threadAssign.assign` (after the thread is patched): one
+ * `assignment` row for the new assignee, with who assigned it and why. Any
+ * other member's open assignment row on the thread is resolved (reassigned).
+ * No row when someone assigns themselves, when the assignee already has an
+ * open one for this thread, or when they are not a member. Muted
+ * (`notifyAssignments` off) rows arrive read. The row stays in the To-do
+ * view until the thread closes or is reassigned.
+ */
+export const notifyAssigned = async (
+  ctx: MutationCtx,
+  thread: Pick<Doc<"threads">, "_id">,
+  input: {
+    /** The status line the assignment posted (deep link). */
+    activityId?: Id<"threadActivities">;
+    /** `user:<id>` or an agent key. */
+    actorKey: string;
+    assigneeUserId: string;
+    reason: string;
+  }
+): Promise<void> => {
+  const current = await freshThread(ctx, thread._id);
+  if (!current) {
+    return;
+  }
+  await resolveOpenRows(ctx, current._id, "assignment", input.assigneeUserId);
+  if (userIdOfKey(input.actorKey) === input.assigneeUserId) {
+    return;
+  }
+  const open = await openRowOf(
+    ctx,
+    input.assigneeUserId,
+    current._id,
+    "assignment"
+  );
+  if (open) {
+    return;
+  }
+  const members = await listMembers(ctx, current.organizationId);
+  const recipients = pickRecipients({
+    actorUserId: userIdOfKey(input.actorKey),
+    candidates: [input.assigneeUserId],
+    members: new Set(members.map((member) => member.userId)),
+  });
+  if (recipients.length === 0) {
+    return;
+  }
+  const who = await actorNameOf(ctx, current, input.actorKey, members);
+  const reason = input.reason.trim();
+  await deliver(ctx, {
+    thread: current,
+    kind: "assignment",
+    activityId: input.activityId,
+    actorKey: input.actorKey,
+    title: `${threadKey(current.number)} ${current.title}`,
+    preview: reason ? `${who} assigned you: ${reason}` : `${who} assigned you`,
+    recipients,
+  });
+};
+
+/** Workspace owners still in the workspace, oldest first. */
+const ownerIdsOf = (members: readonly Member[]): string[] =>
+  members
+    .filter((member) =>
+      member.role
+        .split(",")
+        .map((name) => name.trim())
+        .includes(OWNER_ROLE)
+    )
+    .map((member) => member.userId);
+
+/**
+ * Hook where a run is blocked with `needs_connection` (threadRuns.ts, after
+ * the session is failed with `errorCode: "needs_connection"` and its card is
+ * posted): one `connection` row, kept as one open row per (recipient,
+ * thread). `recipients` is the requester (`[session.requestedByUserId]`, or
+ * [] when nobody has acted); when none of them is still a member it falls
+ * back to the thread's assignee, then the lead orchestrator's on-call, then
+ * the workspace owners. Governed by `notifyRunFailures`.
+ */
+export const notifyConnectionNeeded = async (
+  ctx: MutationCtx,
+  thread: Pick<Doc<"threads">, "_id">,
+  input: {
+    /** The blocked-run card on the timeline (deep link). */
+    activityId?: Id<"threadActivities">;
+    harnessId: string;
+    recipients: readonly string[];
+    session: Doc<"sessions">;
+  }
+): Promise<void> => {
+  const current = await freshThread(ctx, thread._id);
+  if (!current) {
+    return;
+  }
+  const members = await listMembers(ctx, current.organizationId);
+  const lead = await ctx.db.get("orchestrators", current.leadOrchestratorId);
+  const recipients = pickConnectionRecipients({
+    requesterUserIds: input.recipients,
+    assigneeUserId: current.assigneeUserId,
+    onCallUserId: lead?.onCallUserId,
+    ownerIds: ownerIdsOf(members),
+    members: new Set(members.map((member) => member.userId)),
+  });
+  const stored = await ctx.db.get("sessions", input.session._id);
+  const label = harnessLabel(input.harnessId);
+  await deliver(ctx, {
+    thread: current,
+    kind: "connection",
+    activityId: input.activityId,
+    sessionId: input.session._id,
+    actorKey: input.session.agentKey,
+    title: `Connect ${label} so @${input.session.agentKey} can run`,
+    preview: stored?.error ?? input.session.error ?? "",
+    recipients,
+  });
+};
+
+/**
+ * A blocked run went ahead (someone connected, "Run on my connection", a
+ * restart that resolved a connection): the thread's open `connection` rows
+ * are resolved and read. With `sessionId`, only the rows about that session
+ * (another blocked run of the thread keeps its row).
+ */
+export const resolveConnectionRows = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  sessionId?: Id<"sessions">
+): Promise<void> => {
+  if (sessionId === undefined) {
+    await resolveOpenRows(ctx, threadId, "connection");
+    return;
+  }
+  const open = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q
+        .eq("threadId", threadId)
+        .eq("kind", "connection")
+        .eq("resolvedAt", undefined)
+    )
+    .take(INBOX_BULK_MAX);
+  const now = Date.now();
+  for (const row of open) {
+    if (row.sessionId !== sessionId) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one patch per open row.
+    await ctx.db.patch("inboxItems", row._id, {
+      resolvedAt: now,
+      readAt: row.readAt ?? now,
+    });
+  }
 };

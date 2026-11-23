@@ -11,7 +11,7 @@ export const webClientSchema = {
   /** Convex HTTP actions URL, e.g. https://<deployment>.convex.site (= CONVEX_SITE_URL). The TanStack Start server proxies /api/auth/* here. */
   VITE_CONVEX_SITE_URL: z.url(),
   /** Public origin of the web app, used for canonical/OG/sitemap URLs, e.g. https://handoff.ai. */
-  VITE_SITE_URL: z.url().default("http://localhost:3000"),
+  VITE_SITE_URL: z.url().default("http://localhost:4000"),
 };
 
 /** Server-only vars read by the TanStack Start server (Nitro) via `process.env`. Never prefix these with `VITE_`. */

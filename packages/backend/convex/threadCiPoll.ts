@@ -17,11 +17,14 @@ import {
 } from "./github";
 import type { PrSnapshot } from "./threadCi";
 import {
+  announceCiRunning,
   applyPrSnapshot,
+  ciNoticeThread,
   notifyCiOutcome,
   patchPrActivity,
   replaceRuns,
 } from "./threadCi";
+import { postEvent } from "./threadCore";
 import type { SessionCi } from "./threadModel";
 
 // Pull-based CI fallback (docs/threads-runtime-design.md, Triggers 5).
@@ -68,6 +71,7 @@ export const scheduleCiPoll = async (
     attempt: 0,
     ...(headSha ? { headSha } : {}),
     ...(session.ci?.notified ? { notified: session.ci.notified } : {}),
+    ...(session.ci?.announced ? { announced: session.ci.announced } : {}),
   };
   await ctx.db.patch("sessions", session._id, { ci });
   await ctx.scheduler.runAfter(FIRST_POLL_MS, internal.threadCiPoll.poll, {
@@ -166,6 +170,30 @@ export type PollOutcome =
   | "timeout";
 
 /**
+ * Says on the thread that the poll gave up on the session's PR (the
+ * orchestrator isn't woken for it), so nobody waits on it silently: CI
+ * didn't finish in time, or no poll could read the branch at all. Same
+ * guards as the CI-running line (open PR, open thread).
+ */
+const noteCiTimeout = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  unreadable: boolean
+) => {
+  const thread = await ciNoticeThread(ctx, session);
+  if (!thread) {
+    return;
+  }
+  const pr = `PR #${session.prNumber}`;
+  await postEvent(ctx, thread, {
+    kind: "status",
+    text: unreadable
+      ? `couldn't read CI status for ${pr}; stopped watching it`
+      : `CI on ${pr} didn't finish within ${POLL_MAX_MS / 60_000} minutes; stopped watching it`,
+  });
+};
+
+/**
  * Applies one poll result and decides what's next: `complete` (all checks
  * done, owner woken once), `none` (no checks after the grace period),
  * `timeout`, or `continue` (next poll scheduled with backoff). Exported for
@@ -213,6 +241,9 @@ export const applyPollResult = async (
       input.checks
     );
     await patchPrActivity(ctx, session, { checks: summary });
+    await announceCiRunning(ctx, session._id, input.headSha, summary, {
+      isHead: true,
+    });
     if (summary.total > 0 && summary.done === summary.total) {
       await notifyCiOutcome(ctx, session._id, input.headSha, summary);
       await finish("complete");
@@ -226,15 +257,20 @@ export const applyPollResult = async (
       return "none";
     }
   }
+  const read = Boolean(input.headSha && !input.error);
   if (input.now - ci.since >= POLL_MAX_MS) {
     await finish("timeout");
+    await noteCiTimeout(ctx, session, !(read || ci.readAt !== undefined));
     return "timeout";
   }
+  // Re-read: announceCiRunning may have marked the commit announced.
+  const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
   await ctx.db.patch("sessions", session._id, {
     ci: {
-      ...ci,
+      ...latest,
       attempt: ci.attempt + 1,
       polledAt: input.now,
+      ...(read ? { readAt: input.now } : {}),
       ...(input.headSha ? { headSha: input.headSha } : {}),
     },
   });

@@ -23,7 +23,7 @@ process.env.INTEGRATIONS_ENC_KEY = btoa(
   String.fromCharCode(...new Uint8Array(32).fill(7))
 );
 process.env.CONVEX_SITE_URL = "http://127.0.0.1:3211";
-process.env.SITE_URL = "http://localhost:3000";
+process.env.SITE_URL = "http://localhost:4000";
 
 const internals = await import("../convex/handoffTools/internals");
 const auditLog = await import("../convex/auditLog");
@@ -608,7 +608,7 @@ describe("signal sources", () => {
     };
     expect(created.url).toContain("/signals/in/");
     expect(created.revealUrl).toStartWith(
-      "http://localhost:3000/signals/reveal?source="
+      "http://localhost:4000/signals/reveal?source="
     );
     const [secretRow] = rows("signalSourceSecrets");
     const secret = await decryptSecret(String(secretRow?.signingSecretEnc));
@@ -629,5 +629,105 @@ describe("signal sources", () => {
     });
     expect(result).toMatchObject({ ok: false, code: "forbidden" });
     expect(rows("signalSources")).toHaveLength(0);
+  });
+});
+
+describe("threads: assignee and priority (docs/plans/team-launch.md 2.6)", () => {
+  const autonomous = (threadId: string) => ({
+    kind: "orchestrator" as const,
+    organizationId: ORG,
+    threadId,
+    autonomousWrite: true,
+  });
+  const threadByTitle = (title: string) =>
+    rows("threads").find((row) => row.title === title) as Record<
+      string,
+      unknown
+    >;
+
+  test("a person's token can't set a priority on threads_create", async () => {
+    const result = await call(user(MEMBER), "threads_create", {
+      title: "Payments retry",
+      priority: "urgent",
+    });
+    expect(result).toMatchObject({ ok: false, code: "invalid" });
+    expect(threadByTitle("Payments retry")).toBeUndefined();
+  });
+
+  test("a person creates a thread with an assignee", async () => {
+    const result = await call(user(ADMIN), "threads_create", {
+      title: "Payments retry",
+      assignee: "@max",
+    });
+    expect(result.ok).toBe(true);
+    const created = threadByTitle("Payments retry");
+    expect(created.assigneeUserId).toBe(MEMBER);
+    expect(created.assignedBy).toBe(`user:${ADMIN}`);
+    expect(created.priority).toBeUndefined();
+  });
+
+  test("an orchestrator splitting work sets priority, assignee and the split line", async () => {
+    const parent = await insertThread();
+    await db.patch("threads", parent, { priority: "high" });
+    const result = await call(autonomous(parent), "threads_create", {
+      title: "Billing half",
+      brief: "Fix the invoice rounding.",
+      assignee: "@max",
+    });
+    expect(result.ok).toBe(true);
+    const created = threadByTitle("Billing half");
+    expect(created.priority).toBe("high");
+    expect(created.assigneeUserId).toBe(MEMBER);
+    expect(created.assignedBy).toBe("handoff");
+    const brief = rows("threadActivities").find(
+      (row) => row.threadId === created._id && row.type === "message"
+    );
+    expect(brief?.body).toBe("Split from HND-12\n\nFix the invoice rounding.");
+    const urgent = await call(autonomous(parent), "threads_create", {
+      title: "Urgent half",
+      priority: "urgent",
+    });
+    expect(urgent.ok).toBe(true);
+    expect(threadByTitle("Urgent half").priority).toBe("urgent");
+  });
+
+  test("threads_assign: people reassign; an orchestrator can't override them", async () => {
+    const threadId = await insertThread();
+    const byPerson = await call(user(ADMIN), "threads_assign", {
+      thread: "HND-12",
+      assignee: "@max",
+      reason: "knows the login flow",
+    });
+    expect(byPerson.ok).toBe(true);
+    expect(
+      rows("threads").find((row) => row._id === threadId)?.assigneeUserId
+    ).toBe(MEMBER);
+    const byAgent = await call(autonomous(threadId), "threads_assign", {
+      thread: "HND-12",
+      assignee: "@ada",
+    });
+    expect(byAgent).toMatchObject({ ok: false, code: "forbidden" });
+    const unassign = await call(user(ADMIN), "threads_assign", {
+      thread: "HND-12",
+      assignee: null,
+    });
+    expect(unassign.ok).toBe(true);
+    const agentNow = await call(autonomous(threadId), "threads_assign", {
+      thread: "HND-12",
+      assignee: "@ada",
+    });
+    expect(agentNow.ok).toBe(true);
+    expect(
+      rows("threads").find((row) => row._id === threadId)?.assigneeUserId
+    ).toBe(ADMIN);
+  });
+
+  test("threads_assign refuses members of other workspaces", async () => {
+    await insertThread();
+    const result = await call(user(ADMIN), "threads_assign", {
+      thread: "HND-12",
+      assignee: "user_stranger",
+    });
+    expect(result).toMatchObject({ ok: false, code: "not_found" });
   });
 });

@@ -38,6 +38,9 @@ const CONVEX_ATTEMPTS = 5;
 const SERVICE_SECRET_LINE = /^SERVICE_SECRET=(?<value>.*)$/mu;
 const CRED_KEY_LINE = /^CRED_KEY=.*$/mu;
 const NAME_LINE = /\r?\n/u;
+const SITE_URL = "http://localhost:4000";
+/** The web port before it moved to 4000; a SITE_URL still on it is updated. */
+const OLD_SITE_URL = "http://localhost:3000";
 const withConvex = process.argv.slice(2).includes("--convex");
 
 const say = (message: string): void => {
@@ -137,7 +140,7 @@ const configureConvex = (): void => {
     (names ?? "").split(NAME_LINE).map((name) => name.trim())
   );
   const defaults: Record<string, () => string> = {
-    SITE_URL: () => "http://localhost:3000",
+    SITE_URL: () => SITE_URL,
     HARNESS_WORKER_URL: () => "http://localhost:1337",
     BETTER_AUTH_SECRET: secret,
     INTEGRATIONS_ENC_KEY: secret,
@@ -146,6 +149,12 @@ const configureConvex = (): void => {
     if (!existing.has(name)) {
       setConvexEnv(name, value());
     }
+  }
+  if (
+    existing.has("SITE_URL") &&
+    convex(["env", "get", "SITE_URL"])?.trim() === OLD_SITE_URL
+  ) {
+    setConvexEnv("SITE_URL", SITE_URL);
   }
   const runtimeEnv = readFileSync(join(ROOT, RUNTIME_ENV), "utf8");
   const serviceSecret = SERVICE_SECRET_LINE.exec(runtimeEnv)?.groups?.value;

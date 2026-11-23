@@ -7,7 +7,7 @@ import { deleteSessionTokens } from "./apiTokens";
 import { crossedCap, usd } from "./budgetModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import { hasRemoteControlLogin, markRemoteControlReconnect } from "./harnesses";
-import { runErrorSummary, runLabel } from "./harnessModels";
+import { harnessLabel, runErrorSummary, runLabel } from "./harnessModels";
 import { notifySessionFailed } from "./inboxNotify";
 import { budgetNotice, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
@@ -15,6 +15,14 @@ import {
   sessionSnapshotExpiresAt,
   sessionTranscriptExpiresAt,
 } from "./retention";
+import {
+  findHarnessConnection,
+  isUsableConnection,
+  requireRunAsDriver,
+  restartBlockedSession,
+  restartOnOwnConnection,
+  setActingUser,
+} from "./runAs";
 import type {
   RemoteControlEndReason,
   RunEvent,
@@ -49,6 +57,7 @@ import {
   clampSummary,
   clipLine,
   HUMAN_MESSAGE_MAX,
+  isBlockedSession,
   isRemoteControlLive,
   isTerminalSession,
   MAX_LIST_SESSIONS,
@@ -58,6 +67,7 @@ import {
   threadKey,
   UPDATE_SUMMARY_MAX,
   userKey,
+  WORKSPACE_RUN_AS,
 } from "./threadModel";
 import { afterCost, stopSession } from "./threadOps";
 import { WRAPPING_UP } from "./threadSummaries";
@@ -107,6 +117,24 @@ const sessionViewValidator = v.object({
       /** This session is the agent's current run (older runs: false). */
       current: v.boolean(),
     })
+  ),
+  /**
+   * Whose harness account runs it ("Runs on Sara's Claude" / "Runs on the
+   * workspace key"); null until the run is claimed (or when it was blocked).
+   */
+  runAs: v.union(
+    v.null(),
+    v.object({
+      kind: v.literal("member"),
+      userId: v.string(),
+      name: v.string(),
+    }),
+    v.object({ kind: v.literal("workspace") })
+  ),
+  /** The member whose action caused the run (null: nobody, e.g. a signal). */
+  requestedBy: v.union(
+    v.null(),
+    v.object({ userId: v.string(), name: v.string() })
   ),
   /** Suspended: when its saved workspace expires (retention.ts). */
   snapshotExpiresAt: v.optional(v.number()),
@@ -170,9 +198,52 @@ const lastItemOf = async (
 
 type SessionView = typeof sessionViewValidator.type;
 
+/** Member names by user id (one Better Auth read per query). */
+type MemberNames = ReadonlyMap<string, string>;
+
+const memberNamesOf = async (
+  ctx: QueryCtx,
+  organizationId: string
+): Promise<MemberNames> =>
+  new Map(
+    (await workspaceMembers(ctx, organizationId)).map((member) => [
+      member.userId,
+      member.name,
+    ])
+  );
+
+/** A member name for attribution; someone who left reads "A former member". */
+const nameIn = (names: MemberNames, userId: string) =>
+  names.get(userId) ?? "A former member";
+
+/** `runAs` / `requestedBy` of a session view (docs/plans/team-launch.md 1.5). */
+export const attributionOf = (
+  session: Pick<Doc<"sessions">, "requestedByUserId" | "runAsUserId">,
+  names: MemberNames
+): Pick<SessionView, "requestedBy" | "runAs"> => {
+  const { runAsUserId, requestedByUserId } = session;
+  let runAs: SessionView["runAs"] = null;
+  if (runAsUserId === WORKSPACE_RUN_AS) {
+    runAs = { kind: "workspace" };
+  } else if (runAsUserId) {
+    runAs = {
+      kind: "member",
+      userId: runAsUserId,
+      name: nameIn(names, runAsUserId),
+    };
+  }
+  return {
+    runAs,
+    requestedBy: requestedByUserId
+      ? { userId: requestedByUserId, name: nameIn(names, requestedByUserId) }
+      : null,
+  };
+};
+
 const toView = async (
   ctx: QueryCtx,
   session: Doc<"sessions">,
+  names: MemberNames,
   thread?: Doc<"threads"> | null
 ): Promise<SessionView | null> => {
   const owner = thread ?? (await ctx.db.get("threads", session.threadId));
@@ -184,6 +255,7 @@ const toView = async (
   const transcriptExpiresAt = sessionTranscriptExpiresAt(session);
   return {
     ...session,
+    ...attributionOf(session, names),
     ...(snapshotExpiresAt === undefined ? {} : { snapshotExpiresAt }),
     ...(transcriptExpiresAt === undefined ? {} : { transcriptExpiresAt }),
     thread: {
@@ -223,8 +295,9 @@ export const get = query({
     ) {
       return null;
     }
+    const names = await memberNamesOf(ctx, actor.organizationId);
     const [view, items] = await Promise.all([
-      toView(ctx, session),
+      toView(ctx, session, names),
       ctx.db
         .query("sessionItems")
         .withIndex("by_sessionId_and_seq", (q) => q.eq("sessionId", sessionId))
@@ -253,9 +326,10 @@ export const listForThread = query({
       .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", threadId))
       .take(MAX_LIST_SESSIONS);
     sessions.sort((a, b) => a.startedAt - b.startedAt);
+    const names = await memberNamesOf(ctx, actor.organizationId);
     const views = await Promise.all(
       sessions.map(async (session) => {
-        const view = await toView(ctx, session, thread);
+        const view = await toView(ctx, session, names, thread);
         if (!view) {
           return null;
         }
@@ -286,8 +360,9 @@ export const listForWorkspace = query({
       ? ordered
       : ordered.filter((q) => q.eq(q.field("state"), state))
     ).take(MAX_LIST_SESSIONS);
+    const names = await memberNamesOf(ctx, actor.organizationId);
     const views = await Promise.all(
-      sessions.map((session) => toView(ctx, session))
+      sessions.map((session) => toView(ctx, session, names))
     );
     return views.filter((view): view is SessionView => view !== null);
   },
@@ -429,12 +504,16 @@ export const takeOver = mutation({
         "Someone else is driving this session. Ask them to hand it back."
       );
     }
+    // Driving spends the run-as account: only its owner (or anyone on the
+    // workspace key).
+    await requireRunAsDriver(ctx, session, actor.userId);
     await ctx.db.patch("sessions", session._id, {
       driver: { kind: "human", userId: actor.userId },
       driverCommits: [],
       updatedAt: Date.now(),
     });
     await addHumanUser(ctx, thread, actor.userId);
+    await setActingUser(ctx, thread, actor.userId);
     const agent = await sessionAgent(ctx, session);
     if (agent) {
       await setAgentStatus(
@@ -477,6 +556,7 @@ export const handBack = mutation({
       driverCommits: [],
       updatedAt: Date.now(),
     });
+    await setActingUser(ctx, thread, actor.userId);
     const agent = await sessionAgent(ctx, session);
     if (agent && !isTerminalSession(session.state)) {
       await setAgentStatus(
@@ -731,7 +811,14 @@ export const resume = mutation({
       sessionId,
       actor.organizationId
     );
+    if (isBlockedSession(session) && !session.runnerName) {
+      // Never started: started again as the person restarting it.
+      await restartBlockedSession(ctx, session, thread, actor.userId);
+      return null;
+    }
     if (isTerminalSession(session.state)) {
+      await requireRunAsDriver(ctx, session, actor.userId);
+      await setActingUser(ctx, thread, actor.userId);
       await reopenSession(ctx, session, thread, actor.userId);
       await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
         sessionId: session._id,
@@ -748,6 +835,7 @@ export const resume = mutation({
       suspendedBy: undefined,
       updatedAt: Date.now(),
     });
+    await setActingUser(ctx, thread, actor.userId);
     await restoreAgentAfterResume(ctx, session);
     await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
       sessionId: session._id,
@@ -757,6 +845,50 @@ export const resume = mutation({
       kind: "status",
       text: `resumed @${session.agentKey}'s session`,
     });
+    return null;
+  },
+});
+
+/**
+ * "Run on my connection": the caller becomes the thread's acting user and
+ * the worker runs on their own connection for its harness. A blocked run
+ * that never started starts again as them; a session on someone else's
+ * account (or one whose account went away) ends there and a new session of
+ * the same worker, branch and task starts as them. Refused when the caller
+ * has no working connection, or the session already runs on it.
+ */
+export const runOnMyConnection = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const actor = await requireSessionDriver(ctx);
+    const { session, thread } = await loadDriven(
+      ctx,
+      sessionId,
+      actor.organizationId
+    );
+    const own = await findHarnessConnection(ctx, {
+      organizationId: actor.organizationId,
+      userId: actor.userId,
+      harnessId: session.harnessId,
+    });
+    if (!isUsableConnection(own)) {
+      throw threadError(
+        "needs_connection",
+        `Connect ${harnessLabel(session.harnessId)} in Settings > Harnesses first.`
+      );
+    }
+    if (isBlockedSession(session) && !session.runnerName) {
+      await restartBlockedSession(ctx, session, thread, actor.userId);
+      return null;
+    }
+    if (session.runAsUserId === actor.userId) {
+      throw threadError(
+        "conflict",
+        "This session already runs on your connection."
+      );
+    }
+    await restartOnOwnConnection(ctx, session, thread, actor.userId);
     return null;
   },
 });
@@ -1267,7 +1399,14 @@ const finishTurn = async (
   const deltaUsd = result.costUsd ?? 0;
   const costs = { thread: thread.costUsd, session: session.costUsd };
   await addCost(ctx, thread, deltaUsd, { agent, session });
-  const spend = { thread, agent, deltaUsd, threadCostBefore: costs.thread };
+  const spend = {
+    thread,
+    agent,
+    deltaUsd,
+    threadCostBefore: costs.thread,
+    session,
+    sessionCostBefore: costs.session,
+  };
   if (session.driver.kind === "human") {
     await finishDriverTurn(ctx, session, thread, result, branch);
     if (agent) {
@@ -1463,6 +1602,13 @@ export const startRemoteControl = mutation({
         "Someone else is driving this session. Ask them to hand it back."
       );
     }
+    if (session.runAsUserId === WORKSPACE_RUN_AS) {
+      throw threadError(
+        "REMOTE_CONTROL_UNSUPPORTED",
+        "Continue in Claude isn't available for sessions that run on the workspace key."
+      );
+    }
+    await requireRunAsDriver(ctx, session, actor.userId);
     if (!(session.runnerName && session.runAsUserId)) {
       throw threadError(
         "unavailable",
@@ -1506,6 +1652,7 @@ export const startRemoteControl = mutation({
     if (tookOver) {
       await addHumanUser(ctx, thread, actor.userId);
     }
+    await setActingUser(ctx, thread, actor.userId);
     const agent = await sessionAgent(ctx, session);
     if (agent) {
       await setAgentStatus(ctx, agent, "paused", "Opening in Claude Code");

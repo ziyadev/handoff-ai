@@ -2,7 +2,7 @@ import { z } from "zod";
 import { LIVE_HARNESS_IDS } from "../harnessProtocol";
 import { MATCH_FIELDS, MATCH_OPS, SIGNAL_SOURCE_KINDS } from "../signalModel";
 import { ORCHESTRATOR_ICONS } from "../teamModel";
-import { THREAD_STATUSES } from "../threadModel";
+import { THREAD_PRIORITIES, THREAD_STATUSES } from "../threadModel";
 import { PERMISSION_MODES } from "../threadPermissions";
 
 // Shared zod pieces for tool inputs (readable refs, enums mirrored from the
@@ -24,6 +24,11 @@ export const threadRef = z
   .string()
   .min(1)
   .describe('Thread key, e.g. "HND-12".');
+export const memberRef = z
+  .string()
+  .min(1)
+  .max(200)
+  .describe('A workspace member: "@handle", user id or email.');
 export const sourceRef = z
   .string()
   .min(1)
@@ -49,6 +54,7 @@ export const permissionModeEnum = z.enum(PERMISSION_MODES);
 export const orchestratorStatusEnum = z.enum(["online", "paused"]);
 export const iconEnum = z.enum(ORCHESTRATOR_ICONS);
 export const threadStatusEnum = z.enum(THREAD_STATUSES);
+export const threadPriorityEnum = z.enum(THREAD_PRIORITIES);
 export const signalStatusEnum = z.enum([
   "open",
   "acknowledged",

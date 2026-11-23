@@ -364,17 +364,53 @@ const finishWithText = async (
   );
 };
 
+const WAITING_PREFIX = /^(?:wait(?:ing)?\b\s*)?(?:(?:for|on)\b\s*)?/iu;
+const TRAILING_PUNCTUATION = /[.!\s]+$/u;
+const WAIT_REASON_MAX = 120;
+
 /**
- * A turn that delegated, handed off or changed a role but said nothing gets
- * one short line saying what it did ("Sent it to @fixer."), so people see
- * the move in the chat, not only as a card.
+ * "Waiting for <reason>." from the wait tool's reason ("@fixer to report",
+ * "Waiting on CI"), or null when there is none.
+ */
+export const waitingLine = (reason: string | undefined): string | null => {
+  const what = clipLine(
+    (reason ?? "")
+      .trim()
+      .replace(WAITING_PREFIX, "")
+      .replace(TRAILING_PUNCTUATION, ""),
+    WAIT_REASON_MAX
+  );
+  return what ? `Waiting for ${what}.` : null;
+};
+
+/**
+ * The note for a turn that changed something but said nothing: what it did
+ * ("Sent it to @fixer.") plus what it now waits for, so people never watch
+ * a silent orchestrator. Null when nothing changed or it already posted.
+ */
+export const actionNote = (turn: ToolScope["turn"]): string | null => {
+  if (turn.posted > 0 || turn.reportId || turn.actions.length === 0) {
+    return null;
+  }
+  const waiting = turn.waited ? waitingLine(turn.waitReason) : null;
+  return clipLine(
+    [...turn.actions, ...(waiting ? [waiting] : [])].join(" "),
+    ORCHESTRATOR_MESSAGE_MAX
+  );
+};
+
+/**
+ * A turn that delegated, handed off, opened or merged a PR, asked for an
+ * approval or changed a role but said nothing gets one short line saying
+ * what it did and what it waits for, so people see the move in the chat,
+ * not only as a card.
  */
 const postActionNote = async (ctx: ActionCtx, scope: ToolScope) => {
   const { turn } = scope;
-  if (turn.posted > 0 || turn.reportId || turn.actions.length === 0) {
+  const text = actionNote(turn);
+  if (!text) {
     return;
   }
-  const text = clipLine(turn.actions.join(" "), ORCHESTRATOR_MESSAGE_MAX);
   try {
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,

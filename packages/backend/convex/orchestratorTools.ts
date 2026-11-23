@@ -15,6 +15,7 @@ import {
   runHandoffSearch,
   runHandoffWrite,
 } from "./orchestratorHandoff";
+import type { AgentSuggestion } from "./threadAssign";
 import type { ApprovalPurpose } from "./threadModel";
 import {
   checkOrchestratorMessage,
@@ -334,6 +335,44 @@ export const orchestratorToolSchemas = {
       .optional()
       .describe("The tool's input object (see handoff_search_tools)."),
   }),
+  suggest_owner: z.object({
+    repository: z
+      .string()
+      .optional()
+      .describe(
+        'Repository full name ("owner/repo"). Defaults to the thread repository.'
+      ),
+    paths: z
+      .array(z.string().min(1).max(200))
+      .max(20)
+      .optional()
+      .describe(
+        'Repo-relative paths or directories it touches, e.g. ["src/payments"].'
+      ),
+    areas: z
+      .array(z.string().min(1).max(40))
+      .max(10)
+      .optional()
+      .describe('Product or system areas, e.g. ["billing"].'),
+    skills: z
+      .array(z.string().min(1).max(40))
+      .max(10)
+      .optional()
+      .describe('Expertise it needs, e.g. ["postgres"].'),
+  }),
+  assign_thread: z.object({
+    user: z
+      .string()
+      .min(1)
+      .describe('The person\'s handle from "Team", e.g. "@sara".'),
+    reason: z
+      .string()
+      .min(1)
+      .max(160)
+      .describe(
+        'Why them, one short line (use suggest_owner\'s reason), e.g. "owns acme/api src/payments/**, load 6/10".'
+      ),
+  }),
   wait: z.object({
     reason: z
       .string()
@@ -362,9 +401,9 @@ export const orchestratorToolDescriptions: Record<
   open_pull_request:
     "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
   mark_pr_ready:
-    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; in Bypass permissions it runs directly with no approval and the role's pr-ready gate is lifted (never ask; if CI fails because of this thread's change, delegate a fix; a failing check named in decision ci_scope that also fails on the default branch doesn't block); otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
   request_approval:
-    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards.",
+    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. Refused in Bypass permissions: approvals are off there, so act directly.",
   set_status:
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
@@ -388,7 +427,11 @@ export const orchestratorToolDescriptions: Record<
     "Find Handoff workspace tools (roles, repository access, orchestrators, rules, signal sources, threads, MCPs) by what you want to do. Returns names, read/write and input schemas for handoff_call.",
   handoff_call:
     "Run one Handoff workspace tool by name with its input. Reads return data. Changes are previewed on the server and, unless you may run them on your own, file an approval with a before/after diff that is applied automatically on yes (call wait).",
-  wait: "End your turn. You'll be woken by the next event (worker report, message, CI, approval).",
+  suggest_owner:
+    "Rank who should own this thread's work (owners of the repo, paths or areas it touches, lightest load first, at the thread's priority). Read-only; then assign_thread.",
+  assign_thread:
+    "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
+  wait: "End your turn. You'll be woken by the next event (worker report, message, CI, approval). If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
 };
 
 /** Per-turn state the tools share (what happened this turn). */
@@ -438,6 +481,9 @@ const LEAD_ONLY = new Set<OrchestratorToolName>([
   "update_role",
   // The plan is the lead's; specialists report into it.
   "update_todos",
+  // Ownership and routing (docs/plans/team-launch.md 2.6).
+  "suggest_owner",
+  "assign_thread",
 ]);
 const SPECIALIST_ONLY = new Set<OrchestratorToolName>(["report"]);
 /** Only with a `handoff` grant that isn't off. */
@@ -592,6 +638,20 @@ const handoffScope = (
   turn: scope.turn,
 });
 
+/** The turn's action note for a delegation (a retry says so). */
+const delegateNote = (result: {
+  agentKey: string;
+  followUp: boolean;
+  retry?: boolean;
+}): string => {
+  if (result.followUp) {
+    return `Sent it to @${result.agentKey}'s open session.`;
+  }
+  return result.retry
+    ? `Retrying @${result.agentKey} after its last run failed.`
+    : `Sent it to @${result.agentKey}.`;
+};
+
 /** What delegate's note says about the plan items it was given. */
 const planNotes = (result: {
   agentKey: string;
@@ -684,11 +744,7 @@ export const orchestratorToolHandlers: {
       todoIds: scope.agentKey === undefined ? todoIds : undefined,
     });
     await consume(ctx, gate.approvalId, needsApproval);
-    scope.turn.actions.push(
-      result.followUp
-        ? `Sent it to @${result.agentKey}'s open session.`
-        : `Sent it to @${result.agentKey}.`
-    );
+    scope.turn.actions.push(delegateNote(result));
     const started = result.followUp
       ? `Sent to @${result.agentKey}'s open session as a follow-up (same branch); you'll be woken when it reports.`
       : "The session is starting; you'll be woken when it reports.";
@@ -741,6 +797,7 @@ export const orchestratorToolHandlers: {
       text,
       fromKey: scope.agentKey,
     });
+    scope.turn.actions.push(`Sent @${withoutAt(agent)} a follow-up.`);
     return { sent: true };
   },
   stop_worker: async (ctx, scope, { agent }) => {
@@ -774,6 +831,9 @@ export const orchestratorToolHandlers: {
       actorKey: scope.agentKey,
     });
     await consume(ctx, gate.approvalId, gate.needsApproval);
+    scope.turn.actions.push(
+      `Opened PR #${pr.number}${pr.draft ? " as a draft" : ""}.`
+    );
     return { number: pr.number, url: pr.url, draft: pr.draft };
   },
   mark_pr_ready: async (ctx, scope, { agent }) => {
@@ -803,6 +863,7 @@ export const orchestratorToolHandlers: {
       }
     );
     await consume(ctx, gate.approvalId, gate.needsApproval);
+    scope.turn.actions.push(`Marked PR #${result.number} ready for review.`);
     return { number: result.number, ready: true };
   },
   request_approval: async (ctx, scope, { question, detail, purpose }) => {
@@ -822,6 +883,7 @@ export const orchestratorToolHandlers: {
       }
     );
     scope.turn.approvalRequested = true;
+    scope.turn.actions.push("Asked for an approval.");
     return superseded > 0
       ? {
           requested: true,
@@ -962,6 +1024,46 @@ export const orchestratorToolHandlers: {
       handoffScope(scope, requireHandoff(scope)),
       input
     ),
+  suggest_owner: async (ctx, scope, input) => {
+    if (scope.agentKey !== undefined) {
+      return refuse("suggest_owner is the lead's.");
+    }
+    const result: AgentSuggestion = await ctx.runQuery(
+      internal.threadAssign.suggestForAgent,
+      { threadId: scope.threadId, now: Date.now(), ...input }
+    );
+    if (!result.ok) {
+      return refuse(result.error);
+    }
+    return {
+      priority: result.priority,
+      owners: result.owners,
+      next: result.next,
+    };
+  },
+  assign_thread: async (ctx, scope, { user, reason }) => {
+    if (scope.agentKey !== undefined) {
+      return refuse("assign_thread is the lead's.");
+    }
+    const result = await ctx.runMutation(internal.threadAssign.assignByAgent, {
+      threadId: scope.threadId,
+      user: withoutAt(user),
+      reason,
+    });
+    if (!result.ok) {
+      return refuse(result.error);
+    }
+    if (result.changed) {
+      scope.turn.actions.push(`Assigned the thread to ${result.assignee}.`);
+    }
+    return {
+      assignee: result.assignee,
+      changed: result.changed,
+      ...(result.changed
+        ? {}
+        : { note: `Already assigned to ${result.assignee}.` }),
+    };
+  },
   wait: (_ctx, scope, { reason }) => {
     scope.turn.waited = true;
     scope.turn.waitReason = reason;

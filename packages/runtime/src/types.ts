@@ -129,6 +129,15 @@ export interface Owner {
   userId: string;
 }
 
+/**
+ * Reserved user id of a workspace's shared key (vault `${orgId}:workspace`,
+ * docs/plans/team-launch.md 1.3). Takes only a Claude API key.
+ */
+export const WORKSPACE_USER_ID = "workspace";
+
+export const isWorkspaceOwner = (owner: Owner): boolean =>
+  owner.userId === WORKSPACE_USER_ID;
+
 /** Durable Object RPC results: errors cross the RPC boundary as data. */
 export type Result<T> =
   | { ok: true; value: T }

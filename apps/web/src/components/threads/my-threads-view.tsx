@@ -1,7 +1,10 @@
 import { AlertCircleIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
+import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import {
   ThreadListSkeleton,
   ThreadRow,
@@ -46,6 +49,8 @@ const GROUPS: Group[] = [
   },
 ];
 
+const MINE_TABS: MineTab[] = ["assigned", "involved", "created"];
+
 const ThreadGroup = ({
   group,
   threads,
@@ -82,22 +87,68 @@ const ThreadGroup = ({
   );
 };
 
+type MineTab = "assigned" | "involved" | "created";
+
+const TAB_LABELS: Record<MineTab, string> = {
+  assigned: "Assigned to me",
+  involved: "Involved",
+  created: "Created",
+};
+
+const EMPTY_COPY: Record<MineTab, { description: string; title: string }> = {
+  assigned: {
+    title: "Nothing assigned to you",
+    description: "Threads someone assigns to you, or you take, show up here.",
+  },
+  involved: {
+    title: "No threads yet",
+    description: "Threads you open, or are brought into, show up here.",
+  },
+  created: {
+    title: "You haven't opened a thread",
+    description: "Threads you open show up here.",
+  },
+};
+
 /**
- * Threads the viewer is part of: opened, @mentioned in, or asked to approve
- * in. Falls back to "opened by the viewer" while a row has no
- * `involvesViewer`.
+ * Threads of the viewer: assigned to them, ones they're involved in (opened,
+ * @mentioned in, or asked to approve in) and ones they created. Opens on
+ * "Assigned to me" when they have any assignment. Falls back to "opened by
+ * the viewer" while a row has no `involvesViewer`.
  */
 export const MyThreadsView = () => {
   const { threads, isPending, isError } = useThreadListItems();
   const { data: members } = useQuery(membersQuery);
+  const [picked, setPicked] = useState<MineTab | null>(null);
   const viewerId = members?.members.find((member) => member.isViewer)?.userId;
-  const mine = threads
-    .filter(
-      (thread) =>
-        thread.involvesViewer ??
-        (viewerId !== undefined && thread.createdBy === viewerId)
-    )
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const byTab = useMemo(() => {
+    const isMine = (thread: ThreadListItem, scope: MineTab) => {
+      if (viewerId === undefined) {
+        return false;
+      }
+      if (scope === "assigned") {
+        return thread.assigneeUserId === viewerId;
+      }
+      if (scope === "created") {
+        return thread.createdBy === viewerId;
+      }
+      return thread.involvesViewer ?? thread.createdBy === viewerId;
+    };
+    const sorted = [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
+    return {
+      assigned: sorted.filter((thread) => isMine(thread, "assigned")),
+      involved: sorted.filter((thread) => isMine(thread, "involved")),
+      created: sorted.filter((thread) => isMine(thread, "created")),
+    } satisfies Record<MineTab, ThreadListItem[]>;
+  }, [threads, viewerId]);
+  const tab: MineTab =
+    picked ?? (byTab.assigned.length > 0 ? "assigned" : "involved");
+  const mine = byTab[tab];
+  const options: FilterTabOption<MineTab>[] = MINE_TABS.map((value) => ({
+    value,
+    label: TAB_LABELS[value],
+    count: byTab[value].length,
+  }));
 
   if (isPending || members === undefined) {
     return <ThreadListSkeleton />;
@@ -112,27 +163,34 @@ export const MyThreadsView = () => {
       />
     );
   }
-  if (mine.length === 0) {
-    return (
-      <EmptyState
-        description="Threads you open, or are brought into, show up here."
-        icon={UserCircleIcon}
-        title="No threads yet"
-      />
-    );
-  }
 
   return (
-    <div className="flex flex-col gap-6">
-      {GROUPS.map((group) => (
-        <ThreadGroup
-          group={group}
-          key={group.id}
-          threads={mine.filter((thread) =>
-            group.statuses.includes(thread.status)
-          )}
+    <div className="flex flex-col gap-4">
+      <FilterTabs
+        label="My threads"
+        onChange={setPicked}
+        options={options}
+        value={tab}
+      />
+      {mine.length === 0 ? (
+        <EmptyState
+          description={EMPTY_COPY[tab].description}
+          icon={UserCircleIcon}
+          title={EMPTY_COPY[tab].title}
         />
-      ))}
+      ) : (
+        <div className="flex flex-col gap-6">
+          {GROUPS.map((group) => (
+            <ThreadGroup
+              group={group}
+              key={group.id}
+              threads={mine.filter((thread) =>
+                group.statuses.includes(thread.status)
+              )}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

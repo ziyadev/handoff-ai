@@ -1,3 +1,4 @@
+import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -30,7 +31,9 @@ import {
 // `by_organizationId_and_status_and_priority_and_updatedAt`, so an old
 // urgent thread is never pushed out by newer low ones. `sort: "recent"`
 // reads by recency only (e.g. Done). Filters (repository, source, lead)
-// are applied while reading, bounded by MAX_SCAN rows per call.
+// are applied while reading, bounded by MAX_SCAN rows per call. An
+// assignee filter ("Assigned to me") reads the assignee index instead and
+// orders in memory (also bounded by MAX_SCAN).
 
 const DEFAULT_COLUMN_LIMIT = 50;
 const MAX_COLUMN_LIMIT = 200;
@@ -88,7 +91,17 @@ export const boardCardValidator = v.object({
   live: v.boolean(),
   /** The viewer created it or took part. */
   involvesViewer: v.boolean(),
+  /** The human assignee (threadAssign); unset = unassigned. */
+  assigneeUserId: v.optional(v.string()),
 });
+
+/** Board filter by assignee: the viewer, nobody, or a member's user id. */
+const assigneeFilterValidator = v.union(
+  v.literal("me"),
+  v.literal("unassigned"),
+  v.object({ userId: v.string() })
+);
+type AssigneeFilter = Infer<typeof assigneeFilterValidator>;
 
 interface ColumnFilters {
   leadOrchestratorId?: Id<"orchestrators">;
@@ -167,6 +180,63 @@ const readColumn = async (
   return { capped: false, threads };
 };
 
+const PRIORITY_RANK = new Map(
+  BOARD_PRIORITY_ORDER.map((priority, index) => [priority, index])
+);
+
+/**
+ * One column filtered by assignee, from
+ * `by_organizationId_and_assigneeUserId_and_status` (at most MAX_SCAN rows),
+ * then ordered like the board: priority then newest, or newest only.
+ */
+const readAssigneeColumn = async (
+  ctx: QueryCtx,
+  read: ColumnRead,
+  input: {
+    assigneeUserId: string | undefined;
+    filters: ColumnFilters;
+    recent: boolean;
+    want: number;
+  }
+): Promise<{ capped: boolean; threads: Doc<"threads">[] }> => {
+  const rows = await ctx.db
+    .query("threads")
+    .withIndex("by_organizationId_and_assigneeUserId_and_status", (q) =>
+      q
+        .eq("organizationId", read.organizationId)
+        .eq("assigneeUserId", input.assigneeUserId)
+        .eq("status", read.status)
+    )
+    // Newest first, so a long tail (unassigned Done threads) keeps its
+    // most recent MAX_SCAN rows.
+    .order("desc")
+    .take(MAX_SCAN);
+  const rank = (thread: Doc<"threads">) =>
+    PRIORITY_RANK.get(thread.priority) ?? BOARD_PRIORITY_ORDER.length;
+  const threads = rows
+    .filter(
+      (thread) =>
+        thread.updatedAt >= read.updatedSince &&
+        keepThread(thread, input.filters)
+    )
+    .sort(
+      (a, b) =>
+        (input.recent ? 0 : rank(a) - rank(b)) || b.updatedAt - a.updatedAt
+    )
+    .slice(0, input.want);
+  return { capped: rows.length >= MAX_SCAN, threads };
+};
+
+const assigneeIdOf = (
+  filter: AssigneeFilter,
+  viewerId: string
+): string | undefined => {
+  if (filter === "me") {
+    return viewerId;
+  }
+  return filter === "unassigned" ? undefined : filter.userId;
+};
+
 /** Memoised `ctx.db.get` for docs many cards share (leads, roles). */
 const cachedGet = <T extends "agentRoles" | "orchestrators">(
   ctx: QueryCtx,
@@ -201,6 +271,8 @@ export const column = query({
     repositoryId: v.optional(v.id("repositories")),
     sourceKind: v.optional(threadSourceKindValidator),
     leadOrchestratorId: v.optional(v.id("orchestrators")),
+    /** "me" (Assigned to me), "unassigned", or `{ userId }`. */
+    assignee: v.optional(assigneeFilterValidator),
   },
   returns: v.object({
     cards: v.array(boardCardValidator),
@@ -226,7 +298,14 @@ export const column = query({
         : BOARD_PRIORITY_ORDER.map(
             (priority) => () => levelQuery(ctx, read, priority)
           );
-    const { capped, threads } = await readColumn(sources, limit + 1, args);
+    const { capped, threads } = args.assignee
+      ? await readAssigneeColumn(ctx, read, {
+          assigneeUserId: assigneeIdOf(args.assignee, actor.userId),
+          filters: args,
+          recent: args.sort === "recent",
+          want: limit + 1,
+        })
+      : await readColumn(sources, limit + 1, args);
     const getOrchestrator = cachedGet(ctx, "orchestrators");
     const getRole = cachedGet(ctx, "agentRoles");
     const cards = await Promise.all(
@@ -288,6 +367,7 @@ export const column = query({
           involvesViewer:
             thread.createdBy === actor.userId ||
             (thread.humanUserIds ?? []).includes(actor.userId),
+          assigneeUserId: thread.assigneeUserId,
         };
       })
     );

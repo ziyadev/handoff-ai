@@ -140,6 +140,12 @@ export const requireLead = async (
 };
 
 export interface NewThread {
+  /**
+   * Who drives it first (runAs.ts requester). Omitted: `createdBy` when that
+   * is a current member. `null`: nobody (e.g. an agent's split whose source
+   * thread had no acting user).
+   */
+  actingUserId?: string | null;
   createdBy?: string;
   /** Thread-level model / effort for the lead (composer hand off). */
   leadModel?: OrchestratorModelChoice;
@@ -170,6 +176,31 @@ export const orchestratorModelFields = (
     : {}),
 });
 
+/**
+ * A new thread's first acting user: the explicit one (an agent's split
+ * inherits its source thread's), else the creator when they are a current
+ * member (never an agent id like `agent:<key>`).
+ */
+const firstActingUser = async (
+  ctx: MutationCtx,
+  input: NewThread
+): Promise<string | undefined> => {
+  if (input.actingUserId !== undefined) {
+    return input.actingUserId ?? undefined;
+  }
+  const { createdBy } = input;
+  if (!createdBy) {
+    return;
+  }
+  const members = await ctx.runQuery(
+    components.betterAuth.workspace.listMembers,
+    { organizationId: input.organizationId }
+  );
+  return members.some((member) => member.userId === createdBy)
+    ? createdBy
+    : undefined;
+};
+
 /** Inserts a thread with its lead orchestrator agent; returns the row. */
 export const createThread = async (
   ctx: MutationCtx,
@@ -177,6 +208,7 @@ export const createThread = async (
 ): Promise<Doc<"threads">> => {
   const lead = await requireLead(ctx, input.organizationId, input.createdBy);
   const number = await nextThreadNumber(ctx, input.organizationId);
+  const actingUserId = await firstActingUser(ctx, input);
   const now = Date.now();
   const threadId = await ctx.db.insert("threads", {
     organizationId: input.organizationId,
@@ -194,6 +226,9 @@ export const createThread = async (
     orchestrator: { running: false, pendingWakes: 0 },
     createdBy: input.createdBy,
     ...(input.createdBy ? { humanUserIds: [input.createdBy] } : {}),
+    // Its first workers run on this member's harness connection (runAs.ts).
+    // Unset (signal threads, agent splits of such threads) = nobody yet.
+    ...(actingUserId ? { actingUserId } : {}),
     createdAt: now,
     updatedAt: now,
   });

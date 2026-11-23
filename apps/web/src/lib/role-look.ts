@@ -61,12 +61,14 @@ export interface RoleLookSource {
 /** What a role does, read from its name: first match wins. */
 const NAME_LOOKS: readonly (readonly [RegExp, RoleLook])[] = [
   [/bug|debug/u, { icon: "bug", color: "rose" }],
+  [/secret|credential|leak/u, { icon: "search", color: "amber" }],
   [/secur|vuln|guard|complian/u, { icon: "shield", color: "green" }],
   [
     /investigat|research|triag|diagnos|explor|scout|scan/u,
     { icon: "search", color: "blue" },
   ],
   [/analy[sz]|metric|insight|report/u, { icon: "gauge", color: "teal" }],
+  [/smoke|canary|sanity/u, { icon: "flask", color: "slate" }],
   [/fix|repair|patch|refactor|maintain/u, { icon: "wrench", color: "orange" }],
   [/review|audit|inspect|critic/u, { icon: "eye", color: "indigo" }],
   [/test|\bqa\b|quality|verif/u, { icon: "flask", color: "violet" }],
@@ -142,7 +144,12 @@ export const roleLook = (role: RoleLookSource): RoleLook => {
     hash === undefined
       ? undefined
       : {
-          icon: NEUTRAL_ICONS[hash % NEUTRAL_ICONS.length] ?? DEFAULT_LOOK.icon,
+          // Colour and icon read different digits of the hash, so every
+          // colour can meet every neutral icon.
+          icon:
+            NEUTRAL_ICONS[
+              Math.floor(hash / roleColors.length) % NEUTRAL_ICONS.length
+            ] ?? DEFAULT_LOOK.icon,
           color: roleColors[hash % roleColors.length] ?? DEFAULT_LOOK.color,
         };
   return {

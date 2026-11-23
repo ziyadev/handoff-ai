@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { harnessIdValidator } from "./harnessProtocol";
 import type { Escalation, RecallPolicy } from "./teamModel";
 
 // Budget and escalation rules shared by the runtime (orchestratorBudget.ts,
@@ -20,6 +21,26 @@ export const orchestratorSpendFields = {
   warnedAt: v.optional(v.number()),
   /** The cap notice went out this month. */
   cappedAt: v.optional(v.number()),
+  updatedAt: v.number(),
+};
+
+/**
+ * Harness usage per member per UTC month (docs/plans/team-launch.md 1.6):
+ * one row per (organization, run-as user, harness, month), keyed by the
+ * session's `runAsUserId` (`workspace` for the workspace key). For
+ * subscription tokens `costUsd` is the CLI's API-equivalent cost, not money
+ * charged. No caps; shown on Settings > Members and the Harnesses page.
+ */
+export const memberSpendFields = {
+  organizationId: v.string(),
+  /** A member's user id, or `workspace` (threadModel.WORKSPACE_RUN_AS). */
+  userId: v.string(),
+  harnessId: harnessIdValidator,
+  /** UTC calendar month, `YYYY-MM` (monthKey). */
+  month: v.string(),
+  costUsd: v.number(),
+  /** Sessions that recorded cost on this row this month. */
+  sessions: v.number(),
   updatedAt: v.number(),
 };
 
@@ -100,12 +121,23 @@ const MACHINE_KEYS: ReadonlySet<string> = new Set(
   Object.values(ESCALATION_KEYS)
 );
 
+/** How an escalation reaches a person on this thread. */
+export interface EscalationRoute {
+  /** Bypass permissions: approvals are off, so escalating is an FYI. */
+  bypass?: boolean;
+  /** The person to @mention (the on-call's handle, no `@`), when known. */
+  targetHandle?: string;
+}
+
 /**
  * The enabled conditions the orchestrator judges (for its system prompt),
- * or undefined when there are none.
+ * or undefined when there are none. Outside Bypass permissions it asks a
+ * person first (request_approval); in Bypass, where request_approval is
+ * refused, it @mentions the escalation target in a message and keeps going.
  */
 export const escalationPrompt = (
-  escalations: readonly Escalation[]
+  escalations: readonly Escalation[],
+  route: EscalationRoute = {}
 ): string | undefined => {
   const judged = escalations.filter(
     (item) => item.enabled && !MACHINE_KEYS.has(item.key)
@@ -113,8 +145,14 @@ export const escalationPrompt = (
   if (judged.length === 0) {
     return;
   }
+  const target = route.targetHandle
+    ? `@${route.targetHandle}`
+    : "the people on the thread";
+  const intro = route.bypass
+    ? `Flag it to a person when any of these hold: approvals are off (Bypass permissions), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps:`
+    : "Pull in a person (request_approval, before acting) when any of these hold:";
   return [
-    "Pull in a person (request_approval, before acting) when any of these hold:",
+    intro,
     ...judged.map((item) => `- ${item.title}: ${item.description}`),
   ].join("\n");
 };

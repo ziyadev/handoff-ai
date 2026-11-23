@@ -13,7 +13,7 @@ import betterAuth from "./betterAuth/convex.config";
 // `bunx convex env set NAME value`; see README "Convex env vars".
 const app = defineApp({
   env: {
-    // Web app origin (Better Auth baseURL, used to build email links), e.g. http://localhost:3000.
+    // Web app origin (Better Auth baseURL, used to build email links), e.g. http://localhost:4000.
     SITE_URL: v.string(),
     // Better Auth signing/encryption secret (32+ random bytes, base64).
     BETTER_AUTH_SECRET: v.string(),
@@ -22,6 +22,10 @@ const app = defineApp({
     REQUIRE_EMAIL_VERIFICATION: v.optional(
       v.union(v.literal("true"), v.literal("false"))
     ),
+    // Comma-separated email domains allowed to sign up, e.g. "acme.com,acme.io".
+    // Set on production: other addresses can only sign up with a pending
+    // workspace invitation. Unset = open sign-up (dev default).
+    SIGNUP_ALLOWED_DOMAINS: v.optional(v.string()),
     // Unset = dev mode: auth emails are not sent, their links are logged (`bunx convex logs`).
     RESEND_API_KEY: v.optional(v.string()),
     // Resend webhook signing secret (only if you register /resend-webhook in Resend).

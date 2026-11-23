@@ -5,6 +5,7 @@ import {
   GitPullRequestIcon,
   LinkSquare02Icon,
   Mail01Icon,
+  PlugSocketIcon,
   Tick02Icon,
   Unarchive03Icon,
 } from "@hugeicons/core-free-icons";
@@ -272,6 +273,57 @@ const FailureBody = ({
   </>
 );
 
+const AssignmentBody = ({
+  item,
+  detail,
+}: {
+  detail: Detail<"assignment">;
+  item: InboxView;
+}) => (
+  <>
+    <p className="text-md font-semibold tracking-[-0.01em]">
+      <InlineMarkdown text={item.title} />
+    </p>
+    {item.preview ? (
+      <p className="text-fg-2 text-base leading-[1.55]">
+        <InlineMarkdown text={item.preview} />
+      </p>
+    ) : null}
+    {detail.current ? null : (
+      <p className="text-fg-3 text-sm">
+        This thread has since been reassigned.
+      </p>
+    )}
+  </>
+);
+
+const ConnectionBody = ({
+  item,
+  detail,
+}: {
+  detail: Detail<"connection">;
+  item: InboxView;
+}) => (
+  <>
+    <div className="flex items-start gap-2">
+      {item.resolvedAt === undefined ? (
+        <Badge variant="brand">Needs a connection</Badge>
+      ) : (
+        <Badge>Resolved</Badge>
+      )}
+      <p className="text-base font-medium">{detail.reason}</p>
+    </div>
+    <div className="flex flex-wrap gap-1.5">
+      <Button asChild>
+        <Link to="/harnesses">
+          <Icon icon={PlugSocketIcon} />
+          Connect Claude
+        </Link>
+      </Button>
+    </div>
+  </>
+);
+
 /** The row's own text, when its timeline entry is gone. */
 const FallbackBody = ({ item }: { item: InboxView }) => (
   <>
@@ -305,6 +357,10 @@ const KindBody = ({
       return <ReviewBody detail={detail} />;
     case "failure":
       return <FailureBody detail={detail} item={item} />;
+    case "assignment":
+      return <AssignmentBody detail={detail} item={item} />;
+    case "connection":
+      return <ConnectionBody detail={detail} item={item} />;
     default:
       return <FallbackBody item={item} />;
   }

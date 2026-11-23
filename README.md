@@ -27,7 +27,7 @@ Ask it things like "list the roles in Handoff" or "let fixer work on acme/api" (
 
 ## For AI agents (read this first)
 
-Dev is fully local: a **local Convex deployment** (http://127.0.0.1:3210, HTTP actions on :3211), the web app (:3000) and the harness Worker (`alchemy dev`, :1337, containers in local Docker). Once the [first run](#first-run-step-by-step) is done, one command starts all three:
+Dev is fully local: a **local Convex deployment** (http://127.0.0.1:3210, HTTP actions on :3211), the web app (:4000) and the harness Worker (`alchemy dev`, :1337, containers in local Docker). Once the [first run](#first-run-step-by-step) is done, one command starts all three:
 
 ```sh
 bun run dev                                              # convex + web + worker, prefixed output; Ctrl-C stops all
@@ -127,7 +127,7 @@ The web app imports the generated Convex API directly: `import { api } from "@ha
 
 ## Quick start
 
-Pick one. All of them end with `bun run dev` serving http://localhost:3000 (finish the [first run](#first-run-step-by-step) once to create the local Convex deployment and the env files). Docker must be running for the harness Worker.
+Pick one. All of them end with `bun run dev` serving http://localhost:4000 (finish the [first run](#first-run-step-by-step) once to create the local Convex deployment and the env files). Docker must be running for the harness Worker.
 
 ### Dev environment (devbox)
 
@@ -155,7 +155,7 @@ On every `devbox shell` / `devbox run`, `scripts/setup.ts` runs `bun install` wh
    The push at the end fails with "BETTER_AUTH_SECRET, SITE_URL are declared as required": expected. No account: `CONVEX_AGENT_MODE=anonymous bunx convex dev --once` instead.
 3. **`devbox run setup`**: sets the Convex env vars a local deployment needs (`SITE_URL`, `HARNESS_WORKER_URL`, `BETTER_AUTH_SECRET`, `INTEGRATIONS_ENC_KEY`, and `SERVICE_SECRET` from `packages/runtime/.env`). Optional vendor secrets (GitHub App: `bun run setup:github-app`, Resend, ...) are in [Convex env vars](#convex-env-vars).
 
-Then `bun dev` serves http://localhost:3000. `devbox run <dev|setup|typecheck|check|fix|build>` works without entering the shell. Note that `devbox run -- <cmd>` always runs from the repo root.
+Then `bun dev` serves http://localhost:4000. `devbox run <dev|setup|typecheck|check|fix|build>` works without entering the shell. Note that `devbox run -- <cmd>` always runs from the repo root.
 
 Optional, auto-load on `cd` with [direnv](https://direnv.net) (hooked into your shell): `direnv allow` once. `.envrc` loads the devbox env and reruns the setup when `bun.lock` changes. If you also use mise, its prompt hook can put its own bun/node back in front under direnv: check `which bun node` (they should point into `.devbox/`), or use `devbox shell`.
 
@@ -211,7 +211,7 @@ Firewall: the Worker's containers need outbound internet (Claude / OpenAI logins
    SERVICE_SECRET="$(openssl rand -base64 32)"
    sed -i "s|^SERVICE_SECRET=.*|SERVICE_SECRET=$SERVICE_SECRET|; s|^CRED_KEY=.*|CRED_KEY=$(openssl rand -base64 32)|; s|^CONVEX_SITE_URL=.*|CONVEX_SITE_URL=http://127.0.0.1:3211|" ../runtime/.env
    printf '%s' "$SERVICE_SECRET" | bunx convex env set SERVICE_SECRET
-   bunx convex env set SITE_URL http://localhost:3000
+   bunx convex env set SITE_URL http://localhost:4000
    bunx convex env set HARNESS_WORKER_URL http://localhost:1337
    openssl rand -base64 32 | tr -d '\n' | bunx convex env set BETTER_AUTH_SECRET
    openssl rand -base64 32 | tr -d '\n' | bunx convex env set INTEGRATIONS_ENC_KEY   # optional: integrations
@@ -235,9 +235,9 @@ Firewall: the Worker's containers need outbound internet (Claude / OpenAI logins
    bun run dev
    ```
 
-   `scripts/dev.ts` checks the env files, Docker and the ports (3000, 3210, 3211, 1337), then runs `convex dev` (pushes `convex/` on save, regenerates `convex/_generated/`, prints function logs), `vite dev` and `alchemy dev` with `convex |`, `web |`, `worker |` prefixes. Ctrl-C stops all three; if one exits, the others are stopped too. Run the parts separately with `bun run dev:backend`, `bun run dev:web`, `bun run dev:runtime`.
+   `scripts/dev.ts` checks the env files, Docker and the ports (4000, 3210, 3211, 1337), then runs `convex dev` (pushes `convex/` on save, regenerates `convex/_generated/`, prints function logs), `vite dev` and `alchemy dev` with `convex |`, `web |`, `worker |` prefixes. Ctrl-C stops all three; if one exits, the others are stopped too. Run the parts separately with `bun run dev:backend`, `bun run dev:web`, `bun run dev:runtime`.
 
-Open http://localhost:3000/sign-up (use `localhost`, not `127.0.0.1`: it must match `SITE_URL`). The local database starts empty: sign up, then connect harnesses in Settings. Local http is fine everywhere: Convex calls the Worker at `http://localhost:1337` and the Worker posts its callbacks to `http://127.0.0.1:3211/harness/callback` (vendor URLs such as `verificationUrl`/`authorizeUrl` must still be https).
+Open http://localhost:4000/sign-up (use `localhost`, not `127.0.0.1`: it must match `SITE_URL`). The local database starts empty: sign up, then connect harnesses in Settings. Local http is fine everywhere: Convex calls the Worker at `http://localhost:1337` and the Worker posts its callbacks to `http://127.0.0.1:3211/harness/callback` (vendor URLs such as `verificationUrl`/`authorizeUrl` must still be https).
 
 ## Convex deployments (local for dev, cloud optional)
 
@@ -252,14 +252,36 @@ Open http://localhost:3000/sign-up (use `localhost`, not `127.0.0.1`: it must ma
 
   A cloud deployment can't reach `localhost`, so the harness Worker then needs a public URL (deploy it, or expose `:1337` with a tunnel) set as `HARNESS_WORKER_URL` on that deployment. Switch back to local with `bunx convex dev --once --configure existing --team <team-slug> --project handoff-ai --dev-deployment local` (data and env vars of the local deployment are kept) and the local URLs in the two other files.
 - Create a fresh project instead: `bunx convex dev --once --configure new --team <team-slug> --project <name> --dev-deployment local`. `bunx convex login status` lists your teams.
-- Deploying (production): the frontend needs the URLs at build time, so let Convex inject the client URL and set the site URL yourself:
+- Deploying: see [Production](#production).
 
-  ```sh
-  cd packages/backend
-  VITE_CONVEX_SITE_URL=https://<prod>.convex.site bunx convex deploy --cmd 'bun run --filter @handoff/web build' --cmd-url-env-var-name VITE_CONVEX_URL
-  ```
+## Production
 
-  `convex deploy` needs a production deployment or `CONVEX_DEPLOY_KEY`. Set the production Convex env vars first (prod `SITE_URL` = the real web origin, `REQUIRE_EMAIL_VERIFICATION=true`, Resend vars, `HARNESS_WORKER_URL` = the deployed Worker); declared env vars are validated on push.
+Spec and rationale: `docs/plans/team-launch.md` section 3. Pieces: Convex cloud (backend), a Cloudflare Worker + Containers (harness runtime), a Docker image on Fly.io (web). CI (`.github/workflows/ci.yml`) runs check, typecheck and tests on every push to `main` and on PRs; nothing deploys from CI. Deploy order every time: Worker, then Convex, then web.
+
+1. Commit the working tree. Create the accounts: Convex (Pro for Sentry exception reporting), Cloudflare Workers Paid with Containers, Fly.io, Resend, OpenRouter, Sentry.
+2. DNS: `handoff.<company-domain>` CNAME to the Fly app, then `fly certs add handoff.<company-domain>`. Add the Resend domain records (SPF, DKIM) for the sending domain.
+3. Runtime: in `packages/runtime/.env` set new prod values of `SERVICE_SECRET`, `CRED_KEY` and `CONVEX_SITE_URL=https://<prod>.convex.site`, then `cd packages/runtime && bunx alchemy deploy --stage prod`. Every stage that is not `dev*` keeps its Alchemy state in Alchemy's Cloudflare-hosted state store (created in your account on first deploy), so any teammate with Cloudflare access can deploy; `alchemy dev` keeps local state in `.alchemy/`. Store `CRED_KEY` in the company password manager: losing or rotating it makes every stored harness token unreadable and everyone must reconnect.
+4. GitHub App: `bun run setup:github-app` against the prod Convex site URL, so setup, callback and webhook URLs point at `https://<prod>.convex.site`. Install it on the company org.
+5. Convex production env (`cd packages/backend && bunx convex env set --prod NAME value`):
+
+   | Variable                                                                                                                                      | Value                                                                                                                                                                           |
+   | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `SITE_URL`                                                                                                                                    | `https://handoff.<company-domain>` (exact origin, no trailing slash)                                                                                                            |
+   | `BETTER_AUTH_SECRET`                                                                                                                          | new 32+ random bytes, base64                                                                                                                                                    |
+   | `REQUIRE_EMAIL_VERIFICATION`                                                                                                                  | `true`                                                                                                                                                                          |
+   | `SIGNUP_ALLOWED_DOMAINS`                                                                                                                      | the company email domain(s), comma-separated. Other addresses can only sign up with a pending workspace invitation. Unset = anyone can sign up and spend your OpenRouter credit |
+   | `RESEND_API_KEY`, `RESEND_TEST_MODE=false`, `EMAIL_FROM`                                                                                      | verified sender                                                                                                                                                                 |
+   | `INTEGRATIONS_ENC_KEY`                                                                                                                        | new base64 of 32 random bytes; store it, never rotate casually                                                                                                                  |
+   | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | from step 4                                                                                                                                                                     |
+   | `HARNESS_WORKER_URL`, `SERVICE_SECRET`                                                                                                        | from step 3                                                                                                                                                                     |
+   | `OPENROUTER_API_KEY`                                                                                                                          | a key with a monthly credit limit set in OpenRouter                                                                                                                             |
+   | `GITHUB_MCP_CLIENT_ID`, `GITHUB_MCP_CLIENT_SECRET`                                                                                            | only if the GitHub MCP integration is used                                                                                                                                      |
+
+   Leave `SIGNALS_PUBLIC_URL`, `MCP_PUBLIC_URL`, `HANDOFF_MCP_INTERNAL_URL` unset (they default to the Convex site URL).
+6. Convex: `cd packages/backend && bunx convex deploy` (needs a production deployment or `CONVEX_DEPLOY_KEY`; declared env vars are validated on push). Then run any pending migrations (`migrations.ts`) against prod.
+7. Web: the `Dockerfile` at the repo root builds the Nitro `bun` output; the three public `VITE_*` values are build args (set in `fly.toml`, replace the placeholders). `fly launch --no-deploy --copy-config` once, then `fly deploy`. Check locally with `docker build --build-arg VITE_CONVEX_URL=... --build-arg VITE_CONVEX_SITE_URL=... --build-arg VITE_SITE_URL=... -t handoff-web .` and `docker run -p 3000:3000 handoff-web`. Open the site, sign up with a company address and check the verification email arrives.
+8. In the app: create the company workspace, connect GitHub repositories, set orchestrator monthly caps, then invite the team. Each teammate connects their own Claude subscription on the Harnesses page.
+9. Monitoring: connect Sentry in the Convex dashboard (Integrations > Exception reporting), enable Workers Logs for the Worker, add an uptime check on the site URL, enable daily Convex backups.
 
 ## Environment variables (`@handoff/env`)
 
@@ -276,7 +298,7 @@ import { env } from "@handoff/env/web-client";
 new ConvexQueryClient(env.VITE_CONVEX_URL);
 ```
 
-`VITE_SITE_URL` is the public origin of the web app (default `http://localhost:3000`), used by `lib/seo.ts` for canonical, Open Graph and sitemap URLs. Set it to the real origin (e.g. `https://handoff.ai`) when building for production.
+`VITE_SITE_URL` is the public origin of the web app (default `http://localhost:4000`), used by `lib/seo.ts` for canonical, Open Graph and sitemap URLs. Set it to the real origin (e.g. `https://handoff.ai`) when building for production.
 
 Rules: don't read `import.meta.env`/`process.env` directly in the app; never put a secret in a `VITE_*` var. To add a var: add it to the right shape in `schema.ts` (and to `runtimeEnv` in `web-client.ts` for client vars), then document it in `apps/web/.env.example`.
 
@@ -288,7 +310,7 @@ Set per deployment from `packages/backend` with `bunx convex env set NAME value`
 
 | Name                             | Required | Purpose                                                                                                                                                   |
 | -------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL`                       | yes      | Web app origin, Better Auth `baseURL` and base of email links. Dev: `http://localhost:3000`; prod: the real origin                                        |
+| `SITE_URL`                       | yes      | Web app origin, Better Auth `baseURL` and base of email links. Dev: `http://localhost:4000`; prod: the real origin                                        |
 | `BETTER_AUTH_SECRET`             | yes      | 32+ random bytes, base64. Signs/encrypts sessions and tokens. Different per deployment                                                                    |
 | `REQUIRE_EMAIL_VERIFICATION`     | no       | `true` = users must verify their email before signing in (set on production). Unset/`false` (dev default) = sign-up signs straight in                     |
 | `RESEND_API_KEY`                 | no       | Enables real email via Resend. Unset = dev mode: emails are not sent, links are logged (`bunx convex logs`)                                               |
@@ -324,7 +346,7 @@ bun run setup:github-app --print           # print `convex env set` commands (pr
 
 It starts a temporary server on `127.0.0.1`, opens it in your browser (the URL is also printed), and posts the manifest to GitHub. Log in to GitHub, confirm the app name, and the script receives the redirect, exchanges the code for credentials, sets `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` (values go through stdin, never printed), then prints the app URL and the install URL. It gives up after 10 minutes.
 
-Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:3000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--public-url <url>` (public origin for the App webhook, see [Signals](#signals-vendor-webhooks)), `--update-webhook`, `--print`, `--help`. For production pass the real `--site-url`/`--web-url`/`--public-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and subscribes to the `workflow_run` and `issues` webhook events (signals). The webhook (`<public-url>/signals/github`, secret stored as `GITHUB_APP_WEBHOOK_SECRET`) is only active when created with `--public-url`: GitHub can't reach localhost.
+Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:4000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--public-url <url>` (public origin for the App webhook, see [Signals](#signals-vendor-webhooks)), `--update-webhook`, `--print`, `--help`. For production pass the real `--site-url`/`--web-url`/`--public-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and subscribes to the `workflow_run` and `issues` webhook events (signals). The webhook (`<public-url>/signals/github`, secret stored as `GITHUB_APP_WEBHOOK_SECRET`) is only active when created with `--public-url`: GitHub can't reach localhost.
 
 An App created before signals existed has no webhook events: create a new one (`bun run setup:github-app --public-url <url>`), or in the App settings subscribe to "Workflow run" and "Issues", tick "Active" under Webhook, then run `bun run setup:github-app --update-webhook --public-url <url>` (sets the URL, JSON payloads and the secret).
 
@@ -405,7 +427,7 @@ Workspaces are Better Auth **organizations** (`organization` plugin, teams disab
 - **Writes go through Better Auth** (`authClient.organization.*`: create, update, setActive, inviteMember, updateMemberRole, removeMember, leave, delete, updateRole, acceptInvitation...), so its own checks apply. The workspace icon is in Convex storage (`workspaceIcons`, `api.workspaces.saveIcon`), guarded by Better Auth's `auth.api.hasPermission`.
 - **Access control** (`packages/backend/convex/permissions.ts`, shared with the web app): `owner` is the only static role (all permissions, read-only in the UI). `admin`, `member` and `guest` are **dynamic roles** (Better Auth dynamic access control, `organizationRole` table) seeded per workspace on creation and editable in **Settings > Permissions** by members with `role:manage`. Capabilities: `workspace:update`, `member:invite`, `member:manage`, `role:manage`, `thread:create`, `thread:handoff`, `harness:manage`, `agent:manage`. Each capability also grants the Better Auth built-in statements its endpoints check (e.g. `member:invite` -> `invitation:create|cancel`, `workspace:update` -> `organization:update`, `role:manage` -> `ac:*`). Only owners can delete a workspace.
 - **In UI code**: `useActiveWorkspace()` and `useCan("thread:create")` from `#/lib/workspace.ts` (also re-exported by `components/workspace-switcher.tsx`). Hide or disable controls the member lacks; the server enforces the same rules. For new app tables, store `organizationId` and check membership + capability server-side (see `resolveActive` in `convex/workspaces.ts`).
-- **Invitations**: Settings > Members invites by email + role. The email links to `/invite/<id>` (sign-in or sign-up with the invited address, then Accept / Decline). In dev (no `RESEND_API_KEY`) the link is logged: run `bunx convex logs` in `packages/backend` and look for `[email:dev] invitationEmail ... link=http://localhost:3000/invite/...`. Invites expire after 7 days; resending extends them.
+- **Invitations**: Settings > Members invites by email + role. The email links to `/invite/<id>` (sign-in or sign-up with the invited address, then Accept / Decline). In dev (no `RESEND_API_KEY`) the link is logged: run `bunx convex logs` in `packages/backend` and look for `[email:dev] invitationEmail ... link=http://localhost:4000/invite/...`. Invites expire after 7 days; resending extends them.
 - **Preferences + appearance** live in the Convex `userPreferences` table (`api.preferences.get / update`), keyed by Better Auth user id. Appearance is also cached in localStorage only so the `<head>` scripts paint the right theme/accent before hydration; the cache is tagged with the user id and replaced when a different account signs in.
 
 ## Settings
@@ -471,7 +493,7 @@ bunx convex run migrations:runAll --prod                         # production, a
 | root    | `bun run typecheck`          | `tsc --noEmit` in web and backend                           | `devbox run typecheck`   |
 | root    | `bun run check`              | `ultracite check` (Biome lint + format check)               | `devbox run check`       |
 | root    | `bun run fix`                | `ultracite fix` (auto-fix)                                  | `devbox run fix`         |
-| web     | `dev`                        | `bun --bun vite dev --port 3000`                            |                          |
+| web     | `dev`                        | `bun --bun vite dev --port 4000 --strictPort`               |                          |
 | web     | `build`                      | `bun --bun vite build` (output in `apps/web/.output`)       |                          |
 | web     | `generate-routes`            | `bun --bun vite build` (regenerates `routeTree.gen.ts`)     |                          |
 | web     | `preview`                    | `bun --bun vite preview`                                    |                          |
@@ -538,9 +560,9 @@ Run a workspace script from the root with `bun run --filter @handoff/web <script
 
 - **`Invalid environment variables` when starting web:** `VITE_CONVEX_URL` / `VITE_CONVEX_SITE_URL` are missing or not URLs. Create `apps/web/.env.local` from `.env.example` (first run, step 4) and restart `bun run dev:web` (Vite reads env at startup).
 - **Push fails with an env var error:** a declared Convex env var (`SITE_URL`, `BETTER_AUTH_SECRET`) is missing on the deployment; see [Convex env vars](#convex-env-vars).
-- **Sign-in "works" but you stay signed out / origin errors:** open the app at exactly `SITE_URL` (`http://localhost:3000`, not `127.0.0.1`).
+- **Sign-in "works" but you stay signed out / origin errors:** open the app at exactly `SITE_URL` (`http://localhost:4000`, not `127.0.0.1`).
 - **Where is the verification / reset email?** Without `RESEND_API_KEY` (the dev default; no email leaves the machine), the `convex |` output of `bun run dev` (or `bunx convex logs` in `packages/backend`) shows the `[email:dev] ... link=` URL.
-- **`bun run dev` says a port is in use (3000, 3210, 3211, 1337):** an old dev process (web, `convex dev`, `alchemy dev`) is still running; stop it (`lsof -i :3000` on Linux/macOS, `netstat -ano | findstr :3000` on Windows). Web is hard-coded to `--port 3000` in `apps/web/package.json`.
+- **`bun run dev` says a port is in use (4000, 3210, 3211, 1337):** an old dev process (web, `convex dev`, `alchemy dev`) is still running; stop it (`lsof -i :4000` on Linux/macOS, `netstat -ano | findstr :4000` on Windows). Web is hard-coded to `--port 4000` in `apps/web/package.json`.
 - **`convex dev` fails with `panicked at ... fastant ... tsc_now.rs ... attempt to subtract with overflow` or "Local backend did not start on port 3210":** the local backend binary sometimes panics while calibrating its clock on CPUs whose TSC the kernel doesn't trust (check `/sys/devices/system/clocksource/clocksource0/current_clocksource`: `hpet` instead of `tsc`). It only happens at startup and is random, so `bun run dev` restarts `convex dev` up to 3 times (backend startup timeout 20s via `CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS`). For one-off commands just rerun them.
 - **Harness login or connection test times out locally (`internal`/`timeout`):** the containers have no internet. Docker must be running and the host firewall must let the containers out (ufw: `sudo ufw allow in on docker0`).
 - **Convex prompts for login or hangs in a non-interactive shell:** run `bunx convex login` once interactively, then pass `--configure existing --team <slug> --project handoff-ai --dev-deployment local` (see first run, step 2). `CONVEX_AGENT_MODE=anonymous` works without an account.

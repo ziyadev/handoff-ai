@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
+import { AssigneePicker } from "#/components/thread/assignee-picker.tsx";
 import { ThreadCost } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
@@ -366,6 +367,7 @@ export const ThreadHeader = ({
           threadKey={thread.key}
         />
         <PriorityControl priority={thread.priority} threadId={threadId} />
+        {threadId ? <AssigneePicker threadId={threadId} /> : null}
         <SourceBadge source={thread.source} />
         <span className="text-fg-2 flex items-center gap-1.5 text-xs">
           <IntegrationIcon name="github" size={12} />

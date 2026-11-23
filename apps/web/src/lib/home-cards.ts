@@ -75,7 +75,13 @@ export const prefetchHome = (queryClient: QueryClient) =>
 
 // ---- Needs you ---------------------------------------------------------------------
 
-export type NeedsYouKind = "approval" | "mention" | "pr" | "failure";
+export type NeedsYouKind =
+  | "approval"
+  | "mention"
+  | "pr"
+  | "failure"
+  | "assignment"
+  | "connection";
 
 export interface NeedsYouItem {
   from: Participant;

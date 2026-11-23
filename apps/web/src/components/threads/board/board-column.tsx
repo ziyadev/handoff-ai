@@ -51,6 +51,9 @@ const columnArgs = (
   if (filters.repositoryId !== undefined) {
     args.repositoryId = filters.repositoryId;
   }
+  if (filters.assignee !== undefined) {
+    args.assignee = filters.assignee;
+  }
   const sourceKind = serverSourceKind(filters.source);
   if (sourceKind !== undefined) {
     args.sourceKind = sourceKind;

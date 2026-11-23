@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import { AssigneeAvatar } from "#/components/thread/assignee-avatar.tsx";
 import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
@@ -163,6 +164,7 @@ export const ThreadListHeader = () => (
     <span className="w-[76px]">Agents</span>
     <span className="max-wide:hidden w-[132px]">Repo</span>
     <span className="w-12 text-right">Cost</span>
+    <span className="w-4" />
     <span className="w-[68px] text-right">Updated</span>
   </div>
 );
@@ -219,6 +221,9 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
         </span>
         <span className="text-fg-2 w-12 shrink-0 text-right text-xs tabular-nums max-sm:hidden">
           {formatUsd(thread.cost)}
+        </span>
+        <span className="grid w-4 shrink-0 place-items-center">
+          <AssigneeAvatar userId={thread.assigneeUserId} />
         </span>
         <span className="text-fg-3 w-[68px] shrink-0 text-right text-xs tabular-nums max-sm:w-auto">
           <span className="sr-only">

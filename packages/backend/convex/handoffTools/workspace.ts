@@ -181,7 +181,10 @@ export const harnessesList = readTool({
     const names = new Map(members.map((row) => [row.userId, row.name]));
     return {
       connections: rows.map((row) => ({
-        member: names.get(row.userId) ?? "A former member",
+        member:
+          row.scope === "workspace"
+            ? "Workspace key"
+            : (names.get(row.userId) ?? "A former member"),
         harness: row.harnessId,
         status: row.status,
         health: row.health,

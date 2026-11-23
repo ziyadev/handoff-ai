@@ -60,6 +60,10 @@ export const actionText = (item: InboxView): string => {
         ? `marked PR${number} ready for review`
         : `opened PR${number}`;
     }
+    case "assignment":
+      return "assigned you this thread";
+    case "connection":
+      return "needs a Claude connection to run";
     default:
       return item.sessionId ? "failed" : "moved the thread to Failed";
   }

@@ -13,7 +13,7 @@ import {
   parseCopilotOutput,
   parseCursorOutput,
 } from "./probe.ts";
-import { TOKEN_ENV } from "./tokens.ts";
+import { TOKEN_ENV, tokenEnvFor } from "./tokens.ts";
 import type { Account, TokenHarnessId } from "./types.ts";
 
 const AGENT_HOME = "/home/agent";
@@ -94,11 +94,18 @@ export const probeEnv = (
 ): Record<string, string> => ({
   ...BASE_ENV,
   ...SPECS[harnessId].env,
-  [TOKEN_ENV[harnessId]]: token,
+  [tokenEnvFor(harnessId, token)]: token,
 });
 
-export const probeCommand = (harnessId: TokenHarnessId): string[] =>
-  withCleanEnv(SPECS[harnessId].cmd, TOKEN_ENV[harnessId]);
+/** The probe exec; `token` picks the variable left set (tokenEnvFor). */
+export const probeCommand = (
+  harnessId: TokenHarnessId,
+  token?: string
+): string[] =>
+  withCleanEnv(
+    SPECS[harnessId].cmd,
+    token === undefined ? TOKEN_ENV[harnessId] : tokenEnvFor(harnessId, token)
+  );
 
 /** Sends the test prompt; "timeout" once `PROBE_TIMEOUT_MS` passes. */
 export const runTokenProbe = async (
@@ -107,11 +114,15 @@ export const runTokenProbe = async (
   token: string
 ): Promise<ProbeOutcome | "timeout"> => {
   await runCommand(container, ["mkdir", "-p", WORKDIR]);
-  const result = await runWithTimeout(container, probeCommand(harnessId), {
-    env: probeEnv(harnessId, token),
-    cwd: WORKDIR,
-    timeoutMs: PROBE_TIMEOUT_MS,
-  });
+  const result = await runWithTimeout(
+    container,
+    probeCommand(harnessId, token),
+    {
+      env: probeEnv(harnessId, token),
+      cwd: WORKDIR,
+      timeoutMs: PROBE_TIMEOUT_MS,
+    }
+  );
   if (result.timedOut) {
     return "timeout";
   }

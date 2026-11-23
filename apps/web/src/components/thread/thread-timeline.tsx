@@ -26,8 +26,11 @@ import {
   useState,
 } from "react";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
+import { RunAsLabel } from "#/components/sessions/run-as-label.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import type { BlockedRun } from "#/components/thread/connection-needed-card.tsx";
+import { ConnectionNeededCard } from "#/components/thread/connection-needed-card.tsx";
 import { liveOf } from "#/components/thread/live-activity.tsx";
 import {
   MessageAttachments,
@@ -44,10 +47,16 @@ import {
   ReportCard,
   SignalCard,
 } from "#/components/thread/timeline-cards.tsx";
+import type {
+  RunsFor,
+  TimelineRuns,
+} from "#/components/thread/timeline-runs.ts";
+import { timelineRuns } from "#/components/thread/timeline-runs.ts";
 import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import type { RunAs } from "#/lib/sessions.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -282,10 +291,12 @@ const Delegation = ({
   item,
   byId,
   onOpenSession,
+  runAs,
 }: {
   byId: ById;
   item: DelegationActivity;
   onOpenSession: OpenSession;
+  runAs: RunAs;
 }) => {
   const target = byId.get(item.toId);
   const source = byId.get(item.fromId);
@@ -302,6 +313,7 @@ const Delegation = ({
           <ParticipantAvatar participant={target} size={16} />
           {target?.name}
         </span>
+        <RunAsLabel runAs={runAs} />
       </p>
       <p className="mt-1 text-base leading-[1.55] [overflow-wrap:anywhere]">
         <InlineMarkdown text={briefSummary(item.summary, item.task)} />
@@ -504,7 +516,11 @@ const TimelineItem = ({
   onRecall,
   onResolveApproval,
   plan,
-}: TimelineItemProps & { context: HandoffContext }) => {
+  runs,
+}: TimelineItemProps & {
+  context: HandoffContext;
+  runs: TimelineRuns;
+}) => {
   switch (item.type) {
     case "signal":
       return (
@@ -530,7 +546,12 @@ const TimelineItem = ({
       );
     case "delegation":
       return (
-        <Delegation byId={byId} item={item} onOpenSession={onOpenSession} />
+        <Delegation
+          byId={byId}
+          item={item}
+          onOpenSession={onOpenSession}
+          runAs={runs.runAsOf.get(item.id) ?? null}
+        />
       );
     case "update":
       return <Update byId={byId} item={item} onOpenSession={onOpenSession} />;
@@ -604,7 +625,18 @@ const TimelineItem = ({
       ) {
         return <div className="py-2.5">{plan.card}</div>;
       }
-      return <EventLine byId={byId} event={item} />;
+      return (
+        <>
+          <EventLine byId={byId} event={item} />
+          {runs.blockedAfter.has(item.id) ? (
+            <div className="py-1.5 pl-[34px]">
+              <ConnectionNeededCard
+                run={runs.blockedAfter.get(item.id) as BlockedRun}
+              />
+            </div>
+          ) : null}
+        </>
+      );
     default:
       return null;
   }
@@ -740,14 +772,21 @@ const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => {
 
 export const ThreadTimeline = ({
   activities,
+  runsFor,
   threadId,
   ...rest
 }: Omit<TimelineItemProps, "item"> & {
   activities: Activity[];
+  /** A worker's runs, oldest first (the timeline's run labels and blocked cards). */
+  runsFor: RunsFor;
   /** Loads the messages' attachments (message-attachments.tsx). */
   threadId?: Id<"threads">;
 }) => {
   const context = useMemo(() => handoffContext(activities), [activities]);
+  const runs = useMemo(
+    () => timelineRuns(activities, runsFor),
+    [activities, runsFor]
+  );
   const { drafts, settled } = useDraftReplies(rest.byId, activities);
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
@@ -761,7 +800,7 @@ export const ThreadTimeline = ({
             data-activity-id={item.id}
             key={item.clientKey ?? item.id}
           >
-            <TimelineItem context={context} item={item} {...rest} />
+            <TimelineItem context={context} item={item} runs={runs} {...rest} />
           </li>
         ))}
         {drafts.map((draft) => (

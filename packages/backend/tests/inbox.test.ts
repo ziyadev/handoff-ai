@@ -491,3 +491,272 @@ describe("collapsing", () => {
     expect(reviews[0]?.readAt).toBeUndefined();
   });
 });
+
+describe("assignment", () => {
+  const assign = async (
+    threadId: string,
+    assigneeUserId: string,
+    actorKey = `user:${DANA}`
+  ) => {
+    const { notifyAssigned } = await import("../convex/inboxNotify");
+    await db.patch("threads", threadId, {
+      assigneeUserId,
+      assignedBy: actorKey,
+      assignedAt: Date.now(),
+    });
+    await notifyAssigned(ctx as never, { _id: threadId } as never, {
+      assigneeUserId,
+      actorKey,
+      reason: "owns src/payments, lightest load",
+    });
+  };
+  const assignments = (userId: string) =>
+    itemsFor(userId).filter((row) => row.kind === "assignment");
+
+  test("one row for the assignee, with who and why", async () => {
+    const threadId = await createThread();
+    await assign(threadId, SAM);
+    await assign(threadId, SAM);
+    const rows = assignments(SAM);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.title).toBe("HND-1 Checkout fails");
+    expect(rows[0]?.preview).toBe(
+      "Dana Lee assigned you: owns src/payments, lightest load"
+    );
+    expect(rows[0]?.readAt).toBeUndefined();
+    expect(assignments(DANA)).toHaveLength(0);
+  });
+
+  test("an agent assigning names the agent", async () => {
+    const threadId = await createThread();
+    const [lead] = db
+      .rows("threadAgents")
+      .filter((row) => row.kind === "orchestrator") as Row[];
+    await assign(threadId, SAM, String(lead?.key));
+    expect(assignments(SAM)[0]?.preview).toStartWith(
+      `${String(lead?.name)} assigned you`
+    );
+  });
+
+  test("no row on self-assign or for a non-member", async () => {
+    const threadId = await createThread();
+    await assign(threadId, DANA);
+    await assign(threadId, "user_gone");
+    expect(items().filter((row) => row.kind === "assignment")).toHaveLength(0);
+  });
+
+  test("stays in the To-do view once read; reassigning resolves it", async () => {
+    const threadId = await createThread();
+    await assign(threadId, SAM);
+    viewer = SAM;
+    const [row] = assignments(SAM);
+    await run(inbox.markRead, { id: row?._id });
+    const open = await run<{ page: { kind: string }[] }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(open.page.map((item) => item.kind)).toEqual(["assignment"]);
+    expect(
+      await run<{ byKind: Record<string, number>; open: number }>(inbox.counts)
+    ).toMatchObject({ open: 1, byKind: { assignment: 1 } });
+    await assign(threadId, OLA);
+    expect(assignments(SAM)[0]?.resolvedAt).toBeNumber();
+    expect(assignments(OLA)).toHaveLength(1);
+    const after = await run<{ page: unknown[] }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(after.page).toHaveLength(0);
+  });
+
+  test("the detail says whether it is still the recipient's", async () => {
+    const threadId = await createThread();
+    await assign(threadId, SAM);
+    viewer = SAM;
+    const list = async () =>
+      (
+        await run<{ page: { detail: unknown }[] }>(inbox.list, {
+          filter: "all",
+          paginationOpts: { numItems: 20, cursor: null },
+        })
+      ).page[0]?.detail;
+    expect(await list()).toEqual({
+      kind: "assignment",
+      current: true,
+      assigneeUserId: SAM,
+    });
+    await db.patch("threads", threadId, { assigneeUserId: undefined });
+    expect(await list()).toEqual({ kind: "assignment", current: false });
+  });
+
+  test("closing the thread resolves it", async () => {
+    const { notifyThreadStatus } = await import("../convex/inboxNotify");
+    const threadId = await createThread();
+    await assign(threadId, SAM);
+    await notifyThreadStatus(
+      ctx as never,
+      threadId as never,
+      "done",
+      "handoff"
+    );
+    expect(assignments(SAM)[0]?.resolvedAt).toBeNumber();
+  });
+});
+
+describe("blocked runs", () => {
+  const blockedSession = async (threadId: string, endedAt = 1) =>
+    await db.insert("sessions", {
+      threadId,
+      organizationId: ORG,
+      agentKey: `fixer-${endedAt}`,
+      harnessId: "claude-code",
+      state: "failed",
+      errorCode: "needs_connection",
+      error: "Sam hasn't connected Claude Agent.",
+      updatedAt: endedAt,
+      endedAt,
+    });
+  const connectionNeeded = async (sessionId: string, recipients: string[]) => {
+    const { notifyConnectionNeeded } = await import("../convex/inboxNotify");
+    const session = (await db.get("sessions", sessionId)) as Row;
+    await notifyConnectionNeeded(
+      ctx as never,
+      { _id: session.threadId } as never,
+      { session: session as never, recipients, harnessId: "claude-code" }
+    );
+  };
+  const connections = (userId: string) =>
+    itemsFor(userId).filter((row) => row.kind === "connection");
+  const leadOrchestrator = () =>
+    (db.rows("orchestrators") as Row[]).find((row) => row.isLead) as Row;
+
+  test("only the requester hears, once per thread", async () => {
+    const threadId = await createThread();
+    const sessionId = await blockedSession(threadId, 1);
+    await connectionNeeded(sessionId, [SAM]);
+    await connectionNeeded(await blockedSession(threadId, 2), [SAM]);
+    expect(connections(SAM)).toHaveLength(1);
+    expect(connections(SAM)[0]?.title).toBe(
+      "Connect Claude Code so @fixer-2 can run"
+    );
+    expect(connections(SAM)[0]?.preview).toStartWith("Sam hasn't connected");
+    expect(items().filter((row) => row.userId !== SAM)).toHaveLength(0);
+  });
+
+  test("a blocked session is not a failure and not a repeated failure", async () => {
+    const { notifySessionFailed } = await import("../convex/inboxNotify");
+    const threadId = await createThread();
+    await db.patch("orchestrators", leadOrchestrator()._id, {
+      onCallUserId: SAM,
+    });
+    const blocked = await blockedSession(threadId, 1);
+    await notifySessionFailed(
+      ctx as never,
+      (await db.get("sessions", blocked)) as never,
+      "Blocked"
+    );
+    expect(items().filter((row) => row.kind === "failure")).toHaveLength(0);
+    const crashed = await db.insert("sessions", {
+      threadId,
+      organizationId: ORG,
+      agentKey: "fixer-2",
+      state: "failed",
+      error: "exit 1",
+      updatedAt: 2,
+      endedAt: 2,
+    });
+    await notifySessionFailed(
+      ctx as never,
+      (await db.get("sessions", crashed)) as never,
+      "Crashed"
+    );
+    // The blocked run before it doesn't make this a second failure in a row.
+    expect(itemsFor(SAM)).toHaveLength(0);
+    expect(itemsFor(DANA).map((row) => row.kind)).toEqual(["failure"]);
+  });
+
+  test("no requester: assignee, then on-call, then owners", async () => {
+    const threadId = await signalThread();
+    const sessionId = await blockedSession(threadId);
+    await db.patch("threads", threadId, { assigneeUserId: OLA });
+    await connectionNeeded(sessionId, []);
+    expect(connections(OLA)).toHaveLength(1);
+    expect(items()).toHaveLength(1);
+
+    const second = await signalThread();
+    await db.patch("orchestrators", leadOrchestrator()._id, {
+      onCallUserId: SAM,
+    });
+    await connectionNeeded(await blockedSession(second), ["user_gone"]);
+    expect(itemsFor(SAM).map((row) => row.threadId)).toEqual([second]);
+
+    const third = await signalThread();
+    await connectionNeeded(await blockedSession(third), []);
+    // Owners only (Dana); nobody else.
+    expect(
+      items()
+        .filter((row) => row.threadId === third)
+        .map((row) => row.userId)
+    ).toEqual([DANA]);
+  });
+
+  test("the detail carries the harness; resolving clears it", async () => {
+    const { resolveConnectionRows } = await import("../convex/inboxNotify");
+    const threadId = await createThread();
+    await connectionNeeded(await blockedSession(threadId), [SAM]);
+    viewer = SAM;
+    const open = await run<{ page: { detail: unknown }[] }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 20, cursor: null },
+    });
+    expect(open.page[0]?.detail).toEqual({
+      kind: "connection",
+      harnessId: "claude-code",
+      reason: "Sam hasn't connected Claude Agent.",
+      sessionAgentKey: "fixer-1",
+    });
+    await resolveConnectionRows(ctx as never, threadId as never);
+    expect(connections(SAM)[0]?.resolvedAt).toBeNumber();
+    expect(connections(SAM)[0]?.readAt).toBeNumber();
+  });
+});
+
+describe("connection recipients", () => {
+  test("first non-empty step of the chain wins", async () => {
+    const { pickConnectionRecipients } = await import("../convex/inboxModel");
+    const members = new Set([DANA, SAM, OLA]);
+    const base = { members, ownerIds: [DANA] };
+    expect(
+      pickConnectionRecipients({
+        ...base,
+        requesterUserIds: [SAM],
+        assigneeUserId: OLA,
+      })
+    ).toEqual([SAM]);
+    expect(
+      pickConnectionRecipients({
+        ...base,
+        requesterUserIds: ["user_gone"],
+        assigneeUserId: OLA,
+        onCallUserId: SAM,
+      })
+    ).toEqual([OLA]);
+    expect(
+      pickConnectionRecipients({
+        ...base,
+        requesterUserIds: [],
+        onCallUserId: SAM,
+      })
+    ).toEqual([SAM]);
+    expect(pickConnectionRecipients({ ...base, requesterUserIds: [] })).toEqual(
+      [DANA]
+    );
+    expect(
+      pickConnectionRecipients({
+        members,
+        ownerIds: [],
+        requesterUserIds: [],
+      })
+    ).toEqual([]);
+  });
+});

@@ -2,12 +2,16 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { escalationPrompt, hasCap, isOverCap } from "./budgetModel";
+import type { EscalationRoute } from "./budgetModel";
+import { escalationPrompt, hasCap, isOverCap, onCallFor } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
 import { handoffGrantFor } from "./mcpGrants";
+import { profileBodyOf } from "./memberProfileModel";
 import { handoffCatalog } from "./orchestratorHandoff";
 import type {
   ContextAgent,
+  ContextAssignee,
+  ContextPerson,
   ContextRepository,
   ContextRole,
   ContextRun,
@@ -15,6 +19,15 @@ import type {
   TurnContext,
 } from "./orchestratorPrompt";
 import { TIMELINE_TAIL } from "./orchestratorPrompt";
+import type { TeamMember } from "./teamWorkload";
+import {
+  availabilityOf,
+  ownsOf,
+  profileRows,
+  repositoryNames,
+  teamMembers,
+  workloadOf,
+} from "./teamWorkload";
 import { sessionChecksSummary } from "./threadCi";
 import {
   agentSessions,
@@ -24,13 +37,18 @@ import {
   postEvent,
   threadAgents,
   threadPermissionOf,
-  workspaceMembers,
   workspaceRepositories,
 } from "./threadCore";
 import type { ReasoningEffort, ThreadActivity } from "./threadModel";
-import { agentDisplayName, clipLine, threadKey } from "./threadModel";
+import {
+  agentDisplayName,
+  clipLine,
+  threadKey,
+  userIdOfKey,
+} from "./threadModel";
 import type { GateDecision } from "./threadPermissions";
 import {
+  approvalsOff,
   permissionGate,
   planModeRefusal,
   roleGateApplies,
@@ -46,6 +64,8 @@ import { listTodoRows } from "./threadTodos";
 const MAX_ROLES = 50;
 const MAX_SPECIALISTS = 20;
 const MAX_APPROVALS = 20;
+/** Members on the Team roster (docs/plans/team-launch.md 2.6). */
+export const TEAM_ROSTER_MAX = 30;
 const LEADING_AT = /^@/u;
 
 const loadTimelineTail = async (ctx: QueryCtx, threadId: Id<"threads">) => {
@@ -66,25 +86,42 @@ const loadTimelineTail = async (ctx: QueryCtx, threadId: Id<"threads">) => {
   });
 };
 
-/**
- * Roles the orchestrator `orchestratorId` delegates to: its own roles. The
- * lead falls back to every role when none are assigned to it; a specialist
- * only ever gets its own.
- */
-const loadRoles = async (
+/** The workspace's active (not archived) roles. */
+const activeRoles = async (
   ctx: QueryCtx,
-  thread: Doc<"threads">,
-  orchestratorId: Id<"orchestrators">
-): Promise<Doc<"agentRoles">[]> => {
-  const rows = await ctx.db
+  organizationId: string
+): Promise<Doc<"agentRoles">[]> =>
+  await ctx.db
     .query("agentRoles")
     .withIndex("by_organizationId_and_archivedAt", (q) =>
-      q.eq("organizationId", thread.organizationId).eq("archivedAt", undefined)
+      q.eq("organizationId", organizationId).eq("archivedAt", undefined)
     )
     .take(MAX_ROLES);
-  const team = rows.filter((role) => role.orchestratorId === orchestratorId);
-  const isLead = orchestratorId === thread.leadOrchestratorId;
-  return team.length > 0 || !isLead ? team : rows;
+
+/**
+ * Roles the orchestrator `orchestratorId` delegates to. A specialist only
+ * ever gets its own. The lead gets every active role except those of the
+ * specialists it can hand off to (they show on the specialist's roster
+ * line): its own first, then roles of orchestrators it can't hand off to
+ * (archived, not taking hand-offs). With none left, every role.
+ */
+export const rolesFor = (
+  rows: readonly Doc<"agentRoles">[],
+  orchestratorId: Id<"orchestrators">,
+  isLead: boolean,
+  specialistIds: ReadonlySet<Id<"orchestrators">>
+): Doc<"agentRoles">[] => {
+  const own = rows.filter((role) => role.orchestratorId === orchestratorId);
+  if (!isLead) {
+    return own;
+  }
+  const orphaned = rows.filter(
+    (role) =>
+      role.orchestratorId !== orchestratorId &&
+      !specialistIds.has(role.orchestratorId)
+  );
+  const team = [...own, ...orphaned];
+  return team.length > 0 ? team : [...rows];
 };
 
 type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
@@ -216,16 +253,18 @@ const toContextAgent = async (
  * The grant, the workspace tools catalog and the thread's decisions. The
  * orchestrator's enabled escalation conditions that only it can judge
  * (budgetModel.escalationPrompt) ride along with the catalog: both are
- * static per orchestrator, so they stay in the cached system prompt.
+ * static per orchestrator (and the thread's Bypass permissions, which turns
+ * an escalation into an @mention), so they stay in the cached system prompt.
  */
 const handoffContext = (
   thread: Doc<"threads">,
-  self: Doc<"orchestrators">
+  self: Doc<"orchestrators">,
+  escalation: EscalationRoute
 ): Pick<TurnContext, "decisions" | "handoff" | "handoffCatalog"> => {
   const grant = handoffGrantFor(self);
   const profileNotes = [
     handoffCatalog(grant),
-    escalationPrompt(self.escalations),
+    escalationPrompt(self.escalations, escalation),
   ].filter((part): part is string => Boolean(part));
   return {
     handoff: grant,
@@ -237,6 +276,117 @@ const handoffContext = (
       byKey,
     })),
   };
+};
+
+/** Who an escalation @mentions: the orchestrator's on-call (onCallFor), if a member. */
+const escalationRoute = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">,
+  members: readonly { handle: string; userId: string }[]
+): Promise<EscalationRoute> => {
+  const lead = self.isLead
+    ? self
+    : await ctx.db.get("orchestrators", thread.leadOrchestratorId);
+  const userId = onCallFor(self, lead);
+  const handle = members.find((member) => member.userId === userId)?.handle;
+  return handle ? { targetHandle: handle } : {};
+};
+
+/**
+ * Who is on the Team roster: non-guests by handle, at most TEAM_ROSTER_MAX;
+ * in a bigger workspace members with a profile come first.
+ */
+export const rosterOf = (
+  members: readonly TeamMember[],
+  hasProfile: (userId: string) => boolean
+): TeamMember[] => {
+  const byHandle = (a: TeamMember, b: TeamMember) =>
+    a.handle.localeCompare(b.handle);
+  const eligible = members.filter((member) => !member.isGuest).sort(byHandle);
+  if (eligible.length <= TEAM_ROSTER_MAX) {
+    return eligible;
+  }
+  const profiled = eligible.filter((member) => hasProfile(member.userId));
+  const rest = eligible.filter((member) => !hasProfile(member.userId));
+  return [...profiled, ...rest].slice(0, TEAM_ROSTER_MAX).sort(byHandle);
+};
+
+/**
+ * Every member (handles for the timeline); those on the roster also carry
+ * what they own, their skills, load, capacity and availability.
+ */
+const teamPeople = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  members: readonly TeamMember[],
+  now: number
+): Promise<ContextPerson[]> => {
+  const rows = await profileRows(ctx, organizationId);
+  const roster = new Set(
+    rosterOf(members, (userId) => rows.has(userId)).map(
+      (member) => member.userId
+    )
+  );
+  return await Promise.all(
+    members.map(async (member): Promise<ContextPerson> => {
+      const person = {
+        userId: member.userId,
+        handle: member.handle,
+        name: member.name,
+      };
+      if (!roster.has(member.userId)) {
+        return person;
+      }
+      const profile = profileBodyOf(rows.get(member.userId) ?? null);
+      const [names, work] = await Promise.all([
+        repositoryNames(ctx, profile.ownership),
+        workloadOf(ctx, organizationId, member.userId),
+      ]);
+      const state = availabilityOf(profile, now);
+      const backup = members.find(
+        (item) => item.userId === profile.backupUserId
+      );
+      return {
+        ...person,
+        owns: ownsOf(profile, names),
+        skills: profile.skills,
+        load: work.load,
+        capacity:
+          profile.availability === "limited"
+            ? profile.capacity / 2
+            : profile.capacity,
+        availability: state.availability,
+        away: state.away,
+        ...(state.awayUntil === undefined
+          ? {}
+          : { awayUntil: state.awayUntil }),
+        ...(profile.timezone === undefined
+          ? {}
+          : { timezone: profile.timezone }),
+        ...(backup ? { backupHandle: backup.handle } : {}),
+      };
+    })
+  );
+};
+
+/** The thread's assignee for the Team block (absent: unassigned or no longer a member). */
+const assigneeOf = (
+  thread: Doc<"threads">,
+  members: readonly TeamMember[]
+): ContextAssignee | undefined => {
+  const assignee = members.find(
+    (member) => member.userId === thread.assigneeUserId
+  );
+  if (!assignee) {
+    return;
+  }
+  const byUserId = userIdOfKey(thread.assignedBy);
+  const by = byUserId
+    ? (members.find((member) => member.userId === byUserId)?.name ??
+      "a former member")
+    : `@${thread.assignedBy ?? "handoff"}`;
+  return { handle: assignee.handle, by, byPerson: byUserId !== null };
 };
 
 export interface TurnSetup {
@@ -396,7 +546,7 @@ export const load = internalQuery({
       selfAgent,
       self
     );
-    const roles = await loadRoles(ctx, thread, self._id);
+    const active = await activeRoles(ctx, thread.organizationId);
     const allRoles = await ctx.db
       .query("agentRoles")
       .withIndex("by_organizationId_and_archivedAt", (q) =>
@@ -421,7 +571,13 @@ export const load = internalQuery({
           (row) =>
             !row.isLead && row.acceptsHandoffs && row.archivedAt === undefined
         );
-    const members = await workspaceMembers(
+    const roles = rolesFor(
+      active,
+      self._id,
+      self._id === thread.leadOrchestratorId,
+      new Set(specialists.map((row) => row._id))
+    );
+    const members = await teamMembers(
       ctx,
       thread.organizationId,
       agents.map((agent) => agent.key)
@@ -431,6 +587,8 @@ export const load = internalQuery({
       ? await latestHandoff(ctx, threadId, selfAgent.key)
       : null;
     const spentUsd = selfAgent ? specialistSpend(agents, selfAgent) : 0;
+    const permission = await threadPermissionOf(ctx, thread);
+    const escalation = await escalationRoute(ctx, thread, self, members);
     const context: TurnContext = {
       now,
       thread: {
@@ -442,7 +600,9 @@ export const load = internalQuery({
         repoFullName: thread.repoFullName,
         budgetLimitUsd: thread.budgetLimitUsd,
         costUsd: thread.costUsd,
-        permission: await threadPermissionOf(ctx, thread),
+        permission,
+        priority: thread.priority ?? "none",
+        assignee: assigneeOf(thread, members),
       },
       lead: {
         key: selfAgent?.key ?? lead,
@@ -469,17 +629,18 @@ export const load = internalQuery({
         slug: row.slug,
         name: row.name,
         charter: row.charter,
+        scope: row.scope,
+        paused: row.status === "paused",
+        roles: active
+          .filter((role) => role.orchestratorId === row._id)
+          .map((role) => ({ slug: role.slug, permission: role.permission })),
       })),
       agents: await Promise.all(
         agents.map((agent) =>
           toContextAgent(ctx, agent, roleSlugs, thread.leadOrchestratorId)
         )
       ),
-      people: members.map((member) => ({
-        userId: member.userId,
-        handle: member.handle,
-        name: member.name,
-      })),
+      people: await teamPeople(ctx, thread.organizationId, members, now),
       timeline: await loadTimelineTail(ctx, threadId),
       todos: selfAgent
         ? undefined
@@ -493,7 +654,10 @@ export const load = internalQuery({
                 ? roleSlugs.get(row.roleId)
                 : undefined,
           })),
-      ...handoffContext(thread, self),
+      ...handoffContext(thread, self, {
+        ...escalation,
+        bypass: approvalsOff(permission),
+      }),
     };
     const overBudget =
       (selfAgent !== null && isOverCap(spentUsd, self.perThreadCapUsd)) ||

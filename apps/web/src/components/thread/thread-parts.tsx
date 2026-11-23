@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { createContext, Fragment, useContext, useMemo } from "react";
@@ -9,6 +10,7 @@ import {
   ThreadRefInline,
 } from "#/components/thread/thread-refs.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { useAgentRoles } from "#/lib/team.ts";
 import type {
   AgentParticipant,
   AgentState,
@@ -24,12 +26,74 @@ import {
 // `me@host` are not mentions.
 const MENTION = /(?<![\w/@.])@(?<handle>[\w-]+)(?![\w/-])/gu;
 
+const mentionTarget = (
+  participant: Participant,
+  slugByRoleId: ReadonlyMap<string, string>
+): MentionTarget | null => {
+  if (participant.kind === "human") {
+    return null;
+  }
+  if (participant.kind === "orchestrator") {
+    return participant.slug
+      ? { kind: "orchestrator", slug: participant.slug }
+      : null;
+  }
+  const slug = participant.roleId
+    ? slugByRoleId.get(participant.roleId)
+    : undefined;
+  return slug ? { kind: "role", slug } : null;
+};
+
+const MENTION_CHIP = "text-brand bg-brand-soft rounded-sm px-[3px] font-medium";
+const MENTION_LINK = `${MENTION_CHIP} transition-colors outline-none hover:bg-brand/15 hover:underline focus-visible:shadow-[0_0_0_2px_var(--ring)]`;
+
+const MentionChip = ({
+  label,
+  target,
+}: {
+  label: string;
+  target: MentionTarget | null | undefined;
+}) => {
+  if (target?.kind === "orchestrator") {
+    return (
+      <Link
+        className={MENTION_LINK}
+        params={{ orchestratorId: target.slug }}
+        to="/orchestrators/$orchestratorId"
+      >
+        {label}
+      </Link>
+    );
+  }
+  if (target?.kind === "role") {
+    return (
+      <Link
+        className={MENTION_LINK}
+        params={{ roleSlug: target.slug }}
+        to="/agents/$roleSlug"
+      >
+        {label}
+      </Link>
+    );
+  }
+  return <span className={MENTION_CHIP}>{label}</span>;
+};
+
+/** Where a mention chip links; null = a person or an unresolved agent (plain chip). */
+type MentionTarget =
+  | { kind: "orchestrator"; slug: string }
+  | { kind: "role"; slug: string };
+
 /** Handles that may render as mention chips; null = any (no thread context). */
-const MentionHandlesContext = createContext<ReadonlySet<string> | null>(null);
+const MentionHandlesContext = createContext<ReadonlyMap<
+  string,
+  MentionTarget | null
+> | null>(null);
 
 /**
  * Scopes mention chips to the handles of the thread's agents and people, so
- * other `@` text (npm scopes, decorators) stays plain.
+ * other `@` text (npm scopes, decorators) stays plain. Orchestrators link to
+ * their page by slug; workers link to their agent role by `roleId`.
  */
 export const MentionHandlesProvider = ({
   children,
@@ -38,15 +102,18 @@ export const MentionHandlesProvider = ({
   children: ReactNode;
   participants: ReadonlyMap<string, Participant>;
 }) => {
-  const handles = useMemo(
-    () =>
-      new Set(
-        [...participants.values()].map((participant) =>
-          participant.handle.toLowerCase()
-        )
-      ),
-    [participants]
-  );
+  const { roles } = useAgentRoles();
+  const handles = useMemo(() => {
+    const slugByRoleId = new Map(roles.map((role) => [role._id, role.slug]));
+    const map = new Map<string, MentionTarget | null>();
+    for (const participant of participants.values()) {
+      map.set(
+        participant.handle.toLowerCase(),
+        mentionTarget(participant, slugByRoleId)
+      );
+    }
+    return map;
+  }, [participants, roles]);
   return (
     <MentionHandlesContext.Provider value={handles}>
       {children}
@@ -259,12 +326,13 @@ const withThreadRefs = (text: string, keyPrefix: string): ReactNode[] => {
 const withMentions = (
   text: string,
   keyPrefix: string,
-  known: ReadonlySet<string> | null
+  known: ReadonlyMap<string, MentionTarget | null> | null
 ): ReactNode[] => {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(MENTION)) {
-    if (known && !known.has((match.groups?.handle ?? "").toLowerCase())) {
+    const handle = (match.groups?.handle ?? "").toLowerCase();
+    if (known && !known.has(handle)) {
       continue;
     }
     const start = match.index ?? 0;
@@ -274,12 +342,11 @@ const withMentions = (
       );
     }
     parts.push(
-      <span
-        className="text-brand bg-brand-soft rounded-sm px-[3px] font-medium"
+      <MentionChip
         key={`${keyPrefix}-${start}`}
-      >
-        {match[0]}
-      </span>
+        label={match[0]}
+        target={known?.get(handle)}
+      />
     );
     cursor = start + match[0].length;
   }

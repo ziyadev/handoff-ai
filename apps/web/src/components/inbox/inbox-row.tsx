@@ -1,9 +1,11 @@
+import { PlugSocketIcon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { KeyboardEvent } from "react";
 import { useCallback } from "react";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { InboxView } from "#/lib/inbox.ts";
 import { actionText, actorParticipant } from "#/lib/inbox.ts";
@@ -25,7 +27,11 @@ export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
       return { label: "Denied", variant: "red" };
     }
     if (item.detail.state === "superseded") {
-      return { label: "Replaced", variant: "default" };
+      return {
+        label:
+          item.detail.supersededReason === "bypass" ? "Withdrawn" : "Replaced",
+        variant: "default",
+      };
     }
     return null;
   }
@@ -38,6 +44,31 @@ export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
 export const StateBadge = ({ item }: { item: InboxView }) => {
   const badge = stateBadgeOf(item);
   return badge ? <Badge variant={badge.variant}>{badge.label}</Badge> : null;
+};
+
+/** Icon chip for the kinds that read differently from a thread update. */
+const KindChip = ({ item }: { item: InboxView }) => {
+  if (item.kind === "assignment") {
+    return (
+      <Icon
+        aria-label="Assignment"
+        className="text-fg-3 size-3 shrink-0"
+        icon={UserAdd01Icon}
+        role="img"
+      />
+    );
+  }
+  if (item.kind === "connection") {
+    return (
+      <Icon
+        aria-label="Needs a connection"
+        className="text-brand size-3 shrink-0"
+        icon={PlugSocketIcon}
+        role="img"
+      />
+    );
+  }
+  return null;
 };
 
 interface InboxRowProps {
@@ -103,7 +134,13 @@ export const InboxRow = ({
         >
           <InlineMarkdown text={item.title} />
         </span>
+        {item.kind === "assignment" && item.preview ? (
+          <span className="text-fg-2 line-clamp-2 text-sm leading-[1.45]">
+            <InlineMarkdown text={item.preview} />
+          </span>
+        ) : null}
         <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
+          <KindChip item={item} />
           <span className="shrink-0 font-mono text-[11px]">
             {item.thread.key}
           </span>

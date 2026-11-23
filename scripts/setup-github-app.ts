@@ -22,7 +22,7 @@ import { parseArgs } from "node:util";
 import { argv, serve, spawn } from "bun";
 
 const BACKEND_DIR = join(import.meta.dirname, "../packages/backend");
-const DEFAULT_SITE_URL = "http://localhost:3000";
+const DEFAULT_SITE_URL = "http://localhost:4000";
 const DEFAULT_CONVEX_SITE_URL = "http://127.0.0.1:3211";
 const TIMEOUT_MS = 10 * 60 * 1000;
 const GITHUB_API = "https://api.github.com";

@@ -45,6 +45,8 @@ const ADMIN_MODULES = [
   "workspaces",
   "githubApp",
   "inbox",
+  "threadAssign",
+  "memberProfiles",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */

@@ -199,6 +199,19 @@ export const permissionGate = (
 export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
   mode !== "bypassPermissions";
 
+/**
+ * Whether people turned approvals off on the thread (Bypass permissions sits
+ * on top of every approval rule): request_approval is refused and pending
+ * asks are withdrawn, except workspace changes that always ask a person
+ * (they file their own approval, purpose `workspace_change`).
+ */
+export const approvalsOff = ({ mode }: ThreadPermission): boolean =>
+  mode === "bypassPermissions";
+
+/** request_approval's refusal while approvals are off (Bypass permissions). */
+export const BYPASS_APPROVAL_REFUSAL =
+  "Bypass permissions: approvals are off on this thread. Do the action directly; delegate, open_pull_request, mark_pr_ready, merge_pull_request and MCP writes run without one. If you're truly blocked on something only a person can decide, say so in your message and @mention them.";
+
 /** The tool result for an action Plan mode refuses (`what`: "opening a PR"). */
 export const planModeRefusal = (what: string): string =>
   `This thread is in Plan mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
@@ -224,7 +237,7 @@ const PERMISSION_MODE_RULES: Record<PermissionMode, string> = {
     "you may delegate investigations and fixes on your own, and message workers. Call request_approval before opening a pull request, mark_pr_ready, merging, MCP writes or anything risky (migrations, production data, deleting things), then wait. Workspace changes file their own approval.",
   plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Workers run in their CLI's plan mode: they read and investigate but can't edit or commit. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
   bypassPermissions:
-    "people turned approvals off: you proceed on your own and never ask for confirmation. Delegate, open pull requests, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, even where a role lists an approval gate (e.g. pr-ready); don't call request_approval for them and don't tell people you're waiting on them. Safety checks still apply: a PR must be ready (not a draft) and its CI must pass before it merges. Only workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
+    "people turned approvals off: you proceed on your own and never ask for confirmation. Thread approvals and role approval gates (migrations, prod-queries, pr-ready) are off: delegate, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, and request_approval is refused. Never ask before opening or merging a PR, and don't tell people you're waiting on them. Still enforced: budget hard caps, read-only roles' scope (they never push), and GitHub's facts (a draft PR must be marked ready first; a closed or merged PR can't merge). If CI blocks a merge, fix it (delegate the fix, merge once green) or say why in one message; a failing check named in decision ci_scope stops blocking only while it also fails on the default branch (pre-existing). Only workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
 };
 
 /** The rule text for the thread's permission (what permissionGate enforces). */

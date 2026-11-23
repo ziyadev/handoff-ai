@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { cancelLogin, startLogin, submitClaudeCode } from "../convex/harnesses";
+import {
+  cancelLogin,
+  connectWorkspaceKey,
+  recordWorkspaceKey,
+  recordWorkspaceKeyCheck,
+  recordWorkspaceKeyRemoved,
+  startLogin,
+  submitClaudeCode,
+} from "../convex/harnesses";
+import { FakeDb } from "./fake-db";
 
 // Access rules for the harness actions: any active member acts on their OWN
 // attempts only. The actions run against a stub ctx (no Convex backend) and a
@@ -150,5 +159,165 @@ describe("harness actions", () => {
       }
     )._handler(ctx, { attemptId: MINE });
     expect(mutations).toContain("harnesses:endAttempt");
+  });
+});
+
+// The workspace key (docs/plans/team-launch.md 1.3): `harness:manage` only
+// (requireKeyManager), a Console API key only, stored under the reserved
+// `workspace` identity, and every change audit-logged.
+
+const API_KEY = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+const OAUTH = "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+
+interface Raw {
+  _handler: (c: never, a: unknown) => Promise<unknown>;
+}
+const handlerOf = (fn: unknown) => (fn as Raw)._handler;
+
+const keyCtx = (manager: boolean) => {
+  const mutations: { args: unknown; name: string }[] = [];
+  const ctx = {
+    runQuery: () => Promise.reject(new Error("unexpected query")),
+    runMutation: (ref: unknown, args: unknown) => {
+      const name = nameOf(ref);
+      if (name === "harnesses:requireKeyManager") {
+        return manager
+          ? Promise.resolve(ME)
+          : Promise.reject(new Error("You don't have permission to do that."));
+      }
+      mutations.push({ name, args });
+      return Promise.resolve({ ok: true, retryAfter: 0 });
+    },
+  };
+  return { ctx: ctx as never, mutations };
+};
+
+describe("workspace key", () => {
+  const bodies: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    bodies.length = 0;
+    globalThis.fetch = ((url: string, init?: { body?: string }) => {
+      workerCalls.push(String(url));
+      bodies.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            connected: true,
+            test: { ok: true, durationMs: 10, reply: "HANDOFF_OK" },
+          }),
+          { status: 200 }
+        )
+      );
+    }) as unknown as typeof fetch;
+  });
+
+  test("a member without harness:manage can't add it", async () => {
+    const { ctx, mutations } = keyCtx(false);
+    await expect(
+      handlerOf(connectWorkspaceKey)(ctx, {
+        harnessId: "claude-code",
+        token: API_KEY,
+      })
+    ).rejects.toThrow();
+    expect(workerCalls).toHaveLength(0);
+    expect(mutations).toHaveLength(0);
+  });
+
+  test("a subscription token is refused before the Worker sees it", async () => {
+    const { ctx } = keyCtx(true);
+    await expect(
+      handlerOf(connectWorkspaceKey)(ctx, {
+        harnessId: "claude-code",
+        token: OAUTH,
+      })
+    ).rejects.toThrow();
+    expect(workerCalls).toHaveLength(0);
+  });
+
+  test("an API key is stored under the workspace identity", async () => {
+    const { ctx, mutations } = keyCtx(true);
+    await handlerOf(connectWorkspaceKey)(ctx, {
+      harnessId: "claude-code",
+      token: API_KEY,
+      preferred: true,
+    });
+    expect(workerCalls).toEqual(["https://worker.test/connection/token"]);
+    expect(bodies[0]).toMatchObject({
+      organizationId: ME.organizationId,
+      userId: "workspace",
+      harnessId: "claude-code",
+    });
+    const recorded = mutations.find(
+      (call) => call.name === "harnesses:recordWorkspaceKey"
+    );
+    expect(recorded?.args).toMatchObject({
+      organizationId: ME.organizationId,
+      actorUserId: ME.userId,
+      preferred: true,
+    });
+    expect(JSON.stringify(mutations)).not.toContain(API_KEY);
+  });
+
+  test("adding, replacing and removing are audit-logged", async () => {
+    const db = new FakeDb();
+    const ctx = { db } as never;
+    const record = (preferred?: boolean) =>
+      handlerOf(recordWorkspaceKey)(ctx, {
+        organizationId: ME.organizationId,
+        actorUserId: ME.userId,
+        harnessId: "claude-code",
+        health: "ok",
+        ...(preferred === undefined ? {} : { preferred }),
+      });
+    await record(true);
+    await record();
+    const rows = db.rows("harnessConnections");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      userId: "workspace",
+      scope: "workspace",
+      preferred: true,
+      addedByUserId: ME.userId,
+      status: "connected",
+    });
+    await handlerOf(recordWorkspaceKeyRemoved)(ctx, {
+      organizationId: ME.organizationId,
+      actorUserId: ME.userId,
+      harnessId: "claude-code",
+    });
+    expect(db.rows("harnessConnections")).toHaveLength(0);
+    expect(db.rows("auditLog").map((row) => row.summary)).toEqual([
+      "Added the Claude Code workspace key",
+      "Replaced the Claude Code workspace key",
+      "Removed the Claude Code workspace key",
+    ]);
+  });
+
+  test("only a rejected key leaves service; a timeout just degrades it", async () => {
+    const db = new FakeDb();
+    const ctx = { db } as never;
+    await handlerOf(recordWorkspaceKey)(ctx, {
+      organizationId: ME.organizationId,
+      actorUserId: ME.userId,
+      harnessId: "claude-code",
+      health: "ok",
+      preferred: true,
+    });
+    const check = (ok: boolean, errorCode?: string) =>
+      handlerOf(recordWorkspaceKeyCheck)(ctx, {
+        organizationId: ME.organizationId,
+        harnessId: "claude-code",
+        ok,
+        ...(errorCode ? { errorCode } : {}),
+      });
+    const key = () => db.rows("harnessConnections")[0];
+    await check(false, "timeout");
+    expect(key()).toMatchObject({ status: "connected", health: "degraded" });
+    await check(false, "rate_limited");
+    expect(key()).toMatchObject({ status: "connected", health: "degraded" });
+    await check(false, "invalid_token");
+    expect(key()).toMatchObject({ status: "error", health: "failing" });
+    await check(true);
+    expect(key()).toMatchObject({ status: "connected", health: "ok" });
   });
 });

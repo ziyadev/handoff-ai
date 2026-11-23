@@ -57,6 +57,7 @@ mock.module("../convex/workspaces", () => ({
 }));
 
 const threads = await import("../convex/threads");
+const orchestratorsModule = await import("../convex/orchestrators");
 const threadOps = await import("../convex/threadOps");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
@@ -2839,6 +2840,273 @@ describe("approval requests", () => {
         .filter((row) => row.type === "approval")
         .map((row) => row.state)
     ).toEqual(["pending", "pending"]);
+  });
+});
+
+describe("Bypass permissions turns approvals off", () => {
+  const workspaceChange = {
+    kind: "workspace_change" as const,
+    tool: "update_budget",
+    summary: "Raise the budget to $50",
+    inputHash: "hash",
+    input: { limitUsd: 50 },
+    capability: "member",
+  };
+
+  /** A thread whose creation turn has finished (later wakes start a turn). */
+  const idleThread = async () => {
+    const created = await createThread();
+    await runNext("orchestratorRuntime:turn");
+    scheduled = [];
+    return created;
+  };
+
+  const approvals = () =>
+    rows("threadActivities").filter((row) => row.type === "approval");
+
+  test("request_approval is refused in Bypass, allowed in Auto-accept; workspace changes still ask", async () => {
+    const { threadId } = await idleThread();
+    // The seeded lead's default is Auto-accept edits: asking works.
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Merge PR #20?",
+      detail: "CI is green.",
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+    expect(approvals().map((row) => row.state)).toEqual(["pending"]);
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    for (const purpose of [
+      { kind: "merge", agent: "fixer" },
+      { kind: "open_pr", agent: "fixer" },
+      { kind: "delegate" },
+      undefined,
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one ask at a time.
+      const error = await errorText(
+        run(threadOps.requestApproval, {
+          threadId,
+          question: "OK to go?",
+          detail: "",
+          ...(purpose ? { purpose } : {}),
+        })
+      );
+      expect(error).toContain("Bypass permissions: approvals are off");
+    }
+    const { activityId } = await run<{ activityId: string }>(
+      threadOps.requestApproval,
+      {
+        threadId,
+        question: "Raise the budget to $50?",
+        detail: "",
+        purpose: workspaceChange,
+      }
+    );
+    expect(approvals().find((row) => row._id === activityId)?.state).toBe(
+      "pending"
+    );
+  });
+
+  test("switching to Bypass withdraws a pending merge ask and wakes the lead", async () => {
+    const { threadId } = await idleThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Merge PR #20 despite the lint failure?",
+      detail: "Lint also fails on main.",
+      purpose: { kind: "merge", agent: "fixer", overrideCi: true },
+    });
+    expect(thread(threadId).attention).toBe("needs-you");
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(approvals().map((row) => row.state)).toEqual(["superseded"]);
+    expect(approvals()[0]?.supersededReason).toBe("bypass");
+    expect(thread(threadId).attention).toBe("none");
+    const lead = rows("threadAgents").find((row) => row.key === "handoff");
+    expect(lead?.status).toBe("working");
+    const wake = rows("orchestratorEvents").at(-1);
+    expect(wake).toMatchObject({ kind: "approval" });
+    expect(wake?.text).toContain("Bypass permissions");
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
+    // Picking Bypass again changes nothing and wakes nobody.
+    scheduled = [];
+    const events = rows("orchestratorEvents").length;
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(rows("orchestratorEvents")).toHaveLength(events);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+  });
+
+  test("a pending workspace change survives the switch and keeps the thread flagged", async () => {
+    const { threadId } = await idleThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Open the PR?",
+      detail: "",
+      purpose: { kind: "open_pr", agent: "fixer" },
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      key: "security",
+      kind: "orchestrator",
+      status: "needs-you",
+    });
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Raise the budget to $50?",
+      detail: "",
+      authorKey: "security",
+      purpose: workspaceChange,
+    });
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(approvals().map((row) => row.state)).toEqual([
+      "superseded",
+      "pending",
+    ]);
+    expect(thread(threadId).attention).toBe("needs-you");
+    expect(
+      rows("threadAgents").find((row) => row.key === "security")?.status
+    ).toBe("needs-you");
+  });
+
+  test("a closed thread withdraws the asks but wakes nobody", async () => {
+    const { threadId } = await idleThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Merge PR #20?",
+      detail: "",
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+    await db.patch("threads", threadId, { status: "done" });
+    const events = rows("orchestratorEvents").length;
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(approvals().map((row) => row.state)).toEqual(["superseded"]);
+    expect(rows("orchestratorEvents")).toHaveLength(events);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+  });
+
+  test("a plain yes/no question stays open: withdrawing it would read as a yes", async () => {
+    const { threadId } = await idleThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Should the fix also cover guest checkout?",
+      detail: "",
+    });
+    const events = rows("orchestratorEvents").length;
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(approvals().map((row) => row.state)).toEqual(["pending"]);
+    expect(thread(threadId).attention).toBe("needs-you");
+    expect(rows("orchestratorEvents")).toHaveLength(events);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+  });
+
+  test("over budget: the ask is withdrawn, nobody is woken and the asker stops waiting", async () => {
+    const { threadId } = await idleThread();
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Merge PR #20?",
+      detail: "",
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+    const lead = () =>
+      rows("threadAgents").find((row) => row.key === "handoff");
+    expect(lead()?.activity).toBe("Waiting for approval");
+    await db.patch("threads", threadId, {
+      costUsd: thread(threadId).budgetLimitUsd as number,
+    });
+    const events = rows("orchestratorEvents").length;
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(approvals().map((row) => row.state)).toEqual(["superseded"]);
+    expect(rows("orchestratorEvents")).toHaveLength(events);
+    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+    // Out of budget the thread still needs a person, but not for the ask.
+    expect(thread(threadId).attention).toBe("needs-you");
+    expect(lead()?.activity).toBeUndefined();
+  });
+
+  test("answering a withdrawn ask says approvals are off", async () => {
+    const { threadId } = await idleThread();
+    const { activityId } = await run<{ activityId: string }>(
+      threadOps.requestApproval,
+      {
+        threadId,
+        question: "Merge PR #20?",
+        detail: "",
+        purpose: { kind: "merge", agent: "fixer" },
+      }
+    );
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    expect(
+      await errorText(
+        run(threads.resolveApproval, { activityId, approve: true })
+      )
+    ).toContain("withdrawn: approvals are off in Bypass permissions");
+  });
+
+  test("a lead whose default becomes Bypass withdraws asks on threads that follow it", async () => {
+    const { threadId: follows } = await idleThread();
+    const { threadId: overridden } = await idleThread();
+    const ask = async (threadId: string) =>
+      await run(threadOps.requestApproval, {
+        threadId,
+        question: "Open the PR?",
+        detail: "",
+        purpose: { kind: "open_pr", agent: "fixer" },
+      });
+    await ask(follows);
+    await run(threads.setPermissionMode, {
+      threadId: overridden,
+      mode: "acceptEdits",
+    });
+    await ask(overridden);
+    const lead = rows("orchestrators").find((row) => row.isLead);
+    if (!lead) {
+      throw new Error("no lead");
+    }
+    scheduled = [];
+    await run(orchestratorsModule.update, {
+      id: lead._id,
+      expectedRevision: lead.revision,
+      patch: { defaultPermissionMode: "bypassPermissions" },
+    });
+    expect(
+      scheduledNamed("threads:withdrawApprovalsForLeadDefault")
+    ).toHaveLength(1);
+    // Runs page by page, status by status, until every open status is read.
+    while (scheduledNamed("threads:withdrawApprovalsForLeadDefault").length) {
+      // biome-ignore lint/performance/noAwaitInLoops: batches run in order.
+      await runNext("threads:withdrawApprovalsForLeadDefault");
+    }
+    const stateOf = (threadId: string) =>
+      approvals().find((row) => row.threadId === threadId)?.state;
+    expect(stateOf(follows)).toBe("superseded");
+    expect(stateOf(overridden)).toBe("pending");
+    expect(
+      rows("orchestratorEvents").filter(
+        (row) => row.threadId === follows && row.kind === "approval"
+      )
+    ).toHaveLength(1);
   });
 });
 

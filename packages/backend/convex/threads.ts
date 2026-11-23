@@ -23,6 +23,7 @@ import {
 } from "./orchestratorWake";
 import type { Capability } from "./permissions";
 import { CAPABILITY_IDS, hasCapability } from "./permissions";
+import { setActingUser } from "./runAs";
 import schema from "./schema";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
@@ -46,6 +47,7 @@ import {
   setAgentStatus,
   threadAgents,
   threadLinks,
+  threadPermissionOf,
   withAvatars,
   workspaceMembers,
   workspaceRepositories,
@@ -76,6 +78,7 @@ import {
   storedPriority,
   THREAD_PRIORITY_LABELS,
   THREAD_STATUS_LABELS,
+  THREAD_STATUSES,
   TITLE_MAX,
   threadError,
   threadKey,
@@ -92,6 +95,7 @@ import {
   takesHandoffs,
 } from "./threadOps";
 import {
+  approvalsOff,
   effectivePermissionMode,
   orchestratorDefaultMode,
   PERMISSION_MODE_LABELS,
@@ -135,6 +139,7 @@ const listRowValidator = v.object({
   planTotal: v.number(),
   lastUpdate: v.optional(lastUpdateValidator),
   createdBy: v.optional(v.string()),
+  assigneeUserId: v.optional(v.string()),
   createdAt: v.number(),
   updatedAt: v.number(),
   agents: v.array(listAgentValidator),
@@ -210,6 +215,7 @@ export const list = query({
         planTotal: thread.planTotal ?? 0,
         lastUpdate: thread.lastUpdate,
         createdBy: thread.createdBy,
+        assigneeUserId: thread.assigneeUserId,
         createdAt: thread.createdAt,
         updatedAt: thread.updatedAt,
         agents: await listAgents(ctx, thread._id),
@@ -599,6 +605,8 @@ export const createManualThread = async (
     status?: "backlog" | "todo";
     /** Default `none`. */
     priority?: ThreadPriority;
+    /** Who drives it first; omitted = the creator (threadCore.createThread). */
+    actingUserId?: string | null;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -633,6 +641,9 @@ export const createManualThread = async (
     source: { kind: "manual", label: "Manual" },
     repository,
     createdBy: actor.userId,
+    ...(args.actingUserId === undefined
+      ? {}
+      : { actingUserId: args.actingUserId }),
     leadModel: specialist ? undefined : model,
   });
   if (args.permissionMode) {
@@ -851,6 +862,9 @@ export const sendMessage = mutation({
       activityId,
       attachmentIds
     );
+    // The sender drives the thread now: work delegated next runs on their
+    // harness connection (runAs.ts).
+    await setActingUser(ctx, thread, actor.userId);
     // Sent: no longer typing (else the typing hold would delay this wake).
     await clearTyping(ctx, thread._id, actor.userId);
     const handles = parseMentions(text);
@@ -942,7 +956,9 @@ const answerApproval = async (
   if (activity.state === "superseded") {
     throw threadError(
       "conflict",
-      "This request was replaced by a newer one. Answer that one instead."
+      activity.supersededReason === "bypass"
+        ? "This request was withdrawn: approvals are off in Bypass permissions."
+        : "This request was replaced by a newer one. Answer that one instead."
     );
   }
   if (activity.state !== "pending") {
@@ -967,6 +983,10 @@ const answerApproval = async (
     resolvedAt: Date.now(),
   });
   await addHumanUser(ctx, thread, userId);
+  if (approve) {
+    // A yes drives the thread (a denial doesn't): runAs.ts requester.
+    await setActingUser(ctx, thread, userId);
+  }
   await resolveInboxApproval(ctx, activity._id, userId); // inbox: resolve its rows
   const approvals = await ctx.db
     .query("threadActivities")
@@ -1013,7 +1033,7 @@ const answerApproval = async (
     agentKey: asker?.kind === "orchestrator" ? asker.key : undefined,
     kind: "approval",
     text: `${nameOf(members, userId)} ${approve ? "approved" : "denied"}: "${activity.question}"`,
-    payload: { activityId: activity._id, approved: approve },
+    payload: { activityId: activity._id, approved: approve, userId },
   });
 };
 
@@ -1173,6 +1193,10 @@ export const moveThreadStatus = async (
   const author = await authorOf(ctx, actor, by);
   const fromBacklog = isParkedThread(thread);
   const changed = await setThreadStatus(ctx, thread, status, author.key);
+  if (changed && fromBacklog && author.key === userKey(actor.userId)) {
+    // A person moving it out of Backlog drives it (runAs.ts requester).
+    await setActingUser(ctx, thread, actor.userId);
+  }
   // A person (or another thread's orchestrator) closing it: nobody checked
   // the open plan items, so they're cancelled, never marked done.
   await settleTodosOnClose(ctx, thread._id, status);
@@ -1202,13 +1226,196 @@ export const moveThreadStatus = async (
   return changed;
 };
 
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
+
+/** Who turned approvals off, and how (wake text: "<name> <how>: ..."). */
+interface BypassSwitch {
+  how: string;
+  organizationId: string;
+  userId: string;
+}
+
+/**
+ * Whether Bypass permissions withdraws this pending ask: any ask for a
+ * gated action, except workspace changes, which always ask a person. A
+ * plain yes/no question (no purpose) stays open: withdrawing it would read
+ * as a yes.
+ */
+const withdrawnByBypass = (row: ApprovalRow): boolean =>
+  row.purpose !== undefined && row.purpose.kind !== "workspace_change";
+
+/**
+ * The asker's status once its asks were withdrawn and no turn will follow
+ * (closed or over budget): the lead settles from the thread's state, a
+ * specialist rests done; neither keeps "Waiting for approval".
+ */
+const settleAsker = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  asker: Doc<"threadAgents">
+) => {
+  if (isSpecialistAgent(asker, thread)) {
+    await setAgentStatus(ctx, asker, "done");
+    return;
+  }
+  await settleLead(ctx, await reloadThread(ctx, thread._id));
+};
+
+/**
+ * Turning approvals off (Bypass permissions sits on top of every approval
+ * rule) withdraws the thread's pending asks for gated actions (`superseded`,
+ * reason `bypass`; their inbox rows resolved). Workspace changes and plain
+ * questions stay pending. The needs-you flag clears when nothing else holds
+ * it (a remaining ask, an exhausted budget). Each orchestrator whose ask was
+ * withdrawn is woken to carry on; on a closed or over-budget thread nobody
+ * is woken and the askers are settled instead (a parked one queues the
+ * wake: wakeOrchestrator). Returns how many asks were withdrawn.
+ */
+const withdrawApprovalsForBypass = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  by: BypassSwitch
+): Promise<number> => {
+  const pending = (
+    await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", thread._id).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_APPROVALS)
+  ).filter(
+    (row): row is ApprovalRow =>
+      row.type === "approval" && row.state === "pending"
+  );
+  const withdrawn = pending.filter(withdrawnByBypass);
+  if (withdrawn.length === 0) {
+    return 0;
+  }
+  const now = Date.now();
+  for (const row of withdrawn) {
+    // biome-ignore lint/performance/noAwaitInLoops: few pending asks per thread.
+    await ctx.db.patch("threadActivities", row._id, {
+      state: "superseded",
+      supersededReason: "bypass",
+      resolvedAt: now,
+    });
+    await resolveInboxApproval(ctx, row._id, by.userId);
+  }
+  const stillPending = pending.filter((row) => !withdrawnByBypass(row));
+  const overBudget = thread.costUsd >= thread.budgetLimitUsd;
+  if (stillPending.length === 0 && !overBudget) {
+    await ctx.db.patch("threads", thread._id, { attention: "none" });
+  }
+  const noTurn = CLOSED_THREAD_STATUSES.has(thread.status) || overBudget;
+  const members = noTurn ? [] : await workspaceMembers(ctx, by.organizationId);
+  const who = nameOf(members, by.userId);
+  const askers = [...new Set(withdrawn.map((row) => row.authorId))];
+  for (const key of askers) {
+    // biome-ignore lint/performance/noAwaitInLoops: one asker at a time.
+    const asker = await ctx.db
+      .query("threadAgents")
+      .withIndex("by_threadId_and_key", (q) =>
+        q.eq("threadId", thread._id).eq("key", key)
+      )
+      .unique();
+    const waiting = stillPending.some((row) => row.authorId === key);
+    if (noTurn) {
+      if (asker?.status === "needs-you" && !waiting) {
+        await settleAsker(ctx, thread, asker);
+      }
+      continue;
+    }
+    if (asker?.status === "needs-you" && !waiting) {
+      await setAgentStatus(ctx, asker, "working", "Approvals off, continuing");
+    }
+    const asked = withdrawn
+      .filter((row) => row.authorId === key)
+      .map((row) => `"${row.question}"`)
+      .join(", ");
+    await wakeOrchestrator(ctx, thread._id, {
+      agentKey: asker?.kind === "orchestrator" ? asker.key : undefined,
+      kind: "approval",
+      text: `${who} ${by.how}: approvals are off, so your pending ask (${asked}) was withdrawn. Carry on and do it directly without asking.`,
+      payload: { permissionMode: "bypassPermissions" },
+    });
+  }
+  return withdrawn.length;
+};
+
+const LEAD_DEFAULT_BATCH = 50;
+const OPEN_THREAD_STATUSES: readonly ThreadStatus[] = THREAD_STATUSES.filter(
+  (status) => !CLOSED_THREAD_STATUSES.has(status)
+);
+
+/**
+ * The lead's default became Bypass permissions: withdraws pending asks on
+ * the workspace's open threads that follow that default (no override of
+ * their own), one page of one status per run, rescheduling itself for the
+ * next page (orchestrators.updateOrchestrator schedules the first run).
+ * Each thread's effective mode is re-read, so a later change back wins.
+ */
+export const withdrawApprovalsForLeadDefault = internalMutation({
+  args: {
+    organizationId: v.string(),
+    orchestratorId: v.id("orchestrators"),
+    userId: v.string(),
+    statusIndex: v.optional(v.number()),
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const statusIndex = args.statusIndex ?? 0;
+    const status = OPEN_THREAD_STATUSES[statusIndex];
+    if (status === undefined) {
+      return null;
+    }
+    const page = await ctx.db
+      .query("threads")
+      .withIndex("by_organizationId_and_status_and_updatedAt", (q) =>
+        q.eq("organizationId", args.organizationId).eq("status", status)
+      )
+      .paginate({ numItems: LEAD_DEFAULT_BATCH, cursor: args.cursor ?? null });
+    for (const thread of page.page) {
+      if (
+        thread.leadOrchestratorId !== args.orchestratorId ||
+        thread.permissionMode !== undefined
+      ) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one thread at a time.
+      const permission = await threadPermissionOf(ctx, thread);
+      if (!approvalsOff(permission)) {
+        continue;
+      }
+      await withdrawApprovalsForBypass(ctx, thread, {
+        how: "made Bypass permissions the lead's default",
+        organizationId: args.organizationId,
+        userId: args.userId,
+      });
+    }
+    const next = page.isDone
+      ? { statusIndex: statusIndex + 1, cursor: null }
+      : { statusIndex, cursor: page.continueCursor };
+    if (next.statusIndex < OPEN_THREAD_STATUSES.length) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.threads.withdrawApprovalsForLeadDefault,
+        { ...args, ...next }
+      );
+    }
+    return null;
+  },
+});
+
 /**
  * Sets the thread's permission mode (the composer's picker): a mode always
  * persists as the thread's override, even one equal to the lead's default;
  * `null` drops the override so the thread follows the lead's default again.
  * The next orchestrator turn, every tool gate and every later worker turn
  * read it; a change of the effective mode posts a small status event. No
- * wake: nothing to do until the next message or event.
+ * wake, except that switching to Bypass permissions withdraws pending asks
+ * and wakes whoever asked (withdrawApprovalsForBypass).
  */
 export const setPermissionMode = mutation({
   args: {
@@ -1237,6 +1444,13 @@ export const setPermissionMode = mutation({
           mode === null
             ? `switched back to the default, ${PERMISSION_MODE_LABELS[after]}`
             : `switched to ${PERMISSION_MODE_LABELS[after]}`,
+      });
+    }
+    if (after === "bypassPermissions" && before !== after) {
+      await withdrawApprovalsForBypass(ctx, thread, {
+        how: "switched the thread to Bypass permissions",
+        organizationId: actor.organizationId,
+        userId: actor.userId,
       });
     }
     return null;

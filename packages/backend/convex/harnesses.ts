@@ -9,7 +9,8 @@ import {
   mutation,
   query,
 } from "./_generated/server";
-import { isHarnessModel } from "./harnessModels";
+import { recordAudit } from "./auditLog";
+import { harnessLabel, isHarnessModel } from "./harnessModels";
 import type { Account, AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
   accountValidator,
@@ -23,6 +24,7 @@ import {
   loginModeValidator,
   sanitizeClaudeCode,
   sanitizeToken,
+  sanitizeWorkspaceKey,
   TERMINAL_STATUSES,
   workerAttemptFields,
 } from "./harnessProtocol";
@@ -40,9 +42,11 @@ import {
   submitCodeRequest,
   workerConfigured,
 } from "./harnessWorker";
+import type { PermissionMap } from "./permissions";
 import { rateLimiter } from "./ratelimits";
 import schema from "./schema";
-import { resolveActive } from "./workspaces";
+import { WORKSPACE_RUN_AS } from "./threadModel";
+import { requirePermission, resolveActive } from "./workspaces";
 
 // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
 // parked), see docs/harness-auth-plan.md "Interfaces". Each harness is connected once
@@ -835,6 +839,394 @@ export const refreshConnections = action({
         });
       })
     );
+    return null;
+  },
+});
+
+// ---- Workspace key ----------------------------------------------------------------
+//
+// One shared credential per harness per workspace (docs/plans/team-launch.md
+// 1.3): Claude Code only, an Anthropic Console API key billed to the
+// company. Stored in the runtime vault under the reserved user id
+// `workspace` (WORKSPACE_RUN_AS); Convex keeps a normal metadata row with
+// `userId: "workspace"`, `scope: "workspace"`, `preferred`, `addedByUserId`.
+// Members with `harness:manage` add, replace, test and remove it; every
+// change is audit-logged. Runs use it when the requester has no connection,
+// or always when `preferred` is on (runAs.ts).
+
+const HARNESS_MANAGE: PermissionMap = { harness: ["manage"] };
+/** Test errors that mean the key itself was rejected (not a transient failure). */
+const KEY_AUTH_FAILURES: ReadonlySet<string> = new Set([
+  "invalid_token",
+  "not_logged_in",
+  "unauthorized",
+  "forbidden",
+]);
+const WORKSPACE_KEY_TOOL = "harnesses_workspace_key";
+
+const workspaceIdentity = (organizationId: string): WorkerIdentity => ({
+  organizationId,
+  userId: WORKSPACE_RUN_AS,
+});
+
+const keyTarget = (harnessId: HarnessId) => ({
+  kind: "harness",
+  ref: harnessId,
+  label: `${harnessLabel(harnessId)} workspace key`,
+});
+
+const findWorkspaceKey = async (
+  ctx: QueryCtx | MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId
+) =>
+  await findConnection(ctx, {
+    organizationId,
+    harnessId,
+    userId: WORKSPACE_RUN_AS,
+  });
+
+const workspaceKeyView = v.object({
+  harnessId: harnessIdValidator,
+  status: v.union(
+    v.literal("connected"),
+    v.literal("disconnected"),
+    v.literal("error")
+  ),
+  health: connectionHealthValidator,
+  /** "Always use the workspace key": personal connections aren't used. */
+  preferred: v.boolean(),
+  addedByUserId: v.optional(v.string()),
+  accountEmail: v.optional(v.string()),
+  accountLabel: v.optional(v.string()),
+  connectedAt: v.number(),
+  lastCheckedAt: v.number(),
+});
+
+/**
+ * The active workspace's harness keys (metadata only; any member may see
+ * whether runs can fall back to one). Empty when none was added.
+ */
+export const workspaceKeys = query({
+  args: {},
+  returns: v.array(workspaceKeyView),
+  handler: async (ctx) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return [];
+    }
+    const organizationId = current.access.organization.id;
+    const rows = await ctx.db
+      .query("harnessConnections")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
+      )
+      .take(MAX_CONNECTIONS);
+    return rows
+      .filter((row) => row.scope === "workspace")
+      .map((row) => ({
+        harnessId: row.harnessId,
+        status: row.status,
+        health: row.health,
+        preferred: row.preferred === true,
+        addedByUserId: row.addedByUserId,
+        accountEmail: row.accountEmail,
+        accountLabel: row.accountLabel,
+        connectedAt: row.connectedAt,
+        lastCheckedAt: row.lastCheckedAt,
+      }));
+  },
+});
+
+/**
+ * Adds or replaces the workspace key (`harness:manage`). Only an Anthropic
+ * Console API key (`sk-ant-api…`); subscription tokens are refused. The
+ * Worker validates it with a real prompt and stores it only if that works
+ * (a rejected key is a result, not a throw). `preferred` sets "Always use
+ * the workspace key" (omitted: unchanged, off for a new key).
+ */
+export const connectWorkspaceKey = action({
+  args: {
+    harnessId: liveHarnessIdValidator,
+    token: v.string(),
+    preferred: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    connected: v.boolean(),
+    account: v.optional(accountValidator),
+    test: v.object({
+      ok: v.boolean(),
+      account: v.optional(accountValidator),
+      reply: v.optional(v.string()),
+      durationMs: v.optional(v.number()),
+      error: v.optional(attemptErrorValidator),
+    }),
+  }),
+  handler: async (ctx, { harnessId, token, preferred }) => {
+    const cleaned = sanitizeWorkspaceKey(harnessId, token);
+    if (!cleaned.ok) {
+      throw harnessError(cleaned.error.code, cleaned.error.message);
+    }
+    const manager: WorkerIdentity = await ctx.runMutation(
+      internal.harnesses.requireKeyManager,
+      {}
+    );
+    requireWorker();
+    await enforceLimit(ctx, "harnessTokenSubmit", manager);
+    let result: Awaited<ReturnType<typeof connectTokenRequest>>;
+    try {
+      result = await connectTokenRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId,
+        cleaned.token
+      );
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    if (result.connected) {
+      await ctx.runMutation(internal.harnesses.recordWorkspaceKey, {
+        organizationId: manager.organizationId,
+        actorUserId: manager.userId,
+        harnessId,
+        health: healthOfTest(result.test).health,
+        account: result.account,
+        preferred,
+      });
+    }
+    return result;
+  },
+});
+
+/** Turns "Always use the workspace key" on or off (`harness:manage`). */
+export const setWorkspaceKeyPreferred = mutation({
+  args: { harnessId: liveHarnessIdValidator, preferred: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { harnessId, preferred }) => {
+    const current = await requirePermission(ctx, HARNESS_MANAGE);
+    const organizationId = current.access.organization.id;
+    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
+    if (row?.scope !== "workspace") {
+      throw harnessError("not_found", "Add a workspace key first.");
+    }
+    if ((row.preferred === true) === preferred) {
+      return null;
+    }
+    await ctx.db.patch("harnessConnections", row._id, { preferred });
+    await recordAudit(ctx, {
+      organizationId,
+      tool: WORKSPACE_KEY_TOOL,
+      actor: { kind: "user", userId: current.userId },
+      target: keyTarget(harnessId),
+      summary: preferred
+        ? `Turned on "Always use the workspace key" for ${harnessLabel(harnessId)}`
+        : `Turned off "Always use the workspace key" for ${harnessLabel(harnessId)}`,
+      before: { preferred: row.preferred === true },
+      after: { preferred },
+      outcome: "ok",
+    });
+    return null;
+  },
+});
+
+/**
+ * Sends the test prompt through the workspace key (`harness:manage`) and
+ * records the outcome as its health. A failed prompt is a result.
+ */
+export const testWorkspaceKey = action({
+  args: { harnessId: liveHarnessIdValidator },
+  returns: v.object({
+    ok: v.boolean(),
+    account: v.optional(accountValidator),
+    reply: v.optional(v.string()),
+    durationMs: v.optional(v.number()),
+    error: v.optional(attemptErrorValidator),
+  }),
+  handler: async (ctx, { harnessId }) => {
+    const manager: WorkerIdentity = await ctx.runMutation(
+      internal.harnesses.requireKeyManager,
+      {}
+    );
+    requireWorker();
+    await enforceLimit(ctx, "harnessConnectionTest", manager);
+    let result: Awaited<ReturnType<typeof connectionTestRequest>>;
+    try {
+      result = await connectionTestRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId
+      );
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    await ctx.runMutation(internal.harnesses.recordWorkspaceKeyCheck, {
+      organizationId: manager.organizationId,
+      harnessId,
+      ok: result.ok,
+      ...(result.error ? { errorCode: result.error.code } : {}),
+    });
+    return result;
+  },
+});
+
+/**
+ * Removes the workspace key (`harness:manage`): the runtime deletes it,
+ * then its row goes. Runs then need each requester's own connection.
+ */
+export const removeWorkspaceKey = action({
+  args: { harnessId: liveHarnessIdValidator },
+  returns: v.null(),
+  handler: async (ctx, { harnessId }) => {
+    const manager: WorkerIdentity = await ctx.runMutation(
+      internal.harnesses.requireKeyManager,
+      {}
+    );
+    requireWorker();
+    try {
+      await disconnectRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId
+      );
+    } catch (error) {
+      throw toConvexError(error);
+    }
+    await ctx.runMutation(internal.harnesses.recordWorkspaceKeyRemoved, {
+      organizationId: manager.organizationId,
+      actorUserId: manager.userId,
+      harnessId,
+    });
+    return null;
+  },
+});
+
+/** The caller holds `harness:manage` in the active workspace (else throws). */
+export const requireKeyManager = internalMutation({
+  args: {},
+  returns: v.object({ organizationId: v.string(), userId: v.string() }),
+  handler: async (ctx) => {
+    const current = await requirePermission(ctx, HARNESS_MANAGE);
+    return {
+      organizationId: current.access.organization.id,
+      userId: current.userId,
+    };
+  },
+});
+
+/** A workspace key the Worker validated and stored: the row + audit entry. */
+export const recordWorkspaceKey = internalMutation({
+  args: {
+    organizationId: v.string(),
+    actorUserId: v.string(),
+    harnessId: harnessIdValidator,
+    health: connectionHealthValidator,
+    account: v.optional(accountValidator),
+    preferred: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { organizationId, harnessId, actorUserId, account } = args;
+    const existing = await findWorkspaceKey(ctx, organizationId, harnessId);
+    const preferred = args.preferred ?? existing?.preferred === true;
+    const now = Date.now();
+    const fields = {
+      status: "connected" as const,
+      accountEmail: account?.email,
+      accountLabel: account?.label,
+      plan: account?.plan,
+      connectedAt: now,
+      lastCheckedAt: now,
+      health: args.health,
+      needsReconnect: undefined,
+      credentialKind: undefined,
+      scope: "workspace" as const,
+      preferred,
+      addedByUserId: actorUserId,
+    };
+    if (existing) {
+      await ctx.db.patch("harnessConnections", existing._id, fields);
+    } else {
+      await ctx.db.insert("harnessConnections", {
+        organizationId,
+        userId: WORKSPACE_RUN_AS,
+        harnessId,
+        ...fields,
+      });
+    }
+    await recordAudit(ctx, {
+      organizationId,
+      tool: WORKSPACE_KEY_TOOL,
+      actor: { kind: "user", userId: actorUserId },
+      target: keyTarget(harnessId),
+      summary: `${existing ? "Replaced" : "Added"} the ${harnessLabel(harnessId)} workspace key`,
+      ...(existing
+        ? { before: { preferred: existing.preferred === true } }
+        : {}),
+      after: { preferred },
+      outcome: "ok",
+    });
+    return null;
+  },
+});
+
+/**
+ * The workspace key's test outcome. Only an auth failure (the key was
+ * rejected) takes it out of use (`status: "error"`, which blocks runs when
+ * it is `preferred`); a timeout, rate limit or runtime hiccup only marks it
+ * `degraded` and runs keep using it. A passing test restores it.
+ */
+export const recordWorkspaceKeyCheck = internalMutation({
+  args: {
+    organizationId: v.string(),
+    harnessId: harnessIdValidator,
+    ok: v.boolean(),
+    errorCode: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, harnessId, ok, errorCode }) => {
+    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
+    if (row?.scope !== "workspace") {
+      return null;
+    }
+    const lastCheckedAt = Date.now();
+    if (ok) {
+      await ctx.db.patch("harnessConnections", row._id, {
+        status: "connected",
+        health: "ok",
+        lastCheckedAt,
+      });
+      return null;
+    }
+    const rejected = KEY_AUTH_FAILURES.has(errorCode ?? "");
+    await ctx.db.patch("harnessConnections", row._id, {
+      ...(rejected ? { status: "error" as const } : {}),
+      health: rejected ? "failing" : "degraded",
+      lastCheckedAt,
+    });
+    return null;
+  },
+});
+
+/** The workspace key was deleted in the runtime: its row goes (audited). */
+export const recordWorkspaceKeyRemoved = internalMutation({
+  args: {
+    organizationId: v.string(),
+    actorUserId: v.string(),
+    harnessId: harnessIdValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, actorUserId, harnessId }) => {
+    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
+    if (!row) {
+      return null;
+    }
+    await ctx.db.delete("harnessConnections", row._id);
+    await recordAudit(ctx, {
+      organizationId,
+      tool: WORKSPACE_KEY_TOOL,
+      actor: { kind: "user", userId: actorUserId },
+      target: keyTarget(harnessId),
+      summary: `Removed the ${harnessLabel(harnessId)} workspace key`,
+      before: { preferred: row.preferred === true },
+      outcome: "ok",
+    });
     return null;
   },
 });

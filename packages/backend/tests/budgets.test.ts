@@ -204,6 +204,17 @@ describe("budget rules", () => {
     expect(prompt).toContain("- Customers: PII.");
     expect(prompt).not.toContain("Budget");
     expect(prompt).not.toContain("Risky");
+    expect(prompt).toContain("request_approval, before acting");
+    // Bypass permissions: approvals are off, so it @mentions the target.
+    const bypass =
+      escalationPrompt(conditions, { bypass: true, targetHandle: "sam" }) ?? "";
+    expect(bypass).toContain("@mention @sam in your message as an FYI");
+    expect(bypass).toContain("don't call request_approval");
+    expect(bypass).toContain("within the budget caps");
+    expect(bypass).toContain("- Stuck: No answer.");
+    expect(escalationPrompt(conditions, { bypass: true }) ?? "").toContain(
+      "@mention the people on the thread"
+    );
     expect(escalationOn(conditions, "e2")).toBe(true);
     expect(escalationOn(conditions, "e3")).toBe(false);
     expect(recallPolicyOf({})).toBe("manual");

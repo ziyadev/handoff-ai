@@ -1,5 +1,6 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useState } from "react";
 import { AvatarField } from "#/components/settings/account/avatar-field.tsx";
 import { ChangeEmailDialog } from "#/components/settings/account/change-email-dialog.tsx";
 import { DeleteAccountDialog } from "#/components/settings/account/delete-account-dialog.tsx";
@@ -9,14 +10,65 @@ import {
   SettingsRow,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
+import { OwnershipSheet } from "#/components/settings/workspace/ownership-sheet.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import { currentUserQuery } from "#/lib/auth-user.ts";
+import {
+  availabilityLabel,
+  memberProfileQuery,
+  useNowMinute,
+} from "#/lib/ownership.ts";
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/settings/profile")({
   head: () => ({ meta: seo({ title: "Profile" }) }),
   component: ProfilePage,
 });
+
+const WhatYouOwn = () => {
+  const now = useNowMinute();
+  const { data: profile } = useQuery(memberProfileQuery(undefined, now));
+  const [open, setOpen] = useState(false);
+  const openSheet = useCallback(() => setOpen(true), []);
+  if (!profile || profile.isGuest) {
+    return null;
+  }
+  const state = profile.away ? "Away" : availabilityLabel[profile.availability];
+  return (
+    <SettingsSection title="What you own">
+      <SettingsRow
+        description={
+          profile.owns.length > 0 ? (
+            <span className="flex flex-wrap items-center gap-1.5">
+              {profile.owns.map((chip) => (
+                <span
+                  className="bg-surface-2 rounded-md px-1.5 py-px font-mono text-xs"
+                  key={chip}
+                >
+                  {chip}
+                </span>
+              ))}
+            </span>
+          ) : (
+            "Nothing yet. Tell Handoff what you own so work can be routed to you."
+          )
+        }
+        title="Ownership and availability"
+      >
+        <Button onClick={openSheet} size="sm" variant="secondary">
+          Edit what you own
+        </Button>
+      </SettingsRow>
+      <SettingsRow
+        className="border-b-0"
+        description={`${state}. Load ${profile.loadText}.`}
+        title="Workload"
+      />
+      <OwnershipSheet onOpenChange={setOpen} open={open} />
+    </SettingsSection>
+  );
+};
 
 function ProfilePage() {
   // Preloaded by the _app loader; reactive (Convex query), so every change
@@ -56,6 +108,8 @@ function ProfilePage() {
           />
         </SettingsRow>
       </SettingsSection>
+
+      <WhatYouOwn />
 
       <SettingsSection title="Danger zone" tone="danger">
         <SettingsRow

@@ -23,7 +23,7 @@ process.env.INTEGRATIONS_ENC_KEY = btoa(
   String.fromCharCode(...new Uint8Array(32).fill(7))
 );
 process.env.CONVEX_SITE_URL = "http://127.0.0.1:3211";
-process.env.SITE_URL = "http://localhost:3000";
+process.env.SITE_URL = "http://localhost:4000";
 
 const internals = await import("../convex/handoffTools/internals");
 const apiTokens = await import("../convex/apiTokens");
@@ -297,7 +297,7 @@ describe("/mcp endpoint", () => {
     });
     expect(foreign.status).toBe(403);
     const ours = await post(token, "tools/list", undefined, {
-      Origin: "http://localhost:3000",
+      Origin: "http://localhost:4000",
     });
     expect(ours.status).toBe(200);
   });

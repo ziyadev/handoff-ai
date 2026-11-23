@@ -272,6 +272,18 @@ export const threadFields = {
   planTotal: v.optional(v.number()),
   /** When it last moved to done / failed / cancelled; unset while open. */
   closedAt: v.optional(v.number()),
+  /**
+   * The last member who drove the thread (created it, posted, approved,
+   * moved it out of Backlog, resumed / took over a session, "Run on my
+   * connection"). New sessions run on this person's harness connection
+   * (docs/plans/team-launch.md 1.2). Unset = nobody yet (signal threads).
+   */
+  actingUserId: v.optional(v.string()),
+  /** The one person who owns the thread (threadAssign.ts); unset = unassigned. */
+  assigneeUserId: v.optional(v.string()),
+  /** Who assigned it: `user:<id>` or an agent key (orchestrators may only override their own). */
+  assignedBy: v.optional(v.string()),
+  assignedAt: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
@@ -419,7 +431,8 @@ export const signalStatValidator = v.object({
 
 /**
  * `superseded`: the asker filed a newer request while this one was still
- * pending (threadOps.requestApproval), so it can no longer be answered.
+ * pending (threadOps.requestApproval), or the thread switched to Bypass
+ * permissions (`supersededReason: "bypass"`), so it can no longer be answered.
  */
 export const approvalStateValidator = v.union(
   v.literal("pending"),
@@ -654,6 +667,11 @@ export const approvalActivityValidator = v.object({
   consumedAt: v.optional(v.number()),
   /** `superseded`: the newer request that replaced this one. */
   supersededBy: v.optional(v.id("threadActivities")),
+  /**
+   * `superseded` without a newer request: `bypass` = withdrawn because the
+   * thread switched to Bypass permissions (approvals off; threads.ts).
+   */
+  supersededReason: v.optional(v.literal("bypass")),
   /** `workspace_change`: target and before/after (the card's diff). */
   change: v.optional(approvalChangeValidator),
 });
@@ -837,7 +855,8 @@ export type SessionEndReason = Infer<typeof sessionEndReasonValidator>;
  * Pull-based CI fallback (threadCiPoll.ts): `seq` names the current poll
  * chain, `state` is what the poll found for `headSha`, `notified` the
  * `<sha>:<state>` the owning orchestrator was already woken for (shared
- * with the webhook path so CI completion wakes it once).
+ * with the webhook path so CI completion wakes it once), `announced` the
+ * recent head commits whose running CI the thread was already told about.
  */
 export const sessionCiValidator = v.object({
   seq: v.number(),
@@ -852,6 +871,10 @@ export const sessionCiValidator = v.object({
   headSha: v.optional(v.string()),
   polledAt: v.optional(v.number()),
   notified: v.optional(v.string()),
+  /** Head commits whose running CI was posted, space-separated, newest last. */
+  announced: v.optional(v.string()),
+  /** When a poll of this chain last read the branch (absent: every poll failed). */
+  readAt: v.optional(v.number()),
 });
 export type SessionCi = Infer<typeof sessionCiValidator>;
 
@@ -900,6 +923,24 @@ export const sessionDriverValidator = v.union(
 );
 export type SessionDriver = Infer<typeof sessionDriverValidator>;
 
+/**
+ * Run-as id of the workspace's own harness key (harnessConnections row with
+ * `userId: "workspace"`, vault name `${orgId}:workspace`).
+ */
+export const WORKSPACE_RUN_AS = "workspace";
+
+/**
+ * Structured session failure reasons. `needs_connection`: the requester has
+ * no working harness connection and the workspace has no key, so the run
+ * never started (not counted as a repeated failure).
+ */
+export const sessionErrorCodeValidator = v.literal("needs_connection");
+export type SessionErrorCode = Infer<typeof sessionErrorCodeValidator>;
+
+/** The session was blocked for want of a harness connection. */
+export const isBlockedSession = (session: { errorCode?: SessionErrorCode }) =>
+  session.errorCode === "needs_connection";
+
 export const sessionFields = {
   organizationId: v.string(),
   threadId: v.id("threads"),
@@ -915,8 +956,15 @@ export const sessionFields = {
   prUrl: v.optional(v.string()),
   state: sessionStateValidator,
   driver: sessionDriverValidator,
-  /** Whose harness login (runtime UserVault) the run uses. */
+  /**
+   * Whose harness login (runtime UserVault) the run uses: a member's user
+   * id, or WORKSPACE_RUN_AS for the workspace key. Chosen once per session.
+   */
   runAsUserId: v.optional(v.string()),
+  /** `threads.actingUserId` when the session was created (the requester). */
+  requestedByUserId: v.optional(v.string()),
+  /** Why it failed, when the reason is structured (`needs_connection`). */
+  errorCode: v.optional(sessionErrorCodeValidator),
   runnerName: v.optional(v.string()),
   cliSessionId: v.optional(v.string()),
   costUsd: v.number(),
@@ -1073,6 +1121,7 @@ export type ThreadErrorCode =
   | "forbidden"
   | "invalid"
   | "limit"
+  | "needs_connection"
   | "not_found"
   | "rate_limited"
   | "unavailable";

@@ -34,6 +34,33 @@ export const CONFLICTING_ENV = [
 
 /** `claude setup-token` output (1-year, inference-only OAuth token). */
 const CLAUDE_TOKEN_EXACT = /^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$/u;
+/**
+ * Anthropic Console API key (`sk-ant-api03-…`): only the workspace key
+ * (docs/plans/team-launch.md 1.3), injected as `ANTHROPIC_API_KEY`.
+ */
+const CLAUDE_API_KEY = /^sk-ant-api\d+-[A-Za-z0-9_-]{20,}$/u;
+/** Claude subscription tokens (setup-token / OAuth access or refresh). */
+const CLAUDE_SUBSCRIPTION = /^sk-ant-o(?:at|rt)\d+-/u;
+
+/** The env var a Claude API key is injected as (the CLI bills the key's org). */
+export const CLAUDE_API_KEY_ENV = "ANTHROPIC_API_KEY";
+
+/** Whether `token` is an Anthropic Console API key (not a subscription token). */
+export const isClaudeApiKey = (token: string): boolean =>
+  CLAUDE_API_KEY.test(token);
+
+/**
+ * The env var a credential is injected as: Claude API keys as
+ * `ANTHROPIC_API_KEY` (with `CLAUDE_CODE_OAUTH_TOKEN` unset), every other
+ * token under its harness's variable (TOKEN_ENV).
+ */
+export const tokenEnvFor = (
+  harnessId: TokenHarnessId,
+  token: string
+): string =>
+  harnessId === "claude-code" && isClaudeApiKey(token)
+    ? CLAUDE_API_KEY_ENV
+    : TOKEN_ENV[harnessId];
 /** Fine-grained PAT (the only GitHub token type with "Copilot Requests"). */
 const GITHUB_FINE_GRAINED = /^github_pat_[A-Za-z0-9_]{20,}$/u;
 const GITHUB_CLASSIC = /^ghp_/u;
@@ -60,12 +87,38 @@ const SHAPE_MESSAGES: Record<TokenHarnessId, string> = {
 };
 
 /**
+ * The workspace identity's key: Claude Code only, an API key only (one
+ * person's subscription serving everyone is account sharing).
+ */
+const workspaceKeyCheck = (
+  harnessId: TokenHarnessId,
+  token: string
+): TokenCheck => {
+  if (harnessId !== "claude-code") {
+    return invalid("Only Claude Code can use a workspace key.");
+  }
+  if (CLAUDE_SUBSCRIPTION.test(token)) {
+    return invalid(
+      "A subscription token can't be the workspace key. Use an Anthropic Console API key (it starts with sk-ant-api)."
+    );
+  }
+  return isClaudeApiKey(token)
+    ? { ok: true, token }
+    : invalid(
+        "That isn't an Anthropic API key. Create one in the Anthropic Console (it starts with sk-ant-api)."
+      );
+};
+
+/**
  * Cleans a pasted token (drops whitespace and control characters a copy
- * adds) and checks its shape per harness. Never echoes the token.
+ * adds) and checks its shape per harness. `workspace`: the token is for the
+ * workspace identity (WORKSPACE_USER_ID), which only takes a Claude API
+ * key. Never echoes the token.
  */
 export const normalizeToken = (
   harnessId: TokenHarnessId,
-  raw: string
+  raw: string,
+  options: { workspace?: boolean } = {}
 ): TokenCheck => {
   const token = raw.replace(CONTROL_CHARS, "").replace(WHITESPACE, "");
   if (token.length === 0) {
@@ -73,6 +126,9 @@ export const normalizeToken = (
   }
   if (token.length > MAX_TOKEN_LENGTH) {
     return invalid("That token is too long. Copy it again and paste it.");
+  }
+  if (options.workspace) {
+    return workspaceKeyCheck(harnessId, token);
   }
   if (harnessId === "claude-code") {
     return CLAUDE_TOKEN_EXACT.test(token)

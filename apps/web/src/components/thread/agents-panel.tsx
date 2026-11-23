@@ -15,6 +15,7 @@ import {
   ContinueInClaudeButton,
   RemoteBadge,
 } from "#/components/sessions/remote-control.tsx";
+import { RunAsLabel } from "#/components/sessions/run-as-label.tsx";
 import { SessionPowerButton } from "#/components/sessions/session-power.tsx";
 import { WorkspaceInviteDialog } from "#/components/settings/workspace/workspace-invite-dialog.tsx";
 import {
@@ -55,7 +56,7 @@ import {
 } from "#/components/ui/tooltip.tsx";
 import type { RemoteControlTarget } from "#/lib/remote-control.ts";
 import { isRemoteLive, REMOTE_LOCK_REASON } from "#/lib/remote-control.ts";
-import type { SessionControl } from "#/lib/sessions.ts";
+import type { RunAs, SessionControl } from "#/lib/sessions.ts";
 import type {
   AgentParticipant,
   AgentState,
@@ -355,6 +356,8 @@ export interface WorkerRun {
   model: string;
   /** "Continue in Claude" state of this run. */
   remote?: RemoteControlTarget;
+  /** Whose account it runs on. */
+  runAs?: RunAs;
   state: { label: string; tone: PipTone };
 }
 
@@ -487,6 +490,7 @@ const rowState = (
     activity: activityFor(agent, driving, viewer, sessionRunning),
     control: currentRun?.control,
     remote: currentRun?.remote,
+    runAs: currentRun?.runAs,
     runId: currentRun?.id,
     display: rowDisplay(agent, live, currentRun),
     live,
@@ -610,6 +614,7 @@ const AgentRow = ({
     live,
     needsYou,
     remote,
+    runAs,
     runId,
     sessionRunning,
   } = rowState(agent, driving, viewer, runs);
@@ -708,6 +713,7 @@ const AgentRow = ({
               {meta}
             </span>
           ) : null}
+          <RunAsLabel className="col-start-2" runAs={runAs} />
           <AttentionLine
             agent={agent}
             onReply={onReply}

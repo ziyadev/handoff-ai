@@ -207,6 +207,13 @@ describe("wantsKind", () => {
     expect(wantsKind({ notifyAgentQuestions: false }, "approval")).toBe(false);
     expect(wantsKind({ notifyRunFailures: false }, "failure")).toBe(false);
   });
+
+  test("assignments follow notifyAssignments, blocked runs notifyRunFailures", () => {
+    expect(wantsKind({ notifyAssignments: false }, "assignment")).toBe(false);
+    expect(wantsKind({ notifyAssignments: false }, "connection")).toBe(true);
+    expect(wantsKind({ notifyRunFailures: false }, "connection")).toBe(false);
+    expect(wantsKind({ notifyRunFailures: false }, "assignment")).toBe(true);
+  });
 });
 
 describe("gating", () => {
@@ -266,6 +273,49 @@ describe("gating", () => {
     const failures = itemsFor(DANA).filter((row) => row.kind === "failure");
     expect(failures).toHaveLength(1);
     expect(failures[0]?.readAt).toBeNumber();
+  });
+});
+
+describe("gating new kinds", () => {
+  test("muted assignments arrive read but stay in the To-do view", async () => {
+    await setPrefs(SAM, { notifyAssignments: false });
+    const threadId = await createThread();
+    const { notifyAssigned } = await import("../convex/inboxNotify");
+    await notifyAssigned(ctx as never, { _id: threadId } as never, {
+      assigneeUserId: SAM,
+      actorKey: `user:${DANA}`,
+      reason: "owns checkout",
+    });
+    const [row] = itemsFor(SAM);
+    expect(row?.kind).toBe("assignment");
+    expect(row?.readAt).toBeNumber();
+    viewer = SAM;
+    expect(
+      await run<{ open: number; unread: number }>(inbox.counts)
+    ).toMatchObject({ unread: 0, open: 1 });
+  });
+
+  test("muted run failures mute blocked-run rows too", async () => {
+    await setPrefs(SAM, { notifyRunFailures: false });
+    const threadId = await createThread();
+    const { notifyConnectionNeeded } = await import("../convex/inboxNotify");
+    const sessionId = await db.insert("sessions", {
+      threadId,
+      organizationId: ORG,
+      agentKey: "fixer",
+      harnessId: "claude-code",
+      state: "failed",
+      errorCode: "needs_connection",
+      error: "Sam hasn't connected Claude Agent.",
+    });
+    await notifyConnectionNeeded(ctx as never, { _id: threadId } as never, {
+      session: (await db.get("sessions", sessionId)) as never,
+      recipients: [SAM],
+      harnessId: "claude-code",
+    });
+    const [row] = itemsFor(SAM);
+    expect(row?.kind).toBe("connection");
+    expect(row?.readAt).toBeNumber();
   });
 });
 

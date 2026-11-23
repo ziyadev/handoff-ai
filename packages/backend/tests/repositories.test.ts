@@ -45,6 +45,15 @@ const active = () =>
 
 mock.module("../convex/workspaces", () => ({
   resolveActive: () => Promise.resolve(active()),
+  // Every export other modules import must exist: bun keeps this mock for
+  // later test files in the same run.
+  requireActive: () => {
+    const current = active();
+    if (!current) {
+      throw new ConvexError("No active workspace.");
+    }
+    return Promise.resolve(current);
+  },
   requirePermission: (_ctx: unknown, wanted: Record<string, string[]>) => {
     const current = active();
     if (!current) {

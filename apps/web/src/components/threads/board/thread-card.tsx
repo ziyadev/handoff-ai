@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import { AssigneeAvatar } from "#/components/thread/assignee-avatar.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import type { BoardCard } from "#/components/threads/board/board-model.ts";
@@ -118,7 +119,10 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
           <span className="sr-only">Cost </span>
           {formatUsd(card.costUsd)}
         </span>
-        <CardAvatars card={card} />
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <CardAvatars card={card} />
+          <AssigneeAvatar userId={card.assigneeUserId} />
+        </span>
       </span>
     </>
   );

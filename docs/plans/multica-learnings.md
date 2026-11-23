@@ -4,7 +4,7 @@ Status: proposal, not started. Sources: Multica source and live app, Handoff at 
 
 ## Thesis
 
-Multica is a Linear clone whose assignees happen to be agents; its strength is that work and workers are both *browsable*: a board shows where every issue stands, and every agent has a page showing what it is doing and how well it does it. Handoff already has the harder half (an orchestrator that plans, delegates, remembers, budgets and survives suspension), but that work is only visible one thread at a time. So we take Multica's **visibility** (board, per-agent pages, run and cost accounting) and two small **intake** ideas (scheduled threads, timed wake-ups), and we skip its **process configuration** (workflows, squads, custom fields, wake-up builders), because in Handoff the orchestrator is the process. No new work entity: a thread is the issue.
+Multica is a Linear clone whose assignees happen to be agents; its strength is that work and workers are both _browsable_: a board shows where every issue stands, and every agent has a page showing what it is doing and how well it does it. Handoff already has the harder half (an orchestrator that plans, delegates, remembers, budgets and survives suspension), but that work is only visible one thread at a time. So we take Multica's **visibility** (board, per-agent pages, run and cost accounting) and two small **intake** ideas (scheduled threads, timed wake-ups), and we skip its **process configuration** (workflows, squads, custom fields, wake-up builders), because in Handoff the orchestrator is the process. No new work entity: a thread is the issue.
 
 ## Decisions
 
@@ -13,12 +13,14 @@ Threads already have a key (`HND-n`), a status set that matches Multica's catego
 
 **2. Both orchestrators and agent roles are teammates, with one shared page layout.**
 Orchestrators are the persistent teammates (identity, charter, memory, monthly budget); roles are what users actually watch working ("Fixer is on HND-42"). Hiding either loses half the picture. Same three blocks on both: **Now**, **Recent work**, **Stats**.
+
 - Orchestrator: Now = `threadAgents` via `by_orchestratorId_and_kind` (kind `orchestrator`) whose thread is `progress`/`review`, plus `agentLive` for the phase label. Recent = same index, closed threads. Spend = `orchestratorSpend`.
 - Role: Now = `sessions` in `starting/running/waiting/paused/suspended`; Recent = ended sessions with `endReason`, `error`, duration (`endedAt - startedAt`), `costUsd`, PR link. Needs a new index `sessions.by_roleId_and_startedAt` (none exists by role today).
 - Stats (7/30-day runs, success rate, average duration, cost, sparkline) come from a new rollup table, not scans (see 1.3).
 
 **3. Board columns are the existing statuses; add priority now, everything else later.**
 Columns: Backlog · Todo · In progress · In review · Done, plus Failed as a collapsed column (`w-11`, DESIGN.md 5.7) that expands when non-empty. Cancelled is filter-only. `attention: needs-you` is a small amber chip on the card, not a column and not a banner. Agent-driven transitions stay as they are (`set_status`, `threadOps`, merge); a drag calls the existing `threads.setStatus`, which already wakes the orchestrator with "X moved the thread to Y" — that is Handoff's equivalent of Multica's per-column hand-off, with zero configuration.
+
 - **Priority: now.** A board without it has no meaningful order within a column, and signals already carry severity to map from.
 - **Labels: skip for now.** Source, repository and lead already facet the list.
 - **Human assignee: later.** The lead orchestrator is the assignee; `humanUserIds` powers My threads.
@@ -31,58 +33,68 @@ Columns: Backlog · Todo · In progress · In review · Done, plus Failed as a c
 ### Phase 1 — Board and teammate pages
 
 **1.1 Board view of threads — M**
-- *Sees:* a List | Board switch on `/threads` (DESIGN.md 5.4), remembered per user. Cards follow DESIGN.md 5.7: harness pill, title, plan progress ("3/5" + 4px bar), then key, pulsing `st-progress` dot while an agent is live, priority glyph, cost, lead avatar. Existing search and source/repo filters apply; add a lead filter. `J/K` moves focus, `Enter` opens.
-- *Why:* the user's explicit ask; the list hides flow, the board shows where work is stuck.
-- *How:* new `apps/web/src/components/threads/board-view.tsx`, `board-column.tsx`, `thread-card.tsx`; `threads-view.tsx` hosts the switch. Backend: `threads.board` query reading each status through `by_organizationId_and_status_and_updatedAt` (about 50 per column, Done limited to the last 14 days with "Show more") — `threads.list` caps at 100 by recency and would starve columns. Denormalise `planDone`/`planTotal` onto `threads` (written in `threadTodos.ts`) so cards don't fan out. Drag needs a library (none installed): `@dnd-kit/core`. Every card also gets a "Move to" menu so the board works from the keyboard.
-- *Guards:* dragging to Done/Cancelled with live sessions asks for confirmation; verify `moveThreadStatus` stops sessions, not only settles todos.
-- *Depends on:* 1.2 for the priority glyph (can ship without it).
+
+- _Sees:_ a List | Board switch on `/threads` (DESIGN.md 5.4), remembered per user. Cards follow DESIGN.md 5.7: harness pill, title, plan progress ("3/5" + 4px bar), then key, pulsing `st-progress` dot while an agent is live, priority glyph, cost, lead avatar. Existing search and source/repo filters apply; add a lead filter. `J/K` moves focus, `Enter` opens.
+- _Why:_ the user's explicit ask; the list hides flow, the board shows where work is stuck.
+- _How:_ new `apps/web/src/components/threads/board-view.tsx`, `board-column.tsx`, `thread-card.tsx`; `threads-view.tsx` hosts the switch. Backend: `threads.board` query reading each status through `by_organizationId_and_status_and_updatedAt` (about 50 per column, Done limited to the last 14 days with "Show more") — `threads.list` caps at 100 by recency and would starve columns. Denormalise `planDone`/`planTotal` onto `threads` (written in `threadTodos.ts`) so cards don't fan out. Drag needs a library (none installed): `@dnd-kit/core`. Every card also gets a "Move to" menu so the board works from the keyboard.
+- _Guards:_ dragging to Done/Cancelled with live sessions asks for confirmation; verify `moveThreadStatus` stops sessions, not only settles todos.
+- _Depends on:_ 1.2 for the priority glyph (can ship without it).
 
 **1.2 Priority and a real backlog — S**
-- *Sees:* priority (urgent/high/medium/low/none) on composer, thread header, list and card; columns sort by priority, then recency. "Add to backlog" in the composer parks a thread without starting it; dragging it to Todo starts it.
-- *How:* `threads.priority` (optional) in `threadModel.ts`; `threads.setPriority`; orchestrator tool `set_priority`; signal rules map severity to priority (`signalMatch.ts`/`threadDispatch.ts`). Backlog: creation must not wake the orchestrator when status is `backlog`; leaving backlog wakes it. Check `createManualThread` and the wake path.
+
+- _Sees:_ priority (urgent/high/medium/low/none) on composer, thread header, list and card; columns sort by priority, then recency. "Add to backlog" in the composer parks a thread without starting it; dragging it to Todo starts it.
+- _How:_ `threads.priority` (optional) in `threadModel.ts`; `threads.setPriority`; orchestrator tool `set_priority`; signal rules map severity to priority (`signalMatch.ts`/`threadDispatch.ts`). Backlog: creation must not wake the orchestrator when status is `backlog`; leaving backlog wakes it. Check `createManualThread` and the wake path.
 
 **1.3 Teammate pages — M/L**
-- *Sees:* `/orchestrators/$id` opens on a new **Activity** tab (Now · Recent work · Stats side panel), with today's configuration moved to a **Settings** tab. New `/agents/$roleSlug` with the same layout; role cards on `/agents` link to it and the edit sheet stays. Header button "Hand off work" opens the composer preset to that orchestrator (or, for a role, a brief asking the lead to use it). Now rows: key, title, state, started-ago, Open. Recent rows: outcome, failure reason, duration, cost, "N this week".
-- *Why:* the "Linear for each agent" idea; it answers "is this teammate earning its keep?" which nothing in Handoff answers today.
-- *How:* new `convex/teamActivity.ts` with `forOrchestrator` and `forRole` queries; index `sessions.by_roleId_and_startedAt`. New table `agentDailyStats` (`organizationId`, `subject: {kind: orchestrator|role, id}`, `day`, `runs`, `succeeded`, `failed`, `durationMs`, `costUsd`, tokens), incremented when a session ends (`sessions.ts` end path) and when a turn is recorded (`orchestratorStats.record`). Backfill by migration from existing sessions. Components in `apps/web/src/components/team/` (`now-list.tsx`, `recent-work.tsx`, `stats-panel.tsx`), shared by both routes.
-- *Note:* DESIGN.md has no recipe for this page; compose from 5.6 panels, 5.8 mini rows and 5.16 properties, and ask the owner to add a section.
+
+- _Sees:_ `/orchestrators/$id` opens on a new **Activity** tab (Now · Recent work · Stats side panel), with today's configuration moved to a **Settings** tab. New `/agents/$roleSlug` with the same layout; role cards on `/agents` link to it and the edit sheet stays. Header button "Hand off work" opens the composer preset to that orchestrator (or, for a role, a brief asking the lead to use it). Now rows: key, title, state, started-ago, Open. Recent rows: outcome, failure reason, duration, cost, "N this week".
+- _Why:_ the "Linear for each agent" idea; it answers "is this teammate earning its keep?" which nothing in Handoff answers today.
+- _How:_ new `convex/teamActivity.ts` with `forOrchestrator` and `forRole` queries; index `sessions.by_roleId_and_startedAt`. New table `agentDailyStats` (`organizationId`, `subject: {kind: orchestrator|role, id}`, `day`, `runs`, `succeeded`, `failed`, `durationMs`, `costUsd`, tokens), incremented when a session ends (`sessions.ts` end path) and when a turn is recorded (`orchestratorStats.record`). Backfill by migration from existing sessions. Components in `apps/web/src/components/team/` (`now-list.tsx`, `recent-work.tsx`, `stats-panel.tsx`), shared by both routes.
+- _Note:_ DESIGN.md has no recipe for this page; compose from 5.6 panels, 5.8 mini rows and 5.16 properties, and ask the owner to add a section.
 
 **1.4 Live counts in navigation — S**
-- *Sees:* "Working now" count with the pulse dot (DESIGN.md 8.3 "Active runs") linking to the board filtered to live threads; `/orchestrators` and `/agents` cards show Working/Idle and the current thread key.
-- *How:* reuse `threads.liveForWorkspace`; edits in `nav-items.ts`, `app-sidebar.tsx`, `orchestrator-cards.tsx`, `role-card.tsx`. No per-agent list in the sidebar: DESIGN.md 8.3 rules it out, and Home already has live cards.
+
+- _Sees:_ "Working now" count with the pulse dot (DESIGN.md 8.3 "Active runs") linking to the board filtered to live threads; `/orchestrators` and `/agents` cards show Working/Idle and the current thread key.
+- _How:_ reuse `threads.liveForWorkspace`; edits in `nav-items.ts`, `app-sidebar.tsx`, `orchestrator-cards.tsx`, `role-card.tsx`. No per-agent list in the sidebar: DESIGN.md 8.3 rules it out, and Home already has live cards.
 
 ### Phase 2 — Cost, runs and usage
 
 **2.1 Runs panel on the thread — M**
-- *Sees:* in the thread's side panel: totals (Spent of budget, Tokens, Agent time), then one row per agent with a cost bar, state and a link to its session; active runs pinned on top.
-- *Why:* standing ask for cost and token usage per thread; the header already shows live cost, this explains it.
-- *How:* `threadAgents.costUsd`, `sessions`, `orchestratorTurnStats`. Turn stats keep only the last 20 per thread, so add running totals on the thread (`usage: {inputTokens, cachedInputTokens, outputTokens}`) updated in `orchestratorStats.record`. Worker tokens: confirm what the harness callback reports; if only cost, show cost and time for workers and say so.
+
+- _Sees:_ in the thread's side panel: totals (Spent of budget, Tokens, Agent time), then one row per agent with a cost bar, state and a link to its session; active runs pinned on top.
+- _Why:_ standing ask for cost and token usage per thread; the header already shows live cost, this explains it.
+- _How:_ `threadAgents.costUsd`, `sessions`, `orchestratorTurnStats`. Turn stats keep only the last 20 per thread, so add running totals on the thread (`usage: {inputTokens, cachedInputTokens, outputTokens}`) updated in `orchestratorStats.record`. Worker tokens: confirm what the harness callback reports; if only cost, show cost and time for workers and say so.
 
 **2.2 Usage page — M**
-- *Sees:* `/usage` (under More → Analytics per DESIGN.md 8.3): cost, runs and failure rate by orchestrator, role, model and repository over 7/30 days; a Failures tab listing failed sessions with reason.
-- *How:* reads `agentDailyStats` (add `modelId`/`repositoryId` dimensions) and `orchestratorSpend`. Needs a chart approach (none installed); follow the dataviz rules in DESIGN.md or keep to bars and sparklines in plain SVG.
-- *Depends on:* 1.3.
+
+- _Sees:_ `/usage` (under More → Analytics per DESIGN.md 8.3): cost, runs and failure rate by orchestrator, role, model and repository over 7/30 days; a Failures tab listing failed sessions with reason.
+- _How:_ reads `agentDailyStats` (add `modelId`/`repositoryId` dimensions) and `orchestratorSpend`. Needs a chart approach (none installed); follow the dataviz rules in DESIGN.md or keep to bars and sparklines in plain SVG.
+- _Depends on:_ 1.3.
 
 **2.3 Merged on GitHub closes the thread — S**
-- *Sees:* when every PR linked to a thread is merged on GitHub, it moves to Done on its own; a PR mentioning `HND-n` is auto-linked.
-- *Why:* review lives on GitHub, so GitHub must be able to finish the loop. Today `orchestratorMerge.ts` covers merges Handoff performs.
-- *How:* GitHub webhook handler → patch `threadLinks` state → if all merged, `setThreadStatus(done)`; key parsing in `threadLinkParse.ts`.
+
+- _Sees:_ when every PR linked to a thread is merged on GitHub, it moves to Done on its own; a PR mentioning `HND-n` is auto-linked.
+- _Why:_ review lives on GitHub, so GitHub must be able to finish the loop. Today `orchestratorMerge.ts` covers merges Handoff performs.
+- _How:_ GitHub webhook handler → patch `threadLinks` state → if all merged, `setThreadStatus(done)`; key parsing in `threadLinkParse.ts`.
 
 **2.4 Quick actions — S**
-- *Sees:* two or three buttons above the thread composer ("Review the PR", "Write tests", "Fix CI") that send a preset instruction naming a role.
-- *How:* optional `quickAction: {label, prompt}` on `agentRoles`; the button calls `threads.sendMessage`. No new runtime.
+
+- _Sees:_ two or three buttons above the thread composer ("Review the PR", "Write tests", "Fix CI") that send a preset instruction naming a role.
+- _How:_ optional `quickAction: {label, prompt}` on `agentRoles`; the button calls `threads.sendMessage`. No new runtime.
 
 ### Phase 3 — Work that starts itself
 
 **3.1 Routines (scheduled threads) — M/L**
-- *Sees:* `/routines`: table of Name, Schedule, Lead, Repository, Last run, Next run, Status; a sheet with brief, lead, repository, schedule, budget; templates (dependency audit, weekly report, stale PR reminder, docs check). Each run opens a thread tagged with the routine.
-- *Why:* the largest intake gap; signals cover events, nothing covers time.
-- *How:* table `routines`; a self-rescheduling internal mutation via `ctx.scheduler.runAt` (not static `crons.ts`); creates threads through `createManualThread` with a new source kind `routine`; respects orchestrator budgets. Skip Multica's webhook trigger (signals do that) and "run only" mode (a thread is the record).
+
+- _Sees:_ `/routines`: table of Name, Schedule, Lead, Repository, Last run, Next run, Status; a sheet with brief, lead, repository, schedule, budget; templates (dependency audit, weekly report, stale PR reminder, docs check). Each run opens a thread tagged with the routine.
+- _Why:_ the largest intake gap; signals cover events, nothing covers time.
+- _How:_ table `routines`; a self-rescheduling internal mutation via `ctx.scheduler.runAt` (not static `crons.ts`); creates threads through `createManualThread` with a new source kind `routine`; respects orchestrator budgets. Skip Multica's webhook trigger (signals do that) and "run only" mode (a thread is the record).
 
 **3.2 Timed wake-ups — S/M**
-- *Sees:* a chip on the thread: "Handoff will check back tomorrow 09:00 — Cancel". The orchestrator sets it ("deploy is rolling out, I'll verify in an hour"); a person can ask for one in chat.
-- *Why:* event wakes already exist (`orchestratorEvents`: CI, reports, status, messages). Time is the one missing condition, and it is what makes long-lived threads work.
-- *How:* tool `wake_me_at` in `orchestratorTools.ts` → scheduler → `wakeOrchestrator` with kind `timer`; pending wake stored on the thread; cancel mutation.
+
+- _Sees:_ a chip on the thread: "Handoff will check back tomorrow 09:00 — Cancel". The orchestrator sets it ("deploy is rolling out, I'll verify in an hour"); a person can ask for one in chat.
+- _Why:_ event wakes already exist (`orchestratorEvents`: CI, reports, status, messages). Time is the one missing condition, and it is what makes long-lived threads work.
+- _How:_ tool `wake_me_at` in `orchestratorTools.ts` → scheduler → `wakeOrchestrator` with kind `timer`; pending wake stored on the thread; cancel mutation.
 
 ### Phase 4 — Later, if demand shows
 

@@ -17,7 +17,7 @@ export const OG_IMAGE = {
 /** Public origin without a trailing slash. */
 export const siteUrl = env.VITE_SITE_URL.replace(/\/+$/u, "");
 
-/** Host of siteUrl, e.g. "localhost:3000" or the production host. */
+/** Host of siteUrl, e.g. "localhost:4000" or the production host. */
 export const siteHost = new URL(siteUrl).host;
 
 /** Absolute URL for a site path (or pass-through for absolute URLs). */

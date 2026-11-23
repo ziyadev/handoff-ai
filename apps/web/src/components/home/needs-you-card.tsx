@@ -3,7 +3,9 @@ import {
   AtIcon,
   CheckmarkCircle02Icon,
   GitPullRequestIcon,
+  PlugSocketIcon,
   SecurityCheckIcon,
+  UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import {
@@ -65,10 +67,29 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
     variant: "default",
     action: "Open",
   },
+  assignment: {
+    label: "Assigned",
+    icon: UserAdd01Icon,
+    variant: "default",
+    action: "Open",
+  },
+  connection: {
+    label: "Connect Claude",
+    icon: PlugSocketIcon,
+    variant: "brand",
+    action: "Open",
+  },
 };
 
 /** Approvals first (they block agents), then PRs, then mentions. */
-const kindOrder: NeedsYouKind[] = ["approval", "pr", "failure", "mention"];
+const kindOrder: NeedsYouKind[] = [
+  "approval",
+  "connection",
+  "pr",
+  "failure",
+  "assignment",
+  "mention",
+];
 const sortNeedsYou = (items: NeedsYouItem[]) =>
   [...items].sort(
     (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind)
@@ -146,7 +167,7 @@ const NeedsYouBody = ({
   if (visible.length === 0) {
     return (
       <CompactEmpty
-        description="Approvals, PRs to review and mentions land here."
+        description="Approvals, assignments, PRs to review and mentions land here."
         icon={CheckmarkCircle02Icon}
         iconClassName="text-green"
         title="You're all caught up"

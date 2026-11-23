@@ -51,6 +51,50 @@ export const deleteWorkspaceHarnesses = async (
   }
 };
 
+/**
+ * A member left the workspace (workspaces.memberRemoved): their harness
+ * connection rows and login attempts there go, the runtime deletes their
+ * credentials in that workspace's vault, and every open session running on
+ * their account is blocked (threadRuns.blockMemberSessions), so nothing
+ * runs on their subscription again. Remote Control they hold ends too.
+ */
+export const deleteMemberHarnesses = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  userId: string
+): Promise<void> => {
+  const [connections, attempts] = await Promise.all([
+    ctx.db
+      .query("harnessConnections")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", userId)
+      )
+      .take(MAX_ROWS),
+    ctx.db
+      .query("harnessLoginAttempts")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", userId)
+      )
+      .take(MAX_ROWS),
+  ]);
+  await Promise.all([
+    ...connections.map((row) => ctx.db.delete("harnessConnections", row._id)),
+    ...attempts.map((row) => ctx.db.delete("harnessLoginAttempts", row._id)),
+  ]);
+  await ctx.scheduler.runAfter(0, internal.threadRuns.blockMemberSessions, {
+    organizationId,
+    userId,
+  });
+  await ctx.scheduler.runAfter(0, internal.sessions.stopRemoteControlsOf, {
+    organizationId,
+    userId,
+  });
+  await ctx.scheduler.runAfter(0, internal.harnessCleanup.purgeRuntime, {
+    organizationId,
+    userIds: [userId],
+  });
+};
+
 /** Asks the Worker to delete the given members' harness credentials. */
 export const purgeRuntime = internalAction({
   args: { organizationId: v.string(), userIds: v.array(v.string()) },

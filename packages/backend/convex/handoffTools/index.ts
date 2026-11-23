@@ -113,6 +113,13 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "harnesses:startLogin": SECRET,
   "harnesses:submitClaudeCode": SECRET,
   "harnesses:cancelLogin": SECRET,
+  "harnesses:connectWorkspaceKey": SECRET,
+  "harnesses:removeWorkspaceKey": CASCADE,
+  "harnesses:setWorkspaceKeyPreferred":
+    "Changes which workspace key runs use (billing); set from Settings > Harnesses.",
+  "harnesses:testWorkspaceKey":
+    "Sends a real prompt on the workspace key (costs money); run it from Settings > Harnesses.",
+  "sessions:runOnMyConnection": HUMAN_LOOP,
   "harnesses:testConnection":
     "Sends a real prompt on a member's own harness plan; run it from Settings > Harnesses.",
   "harnesses:refreshConnections":
@@ -161,6 +168,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "githubApp:listAvailable": GITHUB_UI,
   "githubApp:refreshRepositories":
     "Background refresh of GitHub metadata the Repositories page runs on open; nothing for an agent to decide.",
+  "memberProfiles:upsert":
+    "A member's ownership, capacity and availability: edited by that member (or a member:manage holder) in Settings; routing input agents read, never write.",
   "inbox:markRead": PER_USER,
   "inbox:markUnread": PER_USER,
   "inbox:markAllRead": PER_USER,

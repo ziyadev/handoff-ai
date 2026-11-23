@@ -21,6 +21,7 @@ import {
   inboxFilterValidator,
   inboxViewValidator,
   kindOfFilter,
+  STANDING_KINDS,
   tailOf,
 } from "./inboxModel";
 import { markThreadItemsRead, notifyActivity } from "./inboxNotify";
@@ -47,32 +48,46 @@ const MAX_APPROVALS_PER_THREAD = 100;
 
 // ---- Reads -------------------------------------------------------------------------
 
-// Rows the viewer still has to act on: unread and unresolved, plus approvals
-// still pending even once read. Both reads are capped (a to-do list is small),
-// then merged newest first.
+/** The viewer's unresolved, unarchived rows of one kind (capped). */
+const unresolvedRows = (ctx: QueryCtx, actor: ThreadActor, kind: InboxKind) =>
+  ctx.db
+    .query("inboxItems")
+    .withIndex(
+      "by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt",
+      (q) =>
+        q
+          .eq("organizationId", actor.organizationId)
+          .eq("userId", actor.userId)
+          .eq("kind", kind)
+          .eq("resolvedAt", undefined)
+          .eq("archivedAt", undefined)
+    )
+    .take(INBOX_COUNT_CAP);
+
+/** Unresolved rows of the STANDING_KINDS (all of them, or just `kind`). */
+const standingRows = async (
+  ctx: QueryCtx,
+  actor: ThreadActor,
+  kind: InboxKind | undefined
+): Promise<Doc<"inboxItems">[]> => {
+  const kinds = STANDING_KINDS.filter((item) => !kind || item === kind);
+  const lists = await Promise.all(
+    kinds.map((item) => unresolvedRows(ctx, actor, item))
+  );
+  return lists.flat();
+};
+
+// Rows the viewer still has to act on: unread and unresolved, plus standing
+// rows (pending approvals, assignments, blocked runs) even once read. The
+// reads are capped (a to-do list is small), then merged newest first.
 const needsAttentionRows = async (
   ctx: QueryCtx,
   actor: ThreadActor,
   kind: InboxKind | undefined
 ): Promise<Doc<"inboxItems">[]> => {
-  const { organizationId, userId } = actor;
   const [unread, pending] = await Promise.all([
     orderedRows(ctx, actor, "unread").take(INBOX_COUNT_CAP),
-    kind && kind !== "approval"
-      ? Promise.resolve([])
-      : ctx.db
-          .query("inboxItems")
-          .withIndex(
-            "by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt",
-            (q) =>
-              q
-                .eq("organizationId", organizationId)
-                .eq("userId", userId)
-                .eq("kind", "approval")
-                .eq("resolvedAt", undefined)
-                .eq("archivedAt", undefined)
-          )
-          .take(INBOX_COUNT_CAP),
+    standingRows(ctx, actor, kind),
   ]);
   const byId = new Map<Id<"inboxItems">, Doc<"inboxItems">>();
   for (const row of [...unread, ...pending]) {
@@ -208,7 +223,32 @@ const nameOfKey = (key: string | undefined, members: readonly MemberInfo[]) => {
   return members.find((row) => row.userId === userId)?.name ?? "Former member";
 };
 
-const detailOf = async (
+const assignmentDetail = (
+  row: Doc<"inboxItems">,
+  thread: Doc<"threads">
+): InboxDetail => ({
+  kind: "assignment",
+  current: thread.assigneeUserId === row.userId,
+  ...(thread.assigneeUserId ? { assigneeUserId: thread.assigneeUserId } : {}),
+});
+
+const connectionDetail = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">
+): Promise<InboxDetail> => {
+  const session = row.sessionId
+    ? await ctx.db.get("sessions", row.sessionId)
+    : null;
+  return {
+    kind: "connection",
+    harnessId: session?.harnessId ?? "",
+    reason: session?.error ?? row.preview,
+    ...(session ? { sessionAgentKey: session.agentKey } : {}),
+  };
+};
+
+/** Detail of the kinds that point at a timeline entry or a failed session. */
+const activityDetailOf = async (
   ctx: QueryCtx,
   row: Doc<"inboxItems">,
   members: readonly MemberInfo[]
@@ -236,6 +276,9 @@ const detailOf = async (
       question: activity.question,
       detail: activity.detail,
       state: activity.state,
+      ...(activity.supersededReason
+        ? { supersededReason: activity.supersededReason }
+        : {}),
       resolvedByName: nameOfKey(activity.resolvedBy, members),
       resolvedAt: activity.resolvedAt,
       ...(activity.change && activity.purpose?.kind === "workspace_change"
@@ -287,6 +330,21 @@ const detailOf = async (
   };
 };
 
+const detailOf = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">,
+  thread: Doc<"threads">,
+  members: readonly MemberInfo[]
+): Promise<InboxDetail | null> => {
+  if (row.kind === "assignment") {
+    return assignmentDetail(row, thread);
+  }
+  if (row.kind === "connection") {
+    return await connectionDetail(ctx, row);
+  }
+  return await activityDetailOf(ctx, row, members);
+};
+
 const toView = async (
   ctx: QueryCtx,
   row: Doc<"inboxItems">,
@@ -299,7 +357,7 @@ const toView = async (
   }
   const [actor, detail] = await Promise.all([
     actorOf(ctx, thread, row.actorKey, members, viewerId),
-    detailOf(ctx, row, members),
+    detailOf(ctx, row, thread, members),
   ]);
   return {
     _id: row._id,
@@ -380,34 +438,29 @@ export const counts = query({
   args: {},
   returns: inboxCountsValidator,
   handler: async (ctx) => {
-    const byKind = { approval: 0, mention: 0, review: 0, failure: 0 };
+    const byKind: Record<InboxKind, number> = {
+      approval: 0,
+      mention: 0,
+      review: 0,
+      failure: 0,
+      assignment: 0,
+      connection: 0,
+    };
     const actor = await threadReader(ctx);
     if (!actor) {
       return { unread: 0, approvalsPending: 0, open: 0, byKind };
     }
-    const { organizationId, userId } = actor;
-    const [unread, pending] = await Promise.all([
+    const [unread, standing] = await Promise.all([
       orderedRows(ctx, actor, "unread").take(INBOX_COUNT_CAP),
-      ctx.db
-        .query("inboxItems")
-        .withIndex(
-          "by_orgId_and_userId_and_kind_and_resolvedAt_and_archivedAt",
-          (q) =>
-            q
-              .eq("organizationId", organizationId)
-              .eq("userId", userId)
-              .eq("kind", "approval")
-              .eq("resolvedAt", undefined)
-              .eq("archivedAt", undefined)
-        )
-        .take(INBOX_COUNT_CAP),
+      standingRows(ctx, actor, undefined),
     ]);
+    const pending = standing.filter((row) => row.kind === "approval");
     // Resolved rows (answered approvals, recovered failures) need nothing;
     // older ones may predate resolve-implies-read, so they never count.
     const open = unread.filter((row) => row.resolvedAt === undefined);
-    // Default view: unread open rows, plus pending approvals already read.
+    // Default view: unread open rows, plus standing rows already read.
     const openRows = new Map(open.map((row) => [row._id, row]));
-    for (const row of pending) {
+    for (const row of standing) {
       openRows.set(row._id, row);
     }
     for (const row of openRows.values()) {

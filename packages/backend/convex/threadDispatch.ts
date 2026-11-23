@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { wakeOrchestrator } from "./orchestratorWake";
+import { setActingUser } from "./runAs";
 import type { SignalSourceKind } from "./signalModel";
 import { SOURCE_KIND_LABELS } from "./signalModel";
 import {
@@ -310,6 +311,7 @@ export const devMessage = internalMutation({
       body,
     });
     await addHumanUser(ctx, thread, userId);
+    await setActingUser(ctx, thread, userId);
     await wakeOrchestrator(ctx, threadId, {
       kind: "human-message",
       text: `${await memberName(ctx, thread.organizationId, userId)}: ${body}`,

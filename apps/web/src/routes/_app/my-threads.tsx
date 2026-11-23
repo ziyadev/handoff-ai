@@ -13,7 +13,7 @@ function MyThreadsPage() {
   return (
     <AppPage
       actions={<NewThreadButton />}
-      subtitle="Threads you opened."
+      subtitle="Threads assigned to you, you are involved in, or opened."
       title="My threads"
     >
       <MyThreadsView />

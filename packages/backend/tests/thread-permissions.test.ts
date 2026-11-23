@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { PermissionMode } from "../convex/threadModel";
 import type { GatedAction } from "../convex/threadPermissions";
 import {
+  approvalsOff,
+  BYPASS_APPROVAL_REFUSAL,
   effectivePermissionMode,
   orchestratorDefaultMode,
   PERMISSION_MODE_INFO,
@@ -10,6 +12,7 @@ import {
   permissionGate,
   permissionModeForAutonomy,
   permissionModeRank,
+  permissionModeRules,
   planModeRefusal,
   roleGateApplies,
   threadPermission,
@@ -111,6 +114,31 @@ describe("permissionGate", () => {
     for (const mode of ["default", "acceptEdits", "plan"] as const) {
       expect(roleGateApplies({ mode, explicit: true })).toBe(true);
     }
+  });
+});
+
+describe("Bypass permissions sits on top of approval rules", () => {
+  test("approvals are off only in Bypass, derived or explicit", () => {
+    for (const explicit of [false, true]) {
+      expect(approvalsOff({ mode: "bypassPermissions", explicit })).toBe(true);
+      for (const mode of ["default", "acceptEdits", "plan"] as const) {
+        expect(approvalsOff({ mode, explicit })).toBe(false);
+      }
+    }
+    expect(BYPASS_APPROVAL_REFUSAL).toContain("approvals are off");
+  });
+
+  test("the Bypass rule lifts role gates, never asks before a PR and keeps the hard limits", () => {
+    const rules = permissionModeRules({
+      mode: "bypassPermissions",
+      explicit: true,
+    });
+    expect(rules).toContain("migrations, prod-queries, pr-ready");
+    expect(rules).toContain("Never ask before opening or merging a PR");
+    expect(rules).toContain("budget hard caps");
+    expect(rules).toContain("read-only roles' scope");
+    expect(rules).toContain("If CI blocks a merge, fix it");
+    expect(rules).not.toContain("overrideCi");
   });
 });
 

@@ -1,6 +1,16 @@
 import { z } from "zod";
 import type { Doc } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { TeamMember } from "../teamWorkload";
+import { teamMembers } from "../teamWorkload";
+import {
+  agentAssignRefusal,
+  assignableHandles,
+  assignThread,
+  resolveMember,
+  setAssignee,
+} from "../threadAssign";
+import type { ThreadPriority } from "../threadModel";
 import { threadKey } from "../threadModel";
 import { threadRoleOverrides } from "../threadRoleOverrides";
 import {
@@ -15,7 +25,14 @@ import { createManualThread, moveThreadStatus } from "../threads";
 import { handoffError } from "./actor";
 import { readTool, writeTool } from "./define";
 import { resolveRepository, resolveThread } from "./refs";
-import { repoRef, threadRef, threadStatusEnum, untrusted } from "./schemas";
+import {
+  memberRef,
+  repoRef,
+  threadPriorityEnum,
+  threadRef,
+  threadStatusEnum,
+  untrusted,
+} from "./schemas";
 import type { ToolScope, ToolSurface } from "./types";
 
 // Threads (units of work, HND-<n>). Reads return compact summaries; message
@@ -35,6 +52,7 @@ const threadRow = (thread: Doc<"threads">) => ({
   key: threadKey(thread.number),
   title: thread.title,
   status: thread.status,
+  priority: thread.priority ?? "none",
   attention: thread.attention,
   repo: thread.repoFullName ?? null,
   costUsd: thread.costUsd,
@@ -114,8 +132,14 @@ export const threadsGet = readTool({
         .take(MAX_LINKS),
       threadRoleOverrides(ctx, thread._id),
     ]);
+    const assignee = thread.assigneeUserId
+      ? (await teamMembers(ctx, scope.organizationId)).find(
+          (member) => member.userId === thread.assigneeUserId
+        )
+      : undefined;
     return {
       ...threadRow(thread),
+      assignee: assignee ? `@${assignee.handle}` : null,
       source: thread.source.label,
       agents: agents.map((agent) => ({
         key: agent.key,
@@ -209,14 +233,95 @@ const createInput = z.object({
   title: z.string().min(1).max(200),
   brief: z.string().max(4000).optional().describe("What needs doing."),
   repo: repoRef.optional(),
+  assignee: memberRef
+    .optional()
+    .describe('Who owns it: "@handle" of a workspace member (not a guest).'),
+  priority: threadPriorityEnum
+    .optional()
+    .describe(
+      "Orchestrators splitting work only; defaults to this thread's priority."
+    ),
 });
+type CreateInput = z.output<typeof createInput>;
+
+const SPLIT_PREFIX = "Split from ";
+
+/** The thread an orchestrator (or worker) acts in; null for people. */
+const sourceThread = async (
+  ctx: QueryCtx,
+  scope: ToolScope
+): Promise<Doc<"threads"> | null> => {
+  if (scope.actor.kind === "user") {
+    return null;
+  }
+  const thread = await ctx.db.get("threads", scope.actor.threadId);
+  return thread?.organizationId === scope.organizationId ? thread : null;
+};
+
+/**
+ * The new thread's priority: only an orchestrator sets one (default: the
+ * thread it splits from); people set priorities in Handoff itself.
+ */
+const createPriority = (
+  scope: ToolScope,
+  input: CreateInput,
+  from: Doc<"threads"> | null
+): ThreadPriority | undefined => {
+  if (scope.actor.kind === "user") {
+    if (input.priority !== undefined) {
+      throw handoffError(
+        "invalid",
+        "Only orchestrators set a priority when they create a thread; set it in Handoff."
+      );
+    }
+    return;
+  }
+  return input.priority ?? from?.priority;
+};
+
+/** An orchestrator's new thread starts with "Split from HND-n". */
+const createBrief = (input: CreateInput, from: Doc<"threads"> | null) => {
+  const brief = input.brief ?? "";
+  if (!from) {
+    return brief;
+  }
+  const line = `${SPLIT_PREFIX}${threadKey(from.number)}`;
+  return brief.trimStart().startsWith(line)
+    ? brief
+    : `${line}\n\n${brief}`.trim();
+};
+
+const createAssignee = async (
+  ctx: QueryCtx | MutationCtx,
+  scope: ToolScope,
+  ref: string | undefined
+): Promise<TeamMember | null> => {
+  if (ref === undefined) {
+    return null;
+  }
+  const members = await teamMembers(ctx, scope.organizationId);
+  const member = resolveMember(members, ref);
+  if (!member) {
+    throw handoffError(
+      "not_found",
+      `No member "${ref.slice(0, 60)}". Members: ${assignableHandles(members)}.`
+    );
+  }
+  if (member.isGuest) {
+    throw handoffError(
+      "invalid",
+      `@${member.handle} is a guest; guests can't be assigned work.`
+    );
+  }
+  return member;
+};
 
 export const threadsCreate = writeTool({
   name: "threads_create",
   area: "threads",
   title: "Start a thread",
   description:
-    "Start a new thread with a title, a brief and optionally a repository; the lead orchestrator picks it up.",
+    "Start a new thread with a title, a brief, optionally a repository and an assignee; the lead orchestrator picks it up.",
   capability: "thread:create",
   backs: ["threads:create"],
   input: createInput,
@@ -224,14 +329,19 @@ export const threadsCreate = writeTool({
     const repo = input.repo
       ? await resolveRepository(ctx, scope.organizationId, input.repo)
       : null;
+    const from = await sourceThread(ctx, scope);
+    const priority = createPriority(scope, input, from);
+    const assignee = await createAssignee(ctx, scope, input.assignee);
     return {
       target: { kind: "thread", ref: "new", label: input.title },
-      summary: `Start the thread "${input.title}"${repo ? ` on ${repo.fullName}` : ""}`,
+      summary: `Start the thread "${input.title}"${repo ? ` on ${repo.fullName}` : ""}${assignee ? ` for @${assignee.handle}` : ""}`,
       before: {},
       after: {
         title: input.title,
-        brief: (input.brief ?? "").slice(0, BRIEF_PREVIEW),
+        brief: createBrief(input, from).slice(0, BRIEF_PREVIEW),
         repo: repo?.fullName ?? null,
+        assignee: assignee ? `@${assignee.handle}` : null,
+        priority: priority ?? "none",
       },
     };
   },
@@ -239,17 +349,99 @@ export const threadsCreate = writeTool({
     const repo = input.repo
       ? await resolveRepository(ctx, scope.organizationId, input.repo)
       : null;
+    const from = await sourceThread(ctx, scope);
+    const priority = createPriority(scope, input, from);
+    const assignee = await createAssignee(ctx, scope, input.assignee);
     const created = await createManualThread(
       ctx,
       threadActor(scope),
       {
         title: input.title,
-        brief: input.brief ?? "",
+        brief: createBrief(input, from),
         repositoryId: repo?._id,
+        ...(priority === undefined ? {} : { priority }),
+        // An agent's split runs on whoever drove the source thread
+        // (runAs.ts), never on the agent's own id.
+        ...(from ? { actingUserId: from.actingUserId ?? null } : {}),
       },
       authorFor(scope)
     );
-    return { thread: created.key };
+    const thread = await ctx.db.get("threads", created.threadId);
+    if (assignee && thread) {
+      await assignThread(ctx, thread, {
+        actorKey: scope.authorKey,
+        assignee,
+        reason: from ? `split from ${threadKey(from.number)}` : "",
+      });
+    }
+    return {
+      thread: created.key,
+      ...(assignee ? { assignee: `@${assignee.handle}` } : {}),
+      ...(priority === undefined ? {} : { priority }),
+    };
+  },
+});
+
+const assignInput = z.object({
+  thread: threadRef,
+  assignee: memberRef
+    .nullable()
+    .describe('"@handle" of a workspace member, or null to unassign.'),
+  reason: z
+    .string()
+    .max(160)
+    .optional()
+    .describe(
+      "Why them, one short line (shown in the thread and their inbox)."
+    ),
+});
+
+export const threadsAssign = writeTool({
+  name: "threads_assign",
+  area: "threads",
+  title: "Assign a thread",
+  description:
+    "Assign a thread to a workspace member (or unassign it). Agents never change an assignment a person made.",
+  capability: "thread:create",
+  backs: ["threadAssign:assign", "threadAssign:unassign"],
+  idempotent: true,
+  input: assignInput,
+  preview: async (ctx, scope, input) => {
+    const thread = await resolveThread(ctx, scope.organizationId, input.thread);
+    const members = await teamMembers(ctx, scope.organizationId);
+    if (scope.actor.kind !== "user") {
+      const refusal = agentAssignRefusal(thread, members);
+      if (refusal) {
+        throw handoffError("forbidden", refusal);
+      }
+    }
+    const current = members.find(
+      (member) => member.userId === thread.assigneeUserId
+    );
+    const next =
+      input.assignee === null ? null : resolveMember(members, input.assignee);
+    if (input.assignee !== null && !next) {
+      throw handoffError(
+        "not_found",
+        `No member "${input.assignee.slice(0, 60)}". Members: ${assignableHandles(members)}.`
+      );
+    }
+    const key = threadKey(thread.number);
+    return {
+      target: { kind: "thread", ref: key, label: thread.title },
+      summary: next ? `Assign ${key} to @${next.handle}` : `Unassign ${key}`,
+      before: { assignee: current ? `@${current.handle}` : null },
+      after: { assignee: next ? `@${next.handle}` : null },
+    };
+  },
+  apply: async (ctx, scope, input) => {
+    const thread = await resolveThread(ctx, scope.organizationId, input.thread);
+    const result = await setAssignee(ctx, thread, {
+      actorKey: scope.authorKey,
+      assigneeRef: input.assignee,
+      reason: input.reason ?? "",
+    });
+    return { thread: threadKey(thread.number), ...result };
   },
 });
 
@@ -309,5 +501,6 @@ export const THREAD_TOOLS = [
   threadsSearch,
   threadsRead,
   threadsCreate,
+  threadsAssign,
   threadsSetStatus,
 ];

@@ -20,7 +20,7 @@ import {
   requireGithubAppConfig,
 } from "./github";
 import { resolveRunModel } from "./harnessDefaultModel";
-import { cliModelFor, harnessLabel } from "./harnessModels";
+import { cliModelFor } from "./harnessModels";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { PrepInstance } from "./harnessWorker";
 import {
@@ -39,8 +39,14 @@ import {
 } from "./harnessWorker";
 import type { SeedItem } from "./historySeed";
 import { buildHistorySeed } from "./historySeed";
-import { notifyPrReady } from "./inboxNotify";
+import { notifyPrReady, resolveConnectionRows } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
+import {
+  blockSession,
+  loadSessionRunAs,
+  runAsUsable,
+  runAsUserIdOf,
+} from "./runAs";
 import { endRemoteControl, failSession } from "./sessions";
 import {
   patchPrActivity,
@@ -76,7 +82,6 @@ import { mcpPromptLine, workerMcpForSession } from "./workerMcp";
 const MAX_SECRETS = 100;
 /** Fresh git token for the runtime while Remote Control runs (they last 1 h). */
 const RC_TOKEN_REFRESH_MS = 40 * 60_000;
-const MAX_CONNECTIONS = 200;
 const ERROR_MAX = 500;
 const PR_TITLE_MAX = 256;
 const PR_BODY_MAX = 60_000;
@@ -118,50 +123,12 @@ const mintGitToken = async (git: {
     permissions: GIT_PERMISSIONS[git.permission],
   });
 
-// ---- Who runs it ----------------------------------------------------------------
-
-/**
- * Whose harness login runs the session: the thread's creator when their
- * connection for the harness works, else the first member with one.
- */
-const pickRunAsUser = async (
-  ctx: QueryCtx,
-  organizationId: string,
-  harnessId: Doc<"sessions">["harnessId"],
-  preferredUserId: string | undefined
-): Promise<string | null> => {
-  if (preferredUserId) {
-    const own = await ctx.db
-      .query("harnessConnections")
-      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-        q
-          .eq("organizationId", organizationId)
-          .eq("userId", preferredUserId)
-          .eq("harnessId", harnessId)
-      )
-      .first();
-    if (own?.status === "connected") {
-      return own.userId;
-    }
-  }
-  const rows = await ctx.db
-    .query("harnessConnections")
-    .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-      q.eq("organizationId", organizationId)
-    )
-    .take(MAX_CONNECTIONS);
-  return (
-    rows.find(
-      (row) => row.harnessId === harnessId && row.status === "connected"
-    )?.userId ?? null
-  );
-};
-
 // ---- startSessionRun ------------------------------------------------------------------
 
 const runTargetValidator = v.object({
   organizationId: v.string(),
-  runAsUserId: v.union(v.string(), v.null()),
+  /** A member's user id, or `workspace` (the workspace key). */
+  runAsUserId: v.string(),
   harnessId: liveHarnessIdValidator,
   modelId: v.string(),
   agentKey: v.string(),
@@ -190,7 +157,7 @@ type RunTarget = typeof runTargetValidator.type;
 const loadTarget = async (
   ctx: QueryCtx,
   sessionId: Id<"sessions">
-): Promise<RunTarget | string> => {
+): Promise<RunTarget | string | { blocked: true }> => {
   const session = await ctx.db.get("sessions", sessionId);
   if (session?.state !== "starting" || session.runnerName) {
     return "The session isn't waiting to start.";
@@ -219,12 +186,13 @@ const loadTarget = async (
   if (harnessId === "codex") {
     return "Codex can't run sessions yet.";
   }
-  const runAsUserId = await pickRunAsUser(
-    ctx,
-    session.organizationId,
-    harnessId,
-    thread.createdBy
-  );
+  // Run-as (runAs.ts): the requester's own connection, else the workspace
+  // key, else blocked. Never another member's connection.
+  const resolution = await loadSessionRunAs(ctx, session);
+  if (!resolution.ok) {
+    return { blocked: true };
+  }
+  const runAsUserId = runAsUserIdOf(resolution.runAs);
   const connection = runAsUserId
     ? await ctx.db
         .query("harnessConnections")
@@ -284,22 +252,69 @@ const loadTarget = async (
   };
 };
 
-/** Everything `startSessionRun` needs, or why it can't start. */
+type LoadedRunTarget =
+  | { blocked?: boolean; error: string; ok: false }
+  | { ok: true; target: RunTarget };
+
+/**
+ * Everything `startSessionRun` needs, or why it can't start (`blocked`:
+ * nobody's connection may run it, see runAs.ts).
+ */
 export const loadRunTarget = internalQuery({
   args: { sessionId: v.id("sessions") },
   returns: v.union(
     v.object({ ok: v.literal(true), target: runTargetValidator }),
-    v.object({ ok: v.literal(false), error: v.string() })
+    v.object({
+      ok: v.literal(false),
+      error: v.string(),
+      blocked: v.optional(v.boolean()),
+    })
   ),
-  handler: async (ctx, { sessionId }) => {
+  handler: async (ctx, { sessionId }): Promise<LoadedRunTarget> => {
     const target = await loadTarget(ctx, sessionId);
-    return typeof target === "string"
-      ? { ok: false as const, error: target }
-      : { ok: true as const, target };
+    if (typeof target === "string") {
+      return { ok: false, error: target };
+    }
+    if ("blocked" in target) {
+      return { ok: false, error: "needs_connection", blocked: true };
+    }
+    return { ok: true, target };
   },
 });
 
-/** Records who runs the session before the Worker is called (callback check). */
+/**
+ * A session nobody's connection may run (runAs.ts): checked again here, in
+ * one transaction, then blocked (`needs_connection`: failed, connect card,
+ * `connection` inbox item, `worker-blocked` wake). If a connection appeared
+ * meanwhile the start is simply tried again.
+ */
+export const recordBlocked = internalMutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    if (session?.state !== "starting" || session.runnerName) {
+      return null;
+    }
+    const resolution = await loadSessionRunAs(ctx, session);
+    if (resolution.ok) {
+      await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
+        sessionId,
+      });
+      return null;
+    }
+    await blockSession(ctx, session, resolution);
+    return null;
+  },
+});
+
+/**
+ * Records who runs the session before the Worker is called (callback
+ * check). The run-as is resolved again here, in the same transaction as the
+ * write: if it changed since `loadRunTarget` (a connection or membership
+ * changed) nothing is claimed and the start is tried again, so a session
+ * can only ever be claimed for the identity the rule picks now.
+ */
 export const claimRun = internalMutation({
   args: { sessionId: v.id("sessions"), runAsUserId: v.string() },
   returns: v.boolean(),
@@ -308,11 +323,90 @@ export const claimRun = internalMutation({
     if (session?.state !== "starting" || session.runnerName) {
       return false;
     }
+    const resolution = await loadSessionRunAs(ctx, session);
+    if (!resolution.ok || runAsUserIdOf(resolution.runAs) !== runAsUserId) {
+      await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
+        sessionId,
+      });
+      return false;
+    }
     await ctx.db.patch("sessions", sessionId, {
       runAsUserId,
       updatedAt: Date.now(),
     });
+    // This run was blocked before (restarted): its connection row is done.
+    await resolveConnectionRows(ctx, session.threadId, sessionId);
     return true;
+  },
+});
+
+/**
+ * A started session whose run-as account can't be used any more (the
+ * member left, their connection or the workspace key went away): blocked
+ * with `needs_connection` (container stopped on its own account, connect
+ * card, inbox item, `worker-blocked` wake). It never moves to another
+ * account; "Run on my connection" restarts it as a new session.
+ */
+export const blockLostRunAs = internalMutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    if (!session || isTerminalSession(session.state)) {
+      return null;
+    }
+    if (await runAsUsable(ctx, session)) {
+      return null;
+    }
+    await blockSession(ctx, session, {
+      ok: false,
+      reason: "run_as_lost",
+      workspaceKeyFailing: false,
+    });
+    return null;
+  },
+});
+
+const MEMBER_SESSIONS_PAGE = 100;
+
+/**
+ * A member left the workspace (workspaces.memberRemoved): every open
+ * session that runs on their account is blocked (`run_as_lost`) so nothing
+ * runs on it any more. Pages through the workspace's sessions.
+ */
+export const blockMemberSessions = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, userId, cursor }) => {
+    const page = await ctx.db
+      .query("sessions")
+      .withIndex("by_organizationId_and_updatedAt", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .paginate({ numItems: MEMBER_SESSIONS_PAGE, cursor: cursor ?? null });
+    for (const session of page.page) {
+      if (session.runAsUserId !== userId || isTerminalSession(session.state)) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one block per session, in order.
+      await blockSession(ctx, session, {
+        ok: false,
+        reason: "run_as_lost",
+        workspaceKeyFailing: false,
+      });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.threadRuns.blockMemberSessions, {
+        organizationId,
+        userId,
+        cursor: page.continueCursor,
+      });
+    }
+    return null;
   },
 });
 
@@ -362,15 +456,17 @@ export const startSessionRun = internalAction({
         error,
       });
     };
-    const loaded:
-      | { error: string; ok: false }
-      | { ok: true; target: RunTarget } = await ctx.runQuery(
+    const loaded: LoadedRunTarget = await ctx.runQuery(
       internal.threadRuns.loadRunTarget,
-      {
-        sessionId,
-      }
+      { sessionId }
     );
     if (!loaded.ok) {
+      if (loaded.blocked) {
+        await ctx.runMutation(internal.threadRuns.recordBlocked, {
+          sessionId,
+        });
+        return null;
+      }
       await fail(loaded.error);
       return null;
     }
@@ -378,12 +474,6 @@ export const startSessionRun = internalAction({
     if (!workerConfigured()) {
       await fail(
         "The harness runtime isn't configured on this deployment (HARNESS_WORKER_URL)."
-      );
-      return null;
-    }
-    if (!target.runAsUserId) {
-      await fail(
-        `Nobody in this workspace has connected ${harnessLabel(target.harnessId)} yet.`
       );
       return null;
     }
@@ -468,6 +558,12 @@ const runHandleValidator = v.union(
   v.object({
     organizationId: v.string(),
     runAsUserId: v.string(),
+    /**
+     * The run-as account may still be used (runAs.runAsUsable). False: a
+     * new turn, resume or Remote Control start blocks the session instead
+     * (blockLostRunAs); stop and suspend still go out.
+     */
+    runAsUsable: v.boolean(),
     runnerName: v.string(),
     /** The thread's mode as the worker CLI runs it (every turn reads it fresh). */
     workerPermissionMode: workerPermissionModeValidator,
@@ -524,6 +620,7 @@ export const runHandle = internalQuery({
     return {
       organizationId: session.organizationId,
       runAsUserId: session.runAsUserId,
+      runAsUsable: await runAsUsable(ctx, session),
       runnerName: session.runnerName,
       // A removed thread can't loosen anything: run read-only.
       workerPermissionMode: thread
@@ -661,6 +758,10 @@ export const messageRun = internalAction({
       });
       return null;
     }
+    if (!handle.runAsUsable) {
+      await ctx.runMutation(internal.threadRuns.blockLostRunAs, { sessionId });
+      return null;
+    }
     const identity = {
       organizationId: handle.organizationId,
       userId: handle.runAsUserId,
@@ -788,6 +889,10 @@ export const resumeRun = internalAction({
       { sessionId }
     );
     if (!handle) {
+      return null;
+    }
+    if (!handle.runAsUsable) {
+      await ctx.runMutation(internal.threadRuns.blockLostRunAs, { sessionId });
       return null;
     }
     try {
@@ -948,6 +1053,10 @@ export const startRemoteControlRun = internalAction({
         code: "unavailable",
         error: "The session isn't running.",
       });
+      return null;
+    }
+    if (!handle.runAsUsable) {
+      await ctx.runMutation(internal.threadRuns.blockLostRunAs, { sessionId });
       return null;
     }
     try {
@@ -1393,6 +1502,7 @@ export const loadReadyTarget = internalQuery({
       fullName: v.string(),
       githubRepoId: v.number(),
       installationId: v.number(),
+      defaultBranch: v.optional(v.string()),
     })
   ),
   handler: async (ctx, { sessionId }) => {
@@ -1418,6 +1528,7 @@ export const loadReadyTarget = internalQuery({
       fullName: repository.fullName,
       githubRepoId: repository.githubRepoId,
       installationId: installation.installationId,
+      defaultBranch: repository.defaultBranch,
     };
   },
 });

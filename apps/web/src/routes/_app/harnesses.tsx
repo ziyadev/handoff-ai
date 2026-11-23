@@ -1,4 +1,5 @@
 import { Search01Icon, SearchRemoveIcon } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ChangeEvent } from "react";
@@ -8,6 +9,7 @@ import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessCard } from "#/components/harnesses/harness-card.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
+import { WorkspaceKeyCard } from "#/components/harnesses/workspace-key-card.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -22,8 +24,15 @@ import {
   useHarnesses,
   useReconcileConnections,
 } from "#/lib/harnesses.ts";
+import {
+  formatUsd,
+  mySpendQuery,
+  sessionsText,
+  USAGE_LABEL,
+  useCurrentMonth,
+} from "#/lib/member-spend.ts";
 import { seo } from "#/lib/seo.ts";
-import { activeWorkspaceQuery } from "#/lib/workspace.ts";
+import { activeWorkspaceQuery, useCan } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/harnesses")({
   // `?harness=<id>` opens the detail sheet, so it deep-links and Back closes it.
@@ -81,7 +90,27 @@ const GroupHeading = ({ title, count }: { count: number; title: string }) => (
   </h2>
 );
 
+/** The viewer's own usage this month (docs/plans/team-launch.md 1.6). */
+const MyUsageLine = () => {
+  const month = useCurrentMonth();
+  const { data: rows } = useQuery(mySpendQuery(month));
+  if (!rows) {
+    return null;
+  }
+  const costUsd = rows.reduce((sum, row) => sum + row.costUsd, 0);
+  const sessions = rows.reduce((sum, row) => sum + row.sessions, 0);
+  return (
+    <p className="text-fg-2 mb-4 text-sm">
+      <span className="font-medium">This month</span>{" "}
+      <span className="tabular-nums">{formatUsd(costUsd)}</span> across{" "}
+      {sessionsText(sessions)} on your connection.{" "}
+      <span className="text-fg-3">{USAGE_LABEL}</span>
+    </p>
+  );
+};
+
 function HarnessesPage() {
+  const canManageHarnesses = useCan("harness:manage");
   const { harness: selectedId } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const harnesses = useHarnesses();
@@ -141,6 +170,8 @@ function HarnessesPage() {
       subtitle="Coding agents Handoff can hand threads to. Connect one to start running work."
       title="Harnesses"
     >
+      <MyUsageLine />
+      {canManageHarnesses ? <WorkspaceKeyCard /> : null}
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-[260px]">
           <Icon

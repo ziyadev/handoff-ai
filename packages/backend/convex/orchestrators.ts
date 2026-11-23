@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
@@ -47,6 +47,7 @@ import {
   ensureTeam,
   SPECIALIST_DEFAULTS,
 } from "./teamSeed";
+import { orchestratorDefaultMode } from "./threadPermissions";
 
 // Orchestrators of the active workspace: one lead ("Handoff", never archived)
 // plus specialists the lead hands work to. Reads: any member. Writes:
@@ -499,12 +500,28 @@ export const updateOrchestrator = async (
     await reconcileRules(ctx, actor, doc, rules);
   }
   const revision = doc.revision + 1;
+  const turnsBypassOn =
+    fields.defaultPermissionMode === "bypassPermissions" &&
+    orchestratorDefaultMode(doc) !== "bypassPermissions";
   await ctx.db.patch("orchestrators", doc._id, {
     ...fields,
     revision,
     updatedBy: actor.userId,
     updatedAt: Date.now(),
   });
+  if (turnsBypassOn) {
+    // Approvals are off on every thread following this default: withdraw
+    // their pending asks in batches (threads.withdrawApprovalsForLeadDefault).
+    await ctx.scheduler.runAfter(
+      0,
+      internal.threads.withdrawApprovalsForLeadDefault,
+      {
+        organizationId: actor.organizationId,
+        orchestratorId: doc._id,
+        userId: actor.userId,
+      }
+    );
+  }
   return { revision };
 };
 

@@ -14,7 +14,7 @@ import { withCleanEnv } from "./claude.ts";
 import { AGENT_HOME } from "./repo-prep-spec.ts";
 import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
-import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
+import { CONFLICTING_ENV, tokenEnvFor } from "./tokens.ts";
 import type { TokenHarnessId } from "./types.ts";
 
 /** Appended to Claude's system prompt on every turn. */
@@ -141,9 +141,12 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
   return cursorArgs(input, prompt);
 };
 
-/** The exec for one turn: the token under its CLI's variable, nothing else. */
+/**
+ * The exec for one turn: the token under its CLI's variable (a Claude API
+ * key as `ANTHROPIC_API_KEY`, tokens.tokenEnvFor), nothing else.
+ */
 export const turnCommand = (input: TurnInput): TurnCommand => {
-  const tokenVar = TOKEN_ENV[input.harnessId];
+  const tokenVar = tokenEnvFor(input.harnessId, input.token);
   const spec = harnessArgs(input);
   return {
     cmd: withCleanEnv(spec.cmd, tokenVar),

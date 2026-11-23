@@ -6,7 +6,7 @@ import {
   threadAttachmentFields,
 } from "./attachmentModel";
 import { auditLogFields } from "./auditModel";
-import { orchestratorSpendFields } from "./budgetModel";
+import { memberSpendFields, orchestratorSpendFields } from "./budgetModel";
 import {
   githubInstallationFields,
   githubSetupRequestFields,
@@ -27,6 +27,7 @@ import {
   authFailureReasonValidator,
   integrationScopeValidator,
 } from "./integrationProviders";
+import { memberProfileFields } from "./memberProfileModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import {
@@ -79,6 +80,13 @@ export default defineSchema({
       "status",
       "priority",
       "updatedAt",
+    ])
+    // A member's assigned threads by status (routingModel load, "Assigned
+    // to me"). Unassigned threads sit under `assigneeUserId: undefined`.
+    .index("by_organizationId_and_assigneeUserId_and_status", [
+      "organizationId",
+      "assigneeUserId",
+      "status",
     ])
     // Cross-thread search (threadSearch.ts) over every thread's title.
     .searchIndex("search_title", {
@@ -168,6 +176,18 @@ export default defineSchema({
   orchestratorSpend: defineTable(orchestratorSpendFields)
     .index("by_orchestratorId_and_month", ["orchestratorId", "month"])
     .index("by_organizationId_and_month", ["organizationId", "month"]),
+  // Month-to-date harness usage per run-as member and harness (budgetModel.ts).
+  memberSpend: defineTable(memberSpendFields).index(
+    "by_organizationId_and_month_and_userId",
+    ["organizationId", "month", "userId"]
+  ),
+  // What each member owns, their skills, capacity and availability, for
+  // routing (memberProfileModel.ts, routingModel.ts). Absent row = empty
+  // profile.
+  memberProfiles: defineTable(memberProfileFields).index(
+    "by_organizationId_and_userId",
+    ["organizationId", "userId"]
+  ),
   // Files attached to human messages (attachments.ts).
   threadAttachments: defineTable(threadAttachmentFields)
     .index("by_activityId", ["activityId"])
@@ -405,7 +425,8 @@ export default defineSchema({
   // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
   // parked), one per user + workspace + harness. Metadata only: the token is
   // encrypted in the runtime Worker's UserVault (packages/runtime), never in
-  // Convex.
+  // Convex. The workspace key (docs/plans/team-launch.md 1.3) is a row with
+  // `userId: "workspace"` and `scope: "workspace"`.
   harnessConnections: defineTable({
     organizationId: v.string(),
     userId: v.string(),
@@ -426,6 +447,12 @@ export default defineSchema({
     needsReconnect: v.optional(v.boolean()),
     /** Catalog model new worker runs on this harness use when the role picks "Harness default". */
     defaultModelId: v.optional(v.string()),
+    /** `workspace`: the workspace's shared key; absent = a member's own. */
+    scope: v.optional(v.literal("workspace")),
+    /** Workspace key only: "Always use the workspace key" (personal connections unused). */
+    preferred: v.optional(v.boolean()),
+    /** Workspace key only: the member who added or last replaced it. */
+    addedByUserId: v.optional(v.string()),
   }).index("by_organizationId_and_userId_and_harnessId", [
     "organizationId",
     "userId",

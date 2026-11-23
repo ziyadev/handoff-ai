@@ -198,7 +198,10 @@ export interface UpdateActivity extends ActivityBase {
   type: "update";
 }
 
-/** `superseded`: the asker filed a newer request before anyone answered. */
+/**
+ * `superseded`: the asker filed a newer request before anyone answered, or
+ * (`supersededReason: "bypass"`) the thread switched to Bypass permissions.
+ */
 export type ApprovalState = "pending" | "approved" | "denied" | "superseded";
 
 /** A person's answer to a pending approval. */
@@ -234,6 +237,8 @@ export interface ApprovalActivity extends ActivityBase {
   question: string;
   resolvedBy?: string;
   state: ApprovalState;
+  /** Why it was superseded without a newer request (Bypass permissions). */
+  supersededReason?: "bypass";
   type: "approval";
   /** A gated action already used this approval (one yes, one action). */
   used?: boolean;

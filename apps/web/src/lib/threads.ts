@@ -502,6 +502,7 @@ export const toActivity = (
         question: row.question,
         detail: row.detail,
         state: row.state,
+        supersededReason: row.supersededReason,
         resolvedBy: optionalId(map, row.resolvedBy),
         purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
         used: row.consumedAt !== undefined,
@@ -629,6 +630,8 @@ export const toSessionItem = (row: SessionItemRow, map: IdMap): SessionItem => {
 /** One row of /threads and /my-threads. */
 export interface ThreadListItem {
   agents: AgentParticipant[];
+  /** The member the thread is assigned to; unset = unassigned. */
+  assigneeUserId?: string;
   cost: number;
   createdBy?: string;
   /** Route param (`hnd-12`). */
@@ -680,6 +683,7 @@ export const toListItem = (row: ThreadListRow): ThreadListItem => ({
   sourceRef: row.source.issueKey,
   repo: row.repoFullName ?? NO_REPO,
   agents: row.agents.map(toListAgent),
+  assigneeUserId: row.assigneeUserId,
   cost: row.costUsd,
   createdBy: row.createdBy,
   involvesViewer: row.involvesViewer,

@@ -56,10 +56,13 @@ import {
   withLive,
   workspaceLiveQuery,
 } from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
 type Tab = "all" | "needs-you" | "running" | "review" | "done" | "failed";
 
 const ALL = "all";
+const ME = "me";
+const UNASSIGNED = "unassigned";
 /** Filter order; only sources that appear in the list are offered. */
 const SOURCE_ORDER: ThreadSource[] = [
   "sentry",
@@ -90,8 +93,28 @@ const TAB_LABELS: [Tab, string][] = [
   ["failed", "Failed"],
 ];
 
+const pickedAssignee = (value: string): BoardFilters["assignee"] => {
+  if (value === ME || value === UNASSIGNED) {
+    return value;
+  }
+};
+
 const inTab = (thread: ThreadListItem, tab: Tab) =>
   tab === "all" || tabStatuses[tab].includes(thread.status);
+
+const matchesAssignee = (
+  thread: ThreadListItem,
+  assignee: string,
+  viewerId: string | undefined
+) => {
+  if (assignee === ME) {
+    return viewerId !== undefined && thread.assigneeUserId === viewerId;
+  }
+  if (assignee === UNASSIGNED) {
+    return thread.assigneeUserId === undefined;
+  }
+  return true;
+};
 
 const matchesQuery = (thread: ThreadListItem, query: string) => {
   if (!query) {
@@ -169,6 +192,32 @@ const RepoFilter = ({
             {repo}
           </SelectItem>
         ))}
+      </SelectContent>
+    </Select>
+  );
+};
+
+const AssigneeFilter = ({
+  onChange,
+  value,
+}: {
+  onChange: (value: string) => void;
+  value: string;
+}) => {
+  const labels: Record<string, string> = {
+    [ALL]: "Anyone",
+    [ME]: "Assigned to me",
+    [UNASSIGNED]: "Unassigned",
+  };
+  return (
+    <Select onValueChange={onChange} value={value}>
+      <SelectTrigger aria-label="Filter by assignee" size="sm">
+        <SelectValue>{labels[value] ?? "Anyone"}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>Anyone</SelectItem>
+        <SelectItem value={ME}>Assigned to me</SelectItem>
+        <SelectItem value={UNASSIGNED}>Unassigned</SelectItem>
       </SelectContent>
     </Select>
   );
@@ -255,6 +304,9 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<string>(ALL);
   const [repo, setRepo] = useState<string>(ALL);
+  const [assignee, setAssignee] = useState<string>(ALL);
+  const { data: members } = useQuery(membersQuery);
+  const viewerId = members?.members.find((member) => member.isViewer)?.userId;
 
   const onQuery = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
@@ -264,6 +316,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     setQuery("");
     setSource(ALL);
     setRepo(ALL);
+    setAssignee(ALL);
     setTab("all");
     setShowCancelled(false);
   }, []);
@@ -287,10 +340,11 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
           (thread) =>
             matchesQuery(thread, query.trim()) &&
             (source === ALL || thread.source === source) &&
-            (repo === ALL || thread.repo === repo)
+            (repo === ALL || thread.repo === repo) &&
+            matchesAssignee(thread, assignee, viewerId)
         )
         .sort((a, b) => b.updatedAt - a.updatedAt),
-    [threads, query, source, repo]
+    [threads, query, source, repo, assignee, viewerId]
   );
 
   const tabs: FilterTabOption<Tab>[] = TAB_LABELS.map(([value, label]) => ({
@@ -308,12 +362,13 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   const pickedSource = sources.find((item) => item === source);
   const boardFilters = useMemo<BoardFilters>(
     () => ({
+      assignee: pickedAssignee(assignee),
       repo: repo === ALL ? undefined : repo,
       repositoryId,
       search: query,
       source: pickedSource,
     }),
-    [pickedSource, query, repo, repositoryId]
+    [assignee, pickedSource, query, repo, repositoryId]
   );
 
   // The board's columns load on their own; it only gives way to the
@@ -402,6 +457,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
         </div>
         <SourceFilter onChange={setSource} sources={sources} value={source} />
         <RepoFilter onChange={setRepo} repos={repos} value={repo} />
+        <AssigneeFilter onChange={setAssignee} value={assignee} />
         {view === "board" ? (
           <Button
             aria-pressed={showCancelled}

@@ -51,6 +51,7 @@ type Env = {
   readonly RESEND_WEBHOOK_SECRET: string | undefined;
   readonly SERVICE_SECRET: string | undefined;
   readonly SIGNALS_PUBLIC_URL: string | undefined;
+  readonly SIGNUP_ALLOWED_DOMAINS: string | undefined;
   readonly SITE_URL: string;
 };
 

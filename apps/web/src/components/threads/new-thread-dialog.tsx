@@ -6,6 +6,7 @@ import { useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import { AssigneeSelect } from "#/components/thread/assignee-picker.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PRIORITIES,
@@ -58,6 +59,7 @@ const NewThreadForm = ({
 }) => {
   const navigate = useNavigate();
   const create = useMutation(api.threads.create);
+  const assign = useMutation(api.threadAssign.assign);
   const canCreate = useCan("thread:create");
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const reposPending = overview === undefined;
@@ -66,6 +68,7 @@ const NewThreadForm = ({
   const [brief, setBrief] = useState("");
   const [repo, setRepo] = useState<string>(AUTO_REPO);
   const [priority, setPriority] = useState<ThreadPriority>("none");
+  const [assignee, setAssignee] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
   const changePriority = useCallback((value: string) => {
     if (isPriority(value)) {
@@ -90,7 +93,7 @@ const NewThreadForm = ({
       }
       setSaving(true);
       try {
-        const { key } = await create({
+        const { key, threadId } = await create({
           title: title.trim(),
           brief: brief.trim(),
           repositoryId:
@@ -98,6 +101,19 @@ const NewThreadForm = ({
           status,
           priority,
         });
+        if (assignee) {
+          // threads.create takes no assignee: assign right after it opens.
+          try {
+            await assign({ threadId, userId: assignee });
+          } catch (error) {
+            toast.error(
+              threadErrorMessage(
+                error,
+                "Opened the thread, but couldn't assign it."
+              )
+            );
+          }
+        }
         onDone();
         const target = {
           to: "/threads/$threadId",
@@ -121,7 +137,18 @@ const NewThreadForm = ({
         setSaving(false);
       }
     },
-    [brief, canSubmit, create, navigate, onDone, priority, repo, title]
+    [
+      assign,
+      assignee,
+      brief,
+      canSubmit,
+      create,
+      navigate,
+      onDone,
+      priority,
+      repo,
+      title,
+    ]
   );
   // Enter submits the form with the primary choice.
   const submit = useCallback(
@@ -212,6 +239,17 @@ const NewThreadForm = ({
             ))}
           </SelectContent>
         </Select>
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="new-thread-assignee">Assignee</FieldLabel>
+        <AssigneeSelect
+          id="new-thread-assignee"
+          onChange={setAssignee}
+          value={assignee}
+        />
+        <FieldDescription>
+          Optional. They are told when the thread opens.
+        </FieldDescription>
       </Field>
       {canCreate ? null : (
         <p className="text-fg-3 text-sm">

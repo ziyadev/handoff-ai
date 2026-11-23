@@ -5,7 +5,7 @@ import { internalMutation } from "./_generated/server";
 import { wakeOwner } from "./orchestratorWake";
 import { postEvent } from "./threadCore";
 import type { Checks } from "./threadModel";
-import { summarizeChecks } from "./threadModel";
+import { CLOSED_THREAD_STATUSES, summarizeChecks } from "./threadModel";
 
 // GitHub CI routing for thread sessions (docs/threads-runtime-design.md,
 // Triggers 5): `workflow_run`, `check_suite` and `pull_request` webhooks whose
@@ -249,6 +249,76 @@ export const patchPrLinkState = async (
   );
 };
 
+/** Recent head commits kept in `sessions.ci.announced`. */
+const ANNOUNCED_KEEP = 5;
+
+/**
+ * The thread to post a CI line on: the session has a PR that is still open
+ * (draft or ready) and the thread isn't closed. Null otherwise.
+ */
+export const ciNoticeThread = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<Doc<"threads"> | null> => {
+  if (session.prNumber === undefined) {
+    return null;
+  }
+  const card = await findPrActivity(ctx, session);
+  if (!card || card.state === "merged" || card.state === "closed") {
+    return null;
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  return thread && !CLOSED_THREAD_STATUSES.has(thread.status) ? thread : null;
+};
+
+/**
+ * One timeline line when CI starts running on an open PR's head commit, so
+ * people see what the thread is waiting on while nobody posts. Only for the
+ * session's current head commit (`sessions.ci.headSha`, set on push; the
+ * poll passes `isHead` since it reads the branch head itself), so webhooks
+ * for an older push can't post, and never twice for a commit (the recent
+ * ones are kept in `sessions.ci.announced`, shared by the webhook and poll
+ * paths). Nothing for a branch without a PR, a merged or closed PR, or a
+ * closed thread.
+ */
+export const announceCiRunning = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  headSha: string,
+  checks: Checks,
+  options: { isHead?: boolean } = {}
+): Promise<boolean> => {
+  if (checks.total === 0 || checks.done === checks.total) {
+    return false;
+  }
+  const session = await ctx.db.get("sessions", sessionId);
+  const ci = session?.ci;
+  if (!(session && ci) || (!options.isHead && ci.headSha !== headSha)) {
+    return false;
+  }
+  const announced = (ci.announced ?? "").split(" ").filter(Boolean);
+  if (announced.includes(headSha)) {
+    return false;
+  }
+  const thread = await ciNoticeThread(ctx, session);
+  if (!thread) {
+    return false;
+  }
+  await ctx.db.patch("sessions", session._id, {
+    ci: {
+      ...ci,
+      headSha,
+      announced: [...announced, headSha].slice(-ANNOUNCED_KEEP).join(" "),
+    },
+  });
+  const count = `${checks.total} ${checks.total === 1 ? "check" : "checks"}`;
+  await postEvent(ctx, thread, {
+    kind: "status",
+    text: `CI is running on PR #${session.prNumber} (${count}); waiting for it to finish`,
+  });
+  return true;
+};
+
 /**
  * Wakes the session's owning orchestrator once per head commit and CI
  * outcome (`<sha>:<state>` in `sessions.ci.notified`), whichever of the
@@ -388,6 +458,7 @@ const applyRun = async (
 ) => {
   const { before, after } = await recordRun(ctx, session, event);
   await patchPrActivity(ctx, session, { checks: after });
+  await announceCiRunning(ctx, session._id, event.headSha, after);
   const completedNow =
     after.total > 0 &&
     after.done === after.total &&

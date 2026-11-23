@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import {
   SESSION_SNAPSHOT_DAYS,
   SESSION_TRANSCRIPT_DAYS,
@@ -95,9 +96,23 @@ export const Worker = Cloudflare.Worker("HarnessLogin", {
   },
 });
 
+/**
+ * `alchemy dev` (stage `dev_<user>`) keeps state in `.alchemy/` on this
+ * machine. Every other stage (`alchemy deploy --stage prod`) keeps it in
+ * Alchemy's Cloudflare-hosted state store (a Worker + R2 in the account, made
+ * on first use), so any teammate with Cloudflare access can deploy without
+ * the previous machine's `.alchemy/` directory.
+ */
+const stackState = Layer.unwrap(
+  Effect.gen(function* () {
+    const stage = yield* Alchemy.Stage;
+    return stage.startsWith("dev") ? Alchemy.localState() : Cloudflare.state();
+  })
+);
+
 export default Alchemy.Stack(
   "Handoff",
-  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  { providers: Cloudflare.providers(), state: stackState },
   Effect.gen(function* () {
     const worker = yield* Worker;
     return { url: worker.url };

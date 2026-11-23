@@ -563,8 +563,27 @@ describe("cleanup", () => {
     await ensureTeam(ctx as never, OTHER_ORG, OUTSIDER.userId);
     const qa = await bySlug("qa");
     await run(orchestrators.archive, { id: qa?._id });
+    for (const organizationId of [ORG, OTHER_ORG]) {
+      // biome-ignore lint/performance/noAwaitInLoops: two rows.
+      await db.insert("memberProfiles", {
+        organizationId,
+        userId: "user_member",
+        areas: ["billing"],
+        ownership: [],
+        skills: [],
+        capacity: 10,
+        availability: "available",
+        updatedAt: 1,
+        updatedBy: "user_member",
+      });
+    }
     await deleteWorkspaceTeam(ctx as never, ORG);
-    for (const table of ["orchestrators", "agentRoles", "orchestratorRules"]) {
+    for (const table of [
+      "orchestrators",
+      "agentRoles",
+      "orchestratorRules",
+      "memberProfiles",
+    ]) {
       expect(rowsOf(table)).toHaveLength(0);
       expect(rowsOf(table, OTHER_ORG).length).toBeGreaterThan(0);
     }

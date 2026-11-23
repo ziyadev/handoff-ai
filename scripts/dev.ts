@@ -2,7 +2,7 @@
  * `bun run dev`: the whole local stack in one terminal.
  *
  *   convex  packages/backend  `convex dev` on the local deployment (:3210 / :3211)
- *   web     apps/web          `vite dev` (:3000)
+ *   web     apps/web          `vite dev` (:4000)
  *   worker  packages/runtime  `alchemy dev` harness Worker (:1337, containers in Docker)
  *
  * Output is prefixed per process. Ctrl-C (or SIGTERM) stops all three; if one
@@ -31,7 +31,7 @@ const RESET = "\u001B[0m";
 
 /** Ports the stack binds; a busy one means an old dev process is still up. */
 const PORTS = [
-  { port: 3000, owner: "web (vite)" },
+  { port: 4000, owner: "web (vite)" },
   { port: 3210, owner: "local Convex backend" },
   { port: 3211, owner: "local Convex HTTP actions" },
   { port: 1337, owner: "harness Worker (alchemy dev)" },
@@ -245,7 +245,7 @@ const preflight = async (): Promise<void> => {
   const busy = probes.filter((probe) => probe !== null);
   if (busy.length > 0) {
     fail(
-      `Port(s) already in use: ${busy.join(", ")}. Stop the old dev processes (e.g. \`lsof -i :3000\`) and retry.`
+      `Port(s) already in use: ${busy.join(", ")}. Stop the old dev processes (e.g. \`lsof -i :4000\`) and retry.`
     );
   }
   say(`Convex deployment: ${deployment}`);
@@ -365,5 +365,5 @@ for (const spec of SPECS) {
   start(spec);
 }
 say(
-  `Web http://localhost:3000 | Convex http://127.0.0.1:3210 (site :3211) | Worker http://localhost:1337${useTunnel ? " | tunnel: waiting for URL" : ""} | Ctrl-C stops all`
+  `Web http://localhost:4000 | Convex http://127.0.0.1:3210 (site :3211) | Worker http://localhost:1337${useTunnel ? " | tunnel: waiting for URL" : ""} | Ctrl-C stops all`
 );

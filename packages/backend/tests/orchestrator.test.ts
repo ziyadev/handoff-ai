@@ -170,8 +170,8 @@ describe("buildTurnContext", () => {
     );
     expect(text).toContain("request_approval before opening a pull request");
     expect(text).toContain("$2.50 of $10.00 spent, $7.50 left");
-    expect(text).toContain("- investigator (Investigator)");
-    expect(text).toContain("Approval gates: prod-queries");
+    expect(text).toContain("- investigator (Investigator) [read-only;");
+    expect(text).toContain("approval gates prod-queries");
     expect(text).toContain("- acme/shop (default branch main, sandbox ready");
     expect(text).toContain(
       "@investigator (worker, role investigator): done, session idle, can take follow-ups (message_worker), branch handoff/hnd-7-investigator, PR #12, checks running 2/3"
@@ -238,8 +238,10 @@ describe("buildTurnContext", () => {
         },
       });
       expect(text).toContain("never ask for confirmation");
-      expect(text).toContain("don't call request_approval");
-      expect(text).toContain("CI must pass");
+      expect(text).toContain("request_approval is refused");
+      expect(text).toContain("Never ask before opening or merging a PR");
+      expect(text).toContain("budget hard caps");
+      expect(text).toContain("If CI blocks a merge, fix it");
       expect(text).not.toContain("Merging still needs");
     }
   });
@@ -921,5 +923,134 @@ describe("live labels for past threads", () => {
       "Reading a past thread"
     );
     expect(liveLabelFor("read_thread", {}).label).toBe("Reading a past thread");
+  });
+});
+
+describe("team and routing (docs/plans/team-launch.md 2.6)", () => {
+  const sara = {
+    userId: "u_sara",
+    handle: "sara",
+    name: "Sara Ali",
+    owns: ["billing", "acme/api: src/payments/**"],
+    skills: ["postgres"],
+    load: 6,
+    capacity: 10,
+    availability: "available" as const,
+    away: false,
+  };
+  const omar = {
+    userId: "u_omar",
+    handle: "omar",
+    name: "Omar N.",
+    owns: ["acme/web"],
+    skills: [],
+    load: 2,
+    capacity: 10,
+    availability: "away" as const,
+    away: true,
+    awayUntil: Date.UTC(2001, 11, 2, 12),
+    backupHandle: "sara",
+  };
+
+  test("the turn state has the Team block with load, away state and the assignee", () => {
+    const text = buildTurnState(
+      baseContext({
+        people: [sara, omar],
+        thread: {
+          ...baseContext().thread,
+          priority: "high",
+          assignee: { handle: "sara", by: "Ziyad", byPerson: true },
+        },
+      })
+    );
+    expect(text).toContain(
+      "Team (assign with assign_thread; owners first, lightest load among owners):"
+    );
+    expect(text).toContain(
+      "- @sara (Sara Ali) owns billing; acme/api: src/payments/**. Skills: postgres. Load 6/10."
+    );
+    expect(text).toContain(
+      "- @omar (Omar N.) owns acme/web. Load 2/10. Away until Dec 2 (backup @sara)."
+    );
+    expect(text).toContain("Assigned to: @sara (by Ziyad");
+    expect(text).toContain("Priority: high.");
+    expect(text).not.toContain("People:");
+  });
+
+  test("unassigned threads say so; a 30-member roster stays compact", () => {
+    const people = Array.from({ length: 30 }, (_, index) => ({
+      ...sara,
+      userId: `u_${index}`,
+      handle: `member${index}`,
+      name: `Member ${index}`,
+      owns: Array.from({ length: 10 }, (__, area) => `area-${area}`),
+    }));
+    const text = buildTurnState(baseContext({ people }));
+    expect(text).toContain("Assigned to: nobody. Priority: none.");
+    const teamLines = text
+      .split("\n")
+      .filter((line) => line.startsWith("- @member"));
+    expect(teamLines).toHaveLength(30);
+    for (const line of teamLines) {
+      expect(line).toContain("+4 more");
+      expect(line.length).toBeLessThan(200);
+    }
+  });
+
+  test("the lead's instructions carry the three ownership rules", () => {
+    const text = baseInstructions(false, false);
+    expect(text).toContain("call suggest_owner, then assign_thread");
+    expect(text).toContain('"Split from HND-n" first in the brief');
+    expect(text).toContain(
+      "Never change a person's assignment or a thread's priority"
+    );
+  });
+
+  test("suggest_owner and assign_thread are lead-only", async () => {
+    expect(toolNamesFor(false)).toContain("suggest_owner");
+    expect(toolNamesFor(false)).toContain("assign_thread");
+    expect(toolNamesFor(true)).not.toContain("suggest_owner");
+    expect(toolNamesFor(true)).not.toContain("assign_thread");
+    const scope: ToolScope = {
+      threadId: THREAD_ID,
+      agentKey: "qa",
+      turn: newTurnState(),
+      describeState: () => Promise.resolve(""),
+    };
+    const result = await runTool("assign_thread", {} as ActionCtx, scope, {
+      user: "@sara",
+      reason: "owns payments",
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: "assign_thread is the lead's.",
+    });
+  });
+
+  test("assign_thread passes the refusal back to the model", async () => {
+    const calls: string[] = [];
+    const ctx = {
+      runMutation: (ref: unknown, args: Record<string, unknown>) => {
+        calls.push(`${getFunctionName(ref as never)} ${String(args.user)}`);
+        return Promise.resolve({
+          ok: false,
+          error: "@sara was assigned by Ziyad.",
+        });
+      },
+    } as unknown as ActionCtx;
+    const scope: ToolScope = {
+      threadId: THREAD_ID,
+      turn: newTurnState(),
+      describeState: () => Promise.resolve(""),
+    };
+    const result = await runTool("assign_thread", ctx, scope, {
+      user: "@omar",
+      reason: "lighter load",
+    });
+    expect(calls).toEqual(["threadAssign:assignByAgent omar"]);
+    expect(result).toEqual({
+      ok: false,
+      error: "@sara was assigned by Ziyad.",
+    });
   });
 });

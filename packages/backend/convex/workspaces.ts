@@ -4,8 +4,12 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { authComponent, createAuth, ensureDefaultWorkspace } from "./auth";
 import { deleteWorkspaceGithub } from "./githubCleanup";
-import { deleteWorkspaceHarnesses } from "./harnessCleanup";
+import {
+  deleteMemberHarnesses,
+  deleteWorkspaceHarnesses,
+} from "./harnessCleanup";
 import { deleteWorkspaceIntegrations } from "./integrationCleanup";
+import { profileBodyOf } from "./memberProfileModel";
 import type { PermissionMap } from "./permissions";
 import {
   CAPABILITIES,
@@ -24,7 +28,20 @@ import {
   MAX_AVATAR_BYTES,
 } from "./profile";
 import { deleteWorkspaceSignals } from "./signalCleanup";
-import { deleteWorkspaceTeam } from "./teamCleanup";
+import {
+  deleteMemberTeamData,
+  deleteWorkspaceTeam,
+  unassignMember,
+} from "./teamCleanup";
+import {
+  availabilityOf,
+  isGuestRole,
+  memberLoad,
+  ownsOf,
+  profileRows,
+  repositoryNames,
+  workloadOf,
+} from "./teamWorkload";
 import { deleteWorkspaceThreads } from "./threadCleanup";
 
 // Workspaces (Better Auth organizations) for the web app.
@@ -212,9 +229,78 @@ export const list = query({
   },
 });
 
-/** Members of the current workspace and (for members who can invite) its pending invitations. */
+/** A member's ownership summary on the Members page (docs/plans/team-launch.md 2.8). */
+const ownershipSummaryValidator = v.object({
+  /** "billing", "acme/web", "acme/api: src/payments/**". */
+  owns: v.array(v.string()),
+  skills: v.array(v.string()),
+  availability: v.union(
+    v.literal("available"),
+    v.literal("limited"),
+    v.literal("away")
+  ),
+  /** Away right now (`awayUntil` ahead, or `away` with no end date). */
+  away: v.boolean(),
+  awayUntil: v.optional(v.number()),
+  load: v.number(),
+  /** Effective capacity (halved when limited, 0 when away). */
+  capacity: v.number(),
+  /** "6/10". */
+  loadText: v.string(),
+  overloaded: v.boolean(),
+});
+
+/**
+ * Ownership chips, availability and load per member (guests: null). Away is
+ * judged at `now`; without it `awayUntil` is ignored and only availability
+ * `away` counts.
+ */
+const ownershipSummaries = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  rows: readonly { role: string; userId: string }[],
+  now: number | undefined
+) => {
+  const profiles = await profileRows(ctx, organizationId);
+  return await Promise.all(
+    rows.map(async (row) => {
+      if (isGuestRole(row.role)) {
+        return null;
+      }
+      const stored = profileBodyOf(profiles.get(row.userId) ?? null);
+      const { awayUntil: _ignored, ...timeless } = stored;
+      const profile = now === undefined ? timeless : stored;
+      const at = now ?? 0;
+      const [names, work] = await Promise.all([
+        repositoryNames(ctx, profile.ownership),
+        workloadOf(ctx, organizationId, row.userId),
+      ]);
+      const state = availabilityOf(profile, at);
+      const load = memberLoad(work.load, profile, at);
+      return {
+        owns: ownsOf(profile, names),
+        skills: profile.skills,
+        availability: state.availability,
+        away: state.away,
+        ...(state.awayUntil === undefined
+          ? {}
+          : { awayUntil: state.awayUntil }),
+        load: load.load,
+        capacity: load.capacity,
+        loadText: load.loadText,
+        overloaded: load.overloaded,
+      };
+    })
+  );
+};
+
+/**
+ * Members of the current workspace, each with an ownership summary (pass
+ * `now` so "away until" is judged), and (for members who can invite) its
+ * pending invitations.
+ */
 export const members = query({
-  args: {},
+  args: { now: v.optional(v.number()) },
   returns: v.union(
     v.null(),
     v.object({
@@ -228,6 +314,8 @@ export const members = query({
           email: v.string(),
           image: v.union(v.string(), v.null()),
           isViewer: v.boolean(),
+          /** null for guests (no profile). */
+          ownership: v.union(v.null(), ownershipSummaryValidator),
         })
       ),
       invitations: v.union(
@@ -245,7 +333,7 @@ export const members = query({
       ),
     })
   ),
-  handler: async (ctx) => {
+  handler: async (ctx, { now }) => {
     const current = await resolveActive(ctx);
     if (!current?.access) {
       return null;
@@ -255,11 +343,13 @@ export const members = query({
       components.betterAuth.workspace.listMembers,
       { organizationId }
     );
+    const summaries = await ownershipSummaries(ctx, organizationId, rows, now);
     const memberRows = await Promise.all(
-      rows.map(async (row) => ({
+      rows.map(async (row, index) => ({
         ...row,
         image: (await getAvatarUrl(ctx, row.userId)) ?? row.image,
         isViewer: row.userId === current.userId,
+        ownership: summaries[index] ?? null,
       }))
     );
     // Owners first, then by join date.
@@ -510,11 +600,46 @@ export const deleteWorkspaceData = internalMutation({
   },
 });
 
+/**
+ * Cleanup after a member leaves or is removed (Better Auth
+ * afterRemoveMember / leave): their profile, backups naming them and their
+ * thread assignments (teamCleanup.deleteMemberTeamData), and their harness
+ * connections there: rows, runtime credentials, and the open sessions
+ * running on their account (harnessCleanup.deleteMemberHarnesses).
+ */
+export const memberRemoved = internalMutation({
+  args: { organizationId: v.string(), userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, userId }) => {
+    await deleteMemberTeamData(ctx, organizationId, userId);
+    await deleteMemberHarnesses(ctx, organizationId, userId);
+    return null;
+  },
+});
+
+/** Continues unassigning a removed member's threads (batches). */
+export const unassignRemovedMember = internalMutation({
+  args: { organizationId: v.string(), userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, userId }) => {
+    await unassignMember(ctx, organizationId, userId);
+    return null;
+  },
+});
+
 /** Account deletion cleanup (user.onDelete trigger). */
 export const deleteForUser = internalMutation({
   args: { userId: v.string() },
   returns: v.null(),
   handler: async (ctx, { userId }) => {
+    const memberships = await ctx.runQuery(
+      components.betterAuth.workspace.listUserOrganizations,
+      { userId }
+    );
+    for (const row of memberships) {
+      // biome-ignore lint/performance/noAwaitInLoops: one pass per workspace of the user.
+      await deleteMemberTeamData(ctx, row.organization.id, userId);
+    }
     const deleted = await ctx.runMutation(
       components.betterAuth.workspace.removeUser,
       { userId }

@@ -144,6 +144,7 @@ const card = (input: CardInput): BoardCard => {
     updatedAt: FIXED_AT,
     live: input.live === true,
     involvesViewer: false,
+    assigneeUserId: undefined,
   };
 };
 
