@@ -764,6 +764,9 @@ export const messageWorkerSession = async (
       `@${agent.key}'s session ${FORWARD_ERRORS[result]}`
     );
   }
+  // The worker works again (a follow-up, or resuming one the parking paused
+  // once the thread left Backlog): like delegating, the thread is in progress.
+  await moveToProgress(ctx, thread, fromKey);
   await postEvent(ctx, thread, {
     actorId: fromKey,
     kind: "routed",
@@ -807,7 +810,8 @@ export const stopSession = async (
     endedAt: now,
   });
   const agent = await sessionAgent(ctx, session);
-  if (agent) {
+  // A worker that really errored keeps showing it (like a runtime stop).
+  if (agent && agent.status !== "error") {
     await setAgentStatus(ctx, agent, "done", "Stopped");
   }
   if (session.runnerName && session.runAsUserId) {

@@ -181,7 +181,7 @@ const StatusControl = ({
     setPending(null);
   }, [onSetStatus, pending]);
   const cancel = useCallback(() => setPending(null), []);
-  // Needs-you wins over "Running" while the thread is open (as in the list).
+  // Needs-you wins over "In progress" while the thread is open (as in the list).
   const shown = toListStatus(status, attention);
   const shownLabel = listStatusLabel[shown];
   const pill = (

@@ -293,6 +293,48 @@ export const settleStaleWorkingAgents = migrations.define({
   migrateOne: async (ctx, doc) => await settleStaleAgent(ctx, doc),
 });
 
+/** Update cards scanned per stopped session when backfilling `reportedAt`. */
+const REPORTED_SCAN = 200;
+
+/**
+ * A stopped session's first update card in its run (start to end), for the
+ * `reportedAt` backfill: sessions stopped after they reported, before the
+ * field existed, still count as completed work. Bounded: an index range on
+ * the thread's update cards in that window.
+ */
+export const reportedAtOf = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<number | undefined> => {
+  const end = session.endedAt ?? session.updatedAt;
+  const cards = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q
+        .eq("threadId", session.threadId)
+        .eq("type", "update")
+        .gte("at", session.startedAt)
+        .lte("at", end)
+    )
+    .take(REPORTED_SCAN);
+  return cards.find(
+    (row) => row.type === "update" && row.sessionId === session._id
+  )?.at;
+};
+
+// Sessions: `reportedAt` (first delivered turn result) for stopped sessions
+// that reported before the field existed (teamActivity role outcomes).
+export const sessionReportedAt = migrations.define({
+  table: "sessions",
+  migrateOne: async (ctx, doc) => {
+    if (doc.endReason !== "stopped" || doc.reportedAt !== undefined) {
+      return;
+    }
+    const reportedAt = await reportedAtOf(ctx, doc);
+    return reportedAt === undefined ? undefined : { reportedAt };
+  },
+});
+
 // Runs every migration listed, in order (each is skipped once it has completed).
 // Append new migrations here and run: bunx convex run migrations:runAll
 export const runAll = migrations.runner([
@@ -306,4 +348,5 @@ export const runAll = migrations.runner([
   internal.migrations.clearSeededOrchestratorCaps,
   internal.migrations.threadPlanCounts,
   internal.migrations.settleStaleWorkingAgents,
+  internal.migrations.sessionReportedAt,
 ]);

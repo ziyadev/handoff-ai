@@ -6,6 +6,7 @@ import {
   addCost,
   findAgent,
   insertActivity,
+  markSessionReported,
   sessionAgent,
   setAgentStatus,
 } from "./threadCore";
@@ -196,6 +197,7 @@ export const postUpdate = internalMutation({
       },
       { at: args.at }
     );
+    await markSessionReported(ctx, session, args.at);
     // Budget upkeep after the card, so its notices follow it in the thread.
     await afterCost(ctx, {
       thread,

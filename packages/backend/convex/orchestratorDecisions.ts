@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
+import { sessionEndOutcome } from "./agentActivity";
 import { teamReader } from "./teamAccess";
 import type { AgentStatus } from "./threadModel";
 import { clipLine, threadKey } from "./threadModel";
@@ -121,14 +122,26 @@ interface ThreadScope {
   /** This orchestrator's agent key in the thread. */
   ownKey: string;
   ref: { key: string; title: string };
+  /**
+   * Workers whose current session was stopped before it delivered any
+   * result (a stop, often the thread being cancelled): "Stopped", not Done.
+   */
+  stoppedKeys: ReadonlySet<string>;
 }
 
 const nameOf = (scope: ThreadScope, key: string) =>
   scope.agents.get(key)?.name ?? `@${key}`;
 
+const STOPPED: Outcome = { label: "Stopped", tone: "neutral" };
+
 const statusOf = (scope: ThreadScope, key: string): Outcome | undefined => {
   const agent = scope.agents.get(key);
-  return agent ? agentOutcome[agent.status] : undefined;
+  if (!agent) {
+    return;
+  }
+  return agent.status === "done" && scope.stoppedKeys.has(key)
+    ? STOPPED
+    : agentOutcome[agent.status];
 };
 
 const eventDecision = (
@@ -220,11 +233,36 @@ const activityDecision = (
   }
 };
 
+/**
+ * Which of `keys` (delegation targets) are workers whose current session
+ * ended stopped before it reported: one session read per done worker.
+ */
+const stoppedWorkers = async (
+  ctx: QueryCtx,
+  agents: ReadonlyMap<string, Doc<"threadAgents">>,
+  keys: ReadonlySet<string>
+): Promise<Set<string>> => {
+  const stopped = await Promise.all(
+    [...keys].map(async (key) => {
+      const agent = agents.get(key);
+      if (!(agent?.kind === "worker" && agent.status === "done")) {
+        return null;
+      }
+      const session = agent.sessionId
+        ? await ctx.db.get("sessions", agent.sessionId)
+        : null;
+      return session && sessionEndOutcome(session) === "stopped" ? key : null;
+    })
+  );
+  return new Set(stopped.filter((key) => key !== null));
+};
+
 const threadScope = async (
   ctx: QueryCtx,
   thread: Doc<"threads">,
   orchestratorId: Id<"orchestrators">,
-  ownKey: string
+  ownKey: string,
+  delegatedTo: ReadonlySet<string>
 ): Promise<ThreadScope> => {
   const agents = await ctx.db
     .query("threadAgents")
@@ -236,10 +274,12 @@ const threadScope = async (
       .map((agent) => agent.key)
   );
   ownedKeys.add(ownKey);
+  const byKey = new Map(agents.map((agent) => [agent.key, agent]));
   return {
     ownKey,
     ownedKeys,
-    agents: new Map(agents.map((agent) => [agent.key, agent])),
+    agents: byKey,
+    stoppedKeys: await stoppedWorkers(ctx, byKey, delegatedTo),
     isLead: thread.leadOrchestratorId === orchestratorId,
     ref: { key: threadKey(thread.number), title: thread.title },
   };
@@ -256,7 +296,6 @@ const threadDecisions = async (
   if (!thread) {
     return [];
   }
-  const scope = await threadScope(ctx, thread, orchestratorId, membership.key);
   const perType = await Promise.all(
     DECISION_TYPES.map((type) =>
       ctx.db
@@ -268,8 +307,23 @@ const threadDecisions = async (
         .take(limit)
     )
   );
+  const rows = perType.flat();
+  const delegatedTo = new Set(
+    rows.flatMap((row) =>
+      row.type === "delegation" && row.fromId === membership.key
+        ? [row.toId]
+        : []
+    )
+  );
+  const scope = await threadScope(
+    ctx,
+    thread,
+    orchestratorId,
+    membership.key,
+    delegatedTo
+  );
   const decisions: DecisionView[] = [];
-  for (const row of perType.flat()) {
+  for (const row of rows) {
     const decision = activityDecision(scope, row);
     if (decision) {
       decisions.push({

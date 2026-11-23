@@ -69,7 +69,7 @@ const Eyebrow = ({ children }: { children: ReactNode }) => (
 const groups: { status: ThreadStatus; threads: MockThread[]; title: string }[] =
   [
     {
-      title: "Running",
+      title: "In progress",
       status: "progress",
       threads: [
         {
@@ -91,7 +91,7 @@ const groups: { status: ThreadStatus; threads: MockThread[]; title: string }[] =
       ],
     },
     {
-      title: "Needs review",
+      title: "In review",
       status: "review",
       threads: [
         {

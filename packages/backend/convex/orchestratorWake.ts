@@ -8,6 +8,7 @@ import { turnShowsAtStart } from "./orchestratorLive";
 import { findAgent, setAgentStatus, threadAgents } from "./threadCore";
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
+  CLOSED_THREAD_STATUSES,
   isParkedThread,
   MAX_PENDING_EVENTS,
   STALE_TURN_MS,
@@ -174,7 +175,9 @@ const waitingOn = (workers: readonly Doc<"threadAgents">[]) =>
 
 /**
  * The lead's status once its turn is over (or a worker stopped while it was
- * idle), from the thread's state.
+ * idle), from the thread's state. Every closed thread settles it done: a
+ * failed thread is the work's outcome (often a person's call), not an error
+ * the lead hit.
  */
 export const settleLead = async (ctx: MutationCtx, thread: Doc<"threads">) => {
   const agents = await threadAgents(ctx, thread._id);
@@ -187,9 +190,7 @@ export const settleLead = async (ctx: MutationCtx, thread: Doc<"threads">) => {
   let activity: string | undefined;
   if (thread.attention === "needs-you") {
     status = "needs-you";
-  } else if (thread.status === "failed") {
-    status = "error";
-  } else if (thread.status !== "done" && thread.status !== "cancelled") {
+  } else if (!CLOSED_THREAD_STATUSES.has(thread.status)) {
     activity = waitingOn(
       agents.filter(
         (agent) =>

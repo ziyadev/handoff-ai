@@ -291,7 +291,7 @@ export interface EventActivity extends ActivityBase {
   kind: EventKind;
   /** Counts on plan-started / plan-finished events. */
   plan?: { cancelled: number; done: number; total: number };
-  /** Rendered after the actor's name, e.g. "moved the thread to Running". */
+  /** Rendered after the actor's name, e.g. "moved the thread to In progress". */
   text: string;
   type: "event";
 }

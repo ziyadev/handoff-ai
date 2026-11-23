@@ -83,8 +83,8 @@ const tabStatuses: Record<Exclude<Tab, "all">, ThreadListStatus[]> = {
 const TAB_LABELS: [Tab, string][] = [
   ["all", "All"],
   ["needs-you", "Needs you"],
-  ["running", "Running"],
-  ["review", "Review"],
+  ["running", "In progress"],
+  ["review", "In review"],
   ["done", "Done"],
   ["failed", "Failed"],
 ];

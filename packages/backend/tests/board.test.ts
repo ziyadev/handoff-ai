@@ -38,7 +38,7 @@ const threads = await import("../convex/threads");
 const threadBoard = await import("../convex/threadBoard");
 const threadTodos = await import("../convex/threadTodos");
 const teamActivity = await import("../convex/teamActivity");
-const { settleStaleAgent } = await import("../convex/migrations");
+const { reportedAtOf, settleStaleAgent } = await import("../convex/migrations");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -200,6 +200,15 @@ describe("backlog is a parking lot", () => {
     expect(typeof threadRow(threadId).closedAt).toBe("number");
     await run(threads.setStatus, { threadId, status: "backlog" });
     expect(threadRow(threadId).closedAt).toBeUndefined();
+  });
+
+  test("a person moving a never-run thread to Failed leaves its lead done, not error", async () => {
+    const { threadId } = await create({ status: "backlog" });
+    for (const status of ["done", "failed", "backlog", "cancelled"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: moves apply in order.
+      await run(threads.setStatus, { threadId, status });
+      expect(leadAgent(threadId).status).toBe("done");
+    }
   });
 });
 
@@ -452,6 +461,72 @@ describe("teammate pages", () => {
       slug: rows("agentRoles")[0]?.slug,
     });
     expect(bySlug).toEqual(activity);
+  });
+
+  test("a session stopped after it reported is completed work", async () => {
+    const { threadId } = await create();
+    const roleId = rows("agentRoles")[0]?._id ?? "";
+    // The orchestrator stopped it once its report was in.
+    await addSessionRow(threadId, roleId, {
+      state: "finished",
+      endReason: "stopped",
+      reportedAt: NOW - DAY - 1000,
+      endedAt: NOW - DAY,
+    });
+    // Stopped before it reported anything.
+    await addSessionRow(threadId, roleId, {
+      state: "finished",
+      endReason: "stopped",
+      endedAt: NOW - 2 * DAY,
+    });
+    const activity = await run<{ recent: Row[] }>(teamActivity.roleActivity, {
+      roleId,
+    });
+    expect(activity.recent.map((row) => row.outcome)).toEqual([
+      "completed",
+      "stopped",
+    ]);
+    const stats = await run<{ last7: Row }>(teamActivity.roleStats, {
+      roleId,
+      now: NOW,
+    });
+    expect(stats.last7).toMatchObject({
+      runs: 2,
+      succeeded: 1,
+      stopped: 1,
+    });
+  });
+
+  test("the reportedAt backfill finds the session's own update card in its run", async () => {
+    const { threadId } = await create();
+    const roleId = rows("agentRoles")[0]?._id ?? "";
+    const startedAt = NOW - DAY;
+    const endedAt = NOW - DAY + 5000;
+    const sessionId = await addSessionRow(threadId, roleId, {
+      state: "finished",
+      endReason: "stopped",
+      startedAt,
+      endedAt,
+    });
+    const card = (at: number, forSession: string) =>
+      db.insert("threadActivities", {
+        threadId,
+        organizationId: ORG,
+        type: "update",
+        authorKey: "fixer",
+        authorId: "fixer",
+        summary: "Done",
+        sessionId: forSession,
+        at,
+      });
+    const session = () =>
+      rows("sessions").find((row) => row._id === sessionId) as never;
+    // Another session's card, and one of its own outside the run, don't count.
+    await card(startedAt + 1000, "sessions:other");
+    await card(endedAt + 1000, sessionId);
+    expect(await reportedAtOf(ctx as never, session())).toBeUndefined();
+    await card(startedAt + 2000, sessionId);
+    expect(await reportedAtOf(ctx as never, session())).toBe(startedAt + 2000);
   });
 
   test("an orchestrator's Now, Recent work and stats come from its threads", async () => {

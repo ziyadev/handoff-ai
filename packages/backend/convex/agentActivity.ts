@@ -67,3 +67,23 @@ export const threadIsLive = (
     )
   );
 };
+
+/** How an ended session went, for a role's Recent work and stats. */
+export type SessionEndOutcome = "completed" | "failed" | "stopped";
+
+/**
+ * An ended session's outcome. A stop after the session delivered a turn's
+ * result (`reportedAt`: its update card was posted) still completed the work
+ * (the orchestrator usually stops a worker once it has reported); only a
+ * stop before any result counts as stopped.
+ */
+export const sessionEndOutcome = (
+  session: Pick<Doc<"sessions">, "endReason" | "reportedAt" | "state">
+): SessionEndOutcome => {
+  if (session.endReason === "stopped") {
+    return session.reportedAt === undefined ? "stopped" : "completed";
+  }
+  return (
+    session.endReason ?? (session.state === "failed" ? "failed" : "completed")
+  );
+};

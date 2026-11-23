@@ -6,6 +6,7 @@ import { query } from "./_generated/server";
 import {
   isClosedThread,
   orchestratorIsBusy,
+  sessionEndOutcome,
   sessionIsActive,
 } from "./agentActivity";
 import { monthKey } from "./budgetModel";
@@ -64,7 +65,7 @@ const windowStatsValidator = v.object({
   /** Orchestrator: threads done. Role: sessions completed. */
   succeeded: v.number(),
   failed: v.number(),
-  /** Orchestrator: threads cancelled. Role: sessions a person stopped. */
+  /** Orchestrator: threads cancelled. Role: sessions stopped before they reported. */
   stopped: v.number(),
   /** Orchestrator only: threads still open (always 0 for roles). */
   open: v.number(),
@@ -647,10 +648,10 @@ const roleRecentValidator = v.object({
   prNumber: v.optional(v.number()),
 });
 
+/** Stopped after it reported = completed (agentActivity.sessionEndOutcome). */
 const sessionOutcome = (
   session: Doc<"sessions">
-): Infer<typeof roleOutcomeValidator> =>
-  session.endReason ?? (session.state === "failed" ? "failed" : "completed");
+): Infer<typeof roleOutcomeValidator> => sessionEndOutcome(session);
 
 const RUN_OUTCOME: Record<
   Infer<typeof roleOutcomeValidator>,
@@ -813,7 +814,8 @@ export const roleActivity = query({
 
 /**
  * A role's 7 / 30-day stats from its sessions that ended in the window:
- * runs, succeeded = completed, failed, stopped (by a person); cost and
+ * runs, succeeded = completed (stopped after reporting included), failed,
+ * stopped (before it reported anything); cost and
  * wall-clock duration (start to end, idle time included). Null outside the
  * workspace.
  */

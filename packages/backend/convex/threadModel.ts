@@ -925,6 +925,12 @@ export const sessionFields = {
   endedAt: v.optional(v.number()),
   /** completed | stopped | failed; set when the session ends. */
   endReason: v.optional(sessionEndReasonValidator),
+  /**
+   * When the session first delivered a turn's result (its `update` card:
+   * a report_result report or the summarized final text). A session stopped
+   * after that still completed its work (agentActivity.sessionEndOutcome).
+   */
+  reportedAt: v.optional(v.number()),
   /** Set while `state` is `suspended` (cleared on resume). */
   suspendedAt: v.optional(v.number()),
   suspendReason: v.optional(suspendReasonValidator),

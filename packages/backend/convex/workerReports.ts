@@ -6,7 +6,12 @@ import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
 import { wakeOwner } from "./orchestratorWake";
 import { rateLimiter } from "./ratelimits";
-import { insertActivity, sessionAgent, setAgentStatus } from "./threadCore";
+import {
+  insertActivity,
+  markSessionReported,
+  sessionAgent,
+  setAgentStatus,
+} from "./threadCore";
 import type { Fact } from "./threadModel";
 import { clipLine, isTerminalSession } from "./threadModel";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
@@ -281,6 +286,7 @@ export const postReportedUpdate = async (
     },
     { at: turn.at }
   );
+  await markSessionReported(ctx, session, turn.at);
   const agent = await sessionAgent(ctx, session);
   if (agent) {
     await setAgentStatus(

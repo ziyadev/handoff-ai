@@ -172,12 +172,12 @@ export type ThreadListStatus =
 
 export const listStatusLabel: Record<ThreadListStatus, string> = {
   backlog: "Backlog",
-  running: "Running",
+  running: "In progress",
   "needs-you": "Needs you",
   review: "In review",
   done: "Done",
   failed: "Failed",
-  queued: "Queued",
+  queued: "Todo",
   cancelled: "Cancelled",
 };
 

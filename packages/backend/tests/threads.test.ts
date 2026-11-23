@@ -64,6 +64,7 @@ const sessions = await import("../convex/sessions");
 const threadDispatch = await import("../convex/threadDispatch");
 const threadSummaries = await import("../convex/threadSummaries");
 const workerReports = await import("../convex/workerReports");
+const { sessionEndOutcome } = await import("../convex/agentActivity");
 const apiTokens = await import("../convex/apiTokens");
 const { hashToken } = await import("../convex/apiTokenModel");
 const { parseMentions, checkOrchestratorMessage, clampSummary, memberHandles } =
@@ -2087,6 +2088,28 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
       expect(session(fixer.sessionId).state).toBe("waiting");
     });
 
+    test("resuming a parked worker after Backlog -> Todo moves the thread to In progress", async () => {
+      const { threadId, delegate } = await setup();
+      const fixer = await delegate();
+      inRuntime(fixer.sessionId);
+      await finishLeadTurn(threadId);
+      await run(threads.setStatus, { threadId, status: "backlog" });
+      await run(threads.setStatus, { threadId, status: "todo" });
+      expect(thread(threadId).status).toBe("todo");
+      await runNext("orchestratorRuntime:turn");
+      await run(threadOps.messageWorker, {
+        threadId,
+        agentKey: fixer.agentKey,
+        text: "Go on where you left off.",
+      });
+      expect(session(fixer.sessionId).state).toBe("running");
+      expect(thread(threadId).status).toBe("progress");
+      expect(eventTexts().slice(-2)).toEqual([
+        "moved the thread to In progress",
+        `passed a message to @${fixer.agentKey}`,
+      ]);
+    });
+
     test("the orchestrator parking it pauses the workers and keeps what queues", async () => {
       const { threadId, delegate } = await setup();
       const fixer = await delegate();
@@ -2904,6 +2927,56 @@ describe("worker reports (handoff MCP worker tools)", () => {
     expect(
       rows("threadActivities").filter((row) => row.type === "update")
     ).toHaveLength(2);
+  });
+
+  test("a worker stopped after it reported counts as completed; before, as stopped", async () => {
+    const session = (id: string) =>
+      rows("sessions").find((row) => row._id === id) as Row & {
+        endReason?: "completed" | "failed" | "stopped";
+        reportedAt?: number;
+        state: "finished";
+      };
+    const { threadId, sessionId } = await withWorker();
+    await run(workerReports.recordReport, {
+      actor: workerActor(threadId, sessionId),
+      status: "done",
+      summary: "Listed the dependencies.",
+      facts: [],
+      findings: [],
+    });
+    await runEvent(sessionId, {
+      event: "turn-finished",
+      result: { text: "Done.", pushed: false },
+    });
+    const { reportedAt } = session(sessionId);
+    expect(typeof reportedAt).toBe("number");
+    // The orchestrator then stops it: the stop keeps its time, not the outcome.
+    await run(threadOps.stopWorker, { threadId, agentKey: "fixer" });
+    expect(session(sessionId)).toMatchObject({
+      state: "finished",
+      endReason: "stopped",
+      reportedAt,
+    });
+    expect(sessionEndOutcome(session(sessionId))).toBe("completed");
+
+    // The summarizer path (no report_result) records it too.
+    const summarized = await withWorker();
+    await runEvent(summarized.sessionId, {
+      event: "turn-finished",
+      result: { text: "Fixed it.", pushed: false },
+    });
+    expect(session(summarized.sessionId).reportedAt).toBeUndefined();
+    await postUpdates();
+    expect(typeof session(summarized.sessionId).reportedAt).toBe("number");
+
+    // Stopped mid-turn, before any result: stopped.
+    const cut = await withWorker();
+    await run(threadOps.stopWorker, {
+      threadId: cut.threadId,
+      agentKey: "fixer",
+    });
+    expect(session(cut.sessionId)).toMatchObject({ endReason: "stopped" });
+    expect(sessionEndOutcome(session(cut.sessionId))).toBe("stopped");
   });
 
   test("blocked and needs_input leave the worker waiting on someone", async () => {

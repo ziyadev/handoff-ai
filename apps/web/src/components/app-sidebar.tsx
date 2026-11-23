@@ -103,8 +103,8 @@ const useBadges = (): Badges => {
       thread.createdBy === viewerId &&
       !CLOSED_THREADS.has(thread.status)
   ).length;
-  const live = (sessions ?? []).filter((session) =>
-    isLive(session.state)
+  const live = (sessions ?? []).filter(
+    (session) => isLive(session.state) && session.state !== "suspended"
   ).length;
   const workingOf = (kind: "orchestrator" | "worker"): Badge | undefined => {
     const count = (working?.agents ?? []).filter(

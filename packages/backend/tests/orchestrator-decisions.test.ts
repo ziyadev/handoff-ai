@@ -63,6 +63,7 @@ const agent = (
     kind: "orchestrator" | "worker";
     name: string;
     orchestratorId: string;
+    sessionId?: string;
     status?: string;
   }
 ) =>
@@ -279,6 +280,52 @@ test("respects the limit", async () => {
   );
   const rows = await run({ orchestratorId: lead, limit: 2 });
   expect(rows.map((row) => row.at)).toEqual([70, 4]);
+});
+
+test("a delegation whose worker was stopped before it reported shows Stopped, not Done", async () => {
+  const session = (fields: Record<string, unknown>) =>
+    db.insert("sessions", {
+      organizationId: ORG,
+      threadId: thread,
+      state: "finished",
+      endReason: "stopped",
+      ...fields,
+    });
+  const cut = await session({ agentKey: "cut" });
+  const reported = await session({ agentKey: "reported", reportedAt: 5 });
+  for (const [key, sessionId] of [
+    ["cut", cut],
+    ["reported", reported],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: seeding in order.
+    await agent(thread, {
+      key,
+      kind: "worker",
+      name: key,
+      orchestratorId: lead,
+      status: "done",
+      sessionId,
+    });
+    await activity(thread, {
+      type: "delegation",
+      at: key === "cut" ? 10 : 20,
+      authorKey: "handoff",
+      fromId: "handoff",
+      toId: key,
+      task: `task for ${key}`,
+    });
+  }
+  const rows = await run({ orchestratorId: lead });
+  const outcomeOf = (summary: string) =>
+    rows.find((row) => row.summary === summary)?.outcome;
+  expect(outcomeOf("Delegated to cut")).toEqual({
+    label: "Stopped",
+    tone: "neutral",
+  });
+  expect(outcomeOf("Delegated to reported")).toEqual({
+    label: "Done",
+    tone: "success",
+  });
 });
 
 test("returns nothing outside the viewer's workspace or when signed out", async () => {

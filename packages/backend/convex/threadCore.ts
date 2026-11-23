@@ -363,6 +363,22 @@ export const sessionAgent = async (
   return agent?.sessionId === session._id ? agent : null;
 };
 
+/**
+ * Records that a session delivered a turn's result (its `update` card was
+ * posted), once: a later stop then still counts as completed work
+ * (agentActivity.sessionEndOutcome). Leaves `updatedAt` alone.
+ */
+export const markSessionReported = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  at: number
+): Promise<void> => {
+  if (session.reportedAt !== undefined) {
+    return;
+  }
+  await ctx.db.patch("sessions", session._id, { reportedAt: at });
+};
+
 /** A thread's sessions for one agent key (its runs), oldest first. */
 export const agentSessions = async (
   ctx: QueryCtx | MutationCtx,
