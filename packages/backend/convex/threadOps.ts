@@ -91,6 +91,8 @@ import {
   findingValidator,
   isIdleSession,
   isManuallySuspended,
+  isParkedThread,
+  isRemoteControlLive,
   isTerminalSession,
   liveValidator,
   MAX_DECISIONS,
@@ -352,7 +354,21 @@ export const switchNote = (
  * schedules `threadRuns.startSessionRun`. Sessions stay the record of each
  * run.
  */
-/** The inputs `delegate` checks before anything starts (readable refusals). */
+/**
+ * The thread is parked in Backlog (its work is paused): an orchestrator
+ * turn that was running when it was parked must not start or resume work.
+ * No turn starts while it is parked (orchestratorWake.ts), so any turn that
+ * sees it parked began before the move. A person moving it out resumes it.
+ */
+const refuseWhileParked = (thread: Doc<"threads">, tool: string) => {
+  if (isParkedThread(thread)) {
+    throw threadError(
+      "conflict",
+      `${tool} refused, nothing was started: the thread was parked in Backlog during your turn and its work is paused. Don't start new work; say one short line or wait. You'll be woken when a person moves it out of Backlog.`
+    );
+  }
+};
+
 /**
  * The thread is closed and that happened after the delegating
  * orchestrator's current turn started: the turn must not start work again
@@ -401,6 +417,7 @@ const checkDelegation = async (
       "delegate refused, nothing was started: the thread was closed during your turn. Don't start new work; say one short line or wait."
     );
   }
+  refuseWhileParked(thread, "delegate");
   // The monthly cap of whoever delegates (budgetModel.ts) comes first.
   const capped = await monthlyCapRefusal(
     ctx,
@@ -698,6 +715,8 @@ export const messageWorkerSession = async (
     );
   }
   const session = await requireAgentSession(ctx, agent);
+  // A follow-up would resume a session the parking paused.
+  refuseWhileParked(thread, "message_worker");
   const capped = await monthlyCapRefusal(
     ctx,
     await spendOwnerOf(ctx, thread, agent)
@@ -773,7 +792,9 @@ export const stopSession = async (
   session: Doc<"sessions">,
   actorKey: string,
   /** False when the whole thread closes: nobody is woken per worker. */
-  wakeOwnerOnHumanStop = true
+  wakeOwnerOnHumanStop = true,
+  /** The timeline event; default "stopped @x's session". */
+  eventText = `stopped @${session.agentKey}'s session`
 ) => {
   if (isTerminalSession(session.state)) {
     return;
@@ -797,7 +818,7 @@ export const stopSession = async (
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "recalled",
-    text: `stopped @${session.agentKey}'s session`,
+    text: eventText,
   });
   if (wakeOwnerOnHumanStop && actorKey.startsWith(USER_KEY_PREFIX)) {
     await afterHumanStop(ctx, thread._id, session.agentKey);
@@ -857,28 +878,114 @@ export const stopWorker = internalMutation({
   },
 });
 
+/** The agent's line for a worker paused by parking its thread. */
+export const PARKED_ACTIVITY = "Paused (thread in Backlog)";
+/** Same, when the parking cut a turn short (it needs a follow-up to go on). */
+export const PARKED_MID_TURN_ACTIVITY = "Paused mid-turn (thread in Backlog)";
+
 /**
- * A thread closed (done / failed / cancelled): stops its work. Every
- * agent-driven worker session that hasn't ended is stopped (`stopped`, its
- * agent `done`), suspended ones too, so nothing is left to resume; sessions
- * a person drives are left to them. Then the orchestrators go quiet
- * (quietOrchestrators): with `dropWakes` their queued events are dropped,
- * and every one not mid-turn is settled. Shared by the orchestrator's
- * set_status and a person's move (threads.moveThreadStatus). Returns the
- * stopped workers' keys. Reopening later starts fresh work as usual.
+ * Parks one agent-driven worker session with the suspend mechanism
+ * (sessions.suspend): the runtime kills a running turn, saves the workspace
+ * and CLI conversation and frees the container. `parked` (not `manual`), so
+ * once the thread leaves Backlog a follow-up (message_worker, or delegating
+ * to the role again) resumes it. A session that never reached the runtime
+ * can't be saved away: it is stopped instead. Returns what happened.
  */
-export const stopThreadWork = async (
+const parkSession = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  session: Doc<"sessions">,
+  actorKey: string
+): Promise<"paused" | "stopped"> => {
+  if (!(session.runnerName && session.runAsUserId)) {
+    await stopSession(
+      ctx,
+      thread,
+      session,
+      actorKey,
+      false,
+      `stopped @${session.agentKey}'s session: it hadn't started yet, so it couldn't be paused`
+    );
+    return "stopped";
+  }
+  const midTurn = session.state === "running";
+  const now = Date.now();
+  await ctx.db.patch("sessions", session._id, {
+    state: "suspended",
+    suspendedAt: now,
+    suspendReason: "parked",
+    suspendedBy: undefined,
+    updatedAt: now,
+  });
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    await setAgentStatus(
+      ctx,
+      agent,
+      "paused",
+      midTurn ? PARKED_MID_TURN_ACTIVITY : PARKED_ACTIVITY
+    );
+  }
+  await ctx.scheduler.runAfter(0, internal.threadRuns.suspendRun, {
+    sessionId: session._id,
+  });
+  await postEvent(ctx, thread, {
+    actorId: actorKey,
+    kind: "status",
+    text: midTurn
+      ? `paused @${session.agentKey}'s session mid-turn (workspace saved)`
+      : `paused @${session.agentKey}'s session (workspace saved)`,
+  });
+  return "paused";
+};
+
+/**
+ * Whether parking leaves the session alone: a person drives it (or has its
+ * conversation open in Claude Code), or it is already saved away. A
+ * person's pause (or its session budget) stays theirs; an idle-suspended
+ * one is resumed by the next follow-up like a parked one.
+ */
+const keepsRunningWhenParked = (session: Doc<"sessions">) =>
+  session.driver.kind !== "agent" ||
+  isRemoteControlLive(session) ||
+  session.state === "suspended";
+
+export interface HaltedWork {
+  /** Workers whose sessions were saved away (resumable). */
+  paused: string[];
+  /** Workers whose sessions ended. */
+  stopped: string[];
+}
+
+/**
+ * Halts a thread's work, shared by closing and parking (the orchestrator's
+ * set_status and a person's move, threads.moveThreadStatus):
+ * - `stop` (closed: done / failed / cancelled): every agent-driven worker
+ *   session that hasn't ended is stopped (`stopped`, its agent `done`),
+ *   suspended ones too, so nothing is left to resume. Reopening later
+ *   starts fresh work as usual.
+ * - `pause` (parked in Backlog): every live agent-driven worker session is
+ *   suspended as `parked` (parkSession), resumable once the thread leaves
+ *   Backlog; one that hadn't reached the runtime yet is stopped instead.
+ * Sessions a person drives are left to them either way. Then the
+ * orchestrators go quiet (quietOrchestrators): with `dropWakes` their
+ * queued events are dropped, and every one not mid-turn is settled. A turn
+ * still running can't start work again (closedDuringTurn /
+ * refuseWhileParked).
+ */
+export const haltThreadWork = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   actorKey: string,
+  mode: "pause" | "stop",
   dropWakes: boolean
-): Promise<string[]> => {
+): Promise<HaltedWork> => {
   const thread = await requireThreadDoc(ctx, threadId);
-  const stopped: string[] = [];
+  const halted: HaltedWork = { paused: [], stopped: [] };
   for (const agent of await threadAgents(ctx, threadId)) {
     const session =
       agent.kind === "worker" && agent.sessionId
-        ? // biome-ignore lint/performance/noAwaitInLoops: few workers, stopped in order.
+        ? // biome-ignore lint/performance/noAwaitInLoops: few workers, halted in order.
           await ctx.db.get("sessions", agent.sessionId)
         : null;
     if (
@@ -888,11 +995,46 @@ export const stopThreadWork = async (
     ) {
       continue;
     }
-    await stopSession(ctx, thread, session, actorKey, false);
-    stopped.push(agent.key);
+    if (mode === "stop") {
+      await stopSession(ctx, thread, session, actorKey, false);
+      halted.stopped.push(agent.key);
+      continue;
+    }
+    if (keepsRunningWhenParked(session)) {
+      continue;
+    }
+    const result = await parkSession(ctx, thread, session, actorKey);
+    halted[result].push(agent.key);
   }
   await quietOrchestrators(ctx, threadId, dropWakes);
-  return stopped;
+  return halted;
+};
+
+/**
+ * The thread's workers its parking paused that are still saved away, for
+ * the wake when it leaves Backlog: "@fixer (mid-turn)", "@reviewer".
+ */
+export const parkedWorkers = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<string[]> => {
+  const parked: string[] = [];
+  for (const agent of await threadAgents(ctx, threadId)) {
+    const session =
+      agent.kind === "worker" && agent.sessionId
+        ? // biome-ignore lint/performance/noAwaitInLoops: few workers.
+          await ctx.db.get("sessions", agent.sessionId)
+        : null;
+    if (session?.state !== "suspended" || session.suspendReason !== "parked") {
+      continue;
+    }
+    parked.push(
+      agent.activity === PARKED_MID_TURN_ACTIVITY
+        ? `@${agent.key} (mid-turn)`
+        : `@${agent.key}`
+    );
+  }
+  return parked;
 };
 
 // ---- request_approval / set_status ----------------------------------------------------------
@@ -1228,10 +1370,28 @@ export const setStatus = internalMutation({
     note: v.optional(v.string()),
     actorKey: v.optional(v.string()),
   },
-  /** Closing stops the workers (stopThreadWork); their keys. */
-  returns: v.object({ stoppedWorkers: v.array(v.string()) }),
+  /**
+   * Closing stops the workers, parking in Backlog pauses them
+   * (haltThreadWork); their keys.
+   */
+  returns: v.object({
+    stoppedWorkers: v.array(v.string()),
+    pausedWorkers: v.array(v.string()),
+  }),
   handler: async (ctx, { threadId, status, note, actorKey }) => {
     const thread = await requireThreadDoc(ctx, threadId);
+    if (
+      isParkedThread(thread) &&
+      status !== "backlog" &&
+      !CLOSED_THREAD_STATUSES.has(status)
+    ) {
+      // Parked during this turn (no turn starts while parked): only a
+      // person takes it out of Backlog.
+      throw threadError(
+        "conflict",
+        "set_status refused: the thread was parked in Backlog during your turn and its work is paused. Only a person moves it out of Backlog; you'll be woken then. Say one short line or wait."
+      );
+    }
     if (status === "done") {
       const open = await openTodoIds(ctx, threadId);
       if (open.length > 0) {
@@ -1246,13 +1406,18 @@ export const setStatus = internalMutation({
     if (note?.trim()) {
       await postAgentMessage(ctx, threadId, note, actor);
     }
-    await setThreadStatus(ctx, thread, status, actor);
+    const changed = await setThreadStatus(ctx, thread, status, actor);
     await settleTodosOnClose(ctx, threadId, status);
-    // Its own turn is running: events that arrive meanwhile stay queued.
-    const stoppedWorkers = CLOSED_THREAD_STATUSES.has(status)
-      ? await stopThreadWork(ctx, threadId, actor, false)
-      : [];
-    return { stoppedWorkers };
+    // Its own turn is running: events that arrive meanwhile stay queued
+    // (while parked, until a person moves it out of Backlog).
+    const none: HaltedWork = { paused: [], stopped: [] };
+    let halted = none;
+    if (CLOSED_THREAD_STATUSES.has(status)) {
+      halted = await haltThreadWork(ctx, threadId, actor, "stop", false);
+    } else if (changed && status === "backlog") {
+      halted = await haltThreadWork(ctx, threadId, actor, "pause", false);
+    }
+    return { stoppedWorkers: halted.stopped, pausedWorkers: halted.paused };
   },
 });
 
@@ -1374,6 +1539,7 @@ export const handOff = internalMutation({
   returns: v.object({ agentKey: v.string() }),
   handler: async (ctx, args) => {
     const thread = await requireThreadDoc(ctx, args.threadId);
+    refuseWhileParked(thread, "hand_off");
     const specialist = await ctx.db
       .query("orchestrators")
       .withIndex("by_organizationId_and_slug", (q) =>

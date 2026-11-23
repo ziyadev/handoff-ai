@@ -15,7 +15,7 @@ import type { ThreadStatus } from "#/lib/thread-types.ts";
 
 // Asked before a person moves a thread its agents are still working on
 // (board drag, card menu, thread header). Done / Cancelled / Failed stop the
-// running agents; Backlog parks the thread but doesn't stop them.
+// running agents; Backlog parks the thread and pauses them (work saved).
 
 export interface PendingStatusMove {
   /** Thread key, e.g. "HND-12". */
@@ -25,7 +25,7 @@ export interface PendingStatusMove {
 
 const describe = (status: ThreadStatus, label: string) =>
   status === "backlog"
-    ? "Agents are still working on this thread. Parking it in Backlog won't stop them, and the thread may move back to In progress when they report."
+    ? "Agents are still working on this thread. Parking it pauses them — their work is saved — until you move it out of Backlog."
     : `Agents are still working on this thread. Moving it to ${label} stops them, and the orchestrator won't restart the work.`;
 
 interface ConfirmStatusDialogProps {
@@ -55,7 +55,7 @@ export const ConfirmStatusDialog = ({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Move {pending?.key} to {label}?
+            {parks ? "Park this thread?" : `Move ${pending?.key} to ${label}?`}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {describe(status, label)}
@@ -63,14 +63,16 @@ export const ConfirmStatusDialog = ({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          {/* Closing stops agents: destructive. Parking doesn't: primary. */}
+          {/* Closing stops agents: destructive. Parking only pauses them: primary. */}
           <AlertDialogAction
             className={
               parks ? buttonVariants({ variant: "default" }) : undefined
             }
             onClick={onConfirm}
           >
-            {parks ? "Move to Backlog" : `Stop agents and move to ${label}`}
+            {parks
+              ? "Pause agents and park"
+              : `Stop agents and move to ${label}`}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

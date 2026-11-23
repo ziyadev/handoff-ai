@@ -529,9 +529,12 @@ const orchestratorOutcome = (thread: Doc<"threads"> | null): Run["outcome"] => {
 /**
  * An orchestrator's 7 / 30-day stats from the threads it joined in the
  * window and took a turn on: runs = those threads, succeeded = done, failed, stopped =
- * cancelled, open; cost = its own model spend on them; duration = joined to
- * closed. `monthSpendUsd`: this month's budget spend (its model calls plus
- * the worker sessions it delegated). Null outside the workspace.
+ * cancelled, open; cost = its own model spend on them (its agent rows' cost:
+ * orchestrator turns only, no workers), by the day it joined; duration =
+ * joined to closed. `monthSpendUsd`: this UTC month's budget spend, what its
+ * monthly cap enforces (its model calls plus the worker sessions it delegated
+ * and their update summaries, orchestratorBudget.recordSpend). Null outside
+ * the workspace.
  */
 export const orchestratorStats = query({
   args: {

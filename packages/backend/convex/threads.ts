@@ -18,6 +18,7 @@ import type { WakeInput } from "./orchestratorWake";
 import {
   isSpecialistAgent,
   settleLead,
+  startParkedTurns,
   wakeOrchestrator,
 } from "./orchestratorWake";
 import type { Capability } from "./permissions";
@@ -63,6 +64,7 @@ import {
   BRIEF_MAX,
   CLOSED_THREAD_STATUSES,
   HUMAN_MESSAGE_MAX,
+  isParkedThread,
   lastUpdateValidator,
   liveValidator,
   MAX_LIST_THREADS,
@@ -83,9 +85,10 @@ import {
   userKey,
 } from "./threadModel";
 import {
+  haltThreadWork,
   handOffToSpecialist,
+  parkedWorkers,
   setThreadStatus,
-  stopThreadWork,
   takesHandoffs,
 } from "./threadOps";
 import {
@@ -811,8 +814,10 @@ const noteHumans = async (
 /**
  * A human message. It wakes the orchestrators it concerns (wakeTargets):
  * a mentioned worker's owner gets it and decides whether to pass it on
- * (message_worker posts the `routed` event then). `forwardedTo` stays empty
- * (kept for older clients).
+ * (message_worker posts the `routed` event then). On a thread parked in
+ * Backlog the message is recorded and queued for them, but nobody wakes
+ * until the thread leaves Backlog (`wokeOrchestrator` false). `forwardedTo`
+ * stays empty (kept for older clients).
  */
 export const sendMessage = mutation({
   args: {
@@ -879,7 +884,8 @@ export const sendMessage = mutation({
       activityId,
       // Workers are no longer messaged directly; their orchestrator decides.
       forwardedTo: [],
-      wokeOrchestrator: targets.length > 0,
+      // Parked: queued, read when the thread leaves Backlog.
+      wokeOrchestrator: targets.length > 0 && !isParkedThread(thread),
     };
   },
 });
@@ -1045,16 +1051,18 @@ export const devResolveApproval = internalMutation({
 });
 
 /**
- * Whether no orchestrator of the thread was ever woken (it was created in
+ * Whether no orchestrator of the thread ever ran a turn (it was created in
  * backlog and hasn't been started). Wake events are kept until the thread
- * is deleted, so any event means it started.
+ * is deleted, so any consumed event means it started; events queued while
+ * it was parked (a person's message) are still unconsumed.
  */
 const neverStarted = async (ctx: MutationCtx, thread: Doc<"threads">) =>
   thread.orchestrator.lastTurnAt === undefined &&
+  !thread.orchestrator.running &&
   (await ctx.db
     .query("orchestratorEvents")
     .withIndex("by_threadId_and_consumedAt_and_at", (q) =>
-      q.eq("threadId", thread._id)
+      q.eq("threadId", thread._id).gte("consumedAt", 0)
     )
     .first()) === null;
 
@@ -1094,29 +1102,48 @@ const firstWake = async (
 };
 
 /**
+ * What the status wake says about the workers parking paused: who to
+ * resume (their workspace and conversation are saved; a follow-up resumes
+ * them, a mid-turn one needs to be told to go on).
+ */
+const parkedWorkersNote = (parked: readonly string[]) =>
+  parked.length > 0
+    ? ` Paused while it was parked (workspace and conversation saved): ${parked.join(", ")}. Resume the ones still needed with message_worker (say what to continue; a mid-turn one's turn was cut short) or by delegating to their role again; stop_worker the rest.`
+    : "";
+
+/**
  * The wake for a status move, or null for none. Backlog is a parking lot
  * and closing a thread stops its work, so moving it to backlog or a closed
  * status wakes nobody (the status event in the timeline tells the
  * orchestrator on its next turn). A thread that never started (created in
  * backlog, never woken) wakes as a new thread once it moves to an open
  * status, so it reads the brief and plans. Otherwise it wakes with the
- * status move.
+ * status move; out of Backlog it also lists the workers parking paused.
  */
 const statusWake = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  status: ThreadStatus,
+  move: { fromBacklog: boolean; status: ThreadStatus },
   authorName: string,
   userId: string
 ): Promise<WakeInput | null> => {
-  // Parked, or closed (its work was stopped, stopThreadWork): nothing for
-  // the orchestrator to do; it reads the status event on its next turn.
+  const { status } = move;
+  // Parked (its work was paused), or closed (its work was stopped,
+  // haltThreadWork): nothing for the orchestrator to do; it reads the
+  // status event on its next turn.
   if (status === "backlog" || CLOSED_THREAD_STATUSES.has(status)) {
     return null;
   }
   const label = THREAD_STATUS_LABELS[status];
   if (await neverStarted(ctx, thread)) {
     return await firstWake(ctx, thread, label, authorName, userId);
+  }
+  if (move.fromBacklog) {
+    return {
+      kind: "status",
+      text: `${authorName} moved the thread out of Backlog to ${label}: its work resumes.${parkedWorkersNote(await parkedWorkers(ctx, thread._id))}`,
+      payload: { status },
+    };
   }
   return {
     kind: "status",
@@ -1129,9 +1156,12 @@ const statusWake = async (
  * Moves a thread to another status (event + orchestrator wake; false when
  * unchanged). Closing it (done / failed / cancelled) cancels open plan
  * items and stops its work like the orchestrator's own set_status: worker
- * sessions stopped, queued wakes dropped, agents settled (stopThreadWork),
- * no wake. Moving to backlog doesn't wake the orchestrator; leaving backlog
- * does (statusWake). Shared by `setStatus` and the Handoff tools.
+ * sessions stopped, queued wakes dropped, agents settled (haltThreadWork
+ * `stop`), no wake. Parking it in Backlog pauses its work the same way
+ * (haltThreadWork `pause`: worker sessions suspended, resumable) and wakes
+ * nobody; events that arrive while parked queue. Leaving Backlog wakes the
+ * lead (statusWake, naming the paused workers) and starts every queue that
+ * collected events meanwhile. Shared by `setStatus` and the Handoff tools.
  */
 export const moveThreadStatus = async (
   ctx: MutationCtx,
@@ -1141,18 +1171,33 @@ export const moveThreadStatus = async (
   by?: ThreadAuthor
 ): Promise<boolean> => {
   const author = await authorOf(ctx, actor, by);
+  const fromBacklog = isParkedThread(thread);
   const changed = await setThreadStatus(ctx, thread, status, author.key);
   // A person (or another thread's orchestrator) closing it: nobody checked
   // the open plan items, so they're cancelled, never marked done.
   await settleTodosOnClose(ctx, thread._id, status);
   if (changed && CLOSED_THREAD_STATUSES.has(status)) {
-    await stopThreadWork(ctx, thread._id, author.key, true);
+    await haltThreadWork(ctx, thread._id, author.key, "stop", true);
+  }
+  if (changed && status === "backlog") {
+    await haltThreadWork(ctx, thread._id, author.key, "pause", true);
   }
   const wake = changed
-    ? await statusWake(ctx, thread, status, author.name, actor.userId)
+    ? await statusWake(
+        ctx,
+        thread,
+        { fromBacklog, status },
+        author.name,
+        actor.userId
+      )
     : null;
   if (wake) {
     await wakeOrchestrator(ctx, thread._id, wake);
+  }
+  if (changed && fromBacklog) {
+    // Out of Backlog: specialists (and the lead, on a move with no wake)
+    // read what queued while it was parked.
+    await startParkedTurns(ctx, thread._id);
   }
   return changed;
 };

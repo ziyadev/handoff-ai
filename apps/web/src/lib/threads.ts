@@ -701,3 +701,7 @@ export const threadErrorMessage = (error: unknown, fallback: string) => {
   const message = (error.data as { message?: unknown } | null)?.message;
   return typeof message === "string" ? message : fallback;
 };
+
+/** Shown when a message lands on a parked thread: nobody wakes until it leaves Backlog. */
+export const QUEUED_IN_BACKLOG =
+  "Queued — the orchestrator will read it when the thread leaves Backlog.";

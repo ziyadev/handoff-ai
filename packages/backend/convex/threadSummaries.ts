@@ -4,6 +4,7 @@ import { env, internalAction, internalMutation } from "./_generated/server";
 import { wakeOwner } from "./orchestratorWake";
 import {
   addCost,
+  findAgent,
   insertActivity,
   sessionAgent,
   setAgentStatus,
@@ -14,6 +15,7 @@ import {
   factValidator,
   UPDATE_SUMMARY_MAX,
 } from "./threadModel";
+import { afterCost } from "./threadOps";
 
 // Worker `update` card summaries (docs/threads-runtime-design.md, "Talking
 // like humans"). sessions.finishTurn does not post the card itself: it marks
@@ -21,8 +23,9 @@ import {
 // a cheap OpenRouter model for one or two plain sentences that lead with the
 // result (bounded by TIMEOUT_MS), falls back to the clamped first sentences
 // on no key / error / timeout / empty answer, then `postUpdate` inserts the
-// card once. A posted card is never rewritten. The call's cost is added to
-// the thread.
+// card once. A posted card is never rewritten. The call's cost is the
+// worker's: added to the thread and the worker's agent row, and counted
+// (threadOps.afterCost) toward the month of the orchestrator that delegated it.
 
 export const SUMMARY_MODEL = "z-ai/glm-5.3-flash";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -175,7 +178,10 @@ export const postUpdate = internalMutation({
       return null;
     }
     const summary = args.summary.trim() || "Finished its turn.";
-    await addCost(ctx, thread, args.costUsd, {});
+    // By key, not sessionAgent: a newer session of the same worker still
+    // books this turn's summary to the orchestrator that delegated it.
+    const worker = await findAgent(ctx, thread._id, session.agentKey);
+    await addCost(ctx, thread, args.costUsd, { agent: worker });
     const fresh = (await ctx.db.get("threads", thread._id)) ?? thread;
     await insertActivity(
       ctx,
@@ -190,6 +196,13 @@ export const postUpdate = internalMutation({
       },
       { at: args.at }
     );
+    // Budget upkeep after the card, so its notices follow it in the thread.
+    await afterCost(ctx, {
+      thread,
+      agent: worker,
+      deltaUsd: args.costUsd,
+      threadCostBefore: thread.costUsd,
+    });
     if (!args.wake) {
       return null;
     }

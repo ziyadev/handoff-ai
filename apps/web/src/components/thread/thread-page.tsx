@@ -589,6 +589,7 @@ export const ThreadPage = ({
               onPermissionModeChange={state.setPermissionMode}
               onSend={send}
               onTyping={typing.onTyping}
+              parked={state.thread?.status === "backlog"}
               people={state.mentionablePeople}
               permissionMode={state.permissionMode}
               permissionModeDefault={state.permissionModeDefault}

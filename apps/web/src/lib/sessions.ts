@@ -79,6 +79,9 @@ export const sessionDisplay = (
   if (session.state === "waiting" && session.driver.kind === "agent") {
     return { label: "Idle", tone: "idle" };
   }
+  if (session.state === "suspended" && session.suspendReason === "parked") {
+    return { label: "Parked", tone: "idle" };
+  }
   if (session.state === "suspended" && session.suspendReason === "idle") {
     return { label: "Asleep", tone: "idle" };
   }
@@ -132,12 +135,18 @@ export const sessionControl = (
   return undefined;
 };
 
+const suspendedHead = {
+  manual: "Paused",
+  idle: "Asleep",
+  parked: "Parked",
+} as const;
+
 /** "Paused · workspace saved" (manual) or "Asleep · workspace saved" (idle), with age. */
 export const suspendedNote = (
-  suspended: { at?: number; reason?: "manual" | "idle" },
+  suspended: { at?: number; reason?: "manual" | "idle" | "parked" },
   now: number
 ) => {
-  const head = suspended.reason === "idle" ? "Asleep" : "Paused";
+  const head = suspendedHead[suspended.reason ?? "manual"];
   const ago =
     suspended.at === undefined ? "" : ` · ${formatAgoAt(suspended.at, now)}`;
   return `${head} · workspace saved${ago}`;
@@ -149,7 +158,7 @@ export const isEnded = (state: SessionState) =>
 /** A paused session: when, why, and when its saved workspace expires. */
 export interface SuspendedInfo {
   at?: number;
-  reason?: "manual" | "idle";
+  reason?: "manual" | "idle" | "parked";
   snapshotExpiresAt?: number;
 }
 

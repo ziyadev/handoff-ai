@@ -34,6 +34,7 @@ import {
   orchestratorKeys,
   orchestratorModelsQuery,
   participantIdMapper,
+  QUEUED_IN_BACKLOG,
   threadErrorMessage,
   threadParam,
   toActivity,
@@ -137,7 +138,8 @@ const reportError = (error: unknown, fallback: string) => {
 
 const useThreadWrites = (
   threadId: Id<"threads"> | undefined,
-  sessionOf: (agentId: string) => Id<"sessions"> | undefined
+  sessionOf: (agentId: string) => Id<"sessions"> | undefined,
+  parked: boolean
 ) => {
   const send = useMutation(api.threads.sendMessage);
   const resolve = useMutation(api.threads.resolveApproval);
@@ -174,13 +176,16 @@ const useThreadWrites = (
         return;
       }
       try {
-        const { activityId } = await send({ threadId, body });
+        const { activityId, wokeOrchestrator } = await send({ threadId, body });
+        if (parked && !wokeOrchestrator) {
+          toast(QUEUED_IN_BACKLOG);
+        }
         return activityId;
       } catch (error) {
         reportError(error, "Couldn't send the message. Try again.");
       }
     },
-    [send, threadId]
+    [parked, send, threadId]
   );
   const resolveApproval = useCallback(
     (id: string, state: ApprovalAnswer) => {
@@ -591,7 +596,11 @@ export const useThreadState = (key: string) => {
     },
     [byId]
   );
-  const { postMessage, ...writes } = useThreadWrites(threadId, sessionOf);
+  const { postMessage, ...writes } = useThreadWrites(
+    threadId,
+    sessionOf,
+    bundle?.thread.status === "backlog"
+  );
 
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const sentCount = useRef(0);

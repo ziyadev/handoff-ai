@@ -8,6 +8,7 @@ import { turnShowsAtStart } from "./orchestratorLive";
 import { findAgent, setAgentStatus, threadAgents } from "./threadCore";
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
+  isParkedThread,
   MAX_PENDING_EVENTS,
   STALE_TURN_MS,
   wakePayloadValidator,
@@ -41,6 +42,12 @@ import { lastTypedAt, TYPING_FRESH_MS } from "./threadPresence";
 // starts. Any other turn leaves the agent's status alone until the model makes
 // a visible move: its first live write (threadOps.setLive `visible`) calls
 // `markTurnVisible`. A turn that only waits shows nothing.
+//
+// A thread parked in Backlog starts no turns: its events (worker reports,
+// human messages, CI...) are queued and read once it leaves Backlog
+// (`startParkedTurns`; the lead also gets the status wake). A turn already
+// running when it was parked finishes, and can't start work again
+// (threadOps refuses delegate / message_worker / hand_off while parked).
 
 const TEXT_MAX = 2000;
 const THINKING = "Thinking";
@@ -295,6 +302,15 @@ const unheld = (state: OrchestratorState): OrchestratorState => {
   return rest;
 };
 
+/** Idle with `pendingWakes` queued and no hold: a parked thread's queue. */
+const parkedState = (
+  state: OrchestratorState,
+  pendingWakes: number
+): OrchestratorState => {
+  const { turnStartedAt: _startedAt, ...rest } = unheld(state);
+  return { ...rest, running: false, pendingWakes };
+};
+
 /** Marks the orchestrator running with a new turn and schedules it (+ its watchdog). */
 const startTurn = async (
   ctx: MutationCtx,
@@ -374,6 +390,11 @@ const startOrHold = async (
   );
   if (pending.length === 0) {
     return "idle";
+  }
+  if (isParkedThread(owner.thread)) {
+    // Parked: the events wait for the thread to leave Backlog.
+    await writeState(ctx, owner, parkedState(state, pending.length));
+    return "held";
   }
   const urgent = pending.some((event) => !HELD_KINDS.has(event.kind));
   const checkAt = urgent
@@ -456,8 +477,13 @@ export const wakeOrchestrator = async (
       }
     : { ...owner.state, pendingWakes };
   if (owner.state.running && !isStaleState(owner.state, now)) {
-    // Coalesced into the next turn; endTurn applies the hold.
+    // Coalesced into the next turn; endTurn applies the hold (or parks it).
     await writeState(ctx, owner, state);
+    return eventId;
+  }
+  if (isParkedThread(owner.thread)) {
+    // Parked in Backlog: queued until the thread leaves it.
+    await writeState(ctx, owner, parkedState(owner.state, pendingWakes));
     return eventId;
   }
   if (held && !owner.state.running) {
@@ -558,7 +584,8 @@ export const endTurn = async (
     return "rescheduled";
   }
   if (next === "held") {
-    // Human messages arrived mid-turn: idle until their hold is over.
+    // Human messages arrived mid-turn (idle until their hold is over), or
+    // the thread was parked (idle until it leaves Backlog).
     await settle(ctx, owner);
     return "idle";
   }
@@ -597,17 +624,14 @@ export const recover = internalMutation({
       `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} on ${threadId} never finished; recovering`
     );
     const remaining = await pendingCount(ctx, owner);
-    if (remaining > 0) {
+    if (remaining > 0 && !isParkedThread(owner.thread)) {
       await clearLive(ctx, owner);
       await startTurn(ctx, owner, remaining);
       return null;
     }
-    const { turnStartedAt: _startedAt, ...rest } = owner.state;
-    await writeState(ctx, owner, {
-      ...unheld(rest),
-      running: false,
-      pendingWakes: 0,
-    });
+    // Nothing left, or parked: any remaining events wait for the thread to
+    // leave Backlog.
+    await writeState(ctx, owner, parkedState(owner.state, remaining));
     await settle(ctx, owner);
     return null;
   },
@@ -673,13 +697,56 @@ export const dropPendingEvents = async (
 };
 
 /**
- * A thread was closed: its orchestrators go quiet. With `dropWakes` (a
+ * A thread left Backlog: every orchestrator queue that collected events
+ * while it was parked (and isn't mid-turn) starts its turn, or holds it for
+ * fresh human messages. Call after the thread's status is written; the
+ * lead's own status wake (threads.moveThreadStatus) may already have
+ * started its turn.
+ */
+export const startParkedTurns = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<void> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread || isParkedThread(thread)) {
+    return;
+  }
+  const now = Date.now();
+  for (const owner of await turnOwners(ctx, thread)) {
+    if (owner.state.running) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: few orchestrators per thread.
+    await startOrHold(ctx, owner, owner.state, now);
+  }
+};
+
+/** The thread's turn queues: the lead's, then each specialist's. */
+const turnOwners = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<TurnOwner[]> => {
+  const agents = await threadAgents(ctx, thread._id);
+  return [
+    { thread, specialist: null, state: thread.orchestrator },
+    ...agents
+      .filter((agent) => isSpecialistAgent(agent, thread))
+      .map((agent) => ({
+        thread,
+        specialist: agent,
+        state: agent.turn ?? IDLE_STATE,
+      })),
+  ];
+};
+
+/**
+ * A thread was closed or parked: its orchestrators go quiet. With `dropWakes` (a
  * person or another thread closed it) every queue's pending events are
  * dropped and its holds lifted, so nothing starts a new turn. Each
  * orchestrator not mid-turn is settled now (status from the closed thread,
  * live row cleared); a running turn settles when it ends, and can't start
  * work again (threadOps.delegate refuses on a thread closed during the
- * turn).
+ * turn, or on a parked one).
  */
 export const quietOrchestrators = async (
   ctx: MutationCtx,
@@ -690,18 +757,7 @@ export const quietOrchestrators = async (
   if (!thread) {
     return;
   }
-  const agents = await threadAgents(ctx, threadId);
-  const owners: TurnOwner[] = [
-    { thread, specialist: null, state: thread.orchestrator },
-    ...agents
-      .filter((agent) => isSpecialistAgent(agent, thread))
-      .map((agent) => ({
-        thread,
-        specialist: agent,
-        state: agent.turn ?? IDLE_STATE,
-      })),
-  ];
-  for (const owner of owners) {
+  for (const owner of await turnOwners(ctx, thread)) {
     if (dropWakes) {
       // biome-ignore lint/performance/noAwaitInLoops: few orchestrators per thread.
       await dropPendingEvents(ctx, threadId, ownerKey(owner));

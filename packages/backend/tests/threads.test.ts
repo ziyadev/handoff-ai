@@ -1885,6 +1885,257 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(session(third.sessionId)?.state).toBe("starting");
   });
 
+  describe("parking in Backlog pauses the work", () => {
+    const session = (id: string) =>
+      rows("sessions").find((row) => row._id === id) as Row;
+    const eventTexts = () =>
+      rows("threadActivities")
+        .filter((row) => row.type === "event")
+        .map((row) => row.text);
+    const pendingKinds = () =>
+      rows("orchestratorEvents")
+        .filter((row) => row.consumedAt === undefined)
+        .map((row) => row.kind);
+    /** In the runtime with its turn running (or idle when `waiting`). */
+    const inRuntime = (sessionId: string, state = "running") =>
+      db.patch("sessions", sessionId, {
+        state,
+        runnerName: "runner-1",
+        runAsUserId: USER,
+      });
+    const finishLeadTurn = async (threadId: string) =>
+      await run(orchestratorRuntime.finishTurn, {
+        threadId,
+        turnSeq: thread(threadId).orchestrator.turnSeq,
+        consumedIds: [],
+      });
+
+    test("a person parking it suspends live workers, stops unstarted ones and wakes nobody", async () => {
+      const { threadId, delegate } = await setup();
+      const running = await delegate();
+      const idle = await delegate();
+      const starting = await delegate();
+      const pausedByPerson = await delegate();
+      const driven = await delegate();
+      inRuntime(running.sessionId);
+      inRuntime(idle.sessionId, "waiting");
+      inRuntime(pausedByPerson.sessionId, "suspended");
+      db.patch("sessions", pausedByPerson.sessionId, {
+        suspendReason: "manual",
+        suspendedBy: USER,
+      });
+      inRuntime(driven.sessionId);
+      db.patch("sessions", driven.sessionId, {
+        driver: { kind: "human", userId: USER },
+      });
+      // A wake queued behind a running turn.
+      await run(orchestratorWake.wake, { threadId, reason: "ci" });
+      expect(thread(threadId).orchestrator.running).toBe(true);
+      scheduled = [];
+      await run(threads.setStatus, { threadId, status: "backlog" });
+
+      expect(session(running.sessionId)).toMatchObject({
+        state: "suspended",
+        suspendReason: "parked",
+      });
+      expect(session(idle.sessionId)).toMatchObject({
+        state: "suspended",
+        suspendReason: "parked",
+      });
+      expect(agent(running.agentKey)).toMatchObject({
+        status: "paused",
+        activity: threadOps.PARKED_MID_TURN_ACTIVITY,
+      });
+      expect(agent(idle.agentKey)?.activity).toBe(threadOps.PARKED_ACTIVITY);
+      // Never reached the runtime: nothing to save, so it is stopped.
+      expect(session(starting.sessionId)).toMatchObject({
+        state: "finished",
+        endReason: "stopped",
+      });
+      // A person's pause and a person's session are theirs.
+      expect(session(pausedByPerson.sessionId)).toMatchObject({
+        state: "suspended",
+        suspendReason: "manual",
+      });
+      expect(session(driven.sessionId).state).toBe("running");
+      expect(
+        scheduledNamed("threadRuns:suspendRun").map((job) => job.args.sessionId)
+      ).toEqual([running.sessionId, idle.sessionId]);
+      expect(eventTexts()).toEqual(
+        expect.arrayContaining([
+          `paused @${running.agentKey}'s session mid-turn (workspace saved)`,
+          `paused @${idle.agentKey}'s session (workspace saved)`,
+          `stopped @${starting.agentKey}'s session: it hadn't started yet, so it couldn't be paused`,
+        ])
+      );
+      expect(pendingKinds()).toEqual([]);
+      expect(thread(threadId).status).toBe("backlog");
+
+      // The turn already running can't start or resume work...
+      expect(await errorText(delegate())).toContain(
+        "parked in Backlog during your turn"
+      );
+      expect(
+        await errorText(
+          run(threadOps.messageWorker, {
+            threadId,
+            agentKey: running.agentKey,
+            text: "Go on.",
+          })
+        )
+      ).toContain("parked in Backlog during your turn");
+      expect(
+        await errorText(
+          run(threadOps.setStatus, { threadId, status: "progress" })
+        )
+      ).toContain("Only a person moves it out of Backlog");
+      expect(session(running.sessionId).state).toBe("suspended");
+      // ...and ends idle, showing nothing as working.
+      await finishLeadTurn(threadId);
+      expect(thread(threadId).orchestrator.running).toBe(false);
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+      const lead = rows("threadAgents").find(
+        (row) => row.kind === "orchestrator"
+      );
+      expect(lead?.status).not.toBe("working");
+      expect(thread(threadId).status).toBe("backlog");
+    });
+
+    test("reports and messages while parked queue without waking or moving it", async () => {
+      const { threadId, delegate } = await setup();
+      const fixer = await delegate();
+      inRuntime(fixer.sessionId);
+      await finishLeadTurn(threadId);
+      await run(threads.setStatus, { threadId, status: "backlog" });
+      scheduled = [];
+      // The turn finished just before the suspend reached the runtime.
+      await runEvent(fixer.sessionId, {
+        event: "turn-finished",
+        result: { text: "Found it: a missing currency guard.", pushed: true },
+      });
+      await postUpdates();
+      const sent = await run<{ wokeOrchestrator: boolean }>(
+        threads.sendMessage,
+        { threadId, body: "Also check refunds when you're back." }
+      );
+      expect(sent.wokeOrchestrator).toBe(false);
+      expect(pendingKinds()).toEqual(["worker-finished", "human-message"]);
+      expect(thread(threadId).orchestrator).toMatchObject({
+        running: false,
+        pendingWakes: 2,
+      });
+      expect(thread(threadId).orchestrator.heldUntil).toBeUndefined();
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+      expect(scheduledNamed("orchestratorWake:releaseHold")).toHaveLength(0);
+      expect(thread(threadId).status).toBe("backlog");
+      // The runtime confirms the suspend: still parked, resumable.
+      await runEvent(fixer.sessionId, { event: "suspended", reason: "manual" });
+      expect(session(fixer.sessionId)).toMatchObject({
+        state: "suspended",
+        suspendReason: "parked",
+      });
+    });
+
+    test("leaving Backlog wakes the lead with the paused workers, and they resume", async () => {
+      const { threadId, delegate } = await setup();
+      const fixer = await delegate();
+      const other = await delegate();
+      inRuntime(fixer.sessionId);
+      inRuntime(other.sessionId, "waiting");
+      await finishLeadTurn(threadId);
+      await run(threads.setStatus, { threadId, status: "backlog" });
+      await run(threads.sendMessage, { threadId, body: "Pick this up later." });
+      scheduled = [];
+      await run(threads.setStatus, { threadId, status: "progress" });
+
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
+      expect(pendingKinds()).toEqual(["human-message", "status"]);
+      const wake = rows("orchestratorEvents").at(-1);
+      expect(String(wake?.text)).toContain(
+        "moved the thread out of Backlog to In progress"
+      );
+      expect(String(wake?.text)).toContain(
+        `@${fixer.agentKey} (mid-turn), @${other.agentKey}.`
+      );
+      expect(thread(threadId).orchestrator).toMatchObject({
+        running: true,
+        pendingWakes: 2,
+      });
+      // The next turn resumes the cut one with a follow-up...
+      await runNext("orchestratorRuntime:turn");
+      await run(threadOps.messageWorker, {
+        threadId,
+        agentKey: fixer.agentKey,
+        text: "Go on where you left off.",
+      });
+      expect(session(fixer.sessionId)).toMatchObject({ state: "running" });
+      expect(session(fixer.sessionId).suspendReason).toBeUndefined();
+      expect(agent(fixer.agentKey)?.status).toBe("working");
+      expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(1);
+      // ...and new work for the idle one goes to its saved session.
+      const again = await delegate();
+      expect(again).toMatchObject({
+        agentKey: other.agentKey,
+        followUp: true,
+        sessionId: other.sessionId,
+      });
+      expect(session(other.sessionId).state).toBe("running");
+      // A person can also start a parked session from the session sheet.
+      await run(threads.setStatus, { threadId, status: "backlog" });
+      expect(session(fixer.sessionId).state).toBe("suspended");
+      await run(sessions.resume, { sessionId: fixer.sessionId });
+      expect(session(fixer.sessionId).state).toBe("waiting");
+    });
+
+    test("the orchestrator parking it pauses the workers and keeps what queues", async () => {
+      const { threadId, delegate } = await setup();
+      const fixer = await delegate();
+      inRuntime(fixer.sessionId);
+      await run(orchestratorWake.wake, { threadId, reason: "ci" });
+      const result = await run(threadOps.setStatus, {
+        threadId,
+        status: "backlog",
+        note: "Parking this until the API freeze ends.",
+      });
+      expect(result).toEqual({
+        stoppedWorkers: [],
+        pausedWorkers: [fixer.agentKey],
+      });
+      expect(session(fixer.sessionId).suspendReason).toBe("parked");
+      // Its own turn: the queued event stays, but no turn starts.
+      scheduled = [];
+      await finishLeadTurn(threadId);
+      expect(pendingKinds()).toEqual(["ci"]);
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
+      // A person moving it out runs one turn with both events.
+      await run(threads.setStatus, { threadId, status: "todo" });
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
+      expect(pendingKinds()).toEqual(["ci", "status"]);
+    });
+
+    test("closing a parked thread stops its paused workers; reopening starts fresh", async () => {
+      const { threadId, delegate } = await setup();
+      const fixer = await delegate();
+      inRuntime(fixer.sessionId);
+      await finishLeadTurn(threadId);
+      await run(threads.setStatus, { threadId, status: "backlog" });
+      await run(threads.sendMessage, { threadId, body: "Never mind." });
+      await run(threads.setStatus, { threadId, status: "cancelled" });
+      expect(session(fixer.sessionId)).toMatchObject({
+        state: "finished",
+        endReason: "stopped",
+      });
+      expect(pendingKinds()).toEqual([]);
+      scheduled = [];
+      await run(threads.setStatus, { threadId, status: "todo" });
+      expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
+      await runNext("orchestratorRuntime:turn");
+      const next = await delegate();
+      expect(next.agentKey).toBe(fixer.agentKey);
+      expect(session(next.sessionId).state).toBe("starting");
+    });
+  });
+
   test("catalog ids map to each CLI; unknown ones run on the harness default", () => {
     expect(harnessModels.cliModelFor("claude-code", "claude-sonnet-5-5")).toBe(
       "claude-sonnet-5-5"

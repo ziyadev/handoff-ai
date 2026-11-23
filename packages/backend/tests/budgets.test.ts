@@ -42,6 +42,8 @@ const sessions = await import("../convex/sessions");
 const home = await import("../convex/home");
 const orchestratorBudget = await import("../convex/orchestratorBudget");
 const inboxEscalation = await import("../convex/inboxEscalation");
+const threadSummaries = await import("../convex/threadSummaries");
+const teamActivity = await import("../convex/teamActivity");
 const {
   escalationOn,
   escalationPrompt,
@@ -304,6 +306,136 @@ describe("monthly cap", () => {
     expect(rows("orchestratorSpend")).toMatchObject([
       { orchestratorId: orchestrator("security")._id, spentUsd: 1 },
     ]);
+  });
+});
+
+describe("cost accounting", () => {
+  // Every cost added to a thread counts once toward exactly one
+  // orchestrator's month; its "Model cost" is its own turns only.
+  const addWorker = async (
+    threadId: string,
+    key: string,
+    delegatedBy: { key: string; orchestratorId: unknown }
+  ) => {
+    const sessionId = await db.insert("sessions", {
+      organizationId: ORG,
+      threadId,
+      agentKey: key,
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+      task: "Do it",
+      branch: `handoff/hnd-1-${key}`,
+      state: "running",
+      driver: { kind: "agent" },
+      runAsUserId: DANA,
+      runnerName: "runner-1",
+      costUsd: 0,
+      startedAt: 1,
+      updatedAt: 1,
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      organizationId: ORG,
+      key,
+      kind: "worker",
+      orchestratorId: delegatedBy.orchestratorId,
+      delegatedByKey: delegatedBy.key,
+      modelId: "claude-sonnet-5-5",
+      name: key,
+      roleLabel: key,
+      status: "working",
+      costUsd: 0,
+      sessionId,
+    });
+    return sessionId;
+  };
+  const postSummary = async (sessionId: string, costUsd: number, at = 5) =>
+    await run(threadSummaries.postUpdate, {
+      sessionId,
+      at,
+      summary: "Found the bad guard.",
+      costUsd,
+    });
+  const spendOf = (orchestratorId: unknown) =>
+    rows("orchestratorSpend")
+      .filter((row) => row.orchestratorId === orchestratorId)
+      .reduce((total, row) => total + Number(row.spentUsd), 0);
+  const threadCost = (threadId: string) =>
+    Number(rows("threads").find((row) => row._id === threadId)?.costUsd);
+
+  test("a worker's update summary counts once toward its delegating orchestrator", async () => {
+    const threadId = await createThread();
+    await handOffToSecurity(threadId);
+    const security = orchestrator("security")._id;
+    const sessionId = await addWorker(threadId, "vuln-scanner", {
+      key: "security",
+      orchestratorId: security,
+    });
+    await postSummary(sessionId, 0.25);
+    // The card is posted once per (session, at): a retry adds nothing.
+    await postSummary(sessionId, 0.25);
+    expect(spendOf(security)).toBeCloseTo(0.25);
+    expect(spendOf(lead()._id)).toBe(0);
+    expect(threadCost(threadId)).toBeCloseTo(0.25);
+    expect(
+      rows("threadAgents").find((row) => row.key === "vuln-scanner")?.costUsd
+    ).toBeCloseTo(0.25);
+  });
+
+  test("month spend adds up to the thread cost and covers each orchestrator's model cost", async () => {
+    const threadId = await createThread();
+    await handOffToSecurity(threadId);
+    const security = orchestrator("security")._id;
+    const fixer = await addWorker(threadId, "fixer", {
+      key: "handoff",
+      orchestratorId: lead()._id,
+    });
+    const scanner = await addWorker(threadId, "vuln-scanner", {
+      key: "security",
+      orchestratorId: security,
+    });
+    // Orchestrator turns: the lead's (no key) and the specialist's own.
+    await recordCost(threadId, 0.5);
+    await recordCost(threadId, 0.3, "security");
+    for (const [sessionId, costUsd] of [
+      [fixer, 0.4],
+      [scanner, 0.2],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: turns finish in order.
+      await run(sessions.applyRunEvent, {
+        organizationId: ORG,
+        userId: DANA,
+        sessionId,
+        event: "turn-finished",
+        result: { text: "Done.", pushed: false, costUsd },
+      });
+      await postSummary(sessionId, 0.05);
+    }
+    expect(spendOf(lead()._id)).toBeCloseTo(0.95);
+    expect(spendOf(security)).toBeCloseTo(0.55);
+    const recorded = rows("orchestratorSpend").reduce(
+      (total, row) => total + Number(row.spentUsd),
+      0
+    );
+    expect(recorded).toBeCloseTo(threadCost(threadId));
+
+    const now = Date.now();
+    for (const row of rows("threadAgents")) {
+      // biome-ignore lint/performance/noAwaitInLoops: a few rows.
+      await db.patch("threadAgents", row._id, { _creationTime: now - 1000 });
+    }
+    const statsOf = async (orchestratorId: unknown) =>
+      await run<{ last7: { costUsd: number }; monthSpendUsd: number }>(
+        teamActivity.orchestratorStats,
+        { orchestratorId, now }
+      );
+    const leadStats = await statsOf(lead()._id);
+    const securityStats = await statsOf(security);
+    // Model cost is the orchestrator's own turns only, no worker cost.
+    expect(leadStats.last7.costUsd).toBeCloseTo(0.5);
+    expect(securityStats.last7.costUsd).toBeCloseTo(0.3);
+    expect(leadStats.monthSpendUsd).toBeCloseTo(0.95);
+    expect(securityStats.monthSpendUsd).toBeCloseTo(0.55);
   });
 });
 

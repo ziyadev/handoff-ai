@@ -173,6 +173,26 @@ describe("backlog is a parking lot", () => {
     ]);
   });
 
+  test("a message on a never-started backlog thread waits for the first wake", async () => {
+    const { threadId } = await create({ status: "backlog" });
+    const sent = await run<{ wokeOrchestrator: boolean }>(threads.sendMessage, {
+      threadId,
+      body: "Check the EUR path too.",
+    });
+    expect(sent.wokeOrchestrator).toBe(false);
+    expect(rows("orchestratorEvents").map((row) => row.kind)).toEqual([
+      "human-message",
+    ]);
+    expect(turns()).toBe(0);
+    await run(threads.setStatus, { threadId, status: "todo" });
+    // Still a new thread: the brief wake, with the message read in the same turn.
+    expect(rows("orchestratorEvents").map((row) => row.kind)).toEqual([
+      "human-message",
+      "thread-created",
+    ]);
+    expect(turns()).toBe(1);
+  });
+
   test("closing a never-started backlog thread wakes nobody", async () => {
     const { threadId } = await create({ status: "backlog" });
     await run(threads.setStatus, { threadId, status: "cancelled" });

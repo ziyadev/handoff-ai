@@ -21,7 +21,9 @@ import type { EventKind } from "./threadModel";
 
 // Orchestrator budgets at runtime (rules in budgetModel.ts):
 //   - month-to-date spend per orchestrator (`orchestratorSpend`), fed by
-//     threadOps.afterCost from every orchestrator turn and worker turn cost;
+//     threadOps.afterCost after every addCost: orchestrator turns
+//     (threadOps.recordCost), worker turns (sessions.finishTurn) and worker
+//     update summaries (threadSummaries.postUpdate);
 //   - the warn-at notice (once a month, "Budget warning" on) and the cap
 //     notice (once a month) as a thread event plus an inbox row for the
 //     escalation target (inboxNotify.notifyEscalation);

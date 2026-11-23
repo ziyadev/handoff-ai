@@ -260,7 +260,7 @@ interface FakeCalls {
 
 /** What mutations return when a test doesn't say (the real return shapes). */
 const DEFAULT_MUTATION_RESULTS: Record<string, unknown> = {
-  "threadOps:setStatus": { stoppedWorkers: [] },
+  "threadOps:setStatus": { stoppedWorkers: [], pausedWorkers: [] },
 };
 
 const fakeCtx = (

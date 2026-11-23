@@ -141,6 +141,13 @@ export const CLOSED_THREAD_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "cancelled",
 ]);
 
+/**
+ * Backlog is a parking lot: a thread there wakes nobody (its orchestrator
+ * events queue until it leaves) and its workers are paused.
+ */
+export const isParkedThread = (thread: { status: ThreadStatus }) =>
+  thread.status === "backlog";
+
 export const attentionValidator = v.union(
   v.literal("none"),
   v.literal("needs-you")
@@ -796,17 +803,22 @@ export const isTerminalSession = (state: SessionState) =>
 export const isIdleSession = (state: SessionState) =>
   state === "waiting" || state === "suspended";
 
-/** Why a session is suspended: a person paused it, or 30 min without turns. */
+/**
+ * Why a session is suspended: a person paused it (or its session budget),
+ * 30 min without turns, or its thread was parked in Backlog (`parked`:
+ * like `idle`, any follow-up resumes it once the thread leaves Backlog).
+ */
 export const suspendReasonValidator = v.union(
   v.literal("manual"),
-  v.literal("idle")
+  v.literal("idle"),
+  v.literal("parked")
 );
 export type SuspendReason = Infer<typeof suspendReasonValidator>;
 
 /**
  * Paused by a person: only they (or another person) start it again; the
  * orchestrator can't message it and new work goes to another worker. Idle
- * suspends wake on any message.
+ * and parked suspends wake on any message.
  */
 export const isManuallySuspended = (session: {
   state: SessionState;

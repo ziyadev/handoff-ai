@@ -43,7 +43,7 @@ import type {
   Participant,
 } from "#/lib/thread-types.ts";
 import { mentionedAgents } from "#/lib/thread-types.ts";
-import { threadErrorMessage } from "#/lib/threads.ts";
+import { QUEUED_IN_BACKLOG, threadErrorMessage } from "#/lib/threads.ts";
 
 // The partial `@handle` right before the caret, if any.
 const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
@@ -245,6 +245,8 @@ interface ThreadComposerProps {
   onSend: (text: string) => Promise<boolean>;
   /** Called on each edit of the text (the caller throttles it). */
   onTyping?: () => void;
+  /** The thread is parked in Backlog: sends are queued, not read yet. */
+  parked?: boolean;
   /** Mentionable people (the viewer is left out). */
   people: HumanParticipant[];
   /** The thread's enforced permission mode; undefined while loading. */
@@ -307,6 +309,7 @@ export const ThreadComposer = ({
   permissionMode,
   permissionModeDefault,
   permissionModeOverridden,
+  parked,
   threadId,
 }: ThreadComposerProps) => {
   const [text, setText] = useState("");
@@ -448,11 +451,14 @@ export const ThreadComposer = ({
       }
       setSendingFiles(true);
       try {
-        await postWithFiles({
+        const { wokeOrchestrator } = await postWithFiles({
           threadId,
           body,
           attachmentIds: files.attachmentIds,
         });
+        if (parked && !wokeOrchestrator) {
+          toast(QUEUED_IN_BACKLOG);
+        }
         setText("");
         setMention(null);
         files.clear();
@@ -462,7 +468,7 @@ export const ThreadComposer = ({
         setSendingFiles(false);
       }
     },
-    [files, postWithFiles, sendingFiles, threadId]
+    [files, parked, postWithFiles, sendingFiles, threadId]
   );
 
   const send = useCallback(async () => {

@@ -96,6 +96,12 @@ export const SuspendedNote = ({ suspended }: { suspended: SuspendedInfo }) => {
           </>
         ) : null}
       </p>
+      {suspended.reason === "parked" ? (
+        <p className="mt-1">
+          Paused because the thread was moved to Backlog. It resumes when the
+          thread leaves Backlog.
+        </p>
+      ) : null}
       {expiry ? (
         <p className="mt-1">
           When it expires, resuming starts from the last pushed branch, so

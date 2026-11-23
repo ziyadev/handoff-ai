@@ -366,7 +366,7 @@ export const orchestratorToolDescriptions: Record<
   request_approval:
     "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards.",
   set_status:
-    "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on). A note counts as your one message this turn.",
+    "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
     "Hand part of the work to a specialist orchestrator (e.g. QA, security). It takes its own turns and posts a report; you're woken with it.",
   recall_specialist:
@@ -838,8 +838,9 @@ export const orchestratorToolHandlers: {
     const text = note?.trim()
       ? checkOrchestratorMessage(normalizeMessage(note))
       : undefined;
-    // Closing stops the workers in the same mutation (stopThreadWork).
-    const { stoppedWorkers } = await ctx.runMutation(
+    // Closing stops the workers, parking pauses them, in the same mutation
+    // (threadOps.haltThreadWork).
+    const { stoppedWorkers, pausedWorkers } = await ctx.runMutation(
       internal.threadOps.setStatus,
       {
         threadId: scope.threadId,
@@ -850,9 +851,16 @@ export const orchestratorToolHandlers: {
     if (text) {
       scope.turn.posted += 1;
     }
-    return stoppedWorkers.length > 0
-      ? { status, stoppedWorkers: stoppedWorkers.map((key) => `@${key}`) }
-      : { status };
+    const handles = (keys: readonly string[]) => keys.map((key) => `@${key}`);
+    return {
+      status,
+      ...(stoppedWorkers.length > 0
+        ? { stoppedWorkers: handles(stoppedWorkers) }
+        : {}),
+      ...(pausedWorkers.length > 0
+        ? { pausedWorkers: handles(pausedWorkers) }
+        : {}),
+    };
   },
   hand_off: async (ctx, scope, { orchestrator, summary, task, reason }) => {
     const result = await ctx.runMutation(internal.threadOps.handOff, {

@@ -338,7 +338,10 @@ describe("set_status and the plan", () => {
       { id: "t3", status: "cancelled" },
     ]);
     await db.patch("threads", threadId, { status: "done" });
-    expect(await runSetStatus("done")).toEqual({ stoppedWorkers: [] });
+    expect(await runSetStatus("done")).toEqual({
+      stoppedWorkers: [],
+      pausedWorkers: [],
+    });
   });
 
   test("cancelled closes the open items", async () => {
