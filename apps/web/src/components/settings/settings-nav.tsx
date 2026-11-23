@@ -1,17 +1,18 @@
-import { Link, useLocation } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
 import {
-  Building2Icon,
+  Building06Icon,
   CableIcon,
-  KeyRoundIcon,
-  PaletteIcon,
-  ShieldCheckIcon,
-  ShieldIcon,
-  SlidersHorizontalIcon,
+  FilterHorizontalIcon,
+  Key01Icon,
+  PaintBoardIcon,
+  SecurityCheckIcon,
+  Shield01Icon,
   UserIcon,
-  UsersIcon,
-} from "lucide-react";
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
+import { Link, useLocation } from "@tanstack/react-router";
 import type { SettingsPath } from "#/components/nav-items.ts";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -21,7 +22,7 @@ import {
 } from "#/components/ui/sidebar.tsx";
 
 export interface SettingsNavItem {
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   to: SettingsPath;
 }
@@ -39,20 +40,20 @@ export const settingsNavGroups: SettingsNavGroup[] = [
       { label: "Profile", icon: UserIcon, to: "/settings/profile" },
       {
         label: "Preferences",
-        icon: SlidersHorizontalIcon,
+        icon: FilterHorizontalIcon,
         to: "/settings/preferences",
       },
-      { label: "Appearance", icon: PaletteIcon, to: "/settings/appearance" },
-      { label: "Security", icon: ShieldCheckIcon, to: "/settings/security" },
+      { label: "Appearance", icon: PaintBoardIcon, to: "/settings/appearance" },
+      { label: "Security", icon: SecurityCheckIcon, to: "/settings/security" },
     ],
   },
   {
     label: "Workspace",
     items: [
-      { label: "General", icon: Building2Icon, to: "/settings/workspace" },
-      { label: "Members", icon: UsersIcon, to: "/settings/members" },
-      { label: "Permissions", icon: ShieldIcon, to: "/settings/permissions" },
-      { label: "API tokens", icon: KeyRoundIcon, to: "/settings/api-tokens" },
+      { label: "General", icon: Building06Icon, to: "/settings/workspace" },
+      { label: "Members", icon: UserMultipleIcon, to: "/settings/members" },
+      { label: "Permissions", icon: Shield01Icon, to: "/settings/permissions" },
+      { label: "API tokens", icon: Key01Icon, to: "/settings/api-tokens" },
       { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
   },
@@ -79,7 +80,7 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
           className="max-nav:w-auto"
           to={item.to}
         >
-          <item.icon />
+          <Icon icon={item.icon} />
           <span>{item.label}</span>
         </Link>
       </SidebarMenuButton>

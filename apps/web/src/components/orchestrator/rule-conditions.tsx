@@ -1,7 +1,8 @@
-import { PlusIcon, XIcon } from "lucide-react";
+import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import type { ChangeEvent } from "react";
 import { useCallback } from "react";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -282,7 +283,7 @@ const ClauseRow = ({
         size="icon-sm"
         variant="ghost"
       >
-        <XIcon />
+        <Icon icon={Cancel01Icon} />
       </Button>
     </li>
   );
@@ -342,7 +343,7 @@ export const RuleConditions = ({
       ) : null}
       {drafts.length < MAX_MATCH_CLAUSES ? (
         <Button className="self-start" onClick={add} size="sm" variant="ghost">
-          <PlusIcon />
+          <Icon icon={Add01Icon} />
           Add condition
         </Button>
       ) : null}

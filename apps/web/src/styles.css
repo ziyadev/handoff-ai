@@ -1185,13 +1185,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* DESIGN.md section 6: Lucide icons use stroke-width 1.8 everywhere. */
-@layer base {
-  svg.lucide {
-    stroke-width: 1.8;
-  }
-}
-
 /* Motion (DESIGN.md section 3.6): route content rises in; reduced motion fades only. */
 @theme {
   --animate-rise-in: rise-in 360ms var(--ease-out-quint) both;

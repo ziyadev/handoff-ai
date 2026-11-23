@@ -1,22 +1,21 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  ArrowRightIcon,
-  CircleCheckIcon,
+  ArrowRight02Icon,
+  ArrowTurnBackwardIcon,
+  CheckListIcon,
+  CheckmarkCircle02Icon,
   CircleDotIcon,
+  ComputerTerminal01Icon,
   CornerDownRightIcon,
   HandIcon,
-  LinkIcon,
-  ListChecksIcon,
+  Link04Icon,
+  MessageAdd01Icon,
   MessageSquareDiffIcon,
-  SquareTerminalIcon,
-  TriangleAlertIcon,
-  Undo2Icon,
-  UndoDotIcon,
-  UserPlusIcon,
-  ZapIcon,
-} from "lucide-react";
+  Notification01Icon,
+  Undo03Icon,
+  UserAdd01Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import {
   Fragment,
@@ -47,6 +46,8 @@ import {
 } from "#/components/thread/timeline-cards.tsx";
 import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   Activity,
   AgentParticipant,
@@ -162,19 +163,19 @@ const Authored = ({
   );
 };
 
-const eventIcon: Record<EventKind, LucideIcon> = {
-  opened: ZapIcon,
+const eventIcon: Record<EventKind, AppIcon> = {
+  opened: MessageAdd01Icon,
   status: CircleDotIcon,
   routed: CornerDownRightIcon,
   takeover: HandIcon,
-  handback: Undo2Icon,
-  joined: UserPlusIcon,
+  handback: Undo03Icon,
+  joined: UserAdd01Icon,
   review: MessageSquareDiffIcon,
-  linked: LinkIcon,
-  recalled: UndoDotIcon,
-  escalated: TriangleAlertIcon,
-  "plan-started": ListChecksIcon,
-  "plan-finished": CircleCheckIcon,
+  linked: Link04Icon,
+  recalled: ArrowTurnBackwardIcon,
+  escalated: Notification01Icon,
+  "plan-started": CheckListIcon,
+  "plan-finished": CheckmarkCircle02Icon,
 };
 
 /**
@@ -194,7 +195,7 @@ const planFinishedText = (event: EventActivity): string => {
 };
 
 const PlanEventLine = ({ event }: { event: EventActivity }) => {
-  const Icon = eventIcon[event.kind];
+  const glyph = eventIcon[event.kind];
   const text =
     event.kind === "plan-finished" ? planFinishedText(event) : event.text;
   return (
@@ -206,7 +207,7 @@ const PlanEventLine = ({ event }: { event: EventActivity }) => {
             "size-3.5",
             event.kind === "plan-finished" ? "text-green" : "text-fg-4"
           )}
-          strokeWidth={1.8}
+          icon={glyph}
         />
       </span>
       <p className="min-w-0 flex-1">
@@ -223,7 +224,7 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   if (event.kind === "plan-started" || event.kind === "plan-finished") {
     return <PlanEventLine event={event} />;
   }
-  const Icon = eventIcon[event.kind];
+  const glyph = eventIcon[event.kind];
   const legacyRouted =
     event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT;
   const actor = event.actorId ? byId.get(event.actorId) : undefined;
@@ -239,11 +240,7 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   return (
     <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
       <span className="grid w-6 shrink-0 place-items-center">
-        <Icon
-          aria-hidden="true"
-          className="text-fg-4 size-3.5"
-          strokeWidth={1.8}
-        />
+        <Icon aria-hidden="true" className="text-fg-4 size-3.5" icon={glyph} />
       </span>
       <p className="min-w-0 flex-1">
         {routed ? "Routed to " : null}
@@ -275,7 +272,7 @@ const OpenSessionButton = ({
   );
   return (
     <Button className="-ml-2" onClick={open} size="sm" variant="ghost">
-      <SquareTerminalIcon />
+      <Icon icon={ComputerTerminal01Icon} />
       Open session
     </Button>
   );
@@ -296,7 +293,11 @@ const Delegation = ({
     <Authored at={item.at} author={source} byId={byId}>
       <p className="text-fg-2 flex flex-wrap items-center gap-1.5 text-sm">
         {isSpecialist(source) ? "Spun up a worker" : "Delegated to"}
-        <ArrowRightIcon aria-hidden="true" className="text-fg-4 size-3" />
+        <Icon
+          aria-hidden="true"
+          className="text-fg-4 size-3"
+          icon={ArrowRight02Icon}
+        />
         <span className="text-foreground inline-flex items-center gap-1.5 font-medium">
           <ParticipantAvatar participant={target} size={16} />
           {target?.name}

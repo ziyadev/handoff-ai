@@ -1,7 +1,8 @@
+import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CheckIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback } from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 export interface SwatchOption<V extends string> {
   /** CSS background for the swatch (a colour, or a gradient with `ring`). */
@@ -55,7 +56,7 @@ const Swatch = <V extends string>({
       title={option.label}
       type="button"
     >
-      {selected ? <CheckIcon className="size-[13px]" /> : null}
+      {selected ? <Icon className="size-[13px]" icon={Tick02Icon} /> : null}
     </button>
   );
 };

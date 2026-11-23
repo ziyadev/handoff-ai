@@ -1,5 +1,5 @@
+import { Alert02Icon, AlertCircleIcon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   Alert,
@@ -7,6 +7,7 @@ import {
   AlertDescription,
 } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { BrokenHarness } from "#/lib/home-cards.ts";
 
 const stateMessage: Record<BrokenHarness["state"], string> = {
@@ -28,7 +29,7 @@ export const HarnessAlert = ({ broken }: { broken: BrokenHarness[] }) => {
 
   return (
     <Alert className="mb-4" variant={isError ? "danger" : "warn"}>
-      {isError ? <CircleAlertIcon /> : <TriangleAlertIcon />}
+      {isError ? <Icon icon={AlertCircleIcon} /> : <Icon icon={Alert02Icon} />}
       <AlertDescription className="text-foreground">
         <span className="inline-flex items-center gap-1.5">
           {broken.length === 1 ? (

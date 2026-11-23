@@ -1,7 +1,8 @@
+import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { useConvex, useConvexAuth } from "convex/react";
-import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 /** How long the app may wait for Convex before it says so. */
 const STALL_MS = 15_000;
@@ -56,7 +57,11 @@ export const ConnectionBar = () => {
       className="flex items-center gap-2.5 border-b bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-3.5 py-[7px] text-sm"
       role="status"
     >
-      <TriangleAlertIcon aria-hidden className="text-amber size-3.5 shrink-0" />
+      <Icon
+        aria-hidden
+        className="text-amber size-3.5 shrink-0"
+        icon={Alert02Icon}
+      />
       <span className="min-w-0 flex-1">
         {isWebSocketConnected
           ? "Still signing you in to live data…"

@@ -1,9 +1,14 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { CircleAlertIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react";
+import {
+  AlertCircleIcon,
+  LinkSquare02Icon,
+  ReloadIcon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { SourceGlyph } from "#/components/signals/signal-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Select,
   SelectContent,
@@ -68,7 +73,11 @@ const errorText = (error: unknown, fallback: string) =>
 
 const ErrorLine = ({ children }: { children: string }) => (
   <p className="text-red flex items-start gap-1 text-xs" role="alert">
-    <CircleAlertIcon aria-hidden="true" className="mt-px size-3 shrink-0" />
+    <Icon
+      aria-hidden="true"
+      className="mt-px size-3 shrink-0"
+      icon={AlertCircleIcon}
+    />
     {children}
   </p>
 );
@@ -139,7 +148,7 @@ const ProjectPicker = ({
         </ErrorLine>
         <div className="flex gap-2">
           <Button onClick={retry} size="sm" type="button" variant="secondary">
-            <RotateCwIcon />
+            <Icon icon={ReloadIcon} />
             Try again
           </Button>
           <Button
@@ -295,7 +304,7 @@ export const PosthogSignIn = ({
             type="button"
             variant={signIn.needsWindow ? "default" : "secondary"}
           >
-            <ExternalLinkIcon />
+            <Icon icon={LinkSquare02Icon} />
             {signIn.needsWindow ? "Open sign-in window" : "Reopen window"}
           </Button>
           <Button onClick={cancel} size="sm" type="button" variant="ghost">

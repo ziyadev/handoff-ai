@@ -4,10 +4,14 @@ import {
   CAPABILITY_IDS,
   permissionsFromCapabilities,
 } from "@handoff/backend/convex/permissions";
+import {
+  MinusSignIcon,
+  SquareLock01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { FunctionReturnType } from "convex/server";
-import { CheckIcon, LockIcon, MinusIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
@@ -19,6 +23,7 @@ import {
 } from "#/components/settings/settings-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import {
   Table,
@@ -64,11 +69,16 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 
 const Allowed = ({ allowed }: { allowed: boolean }) =>
   allowed ? (
-    <CheckIcon aria-label="Allowed" className="text-green inline size-[15px]" />
+    <Icon
+      aria-label="Allowed"
+      className="text-green inline size-[15px]"
+      icon={Tick02Icon}
+    />
   ) : (
-    <MinusIcon
+    <Icon
       aria-label="Not allowed"
       className="text-fg-4 inline size-[15px]"
+      icon={MinusSignIcon}
     />
   );
 
@@ -189,9 +199,10 @@ const Matrix = ({
                   <span className="inline-flex items-center gap-1">
                     {role.label}
                     {role.locked ? (
-                      <LockIcon
+                      <Icon
                         aria-label="Not editable"
                         className="text-fg-4 size-3"
+                        icon={SquareLock01Icon}
                       />
                     ) : null}
                   </span>

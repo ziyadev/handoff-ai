@@ -1,5 +1,5 @@
+import { ArrowDown01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { SessionStateChip } from "#/components/sessions/session-parts.tsx";
@@ -12,6 +12,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { harnessIconId } from "#/lib/models.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
 import { sessionDisplay } from "#/lib/sessions.ts";
@@ -54,7 +55,7 @@ export const SessionSwitcher = ({
         <span className="max-sm:hidden">
           <SessionStateChip session={session} />
         </span>
-        <ChevronDownIcon className="text-fg-4 size-3!" />
+        <Icon className="text-fg-4 size-3!" icon={ArrowDown01Icon} />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" className="w-[300px]">
@@ -86,7 +87,7 @@ export const SessionSwitcher = ({
                 </span>
               </span>
               {current ? (
-                <CheckIcon className="text-primary! size-3.5!" />
+                <Icon className="text-primary! size-3.5!" icon={Tick02Icon} />
               ) : (
                 <span aria-hidden="true" className="size-3.5" />
               )}

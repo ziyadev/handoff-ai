@@ -1,13 +1,13 @@
-import { cn } from "cn";
 import {
-  AtSignIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  AtIcon,
+  Cancel01Icon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
-  UserPlusIcon,
-  XIcon,
-} from "lucide-react";
+  UserAdd01Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -41,6 +41,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   SheetClose,
@@ -671,9 +672,10 @@ const AgentRow = ({
               {shortAge(agent.lastActive)}
             </span>
             {hasSession ? (
-              <ChevronRightIcon
+              <Icon
                 aria-hidden="true"
                 className="text-fg-3 ml-auto hidden size-3.5 shrink-0 group-focus-within/row:block group-hover/row:block"
+                icon={ArrowRight01Icon}
               />
             ) : null}
             <RowPower
@@ -747,12 +749,13 @@ const WorkersDisclosure = ({
       className="text-fg-3 hover:text-foreground hover:bg-surface-3 relative z-10 -my-0.5 inline-flex h-5 shrink-0 items-center gap-1 rounded-sm pr-1 pl-0.5 text-xs tabular-nums outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
       type="button"
     >
-      <ChevronDownIcon
+      <Icon
         aria-hidden="true"
         className={cn(
           "size-3 transition-transform duration-140",
           !open && "-rotate-90"
         )}
+        icon={ArrowDown01Icon}
       />
       {open ? (
         workers.length
@@ -912,7 +915,7 @@ const PersonRow = ({
               size="icon-xs"
               variant="ghost"
             >
-              <AtSignIcon />
+              <Icon icon={AtIcon} />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Mention</TooltipContent>
@@ -971,7 +974,7 @@ const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
       {variant === "sheet" ? (
         <SheetClose asChild>
           <Button aria-label="Close panel" size="icon-sm" variant="ghost">
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </SheetClose>
       ) : (
@@ -983,7 +986,7 @@ const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
               size="icon-sm"
               variant="ghost"
             >
-              <PanelRightCloseIcon />
+              <Icon icon={PanelRightCloseIcon} />
             </Button>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-1.5">
@@ -1092,7 +1095,7 @@ export const AgentsPanel = ({
                   variant="ghost"
                 >
                   <span className="grid size-5 place-items-center">
-                    <UserPlusIcon />
+                    <Icon icon={UserAdd01Icon} />
                   </span>
                   Invite
                 </Button>
@@ -1228,7 +1231,7 @@ export const AgentsRail = ({
               size="icon-sm"
               variant="ghost"
             >
-              <PanelRightOpenIcon />
+              <Icon icon={PanelRightOpenIcon} />
             </Button>
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-1.5" side="left">

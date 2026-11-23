@@ -1,7 +1,8 @@
+import { BotIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { BotIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { EntityColor } from "#/lib/mock-data.ts";
 import { entityColor, initialsOf } from "#/lib/mock-data.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
@@ -122,7 +123,10 @@ export const AgentAvatar = ({
         size={Math.round(size * 0.66)}
       />
     ) : (
-      <BotIcon style={{ width: size * 0.66, height: size * 0.66 }} />
+      <Icon
+        icon={BotIcon}
+        style={{ width: size * 0.66, height: size * 0.66 }}
+      />
     )}
     {status ? (
       <span

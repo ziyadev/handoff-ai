@@ -1,6 +1,6 @@
+import { ArrowDown01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import {
@@ -10,6 +10,7 @@ import {
   CommandItem,
   CommandList,
 } from "#/components/ui/command.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Popover,
   PopoverContent,
@@ -76,7 +77,7 @@ export const EntityPicker = ({
         >
           {selected?.icon}
           <span className="truncate">{selected?.label ?? emptyLabel}</span>
-          <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
+          <Icon className="text-fg-4 size-3 shrink-0" icon={ArrowDown01Icon} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[280px] p-0">
@@ -103,7 +104,10 @@ export const EntityPicker = ({
                     <span className="text-fg-3 ml-auto flex items-center gap-2 text-xs tabular-nums">
                       {option.meta}
                       {option.id === value ? (
-                        <CheckIcon className="text-primary size-3.5" />
+                        <Icon
+                          className="text-primary size-3.5"
+                          icon={Tick02Icon}
+                        />
                       ) : null}
                     </span>
                   </CommandItem>

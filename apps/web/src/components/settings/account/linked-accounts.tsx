@@ -1,5 +1,6 @@
+import { Key01Icon, Link04Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRoundIcon, LinkIcon } from "lucide-react";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
@@ -47,15 +48,15 @@ export const LinkedAccounts = () => {
   return (
     <ul>
       {accounts.map((account) => {
-        const Icon =
-          account.providerId === "credential" ? KeyRoundIcon : LinkIcon;
+        const icon =
+          account.providerId === "credential" ? Key01Icon : Link04Icon;
         return (
           <li
             className="border-divider flex items-center gap-3 border-b py-3 last:border-b-0"
             key={account.id}
           >
             <span className="bg-surface-2 text-fg-2 grid size-8 shrink-0 place-items-center rounded-lg">
-              <Icon aria-hidden className="size-4" strokeWidth={1.8} />
+              <Icon className="size-4" icon={icon} />
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-base font-[450]">

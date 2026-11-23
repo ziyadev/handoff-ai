@@ -1,6 +1,6 @@
+import { ArrowRight01Icon, ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -10,6 +10,7 @@ import {
   IntegrationTile,
   VerifiedMark,
 } from "#/components/integrations/integration-ui.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   IntegrationCategory,
   IntegrationWithConnection,
@@ -86,9 +87,9 @@ export const ShowAllButton = ({
     {count === undefined ? null : (
       <span className="text-fg-4 tabular-nums">{count}</span>
     )}
-    <ArrowRightIcon
-      aria-hidden="true"
+    <Icon
       className="size-3.5 transition-transform duration-200 group-hover/all:translate-x-0.5"
+      icon={ArrowRight02Icon}
     />
   </button>
 );
@@ -161,9 +162,9 @@ const CategoryTile = ({
           <span className="text-fg-4 text-xs tabular-nums">
             {members.length}
           </span>
-          <ChevronRightIcon
-            aria-hidden="true"
+          <Icon
             className="text-fg-4 group-hover:text-fg-2 ml-auto size-4 transition-[transform,color] duration-200 group-hover:translate-x-0.5"
+            icon={ArrowRight01Icon}
           />
         </span>
         <span className="text-fg-3 mt-0.5 line-clamp-1 block text-sm">
@@ -312,9 +313,9 @@ const ConnectedRow = ({
         <span className="text-fg-2 text-sm tabular-nums max-md:hidden">
           {lastUsed}
         </span>
-        <ChevronRightIcon
-          aria-hidden="true"
+        <Icon
           className="text-fg-4 group-hover:text-fg-2 size-4 justify-self-end transition-colors"
+          icon={ArrowRight01Icon}
         />
       </Link>
     </li>

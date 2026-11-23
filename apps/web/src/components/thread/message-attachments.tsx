@@ -2,14 +2,15 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { AttachmentView } from "@handoff/backend/convex/attachmentModel";
+import { Download01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, use, useMemo } from "react";
 import {
   fileExtension,
   formatBytes,
 } from "#/components/composer/use-attachments.ts";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Files sent with thread messages (attachments.forThread): one subscription
 // per thread, grouped by message; a message renders its images as
@@ -83,7 +84,11 @@ const FileChip = ({ file }: { file: AttachmentView }) => {
         </span>
       </span>
       {file.url ? (
-        <DownloadIcon aria-hidden="true" className="text-fg-3 size-3.5" />
+        <Icon
+          aria-hidden="true"
+          className="text-fg-3 size-3.5"
+          icon={Download01Icon}
+        />
       ) : null}
     </>
   );

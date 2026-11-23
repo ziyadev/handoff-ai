@@ -1,16 +1,16 @@
 import {
-  CircleAlertIcon,
-  EllipsisIcon,
-  KeyRoundIcon,
+  Add01Icon,
+  Alert02Icon,
+  AlertCircleIcon,
+  ConnectIcon,
+  Delete02Icon,
+  Key01Icon,
+  MoreHorizontalIcon,
   PauseIcon,
   PlayIcon,
-  PlugZapIcon,
-  PlusIcon,
-  RotateCwIcon,
-  SendIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  ReloadIcon,
+  SentIcon,
+} from "@hugeicons/core-free-icons";
 import type { MouseEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
@@ -61,6 +61,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import type { CreatedSource, SignalSourceView } from "#/lib/signals.ts";
@@ -306,25 +307,25 @@ const SourceMenu = ({ source }: { source: SignalSourceView }) => {
             size="icon-sm"
             variant="ghost"
           >
-            <EllipsisIcon />
+            <Icon icon={MoreHorizontalIcon} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {canToggle ? (
             <DropdownMenuItem onSelect={toggle}>
-              {paused ? <PlayIcon /> : <PauseIcon />}
+              {paused ? <Icon icon={PlayIcon} /> : <Icon icon={PauseIcon} />}
               {paused ? "Resume" : "Pause"}
             </DropdownMenuItem>
           ) : null}
           {canRotate ? (
             <DropdownMenuItem onSelect={openRotate}>
-              <RotateCwIcon />
+              <Icon icon={ReloadIcon} />
               Rotate secret
             </DropdownMenuItem>
           ) : null}
           {canToggle || canRotate ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem onSelect={openRemove} variant="destructive">
-            <Trash2Icon />
+            <Icon icon={Delete02Icon} />
             Remove
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -384,7 +385,11 @@ const SourceRow = ({
               <>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-                  <KeyRoundIcon aria-hidden="true" className="size-3" />
+                  <Icon
+                    aria-hidden="true"
+                    className="size-3"
+                    icon={Key01Icon}
+                  />
                   <span className="sr-only">Secret ending in</span>
                   ••••{source.secretHint}
                 </span>
@@ -400,7 +405,7 @@ const SourceRow = ({
               size="sm"
               variant="secondary"
             >
-              {pending ? <Spinner /> : <SendIcon />}
+              {pending ? <Spinner /> : <Icon icon={SentIcon} />}
               <span className="max-sm:sr-only">Send test event</span>
             </Button>
           ) : null}
@@ -413,9 +418,10 @@ const SourceRow = ({
           className="text-red flex items-start gap-1 pl-[38px] text-xs"
           role="alert"
         >
-          <CircleAlertIcon
+          <Icon
             aria-hidden="true"
             className="mt-px size-3 shrink-0"
+            icon={AlertCircleIcon}
           />
           {source.setup.error}
         </p>
@@ -483,7 +489,7 @@ const SourcesSkeleton = () => (
 
 const LocalOnlyBanner = () => (
   <Alert className="mb-3 items-start" variant="warn">
-    <TriangleAlertIcon className="mt-0.5" />
+    <Icon className="mt-0.5" icon={Alert02Icon} />
     <AlertDescription className="text-fg-2 leading-[1.5]">
       <span className="text-foreground font-medium">
         Vendors can&rsquo;t reach localhost.
@@ -517,12 +523,12 @@ export const SignalSources = () => {
                 ? "Add a webhook or connect PostHog, Sentry, GitHub, Vercel, Linear or Grafana. Their alerts become signals."
                 : "An admin can connect webhooks and vendors here. Their alerts become signals."
             }
-            icon={PlugZapIcon}
+            icon={ConnectIcon}
             title="No sources yet"
           >
             {canManage ? (
               <Button onClick={startAdding} size="sm">
-                <PlusIcon />
+                <Icon icon={Add01Icon} />
                 Add source
               </Button>
             ) : null}
@@ -556,7 +562,7 @@ export const SignalSources = () => {
         </p>
         {canManage && sources.length > 0 ? (
           <Button onClick={startAdding} size="sm">
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
             Add source
           </Button>
         ) : null}

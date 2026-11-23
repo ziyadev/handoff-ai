@@ -1,8 +1,8 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { Alert02Icon, Key01Icon, ViewIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useAction } from "convex/react";
-import { EyeIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
@@ -10,6 +10,7 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { CodeBlock } from "#/components/settings/code-block.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { errorMessage } from "#/lib/repositories.ts";
 import { seo } from "#/lib/seo.ts";
 
@@ -79,7 +80,7 @@ function RevealSecretPage() {
       return (
         <EmptyState
           description="This link is missing its source or token. Open the full link you were given."
-          icon={TriangleAlertIcon}
+          icon={Alert02Icon}
           title="Incomplete link"
           tone="error"
         >
@@ -91,7 +92,7 @@ function RevealSecretPage() {
       return (
         <EmptyState
           description={state.message}
-          icon={TriangleAlertIcon}
+          icon={Alert02Icon}
           title="Can't show this secret"
           tone="error"
         >
@@ -120,11 +121,11 @@ function RevealSecretPage() {
     return (
       <EmptyState
         description="An agent created a webhook source for you. Its signing secret can be shown once, to you only, and this link stops working after that."
-        icon={KeyRoundIcon}
+        icon={Key01Icon}
         title="Show the signing secret"
       >
         <Button disabled={state.kind === "pending"} onClick={show} size="sm">
-          {state.kind === "pending" ? <Spinner /> : <EyeIcon />}
+          {state.kind === "pending" ? <Spinner /> : <Icon icon={ViewIcon} />}
           {state.kind === "pending" ? "Revealing…" : "Reveal secret"}
         </Button>
       </EmptyState>

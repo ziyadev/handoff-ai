@@ -1,19 +1,19 @@
+import {
+  Add01Icon,
+  ArrowDown01Icon,
+  BotIcon,
+  ComputerTerminal01Icon,
+  FolderGitIcon,
+  InboxIcon,
+  MoreHorizontalIcon,
+  PencilEdit02Icon,
+  Search01Icon,
+  UserCircleIcon,
+  WorkflowCircle03Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  ActivityIcon,
-  BotIcon,
-  ChevronDownIcon,
-  CircleUserIcon,
-  EllipsisIcon,
-  FolderGit2Icon,
-  InboxIcon,
-  PlusIcon,
-  SearchIcon,
-  SquarePenIcon,
-  WorkflowIcon,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -44,6 +44,8 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd, ShortcutHintsProvider } from "#/components/ui/kbd.tsx";
 import {
   SidebarInset,
@@ -229,15 +231,15 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button className="max-sm:hidden" size="sm" variant="secondary">
-          <PlusIcon />
+          <Icon icon={Add01Icon} />
           New
-          <ChevronDownIcon className="text-fg-4 size-3!" />
+          <Icon className="text-fg-4 size-3!" icon={ArrowDown01Icon} />
         </Button>
       </DropdownMenuTrigger>
       {/* Don't hand focus back to the trigger: the item moves it to the page. */}
       <DropdownMenuContent align="end" onCloseAutoFocus={preventFocus}>
         <DropdownMenuItem onSelect={onNewThread}>
-          <SquarePenIcon />
+          <Icon icon={PencilEdit02Icon} />
           Thread
           <DropdownMenuShortcut>
             <Kbd>C</Kbd>
@@ -248,13 +250,13 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
           <DropdownMenuGroup>
             <DropdownMenuItem asChild>
               <Link search={{ new: true }} to="/orchestrators">
-                <WorkflowIcon />
+                <Icon icon={WorkflowCircle03Icon} />
                 Orchestrator
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link search={{ role: NEW_ROLE_ID }} to="/agents">
-                <BotIcon />
+                <Icon icon={BotIcon} />
                 Agent role
               </Link>
             </DropdownMenuItem>
@@ -263,7 +265,7 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
         {canManageRepos ? (
           <DropdownMenuItem asChild>
             <Link search={{ add: true }} to="/repositories">
-              <FolderGit2Icon />
+              <Icon icon={FolderGitIcon} />
               Repositories
             </Link>
           </DropdownMenuItem>
@@ -297,7 +299,7 @@ const TopBar = ({
       onClick={onOpenPalette}
       type="button"
     >
-      <SearchIcon className="text-fg-4 size-3.5" />
+      <Icon className="text-fg-4 size-3.5" icon={Search01Icon} />
       <span className="flex-1 text-left">Search…</span>
       <Kbd>⌘K</Kbd>
     </button>
@@ -308,7 +310,7 @@ const TopBar = ({
       size="icon"
       variant="ghost"
     >
-      <SearchIcon className="size-4" />
+      <Icon className="size-4" icon={Search01Icon} />
     </Button>
     <InboxBell />
     <NewMenu onNewThread={onNewThread} />
@@ -317,14 +319,19 @@ const TopBar = ({
 );
 
 const mobileTabs: {
-  icon: typeof InboxIcon;
+  icon: AppIcon;
   label: string;
   live?: boolean;
   to: AppPath;
 }[] = [
   { label: "Inbox", icon: InboxIcon, to: "/inbox" },
-  { label: "My threads", icon: CircleUserIcon, to: "/my-threads" },
-  { label: "Sessions", icon: ActivityIcon, to: "/sessions", live: true },
+  { label: "My threads", icon: UserCircleIcon, to: "/my-threads" },
+  {
+    label: "Sessions",
+    icon: ComputerTerminal01Icon,
+    to: "/sessions",
+    live: true,
+  },
   { label: "Agents", icon: BotIcon, to: "/agents" },
 ];
 
@@ -353,7 +360,7 @@ const MobileTabBar = () => {
           to={tab.to}
         >
           <span className="relative">
-            <tab.icon className="size-4" />
+            <Icon className="size-4" icon={tab.icon} />
             {tab.live === true && hasLiveSessions ? (
               <span className="bg-primary ring-background absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2" />
             ) : null}
@@ -362,7 +369,7 @@ const MobileTabBar = () => {
         </Link>
       ))}
       <button className={itemClass} onClick={openMore} type="button">
-        <EllipsisIcon />
+        <Icon icon={MoreHorizontalIcon} />
         More
       </button>
     </nav>

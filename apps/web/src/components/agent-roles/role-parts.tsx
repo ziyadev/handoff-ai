@@ -3,11 +3,17 @@ import {
   CONTAINER_SIZE_SPECS,
   DEFAULT_CONTAINER_SIZE,
 } from "@handoff/backend/convex/containerSizes";
-import type { LucideIcon } from "lucide-react";
-import { CpuIcon, EyeIcon, GitPullRequestIcon, PencilIcon } from "lucide-react";
+import {
+  ChipIcon,
+  Edit02Icon,
+  GitPullRequestIcon,
+  ViewIcon,
+} from "@hugeicons/core-free-icons";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import type { OrchestratorView, RolePermission } from "#/lib/team-types.ts";
 import { integrationLabel, permissionInfo } from "#/lib/team-types.ts";
@@ -36,9 +42,9 @@ export const TeamAvatar = ({
   />
 );
 
-const permissionIcon: Record<RolePermission, LucideIcon> = {
-  "read-only": EyeIcon,
-  "edit-code": PencilIcon,
+const permissionIcon: Record<RolePermission, AppIcon> = {
+  "read-only": ViewIcon,
+  "edit-code": Edit02Icon,
   "open-prs": GitPullRequestIcon,
 };
 
@@ -46,15 +52,12 @@ export const PermissionBadge = ({
   permission,
 }: {
   permission: RolePermission;
-}) => {
-  const Icon = permissionIcon[permission];
-  return (
-    <Badge>
-      <Icon aria-hidden="true" />
-      {permissionInfo[permission].label}
-    </Badge>
-  );
-};
+}) => (
+  <Badge>
+    <Icon icon={permissionIcon[permission]} />
+    {permissionInfo[permission].label}
+  </Badge>
+);
 
 export const PermissionIcon = ({
   permission,
@@ -62,10 +65,7 @@ export const PermissionIcon = ({
 }: {
   className?: string;
   permission: RolePermission;
-}) => {
-  const Icon = permissionIcon[permission];
-  return <Icon aria-hidden="true" className={className} />;
-};
+}) => <Icon className={className} icon={permissionIcon[permission]} />;
 
 /** Row of 14px integration logos with an accessible list label. */
 export const IntegrationList = ({
@@ -94,7 +94,7 @@ export const MachineChip = ({ size }: { size?: ContainerSize }) => {
   const spec = CONTAINER_SIZE_SPECS[size ?? DEFAULT_CONTAINER_SIZE];
   return (
     <Badge title={spec.hint}>
-      <CpuIcon aria-hidden="true" />
+      <Icon aria-hidden="true" icon={ChipIcon} />
       <span className="sr-only">Machine: </span>
       {spec.label} · {spec.vcpu} · {spec.memory}
     </Badge>

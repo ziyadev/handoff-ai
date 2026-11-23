@@ -1,10 +1,12 @@
+import { CloudIcon, TerminalIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CloudIcon, TerminalIcon } from "lucide-react";
 import {
   HarnessIcon,
   ProviderIcon,
 } from "#/components/brand-icons/brand-icon.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   HarnessRuntime,
   HarnessWithConnection,
@@ -99,17 +101,14 @@ export const HarnessStatusBadge = ({
   return <Badge>Available</Badge>;
 };
 
-const runtimeIcon: Record<HarnessRuntime, typeof CloudIcon> = {
+const runtimeIcon: Record<HarnessRuntime, AppIcon> = {
   local: TerminalIcon,
   cloud: CloudIcon,
 };
 
-export const RuntimePill = ({ runtime }: { runtime: HarnessRuntime }) => {
-  const Icon = runtimeIcon[runtime];
-  return (
-    <span className="bg-background text-fg-2 rounded-pill inline-flex h-5 items-center gap-1 border px-1.5 text-xs">
-      <Icon aria-hidden="true" className="text-fg-3 size-3" />
-      {runtimeLabel[runtime]}
-    </span>
-  );
-};
+export const RuntimePill = ({ runtime }: { runtime: HarnessRuntime }) => (
+  <span className="bg-background text-fg-2 rounded-pill inline-flex h-5 items-center gap-1 border px-1.5 text-xs">
+    <Icon className="text-fg-3 size-3" icon={runtimeIcon[runtime]} />
+    {runtimeLabel[runtime]}
+  </span>
+);

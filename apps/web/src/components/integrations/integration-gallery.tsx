@@ -1,15 +1,16 @@
-import { cn } from "cn";
 import {
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   SparklesIcon,
-} from "lucide-react";
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { LogoTile } from "#/components/brand/logo.tsx";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   IntegrationCategory,
   IntegrationDefinition,
@@ -221,7 +222,7 @@ const DocResult = () => (
     <span className="text-[11px] font-semibold">Billing v2 · Acceptance</span>
     {["w-full", "w-11/12", "w-4/5", "w-2/3"].map((width) => (
       <span className="flex items-center gap-1.5" key={width}>
-        <CheckIcon className="text-green size-2.5 shrink-0" />
+        <Icon className="text-green size-2.5 shrink-0" icon={Tick02Icon} />
         <Bar className={width} />
       </span>
     ))}
@@ -289,7 +290,7 @@ const ChatSlide = ({ integration }: { integration: IntegrationDefinition }) => (
             <span className="text-fg-3 font-mono">
               {firstReadTool(integration)}
             </span>
-            <CheckIcon className="text-green size-2.5" />
+            <Icon className="text-green size-2.5" icon={Tick02Icon} />
           </span>
           <Result integration={integration} />
         </div>
@@ -333,7 +334,7 @@ const TraceSlide = ({
             <span className="text-fg-3 text-[9px] tabular-nums">
               {120 + index * 85}ms
             </span>
-            <CheckIcon className="text-green size-3" />
+            <Icon className="text-green size-3" icon={Tick02Icon} />
           </li>
         ))}
       </ol>
@@ -349,7 +350,7 @@ const ResultSlide = ({
   <Window title={`${integration.name} · result`}>
     <div className="flex h-full flex-col gap-2">
       <p className="text-fg-2 flex items-center gap-1.5 text-[10.5px]">
-        <SparklesIcon className="text-fg-3 size-3" />
+        <Icon className="text-fg-3 size-3" icon={SparklesIcon} />
         Summary for the thread
       </p>
       <Result integration={integration} />
@@ -413,7 +414,7 @@ export const IntegrationGallery = ({
           size="icon-sm"
           variant="ghost"
         >
-          <ChevronLeftIcon />
+          <Icon icon={ArrowLeft01Icon} />
         </Button>
         <Button
           aria-label="Next preview"
@@ -422,7 +423,7 @@ export const IntegrationGallery = ({
           size="icon-sm"
           variant="ghost"
         >
-          <ChevronRightIcon />
+          <Icon icon={ArrowRight01Icon} />
         </Button>
       </div>
       <div className="mt-2 flex items-center gap-3">

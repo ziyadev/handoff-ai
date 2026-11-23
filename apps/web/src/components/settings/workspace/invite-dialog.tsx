@@ -2,7 +2,7 @@ import {
   DEFAULT_INVITE_ROLE,
   ROLE_DESCRIPTIONS,
 } from "@handoff/backend/convex/permissions";
-import { UserPlusIcon } from "lucide-react";
+import { UserAdd01Icon } from "@hugeicons/core-free-icons";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
 import { Field, FieldLabel } from "#/components/ui/field.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -135,7 +136,7 @@ const InviteForm = ({
           size="default"
         >
           <span className="inline-flex items-center gap-1.5">
-            <UserPlusIcon aria-hidden className="size-3.5" />
+            <Icon className="size-3.5" icon={UserAdd01Icon} />
             Send invite
           </span>
         </SubmitButton>

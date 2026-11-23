@@ -1,6 +1,7 @@
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Building blocks shared by every landing section: the full-bleed section
 // band with its container, the eyebrow + H2 + lead header, and the small
@@ -72,7 +73,7 @@ interface FeatureItemProps {
   children: ReactNode;
   /** Heading level of the title: 2 directly under the H1 (hero), else 3. */
   headingLevel?: 2 | 3;
-  icon: LucideIcon;
+  icon: AppIcon;
   title: string;
 }
 
@@ -80,13 +81,13 @@ interface FeatureItemProps {
 export const FeatureItem = ({
   children,
   headingLevel = 3,
-  icon: Icon,
+  icon,
   title,
 }: FeatureItemProps) => {
   const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <li className="flex flex-col">
-      <Icon aria-hidden="true" className="text-fg-3 size-4" strokeWidth={1.8} />
+      <Icon className="text-fg-3 size-4" icon={icon} />
       <Heading className="mt-2 text-base font-semibold">{title}</Heading>
       <p className="text-fg-2 mt-1 text-sm leading-[1.5] text-pretty">
         {children}

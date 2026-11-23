@@ -1,5 +1,5 @@
+import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { MessagesSquareIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   CardCount,
@@ -106,7 +106,7 @@ const LiveThreadsBody = ({
     return (
       <CompactEmpty
         description="Hand off a problem above, or let a signal open one."
-        icon={MessagesSquareIcon}
+        icon={MessageMultiple01Icon}
         title="No threads in progress"
       >
         <Button onClick={onCompose} size="sm" variant="ghost">

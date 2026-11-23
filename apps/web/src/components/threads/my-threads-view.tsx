@@ -1,5 +1,5 @@
+import { AlertCircleIcon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlertIcon, CircleUserIcon } from "lucide-react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
@@ -106,7 +106,7 @@ export const MyThreadsView = () => {
     return (
       <EmptyState
         description="Check your connection and reload the page."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load threads"
         tone="error"
       />
@@ -116,7 +116,7 @@ export const MyThreadsView = () => {
     return (
       <EmptyState
         description="Threads you open, or are brought into, show up here."
-        icon={CircleUserIcon}
+        icon={UserCircleIcon}
         title="No threads yet"
       />
     );

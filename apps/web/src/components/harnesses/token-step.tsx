@@ -1,16 +1,17 @@
 import {
-  CircleAlertIcon,
-  ExternalLinkIcon,
-  EyeIcon,
-  EyeOffIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  AlertCircleIcon,
+  LinkSquare02Icon,
+  SecurityCheckIcon,
+  ViewIcon,
+  ViewOffSlashIcon,
+} from "@hugeicons/core-free-icons";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { toFailure } from "#/components/harnesses/connect-steps.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { StepNumber } from "#/components/harnesses/live-login-steps.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import type {
   ConnectionTestResult,
@@ -146,7 +147,7 @@ export const TokenStep = ({
         <Button asChild className="self-start" variant="secondary">
           <a href={method.keyUrl} rel="noopener noreferrer" target="_blank">
             {method.keyUrlLabel ?? "Create a token"}
-            <ExternalLinkIcon />
+            <Icon icon={LinkSquare02Icon} />
           </a>
         </Button>
       ) : null}
@@ -187,7 +188,11 @@ export const TokenStep = ({
             type="button"
             variant="ghost"
           >
-            {revealed ? <EyeOffIcon /> : <EyeIcon />}
+            {revealed ? (
+              <Icon icon={ViewOffSlashIcon} />
+            ) : (
+              <Icon icon={ViewIcon} />
+            )}
           </Button>
         </div>
         {error ? (
@@ -196,10 +201,7 @@ export const TokenStep = ({
             id={errorId}
             role="alert"
           >
-            <CircleAlertIcon
-              aria-hidden="true"
-              className="mt-px size-3 shrink-0"
-            />
+            <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
             {error}
           </p>
         ) : (
@@ -220,7 +222,7 @@ export const TokenStep = ({
           </span>
         ) : (
           <span className="text-fg-3 flex items-center gap-1.5 text-xs">
-            <ShieldCheckIcon aria-hidden="true" className="size-3" />
+            <Icon className="size-3" icon={SecurityCheckIcon} />
             Stored encrypted. Only your agents' sandboxes ever see it.
           </span>
         )}

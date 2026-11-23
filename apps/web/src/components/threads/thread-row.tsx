@@ -1,6 +1,6 @@
+import { Edit02Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { PencilLineIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
@@ -13,6 +13,7 @@ import {
 } from "#/components/thread/thread-parts.tsx";
 import { PriorityIcon } from "#/components/threads/priority.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useNow } from "#/lib/signals.ts";
 import type { AgentParticipant, AgentState } from "#/lib/thread-types.ts";
@@ -45,9 +46,10 @@ export const SourceIcon = ({
 }) => {
   if (source === "manual") {
     return (
-      <PencilLineIcon
+      <Icon
         aria-label={sourceLabel.manual}
         className="text-fg-4 shrink-0"
+        icon={Edit02Icon}
         role="img"
         style={{ width: size, height: size }}
       />

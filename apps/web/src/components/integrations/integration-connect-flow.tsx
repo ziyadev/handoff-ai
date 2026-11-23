@@ -1,18 +1,18 @@
+import {
+  AlertCircleIcon,
+  ArrowLeft02Icon,
+  ArrowRight02Icon,
+  CancelCircleIcon,
+  LinkSquare02Icon,
+  SecurityCheckIcon,
+  SquareLock01Icon,
+  Tick02Icon,
+  UserIcon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  CircleXIcon,
-  ExternalLinkIcon,
-  LockIcon,
-  ShieldCheckIcon,
-  UserIcon,
-  UsersIcon,
-} from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -22,6 +22,8 @@ import {
 } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
 import type {
   IntegrationAuthRequest,
@@ -127,7 +129,11 @@ const Stepper = ({
                   !(done || active) && "border-border-strong"
                 )}
               >
-                {done ? <CheckIcon className="size-2.5" /> : index + 1}
+                {done ? (
+                  <Icon className="size-2.5" icon={Tick02Icon} />
+                ) : (
+                  index + 1
+                )}
               </span>
               <span className={cn(!active && "max-sm:sr-only")}>
                 {labels[stage]}
@@ -146,7 +152,7 @@ const ScopeOption = ({
   value,
   checked,
   disabled,
-  icon: Icon,
+  icon,
   title,
   description,
   name,
@@ -155,7 +161,7 @@ const ScopeOption = ({
   checked: boolean;
   description: ReactNode;
   disabled?: boolean;
-  icon: typeof UsersIcon;
+  icon: AppIcon;
   name: string;
   onSelect: (value: IntegrationScope) => void;
   title: string;
@@ -183,7 +189,7 @@ const ScopeOption = ({
         value={value}
       />
       <span className="bg-surface-2 text-fg-2 grid size-8 shrink-0 place-items-center rounded-[7px] border">
-        <Icon aria-hidden="true" className="size-3.5" />
+        <Icon className="size-3.5" icon={icon} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-base font-medium">{title}</span>
@@ -252,9 +258,9 @@ const ReviewStep = ({
         <ul className="flex flex-col gap-2 rounded-lg border px-3 py-2.5">
           {integration.access.map((item) => (
             <li className="flex items-start gap-2 text-sm" key={item}>
-              <ShieldCheckIcon
-                aria-hidden="true"
+              <Icon
                 className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+                icon={SecurityCheckIcon}
               />
               {item}
             </li>
@@ -288,7 +294,7 @@ const ReviewStep = ({
               : "Only members who can manage MCP servers can share one."
           }
           disabled={!canManage}
-          icon={UsersIcon}
+          icon={UserMultipleIcon}
           name={name}
           onSelect={setScope}
           title="Everyone in the workspace"
@@ -306,7 +312,7 @@ const ReviewStep = ({
       </fieldset>
       <div className="border-divider flex items-center gap-2 border-t pt-4">
         <p className="text-fg-3 hidden min-w-0 flex-1 items-center gap-1.5 text-xs sm:flex">
-          <LockIcon aria-hidden="true" className="size-3 shrink-0" />
+          <Icon className="size-3 shrink-0" icon={SquareLock01Icon} />
           Credentials are encrypted and never shown to agents.
         </p>
         <Button
@@ -319,7 +325,7 @@ const ReviewStep = ({
         </Button>
         <Button className="max-sm:flex-1" type="submit">
           {continueLabel}
-          <ArrowRightIcon />
+          <Icon icon={ArrowRight02Icon} />
         </Button>
       </div>
     </form>
@@ -453,7 +459,7 @@ const OAuthStep = ({
           onClick={openWindow}
           variant={needsWindow ? "default" : "secondary"}
         >
-          <ExternalLinkIcon />
+          <Icon icon={LinkSquare02Icon} />
           {needsWindow ? "Open sign-in window" : "Reopen window"}
         </Button>
       </div>
@@ -510,10 +516,7 @@ const ToolsProgress = ({
     return (
       <div className="flex flex-col items-center gap-2">
         <p className="text-red flex max-w-[340px] items-start gap-1.5 text-sm">
-          <CircleAlertIcon
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0"
-          />
+          <Icon className="mt-0.5 size-3.5 shrink-0" icon={AlertCircleIcon} />
           Couldn't read its tools: {connection.toolsError}
         </p>
         <Button
@@ -547,7 +550,7 @@ const SuccessStep = ({
   return (
     <div className="flex flex-col items-center gap-4 py-4 text-center">
       <span className="text-green grid size-12 animate-[pop-check_420ms_var(--ease-spring)_both] place-items-center rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)]">
-        <CheckIcon className="size-6" strokeWidth={2.2} />
+        <Icon className="size-6" icon={Tick02Icon} />
       </span>
       <div aria-live="polite" className="flex flex-col items-center gap-2">
         <p className="text-md font-semibold tracking-[-0.01em]">
@@ -592,15 +595,15 @@ const ErrorStep = ({
   onRetry: () => void;
 }) => {
   const isCancel = failure.code === "cancelled";
-  const Icon = isCancel ? CircleXIcon : CircleAlertIcon;
+  const icon = isCancel ? CancelCircleIcon : AlertCircleIcon;
   return (
     <div
       className="flex flex-col items-center gap-3 py-6 text-center"
       role="alert"
     >
       <Icon
-        aria-hidden="true"
         className={cn("size-[22px]", isCancel ? "text-fg-4" : "text-red")}
+        icon={icon}
       />
       <div>
         <p className="text-md font-semibold tracking-[-0.01em]">
@@ -719,8 +722,6 @@ export const IntegrationConnectFlow = ({
   }, [startAuth, step]);
   const back = useCallback(() => setStep({ name: "review" }), []);
 
-  const AuthIcon = authIcon[integration.auth];
-
   const renderStep = () => {
     switch (step.name) {
       case "review":
@@ -759,7 +760,7 @@ export const IntegrationConnectFlow = ({
         size="sm"
         variant="ghost"
       >
-        <ArrowLeftIcon />
+        <Icon icon={ArrowLeft02Icon} />
         {integration.name}
       </Button>
       <div className="mt-3 flex items-center gap-3">
@@ -769,7 +770,10 @@ export const IntegrationConnectFlow = ({
             {isReconnect ? "Reconnect" : "Connect"} {integration.name}
           </SheetTitle>
           <SheetDescription className="text-fg-2 flex items-center gap-1.5 text-sm">
-            <AuthIcon aria-hidden="true" className="text-fg-3 size-3.5" />
+            <Icon
+              className="text-fg-3 size-3.5"
+              icon={authIcon[integration.auth]}
+            />
             {authLabel[integration.auth]} · {hostOf(integration.serverUrl)}
           </SheetDescription>
         </div>

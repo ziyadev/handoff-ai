@@ -3,16 +3,16 @@
 // repo filters narrow both.
 
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { useQuery } from "@tanstack/react-query";
 import {
-  CircleAlertIcon,
+  Add01Icon,
+  AlertCircleIcon,
   KanbanIcon,
-  ListIcon,
-  MessagesSquareIcon,
-  PlusIcon,
-  SearchIcon,
-  SearchXIcon,
-} from "lucide-react";
+  LeftToRightListBulletIcon,
+  MessageMultiple01Icon,
+  Search01Icon,
+  SearchRemoveIcon,
+} from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
@@ -31,6 +31,7 @@ import {
   ThreadRow,
 } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -107,7 +108,7 @@ export const NewThreadButton = ({ size }: { size?: "sm" }) => {
   return (
     <>
       <Button onClick={show} size={size}>
-        <PlusIcon />
+        <Icon icon={Add01Icon} />
         New thread
       </Button>
       <NewThreadDialog onOpenChange={setOpen} open={open} />
@@ -197,11 +198,11 @@ const ViewSwitch = ({
       value={value}
     >
       <ToggleGroupItem aria-label="Board view" value="board">
-        <KanbanIcon />
+        <Icon icon={KanbanIcon} />
         <span className="max-sm:hidden">Board</span>
       </ToggleGroupItem>
       <ToggleGroupItem aria-label="List view" value="list">
-        <ListIcon />
+        <Icon icon={LeftToRightListBulletIcon} />
         <span className="max-sm:hidden">List</span>
       </ToggleGroupItem>
     </ToggleGroup>
@@ -333,7 +334,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     body = (
       <EmptyState
         description="Check your connection and reload the page."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load threads"
         tone="error"
       />
@@ -342,7 +343,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     body = (
       <EmptyState
         description="Threads open from signals your rules match, or start one by hand."
-        icon={MessagesSquareIcon}
+        icon={MessageMultiple01Icon}
         title="No threads yet"
       >
         <NewThreadButton size="sm" />
@@ -352,7 +353,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     body = (
       <EmptyState
         description="No threads match these filters."
-        icon={SearchXIcon}
+        icon={SearchRemoveIcon}
         title="Nothing here"
       >
         <Button onClick={clearFilters} size="sm" variant="secondary">
@@ -385,9 +386,10 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 max-sm:basis-full sm:max-w-[320px]">
-          <SearchIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+            icon={Search01Icon}
           />
           <Input
             aria-label="Search threads"

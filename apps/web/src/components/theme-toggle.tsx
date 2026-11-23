@@ -1,5 +1,6 @@
-import { MoonIcon, SunIcon } from "lucide-react";
+import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -32,9 +33,9 @@ export const ThemeToggle = () => {
           variant="ghost"
         >
           {theme === "dark" ? (
-            <SunIcon className="size-4" />
+            <Icon className="size-4" icon={Sun03Icon} />
           ) : (
-            <MoonIcon className="size-4" />
+            <Icon className="size-4" icon={Moon02Icon} />
           )}
         </Button>
       </TooltipTrigger>

@@ -1,12 +1,13 @@
-import { cn } from "cn";
 import {
-  CheckIcon,
   CircleDotIcon,
   GitBranchIcon,
   GitPullRequestIcon,
-} from "lucide-react";
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { HarnessLogo } from "#/components/harnesses/harness-badges.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   HarnessDefinition,
   HarnessPreviewKind,
@@ -106,7 +107,7 @@ const ThreadPreview = ({ harness }: { harness: HarnessDefinition }) => (
         <div className="flex items-center gap-1.5">
           <span className="text-fg-3 font-mono text-[9px]">HND-42</span>
           <span className="text-st-progress inline-flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--st-progress)_12%,transparent)] px-1 text-[9px] font-medium">
-            <CircleDotIcon className="size-2.5" />
+            <Icon className="size-2.5" icon={CircleDotIcon} />
             Running
           </span>
         </div>
@@ -201,7 +202,7 @@ const PullRequestPreview = ({ harness }: { harness: HarnessDefinition }) => (
     <div className="flex h-full flex-col gap-2">
       <div className="flex items-center gap-1.5">
         <span className="text-green inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 py-px text-[9px] font-medium">
-          <GitPullRequestIcon className="size-2.5" />
+          <Icon className="size-2.5" icon={GitPullRequestIcon} />
           Open
         </span>
         <span className="text-fg-3 text-[9.5px]">#318</span>
@@ -210,7 +211,7 @@ const PullRequestPreview = ({ harness }: { harness: HarnessDefinition }) => (
         Fix race in cart total recalculation
       </p>
       <p className="text-fg-3 flex items-center gap-1 text-[9.5px]">
-        <GitBranchIcon className="size-2.5" />
+        <Icon className="size-2.5" icon={GitBranchIcon} />
         <span className="font-mono">fix/cart-race</span> → main · by{" "}
         {harness.name} via Handoff
       </p>
@@ -220,7 +221,7 @@ const PullRequestPreview = ({ harness }: { harness: HarnessDefinition }) => (
             className="border-divider flex items-center gap-1.5 border-t px-2 py-1 first:border-t-0"
             key={check}
           >
-            <CheckIcon className="text-green size-3" />
+            <Icon className="text-green size-3" icon={Tick02Icon} />
             <span className="flex-1">{check}</span>
             <span className="text-fg-3">passed</span>
           </div>

@@ -1,19 +1,20 @@
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  BellRingIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
+  ArrowTurnForwardIcon,
+  CheckmarkCircle02Icon,
   CircleDotIcon,
-  EyeIcon,
-  EyeOffIcon,
-  ForwardIcon,
+  DashedLineCircleIcon,
   HandIcon,
-  MessagesSquareIcon,
+  MessageMultiple01Icon,
+  Notification01Icon,
+  ViewIcon,
+  ViewOffSlashIcon,
   WebhookIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   Decision,
   Severity,
@@ -33,10 +34,10 @@ export const SourceGlyph = ({
   size?: number;
 }) =>
   kind === "webhook" ? (
-    <WebhookIcon
+    <Icon
       aria-hidden="true"
       className="text-fg-2"
-      strokeWidth={1.8}
+      icon={WebhookIcon}
       style={{ width: size, height: size }}
     />
   ) : (
@@ -80,11 +81,11 @@ export const SeverityBadge = ({ severity }: { severity: Severity }) => (
   </Badge>
 );
 
-const statusIcon: Record<SignalStatus, LucideIcon> = {
+const statusIcon: Record<SignalStatus, AppIcon> = {
   open: CircleDotIcon,
-  acknowledged: EyeIcon,
-  ignored: EyeOffIcon,
-  resolved: CircleCheckIcon,
+  acknowledged: ViewIcon,
+  ignored: ViewOffSlashIcon,
+  resolved: CheckmarkCircle02Icon,
 };
 
 const statusTone: Record<SignalStatus, string> = {
@@ -101,43 +102,36 @@ export const SignalStatusLabel = ({
 }: {
   className?: string;
   status: SignalStatus;
-}) => {
-  const Icon = statusIcon[status];
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 text-sm whitespace-nowrap",
-        statusTone[status],
-        className
-      )}
-    >
-      <Icon
-        aria-hidden="true"
-        className="size-3.5 shrink-0"
-        strokeWidth={1.8}
-      />
-      {statusLabel[status]}
-    </span>
-  );
-};
+}) => (
+  <span
+    className={cn(
+      "inline-flex items-center gap-1.5 text-sm whitespace-nowrap",
+      statusTone[status],
+      className
+    )}
+  >
+    <Icon className="size-3.5 shrink-0" icon={statusIcon[status]} />
+    {statusLabel[status]}
+  </span>
+);
 
-export const actionIcon: Record<RuleAction, LucideIcon> = {
-  "open-thread": MessagesSquareIcon,
-  "hand-off": ForwardIcon,
-  notify: BellRingIcon,
-  ignore: EyeOffIcon,
+export const actionIcon: Record<RuleAction, AppIcon> = {
+  "open-thread": MessageMultiple01Icon,
+  "hand-off": ArrowTurnForwardIcon,
+  notify: Notification01Icon,
+  ignore: ViewOffSlashIcon,
 };
 
 /** One line for the routing decision: the action, or why there is none. */
 export const decisionSummary = (
   decision: Decision,
   names: { routeTo?: string } = {}
-): { icon: LucideIcon; muted: boolean; text: string } => {
+): { icon: AppIcon; muted: boolean; text: string } => {
   if (decision.kind === "manual") {
     return { icon: HandIcon, muted: true, text: "Triaged by a person" };
   }
   if (decision.kind === "unmatched" || !decision.action) {
-    return { icon: CircleDashedIcon, muted: true, text: "No rule matched" };
+    return { icon: DashedLineCircleIcon, muted: true, text: "No rule matched" };
   }
   const label = actionLabel[decision.action];
   const text =
@@ -157,7 +151,7 @@ export const DecisionOutcome = ({
   decision: Decision;
   routeTo?: string;
 }) => {
-  const { icon: Icon, muted, text } = decisionSummary(decision, { routeTo });
+  const { icon, muted, text } = decisionSummary(decision, { routeTo });
   return (
     <span
       className={cn(
@@ -166,11 +160,7 @@ export const DecisionOutcome = ({
         className
       )}
     >
-      <Icon
-        aria-hidden="true"
-        className="text-fg-4 size-3.5 shrink-0"
-        strokeWidth={1.8}
-      />
+      <Icon className="text-fg-4 size-3.5 shrink-0" icon={icon} />
       <span className="truncate">{text}</span>
     </span>
   );

@@ -1,9 +1,9 @@
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import type * as React from "react";
-
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 function Dialog({
   ...props
@@ -70,7 +70,7 @@ function DialogContent({
             className="absolute top-3 right-3 grid size-6.5 place-items-center rounded-md text-fg-2 hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
             data-slot="dialog-close"
           >
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

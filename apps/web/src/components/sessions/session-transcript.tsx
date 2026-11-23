@@ -1,12 +1,12 @@
-import { cn } from "cn";
 import {
-  ChevronRightIcon,
+  ArrowRight01Icon,
+  BulbIcon,
+  Edit02Icon,
   FileTextIcon,
-  LightbulbIcon,
-  PencilIcon,
   TerminalIcon,
-  WrenchIcon,
-} from "lucide-react";
+  Wrench01Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { Markdown } from "#/components/markdown.tsx";
@@ -21,6 +21,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
 import { stripAnsi } from "#/lib/strip-ansi.ts";
 import type {
@@ -123,9 +124,9 @@ const toolIcon = (tool: string) => {
     return FileTextIcon;
   }
   if (tool === "Edit" || tool === "Write") {
-    return PencilIcon;
+    return Edit02Icon;
   }
-  return WrenchIcon;
+  return Wrench01Icon;
 };
 
 /** The call's command on one line (the full text shows when expanded). */
@@ -175,7 +176,7 @@ const ToolBlock = ({
   sessionId: string | undefined;
 }) => {
   const tone = exitTone(result?.exitCode);
-  const Icon = call ? toolIcon(call.tool) : TerminalIcon;
+  const glyph = call ? toolIcon(call.tool) : TerminalIcon;
   const expandable = Boolean(call || result);
   return (
     <Collapsible className="group/tool bg-sunken overflow-hidden rounded-lg border font-mono text-xs">
@@ -183,11 +184,16 @@ const ToolBlock = ({
         className="hover:bg-surface-2 flex h-8 w-full items-center gap-2 px-2.5 text-left outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] disabled:pointer-events-none"
         disabled={!expandable}
       >
-        <ChevronRightIcon
+        <Icon
           aria-hidden="true"
           className="text-fg-3 size-3 shrink-0 transition-transform duration-200 group-data-[state=open]/tool:rotate-90"
+          icon={ArrowRight01Icon}
         />
-        <Icon aria-hidden="true" className="text-fg-3 size-3.5 shrink-0" />
+        <Icon
+          aria-hidden="true"
+          className="text-fg-3 size-3.5 shrink-0"
+          icon={glyph}
+        />
         <span className="text-fg-2 shrink-0 font-medium">
           {call?.tool ?? "Output"}
         </span>
@@ -318,10 +324,10 @@ const TranscriptBlock = ({
   if (block.type === "thought") {
     return (
       <p className="text-fg-2 flex gap-2 text-sm leading-[1.55] italic">
-        <LightbulbIcon
+        <Icon
           aria-hidden="true"
           className="text-fg-4 mt-[3px] size-3.5 shrink-0"
-          strokeWidth={1.8}
+          icon={BulbIcon}
         />
         <span>
           <span className="sr-only">Thought: </span>

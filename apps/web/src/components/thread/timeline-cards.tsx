@@ -1,20 +1,20 @@
 import type { Capability } from "@handoff/backend/convex/permissions";
-import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
 import {
-  ArrowRightIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-  ExternalLinkIcon,
+  ArrowRight01Icon,
+  ArrowRight02Icon,
+  ArrowTurnBackwardIcon,
+  Cancel01Icon,
+  CheckmarkCircle02Icon,
   FileDiffIcon,
   FileSearchIcon,
   GitBranchIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
-  Undo2Icon,
-  XIcon,
-} from "lucide-react";
+  LinkSquare02Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -32,6 +32,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   AgentParticipant,
   ApprovalActivity,
@@ -121,7 +122,9 @@ const ResolvedApproval = ({
   if (approval.state === "superseded") {
     return (
       <span className="text-fg-3 text-xs">
-        Replaced by a newer request below
+        {approval.supersededReason === "bypass"
+          ? "Withdrawn: thread switched to Bypass permissions"
+          : "Replaced by a newer request below"}
       </span>
     );
   }
@@ -136,7 +139,7 @@ const ResolvedApproval = ({
       </Badge>
       {approval.used ? (
         <span className="text-fg-3 inline-flex items-center gap-1 text-xs">
-          <CheckIcon aria-hidden="true" className="size-3" />
+          <Icon aria-hidden="true" className="size-3" icon={Tick02Icon} />
           Used
         </span>
       ) : null}
@@ -163,9 +166,10 @@ export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
             <dt className="text-fg-3">{row.field}</dt>
             <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 [overflow-wrap:anywhere]">
               <span className="text-fg-3">{row.before}</span>
-              <ArrowRightIcon
+              <Icon
                 aria-label="becomes"
                 className="text-fg-4 size-3 shrink-0 self-center"
+                icon={ArrowRight02Icon}
               />
               <span className="text-foreground">{row.after}</span>
             </dd>
@@ -239,12 +243,12 @@ export const ApprovalCard = ({
           <>
             {canApprove ? (
               <Button onClick={approve} size="sm">
-                <CheckIcon />
+                <Icon icon={Tick02Icon} />
                 Approve
               </Button>
             ) : null}
             <Button onClick={deny} size="sm" variant="secondary">
-              <XIcon />
+              <Icon icon={Cancel01Icon} />
               Deny
             </Button>
             <span className="text-fg-3 ml-1 text-xs">
@@ -296,7 +300,7 @@ export const PullRequestCard = ({
   /** The author's session: adds "Review changes" (its workspace's Changes tab). */
   sessionId?: string;
 }) => {
-  const Icon =
+  const glyph =
     pr.state === "draft" ? GitPullRequestDraftIcon : GitPullRequestIcon;
   const noChecks = pr.checks.total === 0;
   const checks = noChecks ? NO_CHECKS_TONE : checksTone[pr.checks.state];
@@ -311,7 +315,7 @@ export const PullRequestCard = ({
         <Icon
           aria-hidden="true"
           className={cn("mt-0.5 size-4 shrink-0", prIconTone[pr.state])}
-          strokeWidth={1.8}
+          icon={glyph}
         />
         <div className="min-w-0 flex-1">
           <p className="text-base font-[450] [overflow-wrap:anywhere]">
@@ -319,7 +323,11 @@ export const PullRequestCard = ({
             <span className="text-fg-3 tabular-nums">#{pr.number}</span>
           </p>
           <p className="text-fg-3 mt-1 flex min-w-0 items-center gap-1 text-xs">
-            <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+            <Icon
+              aria-hidden="true"
+              className="size-3 shrink-0"
+              icon={GitBranchIcon}
+            />
             <span className="truncate font-mono text-[11px]">{pr.branch}</span>
           </p>
         </div>
@@ -331,7 +339,7 @@ export const PullRequestCard = ({
           <span className="text-red">−{pr.deletions}</span>
         </span>
         <span className="flex items-center gap-1 tabular-nums">
-          <FileDiffIcon aria-hidden="true" className="size-3" />
+          <Icon aria-hidden="true" className="size-3" icon={FileDiffIcon} />
           {pr.files} files
         </span>
         <span className="flex items-center gap-1.5 tabular-nums">
@@ -347,7 +355,7 @@ export const PullRequestCard = ({
           {pr.url ? (
             <Button asChild size="sm" variant="ghost">
               <a href={pr.url} rel="noopener noreferrer" target="_blank">
-                <ExternalLinkIcon />
+                <Icon icon={LinkSquare02Icon} />
                 <span className="max-sm:sr-only">View on GitHub</span>
               </a>
             </Button>
@@ -359,7 +367,7 @@ export const PullRequestCard = ({
                 search={{ tab: "changes" }}
                 to="/sessions/$sessionId"
               >
-                <FileSearchIcon />
+                <Icon icon={FileSearchIcon} />
                 Review changes
               </Link>
             </Button>
@@ -383,7 +391,11 @@ const HandoffStatus = ({
   if (recalled) {
     return (
       <span className="text-fg-3 flex items-center gap-1.5">
-        <Undo2Icon aria-hidden="true" className="size-3" />
+        <Icon
+          aria-hidden="true"
+          className="size-3"
+          icon={ArrowTurnBackwardIcon}
+        />
         Recalled · the work went back to Handoff
       </span>
     );
@@ -391,7 +403,11 @@ const HandoffStatus = ({
   if (reportedAt) {
     return (
       <span className="text-fg-3 flex items-center gap-1.5">
-        <CircleCheckIcon aria-hidden="true" className="text-green size-3" />
+        <Icon
+          aria-hidden="true"
+          className="text-green size-3"
+          icon={CheckmarkCircle02Icon}
+        />
         Reported back at <time className="tabular-nums">{reportedAt}</time>
       </span>
     );
@@ -440,10 +456,10 @@ export const HandoffCard = ({
             <ParticipantAvatar participant={from} size={20} />
             {from?.name ?? "Handoff"}
           </span>
-          <ArrowRightIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-4 size-3.5 shrink-0"
-            strokeWidth={1.8}
+            icon={ArrowRight02Icon}
           />
           <span className="sr-only">handed off to</span>
           <span className="flex items-center gap-1.5 font-semibold">
@@ -486,7 +502,7 @@ export const HandoffCard = ({
         <span className="ml-auto flex items-center gap-1 transition-opacity sm:opacity-0 sm:group-focus-within/handoff:opacity-100 sm:group-hover/handoff:opacity-100">
           {canRecall ? (
             <Button onClick={recall} size="sm" variant="ghost">
-              <Undo2Icon />
+              <Icon icon={ArrowTurnBackwardIcon} />
               Recall
             </Button>
           ) : null}
@@ -541,9 +557,10 @@ export const BriefDisclosure = ({
         size="sm"
         variant="ghost"
       >
-        <ChevronRightIcon
+        <Icon
           aria-hidden="true"
           className="transition-transform duration-200 group-data-[state=open]/brief:rotate-90"
+          icon={ArrowRight01Icon}
         />
         <span className="group-data-[state=open]/brief:hidden">Show brief</span>
         <span className="hidden group-data-[state=open]/brief:inline">
@@ -679,7 +696,11 @@ export const ReportCard = ({
         <span className="tabular-nums">{meta.join(" · ")}</span>
         {reviewed ? (
           <span className="text-fg-2 ml-auto flex items-center gap-1.5">
-            <CheckIcon aria-hidden="true" className="text-green size-3" />
+            <Icon
+              aria-hidden="true"
+              className="text-green size-3"
+              icon={Tick02Icon}
+            />
             Reviewed by
             <span className="text-foreground inline-flex items-center gap-1 font-medium">
               <ParticipantAvatar participant={to} size={14} />

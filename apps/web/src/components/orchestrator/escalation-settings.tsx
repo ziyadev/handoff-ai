@@ -1,11 +1,16 @@
+import {
+  Add01Icon,
+  Delete02Icon,
+  Edit02Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { LogoTile } from "#/components/brand/logo.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -70,7 +75,7 @@ const TriggerRow = ({
           size="icon-sm"
           variant="ghost"
         >
-          <PencilIcon />
+          <Icon icon={Edit02Icon} />
         </Button>
         <Button
           aria-label={`Delete condition: ${trigger.title}`}
@@ -79,7 +84,7 @@ const TriggerRow = ({
           size="icon-sm"
           variant="ghost"
         >
-          <Trash2Icon />
+          <Icon icon={Delete02Icon} />
         </Button>
       </span>
       <Switch
@@ -189,7 +194,7 @@ const AddConditionFooter = ({
       onClick={onStart}
       type="button"
     >
-      <PlusIcon aria-hidden="true" className="size-3.5" />
+      <Icon aria-hidden="true" className="size-3.5" icon={Add01Icon} />
       Add condition
     </button>
   );

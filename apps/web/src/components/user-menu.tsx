@@ -1,19 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftRightIcon,
-  BellIcon,
-  ChevronsUpDownIcon,
+  ComputerIcon,
+  FilterHorizontalIcon,
   KeyboardIcon,
-  LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
-  Settings2Icon,
-  SunIcon,
+  Logout01Icon,
+  Moon02Icon,
+  Notification01Icon,
+  Sun03Icon,
   SunMoonIcon,
+  UnfoldMoreIcon,
+  UserAdd01Icon,
   UserIcon,
-  UserPlusIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import type { Presence } from "#/components/entity-avatars.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -33,6 +33,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import type { ThemePreference } from "#/lib/theme.ts";
 import { useThemePreference } from "#/lib/theme.ts";
@@ -71,13 +73,13 @@ const presenceDot: Record<Presence, string> = {
 const presenceOptions: Presence[] = ["online", "away", "dnd"];
 
 const themeOptions: {
-  icon: typeof SunIcon;
+  icon: AppIcon;
   label: string;
   value: ThemePreference;
 }[] = [
-  { value: "system", label: "System", icon: MonitorIcon },
-  { value: "light", label: "Light", icon: SunIcon },
-  { value: "dark", label: "Dark", icon: MoonIcon },
+  { value: "system", label: "System", icon: ComputerIcon },
+  { value: "light", label: "Light", icon: Sun03Icon },
+  { value: "dark", label: "Dark", icon: Moon02Icon },
 ];
 
 const WorkspaceItem = ({ workspace }: { workspace: WorkspaceListItem }) => {
@@ -140,7 +142,10 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             </span>
             <span className="text-2xs text-fg-3 truncate">{user.email}</span>
           </span>
-          <ChevronsUpDownIcon className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden" />
+          <Icon
+            className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden"
+            icon={UnfoldMoreIcon}
+          />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent align="start" className="w-[260px]" side="top">
@@ -188,13 +193,13 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
           <DropdownMenuGroup>
             <DropdownMenuItem asChild>
               <Link to="/settings/profile">
-                <UserIcon />
+                <Icon icon={UserIcon} />
                 Profile
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/preferences">
-                <Settings2Icon />
+                <Icon icon={FilterHorizontalIcon} />
                 Preferences
                 <DropdownMenuShortcut>
                   <Kbd>⌘</Kbd>
@@ -204,13 +209,13 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/preferences">
-                <BellIcon />
+                <Icon icon={Notification01Icon} />
                 Notifications
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
-                <SunMoonIcon />
+                <Icon icon={SunMoonIcon} />
                 Mode
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
@@ -223,7 +228,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
                       key={option.value}
                       value={option.value}
                     >
-                      <option.icon />
+                      <Icon icon={option.icon} />
                       {option.label}
                     </DropdownMenuRadioItem>
                   ))}
@@ -231,7 +236,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <DropdownMenuItem onSelect={openShortcuts}>
-              <KeyboardIcon />
+              <Icon icon={KeyboardIcon} />
               Keyboard shortcuts
               <DropdownMenuShortcut>
                 <Kbd>?</Kbd>
@@ -243,7 +248,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
           <DropdownMenuGroup>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
-                <ArrowLeftRightIcon />
+                <Icon icon={ArrowLeftRightIcon} />
                 Switch workspace
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="w-[220px]">
@@ -255,7 +260,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             {canInvite ? (
               <DropdownMenuItem asChild>
                 <Link search={{ invite: true }} to="/settings/members">
-                  <UserPlusIcon />
+                  <Icon icon={UserAdd01Icon} />
                   Invite people
                 </Link>
               </DropdownMenuItem>
@@ -265,7 +270,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={onSignOut}>
-              <LogOutIcon />
+              <Icon icon={Logout01Icon} />
               Log out
               <DropdownMenuShortcut>
                 <Kbd>⌥</Kbd>

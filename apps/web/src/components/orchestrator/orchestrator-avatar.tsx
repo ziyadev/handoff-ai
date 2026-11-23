@@ -1,12 +1,11 @@
-import type { LucideIcon } from "lucide-react";
 import {
   DatabaseIcon,
-  FlaskConicalIcon,
-  RadarIcon,
-  RocketIcon,
-  ShieldCheckIcon,
-  WrenchIcon,
-} from "lucide-react";
+  Radar01Icon,
+  Rocket01Icon,
+  SecurityCheckIcon,
+  TestTube01Icon,
+  Wrench01Icon,
+} from "@hugeicons/core-free-icons";
 import type { AvatarSize } from "#/components/avatars/avatar-tile.tsx";
 import {
   AvatarTile,
@@ -14,18 +13,20 @@ import {
   avatarPx,
 } from "#/components/avatars/avatar-tile.tsx";
 import { LogoMark, LogoTile } from "#/components/brand/logo.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
 /** Lucide glyph for each specialist icon. The lead uses the app logo instead. */
 export const orchestratorIconMap: Record<
   Exclude<OrchestratorIcon, "logo">,
-  LucideIcon
+  AppIcon
 > = {
-  shield: ShieldCheckIcon,
-  rocket: RocketIcon,
-  flask: FlaskConicalIcon,
-  radar: RadarIcon,
-  wrench: WrenchIcon,
+  shield: SecurityCheckIcon,
+  rocket: Rocket01Icon,
+  flask: TestTube01Icon,
+  radar: Radar01Icon,
+  wrench: Wrench01Icon,
   database: DatabaseIcon,
 };
 
@@ -40,7 +41,7 @@ interface OrchestratorAvatarProps {
 }
 
 /**
- * The lead is the app logo tile. A specialist is a neutral tile with a lucide
+ * The lead is the app logo tile. A specialist is a neutral tile with an icon
  * icon (no hue), and an optional logo corner mark that says "orchestrator".
  * Agent roles use the same tile with their own colour and a harness badge
  * (`RoleAvatar`).
@@ -59,7 +60,7 @@ export function OrchestratorAvatar({
     return <LogoTile className={className} size={size} />;
   }
 
-  const Icon = orchestratorIconMap[icon === "logo" ? "shield" : icon];
+  const glyph = orchestratorIconMap[icon === "logo" ? "shield" : icon];
   const geometry = avatarGeometry(size);
 
   return (
@@ -70,7 +71,7 @@ export function OrchestratorAvatar({
       size={size}
       tileClassName="bg-surface-3 text-foreground border-border border"
     >
-      <Icon size={geometry.icon} strokeWidth={2} />
+      <Icon icon={glyph} size={geometry.icon} />
     </AvatarTile>
   );
 }

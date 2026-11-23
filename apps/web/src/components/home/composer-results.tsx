@@ -1,5 +1,5 @@
+import { CornerDownLeftIcon, SentIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CornerDownLeftIcon, SendIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { Fragment, useCallback } from "react";
 import type { PaletteItem } from "#/components/command-palette.tsx";
@@ -9,6 +9,7 @@ import {
 } from "#/components/command-palette.tsx";
 import type { MatchedGroup } from "#/components/home/composer-matches.ts";
 import { CommandFooter } from "#/components/ui/command.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 
 export const optionId = (listId: string, index: number) =>
@@ -147,7 +148,7 @@ export const ComposerResults = ({
           onActivate={onActivate}
           onSelect={onSelect}
         >
-          <SendIcon className="text-primary" />
+          <Icon className="text-primary" icon={SentIcon} />
           <span className="min-w-0 truncate">
             <span className="font-medium">{handOffLabel}:</span>{" "}
             <span className="text-fg-2">{text.trim()}</span>
@@ -155,7 +156,7 @@ export const ComposerResults = ({
           <span className="text-fg-3 ml-auto flex shrink-0 items-center gap-2 text-xs">
             <span className="max-sm:hidden">{handOffTarget}</span>
             <Kbd>
-              <CornerDownLeftIcon />
+              <Icon icon={CornerDownLeftIcon} />
             </Kbd>
           </span>
         </ResultOption>

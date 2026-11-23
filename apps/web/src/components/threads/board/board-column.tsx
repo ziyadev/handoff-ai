@@ -1,9 +1,9 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { useDroppable } from "@dnd-kit/core";
 import { api } from "@handoff/backend/convex/_generated/api";
+import { Add01Icon } from "@hugeicons/core-free-icons";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useId, useMemo, useState } from "react";
 import { StatusIcon } from "#/components/status-icon.tsx";
@@ -22,6 +22,7 @@ import {
 import type { CardActions } from "#/components/threads/board/thread-card.tsx";
 import { ThreadCard } from "#/components/threads/board/thread-card.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 
@@ -190,7 +191,7 @@ export const BoardColumn = ({
             size="icon-xs"
             variant="ghost"
           >
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
           </Button>
         ) : null}
       </header>

@@ -1,13 +1,12 @@
+import {
+  AlertCircleIcon,
+  Clock02Icon,
+  ComputerTerminal01Icon,
+  GitPullRequestIcon,
+  Pulse01Icon,
+} from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
-import {
-  CircleAlertIcon,
-  GitPullRequestIcon,
-  HistoryIcon,
-  SquareTerminalIcon,
-  ZapIcon,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import { ThreadKey } from "#/components/home/card-parts.tsx";
@@ -25,6 +24,8 @@ import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { formatUsd, PipDot } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { formatAgoAt, threadParam } from "#/lib/threads.ts";
@@ -103,25 +104,25 @@ const RowLinks = ({
             : `Open pull request #${prNumber} on GitHub`
         }
       >
-        <GitPullRequestIcon aria-hidden="true" />
+        <Icon aria-hidden="true" icon={GitPullRequestIcon} />
       </RowIconLink>
     ) : null}
     {sessionId ? (
       <RowIconLink label="Open session" sessionId={sessionId}>
-        <SquareTerminalIcon aria-hidden="true" />
+        <Icon aria-hidden="true" icon={ComputerTerminal01Icon} />
       </RowIconLink>
     ) : null}
   </>
 );
 
 const PanelMessage = ({
-  icon: Icon,
+  icon,
   title,
   description,
   tone = "default",
 }: {
   description: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   title: string;
   tone?: "default" | "error";
 }) => (
@@ -129,6 +130,7 @@ const PanelMessage = ({
     <Icon
       aria-hidden="true"
       className={cn("size-[22px]", tone === "error" ? "text-red" : "text-fg-4")}
+      icon={icon}
     />
     <p className="text-md font-semibold tracking-[-0.01em]">{title}</p>
     <p className="text-fg-2 max-w-[340px] text-sm">{description}</p>
@@ -237,14 +239,16 @@ const NowBody = ({
     return (
       <PanelMessage
         description="Check your connection; it retries on its own."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load current work"
         tone="error"
       />
     );
   }
   if (items.length === 0) {
-    return <PanelMessage description={idleText} icon={ZapIcon} title="Idle" />;
+    return (
+      <PanelMessage description={idleText} icon={Pulse01Icon} title="Idle" />
+    );
   }
   return (
     <ul className="border-divider flex flex-col border-t">
@@ -354,7 +358,7 @@ const RecentBody = ({
     return (
       <PanelMessage
         description="Check your connection; it retries on its own."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load recent work"
         tone="error"
       />
@@ -364,7 +368,7 @@ const RecentBody = ({
     return (
       <PanelMessage
         description="Finished runs show up here with their outcome, duration and cost."
-        icon={HistoryIcon}
+        icon={Clock02Icon}
         title="Nothing finished yet"
       />
     );

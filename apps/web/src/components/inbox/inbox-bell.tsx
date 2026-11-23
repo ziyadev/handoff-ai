@@ -1,15 +1,16 @@
 import { api } from "@handoff/backend/convex/_generated/api";
+import { Notification01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
-import { BellIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Popover,
   PopoverContent,
@@ -169,7 +170,7 @@ export const InboxBell = () => {
               size="icon"
               variant="ghost"
             >
-              <BellIcon className="size-4" />
+              <Icon className="size-4" icon={Notification01Icon} />
               {unread > 0 && (
                 <span className="bg-primary text-2xs text-primary-foreground ring-background absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-[3px] leading-none font-semibold tabular-nums ring-2">
                   {badgeText(unread)}

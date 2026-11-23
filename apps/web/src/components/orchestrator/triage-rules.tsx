@@ -1,20 +1,19 @@
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  ArrowDownIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  BellRingIcon,
-  EyeOffIcon,
-  ForwardIcon,
-  MessagesSquareIcon,
-  PencilIcon,
-  PlusIcon,
-  RadioTowerIcon,
-  Trash2Icon,
-  UserCheckIcon,
+  Add01Icon,
+  ArrowDown02Icon,
+  ArrowRight02Icon,
+  ArrowTurnForwardIcon,
+  ArrowUp02Icon,
+  CellularNetworkIcon,
+  Delete02Icon,
+  Edit02Icon,
+  MessageMultiple01Icon,
+  Notification01Icon,
+  UserCheck01Icon,
+  ViewOffSlashIcon,
   WebhookIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
@@ -28,6 +27,8 @@ import {
   RuleConditions,
 } from "#/components/orchestrator/rule-conditions.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -92,16 +93,16 @@ const routingActionLabel: Record<RuleAction, string> = {
 const labelFor = (mode: TriageRulesMode, action: RuleAction) =>
   mode === "routing" ? routingActionLabel[action] : actionLabel[action];
 
-const actionIcon: Record<RuleAction, LucideIcon> = {
-  "open-thread": MessagesSquareIcon,
-  ignore: EyeOffIcon,
-  notify: BellRingIcon,
-  "hand-off": ForwardIcon,
+const actionIcon: Record<RuleAction, AppIcon> = {
+  "open-thread": MessageMultiple01Icon,
+  ignore: ViewOffSlashIcon,
+  notify: Notification01Icon,
+  "hand-off": ArrowTurnForwardIcon,
 };
 
-const routingIcon: Record<RuleAction, LucideIcon> = {
+const routingIcon: Record<RuleAction, AppIcon> = {
   ...actionIcon,
-  "open-thread": UserCheckIcon,
+  "open-thread": UserCheck01Icon,
 };
 
 const isSource = (value: string): value is SignalSource =>
@@ -114,10 +115,22 @@ const ROW_ACTION =
 
 const SourceIcon = ({ source }: { source: SignalSource }) => {
   if (source === "any") {
-    return <RadioTowerIcon aria-hidden="true" className="text-fg-3 size-3.5" />;
+    return (
+      <Icon
+        aria-hidden="true"
+        className="text-fg-3 size-3.5"
+        icon={CellularNetworkIcon}
+      />
+    );
   }
   if (source === "webhook") {
-    return <WebhookIcon aria-hidden="true" className="text-fg-2 size-3.5" />;
+    return (
+      <Icon
+        aria-hidden="true"
+        className="text-fg-2 size-3.5"
+        icon={WebhookIcon}
+      />
+    );
   }
   return <IntegrationIcon name={source} size={14} />;
 };
@@ -157,7 +170,7 @@ const ActionChip = ({
   context: RuleContext;
   rule: RuleDraft;
 }) => {
-  const Icon = (context.mode === "routing" ? routingIcon : actionIcon)[
+  const actionGlyph = (context.mode === "routing" ? routingIcon : actionIcon)[
     rule.action
   ];
   const role =
@@ -170,9 +183,13 @@ const ActionChip = ({
       : undefined;
   return (
     <span className="text-fg-2 inline-flex flex-wrap items-center gap-1.5 text-xs">
-      <ArrowRightIcon aria-hidden="true" className="text-fg-4 size-3" />
+      <Icon
+        aria-hidden="true"
+        className="text-fg-4 size-3"
+        icon={ArrowRight02Icon}
+      />
       <span className="bg-background rounded-pill inline-flex h-5 items-center gap-1 border px-1.5">
-        <Icon aria-hidden="true" className="text-fg-3 size-3" />
+        <Icon className="text-fg-3 size-3" icon={actionGlyph} />
         {labelFor(context.mode, rule.action)}
       </span>
       {rule.action === "hand-off" ? <HandOffTarget target={target} /> : null}
@@ -225,7 +242,7 @@ const RuleControls = ({
         size="icon-sm"
         variant="ghost"
       >
-        <ArrowUpIcon />
+        <Icon icon={ArrowUp02Icon} />
       </Button>
       <Button
         aria-label={`Move down: ${rule.condition}`}
@@ -235,7 +252,7 @@ const RuleControls = ({
         size="icon-sm"
         variant="ghost"
       >
-        <ArrowDownIcon />
+        <Icon icon={ArrowDown02Icon} />
       </Button>
       <Button
         aria-label={`Edit rule: ${rule.condition}`}
@@ -244,7 +261,7 @@ const RuleControls = ({
         size="icon-sm"
         variant="ghost"
       >
-        <PencilIcon />
+        <Icon icon={Edit02Icon} />
       </Button>
       <Button
         aria-label={`Delete rule: ${rule.condition}`}
@@ -253,7 +270,7 @@ const RuleControls = ({
         size="icon-sm"
         variant="ghost"
       >
-        <Trash2Icon />
+        <Icon icon={Delete02Icon} />
       </Button>
     </span>
   );
@@ -722,7 +739,7 @@ const AddRuleFooter = ({
       onClick={onStart}
       type="button"
     >
-      <PlusIcon aria-hidden="true" className="size-3.5" />
+      <Icon aria-hidden="true" className="size-3.5" icon={Add01Icon} />
       Add rule
     </button>
   );

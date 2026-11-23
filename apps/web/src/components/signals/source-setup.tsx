@@ -1,10 +1,11 @@
-import { CircleAlertIcon, KeyRoundIcon } from "lucide-react";
+import { AlertCircleIcon, Key01Icon } from "@hugeicons/core-free-icons";
 import type { ChangeEvent, FocusEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "#/components/harnesses/connect-steps.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import type { SignalSourceId, SignalSourceKind } from "#/lib/signals.ts";
 import {
@@ -265,9 +266,10 @@ export const VendorSecretForm = ({
       </label>
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
-          <KeyRoundIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+            icon={Key01Icon}
           />
           <Input
             aria-invalid={error ? true : undefined}
@@ -288,9 +290,10 @@ export const VendorSecretForm = ({
       </div>
       {error ? (
         <p className="text-red flex items-start gap-1 text-xs" role="alert">
-          <CircleAlertIcon
+          <Icon
             aria-hidden="true"
             className="mt-px size-3 shrink-0"
+            icon={AlertCircleIcon}
           />
           {error}
         </p>

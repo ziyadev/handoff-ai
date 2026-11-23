@@ -1,6 +1,6 @@
 import { api } from "@handoff/backend/convex/_generated/api";
+import { Add01Icon, LinkSquare02Icon } from "@hugeicons/core-free-icons";
 import { useMutation } from "convex/react";
-import { ExternalLinkIcon, PlusIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import {
 } from "#/components/ui/alert-dialog.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useSkipConfirm } from "#/lib/confirm-delete.ts";
 import type { GithubInstallation } from "#/lib/repositories.ts";
@@ -143,7 +144,7 @@ const AccountRow = ({
               target="_blank"
             >
               Configure on GitHub
-              <ExternalLinkIcon />
+              <Icon icon={LinkSquare02Icon} />
             </a>
           </Button>
           <DisconnectButton installation={installation} />
@@ -176,7 +177,7 @@ export const GithubAccounts = ({
           size="sm"
           variant="ghost"
         >
-          {connecting ? <Spinner /> : <PlusIcon />}
+          {connecting ? <Spinner /> : <Icon icon={Add01Icon} />}
           Connect another account
         </Button>
       ) : null}

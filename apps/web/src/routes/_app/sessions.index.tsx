@@ -1,12 +1,12 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
-  CircleAlertIcon,
-  CircleDollarSignIcon,
+  AlertCircleIcon,
+  ComputerTerminal01Icon,
+  ComputerVideoIcon,
+  DollarCircleIcon,
+  HandIcon,
   HourglassIcon,
-  MonitorPlayIcon,
-  PauseIcon,
-  SquareTerminalIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
@@ -93,7 +93,7 @@ const buildStats = (sessions: SessionSummary[]): Stat[] => {
   const spend = sessions.reduce((sum, session) => sum + session.cost, 0);
   return [
     {
-      icon: MonitorPlayIcon,
+      icon: ComputerVideoIcon,
       label: "Live sessions",
       value: live,
       hint: `${inState("running")} running · ${inState("paused")} paused`,
@@ -105,14 +105,14 @@ const buildStats = (sessions: SessionSummary[]): Stat[] => {
       hint: `${idle} idle · ${waiting} waiting on a person`,
     },
     {
-      icon: PauseIcon,
+      icon: HandIcon,
       label: "Driven by a person",
       value: sessions.filter((session) => session.driver.kind === "human")
         .length,
       hint: "Take over from any session",
     },
     {
-      icon: CircleDollarSignIcon,
+      icon: DollarCircleIcon,
       label: "Spend",
       value: formatUsd(spend),
       hint: `across ${sessions.length} sessions`,
@@ -190,7 +190,7 @@ function SessionsPage() {
     list = (
       <EmptyState
         description="Check your connection and reload the page."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load sessions"
         tone="error"
       />
@@ -199,7 +199,7 @@ function SessionsPage() {
     list = (
       <EmptyState
         description={emptyCopy[tab]}
-        icon={SquareTerminalIcon}
+        icon={ComputerTerminal01Icon}
         title={`No ${active.label.toLowerCase()} sessions`}
       />
     );

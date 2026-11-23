@@ -1,7 +1,8 @@
+import { MoreHorizontalIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { MoreHorizontal } from "lucide-react";
 import { Slot } from "radix-ui";
 import type * as React from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Recipe from DESIGN.md 4.1: text-sm fg-2 crumbs, "/" separator in fg-4,
 // current crumb in foreground/medium, 8px gaps, no padding on the first crumb.
@@ -98,7 +99,7 @@ function BreadcrumbEllipsis({
       role="presentation"
       {...props}
     >
-      <MoreHorizontal className="size-3.5" />
+      <Icon className="size-3.5" icon={MoreHorizontalIcon} />
       <span className="sr-only">More</span>
     </span>
   );

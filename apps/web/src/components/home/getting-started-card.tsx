@@ -1,7 +1,7 @@
+import { CheckmarkCircle02Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { CheckIcon, CircleCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   HarnessIcon,
@@ -20,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 
 import { Skeleton } from "#/components/ui/skeleton.tsx";
@@ -44,7 +45,9 @@ const StepCheck = ({ done }: { done: boolean }) => (
         : "border-border-strong"
     )}
   >
-    {done ? <CheckIcon className="size-2.5" strokeWidth={3} /> : null}
+    {done ? (
+      <Icon className="size-2.5" icon={Tick02Icon} strokeWidth={3} />
+    ) : null}
   </span>
 );
 
@@ -128,7 +131,7 @@ export const GettingStartedCard = ({
   if (doneCount === done.length) {
     return (
       <Alert variant="ok">
-        <CircleCheckIcon />
+        <Icon icon={CheckmarkCircle02Icon} />
         <AlertDescription className="text-foreground">
           You're set up.
         </AlertDescription>

@@ -1,7 +1,8 @@
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 const TAG_MAX = 32;
 const TRAILING_COMMA = /,$/u;
@@ -31,7 +32,7 @@ const ScopeTag = ({
           onClick={remove}
           type="button"
         >
-          <XIcon aria-hidden="true" className="size-3" />
+          <Icon aria-hidden="true" className="size-3" icon={Cancel01Icon} />
         </button>
       )}
     </li>

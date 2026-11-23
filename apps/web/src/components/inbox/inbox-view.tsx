@@ -1,4 +1,4 @@
-import { CheckCheckIcon, InboxIcon } from "lucide-react";
+import { InboxIcon, TickDouble01Icon } from "@hugeicons/core-free-icons";
 import type { KeyboardEvent } from "react";
 import { useCallback } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
@@ -9,6 +9,7 @@ import { useInbox } from "#/components/inbox/use-inbox.ts";
 import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { InboxFilter } from "#/lib/inbox.ts";
 import { INBOX_PAGE_SIZE } from "#/lib/inbox.ts";
 
@@ -226,7 +227,7 @@ export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
           size="sm"
           variant="ghost"
         >
-          <CheckCheckIcon />
+          <Icon icon={TickDouble01Icon} />
           <span className="max-sm:sr-only">Mark all read</span>
         </Button>
       </div>

@@ -2,9 +2,9 @@ import {
   orchestratorDefaultMode,
   PERMISSION_MODE_INFO,
 } from "@handoff/backend/convex/threadPermissions";
+import { Add01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { PlusIcon } from "lucide-react";
 import { LogoTile } from "#/components/brand/logo.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
@@ -14,6 +14,7 @@ import {
 } from "#/components/orchestrator/orchestrator-parts.tsx";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { WorkingLine } from "#/components/teammates/working-line.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 
@@ -182,7 +183,11 @@ export const NewOrchestratorCard = ({ index }: { index: number }) => (
     style={{ animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms` }}
     to="/orchestrators"
   >
-    <PlusIcon aria-hidden="true" className="text-fg-4 size-[18px]" />
+    <Icon
+      aria-hidden="true"
+      className="text-fg-4 size-[18px]"
+      icon={Add01Icon}
+    />
     <span className="font-medium">New orchestrator</span>
     <span className="text-fg-3 max-w-[220px] text-center text-xs">
       Give a kind of work its own charter, budget and team.

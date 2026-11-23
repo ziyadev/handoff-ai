@@ -1,11 +1,16 @@
+import {
+  ArrowRight02Icon,
+  Copy01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ArrowRightIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { LogoTile } from "#/components/brand/logo.tsx";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { AuthMethodIcon } from "#/components/harnesses/harness-ui.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   HarnessAuthMethod,
   HarnessDefinition,
@@ -65,9 +70,9 @@ export const MethodStep = ({
               {method.description}
             </span>
           </span>
-          <ArrowRightIcon
-            aria-hidden="true"
+          <Icon
             className="text-fg-4 group-hover:text-fg-2 size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5"
+            icon={ArrowRight02Icon}
           />
         </button>
       ))}
@@ -148,7 +153,11 @@ export const CopyButton = ({
       size="sm"
       variant="secondary"
     >
-      {copied ? <CheckIcon className="text-green" /> : <CopyIcon />}
+      {copied ? (
+        <Icon className="text-green" icon={Tick02Icon} />
+      ) : (
+        <Icon icon={Copy01Icon} />
+      )}
       <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
     </Button>
   );

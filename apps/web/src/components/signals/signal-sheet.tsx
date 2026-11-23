@@ -2,28 +2,27 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import { SIGNAL_EVENT_DAYS } from "@handoff/backend/convex/retention";
 import { agentDisplayName } from "@handoff/backend/convex/threadModel";
+import {
+  ArrowRight02Icon,
+  Calendar03Icon,
+  Cancel01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
+  CubeIcon,
+  DashboardSpeed02Icon,
+  FolderGitIcon,
+  Layers01Icon,
+  LinkSquare02Icon,
+  MessageMultiple01Icon,
+  ServerStack01Icon,
+  Tag01Icon,
+  UndoIcon,
+  ViewIcon,
+  ViewOffSlashIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import type { LucideIcon } from "lucide-react";
-import {
-  ArrowRightIcon,
-  BoxIcon,
-  CalendarClockIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  ExternalLinkIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FolderGit2Icon,
-  GaugeIcon,
-  LayersIcon,
-  MessagesSquareIcon,
-  RotateCcwIcon,
-  ServerIcon,
-  TagIcon,
-  XIcon,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -43,6 +42,8 @@ import {
 import { MessageBody } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetClose,
@@ -83,21 +84,17 @@ import { threadParam } from "#/lib/threads.ts";
 const NO_ACTIVITY = "No activity yet";
 
 const Property = ({
-  icon: Icon,
+  icon,
   label,
   children,
 }: {
   children: ReactNode;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
 }) => (
   <>
     <dt className="text-fg-2 flex h-7.5 items-center gap-[7px]">
-      <Icon
-        aria-hidden="true"
-        className="text-fg-4 size-3.5"
-        strokeWidth={1.8}
-      />
+      <Icon className="text-fg-4 size-3.5" icon={icon} />
       {label}
     </dt>
     <dd className="flex min-h-7.5 min-w-0 items-center gap-2">{children}</dd>
@@ -321,10 +318,10 @@ const RoutingDecision = ({
         </p>
         {decision.action === "hand-off" ? (
           <p className="text-fg-2 mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-            <ArrowRightIcon
+            <Icon
               aria-hidden="true"
               className="text-fg-4 size-3.5 shrink-0"
-              strokeWidth={1.8}
+              icon={ArrowRight02Icon}
             />
             <span className="sr-only">Handed off to</span>
             <OrchestratorLink
@@ -420,26 +417,26 @@ const SignalActionBar = ({ signal }: { signal: SignalDetail }) => {
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-3">
       {status === "open" ? null : (
         <Button onClick={reopen} size="sm" variant="ghost">
-          <RotateCcwIcon />
+          <Icon icon={UndoIcon} />
           Reopen
         </Button>
       )}
       {status === "ignored" ? null : (
         <Button onClick={ignore} size="sm" variant="ghost">
-          <EyeOffIcon />
+          <Icon icon={ViewOffSlashIcon} />
           Ignore
         </Button>
       )}
       <span className="ml-auto flex gap-2">
         {status === "open" ? (
           <Button onClick={acknowledge} size="sm" variant="secondary">
-            <EyeIcon />
+            <Icon icon={ViewIcon} />
             Acknowledge
           </Button>
         ) : null}
         {status === "resolved" ? null : (
           <Button onClick={resolve} size="sm">
-            <CircleCheckIcon />
+            <Icon icon={CheckmarkCircle02Icon} />
             Resolve
           </Button>
         )}
@@ -522,7 +519,7 @@ const RelatedThread = ({
       </p>
       {canTriage ? (
         <Button disabled={opening} onClick={open} size="sm" variant="secondary">
-          <MessagesSquareIcon />
+          <Icon icon={MessageMultiple01Icon} />
           {opening ? "Opening…" : "Open thread"}
         </Button>
       ) : null}
@@ -559,7 +556,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
             size="icon-sm"
             variant="ghost"
           >
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </SheetClose>
       </div>
@@ -575,7 +572,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
         </SheetDescription>
 
         <dl className="mt-4 grid grid-cols-[112px_minmax(0,1fr)] gap-y-0.5 text-sm">
-          <Property icon={CircleCheckIcon} label="Status">
+          <Property icon={CheckmarkCircle02Icon} label="Status">
             <span className="flex flex-wrap items-baseline gap-x-2">
               <SignalStatusLabel status={signal.status} />
               {signal.deletesAt === undefined ? null : (
@@ -586,30 +583,30 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
               )}
             </span>
           </Property>
-          <Property icon={GaugeIcon} label="Severity">
+          <Property icon={DashboardSpeed02Icon} label="Severity">
             <SeverityBadge severity={signal.severity} />
           </Property>
-          <Property icon={TagIcon} label="Kind">
+          <Property icon={Tag01Icon} label="Kind">
             <span className="font-mono text-xs">{signal.kind}</span>
           </Property>
-          <Property icon={ServerIcon} label="Environment">
+          <Property icon={ServerStack01Icon} label="Environment">
             {signal.environment ?? <Empty />}
           </Property>
-          <Property icon={BoxIcon} label="Subject">
+          <Property icon={CubeIcon} label="Subject">
             {signal.subject ? (
               <span className="truncate">{signal.subject}</span>
             ) : (
               <Empty />
             )}
           </Property>
-          <Property icon={FolderGit2Icon} label="Repository">
+          <Property icon={FolderGitIcon} label="Repository">
             {signal.repo ? (
               <span className="truncate font-mono text-xs">{signal.repo}</span>
             ) : (
               <Empty />
             )}
           </Property>
-          <Property icon={LayersIcon} label="Events">
+          <Property icon={Layers01Icon} label="Events">
             <span className="tabular-nums">
               {formatCount(signal.occurrenceCount)}
             </span>
@@ -617,18 +614,18 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
               · trend: {NO_ACTIVITY.toLowerCase()}
             </span>
           </Property>
-          <Property icon={CalendarClockIcon} label="First seen">
+          <Property icon={Calendar03Icon} label="First seen">
             <span className="tabular-nums">
               {formatDateTime(signal.firstSeenAt)}
             </span>
           </Property>
-          <Property icon={ClockIcon} label="Last seen">
+          <Property icon={Clock01Icon} label="Last seen">
             <span className="tabular-nums">
               {formatDateTime(signal.lastSeenAt)}
             </span>
           </Property>
           {signal.url ? (
-            <Property icon={ExternalLinkIcon} label="Link">
+            <Property icon={LinkSquare02Icon} label="Link">
               <a
                 className="text-brand truncate underline-offset-3 hover:underline"
                 href={signal.url}

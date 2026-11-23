@@ -1,16 +1,16 @@
-import { Link } from "@tanstack/react-router";
 import {
+  ComputerPhoneSyncIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   HandIcon,
-  MessagesSquareIcon,
-  MonitorSmartphoneIcon,
+  MessageMultiple01Icon,
   MoreHorizontalIcon,
   PauseIcon,
   PlayIcon,
-  SquareIcon,
-  Undo2Icon,
-} from "lucide-react";
+  StopIcon,
+  Undo03Icon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import {
@@ -43,6 +43,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -75,7 +76,7 @@ const HandBackButton = ({
 }) => {
   const button = (
     <Button onClick={onHandBack} size="sm" variant="secondary">
-      <Undo2Icon />
+      <Icon icon={Undo03Icon} />
       Hand back
     </Button>
   );
@@ -136,7 +137,7 @@ export const DriveControl = ({
   }
   return (
     <Button onClick={onTakeOver} size="sm">
-      <HandIcon />
+      <Icon icon={HandIcon} />
       Take over
     </Button>
   );
@@ -154,7 +155,7 @@ const PullRequestChip = ({ pr }: { pr: SessionSummary["pr"] }) => {
         rel="noopener noreferrer"
         target="_blank"
       >
-        <GitPullRequestIcon aria-hidden="true" />
+        <Icon aria-hidden="true" icon={GitPullRequestIcon} />
         <span className="tabular-nums">#{pr.number}</span>
       </a>
     </Badge>
@@ -185,7 +186,7 @@ const WorkspaceMenu = ({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button aria-label="More actions" size="icon-sm" variant="ghost">
-            <MoreHorizontalIcon />
+            <Icon icon={MoreHorizontalIcon} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[220px]">
@@ -195,7 +196,7 @@ const WorkspaceMenu = ({
               search={{ session: session.agentKey }}
               to="/threads/$threadId"
             >
-              <MessagesSquareIcon />
+              <Icon icon={MessageMultiple01Icon} />
               Open thread
               <span className="text-fg-3 ml-auto font-mono text-[11px]">
                 {session.thread.key}
@@ -209,7 +210,7 @@ const WorkspaceMenu = ({
               onSelect={continueInClaude.start}
               title={remote.running ? BUSY_REASON : undefined}
             >
-              <MonitorSmartphoneIcon />
+              <Icon icon={ComputerPhoneSyncIcon} />
               Continue in Claude
             </DropdownMenuItem>
           ) : null}
@@ -219,7 +220,11 @@ const WorkspaceMenu = ({
               onSelect={power.toggle}
               title={remoteLocked ? REMOTE_LOCK_REASON : undefined}
             >
-              {control === "pause" ? <PauseIcon /> : <PlayIcon />}
+              {control === "pause" ? (
+                <Icon icon={PauseIcon} />
+              ) : (
+                <Icon icon={PlayIcon} />
+              )}
               {control === "pause" ? "Pause session" : "Start worker"}
             </DropdownMenuItem>
           ) : null}
@@ -228,7 +233,7 @@ const WorkspaceMenu = ({
             onSelect={askToStop}
             variant="destructive"
           >
-            <SquareIcon />
+            <Icon icon={StopIcon} />
             Stop session
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -283,7 +288,11 @@ export const WorkspaceHeader = ({
       <SessionSwitcher session={session} siblings={siblings} />
       {session.branch ? (
         <span className="text-fg-3 max-wide:hidden flex min-w-0 items-center gap-1">
-          <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+          <Icon
+            aria-hidden="true"
+            className="size-3 shrink-0"
+            icon={GitBranchIcon}
+          />
           <span className="sr-only">Branch </span>
           <span className="truncate font-mono text-[11px]">
             {session.branch}

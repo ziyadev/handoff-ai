@@ -1,15 +1,15 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import {
+  AlertCircleIcon,
+  LinkSquare02Icon,
+  Search01Icon,
+  SquareLock01Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useAction } from "convex/react";
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  ExternalLinkIcon,
-  LockIcon,
-  SearchIcon,
-} from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -29,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { AvailableAccount, AvailableRepo } from "#/lib/repositories.ts";
@@ -87,7 +88,9 @@ const RepoOption = ({
             repo.added && "opacity-45"
           )}
         >
-          {checked ? <CheckIcon className="size-2.5" strokeWidth={3} /> : null}
+          {checked ? (
+            <Icon className="size-2.5" icon={Tick02Icon} strokeWidth={3} />
+          ) : null}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5 truncate text-base font-[450]">
@@ -95,9 +98,10 @@ const RepoOption = ({
               <RepoName name={repo.name} owner={repo.owner} />
             </span>
             {repo.private ? (
-              <LockIcon
+              <Icon
                 aria-label="Private"
                 className="text-fg-4 size-3 shrink-0"
+                icon={SquareLock01Icon}
               />
             ) : null}
           </span>
@@ -145,7 +149,7 @@ const AccountGroup = ({
     </h3>
     {account.error ? (
       <p className="text-red flex items-start gap-1 text-xs" role="alert">
-        <CircleAlertIcon aria-hidden="true" className="mt-px size-3 shrink-0" />
+        <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
         {account.error}
       </p>
     ) : null}
@@ -207,7 +211,7 @@ const ManageLinks = ({ accounts }: { accounts: AvailableAccount[] }) => {
           target="_blank"
         >
           Configure access on GitHub
-          <ExternalLinkIcon aria-hidden="true" className="size-3" />
+          <Icon className="size-3" icon={LinkSquare02Icon} />
         </a>
       </p>
     );
@@ -224,7 +228,7 @@ const ManageLinks = ({ accounts }: { accounts: AvailableAccount[] }) => {
           target="_blank"
         >
           {account.accountLogin}
-          <ExternalLinkIcon aria-hidden="true" className="size-3" />
+          <Icon className="size-3" icon={LinkSquare02Icon} />
         </a>
       ))}
     </p>
@@ -335,7 +339,7 @@ const RepoPicker = ({ onClose, onConnectAnother, connecting }: PickerProps) => {
             available.error,
             "Couldn't load your GitHub repositories."
           )}
-          icon={CircleAlertIcon}
+          icon={AlertCircleIcon}
           title="Couldn't reach GitHub"
           tone="error"
         >
@@ -349,7 +353,7 @@ const RepoPicker = ({ onClose, onConnectAnother, connecting }: PickerProps) => {
       return (
         <EmptyState
           description="Connect a GitHub account to pick repositories."
-          icon={SearchIcon}
+          icon={Search01Icon}
           title="No GitHub accounts"
         />
       );
@@ -380,9 +384,9 @@ const RepoPicker = ({ onClose, onConnectAnother, connecting }: PickerProps) => {
       </DialogHeader>
       <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto px-4 py-3.5">
         <div className="relative">
-          <SearchIcon
-            aria-hidden="true"
+          <Icon
             className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+            icon={Search01Icon}
           />
           <Input
             aria-label="Filter repositories"

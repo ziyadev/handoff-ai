@@ -2,10 +2,10 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
+import { AtIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
-import { AtSignIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent, Ref } from "react";
 import {
   useCallback,
@@ -37,6 +37,7 @@ import {
   agentPipTone,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   AgentParticipant,
   HumanParticipant,
@@ -586,7 +587,7 @@ export const ThreadComposer = ({
             label="Mention an agent (@)"
             onClick={startMention}
           >
-            <AtSignIcon className="size-4" />
+            <Icon className="size-4" icon={AtIcon} />
           </ComposerToolButton>
         </>
       }

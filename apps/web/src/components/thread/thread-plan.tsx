@@ -1,5 +1,9 @@
+import {
+  ArrowRight01Icon,
+  CheckListIcon,
+  UserIcon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ChevronRightIcon, ListChecksIcon, UserIcon } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -15,6 +19,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -122,7 +127,7 @@ const UnassignedAvatar = () => (
     aria-hidden="true"
     className="border-border-strong text-fg-4 grid size-5 shrink-0 place-items-center rounded-full border-[1.3px] border-dashed"
   >
-    <UserIcon className="size-[11px]" strokeWidth={1.8} />
+    <Icon className="size-[11px]" icon={UserIcon} />
   </span>
 );
 
@@ -261,16 +266,18 @@ const OwnerStack = ({ owners }: { owners: StackOwner[] }) => {
       aria-hidden="true"
       className="inline-flex items-center [&>*+*]:-ml-[5px]"
     >
-      {shown.map((owner) => (
+      {shown.map((owner, index) => (
         <span
-          className="inline-flex rounded-md shadow-[0_0_0_1.5px_var(--card)]"
+          className="relative inline-flex rounded-md shadow-[0_0_0_1.5px_var(--card)]"
           key={owner.key}
+          // Earlier avatars sit above later ones so their corner badges aren't covered.
+          style={{ zIndex: shown.length - index + 1 }}
         >
           {owner.node}
         </span>
       ))}
       {extra > 0 ? (
-        <span className="bg-surface-3 text-fg-2 grid size-5 place-items-center rounded-full text-[10px] font-semibold shadow-[0_0_0_1.5px_var(--card)]">
+        <span className="bg-surface-3 text-fg-2 relative z-[1] grid size-5 place-items-center rounded-full text-[10px] font-semibold shadow-[0_0_0_1.5px_var(--card)]">
           +{extra}
         </span>
       ) : null}
@@ -411,10 +418,10 @@ export const ThreadPlan = ({
               className="hover:bg-surface-2 flex h-9 min-w-0 flex-1 items-center gap-2.5 px-3.5 text-left transition-colors"
               type="button"
             >
-              <ListChecksIcon
+              <Icon
                 aria-hidden="true"
                 className="text-fg-3 size-3.5"
-                strokeWidth={1.8}
+                icon={CheckListIcon}
               />
               <span className="text-sm font-semibold">Plan</span>
               {open ? (
@@ -450,13 +457,13 @@ export const ThreadPlan = ({
                   </span>
                 </>
               ) : null}
-              <ChevronRightIcon
+              <Icon
                 aria-hidden="true"
                 className={cn(
                   "text-fg-3 size-3.5 transition-transform",
                   open && "rotate-90"
                 )}
-                strokeWidth={1.8}
+                icon={ArrowRight01Icon}
               />
             </button>
           </CollapsibleTrigger>

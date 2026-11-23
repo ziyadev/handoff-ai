@@ -3,8 +3,8 @@ import {
   THREAD_PRIORITIES,
   THREAD_PRIORITY_LABELS,
 } from "@handoff/backend/convex/threadModel";
+import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ChevronDownIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { useCallback } from "react";
 import {
@@ -15,6 +15,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Thread priority (Linear's scale, docs/plans/multica-learnings.md 1.2): the
 // DESIGN.md 6 `PriorityIcon` glyph and the pickers that set it.
@@ -208,12 +209,13 @@ export const PriorityPicker = ({
             priority={value}
           />
           {shown}
-          <ChevronDownIcon
+          <Icon
             aria-hidden="true"
             className={cn(
               "size-3 shrink-0",
               variant === "pill" ? "text-fg-3" : "text-fg-4"
             )}
+            icon={ArrowDown01Icon}
           />
         </button>
       </DropdownMenuTrigger>

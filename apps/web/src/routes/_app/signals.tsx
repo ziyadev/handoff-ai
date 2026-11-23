@@ -2,16 +2,16 @@ import {
   SEVERITIES,
   SIGNAL_SOURCE_KINDS,
 } from "@handoff/backend/convex/signalModel";
+import {
+  CellularNetworkIcon,
+  CircleDotIcon,
+  ConnectIcon,
+  DashedLineCircleIcon,
+  HourglassIcon,
+  SearchRemoveIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import {
-  CircleDashedIcon,
-  CircleDotIcon,
-  HourglassIcon,
-  PlugZapIcon,
-  RadioTowerIcon,
-  SearchXIcon,
-} from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
@@ -71,7 +71,7 @@ const buildStats = (stats: SignalStats | undefined): Stat[] => {
     return [
       { icon: CircleDotIcon, label: "Open", value: "–", hint: " " },
       {
-        icon: CircleDashedIcon,
+        icon: DashedLineCircleIcon,
         label: "No rule matched",
         value: "–",
         hint: " ",
@@ -82,7 +82,7 @@ const buildStats = (stats: SignalStats | undefined): Stat[] => {
         value: "–",
         hint: " ",
       },
-      { icon: PlugZapIcon, label: "Sources", value: "–", hint: " " },
+      { icon: ConnectIcon, label: "Sources", value: "–", hint: " " },
     ];
   }
   const urgent = stats.openBySeverity.critical + stats.openBySeverity.high;
@@ -96,7 +96,7 @@ const buildStats = (stats: SignalStats | undefined): Stat[] => {
       hintTone: urgent > 0 ? "red" : "green",
     },
     {
-      icon: CircleDashedIcon,
+      icon: DashedLineCircleIcon,
       label: "No rule matched",
       value: countText(stats.unmatchedOpen, stats.capped),
       hint: "Open and left for you",
@@ -108,7 +108,7 @@ const buildStats = (stats: SignalStats | undefined): Stat[] => {
       hint: "For the orchestrator runtime",
     },
     {
-      icon: PlugZapIcon,
+      icon: ConnectIcon,
       label: "Sources",
       value: sources.active,
       hint:
@@ -168,7 +168,7 @@ const SignalFeed = ({
       return (
         <EmptyState
           description="No signals match these filters."
-          icon={SearchXIcon}
+          icon={SearchRemoveIcon}
           title="Nothing here"
         >
           <Button onClick={clearFilters} size="sm" variant="secondary">
@@ -185,7 +185,7 @@ const SignalFeed = ({
               ? "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive."
               : "Your sources are connected. Signals show up here the moment an event arrives."
           }
-          icon={RadioTowerIcon}
+          icon={CellularNetworkIcon}
           title="No signals yet"
         >
           <Button onClick={onAddSource} size="sm" variant="secondary">

@@ -1,14 +1,13 @@
+import {
+  ArrowRight01Icon,
+  CheckmarkCircle02Icon,
+  ComputerIcon,
+  Moon02Icon,
+  Sun03Icon,
+  UndoIcon,
+} from "@hugeicons/core-free-icons";
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
-import {
-  ChevronRightIcon,
-  CircleCheckIcon,
-  MonitorIcon,
-  MoonIcon,
-  RotateCcwIcon,
-  SunIcon,
-} from "lucide-react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
@@ -25,6 +24,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Select,
   SelectContent,
@@ -143,7 +144,7 @@ const ThemeCard = ({
     },
     [onSelect, preset.id]
   );
-  const ModeIcon = darkOnly ? MoonIcon : SunIcon;
+  const modeIcon = darkOnly ? Moon02Icon : Sun03Icon;
   return (
     <label
       className={cn(
@@ -162,12 +163,13 @@ const ThemeCard = ({
       />
       <ThemePreview mode={darkOnly ? "dark" : mode} preset={preset} />
       <span className="flex items-center gap-1.5 px-0.5 text-sm font-medium">
-        <ModeIcon aria-hidden className="text-fg-3 size-3.5" />
+        <Icon aria-hidden className="text-fg-3 size-3.5" icon={modeIcon} />
         {preset.name}
         {selected ? (
-          <CircleCheckIcon
+          <Icon
             aria-hidden
             className="text-primary ml-auto size-[15px]"
+            icon={CheckmarkCircle02Icon}
           />
         ) : null}
       </span>
@@ -180,13 +182,13 @@ const ThemeCard = ({
 };
 
 const modeOptions: {
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: ThemePreference;
 }[] = [
-  { value: "light", label: "Light", icon: SunIcon },
-  { value: "dark", label: "Dark", icon: MoonIcon },
-  { value: "system", label: "System", icon: MonitorIcon },
+  { value: "light", label: "Light", icon: Sun03Icon },
+  { value: "dark", label: "Dark", icon: Moon02Icon },
+  { value: "system", label: "System", icon: ComputerIcon },
 ];
 
 const densityLabel: Record<Density, string> = {
@@ -255,7 +257,7 @@ const ResetButton = ({
     size="xs"
     variant="ghost"
   >
-    <RotateCcwIcon />
+    <Icon icon={UndoIcon} />
     Reset
   </Button>
 );
@@ -438,7 +440,7 @@ function AppearancePage() {
           >
             {modeOptions.map((option) => (
               <ToggleGroupItem key={option.value} value={option.value}>
-                <option.icon />
+                <Icon icon={option.icon} />
                 {option.label}
               </ToggleGroupItem>
             ))}
@@ -449,7 +451,10 @@ function AppearancePage() {
       <Collapsible className="group/customize mt-7" defaultOpen={overridden}>
         <div className="flex items-center gap-3 border-b pb-2">
           <CollapsibleTrigger className="hover:text-foreground flex items-center gap-1.5 text-base font-semibold">
-            <ChevronRightIcon className="text-fg-3 size-4 transition-transform group-data-[state=open]/customize:rotate-90" />
+            <Icon
+              className="text-fg-3 size-4 transition-transform group-data-[state=open]/customize:rotate-90"
+              icon={ArrowRight01Icon}
+            />
             Customize this theme
           </CollapsibleTrigger>
           {overridden ? (

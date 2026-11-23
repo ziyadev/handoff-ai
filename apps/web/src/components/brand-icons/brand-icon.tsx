@@ -1,5 +1,5 @@
+import { BotIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { BrandGlyph } from "#/components/brand-icons/glyphs.tsx";
 import {
@@ -8,6 +8,7 @@ import {
   integrationGlyphs,
   providerGlyphs,
 } from "#/components/brand-icons/glyphs.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 export type ProviderId = keyof typeof providerGlyphs;
 export type HarnessId = keyof typeof harnessGlyphs | "custom";
@@ -121,7 +122,10 @@ export const HarnessIcon = ({ harness, ...rest }: HarnessIconProps) => {
     const size = rest.size ?? DEFAULT_SIZE;
     return (
       <Fallback name={harness} {...rest}>
-        <BotIcon style={{ width: size * 0.7, height: size * 0.7 }} />
+        <Icon
+          icon={BotIcon}
+          style={{ width: size * 0.7, height: size * 0.7 }}
+        />
       </Fallback>
     );
   }

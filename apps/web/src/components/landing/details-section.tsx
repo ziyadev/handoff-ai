@@ -1,20 +1,21 @@
-import type { LucideIcon } from "lucide-react";
 import {
+  ChipIcon,
   CommandIcon,
-  CpuIcon,
+  ComputerTerminal01Icon,
   GitPullRequestIcon,
-  PlugIcon,
-  SquareTerminalIcon,
-  UsersIcon,
-} from "lucide-react";
+  Plug01Icon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
 import { harnessList } from "#/components/landing/landing-data.ts";
 import { Section, SectionHeader } from "#/components/landing/section.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 
 interface Detail {
   body: ReactNode;
-  icon: LucideIcon;
+  icon: AppIcon;
   title: string;
 }
 
@@ -25,22 +26,22 @@ const DETAILS: Detail[] = [
     body: "No second diff viewer to learn. Pull requests open on GitHub and link back to their thread.",
   },
   {
-    icon: SquareTerminalIcon,
+    icon: ComputerTerminal01Icon,
     title: "Sandboxed sessions",
     body: "Every agent runs in its own container. Open any session to watch its terminal live.",
   },
   {
-    icon: CpuIcon,
+    icon: ChipIcon,
     title: "Your harnesses",
     body: `Connect ${harnessList("or")} once. Each agent role picks the one it runs on.`,
   },
   {
-    icon: PlugIcon,
+    icon: Plug01Icon,
     title: "Scoped MCPs",
     body: "Grant MCP servers to the roles that need them, not to every agent.",
   },
   {
-    icon: UsersIcon,
+    icon: UserMultipleIcon,
     title: "Your team, too",
     body: "Invite people to the workspace with roles and permissions. Threads show who asked and who is working.",
   },
@@ -69,11 +70,7 @@ export const DetailsSection = () => (
           className="bg-card flex flex-col gap-1.5 rounded-xl border p-4"
           key={detail.title}
         >
-          <detail.icon
-            aria-hidden="true"
-            className="text-fg-3 size-4"
-            strokeWidth={1.8}
-          />
+          <Icon className="text-fg-3 size-4" icon={detail.icon} />
           <h3 className="mt-1.5 text-base font-semibold">{detail.title}</h3>
           <p className="text-fg-2 text-sm leading-[1.5] text-pretty">
             {detail.body}

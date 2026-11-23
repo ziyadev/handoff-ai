@@ -1,12 +1,12 @@
 import {
-  ActivityIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  CoinsIcon,
+  Alert02Icon,
+  CheckmarkCircle02Icon,
+  DollarCircleIcon,
   PlayIcon,
-  RefreshCwIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  Pulse01Icon,
+  ReloadIcon,
+  Timer02Icon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -26,6 +26,7 @@ import {
 } from "#/components/ui/alert.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import type {
   ConnectionTestResult,
@@ -56,17 +57,17 @@ const UsageStrip = ({ usage }: { usage: HarnessUsage }) => {
   const cells = [
     { icon: PlayIcon, label: "Runs", value: String(usage.runs7d) },
     {
-      icon: ClockIcon,
+      icon: Timer02Icon,
       label: "Agent time",
       value: `${Math.floor(usage.minutes7d / 60)}h ${usage.minutes7d % 60}m`,
     },
     {
-      icon: CircleCheckIcon,
+      icon: CheckmarkCircle02Icon,
       label: "Success",
       value: `${Math.round(usage.successRate * PERCENT)}%`,
     },
     {
-      icon: CoinsIcon,
+      icon: DollarCircleIcon,
       label: "Spend",
       value: `$${usage.spendUsd7d.toFixed(2)}`,
     },
@@ -78,10 +79,10 @@ const UsageStrip = ({ usage }: { usage: HarnessUsage }) => {
         <Badge className="ml-auto">Sample data</Badge>
       </div>
       <dl className="bg-border grid grid-cols-4 gap-px overflow-hidden rounded-lg border max-sm:grid-cols-2">
-        {cells.map(({ icon: Icon, label, value }) => (
+        {cells.map(({ icon, label, value }) => (
           <div className="bg-card flex flex-col gap-1 px-3 py-2.5" key={label}>
             <dt className="text-fg-2 flex items-center gap-1.5 text-xs">
-              <Icon aria-hidden="true" className="text-fg-3 size-3" />
+              <Icon className="text-fg-3 size-3" icon={icon} />
               {label}
             </dt>
             <dd className="text-lg font-semibold tracking-[-0.02em] tabular-nums">
@@ -123,7 +124,7 @@ const TestResult = ({ result }: { result: ConnectionTestResult }) => {
   if (result.ok) {
     return (
       <dd className="flex h-7.5 min-w-0 items-center gap-1.5">
-        <CircleCheckIcon aria-hidden="true" className="text-green size-3.5" />
+        <Icon className="text-green size-3.5" icon={CheckmarkCircle02Icon} />
         <span className="shrink-0">
           Passed{duration ? ` in ${duration}` : ""}
         </span>
@@ -138,10 +139,7 @@ const TestResult = ({ result }: { result: ConnectionTestResult }) => {
   const message = result.error?.message ?? "The test prompt failed.";
   return (
     <dd className="flex min-h-7.5 min-w-0 items-center gap-1.5">
-      <TriangleAlertIcon
-        aria-hidden="true"
-        className="text-red size-3.5 shrink-0"
-      />
+      <Icon className="text-red size-3.5 shrink-0" icon={Alert02Icon} />
       <span className="line-clamp-2" title={message}>
         {message}
       </span>
@@ -218,7 +216,7 @@ export const ConnectedPanel = ({
     >
       {expired ? (
         <Alert className="rounded-none" variant="warn">
-          <TriangleAlertIcon />
+          <Icon icon={Alert02Icon} />
           <AlertDescription className="text-foreground">
             Authorization expired. Runs on {harness.name} are paused.
           </AlertDescription>
@@ -282,7 +280,7 @@ export const ConnectedPanel = ({
         ) : null}
         <dt className="text-fg-2 flex h-7.5 items-center">Last checked</dt>
         <dd className="text-fg-2 flex h-7.5 items-center gap-1.5">
-          <ActivityIcon aria-hidden="true" className="text-fg-4 size-3" />
+          <Icon className="text-fg-4 size-3" icon={Pulse01Icon} />
           {formatRelative(connection.lastCheckedAt)}
         </dd>
         {lastTest ? (
@@ -302,11 +300,11 @@ export const ConnectedPanel = ({
       ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t px-3.5 py-3">
         <Button disabled={testing} onClick={test} variant="secondary">
-          {testing ? <Spinner /> : <ActivityIcon />}
+          {testing ? <Spinner /> : <Icon icon={Pulse01Icon} />}
           {testing ? "Testing…" : "Test connection"}
         </Button>
         <Button onClick={onReconnect} variant="secondary">
-          <RefreshCwIcon />
+          <Icon icon={ReloadIcon} />
           Reconnect
         </Button>
         <span className="ml-auto max-sm:ml-0">

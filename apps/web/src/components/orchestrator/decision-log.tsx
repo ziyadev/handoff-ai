@@ -1,18 +1,19 @@
-import { Link } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
 import {
-  BellRingIcon,
-  ClipboardCheckIcon,
-  EyeOffIcon,
-  ForwardIcon,
+  ArrowTurnForwardIcon,
   GitMergeIcon,
   GitPullRequestIcon,
-  MessageSquarePlusIcon,
-  NotebookPenIcon,
-  SendIcon,
-  ShieldQuestionIcon,
-} from "lucide-react";
+  MessageAdd01Icon,
+  NoteEditIcon,
+  Notification01Icon,
+  SecurityCheckIcon,
+  SentIcon,
+  TaskDone01Icon,
+  ViewOffSlashIcon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   Decision,
   DecisionKind,
@@ -21,17 +22,17 @@ import type {
 import { formatAgo, formatDateTime } from "#/lib/signals.ts";
 import { threadParam } from "#/lib/threads.ts";
 
-const kindIcon: Record<DecisionKind, LucideIcon> = {
-  opened: MessageSquarePlusIcon,
-  delegated: SendIcon,
-  "handed-off": ForwardIcon,
-  reported: ClipboardCheckIcon,
-  approval: ShieldQuestionIcon,
+const kindIcon: Record<DecisionKind, AppIcon> = {
+  opened: MessageAdd01Icon,
+  delegated: SentIcon,
+  "handed-off": ArrowTurnForwardIcon,
+  reported: TaskDone01Icon,
+  approval: SecurityCheckIcon,
   pr: GitPullRequestIcon,
   merged: GitMergeIcon,
-  escalated: BellRingIcon,
-  ignored: EyeOffIcon,
-  noted: NotebookPenIcon,
+  escalated: Notification01Icon,
+  ignored: ViewOffSlashIcon,
+  noted: NoteEditIcon,
 };
 
 const kindLabel: Record<DecisionKind, string> = {
@@ -90,56 +91,53 @@ const DecisionItem = ({
 }: {
   decision: Decision;
   now: number;
-}) => {
-  const Icon = kindIcon[decision.kind];
-  return (
-    <li className="[&:not(:last-child)]:before:bg-border relative flex gap-2.5 py-2.5 [&:not(:last-child)]:before:absolute [&:not(:last-child)]:before:top-[34px] [&:not(:last-child)]:before:bottom-0 [&:not(:last-child)]:before:left-[11px] [&:not(:last-child)]:before:w-px">
-      <span
-        className="bg-background text-fg-3 grid size-[22px] shrink-0 place-items-center rounded-full border"
-        title={kindLabel[decision.kind]}
-      >
-        <Icon aria-hidden="true" className="size-3" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm">
-          <span className="sr-only">{kindLabel[decision.kind]}: </span>
-          {decision.prUrl ? (
-            <a
-              className="font-medium underline-offset-3 hover:underline"
-              href={decision.prUrl}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              {decision.summary}
-            </a>
-          ) : (
-            <span className="font-medium">{decision.summary}</span>
-          )}
-        </p>
-        {decision.detail ? (
-          <p className="text-fg-2 mt-0.5 text-xs leading-normal break-words">
-            {decision.detail}
-          </p>
-        ) : null}
-        <p className="text-fg-3 mt-1 flex flex-wrap items-center gap-2 text-xs">
-          <DecisionLinks decision={decision} />
-          <time
-            className="tabular-nums"
-            dateTime={new Date(decision.at).toISOString()}
-            title={formatDateTime(decision.at)}
+}) => (
+  <li className="[&:not(:last-child)]:before:bg-border relative flex gap-2.5 py-2.5 [&:not(:last-child)]:before:absolute [&:not(:last-child)]:before:top-[34px] [&:not(:last-child)]:before:bottom-0 [&:not(:last-child)]:before:left-[11px] [&:not(:last-child)]:before:w-px">
+    <span
+      className="bg-background text-fg-3 grid size-[22px] shrink-0 place-items-center rounded-full border"
+      title={kindLabel[decision.kind]}
+    >
+      <Icon className="size-3" icon={kindIcon[decision.kind]} />
+    </span>
+    <div className="min-w-0 flex-1">
+      <p className="text-sm">
+        <span className="sr-only">{kindLabel[decision.kind]}: </span>
+        {decision.prUrl ? (
+          <a
+            className="font-medium underline-offset-3 hover:underline"
+            href={decision.prUrl}
+            rel="noopener noreferrer"
+            target="_blank"
           >
-            {formatAgo(decision.at, now)}
-          </time>
-          {decision.outcome ? (
-            <Badge variant={toneVariant[decision.outcome.tone]}>
-              {decision.outcome.label}
-            </Badge>
-          ) : null}
+            {decision.summary}
+          </a>
+        ) : (
+          <span className="font-medium">{decision.summary}</span>
+        )}
+      </p>
+      {decision.detail ? (
+        <p className="text-fg-2 mt-0.5 text-xs leading-normal break-words">
+          {decision.detail}
         </p>
-      </div>
-    </li>
-  );
-};
+      ) : null}
+      <p className="text-fg-3 mt-1 flex flex-wrap items-center gap-2 text-xs">
+        <DecisionLinks decision={decision} />
+        <time
+          className="tabular-nums"
+          dateTime={new Date(decision.at).toISOString()}
+          title={formatDateTime(decision.at)}
+        >
+          {formatAgo(decision.at, now)}
+        </time>
+        {decision.outcome ? (
+          <Badge variant={toneVariant[decision.outcome.tone]}>
+            {decision.outcome.label}
+          </Badge>
+        ) : null}
+      </p>
+    </div>
+  </li>
+);
 
 export const DecisionLog = ({
   decisions,

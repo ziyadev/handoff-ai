@@ -1,5 +1,5 @@
+import { BotIcon, Edit02Icon, ViewIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BotIcon, EyeIcon, PencilIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
@@ -20,6 +20,7 @@ import {
   WorkingBadge,
 } from "#/components/teammates/teammate-header.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { seo } from "#/lib/seo.ts";
 import {
@@ -126,7 +127,11 @@ const RoleTeammate = ({
               label={`Hand off work; ${owner?.name ?? "the lead"} delegates to ${role.name}`}
             />
             <Button onClick={openEditor} variant="secondary">
-              {canManage ? <PencilIcon /> : <EyeIcon />}
+              {canManage ? (
+                <Icon icon={Edit02Icon} />
+              ) : (
+                <Icon icon={ViewIcon} />
+              )}
               {canManage ? "Edit role" : "View settings"}
             </Button>
           </>

@@ -1,15 +1,16 @@
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  ChartNoAxesColumnIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CoinsIcon,
+  AlertCircleIcon,
+  Analytics01Icon,
+  CheckmarkCircle02Icon,
+  DollarCircleIcon,
   GitMergeIcon,
-  TimerIcon,
-} from "lucide-react";
+  Timer02Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { Pulse } from "#/lib/home.ts";
@@ -24,7 +25,7 @@ const STAT_SLOTS = ["resolved", "prs", "fix", "spend"] as const;
 
 interface PulseStat {
   delta: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: string;
 }
@@ -57,7 +58,7 @@ const buildStats = (pulse: Pulse): PulseStat[] => {
   const { capped } = pulse;
   return [
     {
-      icon: CircleCheckIcon,
+      icon: CheckmarkCircle02Icon,
       label: "Threads resolved",
       value: countText(pulse.resolved, capped),
       delta: `of ${plural(pulse.active, "active thread")}`,
@@ -69,7 +70,7 @@ const buildStats = (pulse: Pulse): PulseStat[] => {
       delta: `of ${countText(pulse.prsOpened, capped)} opened`,
     },
     {
-      icon: TimerIcon,
+      icon: Timer02Icon,
       label: "Avg time to fix",
       value:
         pulse.avgTimeToFixMs === null ? "–" : duration(pulse.avgTimeToFixMs),
@@ -79,7 +80,7 @@ const buildStats = (pulse: Pulse): PulseStat[] => {
           : "Nothing resolved yet",
     },
     {
-      icon: CoinsIcon,
+      icon: DollarCircleIcon,
       label: "Spend",
       value: usd(pulse.spendUsd),
       delta: `On ${plural(pulse.active, "active thread")}`,
@@ -122,21 +123,18 @@ const StatGrid = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-const StatCell = ({ stat }: { stat: PulseStat }) => {
-  const Icon = stat.icon;
-  return (
-    <div className="bg-card flex min-w-0 flex-col gap-1 px-3.5 py-3">
-      <span className="text-fg-2 flex items-center gap-1.5 truncate text-sm">
-        <Icon aria-hidden="true" className="text-fg-4 size-3.5 shrink-0" />
-        {stat.label}
-      </span>
-      <span className="text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
-        {stat.value}
-      </span>
-      <span className="text-fg-3 truncate text-xs">{stat.delta}</span>
-    </div>
-  );
-};
+const StatCell = ({ stat }: { stat: PulseStat }) => (
+  <div className="bg-card flex min-w-0 flex-col gap-1 px-3.5 py-3">
+    <span className="text-fg-2 flex items-center gap-1.5 truncate text-sm">
+      <Icon className="text-fg-4 size-3.5 shrink-0" icon={stat.icon} />
+      {stat.label}
+    </span>
+    <span className="text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
+      {stat.value}
+    </span>
+    <span className="text-fg-3 truncate text-xs">{stat.delta}</span>
+  </div>
+);
 
 /** Same cell heights as StatCell: 20px label, 24px value, 16px hint. */
 const SkeletonCell = () => (
@@ -155,13 +153,13 @@ const SkeletonCell = () => (
 
 /** DESIGN.md 5.18 compact empty/error state, sized for a card. */
 const CardMessage = ({
-  icon: Icon,
+  icon,
   title,
   description,
   tone = "default",
 }: {
   description: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   title: string;
   tone?: "default" | "error";
 }) => (
@@ -170,8 +168,8 @@ const CardMessage = ({
     role={tone === "error" ? "alert" : undefined}
   >
     <Icon
-      aria-hidden="true"
       className={cn("size-[22px]", tone === "error" ? "text-red" : "text-fg-4")}
+      icon={icon}
     />
     <h3 className="text-md font-semibold tracking-[-0.01em]">{title}</h3>
     <p className="text-fg-2 max-w-[340px] text-sm">{description}</p>
@@ -184,7 +182,7 @@ const PulseBody = () => {
     return (
       <CardMessage
         description="The weekly numbers didn't load. Reload the page to try again."
-        icon={CircleAlertIcon}
+        icon={AlertCircleIcon}
         title="Couldn't load this week"
         tone="error"
       />
@@ -203,7 +201,7 @@ const PulseBody = () => {
     return (
       <CardMessage
         description="Resolved threads, merged PRs and spend show up here once threads run."
-        icon={ChartNoAxesColumnIcon}
+        icon={Analytics01Icon}
         title="Quiet week so far"
       />
     );

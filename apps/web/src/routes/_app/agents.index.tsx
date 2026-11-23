@@ -1,5 +1,5 @@
+import { Add01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
 import type { RoleLastRun } from "#/components/agent-roles/role-card.tsx";
@@ -14,6 +14,7 @@ import { LogoTile } from "#/components/brand/logo.tsx";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { seo } from "#/lib/seo.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
@@ -157,7 +158,7 @@ const TeamGroup = ({
                 search={{ role: NEW_ROLE_ID, owner: orchestrator.slug }}
                 to="/agents"
               >
-                <PlusIcon />
+                <Icon icon={Add01Icon} />
                 Add role
               </Link>
             </Button>
@@ -173,7 +174,7 @@ const TeamGroup = ({
               to="/orchestrators/$orchestratorId"
             >
               Open {orchestrator.name}
-              <ArrowUpRightIcon />
+              <Icon icon={ArrowUpRight01Icon} />
             </Link>
           </Button>
         </span>
@@ -272,7 +273,7 @@ function AgentRolesPage() {
       actions={
         canManage ? (
           <Button disabled={isPending} onClick={newRole}>
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
             New role
           </Button>
         ) : null

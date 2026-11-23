@@ -1,11 +1,11 @@
-import type { LucideIcon } from "lucide-react";
 import {
-  ChartNoAxesColumnIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CoinsIcon,
-  TimerIcon,
-} from "lucide-react";
+  AlertCircleIcon,
+  Analytics01Icon,
+  CheckmarkCircle02Icon,
+  DollarCircleIcon,
+  PlayIcon,
+  Timer02Icon,
+} from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import type {
@@ -20,6 +20,8 @@ import {
 } from "#/components/teammates/teammate-data.ts";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 
@@ -39,7 +41,7 @@ const isRange = (value: string): value is Range =>
 
 interface Kpi {
   hint: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: string;
 }
@@ -65,13 +67,13 @@ const kpisOf = (stats: WindowStats, approx: boolean, cost: CostCopy): Kpi[] => {
   const finished = stats.succeeded + stats.failed;
   return [
     {
-      icon: ChartNoAxesColumnIcon,
+      icon: PlayIcon,
       label: "Runs",
       value: `${prefix}${stats.runs}`,
       hint: runsHint(stats),
     },
     {
-      icon: CircleCheckIcon,
+      icon: CheckmarkCircle02Icon,
       label: "Success rate",
       value: formatRate(stats.successRate),
       hint:
@@ -80,7 +82,7 @@ const kpisOf = (stats: WindowStats, approx: boolean, cost: CostCopy): Kpi[] => {
           : "Nothing finished",
     },
     {
-      icon: TimerIcon,
+      icon: Timer02Icon,
       label: "Avg duration",
       value:
         stats.avgDurationMs === null
@@ -89,7 +91,7 @@ const kpisOf = (stats: WindowStats, approx: boolean, cost: CostCopy): Kpi[] => {
       hint: "Start to finish",
     },
     {
-      icon: CoinsIcon,
+      icon: DollarCircleIcon,
       label: cost.label,
       value: `${prefix}${formatUsd(stats.costUsd)}`,
       hint:
@@ -101,11 +103,15 @@ const kpisOf = (stats: WindowStats, approx: boolean, cost: CostCopy): Kpi[] => {
 };
 
 const KpiCell = ({ kpi }: { kpi: Kpi }) => {
-  const Icon = kpi.icon;
+  const glyph = kpi.icon;
   return (
     <div className="bg-card flex min-w-0 flex-col gap-1 px-3.5 py-3">
       <dt className="text-fg-2 flex items-center gap-1.5 truncate text-sm">
-        <Icon aria-hidden="true" className="text-fg-4 size-3.5 shrink-0" />
+        <Icon
+          aria-hidden="true"
+          className="text-fg-4 size-3.5 shrink-0"
+          icon={glyph}
+        />
         {kpi.label}
       </dt>
       <dd className="text-[22px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">
@@ -203,11 +209,16 @@ const StatsSkeleton = () => (
 const StatsMessage = ({ isError }: { isError: boolean }) => (
   <div className="border-divider flex flex-col items-center gap-1.5 border-t px-4 py-7 text-center">
     {isError ? (
-      <CircleAlertIcon aria-hidden="true" className="text-red size-[22px]" />
+      <Icon
+        aria-hidden="true"
+        className="text-red size-[22px]"
+        icon={AlertCircleIcon}
+      />
     ) : (
-      <ChartNoAxesColumnIcon
+      <Icon
         aria-hidden="true"
         className="text-fg-4 size-[22px]"
+        icon={Analytics01Icon}
       />
     )}
     <p className="text-md font-semibold tracking-[-0.01em]">

@@ -1,8 +1,9 @@
-import { CheckIcon, XIcon } from "lucide-react";
+import { Cancel01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { useCallback } from "react";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { useCanApprove } from "#/components/thread/timeline-cards.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   ApprovalActivity,
   ApprovalAnswer,
@@ -58,12 +59,12 @@ const PendingApprovalRow = ({
       <div className="flex shrink-0 items-center gap-1.5">
         {canApprove ? (
           <Button onClick={approve} size="sm">
-            <CheckIcon />
+            <Icon icon={Tick02Icon} />
             Approve
           </Button>
         ) : null}
         <Button onClick={deny} size="sm" variant="secondary">
-          <XIcon />
+          <Icon icon={Cancel01Icon} />
           Deny
         </Button>
       </div>

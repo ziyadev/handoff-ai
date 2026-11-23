@@ -5,16 +5,16 @@ import {
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
 } from "@handoff/backend/convex/permissions";
+import {
+  ArrowDown01Icon,
+  CrownIcon,
+  Mail01Icon,
+  MoreHorizontalIcon,
+  UserAdd01Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { FunctionReturnType } from "convex/server";
-import {
-  ChevronDownIcon,
-  CrownIcon,
-  EllipsisIcon,
-  MailIcon,
-  UserPlusIcon,
-} from "lucide-react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -38,6 +38,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
@@ -116,7 +117,7 @@ const RolePicker = ({
         className="hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6.5 items-center gap-1.5 rounded-md border px-[7px] text-sm transition-colors"
       >
         {roleLabel(member.role)}
-        <ChevronDownIcon className="text-fg-4 size-3" />
+        <Icon className="text-fg-4 size-3" icon={ArrowDown01Icon} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[260px]">
         <DropdownMenuRadioGroup onValueChange={changeRole} value={member.role}>
@@ -194,7 +195,7 @@ const MemberRow = ({
   if (isOwner && !canEditThis) {
     rolePill = (
       <span className="text-fg-2 inline-flex h-6.5 items-center gap-1.5 px-[7px] text-sm">
-        <CrownIcon className="text-amber size-[13px]" />
+        <Icon className="text-amber size-[13px]" icon={CrownIcon} />
         Owner
       </span>
     );
@@ -235,7 +236,7 @@ const MemberRow = ({
               size="icon-sm"
               variant="ghost"
             >
-              <EllipsisIcon />
+              <Icon icon={MoreHorizontalIcon} />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -300,7 +301,7 @@ const InviteRow = ({
   return (
     <li className="border-divider flex min-h-[52px] flex-wrap items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
       <span className="border-border-strong text-fg-4 grid size-[26px] place-items-center rounded-full border-[1.3px] border-dashed">
-        <MailIcon className="size-3" />
+        <Icon className="size-3" icon={Mail01Icon} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-base font-medium">{invitation.email}</div>
@@ -376,7 +377,7 @@ function MembersPage() {
       actions={
         canInvite ? (
           <Button onClick={openInvite}>
-            <UserPlusIcon />
+            <Icon icon={UserAdd01Icon} />
             Invite member
           </Button>
         ) : null

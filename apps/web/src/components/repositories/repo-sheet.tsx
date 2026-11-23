@@ -1,16 +1,15 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { useMutation } from "convex/react";
-import type { LucideIcon } from "lucide-react";
 import {
-  CalendarIcon,
-  CodeIcon,
-  ExternalLinkIcon,
-  EyeIcon,
+  Calendar03Icon,
+  Cancel01Icon,
   GitBranchIcon,
-  LockIcon,
-  XIcon,
-} from "lucide-react";
+  LinkSquare02Icon,
+  SourceCodeIcon,
+  SquareLock01Icon,
+  ViewIcon,
+} from "@hugeicons/core-free-icons";
+import { useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
@@ -25,6 +24,8 @@ import { RepoSandbox } from "#/components/repositories/repo-sandbox.tsx";
 import { RepoSecrets } from "#/components/repositories/repo-secrets.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -85,17 +86,17 @@ const Field = ({
 
 /** §5.16 property row. */
 const Property = ({
-  icon: Icon,
+  icon,
   label,
   children,
 }: {
   children: ReactNode;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
 }) => (
   <>
     <dt className="text-fg-2 flex h-7.5 items-center gap-[7px]">
-      <Icon aria-hidden="true" className="text-fg-4 size-3.5" />
+      <Icon className="text-fg-4 size-3.5" icon={icon} />
       {label}
     </dt>
     <dd className="flex min-w-0 items-center">{children}</dd>
@@ -108,13 +109,13 @@ const Details = ({ repo }: { repo: Repository }) => (
       <Property icon={GitBranchIcon} label="Default branch">
         <code className="truncate font-mono text-xs">{repo.defaultBranch}</code>
       </Property>
-      <Property icon={EyeIcon} label="Visibility">
+      <Property icon={ViewIcon} label="Visibility">
         {repo.private ? "Private" : "Public"}
       </Property>
-      <Property icon={CodeIcon} label="Language">
+      <Property icon={SourceCodeIcon} label="Language">
         {repo.language ?? <span className="text-fg-3">Not detected</span>}
       </Property>
-      <Property icon={CalendarIcon} label="Added">
+      <Property icon={Calendar03Icon} label="Added">
         {formatDate(repo.addedAt)}
       </Property>
     </dl>
@@ -374,7 +375,7 @@ const SetupForm = ({
           </Field>
           {canManage ? null : (
             <p className="text-fg-3 flex items-center gap-1.5 text-xs">
-              <LockIcon aria-hidden="true" className="size-3" />
+              <Icon className="size-3" icon={SquareLock01Icon} />
               Only members who can manage MCPs and repositories can change the
               setup.
             </p>
@@ -556,14 +557,14 @@ export const RepoSheet = ({
           {shown ? (
             <Button asChild size="sm" variant="ghost">
               <a href={shown.htmlUrl} rel="noopener noreferrer" target="_blank">
-                <ExternalLinkIcon />
+                <Icon icon={LinkSquare02Icon} />
                 <span className="max-sm:sr-only">Open on GitHub</span>
               </a>
             </Button>
           ) : null}
           <SheetClose asChild>
             <Button aria-label="Close" size="icon-sm" variant="ghost">
-              <XIcon />
+              <Icon icon={Cancel01Icon} />
             </Button>
           </SheetClose>
         </div>

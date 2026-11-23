@@ -1,14 +1,15 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { ImageUpload01Icon } from "@hugeicons/core-free-icons";
 import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
-import { ImageUpIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 
@@ -120,7 +121,7 @@ export const AvatarField = ({ name, image }: AvatarFieldProps) => {
             variant="secondary"
           >
             <span className="inline-flex items-center gap-1.5">
-              <ImageUpIcon aria-hidden className="size-3.5" strokeWidth={1.8} />
+              <Icon className="size-3.5" icon={ImageUpload01Icon} />
               {image ? "Change picture" : "Upload picture"}
             </span>
           </SubmitButton>

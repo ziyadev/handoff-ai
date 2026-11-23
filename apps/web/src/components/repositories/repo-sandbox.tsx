@@ -1,17 +1,17 @@
 import { api } from "@handoff/backend/convex/_generated/api";
+import {
+  AlertCircleIcon,
+  ArrowRight01Icon,
+  HammerIcon,
+  InformationCircleIcon,
+  ReloadIcon,
+  SquareLock01Icon,
+  StopIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useAction } from "convex/react";
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  CircleAlertIcon,
-  HammerIcon,
-  InfoIcon,
-  LockIcon,
-  RefreshCwIcon,
-  SquareIcon,
-} from "lucide-react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { SheetSection, Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -22,6 +22,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { PrepRun, RepoSetup, Repository } from "#/lib/repositories.ts";
 import {
@@ -94,7 +95,7 @@ const PrepStepper = ({ setup }: { setup: RepoSetup }) => {
               <span aria-hidden="true" className="bg-border h-px w-3" />
             ) : null}
             {done ? (
-              <CheckIcon aria-hidden="true" className="text-green size-3" />
+              <Icon className="text-green size-3" icon={Tick02Icon} />
             ) : null}
             {active ? <Spinner className="size-3 border-[1.5px]" /> : null}
             {prepStepLabel[step]}
@@ -174,15 +175,15 @@ const PrepAction = ({
   if (building) {
     return (
       <Button disabled={pending} onClick={run} size="sm" variant="secondary">
-        {pending ? <Spinner /> : <SquareIcon />}
+        {pending ? <Spinner /> : <Icon icon={StopIcon} />}
         Cancel
       </Button>
     );
   }
   const label = state === "needs-setup" ? "Prepare sandbox" : "Rebuild";
-  let icon = <RefreshCwIcon />;
+  let icon = <Icon icon={ReloadIcon} />;
   if (state === "needs-setup") {
-    icon = <HammerIcon />;
+    icon = <Icon icon={HammerIcon} />;
   }
   if (pending) {
     icon = <Spinner />;
@@ -231,22 +232,19 @@ const BuildLog = ({ run }: { run: PrepRun }) => {
   return (
     <Collapsible className="mt-3" onOpenChange={setOpen} open={open}>
       <CollapsibleTrigger className="text-fg-2 hover:text-foreground flex items-center gap-1 rounded-sm text-sm font-medium outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
-        <ChevronRightIcon
-          aria-hidden="true"
+        <Icon
           className={cn(
             "size-3.5 transition-transform",
             open ? "rotate-90" : null
           )}
+          icon={ArrowRight01Icon}
         />
         Build log
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-2 flex flex-col gap-2">
         {run.error ? (
           <p className="text-red flex items-start gap-1 text-xs">
-            <CircleAlertIcon
-              aria-hidden="true"
-              className="mt-px size-3 shrink-0"
-            />
+            <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
             {run.error}
           </p>
         ) : null}
@@ -327,22 +325,19 @@ export const RepoSandbox = ({
         ) : null}
         {setup.state === "failed" && setup.error ? (
           <p className="text-red mt-2 flex items-start gap-1 text-xs">
-            <CircleAlertIcon
-              aria-hidden="true"
-              className="mt-px size-3 shrink-0"
-            />
+            <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
             {setup.error}
           </p>
         ) : null}
         {canManage && !runtimeConfigured ? (
           <p className="text-fg-3 mt-2 flex items-center gap-1.5 text-xs">
-            <LockIcon aria-hidden="true" className="size-3" />
+            <Icon className="size-3" icon={SquareLock01Icon} />
             The sandbox runtime isn't configured on this deployment.
           </p>
         ) : null}
         {canManage && hasUnsavedChanges && !building ? (
           <p className="text-fg-3 mt-2 flex items-center gap-1.5 text-xs">
-            <InfoIcon aria-hidden="true" className="size-3" />
+            <Icon className="size-3" icon={InformationCircleIcon} />
             Builds use the saved setup. Save your changes first.
           </p>
         ) : null}

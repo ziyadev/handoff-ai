@@ -1,14 +1,16 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  MonitorIcon,
-  SmartphoneIcon,
-  TabletIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+  Alert02Icon,
+  ComputerIcon,
+  SmartPhone01Icon,
+  Tablet01Icon,
+} from "@hugeicons/core-free-icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
@@ -73,10 +75,10 @@ export const useSessions = () => {
   });
 };
 
-const deviceIcon: Record<DeviceKind, typeof MonitorIcon> = {
-  desktop: MonitorIcon,
-  mobile: SmartphoneIcon,
-  tablet: TabletIcon,
+const deviceIcon: Record<DeviceKind, AppIcon> = {
+  desktop: ComputerIcon,
+  mobile: SmartPhone01Icon,
+  tablet: Tablet01Icon,
 };
 
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, {
@@ -110,7 +112,6 @@ interface SessionRowProps {
 const SessionRow = ({ session, onRevoke, revoking }: SessionRowProps) => {
   const { browser, os, device } = parseUserAgent(session.userAgent);
   const format = useFormatDate();
-  const Icon = deviceIcon[device];
   const handleRevoke = useCallback(
     () => onRevoke(session),
     [onRevoke, session]
@@ -124,7 +125,7 @@ const SessionRow = ({ session, onRevoke, revoking }: SessionRowProps) => {
   return (
     <li className="border-divider flex items-center gap-3 border-b py-3 last:border-b-0">
       <span className="bg-surface-2 text-fg-2 grid size-8 shrink-0 place-items-center rounded-lg">
-        <Icon aria-hidden className="size-4" strokeWidth={1.8} />
+        <Icon className="size-4" icon={deviceIcon[device]} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -200,11 +201,7 @@ export const SessionsList = () => {
   if (error) {
     return (
       <div className="flex items-center gap-2.5 py-3.5 text-sm">
-        <TriangleAlertIcon
-          aria-hidden
-          className="text-red size-3.5"
-          strokeWidth={1.8}
-        />
+        <Icon className="text-red size-3.5" icon={Alert02Icon} />
         <span className="text-fg-2">Couldn't load your sessions.</span>
         <Button onClick={handleRetry} size="sm" variant="secondary">
           Retry

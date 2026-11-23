@@ -1,19 +1,20 @@
 import {
   BotIcon,
-  CircleUserIcon,
-  CpuIcon,
-  FolderGit2Icon,
-  HouseIcon,
+  CellularNetworkIcon,
+  ChipIcon,
+  ComputerTerminal01Icon,
+  FolderGitIcon,
+  Home03Icon,
   InboxIcon,
-  MessagesSquareIcon,
-  PlugIcon,
-  RadioIcon,
-  SettingsIcon,
-  SquareTerminalIcon,
-} from "lucide-react";
+  MessageMultiple01Icon,
+  Plug01Icon,
+  Settings01Icon,
+  UserCircleIcon,
+} from "@hugeicons/core-free-icons";
 import type { ComponentType } from "react";
 import { toast } from "sonner";
 import { LogoMark } from "#/components/brand/logo.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
 
 /** Settings sub-pages (DESIGN.md 10.2). */
 export type SettingsPath =
@@ -43,12 +44,15 @@ export type AppPath =
   | "/settings"
   | SettingsPath;
 
-export type NavIcon = ComponentType<{ className?: string }>;
+export type NavIcon = AppIcon | ComponentType<{ className?: string }>;
+
+export const isAppIcon = (icon: NavIcon): icon is AppIcon =>
+  Array.isArray(icon);
 
 export interface NavItem {
   /** Second key of the `G`-then-key chord (DESIGN.md 8.3). */
   goKey?: string;
-  /** A lucide icon, or the brand mark for Orchestrators (the lead is Handoff). */
+  /** A Hugeicons icon, or the brand mark for Orchestrators (the lead is Handoff). */
   icon: NavIcon;
   label: string;
   to: AppPath;
@@ -56,25 +60,30 @@ export interface NavItem {
 
 /** Top of the sidebar, no group header. */
 export const primaryNav: NavItem[] = [
-  { label: "Home", icon: HouseIcon, to: "/dashboard", goKey: "d" },
+  { label: "Home", icon: Home03Icon, to: "/dashboard", goKey: "d" },
   { label: "Inbox", icon: InboxIcon, to: "/inbox", goKey: "i" },
-  { label: "My threads", icon: CircleUserIcon, to: "/my-threads", goKey: "m" },
+  { label: "My threads", icon: UserCircleIcon, to: "/my-threads", goKey: "m" },
 ];
 
 export const workspaceNav: NavItem[] = [
-  { label: "Threads", icon: MessagesSquareIcon, to: "/threads", goKey: "t" },
-  { label: "Signals", icon: RadioIcon, to: "/signals", goKey: "a" },
-  { label: "Sessions", icon: SquareTerminalIcon, to: "/sessions", goKey: "e" },
+  { label: "Threads", icon: MessageMultiple01Icon, to: "/threads", goKey: "t" },
+  { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "a" },
+  {
+    label: "Sessions",
+    icon: ComputerTerminal01Icon,
+    to: "/sessions",
+    goKey: "e",
+  },
 ];
 
 export const configureNav: NavItem[] = [
   { label: "Agent roles", icon: BotIcon, to: "/agents", goKey: "g" },
-  { label: "Harnesses", icon: CpuIcon, to: "/harnesses", goKey: "h" },
-  { label: "MCPs", icon: PlugIcon, to: "/mcps", goKey: "n" },
+  { label: "Harnesses", icon: ChipIcon, to: "/harnesses", goKey: "h" },
+  { label: "MCPs", icon: Plug01Icon, to: "/mcps", goKey: "n" },
   { label: "Orchestrators", icon: LogoMark, to: "/orchestrators", goKey: "o" },
   {
     label: "Repositories",
-    icon: FolderGit2Icon,
+    icon: FolderGitIcon,
     to: "/repositories",
     goKey: "r",
   },
@@ -82,7 +91,7 @@ export const configureNav: NavItem[] = [
 
 export const settingsNav: NavItem = {
   label: "Settings",
-  icon: SettingsIcon,
+  icon: Settings01Icon,
   to: "/settings/workspace",
   goKey: "s",
 };

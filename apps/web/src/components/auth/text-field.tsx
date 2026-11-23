@@ -1,6 +1,6 @@
+import { AlertCircleIcon } from "@hugeicons/core-free-icons";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { useStore } from "@tanstack/react-form";
-import { CircleAlert } from "lucide-react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback } from "react";
 import { AuthInput } from "#/components/auth/auth-controls.tsx";
@@ -10,6 +10,7 @@ import {
   FieldError,
   FieldLabel,
 } from "#/components/ui/field.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 const selectSubmissionAttempts = (state: { submissionAttempts: number }) =>
   state.submissionAttempts;
@@ -117,10 +118,10 @@ export function TextField({
           className="text-red flex items-center gap-1 text-xs"
           id={errorId}
         >
-          <CircleAlert
+          <Icon
             aria-hidden
             className="size-3 shrink-0"
-            strokeWidth={1.8}
+            icon={AlertCircleIcon}
           />
           <span>{errorMessage}</span>
         </FieldError>

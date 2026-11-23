@@ -1,7 +1,8 @@
+import { InformationCircleIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { InfoIcon } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useCallback } from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Building blocks for the settings pages (DESIGN.md 10.1 / 10.3).
 
@@ -153,7 +154,10 @@ export const SettingsNote = ({ className, children }: SettingsNoteProps) => (
     )}
     role="note"
   >
-    <InfoIcon aria-hidden="true" className="text-primary mt-0.5 size-3.5" />
+    <Icon
+      className="text-primary mt-0.5 size-3.5"
+      icon={InformationCircleIcon}
+    />
     <span>{children}</span>
   </div>
 );

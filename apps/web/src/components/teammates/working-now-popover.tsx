@@ -1,6 +1,6 @@
+import { Pulse01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ZapIcon } from "lucide-react";
 import { useMemo } from "react";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { ThreadKey } from "#/components/home/card-parts.tsx";
@@ -8,6 +8,7 @@ import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avata
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { plural } from "#/components/teammates/teammate-data.ts";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { agentRolesQuery, orchestratorsQuery } from "#/lib/team.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
 import type { LiveRow } from "#/lib/threads.ts";
@@ -86,7 +87,11 @@ export const WorkingNowList = ({
       </div>
       {agents.length === 0 ? (
         <div className="flex flex-col items-center gap-1.5 px-4 py-6 text-center">
-          <ZapIcon aria-hidden="true" className="text-fg-4 size-[22px]" />
+          <Icon
+            aria-hidden="true"
+            className="text-fg-4 size-[22px]"
+            icon={Pulse01Icon}
+          />
           <p className="text-md font-semibold">Everyone is idle</p>
           <p className="text-fg-2 max-w-[240px] text-sm">
             Agents show up here while they work on a thread.

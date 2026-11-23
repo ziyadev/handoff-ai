@@ -1,12 +1,11 @@
-import { Link } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
 import {
-  AtSignIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
+  AlertCircleIcon,
+  AtIcon,
+  CheckmarkCircle02Icon,
   GitPullRequestIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  SecurityCheckIcon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import {
   CardCount,
   CardError,
@@ -28,13 +27,15 @@ import {
   CardHeader,
   CardTitle,
 } from "#/components/ui/card.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { NeedsYouItem, NeedsYouKind } from "#/lib/home-cards.ts";
 
 const MAX_ROWS = 5;
 
 interface KindMeta {
   action: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   variant: "brand" | "default";
 }
@@ -42,7 +43,7 @@ interface KindMeta {
 const kindMeta: Record<NeedsYouKind, KindMeta> = {
   approval: {
     label: "Approval",
-    icon: ShieldCheckIcon,
+    icon: SecurityCheckIcon,
     variant: "brand",
     action: "Decide",
   },
@@ -54,13 +55,13 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
   },
   mention: {
     label: "Mention",
-    icon: AtSignIcon,
+    icon: AtIcon,
     variant: "default",
     action: "Reply",
   },
   failure: {
     label: "Failed",
-    icon: CircleAlertIcon,
+    icon: AlertCircleIcon,
     variant: "default",
     action: "Open",
   },
@@ -82,7 +83,6 @@ const PrDelta = ({ pr }: { pr: NonNullable<NeedsYouItem["pr"]> }) => (
 
 const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
   const meta = kindMeta[item.kind];
-  const Icon = meta.icon;
   return (
     <li className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
       <ThreadLink
@@ -99,7 +99,7 @@ const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
           </span>
           <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
             <Badge className="shrink-0" variant={meta.variant}>
-              <Icon aria-hidden="true" />
+              <Icon icon={meta.icon} />
               {meta.label}
             </Badge>
             <ThreadKey value={item.threadKey} />
@@ -147,7 +147,7 @@ const NeedsYouBody = ({
     return (
       <CompactEmpty
         description="Approvals, PRs to review and mentions land here."
-        icon={CircleCheckIcon}
+        icon={CheckmarkCircle02Icon}
         iconClassName="text-green"
         title="You're all caught up"
       />

@@ -6,10 +6,14 @@ import {
   grantedTools,
   HANDOFF_GRANT_ID,
 } from "@handoff/backend/convex/mcpGrants";
+import {
+  GitMergeIcon,
+  Search01Icon,
+  WorkflowCircle03Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { GitMergeIcon, SearchIcon, WorkflowIcon } from "lucide-react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useId, useMemo, useState } from "react";
 import {
@@ -18,6 +22,7 @@ import {
 } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
@@ -177,9 +182,10 @@ const CustomTools = ({
       <div className="flex flex-wrap items-center gap-2">
         {tools.length >= SEARCH_MIN_TOOLS ? (
           <div className="relative min-w-0 flex-1 basis-[200px] sm:max-w-[280px]">
-            <SearchIcon
+            <Icon
               aria-hidden="true"
               className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+              icon={Search01Icon}
             />
             <Input
               aria-label={`Search ${mcp.definition.name} tools`}
@@ -437,7 +443,7 @@ const HandoffRow = ({
           aria-hidden="true"
           className="bg-surface-2 text-fg-2 grid size-7 shrink-0 place-items-center rounded-md border"
         >
-          <WorkflowIcon className="size-3.5" />
+          <Icon className="size-3.5" icon={WorkflowCircle03Icon} />
         </span>
         <div className="min-w-0 flex-1 basis-[160px]">
           <p className="truncate text-base font-semibold">Handoff workspace</p>
@@ -480,9 +486,10 @@ const HandoffRow = ({
 
 const MergeNote = () => (
   <div className="flex items-start gap-2.5 rounded-xl border px-3.5 py-3">
-    <GitMergeIcon
+    <Icon
       aria-hidden="true"
       className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+      icon={GitMergeIcon}
     />
     <p className="text-fg-2 text-sm">
       Handoff can also merge a worker's pull request once it's ready for review

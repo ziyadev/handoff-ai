@@ -1,6 +1,6 @@
+import { AlertCircleIcon } from "@hugeicons/core-free-icons";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { useRouter } from "@tanstack/react-router";
-import { CircleAlertIcon } from "lucide-react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
 
@@ -14,7 +14,7 @@ export const RouteError = ({ reset }: ErrorComponentProps) => {
   return (
     <EmptyState
       description="Something failed while loading. Try again; it may have been a dropped connection."
-      icon={CircleAlertIcon}
+      icon={AlertCircleIcon}
       title="Couldn't load this page"
       tone="error"
     >

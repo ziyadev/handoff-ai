@@ -1,18 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
-  ActivityIcon,
-  CircleAlertIcon,
-  EllipsisIcon,
-  EyeIcon,
-  HistoryIcon,
+  AlertCircleIcon,
+  ArchiveIcon,
+  Clock02Icon,
+  MoreHorizontalIcon,
   PauseCircleIcon,
   PauseIcon,
   PlayIcon,
-  Settings2Icon,
-  Trash2Icon,
-  WorkflowIcon,
-} from "lucide-react";
+  Pulse01Icon,
+  Settings01Icon,
+  ViewIcon,
+  WorkflowCircle03Icon,
+} from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -67,6 +67,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
@@ -174,7 +175,11 @@ const DecisionsBody = ({
   if (isError) {
     return (
       <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
-        <CircleAlertIcon aria-hidden="true" className="text-red size-[22px]" />
+        <Icon
+          aria-hidden="true"
+          className="text-red size-[22px]"
+          icon={AlertCircleIcon}
+        />
         <h3 className="text-md font-semibold">Couldn't load decisions</h3>
         <p className="text-fg-2 max-w-[340px] text-sm">
           Something went wrong reading this orchestrator's activity. Reload the
@@ -189,7 +194,11 @@ const DecisionsBody = ({
   if (data.length === 0) {
     return (
       <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
-        <HistoryIcon aria-hidden="true" className="text-fg-4 size-[22px]" />
+        <Icon
+          aria-hidden="true"
+          className="text-fg-4 size-[22px]"
+          icon={Clock02Icon}
+        />
         <h3 className="text-md font-semibold">No decisions yet</h3>
         <p className="text-fg-2 max-w-[340px] text-sm">
           Routing, delegations, hand-offs and approvals show up here once this
@@ -270,13 +279,17 @@ const SpecialistMenu = ({
         size="icon"
         variant="ghost"
       >
-        <EllipsisIcon />
+        <Icon icon={MoreHorizontalIcon} />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end">
       <DropdownMenuGroup>
         <DropdownMenuItem onSelect={onTogglePause}>
-          {orchestrator.status === "paused" ? <PlayIcon /> : <PauseIcon />}
+          {orchestrator.status === "paused" ? (
+            <Icon icon={PlayIcon} />
+          ) : (
+            <Icon icon={PauseIcon} />
+          )}
           {orchestrator.status === "paused" ? "Resume" : "Pause"}
         </DropdownMenuItem>
       </DropdownMenuGroup>
@@ -285,7 +298,7 @@ const SpecialistMenu = ({
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={onArchive} variant="destructive">
-              <Trash2Icon />
+              <Icon icon={ArchiveIcon} />
               Archive orchestrator
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -881,7 +894,7 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
     <DetailPage header={header}>
       {saved.status === "paused" ? (
         <Alert className="mb-5" variant="warn">
-          <PauseCircleIcon />
+          <Icon icon={PauseCircleIcon} />
           <AlertDescription className="text-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="min-w-0 flex-1">
               {saved.name} is paused.{" "}
@@ -891,7 +904,7 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
             </span>
             {readOnly ? null : (
               <Button onClick={toggleStatus} size="sm" variant="secondary">
-                <PlayIcon />
+                <Icon icon={PlayIcon} />
                 Resume
               </Button>
             )}
@@ -905,11 +918,11 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
           variant="line"
         >
           <TabsTrigger className={TAB_TRIGGER} value="activity">
-            <ActivityIcon />
+            <Icon icon={Pulse01Icon} />
             Activity
           </TabsTrigger>
           <TabsTrigger className={TAB_TRIGGER} value="settings">
-            <Settings2Icon />
+            <Icon icon={Settings01Icon} />
             Settings
           </TabsTrigger>
         </TabsList>
@@ -922,7 +935,7 @@ function OrchestratorEditor({ saved }: { saved: OrchestratorDetail }) {
         <TabsContent className="max-w-[808px] min-w-0" value="settings">
           {readOnly ? (
             <Alert className="mb-5" variant="info">
-              <EyeIcon />
+              <Icon icon={ViewIcon} />
               <AlertDescription className="text-foreground">
                 You can view this orchestrator. Changing it needs the “Manage
                 agents and orchestrators” permission.
@@ -984,7 +997,7 @@ function OrchestratorDetailPage() {
     return (
       <EmptyState
         description="It may have been archived, or the link is from another workspace."
-        icon={WorkflowIcon}
+        icon={WorkflowCircle03Icon}
         title="Orchestrator not found"
       >
         <Button asChild size="sm" variant="secondary">

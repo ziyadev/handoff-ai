@@ -1,7 +1,8 @@
-import { PauseIcon, PlayIcon } from "lucide-react";
+import { PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useState } from "react";
 import { RetentionText } from "#/components/retention-text.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -55,7 +56,7 @@ export const SessionPowerButton = ({
 }: SessionPowerButtonProps) => {
   const { pending, toggle } = usePowerToggle(onToggle);
   const { label, hint } = controlCopy[control];
-  const Icon = control === "pause" ? PauseIcon : PlayIcon;
+  const glyph = control === "pause" ? PauseIcon : PlayIcon;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -68,7 +69,7 @@ export const SessionPowerButton = ({
             size="icon-xs"
             variant="ghost"
           >
-            <Icon />
+            <Icon icon={glyph} />
           </Button>
         </span>
       </TooltipTrigger>

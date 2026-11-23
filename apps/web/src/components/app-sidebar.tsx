@@ -1,21 +1,21 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import {
+  ArrowRight01Icon,
+  PencilEdit02Icon,
+  Pulse01Icon,
+  Search01Icon,
+  Settings01Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
-import {
-  ActivityIcon,
-  ChevronRightIcon,
-  SearchIcon,
-  SettingsIcon,
-  SquarePenIcon,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
-import type { NavItem } from "#/components/nav-items.ts";
+import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
   configureNav,
+  isAppIcon,
   primaryNav,
   settingsNav,
   workspaceNav,
@@ -31,6 +31,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   Popover,
@@ -205,6 +207,14 @@ const shortcutTooltip = (item: NavItem, badge?: Badge) => ({
   ),
 });
 
+const NavGlyph = ({ icon }: { icon: NavIcon }) => {
+  if (isAppIcon(icon)) {
+    return <Icon icon={icon} />;
+  }
+  const Mark = icon;
+  return <Mark />;
+};
+
 const NavEntry = ({ item }: { item: NavItem }) => {
   const { pathname } = useLocation();
   const badge = useBadges()[item.to];
@@ -217,7 +227,7 @@ const NavEntry = ({ item }: { item: NavItem }) => {
         tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>
-          <item.icon />
+          <NavGlyph icon={item.icon} />
           <span>{item.label}</span>
           {badge ? <NavBadge badge={badge} /> : null}
         </Link>
@@ -252,7 +262,7 @@ const WorkingNowEntry = () => {
           <PopoverTrigger
             aria-label={`${WORKING_LABEL}: ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`}
           >
-            <ActivityIcon />
+            <Icon icon={Pulse01Icon} />
             <span>{WORKING_LABEL}</span>
             <NavBadge badge={badge} />
           </PopoverTrigger>
@@ -275,7 +285,7 @@ const WorkingNowEntry = () => {
 };
 
 interface GroupAction {
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   onClick: () => void;
 }
@@ -301,7 +311,10 @@ const CollapsibleGroup = ({
         <SidebarGroupLabel asChild className="hover:text-fg-2 flex-1 gap-1">
           <CollapsibleTrigger>
             {label}
-            <ChevronRightIcon className="text-fg-4 size-3! opacity-0 transition-[opacity,transform] group-hover/sg:opacity-100 group-data-[state=open]/sg:rotate-90" />
+            <Icon
+              className="text-fg-4 size-3! opacity-0 transition-[opacity,transform] group-hover/sg:opacity-100 group-data-[state=open]/sg:rotate-90"
+              icon={ArrowRight01Icon}
+            />
           </CollapsibleTrigger>
         </SidebarGroupLabel>
         {actions?.map((action) => (
@@ -314,7 +327,7 @@ const CollapsibleGroup = ({
                 size="icon-xs"
                 variant="ghost"
               >
-                <action.icon />
+                <Icon icon={action.icon} />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">{action.label}</TooltipContent>
@@ -338,7 +351,7 @@ const SettingsEntry = () => {
         tooltip={shortcutTooltip(settingsNav)}
       >
         <Link to="/settings">
-          <SettingsIcon />
+          <Icon icon={Settings01Icon} />
           <span>Settings</span>
           <span className="text-fg-4 ml-auto flex items-center gap-1 group-data-[collapsible=icon]:hidden">
             <Kbd>G</Kbd>
@@ -374,7 +387,7 @@ export const AppSidebar = ({
                 size="icon-sm"
                 variant="ghost"
               >
-                <SearchIcon />
+                <Icon icon={Search01Icon} />
               </Button>
             </TooltipTrigger>
             <TooltipContent side={isMobile ? "bottom" : "right"}>
@@ -392,7 +405,7 @@ export const AppSidebar = ({
                 size="icon-sm"
                 variant="ghost"
               >
-                <SquarePenIcon />
+                <Icon icon={PencilEdit02Icon} />
               </Button>
             </TooltipTrigger>
             <TooltipContent side={isMobile ? "bottom" : "right"}>

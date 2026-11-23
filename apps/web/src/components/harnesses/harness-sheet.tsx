@@ -1,17 +1,16 @@
-import type { LucideIcon } from "lucide-react";
 import {
-  ActivityIcon,
-  BoxIcon,
-  BrainIcon,
-  CheckIcon,
-  ExternalLinkIcon,
+  Brain02Icon,
+  Cancel01Icon,
+  CubeIcon,
   GitPullRequestIcon,
-  GlobeIcon,
+  Globe02Icon,
   LaptopIcon,
-  PlugIcon,
-  ShieldCheckIcon,
-  XIcon,
-} from "lucide-react";
+  LinkSquare02Icon,
+  Plug01Icon,
+  Pulse01Icon,
+  SecurityCheckIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useState } from "react";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { ConnectFlow } from "#/components/harnesses/connect-flow.tsx";
@@ -28,6 +27,8 @@ import {
   SheetSection,
 } from "#/components/harnesses/harness-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetClose,
@@ -43,14 +44,14 @@ import type {
 } from "#/lib/harness-types.ts";
 import { useHarness } from "#/lib/harnesses.ts";
 
-const featureIcon: Record<HarnessFeatureId, LucideIcon> = {
-  sandbox: BoxIcon,
+const featureIcon: Record<HarnessFeatureId, AppIcon> = {
+  sandbox: CubeIcon,
   "pull-requests": GitPullRequestIcon,
-  "streaming-logs": ActivityIcon,
+  "streaming-logs": Pulse01Icon,
   "local-files": LaptopIcon,
-  mcp: PlugIcon,
-  "web-search": GlobeIcon,
-  reasoning: BrainIcon,
+  mcp: Plug01Icon,
+  "web-search": Globe02Icon,
+  reasoning: Brain02Icon,
 };
 
 const stagger = (index: number) => ({ animationDelay: `${index * 40}ms` });
@@ -71,7 +72,7 @@ const HeroActions = ({
     <Button asChild variant="secondary">
       <a href={harness.docsUrl} rel="noopener noreferrer" target="_blank">
         Docs
-        <ExternalLinkIcon />
+        <Icon icon={LinkSquare02Icon} />
       </a>
     </Button>
   );
@@ -170,7 +171,6 @@ const HarnessDetail = ({
       <SheetSection title="Capabilities">
         <ul className="grid gap-2 sm:grid-cols-2">
           {harness.features.map((feature) => {
-            const Icon = featureIcon[feature];
             const info = featureInfo[feature];
             return (
               <li
@@ -178,8 +178,8 @@ const HarnessDetail = ({
                 key={feature}
               >
                 <Icon
-                  aria-hidden="true"
                   className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+                  icon={featureIcon[feature]}
                 />
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{info.label}</p>
@@ -222,9 +222,9 @@ const HarnessDetail = ({
         <ul className="flex flex-col gap-1.5">
           {harness.requirements.map((requirement) => (
             <li className="flex items-start gap-2 text-sm" key={requirement}>
-              <CheckIcon
-                aria-hidden="true"
+              <Icon
                 className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+                icon={Tick02Icon}
               />
               {requirement}
             </li>
@@ -236,9 +236,9 @@ const HarnessDetail = ({
         <ul className="flex flex-col gap-2">
           {harness.permissions.map((permission) => (
             <li className="flex items-start gap-2" key={permission.label}>
-              <ShieldCheckIcon
-                aria-hidden="true"
+              <Icon
                 className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+                icon={SecurityCheckIcon}
               />
               <div>
                 <p className="text-sm">{permission.label}</p>
@@ -262,7 +262,7 @@ const HarnessDetail = ({
           target="_blank"
         >
           Source
-          <ExternalLinkIcon aria-hidden="true" className="size-3" />
+          <Icon className="size-3" icon={LinkSquare02Icon} />
         </a>
         <a
           className="hover:text-foreground inline-flex items-center gap-1 underline-offset-3 hover:underline"
@@ -271,7 +271,7 @@ const HarnessDetail = ({
           target="_blank"
         >
           {harness.vendor} docs
-          <ExternalLinkIcon aria-hidden="true" className="size-3" />
+          <Icon className="size-3" icon={LinkSquare02Icon} />
         </a>
       </footer>
     </div>
@@ -324,12 +324,12 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
             rel="noopener noreferrer"
             target="_blank"
           >
-            <ExternalLinkIcon />
+            <Icon icon={LinkSquare02Icon} />
           </a>
         </Button>
         <SheetClose asChild>
           <Button aria-label="Close" size="icon-sm" variant="ghost">
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </SheetClose>
       </div>

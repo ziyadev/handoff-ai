@@ -1,11 +1,11 @@
 import { api } from "@handoff/backend/convex/_generated/api";
-import { useAction, useMutation } from "convex/react";
 import {
-  CircleAlertIcon,
-  KeyRoundIcon,
-  PlusIcon,
-  Trash2Icon,
-} from "lucide-react";
+  Add01Icon,
+  AlertCircleIcon,
+  Delete02Icon,
+  Key01Icon,
+} from "@hugeicons/core-free-icons";
+import { useAction, useMutation } from "convex/react";
 import type { ChangeEvent, FormEvent, MouseEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ import {
   AlertDialogTrigger,
 } from "#/components/ui/alert-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { useSkipConfirm } from "#/lib/confirm-delete.ts";
 import type { Repository, RepositorySecret } from "#/lib/repositories.ts";
@@ -104,7 +105,7 @@ const RemoveSecret = ({ secret }: { secret: RepositorySecret }) => {
           size="icon-sm"
           variant="ghost"
         >
-          <Trash2Icon />
+          <Icon icon={Delete02Icon} />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -195,10 +196,7 @@ const SecretRow = ({
   return (
     <li className="border-divider border-t first:border-t-0">
       <div className="flex min-h-10 items-center gap-2.5 py-1.5 pr-1.5 pl-3.5">
-        <KeyRoundIcon
-          aria-hidden="true"
-          className="text-fg-4 size-3.5 shrink-0"
-        />
+        <Icon className="text-fg-4 size-3.5 shrink-0" icon={Key01Icon} />
         <code className="min-w-0 flex-1 truncate font-mono text-xs">
           {secret.name}
         </code>
@@ -289,7 +287,7 @@ const AddSecret = ({ repo }: { repo: Repository }) => {
           type="submit"
           variant="secondary"
         >
-          {pending ? <Spinner /> : <PlusIcon />}
+          {pending ? <Spinner /> : <Icon icon={Add01Icon} />}
           {exists ? "Replace secret" : "Add secret"}
         </Button>
       </div>
@@ -299,10 +297,7 @@ const AddSecret = ({ repo }: { repo: Repository }) => {
           id={`${id}-error`}
           role="alert"
         >
-          <CircleAlertIcon
-            aria-hidden="true"
-            className="mt-px size-3 shrink-0"
-          />
+          <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
           {error}
         </p>
       ) : null}

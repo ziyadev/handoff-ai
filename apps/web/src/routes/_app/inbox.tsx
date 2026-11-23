@@ -1,5 +1,5 @@
+import { InboxIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { InboxIcon } from "lucide-react";
 import { useCallback } from "react";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";

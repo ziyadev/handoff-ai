@@ -1,7 +1,11 @@
+import {
+  AlertCircleIcon,
+  CheckmarkCircle02Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CircleAlert, CircleCheck } from "lucide-react";
 import type * as React from "react";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 
 /** Input restyled to DESIGN.md 5.2 (30px, 13.5px text, brand focus halo, red invalid ring). */
@@ -66,7 +70,7 @@ export function FormAlert({
   variant?: "danger" | "ok";
 }) {
   const isDanger = variant === "danger";
-  const Icon = isDanger ? CircleAlert : CircleCheck;
+  const glyph = isDanger ? AlertCircleIcon : CheckmarkCircle02Icon;
   return (
     <div
       className={cn(
@@ -78,12 +82,11 @@ export function FormAlert({
       role={isDanger ? "alert" : "status"}
     >
       <Icon
-        aria-hidden
         className={cn(
           "mt-px size-3.5 shrink-0",
           isDanger ? "text-red" : "text-green"
         )}
-        strokeWidth={1.8}
+        icon={glyph}
       />
       <div className="leading-normal">{children}</div>
     </div>

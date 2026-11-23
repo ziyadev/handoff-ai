@@ -1,14 +1,14 @@
+import {
+  Add01Icon,
+  ArrowRight01Icon,
+  Key01Icon,
+  LinkSquare02Icon,
+  SquareLock01Icon,
+  ViewOffSlashIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  ArrowUpRightIcon,
-  ChevronRightIcon,
-  EyeOffIcon,
-  KeyRoundIcon,
-  LockIcon,
-  PlusIcon,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { ClientIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -23,6 +23,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "#/components/ui/collapsible.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { McpToolView, RevealedToken } from "#/lib/api-tokens.ts";
 import {
@@ -149,7 +150,7 @@ export const McpTokenPicker = ({
       open={open}
     />
   );
-  const icon = <KeyRoundIcon aria-hidden="true" className="size-4" />;
+  const icon = <Icon className="size-4" icon={Key01Icon} />;
   if (revealed) {
     return (
       <>
@@ -165,7 +166,7 @@ export const McpTokenPicker = ({
         >
           <CopyButton label="Copy token" text={revealed.token} />
           <Button onClick={clearRevealedToken} size="sm" variant="secondary">
-            <EyeOffIcon />
+            <Icon icon={ViewOffSlashIcon} />
             Hide
           </Button>
         </TokenRowShell>
@@ -198,7 +199,7 @@ export const McpTokenPicker = ({
         }
       >
         <Button onClick={show} size="sm">
-          <PlusIcon />
+          <Icon icon={Add01Icon} />
           Create token
         </Button>
       </TokenRowShell>
@@ -309,7 +310,7 @@ export const McpClientGuide = ({
               target="_blank"
             >
               Docs
-              <ArrowUpRightIcon />
+              <Icon icon={LinkSquare02Icon} />
             </a>
           </Button>
         ) : null}
@@ -419,7 +420,7 @@ const ToolAccessBadge = ({ tool }: { tool: McpToolView }) => {
   }
   return (
     <Badge variant="amber">
-      <LockIcon aria-hidden="true" />
+      <Icon icon={SquareLock01Icon} />
       App only
     </Badge>
   );
@@ -449,9 +450,9 @@ const groupSummary = (tools: readonly McpToolView[]) => {
 const ToolGroupRow = ({ group }: { group: ToolGroup }) => (
   <Collapsible className="border-divider border-t first:border-t-0">
     <CollapsibleTrigger className="group hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-10 w-full items-center gap-2.5 px-3.5 text-left outline-none">
-      <ChevronRightIcon
-        aria-hidden="true"
+      <Icon
         className="text-fg-4 size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+        icon={ArrowRight01Icon}
       />
       <span className="min-w-0 flex-1 truncate text-base font-medium">
         {AREA_LABELS[group.area] ?? group.area}
@@ -502,7 +503,7 @@ export const McpToolList = () => {
         <LegendItem
           badge={
             <Badge variant="amber">
-              <LockIcon aria-hidden="true" />
+              <Icon icon={SquareLock01Icon} />
               App only
             </Badge>
           }

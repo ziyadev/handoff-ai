@@ -1,6 +1,5 @@
-import { RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { Alert02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useCallback, useMemo, useState } from "react";
-
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { formatDate } from "#/components/harnesses/harness-ui.tsx";
@@ -19,6 +18,7 @@ import {
 } from "#/components/ui/alert.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type {
   IntegrationConnection,
   IntegrationWithConnection,
@@ -48,7 +48,6 @@ export const IntegrationConnectedPanel = ({
   const editable = connection.canEdit;
   const client = useIntegrationClient();
   const enabled = enabledToolCount(integration);
-  const AuthIcon = authIcon[integration.auth];
   const total = totalToolCount(integration);
   const toolNames = useToolNames(integration);
 
@@ -100,7 +99,7 @@ export const IntegrationConnectedPanel = ({
     >
       {expired ? (
         <Alert className="rounded-none" variant="warn">
-          <TriangleAlertIcon />
+          <Icon icon={Alert02Icon} />
           <AlertDescription className="text-foreground">
             {editable
               ? `Authorization expired. Agents can't call ${integration.name} until you reconnect.`
@@ -109,7 +108,7 @@ export const IntegrationConnectedPanel = ({
           {editable ? (
             <AlertAction>
               <Button onClick={onReconnect} size="sm">
-                <RefreshCwIcon />
+                <Icon icon={ReloadIcon} />
                 Reconnect
               </Button>
             </AlertAction>
@@ -121,7 +120,10 @@ export const IntegrationConnectedPanel = ({
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-medium">{account.name}</p>
           <p className="text-fg-3 flex min-w-0 items-center gap-1.5 truncate text-xs">
-            <AuthIcon aria-hidden="true" className="size-3 shrink-0" />
+            <Icon
+              className="size-3 shrink-0"
+              icon={authIcon[integration.auth]}
+            />
             {account.email ? `${account.email} · ` : ""}
             {authLabel[integration.auth]} · {formatDate(connection.connectedAt)}
           </p>
@@ -147,8 +149,9 @@ export const IntegrationConnectedPanel = ({
               title="Check the server for new tools"
               variant="ghost"
             >
-              <RefreshCwIcon
+              <Icon
                 className={refreshing ? "animate-spin" : undefined}
+                icon={ReloadIcon}
               />
             </Button>
             <Button
@@ -176,7 +179,7 @@ export const IntegrationConnectedPanel = ({
         {editable ? (
           <>
             <Button onClick={onReconnect} variant="secondary">
-              <RefreshCwIcon />
+              <Icon icon={ReloadIcon} />
               Reconnect
             </Button>
             <span className="ml-auto">

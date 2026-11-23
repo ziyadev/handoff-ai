@@ -1,10 +1,11 @@
+import { SentIcon } from "@hugeicons/core-free-icons";
 import { Link, useParams } from "@tanstack/react-router";
-import { SendIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { workingSummary } from "#/components/teammates/teammate-data.ts";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { useCan } from "#/lib/workspace.ts";
 
 // Header shared by every teammate page (orchestrators and agent roles):
@@ -54,7 +55,7 @@ export const HandOffButton = ({ label }: { label: string }) => {
         }}
         to="/dashboard"
       >
-        <SendIcon />
+        <Icon icon={SentIcon} />
         Hand off work
       </Link>
     </Button>

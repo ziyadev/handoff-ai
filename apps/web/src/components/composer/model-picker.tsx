@@ -1,5 +1,5 @@
+import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   DropdownMenu,
@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Composer model + effort picker (DESIGN.md 12 Composer, 5.12 menu). Callers
 // pass the models for the selected harness; this stays catalog-agnostic.
@@ -87,7 +88,7 @@ export const ModelPicker = ({
               · {effortLabel[effort]}
             </span>
           )}
-          <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
+          <Icon className="text-fg-4 size-3 shrink-0" icon={ArrowDown01Icon} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[260px]">

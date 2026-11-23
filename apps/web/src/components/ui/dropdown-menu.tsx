@@ -1,9 +1,10 @@
 "use client";
 
+import { ArrowRight01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import type * as React from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Recipes from DESIGN.md 5.12 (popover content, items, separators, labels).
 
@@ -102,7 +103,7 @@ function DropdownMenuCheckboxItem({
     >
       <span className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-primary" />
+          <Icon className="size-3.5 text-primary" icon={Tick02Icon} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
@@ -136,7 +137,7 @@ function DropdownMenuRadioItem({
       {children}
       <span className="ml-auto flex size-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-primary" />
+          <Icon className="size-3.5 text-primary" icon={Tick02Icon} />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
     </DropdownMenuPrimitive.RadioItem>
@@ -214,7 +215,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto size-3.5 text-fg-4" />
+      <Icon className="ml-auto size-3.5 text-fg-4" icon={ArrowRight01Icon} />
     </DropdownMenuPrimitive.SubTrigger>
   );
 }

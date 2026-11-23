@@ -1,5 +1,5 @@
+import { Globe02Icon, SquareLock01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { GlobeIcon, LockIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import {
@@ -8,6 +8,7 @@ import {
   AvatarImage,
 } from "#/components/ui/avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { RepoSetup } from "#/lib/repositories.ts";
 import { prepStepLabel, setupStateInfo } from "#/lib/repositories.ts";
 
@@ -42,12 +43,12 @@ export const RepoName = ({ owner, name }: { name: string; owner: string }) => (
 export const VisibilityBadge = ({ isPrivate }: { isPrivate: boolean }) =>
   isPrivate ? (
     <Badge>
-      <LockIcon aria-hidden="true" />
+      <Icon icon={SquareLock01Icon} />
       Private
     </Badge>
   ) : (
     <Badge>
-      <GlobeIcon aria-hidden="true" />
+      <Icon icon={Globe02Icon} />
       Public
     </Badge>
   );

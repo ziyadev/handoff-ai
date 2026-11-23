@@ -1,12 +1,12 @@
-import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
 import {
+  Add01Icon,
   FileSearchIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
-  PlusIcon,
-  UnlinkIcon,
-} from "lucide-react";
+  Unlink02Icon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import {
 import type { ResolvedLink } from "#/components/thread/use-thread-state.ts";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Popover,
@@ -112,9 +113,9 @@ const LinkGlyph = ({
       style={{ width: size, height: size }}
     >
       {item.pr ? (
-        <PrIcon
+        <Icon
           className={draft ? "text-fg-3" : "text-green"}
-          strokeWidth={1.8}
+          icon={PrIcon}
           style={{ width: icon, height: icon }}
         />
       ) : (
@@ -254,7 +255,7 @@ const LinkRow = ({
                       search={{ tab: "changes" }}
                       to="/sessions/$sessionId"
                     >
-                      <FileSearchIcon />
+                      <Icon icon={FileSearchIcon} />
                     </Link>
                   </Button>
                 </RowAction>
@@ -267,7 +268,7 @@ const LinkRow = ({
                     size="icon-xs"
                     variant="ghost"
                   >
-                    <UnlinkIcon />
+                    <Icon icon={Unlink02Icon} />
                   </Button>
                 </RowAction>
               )}
@@ -372,7 +373,7 @@ const AddLinkPopover = ({
           variant="ghost"
         >
           <span className="grid size-5 place-items-center">
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
           </span>
           Link
         </Button>

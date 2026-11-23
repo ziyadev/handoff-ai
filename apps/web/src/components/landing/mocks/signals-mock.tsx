@@ -1,5 +1,5 @@
+import { ArrowDown02Icon, ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ArrowDownIcon, ArrowRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { SIGNAL_CARD } from "#/components/landing/mocks/fixtures.ts";
@@ -10,6 +10,7 @@ import {
   ThreadCardBody,
 } from "#/components/threads/board/thread-card.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // Signals at rest: three incoming alerts, the routing rules that match
 // them, and the thread one of them opened. Three columns on wide screens
@@ -93,18 +94,18 @@ const Column = ({
 
 const Arrow = ({ position }: { position: "first" | "second" }) => (
   <>
-    <ArrowRightIcon
+    <Icon
       className={cn(
         "text-fg-4 max-wide:hidden absolute top-[97px] size-4 -translate-x-1/2",
         position === "first"
           ? "left-[calc((100%_-_112px)/3_+_40px)]"
           : "left-[calc((100%_-_112px)*2/3_+_72px)]"
       )}
-      strokeWidth={1.8}
+      icon={ArrowRight02Icon}
     />
-    <ArrowDownIcon
+    <Icon
       className="text-fg-4 wide:hidden mx-auto size-4"
-      strokeWidth={1.8}
+      icon={ArrowDown02Icon}
     />
   </>
 );
@@ -147,7 +148,10 @@ export const SignalsFlowMock = () => (
                 rule.muted && "text-fg-3"
               )}
             >
-              <ArrowRightIcon className="text-fg-4 mr-1 size-3 shrink-0" />
+              <Icon
+                className="text-fg-4 mr-1 size-3 shrink-0"
+                icon={ArrowRight02Icon}
+              />
               {rule.action}
             </span>
           </div>

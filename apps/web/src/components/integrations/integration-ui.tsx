@@ -1,13 +1,14 @@
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  BadgeCheckIcon,
-  KeyRoundIcon,
-  LogInIcon,
-  UnlockIcon,
-} from "lucide-react";
+  CheckmarkBadge01Icon,
+  Key01Icon,
+  Login01Icon,
+  SquareUnlock01Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -69,9 +70,10 @@ export const VerifiedMark = ({
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="relative z-[1] inline-grid shrink-0 place-items-center">
-          <BadgeCheckIcon
+          <Icon
             aria-label={`Verified: published by ${integration.vendor}`}
             className="text-blue"
+            icon={CheckmarkBadge01Icon}
             role="img"
             style={{ width: size, height: size }}
           />
@@ -113,10 +115,10 @@ export const IntegrationStatusBadge = ({
   return null;
 };
 
-export const authIcon: Record<IntegrationAuth, LucideIcon> = {
-  oauth: LogInIcon,
-  "api-key": KeyRoundIcon,
-  none: UnlockIcon,
+export const authIcon: Record<IntegrationAuth, AppIcon> = {
+  oauth: Login01Icon,
+  "api-key": Key01Icon,
+  none: SquareUnlock01Icon,
 };
 
 /** Small Read / Write tag next to a tool; dotted when inferred from docs. */

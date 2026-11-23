@@ -1,10 +1,11 @@
-import { ListChecksIcon } from "lucide-react";
+import { CheckListIcon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { ROLES } from "#/components/landing/mocks/fixtures.ts";
 import { Section, SectionHeader } from "#/components/landing/section.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 
 // Four steps from request to pull request, each a DESIGN.md 5.6 card with a
@@ -12,7 +13,7 @@ import { Kbd } from "#/components/ui/kbd.tsx";
 
 const PlanChip = () => (
   <span className="text-fg-3 text-2xs flex items-center gap-1.5 tabular-nums">
-    <ListChecksIcon className="size-3 shrink-0" />
+    <Icon className="size-3 shrink-0" icon={CheckListIcon} />
     2/5
     <span className="bg-surface-3 h-1 w-10 overflow-hidden rounded-full">
       <span className="bg-primary block h-full w-2/5 rounded-full" />

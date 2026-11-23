@@ -1,10 +1,10 @@
-import { Link } from "@tanstack/react-router";
 import {
-  ActivityIcon,
   ArchiveIcon,
-  ArrowRightIcon,
+  ArrowRight02Icon,
+  Pulse01Icon,
   SignalHighIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { CtaButtons } from "#/components/landing/cta-buttons.tsx";
 import { SHOWN_HARNESSES } from "#/components/landing/landing-data.ts";
@@ -16,6 +16,7 @@ import {
   FeatureItem,
 } from "#/components/landing/section.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { harnessIconId } from "#/lib/models.ts";
 
 // DESIGN.md 9 hero: news chip, brand line, what the product does, the calls
@@ -51,7 +52,7 @@ export const Hero = () => (
         <Link hash="board" to="/">
           <span className="bg-green size-1.5 rounded-full" />
           New · Board view with priorities and a Backlog
-          <ArrowRightIcon className="size-3" />
+          <Icon className="size-3" icon={ArrowRight02Icon} />
         </Link>
       </Badge>
       <h1
@@ -92,7 +93,7 @@ export const Hero = () => (
         </FeatureItem>
         <FeatureItem
           headingLevel={2}
-          icon={ActivityIcon}
+          icon={Pulse01Icon}
           title="Live on every card."
         >
           A working dot while an agent runs, plan progress, and the thread's

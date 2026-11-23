@@ -1,30 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import {
+  Add01Icon,
+  ArrowExpand01Icon,
   ArrowLeftRightIcon,
+  CellularNetworkIcon,
+  ComputerIcon,
+  ComputerTerminal01Icon,
+  ConnectIcon,
   InboxIcon,
   KeyboardIcon,
-  LinkIcon,
-  Maximize2Icon,
-  MonitorIcon,
-  MoonIcon,
-  PaletteIcon,
+  Link04Icon,
+  Moon02Icon,
+  PaintBoardIcon,
   PanelLeftIcon,
   PauseIcon,
-  PlugIcon,
-  PlugZapIcon,
-  PlusIcon,
-  RadioIcon,
-  SquarePenIcon,
-  SquareTerminalIcon,
-  SunIcon,
-  UsersIcon,
-} from "lucide-react";
+  PencilEdit02Icon,
+  Plug01Icon,
+  Sun03Icon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { LogoMark } from "#/components/brand/logo.tsx";
 import type { NavIcon } from "#/components/nav-items.ts";
-import { goTargets } from "#/components/nav-items.ts";
+import { goTargets, isAppIcon } from "#/components/nav-items.ts";
 import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
@@ -37,6 +37,7 @@ import {
   CommandList,
   CommandShortcut,
 } from "#/components/ui/command.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
@@ -144,7 +145,7 @@ export const usePaletteGroups = ({
           {
             id: "new-thread",
             label: "New thread",
-            icon: SquarePenIcon,
+            icon: PencilEdit02Icon,
             keys: ["C"],
             run: onNewThread,
           },
@@ -157,13 +158,13 @@ export const usePaletteGroups = ({
           {
             id: "live-sessions",
             label: "Watch live sessions",
-            icon: SquareTerminalIcon,
+            icon: ComputerTerminal01Icon,
             run: () => navigate({ to: "/sessions" }),
           },
           {
             id: "triage-signals",
             label: "Triage new signals",
-            icon: RadioIcon,
+            icon: CellularNetworkIcon,
             run: () => navigate({ to: "/signals" }),
           },
         ],
@@ -196,7 +197,7 @@ export const usePaletteGroups = ({
           {
             id: "create-orchestrator",
             label: "Create orchestrator",
-            icon: PlusIcon,
+            icon: Add01Icon,
             search: "specialist security release qa",
             run: () =>
               navigate({ to: "/orchestrators", search: { new: true } }),
@@ -219,19 +220,19 @@ export const usePaletteGroups = ({
           {
             id: "create-agent-role",
             label: "Create agent role",
-            icon: PlusIcon,
+            icon: Add01Icon,
             run: () => navigate({ to: "/agents" }),
           },
           {
             id: "connect-harness",
             label: "Connect harness…",
-            icon: PlugZapIcon,
+            icon: ConnectIcon,
             run: () => navigate({ to: "/harnesses" }),
           },
           {
             id: "connect-mcp",
             label: "Connect MCP server…",
-            icon: PlugIcon,
+            icon: Plug01Icon,
             run: () => navigate({ to: "/mcps" }),
           },
         ],
@@ -244,7 +245,7 @@ export const usePaletteGroups = ({
           .map((session) => ({
             id: `workspace-${session.id}`,
             label: `Open session workspace: ${session.agent}`,
-            icon: Maximize2Icon,
+            icon: ArrowExpand01Icon,
             meta: session.thread.key,
             search: `${session.role} ${session.thread.title} ${session.branch ?? ""}`,
             run: () =>
@@ -287,13 +288,13 @@ export const usePaletteGroups = ({
           {
             id: "members",
             label: "Members",
-            icon: UsersIcon,
+            icon: UserMultipleIcon,
             run: () => navigate({ to: "/settings/members" }),
           },
           {
             id: "copy-workspace-url",
             label: "Copy workspace URL",
-            icon: LinkIcon,
+            icon: Link04Icon,
             run: copyWorkspaceUrl,
           },
         ],
@@ -305,25 +306,25 @@ export const usePaletteGroups = ({
           {
             id: "theme-system",
             label: "Mode: System",
-            icon: MonitorIcon,
+            icon: ComputerIcon,
             run: () => setPreference("system"),
           },
           {
             id: "theme-light",
             label: "Mode: Light",
-            icon: SunIcon,
+            icon: Sun03Icon,
             run: () => setPreference("light"),
           },
           {
             id: "theme-dark",
             label: "Mode: Dark",
-            icon: MoonIcon,
+            icon: Moon02Icon,
             run: () => setPreference("dark"),
           },
           ...THEMES.map((theme) => ({
             id: `theme-preset-${theme}`,
             label: `Change theme: ${THEME_PRESETS[theme].name}`,
-            icon: PaletteIcon,
+            icon: PaintBoardIcon,
             search: "theme preset appearance",
             run: () => {
               selectTheme(theme);
@@ -339,7 +340,7 @@ export const usePaletteGroups = ({
           {
             id: "appearance",
             label: "Appearance settings",
-            icon: PaletteIcon,
+            icon: PaintBoardIcon,
             run: () => navigate({ to: "/settings/appearance" }),
           },
         ],
@@ -383,7 +384,11 @@ export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
     return <StatusIcon status={item.status} />;
   }
   if (item.icon) {
-    return <item.icon />;
+    if (isAppIcon(item.icon)) {
+      return <Icon icon={item.icon} />;
+    }
+    const Mark = item.icon;
+    return <Mark />;
   }
   return null;
 };

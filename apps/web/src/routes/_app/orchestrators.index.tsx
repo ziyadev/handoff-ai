@@ -1,5 +1,5 @@
+import { Add01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
 import { useCallback } from "react";
 import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
@@ -12,6 +12,7 @@ import {
 } from "#/components/orchestrator/orchestrator-cards.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { seo } from "#/lib/seo.ts";
 import {
   agentRolesQuery,
@@ -69,7 +70,7 @@ function OrchestratorsPage() {
       actions={
         canManage ? (
           <Button onClick={openCreate}>
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
             New orchestrator
           </Button>
         ) : null

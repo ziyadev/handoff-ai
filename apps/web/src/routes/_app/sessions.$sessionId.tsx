@@ -1,5 +1,5 @@
+import { ComputerTerminal01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { SquareTerminalIcon } from "lucide-react";
 import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -57,7 +57,7 @@ function SessionWorkspaceRoute() {
     return (
       <EmptyState
         description="It may have been deleted, or the link is from another workspace."
-        icon={SquareTerminalIcon}
+        icon={ComputerTerminal01Icon}
         title="Session not found"
       >
         <Button asChild size="sm" variant="secondary">

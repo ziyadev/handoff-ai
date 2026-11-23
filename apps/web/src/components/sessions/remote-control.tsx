@@ -1,15 +1,15 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import {
+  AlertCircleIcon,
+  ComputerPhoneSyncIcon,
+  Copy01Icon,
+  LinkSquare02Icon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
-import {
-  CheckIcon,
-  CircleAlertIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  MonitorSmartphoneIcon,
-} from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -84,9 +85,10 @@ const LoginFailure = ({
 }) => (
   <div className="flex flex-col items-start gap-3">
     <p className="text-red flex items-start gap-1.5 text-sm" role="alert">
-      <CircleAlertIcon
+      <Icon
         aria-hidden="true"
         className="mt-0.5 size-3.5 shrink-0"
+        icon={AlertCircleIcon}
       />
       {failure.message}
     </p>
@@ -248,7 +250,7 @@ export const ContinueInClaudeButton = ({
               size="icon-xs"
               variant="ghost"
             >
-              {pending ? <Spinner /> : <MonitorSmartphoneIcon />}
+              {pending ? <Spinner /> : <Icon icon={ComputerPhoneSyncIcon} />}
             </Button>
           </span>
         </TooltipTrigger>
@@ -272,7 +274,7 @@ export const RemoteBadge = ({
   }
   return (
     <Badge variant="violet">
-      <MonitorSmartphoneIcon aria-hidden="true" />
+      <Icon aria-hidden="true" icon={ComputerPhoneSyncIcon} />
       Remote
     </Badge>
   );
@@ -380,12 +382,12 @@ const ActivePanel = ({
             <Button asChild>
               <a href={url} rel="noopener noreferrer" target="_blank">
                 Open in Claude
-                <ExternalLinkIcon />
+                <Icon icon={LinkSquare02Icon} />
               </a>
             </Button>
           ) : null}
           <Button onClick={copyLink} variant="secondary">
-            {copied ? <CheckIcon /> : <CopyIcon />}
+            {copied ? <Icon icon={Tick02Icon} /> : <Icon icon={Copy01Icon} />}
             {copied ? "Copied" : "Copy link"}
           </Button>
           <EndButton ending={ending} mine={mine} onEnd={onEnd} owner={owner} />
@@ -457,9 +459,10 @@ const PanelBody = ({
     return (
       <div className="flex flex-wrap items-start gap-2">
         <p className="text-red flex min-w-0 flex-1 items-start gap-1.5 text-sm [overflow-wrap:anywhere]">
-          <CircleAlertIcon
+          <Icon
             aria-hidden="true"
             className="mt-0.5 size-3.5 shrink-0"
+            icon={AlertCircleIcon}
           />
           {remote.error ?? "Couldn't connect to Claude."}
         </p>
@@ -527,7 +530,11 @@ export const RemoteControlPanel = ({
       )}
     >
       <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
-        <MonitorSmartphoneIcon aria-hidden="true" className="size-3.5" />
+        <Icon
+          aria-hidden="true"
+          className="size-3.5"
+          icon={ComputerPhoneSyncIcon}
+        />
         Continue in Claude
       </h3>
       <PanelBody

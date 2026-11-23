@@ -1,4 +1,4 @@
-import { HandIcon, Undo2Icon } from "lucide-react";
+import { HandIcon, Undo03Icon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -9,6 +9,7 @@ import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -115,7 +116,7 @@ export const DriveComposer = ({
             size="xs"
             variant="ghost"
           >
-            <Undo2Icon />
+            <Icon icon={Undo03Icon} />
             {handBackLabel}
           </Button>
         </>
@@ -150,7 +151,7 @@ export const RemoteLockedFooter = ({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button onClick={onHandBack} size="xs" variant="secondary">
-              <Undo2Icon />
+              <Icon icon={Undo03Icon} />
               Hand back
             </Button>
           </TooltipTrigger>
@@ -190,7 +191,7 @@ export const IdleFooter = ({
   } else if (session.canDrive) {
     content = (
       <Button onClick={onTakeOver} size="sm">
-        <HandIcon />
+        <Icon icon={HandIcon} />
         Take over to drive
       </Button>
     );

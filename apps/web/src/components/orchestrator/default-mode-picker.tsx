@@ -3,21 +3,22 @@ import {
   PERMISSION_MODE_INFO,
   PERMISSION_MODES,
 } from "@handoff/backend/convex/threadPermissions";
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  FilePenLineIcon,
-  ListChecksIcon,
-  ShieldAlertIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  CheckListIcon,
+  FileEditIcon,
+  SecurityCheckIcon,
+  SecurityWarningIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { useCallback, useId } from "react";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
-const modeIcon: Record<PermissionMode, LucideIcon> = {
-  plan: ListChecksIcon,
-  default: ShieldCheckIcon,
-  acceptEdits: FilePenLineIcon,
-  bypassPermissions: ShieldAlertIcon,
+const modeIcon: Record<PermissionMode, AppIcon> = {
+  plan: CheckListIcon,
+  default: SecurityCheckIcon,
+  acceptEdits: FileEditIcon,
+  bypassPermissions: SecurityWarningIcon,
 };
 
 const ModeCard = ({
@@ -33,7 +34,6 @@ const ModeCard = ({
 }) => {
   const select = useCallback(() => onSelect(mode), [mode, onSelect]);
   const info = PERMISSION_MODE_INFO[mode];
-  const Icon = modeIcon[mode];
   const danger = mode === "bypassPermissions";
   return (
     <label
@@ -47,8 +47,8 @@ const ModeCard = ({
     >
       <span className="flex items-center gap-2">
         <Icon
-          aria-hidden="true"
           className={cn("size-3.5", danger ? "text-red" : "text-fg-2")}
+          icon={modeIcon[mode]}
         />
         <span
           className={cn(

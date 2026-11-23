@@ -1,5 +1,5 @@
+import { PauseCircleIcon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { CirclePauseIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
@@ -111,7 +111,7 @@ const SessionsBody = ({ isError, isPending, visible }: SessionsBodyProps) => {
     return (
       <CompactEmpty
         description="Workers start sessions when Handoff delegates."
-        icon={CirclePauseIcon}
+        icon={PauseCircleIcon}
         title="No sessions running"
       />
     );

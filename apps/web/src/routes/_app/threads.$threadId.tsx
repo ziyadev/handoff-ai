@@ -1,5 +1,5 @@
+import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { MessagesSquareIcon } from "lucide-react";
 import { useCallback } from "react";
 import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
@@ -30,7 +30,7 @@ export const Route = createFileRoute("/_app/threads/$threadId")({
 const NotFound = () => (
   <EmptyState
     description="It may have been deleted, or the link is from another workspace."
-    icon={MessagesSquareIcon}
+    icon={MessageMultiple01Icon}
     title="Thread not found"
   >
     <Button asChild size="sm" variant="secondary">

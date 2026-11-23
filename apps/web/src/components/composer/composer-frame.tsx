@@ -1,11 +1,11 @@
-import { cn } from "cn";
 import {
-  ArrowUpIcon,
-  LoaderCircleIcon,
-  PaperclipIcon,
-  PlusIcon,
-  XIcon,
-} from "lucide-react";
+  Add01Icon,
+  ArrowUp02Icon,
+  Attachment01Icon,
+  Cancel01Icon,
+  Loading03Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
@@ -16,6 +16,7 @@ import {
   formatBytes,
 } from "#/components/composer/use-attachments.ts";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -226,7 +227,7 @@ export const ComposerFrame = ({
           className="border-brand-line bg-brand-soft text-primary animate-pop-in pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-[1.5px] border-dashed backdrop-blur-[1px]"
         >
           <span className="bg-background flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium">
-            <PaperclipIcon className="size-3.5" />
+            <Icon className="size-3.5" icon={Attachment01Icon} />
             Drop files to attach
           </span>
         </div>
@@ -342,9 +343,10 @@ export const AttachmentChip = ({
     >
       {status === "uploading" ? (
         <span className="bg-background/60 absolute top-1 left-1 z-10 grid size-8 place-items-center rounded-md">
-          <LoaderCircleIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-2 size-4 animate-spin"
+            icon={Loading03Icon}
           />
         </span>
       ) : null}
@@ -379,7 +381,7 @@ export const AttachmentChip = ({
         onMouseDown={keepFocus}
         type="button"
       >
-        <XIcon className="size-3" />
+        <Icon className="size-3" icon={Cancel01Icon} />
       </button>
     </li>
   );
@@ -411,7 +413,7 @@ export const ComposerTrayChip = ({
       onMouseDown={keepFocus}
       type="button"
     >
-      <XIcon className="size-2.5" />
+      <Icon className="size-2.5" icon={Cancel01Icon} />
     </button>
   </li>
 );
@@ -468,7 +470,7 @@ export const AttachButton = ({ accept, onFiles }: AttachButtonProps) => {
   return (
     <>
       <ComposerToolButton label="Attach files" onClick={open}>
-        <PlusIcon className="size-4" />
+        <Icon className="size-4" icon={Add01Icon} />
       </ComposerToolButton>
       <input
         accept={accept}
@@ -554,7 +556,7 @@ export const SendButton = ({
         {loading ? (
           <span className="border-primary-foreground size-3.5 animate-spin rounded-full border-2 border-r-transparent" />
         ) : (
-          <ArrowUpIcon strokeWidth={2.2} />
+          <Icon icon={ArrowUp02Icon} />
         )}
       </Button>
     </TooltipTrigger>

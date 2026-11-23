@@ -1,11 +1,11 @@
-import { Link } from "@tanstack/react-router";
 import {
-  ExternalLinkIcon,
-  PlusIcon,
-  RadioTowerIcon,
-  ShieldAlertIcon,
-  XIcon,
-} from "lucide-react";
+  Add01Icon,
+  Cancel01Icon,
+  CellularNetworkIcon,
+  LinkSquare02Icon,
+  SecurityWarningIcon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -25,6 +25,7 @@ import {
 } from "#/components/integrations/integration-ui.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetClose,
@@ -70,7 +71,7 @@ const ExternalLink = ({
     target="_blank"
   >
     {children}
-    <ExternalLinkIcon aria-hidden="true" className="text-fg-4 size-3" />
+    <Icon className="text-fg-4 size-3" icon={LinkSquare02Icon} />
   </a>
 );
 
@@ -81,7 +82,7 @@ const SendSignalsLink = ({ id }: { id: string }) =>
   SIGNAL_VENDORS.has(id) ? (
     <Button asChild variant="secondary">
       <Link search={{ tab: "sources" }} to="/signals">
-        <RadioTowerIcon />
+        <Icon icon={CellularNetworkIcon} />
         Send signals
       </Link>
     </Button>
@@ -98,7 +99,7 @@ const HeroActions = ({
     <Button asChild variant="secondary">
       <a href={integration.docsUrl} rel="noopener noreferrer" target="_blank">
         Docs
-        <ExternalLinkIcon />
+        <Icon icon={LinkSquare02Icon} />
       </a>
     </Button>
   );
@@ -121,7 +122,7 @@ const HeroActions = ({
   return (
     <div className="flex flex-wrap gap-2">
       <Button onClick={onConnect}>
-        <PlusIcon />
+        <Icon icon={Add01Icon} />
         Connect
       </Button>
       {docs}
@@ -147,53 +148,53 @@ const Metadata = ({
   integration,
 }: {
   integration: IntegrationWithConnection;
-}) => {
-  const AuthIcon = authIcon[integration.auth];
-  return (
-    <dl className="flex flex-col gap-3.5">
-      <MetaRow label="Made by">
-        <ExternalLink href={integration.vendorUrl}>
-          {integration.vendor}
+}) => (
+  <dl className="flex flex-col gap-3.5">
+    <MetaRow label="Made by">
+      <ExternalLink href={integration.vendorUrl}>
+        {integration.vendor}
+      </ExternalLink>
+    </MetaRow>
+    <MetaRow label="Categories">
+      <ul className="flex flex-wrap gap-1">
+        {integration.categories.map((category) => (
+          <li
+            className="bg-background text-fg-2 inline-flex h-5 items-center rounded-[5px] border px-1.5 text-xs"
+            key={category}
+          >
+            {categoryLabel[category]}
+          </li>
+        ))}
+      </ul>
+    </MetaRow>
+    <MetaRow label="Authentication">
+      <span className="inline-flex items-center gap-1.5">
+        <Icon
+          className="text-fg-3 size-3.5"
+          icon={authIcon[integration.auth]}
+        />
+        {authLabel[integration.auth]}
+      </span>
+    </MetaRow>
+    <MetaRow label="Server URL">
+      <code className="bg-sunken text-fg-2 block rounded-md border px-1.5 py-1 font-mono text-[11px] leading-snug break-all">
+        {integration.serverUrl}
+      </code>
+    </MetaRow>
+    <MetaRow label="Added">
+      <span className="tabular-nums">{addedOn(integration.addedAt)}</span>
+    </MetaRow>
+    <MetaRow label="Links">
+      <span className="flex flex-col gap-1">
+        <ExternalLink href={integration.docsUrl}>Documentation</ExternalLink>
+        <ExternalLink href={integration.supportUrl}>Support</ExternalLink>
+        <ExternalLink href={integration.privacyUrl}>
+          Privacy policy
         </ExternalLink>
-      </MetaRow>
-      <MetaRow label="Categories">
-        <ul className="flex flex-wrap gap-1">
-          {integration.categories.map((category) => (
-            <li
-              className="bg-background text-fg-2 inline-flex h-5 items-center rounded-[5px] border px-1.5 text-xs"
-              key={category}
-            >
-              {categoryLabel[category]}
-            </li>
-          ))}
-        </ul>
-      </MetaRow>
-      <MetaRow label="Authentication">
-        <span className="inline-flex items-center gap-1.5">
-          <AuthIcon aria-hidden="true" className="text-fg-3 size-3.5" />
-          {authLabel[integration.auth]}
-        </span>
-      </MetaRow>
-      <MetaRow label="Server URL">
-        <code className="bg-sunken text-fg-2 block rounded-md border px-1.5 py-1 font-mono text-[11px] leading-snug break-all">
-          {integration.serverUrl}
-        </code>
-      </MetaRow>
-      <MetaRow label="Added">
-        <span className="tabular-nums">{addedOn(integration.addedAt)}</span>
-      </MetaRow>
-      <MetaRow label="Links">
-        <span className="flex flex-col gap-1">
-          <ExternalLink href={integration.docsUrl}>Documentation</ExternalLink>
-          <ExternalLink href={integration.supportUrl}>Support</ExternalLink>
-          <ExternalLink href={integration.privacyUrl}>
-            Privacy policy
-          </ExternalLink>
-        </span>
-      </MetaRow>
-    </dl>
-  );
-};
+      </span>
+    </MetaRow>
+  </dl>
+);
 
 const RelatedIntegrations = ({
   integration,
@@ -317,7 +318,7 @@ const IntegrationDetail = ({
           )}
 
           <Alert className="mt-[26px] items-start" variant="default">
-            <ShieldAlertIcon className="mt-0.5" />
+            <Icon className="mt-0.5" icon={SecurityWarningIcon} />
             <AlertDescription className="text-fg-2 leading-[1.5]">
               <span className="text-foreground font-medium">
                 Only connect servers you trust.
@@ -417,12 +418,12 @@ const SheetBody = ({
             rel="noopener noreferrer"
             target="_blank"
           >
-            <ExternalLinkIcon />
+            <Icon icon={LinkSquare02Icon} />
           </a>
         </Button>
         <SheetClose asChild>
           <Button aria-label="Close" size="icon-sm" variant="ghost">
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </SheetClose>
       </div>

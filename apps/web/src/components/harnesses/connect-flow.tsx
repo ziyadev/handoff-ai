@@ -1,13 +1,13 @@
+import {
+  AlertCircleIcon,
+  ArrowLeft02Icon,
+  CancelCircleIcon,
+  LinkSquare02Icon,
+  Tick02Icon,
+  TimerOffIcon,
+} from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  ArrowLeftIcon,
-  CheckIcon,
-  CircleAlertIcon,
-  CircleXIcon,
-  ExternalLinkIcon,
-  TimerOffIcon,
-} from "lucide-react";
 import { useCallback, useState } from "react";
 import type { StepFailure } from "#/components/harnesses/connect-steps.tsx";
 import { MethodStep } from "#/components/harnesses/connect-steps.tsx";
@@ -20,6 +20,8 @@ import {
 } from "#/components/harnesses/live-login-steps.tsx";
 import { TokenStep } from "#/components/harnesses/token-step.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { SheetDescription, SheetTitle } from "#/components/ui/sheet.tsx";
 import type {
   ConnectionTestResult,
@@ -100,7 +102,11 @@ const Stepper = ({
                   !(done || active) && "border-border-strong"
                 )}
               >
-                {done ? <CheckIcon className="size-2.5" /> : index + 1}
+                {done ? (
+                  <Icon className="size-2.5" icon={Tick02Icon} />
+                ) : (
+                  index + 1
+                )}
               </span>
               <span className={cn(!active && "max-sm:sr-only")}>
                 {stageLabel[stage]}
@@ -152,7 +158,7 @@ const SuccessStep = ({
 }) => (
   <div className="flex flex-col items-center gap-4 py-4 text-center">
     <span className="text-green grid size-12 animate-[pop-check_420ms_var(--ease-spring)_both] place-items-center rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)]">
-      <CheckIcon className="size-6" strokeWidth={2.2} />
+      <Icon className="size-6" icon={Tick02Icon} />
     </span>
     <div role="status">
       <p className="text-md font-semibold tracking-[-0.01em]">
@@ -164,9 +170,9 @@ const SuccessStep = ({
       {test ? (
         <p className="text-fg-3 mt-1 flex items-center justify-center gap-1.5 text-xs">
           {test.ok ? (
-            <CheckIcon aria-hidden="true" className="text-green size-3" />
+            <Icon className="text-green size-3" icon={Tick02Icon} />
           ) : (
-            <CircleAlertIcon aria-hidden="true" className="text-amber size-3" />
+            <Icon className="text-amber size-3" icon={AlertCircleIcon} />
           )}
           {testSummary(test)}
         </p>
@@ -191,23 +197,21 @@ const SuccessStep = ({
   </div>
 );
 
-const failureCopy: Record<
-  HarnessErrorCode,
-  { icon: typeof CircleXIcon; title: string }
-> = {
-  cancelled: { icon: CircleXIcon, title: "Sign-in cancelled" },
-  denied: { icon: CircleXIcon, title: "Access was denied" },
-  timeout: { icon: TimerOffIcon, title: "Sign-in timed out" },
-  expired: { icon: TimerOffIcon, title: "Sign-in expired" },
-  "invalid-key": { icon: CircleAlertIcon, title: "Credentials rejected" },
-  "invalid-code": { icon: CircleAlertIcon, title: "Code not accepted" },
-  busy: { icon: CircleAlertIcon, title: "A sign-in is already running" },
-  "device-code-disabled": {
-    icon: CircleAlertIcon,
-    title: "Device code login is off",
-  },
-  network: { icon: CircleAlertIcon, title: "Couldn't connect" },
-};
+const failureCopy: Record<HarnessErrorCode, { icon: AppIcon; title: string }> =
+  {
+    cancelled: { icon: CancelCircleIcon, title: "Sign-in cancelled" },
+    denied: { icon: CancelCircleIcon, title: "Access was denied" },
+    timeout: { icon: TimerOffIcon, title: "Sign-in timed out" },
+    expired: { icon: TimerOffIcon, title: "Sign-in expired" },
+    "invalid-key": { icon: AlertCircleIcon, title: "Credentials rejected" },
+    "invalid-code": { icon: AlertCircleIcon, title: "Code not accepted" },
+    busy: { icon: AlertCircleIcon, title: "A sign-in is already running" },
+    "device-code-disabled": {
+      icon: AlertCircleIcon,
+      title: "Device code login is off",
+    },
+    network: { icon: AlertCircleIcon, title: "Couldn't connect" },
+  };
 
 const ErrorStep = ({
   failure,
@@ -218,7 +222,7 @@ const ErrorStep = ({
   onChooseAnother?: () => void;
   onRetry: () => void;
 }) => {
-  const { icon: Icon, title } = failureCopy[failure.code];
+  const { icon, title } = failureCopy[failure.code];
   const isCancel = failure.code === "cancelled";
   return (
     <div
@@ -226,8 +230,8 @@ const ErrorStep = ({
       role="alert"
     >
       <Icon
-        aria-hidden="true"
         className={cn("size-[22px]", isCancel ? "text-fg-4" : "text-red")}
+        icon={icon}
       />
       <div>
         <p className="text-md font-semibold tracking-[-0.01em]">{title}</p>
@@ -244,7 +248,7 @@ const ErrorStep = ({
               target="_blank"
             >
               {failure.help.label}
-              <ExternalLinkIcon />
+              <Icon icon={LinkSquare02Icon} />
             </a>
           </Button>
         ) : null}
@@ -404,7 +408,7 @@ export const ConnectFlow = ({
         size="sm"
         variant="ghost"
       >
-        <ArrowLeftIcon />
+        <Icon icon={ArrowLeft02Icon} />
         {harness.name}
       </Button>
       <div className="mt-3 flex items-center gap-3">

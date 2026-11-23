@@ -1,5 +1,9 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { CheckIcon, ChevronDownIcon, UsersIcon } from "lucide-react";
+import {
+  ArrowDown01Icon,
+  BotIcon,
+  Tick02Icon,
+} from "@hugeicons/core-free-icons";
 import { useCallback, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
@@ -27,6 +31,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -66,9 +71,10 @@ const stackOrder = (participants: Participant[]): Participant[] => {
 
 /**
  * Overlapping avatars in one 22px box each. Every item gets its own stacking
- * slot (each overlaps the one before it, so the +N chip reads in full), and
- * the ring follows the avatar's own shape: round for people, the 28% tile
- * for orchestrators (lead and specialists), rounded-md for workers.
+ * slot, highest first: each avatar sits above the one after it, so its corner
+ * badge (which hangs over the next avatar) is never covered. The +N chip is
+ * lowest. The ring follows the avatar's own shape: round for people, the 28%
+ * tile for orchestrators (lead and specialists), rounded-md for workers.
  * `--stack-ring` matches whatever sits behind the stack (hover fill included).
  */
 const ParticipantStack = ({
@@ -96,7 +102,7 @@ const ParticipantStack = ({
               <span
                 className="relative grid shrink-0"
                 key={item.id}
-                style={{ zIndex: index + 1 }}
+                style={{ zIndex: shown.length - index + 1 }}
               >
                 <ParticipantAvatar
                   className="ring-2 ring-(--stack-ring) transition-[box-shadow]"
@@ -108,7 +114,7 @@ const ParticipantStack = ({
             {extra > 0 ? (
               <span
                 className="bg-surface-2 group-hover/stack:bg-surface-3 text-fg-2 text-2xs relative grid size-[22px] shrink-0 place-items-center rounded-full font-semibold tabular-nums ring-2 ring-(--stack-ring) transition-[box-shadow]"
-                style={{ zIndex: shown.length + 1 }}
+                style={{ zIndex: 1 }}
               >
                 +{extra}
               </span>
@@ -139,7 +145,9 @@ const StatusOption = ({
     <DropdownMenuItem onSelect={select}>
       <StatusIcon status={status} />
       {statusLabel[status]}
-      {current ? <CheckIcon className="text-primary ml-auto" /> : null}
+      {current ? (
+        <Icon className="text-primary ml-auto" icon={Tick02Icon} />
+      ) : null}
     </DropdownMenuItem>
   );
 };
@@ -208,7 +216,11 @@ const StatusControl = ({
             type="button"
           >
             {pill}
-            <ChevronDownIcon aria-hidden="true" className="text-fg-3 size-3" />
+            <Icon
+              aria-hidden="true"
+              className="text-fg-3 size-3"
+              icon={ArrowDown01Icon}
+            />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-[200px]">
@@ -341,7 +353,7 @@ export const ThreadHeader = ({
           size="sm"
           variant="secondary"
         >
-          <UsersIcon />
+          <Icon icon={BotIcon} />
           Agents
         </Button>
       </div>

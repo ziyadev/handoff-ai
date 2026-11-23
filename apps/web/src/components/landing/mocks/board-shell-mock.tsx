@@ -1,20 +1,22 @@
-import { cn } from "cn";
 import {
-  ActivityIcon,
-  ChevronsUpDownIcon,
+  Add01Icon,
   KanbanIcon,
-  ListIcon,
-  PlusIcon,
-  SearchIcon,
-  SettingsIcon,
-  SquarePenIcon,
-} from "lucide-react";
-import type { ComponentType, ReactNode } from "react";
+  LeftToRightListBulletIcon,
+  PencilEdit02Icon,
+  Pulse01Icon,
+  Search01Icon,
+  Settings01Icon,
+  UnfoldMoreIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
+import type { ReactNode } from "react";
 import { UserAvatar, WorkspaceTile } from "#/components/entity-avatars.tsx";
 import type { MockColumn } from "#/components/landing/mocks/fixtures.ts";
 import { BOARD_COLUMNS } from "#/components/landing/mocks/fixtures.ts";
+import type { NavIcon } from "#/components/nav-items.ts";
 import {
   configureNav,
+  isAppIcon,
   primaryNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
@@ -24,6 +26,7 @@ import {
   ThreadCardBody,
 } from "#/components/threads/board/thread-card.tsx";
 import { buttonVariants } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // The Threads board at rest (DESIGN.md 4.1 shell, 5.5 sidebar, 5.7 board):
 // a static sidebar built from the real nav items, the board top bar, and
@@ -41,19 +44,27 @@ const shownConfigure = configureNav.filter(
   (item) => item.to === "/agents" || item.to === "/orchestrators"
 );
 
+const NavGlyph = ({ icon }: { icon: NavIcon }) => {
+  if (isAppIcon(icon)) {
+    return <Icon icon={icon} />;
+  }
+  const Mark = icon;
+  return <Mark />;
+};
+
 const NavRow = ({
   active = false,
   children,
-  icon: Icon,
+  icon,
   label,
 }: {
   active?: boolean;
   children?: ReactNode;
-  icon: ComponentType<{ className?: string }>;
+  icon: NavIcon;
   label: string;
 }) => (
   <span className={cn(NAV_ROW, active && NAV_ACTIVE)}>
-    <Icon />
+    <NavGlyph icon={icon} />
     <span className="truncate">{label}</span>
     {children}
   </span>
@@ -65,13 +76,13 @@ const MockSidebar = () => (
       <span className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-[5px]">
         <WorkspaceTile color="indigo" name="Acme" />
         <span className="truncate text-base font-semibold">Acme</span>
-        <ChevronsUpDownIcon className="text-fg-4 size-3.5 shrink-0" />
+        <Icon className="text-fg-4 size-3.5 shrink-0" icon={UnfoldMoreIcon} />
       </span>
       <span className="text-fg-2 grid size-6.5 place-items-center">
-        <SearchIcon className="size-3.5" />
+        <Icon className="size-3.5" icon={Search01Icon} />
       </span>
       <span className="text-fg-2 grid size-6.5 place-items-center">
-        <SquarePenIcon className="size-3.5" />
+        <Icon className="size-3.5" icon={PencilEdit02Icon} />
       </span>
     </div>
     <div className="flex min-h-0 flex-1 flex-col gap-px overflow-hidden px-2 pt-1">
@@ -84,7 +95,7 @@ const MockSidebar = () => (
           ) : null}
         </NavRow>
       ))}
-      <NavRow icon={ActivityIcon} label="Working now">
+      <NavRow icon={Pulse01Icon} label="Working now">
         <span className="text-2xs text-fg-3 ml-auto flex items-center gap-1.5 tabular-nums">
           <span className="bg-st-progress size-1.5 animate-pulse rounded-full motion-reduce:animate-none" />
           4
@@ -105,7 +116,7 @@ const MockSidebar = () => (
       ))}
     </div>
     <div className="border-sidebar-border border-t px-2 pt-1.5 pb-2">
-      <NavRow icon={SettingsIcon} label="Settings" />
+      <NavRow icon={Settings01Icon} label="Settings" />
       <span className="mt-1 flex h-10 items-center gap-2 rounded-md px-1.5">
         <UserAvatar
           color="teal"
@@ -118,7 +129,7 @@ const MockSidebar = () => (
           <span className="truncate text-base font-[450]">Maya Chen</span>
           <span className="text-2xs text-fg-3 truncate">maya@acme.dev</span>
         </span>
-        <ChevronsUpDownIcon className="text-fg-4 size-3.5 shrink-0" />
+        <Icon className="text-fg-4 size-3.5 shrink-0" icon={UnfoldMoreIcon} />
       </span>
     </div>
   </div>
@@ -138,18 +149,18 @@ const TopBar = () => (
       <span
         className={cn(SEGMENT, "bg-background text-foreground shadow-card")}
       >
-        <KanbanIcon />
+        <Icon icon={KanbanIcon} />
         Board
       </span>
       <span className={SEGMENT}>
-        <ListIcon />
+        <Icon icon={LeftToRightListBulletIcon} />
         List
       </span>
     </span>
     <span
       className={cn(buttonVariants({ size: "sm" }), "ml-1.5 max-sm:px-1.5")}
     >
-      <PlusIcon />
+      <Icon icon={Add01Icon} />
       <span className="max-sm:hidden">New thread</span>
     </span>
   </div>

@@ -1,16 +1,16 @@
+import {
+  Add01Icon,
+  ArrowDown01Icon,
+  ChipIcon,
+  Logout01Icon,
+  Plug01Icon,
+  Settings01Icon,
+  Tick02Icon,
+  UserAdd01Icon,
+  UserMultipleIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  LogOutIcon,
-  PlugIcon,
-  PlusIcon,
-  SettingsIcon,
-  TerminalSquareIcon,
-  UserPlusIcon,
-  UsersIcon,
-} from "lucide-react";
 import { useCallback, useState } from "react";
 import { CreateWorkspaceDialog } from "#/components/settings/workspace/create-workspace-dialog.tsx";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
@@ -25,6 +25,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { WorkspaceListItem } from "#/lib/workspace.ts";
@@ -61,7 +62,11 @@ const WorkspaceRow = ({ workspace }: { workspace: WorkspaceListItem }) => {
       {workspace.personal ? <Badge variant="outline">Personal</Badge> : null}
       <DropdownMenuShortcut>
         {workspace.isActive ? (
-          <CheckIcon aria-label="Current workspace" className="text-primary" />
+          <Icon
+            aria-label="Current workspace"
+            className="text-primary"
+            icon={Tick02Icon}
+          />
         ) : null}
       </DropdownMenuShortcut>
     </DropdownMenuItem>
@@ -99,7 +104,10 @@ export const WorkspaceSwitcher = ({
           <span className="text-foreground min-w-0 flex-1 truncate text-base font-semibold group-data-[collapsible=icon]:hidden">
             {workspace?.name ?? ""}
           </span>
-          <ChevronDownIcon className="text-fg-4 size-3 shrink-0 group-data-[collapsible=icon]:hidden" />
+          <Icon
+            className="text-fg-4 size-3 shrink-0 group-data-[collapsible=icon]:hidden"
+            icon={ArrowDown01Icon}
+          />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent align="start" className="w-[280px]">
@@ -111,7 +119,7 @@ export const WorkspaceSwitcher = ({
               <WorkspaceRow key={item.id} workspace={item} />
             ))}
             <DropdownMenuItem className="text-fg-2" onSelect={openCreate}>
-              <PlusIcon />
+              <Icon icon={Add01Icon} />
               Create workspace
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -120,7 +128,7 @@ export const WorkspaceSwitcher = ({
           <DropdownMenuGroup>
             <DropdownMenuItem asChild>
               <Link to="/settings/workspace">
-                <SettingsIcon />
+                <Icon icon={Settings01Icon} />
                 Workspace settings
                 <DropdownMenuShortcut>
                   <Kbd>G</Kbd>
@@ -130,19 +138,19 @@ export const WorkspaceSwitcher = ({
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/settings/members">
-                <UsersIcon />
+                <Icon icon={UserMultipleIcon} />
                 Members
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/harnesses">
-                <TerminalSquareIcon />
+                <Icon icon={ChipIcon} />
                 Harnesses & runners
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/mcps">
-                <PlugIcon />
+                <Icon icon={Plug01Icon} />
                 MCPs
               </Link>
             </DropdownMenuItem>
@@ -153,7 +161,7 @@ export const WorkspaceSwitcher = ({
             {canInvite ? (
               <DropdownMenuItem asChild>
                 <Link search={{ invite: true }} to="/settings/members">
-                  <UserPlusIcon />
+                  <Icon icon={UserAdd01Icon} />
                   Invite people
                 </Link>
               </DropdownMenuItem>
@@ -163,7 +171,7 @@ export const WorkspaceSwitcher = ({
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={onSignOut}>
-              <LogOutIcon />
+              <Icon icon={Logout01Icon} />
               Log out
             </DropdownMenuItem>
           </DropdownMenuGroup>

@@ -13,14 +13,21 @@ export type AvatarSize = keyof typeof AVATAR_SIZES | number;
 export const avatarPx = (size: AvatarSize): number =>
   typeof size === "number" ? size : AVATAR_SIZES[size];
 
-const ICON_RATIO = 0.58;
-const BADGE_RATIO = 0.4;
+/** Glyph edge over tile edge: small tiles need a larger glyph to stay legible. */
+const ICON_RATIO_SMALL = 0.58;
+const ICON_RATIO_LARGE = 0.52;
+const LARGE_TILE_FROM = 26;
+const ICON_MIN = 10;
+const BADGE_RATIO = 0.38;
 const BADGE_GLYPH_RATIO = 0.72;
-const BADGE_OVERHANG_RATIO = 0.36;
+const BADGE_OVERHANG_RATIO = 0.4;
 const BADGE_MIN = 10;
 /** Below this edge a badge would be a smudge, so the tile stands alone. */
 const BADGE_MIN_TILE = 20;
 const WIDE_RING_FROM = 32;
+
+/** Nearest even px, so a glyph centres on whole pixels in an even tile. */
+const toEven = (value: number): number => Math.round(value / 2) * 2;
 
 export interface AvatarGeometry {
   /** Corner badge edge. */
@@ -40,11 +47,13 @@ export interface AvatarGeometry {
 /** Icon, badge and ring measurements for a tile edge, all in whole px. */
 export const avatarGeometry = (size: number): AvatarGeometry => {
   const badge = Math.max(BADGE_MIN, Math.round(size * BADGE_RATIO));
+  const ratio = size >= LARGE_TILE_FROM ? ICON_RATIO_LARGE : ICON_RATIO_SMALL;
+  const icon = Math.max(ICON_MIN, toEven(size * ratio));
   return {
     badge,
     badgeGlyph: Math.round(badge * BADGE_GLYPH_RATIO),
     hasBadge: size >= BADGE_MIN_TILE,
-    icon: Math.round(size * ICON_RATIO),
+    icon,
     overhang: Math.round(badge * BADGE_OVERHANG_RATIO),
     ring: size >= WIDE_RING_FROM ? 2 : 1.5,
   };

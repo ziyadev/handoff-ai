@@ -1,14 +1,15 @@
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
   ClipboardPasteIcon,
-  KeyRoundIcon,
-  LogInIcon,
-  MonitorSmartphoneIcon,
-  TerminalSquareIcon,
-} from "lucide-react";
+  ComputerPhoneSyncIcon,
+  Key01Icon,
+  Login01Icon,
+  TerminalIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { formatDateValue } from "#/lib/format-date.ts";
 import type { AuthMethodKind } from "#/lib/harness-types.ts";
 
@@ -44,13 +45,13 @@ export const SheetSection = ({
   </section>
 );
 
-const methodIcon: Record<Exclude<AuthMethodKind, "github">, LucideIcon> = {
+const methodIcon: Record<Exclude<AuthMethodKind, "github">, AppIcon> = {
   "claude-paste": ClipboardPasteIcon,
-  token: KeyRoundIcon,
-  "device-code": MonitorSmartphoneIcon,
-  oauth: LogInIcon,
-  "api-key": KeyRoundIcon,
-  cli: TerminalSquareIcon,
+  token: Key01Icon,
+  "device-code": ComputerPhoneSyncIcon,
+  oauth: Login01Icon,
+  "api-key": Key01Icon,
+  cli: TerminalIcon,
 };
 
 export const AuthMethodIcon = ({
@@ -63,8 +64,7 @@ export const AuthMethodIcon = ({
   if (kind === "github") {
     return <IntegrationIcon className={className} name="github" size={14} />;
   }
-  const Icon = methodIcon[kind];
-  return <Icon aria-hidden="true" className={cn("size-3.5", className)} />;
+  return <Icon className={cn("size-3.5", className)} icon={methodIcon[kind]} />;
 };
 
 export const formatDate = (epoch: number) =>

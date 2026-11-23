@@ -1,6 +1,7 @@
-import { TriangleAlertIcon } from "lucide-react";
+import { Alert02Icon } from "@hugeicons/core-free-icons";
 import type { ReactNode } from "react";
 import { PublicShell } from "#/components/public/public-shell.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 interface LegalPageProps {
   children: ReactNode;
@@ -30,9 +31,10 @@ export const LegalPage = ({ title, updated, children }: LegalPageProps) => (
         className="bg-amber-soft flex gap-2.5 rounded-lg px-3 py-2.5 text-sm"
         role="note"
       >
-        <TriangleAlertIcon
+        <Icon
           aria-hidden="true"
           className="text-amber mt-0.5 size-4 shrink-0"
+          icon={Alert02Icon}
         />
         <p>
           <strong className="font-semibold">Draft.</strong> This page is a

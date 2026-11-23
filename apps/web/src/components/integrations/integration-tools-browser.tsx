@@ -1,18 +1,19 @@
-import { cn } from "cn";
 import {
-  ArrowUpRightIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  InfoIcon,
-  RefreshCwIcon,
-  SearchIcon,
-} from "lucide-react";
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  InformationCircleIcon,
+  LinkSquare02Icon,
+  ReloadIcon,
+  Search01Icon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCallback, useDeferredValue, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { AccessTag } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
@@ -185,12 +186,12 @@ const GroupHeader = ({
         onClick={toggle}
         type="button"
       >
-        <ChevronRightIcon
-          aria-hidden="true"
+        <Icon
           className={cn(
             "text-fg-3 size-3.5 transition-transform",
             open && "rotate-90"
           )}
+          icon={ArrowRight01Icon}
         />
         <span className="truncate">{groupLabel(group)}</span>
         <span className="text-fg-3 font-medium tabular-nums">{count}</span>
@@ -266,9 +267,9 @@ const ShowAllButton = ({
     onClick={onClick}
     type="button"
   >
-    <ChevronDownIcon
-      aria-hidden="true"
+    <Icon
       className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
+      icon={ArrowDown01Icon}
     />
     {expanded ? "Show fewer" : `Show all ${total}`}
   </button>
@@ -350,9 +351,9 @@ const ToolsExplorer = ({
             <label className="sr-only" htmlFor={searchId}>
               Search tools
             </label>
-            <SearchIcon
-              aria-hidden="true"
+            <Icon
               className="text-fg-4 pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2"
+              icon={Search01Icon}
             />
             <input
               className="border-input bg-sunken placeholder:text-fg-3 focus-visible:border-ring h-6.5 w-full rounded-md border pr-2 pl-[26px] text-sm outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
@@ -475,7 +476,7 @@ const ToolsCaveat = ({
         className
       )}
     >
-      <InfoIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+      <Icon className="mt-px size-3.5 shrink-0" icon={InformationCircleIcon} />
       <span>
         {list.caveat ? `${list.caveat} ` : ""}
         {inferred > 0 ? inferredNote : null}
@@ -509,7 +510,7 @@ export const ToolsSourceLink = ({
       title={`Tool list checked ${list.lastVerified}`}
     >
       Source
-      <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+      <Icon className="size-3" icon={LinkSquare02Icon} />
     </a>
   );
 };
@@ -568,7 +569,7 @@ const ToolsDiscovering = ({
           size="sm"
           variant="secondary"
         >
-          <RefreshCwIcon />
+          <Icon icon={ReloadIcon} />
           {pending ? "Checking…" : "Check now"}
         </Button>
       ) : null}

@@ -1,12 +1,13 @@
+import { Add01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { PlusIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import {
   IntegrationStatusBadge,
   IntegrationTile,
   VerifiedMark,
 } from "#/components/integrations/integration-ui.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -111,7 +112,7 @@ export const IntegrationCard = ({
               search={{ mcp: integration.id, connect: true }}
               to="/mcps"
             >
-              <PlusIcon aria-hidden="true" className="size-3.5" />
+              <Icon className="size-3.5" icon={Add01Icon} />
             </Link>
           </TooltipTrigger>
           <TooltipContent>Connect</TooltipContent>

@@ -1,9 +1,10 @@
+import { Add01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { ArrowUpRightIcon, PlusIcon } from "lucide-react";
 import { useCallback, useId } from "react";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Select,
   SelectContent,
@@ -76,7 +77,7 @@ const SpecialistRow = ({
           params={{ orchestratorId: specialist.slug }}
           to="/orchestrators/$orchestratorId"
         >
-          <ArrowUpRightIcon />
+          <Icon icon={ArrowUpRight01Icon} />
         </Link>
       </Button>
       <Switch
@@ -141,7 +142,7 @@ export const SpecialistsSettings = ({
             search={{ new: true }}
             to="/orchestrators"
           >
-            <PlusIcon aria-hidden="true" className="size-3.5" />
+            <Icon aria-hidden="true" className="size-3.5" icon={Add01Icon} />
             New orchestrator
           </Link>
         )}

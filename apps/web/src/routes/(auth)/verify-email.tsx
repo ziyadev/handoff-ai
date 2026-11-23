@@ -1,6 +1,6 @@
+import { MailValidation01Icon } from "@hugeicons/core-free-icons";
 import { useForm, useStore } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { MailCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
@@ -8,6 +8,7 @@ import { AuthForm, selectIsSubmitting } from "#/components/auth/auth-form.tsx";
 import { AuthLayout } from "#/components/auth/auth-layout.tsx";
 import { TextField } from "#/components/auth/text-field.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { DEFAULT_AUTHED_PATH } from "#/lib/auth-guard.ts";
@@ -87,10 +88,10 @@ function VerifyEmailPage() {
     >
       <div className="flex flex-col gap-4">
         <div className="bg-brand-soft flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-sm">
-          <MailCheck
+          <Icon
             aria-hidden
             className="text-primary mt-px size-3.5 shrink-0"
-            strokeWidth={1.8}
+            icon={MailValidation01Icon}
           />
           <p className="leading-normal">
             The link expires in 1 hour. Check your spam folder if you don't see

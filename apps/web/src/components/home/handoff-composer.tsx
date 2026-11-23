@@ -6,10 +6,14 @@ import {
   TITLE_MAX,
 } from "@handoff/backend/convex/threadModel";
 import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissions";
+import {
+  ArchiveIcon,
+  ArrowUp02Icon,
+  InformationCircleIcon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { ArchiveIcon, InfoIcon, SendHorizontalIcon } from "lucide-react";
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -66,6 +70,7 @@ import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import { PriorityPicker } from "#/components/threads/priority.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetContent,
@@ -433,7 +438,7 @@ const BacklogButton = ({
           size="sm"
           variant="ghost"
         >
-          <ArchiveIcon />
+          <Icon icon={ArchiveIcon} />
           <span className="max-md:sr-only">Save to backlog</span>
         </Button>
       </span>
@@ -789,7 +794,7 @@ const MobileComposer = ({
           {state.text.trim() || "Describe what to hand off…"}
         </span>
         <span className="bg-primary text-primary-foreground grid size-6.5 place-items-center rounded-full">
-          <SendHorizontalIcon className="size-3.5" />
+          <Icon className="size-3.5" icon={ArrowUp02Icon} />
         </span>
       </button>
       <Sheet onOpenChange={onOpenChange} open={open}>
@@ -1057,7 +1062,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   if (!canCreate) {
     return (
       <Alert variant="info">
-        <InfoIcon />
+        <Icon icon={InformationCircleIcon} />
         <AlertDescription className="text-foreground">
           Your role can't create threads. Ask an admin.
         </AlertDescription>

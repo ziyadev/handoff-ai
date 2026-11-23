@@ -1,7 +1,8 @@
+import { ComputerPhoneSyncIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { MonitorSmartphoneIcon } from "lucide-react";
 import { claudeConnectionQuery } from "#/components/sessions/remote-control.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 const PLAN_LABELS: Record<string, string> = {
   pro: "Pro",
@@ -38,9 +39,9 @@ export const RemoteControlStatus = ({
       aria-label="Continue in Claude"
       className="border-divider flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-3.5 py-2.5"
     >
-      <MonitorSmartphoneIcon
-        aria-hidden="true"
+      <Icon
         className="text-fg-3 size-4 shrink-0"
+        icon={ComputerPhoneSyncIcon}
       />
       <p className="min-w-0 flex-1 text-sm">
         {plan ? <span className="font-medium">{plan} · </span> : null}

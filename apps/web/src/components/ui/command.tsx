@@ -1,8 +1,7 @@
+import { CommandIcon } from "@hugeicons/core-free-icons";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
-import { CommandIcon } from "lucide-react";
 import type * as React from "react";
-
 import {
   Dialog,
   DialogContent,
@@ -10,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 
 // Recipes from DESIGN.md 5.14 (command palette).
@@ -71,7 +71,7 @@ function CommandInput({
       className="flex h-[50px] shrink-0 items-center gap-2.5 border-b px-3.5"
       data-slot="command-input-wrapper"
     >
-      <CommandIcon className="size-4 shrink-0 text-fg-4" strokeWidth={1.8} />
+      <Icon className="size-4 shrink-0 text-fg-4" icon={CommandIcon} />
       <CommandPrimitive.Input
         className={cn(
           "flex h-full w-full bg-transparent text-md outline-hidden placeholder:text-fg-3 disabled:cursor-not-allowed disabled:opacity-45",

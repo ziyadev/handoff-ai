@@ -1,14 +1,14 @@
-import { Link } from "@tanstack/react-router";
 import {
   ArchiveIcon,
-  ArchiveRestoreIcon,
-  ArrowUpRightIcon,
-  CheckIcon,
+  Cancel01Icon,
+  ComputerTerminal01Icon,
   GitPullRequestIcon,
-  MailIcon,
-  TerminalIcon,
-  XIcon,
-} from "lucide-react";
+  LinkSquare02Icon,
+  Mail01Icon,
+  Tick02Icon,
+  Unarchive03Icon,
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
 import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
@@ -25,6 +25,7 @@ import {
 } from "#/components/thread/timeline-cards.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { InboxView } from "#/lib/inbox.ts";
 import { actionText, actorParticipant, threadLinkOf } from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
@@ -92,12 +93,12 @@ const ApprovalBody = ({
         <div className="flex flex-wrap items-center gap-1.5">
           {canApprove ? (
             <Button disabled={busy} onClick={approve}>
-              <CheckIcon />
+              <Icon icon={Tick02Icon} />
               Approve
             </Button>
           ) : null}
           <Button disabled={busy} onClick={deny} variant="secondary">
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
             Deny
           </Button>
           {canApprove ? null : (
@@ -194,9 +195,10 @@ const ReviewBody = ({ detail }: { detail: Detail<"review"> }) => {
   return (
     <>
       <div className="flex items-start gap-2">
-        <GitPullRequestIcon
+        <Icon
           aria-hidden="true"
           className="text-green mt-1 size-4 shrink-0"
+          icon={GitPullRequestIcon}
         />
         <p className="text-md font-semibold tracking-[-0.01em]">
           <InlineMarkdown text={detail.title} />
@@ -223,7 +225,7 @@ const ReviewBody = ({ detail }: { detail: Detail<"review"> }) => {
       <div className="flex flex-wrap gap-1.5">
         <Button asChild>
           <a href={detail.url} rel="noopener noreferrer" target="_blank">
-            <ArrowUpRightIcon />
+            <Icon icon={LinkSquare02Icon} />
             Review on GitHub
           </a>
         </Button>
@@ -261,7 +263,7 @@ const FailureBody = ({
             search={{ session: detail.sessionAgentKey, run: item.sessionId }}
             to="/threads/$threadId"
           >
-            <TerminalIcon />
+            <Icon icon={ComputerTerminal01Icon} />
             Open session
           </Link>
         </Button>
@@ -348,7 +350,7 @@ export const InboxPreview = ({
               title="Mark as unread"
               variant="ghost"
             >
-              <MailIcon />
+              <Icon icon={Mail01Icon} />
             </Button>
           )}
           <Button
@@ -358,7 +360,11 @@ export const InboxPreview = ({
             title={archived ? "Move back to inbox" : "Archive"}
             variant="ghost"
           >
-            {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+            {archived ? (
+              <Icon icon={Unarchive03Icon} />
+            ) : (
+              <Icon icon={ArchiveIcon} />
+            )}
           </Button>
           <Button asChild size="sm" variant="secondary">
             <ThreadLink hash={link.hash} threadId={link.params.threadId}>

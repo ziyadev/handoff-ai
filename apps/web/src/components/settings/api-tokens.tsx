@@ -1,15 +1,15 @@
 import { api } from "@handoff/backend/convex/_generated/api";
+import {
+  Add01Icon,
+  Alert02Icon,
+  ArrowRight01Icon,
+  ArrowRight02Icon,
+  Key01Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useAction, useMutation } from "convex/react";
-import {
-  ArrowRightIcon,
-  ChevronRightIcon,
-  KeyRoundIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
 import type { ChangeEvent, FormEvent, MouseEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
@@ -44,6 +44,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Label } from "#/components/ui/label.tsx";
 import {
@@ -282,7 +283,7 @@ const ShowOnce = ({
       text={created.token}
     />
     <Alert variant="warn">
-      <TriangleAlertIcon aria-hidden="true" />
+      <Icon icon={Alert02Icon} />
       <AlertDescription className="text-foreground">
         Copy it now: you won't see it again. Anyone with it can act as you in
         this workspace, so keep it out of repositories and chats.
@@ -303,7 +304,7 @@ const ShowOnce = ({
           <Button asChild>
             <Link to="/settings/mcp-server">
               Connect a client
-              <ArrowRightIcon />
+              <Icon icon={ArrowRight02Icon} />
             </Link>
           </Button>
         </>
@@ -390,7 +391,7 @@ export const CreateTokenButton = ({
   return (
     <>
       <Button onClick={show} size="sm" variant={variant}>
-        <PlusIcon />
+        <Icon icon={Add01Icon} />
         New token
       </Button>
       <CreateTokenDialog
@@ -564,9 +565,9 @@ const InactiveTokens = ({
 }) => (
   <Collapsible className="mt-3">
     <CollapsibleTrigger className="group text-fg-2 hover:text-foreground focus-visible:outline-ring flex items-center gap-1.5 rounded-md py-1 text-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2">
-      <ChevronRightIcon
-        aria-hidden="true"
+      <Icon
         className="text-fg-4 size-3.5 transition-transform group-data-[state=open]:rotate-90"
+        icon={ArrowRight01Icon}
       />
       Revoked and expired
       <span className="text-fg-3 tabular font-normal">{tokens.length}</span>
@@ -603,7 +604,7 @@ export const ApiTokenList = () => {
         <SettingsPanel>
           <EmptyState
             description="A token lets Claude Code, Cursor or any other MCP client use this workspace as you. Create one, then connect a client with it."
-            icon={KeyRoundIcon}
+            icon={Key01Icon}
             title={
               ended.length === 0 ? "No API tokens yet" : "No active API tokens"
             }
@@ -613,7 +614,7 @@ export const ApiTokenList = () => {
               <Button asChild size="sm" variant="secondary">
                 <Link to="/settings/mcp-server">
                   See how clients connect
-                  <ArrowRightIcon />
+                  <Icon icon={ArrowRight02Icon} />
                 </Link>
               </Button>
             </div>

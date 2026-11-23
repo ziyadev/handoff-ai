@@ -1,7 +1,8 @@
+import { Add01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { PermissionBadge } from "#/components/agent-roles/role-parts.tsx";
 import { TeamRoleAvatar } from "#/components/orchestrator/orchestrator-parts.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { getModelsForHarness } from "#/lib/models.ts";
 import type { AgentRoleView } from "#/lib/team-types.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
@@ -28,9 +29,10 @@ const RoleRow = ({ role }: { role: AgentRoleView }) => (
       <span className="max-sm:hidden">
         <PermissionBadge permission={role.permission} />
       </span>
-      <ChevronRightIcon
+      <Icon
         aria-hidden="true"
         className="text-fg-4 group-hover:text-fg-2 size-3.5"
+        icon={ArrowRight01Icon}
       />
     </Link>
   </li>
@@ -64,7 +66,7 @@ export const TeamSettings = ({
         search={{ role: NEW_ROLE_ID, owner: orchestratorSlug }}
         to="/agents"
       >
-        <PlusIcon aria-hidden="true" className="size-3.5" />
+        <Icon aria-hidden="true" className="size-3.5" icon={Add01Icon} />
         Add role
       </Link>
     ) : null}

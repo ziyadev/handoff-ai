@@ -1,17 +1,17 @@
-import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  ChevronRightIcon,
-  CircleAlertIcon,
-  Maximize2Icon,
-  MessagesSquareIcon,
-  MonitorSmartphoneIcon,
+  AlertCircleIcon,
+  ArrowExpand01Icon,
+  ArrowRight01Icon,
+  Cancel01Icon,
+  ComputerPhoneSyncIcon,
+  ComputerTerminal01Icon,
+  MessageMultiple01Icon,
   MoreHorizontalIcon,
   PauseIcon,
   PlayIcon,
-  SquareIcon,
-  SquareTerminalIcon,
-  XIcon,
-} from "lucide-react";
+  StopIcon,
+} from "@hugeicons/core-free-icons";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -76,6 +76,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
   Sheet,
@@ -151,9 +152,10 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
   return (
     <Collapsible className="shrink-0 border-b">
       <CollapsibleTrigger className="group/sandbox text-fg-2 hover:text-foreground flex h-9 w-full items-center gap-1.5 px-6 text-xs font-medium outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)] max-sm:px-4">
-        <ChevronRightIcon
+        <Icon
           aria-hidden="true"
           className="text-fg-3 size-3.5 transition-transform duration-200 group-data-[state=open]/sandbox:rotate-90"
+          icon={ArrowRight01Icon}
         />
         Session details
         <span className="text-fg-3 ml-auto truncate font-mono text-[11px] font-normal">
@@ -224,7 +226,7 @@ const SessionMenu = ({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button aria-label="More actions" size="icon-sm" variant="ghost">
-            <MoreHorizontalIcon />
+            <Icon icon={MoreHorizontalIcon} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[220px]">
@@ -235,7 +237,7 @@ const SessionMenu = ({
                   params={{ threadId: session.thread.id }}
                   to="/threads/$threadId"
                 >
-                  <MessagesSquareIcon />
+                  <Icon icon={MessageMultiple01Icon} />
                   Open thread
                   <span className="text-fg-3 ml-auto font-mono text-[11px]">
                     {session.thread.key}
@@ -251,7 +253,7 @@ const SessionMenu = ({
               onSelect={continueInClaude.start}
               title={remote.running ? BUSY_REASON : undefined}
             >
-              <MonitorSmartphoneIcon />
+              <Icon icon={ComputerPhoneSyncIcon} />
               Continue in Claude
             </DropdownMenuItem>
           ) : null}
@@ -261,7 +263,11 @@ const SessionMenu = ({
               onSelect={power.toggle}
               title={remoteLocked ? REMOTE_LOCK_REASON : undefined}
             >
-              {control === "pause" ? <PauseIcon /> : <PlayIcon />}
+              {control === "pause" ? (
+                <Icon icon={PauseIcon} />
+              ) : (
+                <Icon icon={PlayIcon} />
+              )}
               {control === "pause" ? "Pause session" : "Start worker"}
             </DropdownMenuItem>
           ) : null}
@@ -270,7 +276,7 @@ const SessionMenu = ({
             onSelect={askToStop}
             variant="destructive"
           >
-            <SquareIcon />
+            <Icon icon={StopIcon} />
             Stop session
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -323,7 +329,7 @@ const OpenWorkspaceButton = ({ sessionId }: { sessionId: string }) => {
       <TooltipTrigger asChild>
         <Button asChild size="icon-sm" variant="ghost">
           <Link params={{ sessionId }} to="/sessions/$sessionId">
-            <Maximize2Icon />
+            <Icon icon={ArrowExpand01Icon} />
             <span className="sr-only">Open workspace</span>
           </Link>
         </Button>
@@ -436,7 +442,7 @@ const SessionHeader = ({
         />
         <SheetClose asChild>
           <Button aria-label="Close session" size="icon-sm" variant="ghost">
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </SheetClose>
       </div>
@@ -462,7 +468,7 @@ export const TranscriptEmpty = ({ session }: { session: SessionSheetData }) => {
   return (
     <EmptyState
       description={description}
-      icon={SquareTerminalIcon}
+      icon={ComputerTerminal01Icon}
       title={title}
     />
   );
@@ -532,17 +538,19 @@ const RunError = ({
       className="text-fg-2 flex gap-2 px-6 py-2.5 text-sm max-sm:px-4"
       role="alert"
     >
-      <CircleAlertIcon
+      <Icon
         aria-hidden="true"
         className="text-red mt-0.5 size-3.5 shrink-0"
+        icon={AlertCircleIcon}
       />
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
       {detail ? (
         <CollapsibleTrigger className="group/raw text-fg-3 hover:text-foreground flex shrink-0 items-center gap-1 rounded-xs text-xs font-medium outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
           Output
-          <ChevronRightIcon
+          <Icon
             aria-hidden="true"
             className="size-3 transition-transform duration-200 group-data-[state=open]/raw:rotate-90"
+            icon={ArrowRight01Icon}
           />
         </CollapsibleTrigger>
       ) : null}

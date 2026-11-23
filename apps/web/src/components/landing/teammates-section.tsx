@@ -1,8 +1,8 @@
 import {
-  ChartNoAxesColumnIcon,
+  Analytics01Icon,
   GitPullRequestIcon,
-  ZapIcon,
-} from "lucide-react";
+  Pulse01Icon,
+} from "@hugeicons/core-free-icons";
 import { MockFrame } from "#/components/landing/mock-frame.tsx";
 import { TeammatePageMock } from "#/components/landing/mocks/teammate-mock.tsx";
 import { WorkingNowMock } from "#/components/landing/mocks/working-now-mock.tsx";
@@ -34,13 +34,13 @@ export const TeammatesSection = () => (
       <WorkingNowMock className="max-wide:hidden absolute bottom-5 left-10 z-[1]" />
     </div>
     <ul className="mt-6 grid gap-4 sm:grid-cols-3">
-      <FeatureItem icon={ZapIcon} title="Now.">
+      <FeatureItem icon={Pulse01Icon} title="Now.">
         The step each agent is on, the thread, how long and the cost so far.
       </FeatureItem>
       <FeatureItem icon={GitPullRequestIcon} title="Recent work.">
         Finished runs with their pull requests, newest first.
       </FeatureItem>
-      <FeatureItem icon={ChartNoAxesColumnIcon} title="Stats.">
+      <FeatureItem icon={Analytics01Icon} title="Stats.">
         Runs, success rate, average duration and spend, for 7 or 30 days.
       </FeatureItem>
     </ul>

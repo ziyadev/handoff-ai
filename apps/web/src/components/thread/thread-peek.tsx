@@ -1,5 +1,9 @@
+import {
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  MessageMultiple01Icon,
+} from "@hugeicons/core-free-icons";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { ArrowUpRightIcon, MessagesSquareIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
@@ -7,6 +11,7 @@ import type { ThreadPeekValue } from "#/components/thread/thread-link.tsx";
 import { ThreadPeekContext } from "#/components/thread/thread-link.tsx";
 import { ThreadView } from "#/components/thread/thread-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetContent,
@@ -28,7 +33,7 @@ interface SessionSelection {
 const NotFound = () => (
   <EmptyState
     description="It may have been deleted, or the link is from another workspace."
-    icon={MessagesSquareIcon}
+    icon={MessageMultiple01Icon}
     title="Thread not found"
   />
 );
@@ -95,7 +100,7 @@ const PeekSheet = ({
           {threadId ? (
             <Button asChild size="sm" variant="ghost">
               <Link params={{ threadId }} to="/threads/$threadId">
-                <ArrowUpRightIcon />
+                <Icon icon={ArrowUpRight01Icon} />
                 Full page
               </Link>
             </Button>
@@ -106,7 +111,7 @@ const PeekSheet = ({
             size="icon-sm"
             variant="ghost"
           >
-            <XIcon />
+            <Icon icon={Cancel01Icon} />
           </Button>
         </div>
         <div className="min-h-0 flex-1">

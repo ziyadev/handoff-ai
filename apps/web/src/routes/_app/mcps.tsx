@@ -1,5 +1,10 @@
+import {
+  Cancel01Icon,
+  Plug01Icon,
+  Search01Icon,
+  SearchRemoveIcon,
+} from "@hugeicons/core-free-icons";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { PlugIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { z } from "zod";
@@ -22,6 +27,7 @@ import {
 } from "#/components/integrations/integration-sections.tsx";
 import { IntegrationSheet } from "#/components/integrations/integration-sheet.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { integrationCollections } from "#/lib/integration-catalog.ts";
@@ -180,7 +186,7 @@ const FilterChip = ({
       size="icon-xs"
       variant="ghost"
     >
-      <XIcon />
+      <Icon icon={Cancel01Icon} />
     </Button>
   </span>
 );
@@ -445,7 +451,7 @@ function IntegrationsPage() {
       return (
         <EmptyState
           description="Connect an MCP server and agents can call its tools from any thread."
-          icon={PlugIcon}
+          icon={Plug01Icon}
           title="No MCP servers connected yet"
         >
           <Button onClick={goDiscover} size="sm" variant="secondary">
@@ -462,7 +468,7 @@ function IntegrationsPage() {
               ? `Nothing matches “${trimmed}”. Try a product, a tool name like search_issues, or one of these:`
               : "No MCP servers match these filters."
           }
-          icon={SearchXIcon}
+          icon={SearchRemoveIcon}
           title="No MCP servers match"
         >
           {needle ? (
@@ -549,9 +555,10 @@ function IntegrationsPage() {
           </ToggleGroupItem>
         </ToggleGroup>
         <div className="relative min-w-0 flex-1 max-sm:order-last max-sm:basis-full sm:max-w-[320px]">
-          <SearchIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+            icon={Search01Icon}
           />
           <Input
             aria-label="Search MCP servers"

@@ -1,6 +1,6 @@
+import { Search01Icon, SearchRemoveIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
-import { SearchIcon, SearchXIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessCard } from "#/components/harnesses/harness-card.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import type {
@@ -142,9 +143,10 @@ function HarnessesPage() {
     >
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-[260px]">
-          <SearchIcon
+          <Icon
             aria-hidden="true"
             className="text-fg-4 absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
+            icon={Search01Icon}
           />
           <Input
             aria-label="Search harnesses"
@@ -201,7 +203,7 @@ function HarnessesPage() {
       {nothing ? (
         <EmptyState
           description="Try another name, model or category."
-          icon={SearchXIcon}
+          icon={SearchRemoveIcon}
           title="No harnesses match"
         >
           <Button onClick={clearFilters} size="sm" variant="secondary">

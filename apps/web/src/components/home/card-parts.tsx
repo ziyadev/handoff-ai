@@ -1,32 +1,30 @@
+import { AlertCircleIcon } from "@hugeicons/core-free-icons";
 import type { LinkProps } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
-import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 
 interface CompactEmptyProps {
   children?: ReactNode;
   description: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   iconClassName?: string;
   title: string;
 }
 
 // DESIGN.md 5.18 compact empty state (py-7) for a Home card.
 export const CompactEmpty = ({
-  icon: Icon,
+  icon,
   iconClassName,
   title,
   description,
   children,
 }: CompactEmptyProps) => (
   <div className="border-divider flex flex-col items-center gap-1.5 border-t px-4 py-7 text-center">
-    <Icon
-      aria-hidden="true"
-      className={cn("text-fg-4 size-[22px]", iconClassName)}
-    />
+    <Icon className={cn("text-fg-4 size-[22px]", iconClassName)} icon={icon} />
     <p className="text-md font-semibold tracking-[-0.01em]">{title}</p>
     <p className="text-fg-2 max-w-[340px] text-sm">{description}</p>
     {children}
@@ -66,7 +64,7 @@ export const ThreadKey = ({ value }: { value: string }) => (
 export const CardError = ({ what }: { what: string }) => (
   <CompactEmpty
     description="Check your connection; it retries on its own."
-    icon={TriangleAlertIcon}
+    icon={AlertCircleIcon}
     iconClassName="text-red"
     title={`Couldn't load ${what}`}
   />

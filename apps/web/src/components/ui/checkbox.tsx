@@ -1,7 +1,8 @@
+import { Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { CheckIcon } from "lucide-react";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 import type * as React from "react";
+import { Icon } from "#/components/ui/icon.tsx";
 
 function Checkbox({
   className,
@@ -20,7 +21,7 @@ function Checkbox({
         className="grid place-content-center text-current transition-none"
         data-slot="checkbox-indicator"
       >
-        <CheckIcon className="size-3.5" />
+        <Icon className="size-3.5" icon={Tick02Icon} />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   );

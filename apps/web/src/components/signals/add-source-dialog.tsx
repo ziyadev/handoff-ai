@@ -1,11 +1,11 @@
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  ArrowLeft02Icon,
+  CheckmarkCircle02Icon,
+} from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  ArrowLeftIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { useStartGithubInstall } from "#/lib/repositories.ts";
@@ -273,7 +274,7 @@ const TextField = ({
 
 const LocalOnlyHint = () => (
   <Alert variant="warn">
-    <TriangleAlertIcon />
+    <Icon icon={Alert02Icon} />
     <AlertDescription className="text-fg-2 leading-[1.5]">
       Vendors can&rsquo;t reach localhost, so auto-setup is off. Run{" "}
       <code className="font-mono text-xs">bun run dev --tunnel</code> to get a
@@ -552,9 +553,10 @@ const Configure = ({
         )}
         {error ? (
           <p className="text-red flex items-start gap-1 text-xs" role="alert">
-            <CircleAlertIcon
+            <Icon
               aria-hidden="true"
               className="mt-px size-3 shrink-0"
+              icon={AlertCircleIcon}
             />
             {error}
           </p>
@@ -567,7 +569,7 @@ const Configure = ({
           type="button"
           variant="ghost"
         >
-          <ArrowLeftIcon />
+          <Icon icon={ArrowLeft02Icon} />
           Back
         </Button>
         <Button disabled={pending || (signIn && !pick)} type="submit">
@@ -663,7 +665,7 @@ const AutoResult = ({
 }): ReactNode =>
   error ? (
     <Alert className="items-start" variant="danger">
-      <CircleAlertIcon className="mt-0.5" />
+      <Icon className="mt-0.5" icon={AlertCircleIcon} />
       <AlertDescription className="text-fg-2 leading-[1.5]">
         <span className="text-foreground font-medium">
           {sourceLabel(kind)} setup failed.
@@ -673,7 +675,7 @@ const AutoResult = ({
     </Alert>
   ) : (
     <Alert className="items-start" variant="ok">
-      <CircleCheckIcon className="mt-0.5" />
+      <Icon className="mt-0.5" icon={CheckmarkCircle02Icon} />
       <AlertDescription className="text-fg-2 leading-[1.5]">
         <span className="text-foreground font-medium">
           Connected to {sourceLabel(kind)}.

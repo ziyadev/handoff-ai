@@ -3,15 +3,14 @@ import {
   PERMISSION_MODE_INFO,
   PERMISSION_MODES,
 } from "@handoff/backend/convex/threadPermissions";
-import { cn } from "cn";
-import type { LucideIcon } from "lucide-react";
 import {
-  ChevronDownIcon,
-  FilePenLineIcon,
-  ListChecksIcon,
-  ShieldAlertIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  ArrowDown01Icon,
+  CheckListIcon,
+  FileEditIcon,
+  SecurityCheckIcon,
+  SecurityWarningIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { Fragment, useCallback } from "react";
 import {
   DropdownMenu,
@@ -22,6 +21,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -37,17 +38,17 @@ import {
 interface ModeStyle {
   /** Destructive styling and a warning (bypass). */
   danger?: boolean;
-  icon: LucideIcon;
+  icon: AppIcon;
 }
 
 // Labels, short labels and descriptions come from the backend's shared copy
 // (PERMISSION_MODE_INFO) so this picker and the orchestrator's default-mode
 // setting can never disagree; only icons and danger styling live here.
 const modeStyle: Record<PermissionMode, ModeStyle> = {
-  default: { icon: ShieldCheckIcon },
-  acceptEdits: { icon: FilePenLineIcon },
-  plan: { icon: ListChecksIcon },
-  bypassPermissions: { icon: ShieldAlertIcon, danger: true },
+  default: { icon: SecurityCheckIcon },
+  acceptEdits: { icon: FileEditIcon },
+  plan: { icon: CheckListIcon },
+  bypassPermissions: { icon: SecurityWarningIcon, danger: true },
 };
 
 /** Radio value of the "follow the orchestrator's default" item. */
@@ -98,7 +99,7 @@ export const PermissionModePicker = ({
 }: PermissionModePickerProps) => {
   const info = PERMISSION_MODE_INFO[mode];
   const style = modeStyle[mode];
-  const Icon = style.icon;
+  const glyph = style.icon;
   const followsDefault = defaultMode !== undefined && !overridden;
   const tooltipText = followsDefault
     ? `${info.label} (orchestrator default)`
@@ -142,11 +143,14 @@ export const PermissionModePicker = ({
             data-slot="permission-mode-picker"
             type="button"
           >
-            <Icon className="size-3.5 shrink-0" />
+            <Icon className="size-3.5 shrink-0" icon={glyph} />
             <span className={cn("truncate", labelSize[size])}>
               {info.short}
             </span>
-            <ChevronDownIcon className="text-fg-4 size-3 shrink-0" />
+            <Icon
+              className="text-fg-4 size-3 shrink-0"
+              icon={ArrowDown01Icon}
+            />
           </button>
         </TooltipTrigger>
         <TooltipContent>{disabledReason}</TooltipContent>
@@ -171,7 +175,7 @@ export const PermissionModePicker = ({
               data-slot="permission-mode-picker"
               type="button"
             >
-              <Icon className="size-3.5 shrink-0" />
+              <Icon className="size-3.5 shrink-0" icon={glyph} />
               <span className={cn("truncate", labelSize[size])}>
                 {info.short}
               </span>
@@ -185,11 +189,12 @@ export const PermissionModePicker = ({
                   (default)
                 </span>
               ) : null}
-              <ChevronDownIcon
+              <Icon
                 className={cn(
                   "size-3 shrink-0",
                   style.danger ? "text-red" : "text-fg-4"
                 )}
+                icon={ArrowDown01Icon}
               />
             </button>
           </DropdownMenuTrigger>
@@ -223,11 +228,12 @@ export const PermissionModePicker = ({
                   className="items-start py-1.5"
                   value={id}
                 >
-                  <OptionIcon
+                  <Icon
                     className={cn(
                       "mt-0.5",
                       optionStyle.danger ? "text-red" : "text-fg-2"
                     )}
+                    icon={OptionIcon}
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span

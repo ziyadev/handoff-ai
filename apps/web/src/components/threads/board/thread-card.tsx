@@ -1,10 +1,10 @@
 import { useDraggable } from "@dnd-kit/core";
-import { cn } from "cn";
 import {
-  ArrowRightLeftIcon,
-  ListChecksIcon,
+  CheckListIcon,
   MoreHorizontalIcon,
-} from "lucide-react";
+  MoveToIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
@@ -33,6 +33,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { threadParam } from "#/lib/threads.ts";
 
@@ -52,7 +53,7 @@ const isClosed = (status: ThreadStatus) =>
 
 const PlanProgress = ({ done, total }: { done: number; total: number }) => (
   <span className="text-fg-3 text-2xs flex items-center gap-1.5 tabular-nums">
-    <ListChecksIcon aria-hidden="true" className="size-3 shrink-0" />
+    <Icon aria-hidden="true" className="size-3 shrink-0" icon={CheckListIcon} />
     <span>
       <span className="sr-only">Plan </span>
       {done}/{total}
@@ -176,13 +177,13 @@ const CardMenu = ({
           size="icon-xs"
           variant="ghost"
         >
-          <MoreHorizontalIcon />
+          <Icon icon={MoreHorizontalIcon} />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[200px]">
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
-            <ArrowRightLeftIcon />
+            <Icon icon={MoveToIcon} />
             Move to…
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-[180px]">

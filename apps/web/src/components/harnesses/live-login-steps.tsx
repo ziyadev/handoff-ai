@@ -1,10 +1,10 @@
-import { cn } from "cn";
 import {
-  CircleAlertIcon,
-  ExternalLinkIcon,
-  InfoIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  AlertCircleIcon,
+  InformationCircleIcon,
+  LinkSquare02Icon,
+  SecurityCheckIcon,
+} from "@hugeicons/core-free-icons";
+import { cn } from "cn";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StepFailure } from "#/components/harnesses/connect-steps.tsx";
@@ -20,6 +20,7 @@ import {
 } from "#/components/harnesses/harness-ui.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import {
@@ -437,10 +438,7 @@ const ClaudeCodeForm = ({
           id={errorId}
           role="alert"
         >
-          <CircleAlertIcon
-            aria-hidden="true"
-            className="mt-px size-3 shrink-0"
-          />
+          <Icon className="mt-px size-3 shrink-0" icon={AlertCircleIcon} />
           {error}
         </p>
       ) : (
@@ -503,12 +501,12 @@ export const ClaudePasteStep = ({
           <div className="flex flex-col items-center gap-2.5">
             <Button onClick={begin} size="lg">
               Open Claude sign-in
-              <ExternalLinkIcon />
+              <Icon icon={LinkSquare02Icon} />
             </Button>
             <p className="text-fg-3 flex max-w-[360px] items-start gap-1.5 text-left text-xs">
-              <ShieldCheckIcon
-                aria-hidden="true"
+              <Icon
                 className="mt-px size-3 shrink-0"
+                icon={SecurityCheckIcon}
               />
               Handoff never sees your password. It keeps your Claude sign-in
               (encrypted) so your agents can run and open in Claude; disconnect
@@ -545,7 +543,7 @@ export const ClaudePasteStep = ({
                   {windowShown
                     ? "Reopen Claude sign-in"
                     : "Open Claude sign-in"}
-                  <ExternalLinkIcon />
+                  <Icon icon={LinkSquare02Icon} />
                 </Button>
                 {windowShown ? null : (
                   <span className="text-fg-3 text-xs">
@@ -625,7 +623,7 @@ export const DeviceCodeStep = ({
               Get a sign-in code
             </Button>
             <Alert className="text-left" variant="info">
-              <InfoIcon />
+              <Icon icon={InformationCircleIcon} />
               <AlertDescription className="text-foreground">
                 {DEVICE_CODE_HINT} first.{" "}
                 <a
@@ -667,7 +665,7 @@ export const DeviceCodeStep = ({
                     target="_blank"
                   >
                     Open sign-in page
-                    <ExternalLinkIcon />
+                    <Icon icon={LinkSquare02Icon} />
                   </a>
                 </Button>
                 <code className="text-fg-3 min-w-0 truncate font-mono text-xs">

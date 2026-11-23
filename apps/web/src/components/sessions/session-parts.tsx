@@ -1,5 +1,5 @@
+import { BotIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { BotIcon } from "lucide-react";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import type {
   SessionDriverView,
@@ -7,6 +7,7 @@ import type {
 } from "#/components/sessions/session-types.ts";
 import { pipBadgeVariant } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { SessionDisplayInput, SessionSummary } from "#/lib/sessions.ts";
 import {
   isEnded,
@@ -90,11 +91,7 @@ export const DriverLabel = ({
         className
       )}
     >
-      <BotIcon
-        aria-hidden="true"
-        className="size-3 shrink-0"
-        strokeWidth={1.8}
-      />
+      <Icon aria-hidden="true" className="size-3 shrink-0" icon={BotIcon} />
       <span className="truncate">Agent driving</span>
     </span>
   );

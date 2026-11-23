@@ -1,11 +1,11 @@
-import { Link } from "@tanstack/react-router";
-import { cn } from "cn";
 import {
-  Maximize2Icon,
-  MessagesSquareIcon,
+  ArrowExpand01Icon,
+  MessageMultiple01Icon,
   MoreHorizontalIcon,
   PanelRightIcon,
-} from "lucide-react";
+} from "@hugeicons/core-free-icons";
+import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import { useCallback } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -23,6 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { harnessIconId } from "#/lib/models.ts";
 import { workspaceNote } from "#/lib/retention.ts";
 import type { SessionSummary, SuspendedInfo } from "#/lib/sessions.ts";
@@ -48,24 +49,24 @@ const RowMenu = ({
         size="icon-sm"
         variant="ghost"
       >
-        <MoreHorizontalIcon />
+        <Icon icon={MoreHorizontalIcon} />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-[220px]">
       <DropdownMenuItem asChild>
         <Link params={{ sessionId: session.id }} to="/sessions/$sessionId">
-          <Maximize2Icon />
+          <Icon icon={ArrowExpand01Icon} />
           Open workspace
         </Link>
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={onOpen}>
-        <PanelRightIcon />
+        <Icon icon={PanelRightIcon} />
         Peek transcript
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild>
         <Link params={{ threadId: session.thread.id }} to="/threads/$threadId">
-          <MessagesSquareIcon />
+          <Icon icon={MessageMultiple01Icon} />
           Open thread
           <span className="text-fg-3 ml-auto font-mono text-[11px]">
             {session.thread.key}

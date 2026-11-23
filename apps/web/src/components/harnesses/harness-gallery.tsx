@@ -1,11 +1,12 @@
+import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import {
   HarnessPreview,
   previewCaption,
 } from "#/components/harnesses/harness-previews.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import type { HarnessDefinition } from "#/lib/harness-types.ts";
 
 const navButton =
@@ -53,7 +54,7 @@ export const HarnessGallery = ({ harness }: { harness: HarnessDefinition }) => {
               size="icon-sm"
               variant="ghost"
             >
-              <ChevronLeftIcon />
+              <Icon icon={ArrowLeft01Icon} />
             </Button>
             <Button
               aria-label="Next preview"
@@ -62,7 +63,7 @@ export const HarnessGallery = ({ harness }: { harness: HarnessDefinition }) => {
               size="icon-sm"
               variant="ghost"
             >
-              <ChevronRightIcon />
+              <Icon icon={ArrowRight01Icon} />
             </Button>
           </>
         ) : null}

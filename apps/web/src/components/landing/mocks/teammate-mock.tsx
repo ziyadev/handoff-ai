@@ -1,13 +1,12 @@
-import type { LucideIcon } from "lucide-react";
 import {
-  ChartNoAxesColumnIcon,
-  CircleCheckIcon,
-  CoinsIcon,
+  CheckmarkCircle02Icon,
+  DollarCircleIcon,
+  Edit02Icon,
   GitPullRequestIcon,
-  PencilIcon,
-  SendIcon,
-  TimerIcon,
-} from "lucide-react";
+  PlayIcon,
+  SentIcon,
+  Timer02Icon,
+} from "@hugeicons/core-free-icons";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { ThreadKey } from "#/components/home/card-parts.tsx";
@@ -22,6 +21,8 @@ import { formatUsd, PipDot } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { buttonVariants } from "#/components/ui/button.tsx";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 // The Fixer agent role page (/agents/$roleSlug) at rest: TeammateHeader,
 // then TeammateLayout with the Now and Recent work cards and the Stats
@@ -151,7 +152,7 @@ const RecentCard = () => (
               <span className="text-green shrink-0">Done</span>
               <span className="text-fg-4">·</span>
               <span className="text-fg-2 flex min-w-0 items-center gap-1 font-mono text-[11px]">
-                <GitPullRequestIcon className="size-3 shrink-0" />
+                <Icon className="size-3 shrink-0" icon={GitPullRequestIcon} />
                 <span className="truncate">{row.pr}</span>
               </span>
             </span>
@@ -168,32 +169,32 @@ const RecentCard = () => (
 
 interface Kpi {
   hint: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: string;
 }
 
 const KPIS: Kpi[] = [
   {
-    icon: ChartNoAxesColumnIcon,
+    icon: PlayIcon,
     label: "Runs",
     value: String(FIXER_STATS.runs),
     hint: `${FIXER_STATS.failed} failed · ${FIXER_STATS.stopped} stopped`,
   },
   {
-    icon: CircleCheckIcon,
+    icon: CheckmarkCircle02Icon,
     label: "Success rate",
     value: FIXER_STATS.successRate,
     hint: `${FIXER_STATS.succeeded} of ${FIXER_STATS.succeeded + FIXER_STATS.failed} finished`,
   },
   {
-    icon: TimerIcon,
+    icon: Timer02Icon,
     label: "Avg duration",
     value: FIXER_STATS.avgDuration,
     hint: "Start to finish",
   },
   {
-    icon: CoinsIcon,
+    icon: DollarCircleIcon,
     label: "Session cost",
     value: formatUsd(FIXER_STATS.costUsd),
     hint: `${formatUsd(FIXER_STATS.costUsd / FIXER_STATS.runs)} per run`,
@@ -231,7 +232,7 @@ const StatsMock = () => (
           key={kpi.label}
         >
           <span className="text-fg-2 flex items-center gap-1.5 truncate text-sm">
-            <kpi.icon className="text-fg-4 size-3.5 shrink-0" />
+            <Icon className="text-fg-4 size-3.5 shrink-0" icon={kpi.icon} />
             {kpi.label}
           </span>
           <span className="text-[22px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">
@@ -308,11 +309,11 @@ const Header = () => (
     </div>
     <div className="ml-auto flex gap-1.5 max-sm:hidden">
       <span className={buttonVariants({ variant: "secondary" })}>
-        <SendIcon />
+        <Icon icon={SentIcon} />
         Hand off work
       </span>
       <span className={buttonVariants({ variant: "secondary" })}>
-        <PencilIcon />
+        <Icon icon={Edit02Icon} />
         Edit role
       </span>
     </div>

@@ -1,6 +1,6 @@
+import { CellularNetworkIcon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { RadioTowerIcon } from "lucide-react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   CardCount,
@@ -130,7 +130,7 @@ const SignalsBody = ({
     return (
       <CompactEmpty
         description="Connect Sentry, PostHog or ClickHouse and alerts open threads on their own."
-        icon={RadioTowerIcon}
+        icon={CellularNetworkIcon}
         title="No signals today"
       />
     );

@@ -1,11 +1,10 @@
+import {
+  Add01Icon,
+  FolderGitIcon,
+  Settings01Icon,
+} from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import {
-  BlocksIcon,
-  FolderGit2Icon,
-  PlusIcon,
-  SettingsIcon,
-} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -25,6 +24,7 @@ import {
 } from "#/components/repositories/repo-card.tsx";
 import { RepoSheet } from "#/components/repositories/repo-sheet.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { RepositoriesOverview } from "#/lib/repositories.ts";
 import {
@@ -102,7 +102,7 @@ const NotConfigured = ({ canManage }: { canManage: boolean }) => (
         "This deployment has no GitHub App yet. Ask whoever runs Handoff to set it up."
       )
     }
-    icon={SettingsIcon}
+    icon={Settings01Icon}
     title="GitHub isn't set up on this deployment"
   />
 );
@@ -122,7 +122,7 @@ const ConnectGithub = ({
         ? "Install the Handoff GitHub App on your account or organization, then pick the repositories agents can work on."
         : "Ask a workspace admin to connect GitHub, then pick the repositories agents can work on."
     }
-    icon={FolderGit2Icon}
+    icon={FolderGitIcon}
     title="Connect GitHub"
   >
     {canManage ? (
@@ -176,12 +176,12 @@ const Body = ({
                 ? "Pick the repositories agents can clone into their sandboxes."
                 : "Ask a workspace admin to add the repositories agents can work on."
             }
-            icon={BlocksIcon}
+            icon={FolderGitIcon}
             title="Add your first repository"
           >
             {canManage ? (
               <Button onClick={onAdd} size="sm">
-                <PlusIcon />
+                <Icon icon={Add01Icon} />
                 Add repositories
               </Button>
             ) : null}
@@ -290,7 +290,7 @@ function RepositoriesPage() {
       return (
         <EmptyState
           description="Pick or create a workspace to connect repositories."
-          icon={FolderGit2Icon}
+          icon={FolderGitIcon}
           title="No workspace selected"
         />
       );
@@ -310,7 +310,7 @@ function RepositoriesPage() {
       actions={
         showAdd ? (
           <Button onClick={openAdd}>
-            <PlusIcon />
+            <Icon icon={Add01Icon} />
             Add repositories
           </Button>
         ) : undefined

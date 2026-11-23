@@ -1,11 +1,17 @@
+import {
+  Clock02Icon,
+  GitBranchIcon,
+  SourceCodeIcon,
+  SquareLock01Icon,
+} from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { CodeIcon, GitBranchIcon, HistoryIcon, LockIcon } from "lucide-react";
 import {
   RepoName,
   RepoTile,
   SetupStatusBadge,
 } from "#/components/repositories/repo-parts.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, sandboxSizeInfo } from "#/lib/repositories.ts";
@@ -73,28 +79,29 @@ export const RepoCard = ({
         <h3 className="truncate text-base font-semibold">
           <RepoName name={repo.name} owner={repo.owner} />
           {repo.private ? (
-            <LockIcon
+            <Icon
               aria-label="Private"
               className="text-fg-4 ml-1.5 inline size-3 align-[-1px]"
+              icon={SquareLock01Icon}
             />
           ) : null}
         </h3>
         <p className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
           <span className="inline-flex min-w-0 items-center gap-1">
-            <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+            <Icon className="size-3 shrink-0" icon={GitBranchIcon} />
             <span className="truncate font-mono text-[11px]">
               {repo.defaultBranch}
             </span>
           </span>
           {repo.language ? (
             <span className="inline-flex shrink-0 items-center gap-1">
-              <CodeIcon aria-hidden="true" className="size-3" />
+              <Icon className="size-3" icon={SourceCodeIcon} />
               {repo.language}
             </span>
           ) : null}
           {repo.pushedAt ? (
             <span className="inline-flex shrink-0 items-center gap-1 max-sm:hidden">
-              <HistoryIcon aria-hidden="true" className="size-3" />
+              <Icon className="size-3" icon={Clock02Icon} />
               Updated {formatAgo(repo.pushedAt)}
             </span>
           ) : null}

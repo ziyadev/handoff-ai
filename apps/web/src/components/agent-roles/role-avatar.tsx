@@ -1,24 +1,23 @@
-import type { LucideIcon } from "lucide-react";
 import {
   BotIcon,
-  BugIcon,
-  CodeIcon,
-  CpuIcon,
+  Bug01Icon,
+  ChipIcon,
+  DashboardSpeed02Icon,
   DatabaseIcon,
-  EyeIcon,
   FileTextIcon,
-  FlaskConicalIcon,
-  GaugeIcon,
   GitPullRequestIcon,
-  PaletteIcon,
-  RocketIcon,
-  SearchIcon,
-  ShieldCheckIcon,
+  PaintBoardIcon,
+  Rocket01Icon,
+  Search01Icon,
+  SecurityCheckIcon,
+  SourceCodeIcon,
   SparklesIcon,
   TerminalIcon,
-  WorkflowIcon,
-  WrenchIcon,
-} from "lucide-react";
+  TestTube01Icon,
+  ViewIcon,
+  WorkflowCircle03Icon,
+  Wrench01Icon,
+} from "@hugeicons/core-free-icons";
 import type { CSSProperties } from "react";
 import type { AvatarSize } from "#/components/avatars/avatar-tile.tsx";
 import {
@@ -27,48 +26,68 @@ import {
   avatarPx,
 } from "#/components/avatars/avatar-tile.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { entityColor } from "#/lib/mock-data.ts";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { harnessIconId, harnessIdFromName } from "#/lib/models.ts";
 import type { RoleColor, RoleIcon, RoleLookSource } from "#/lib/role-look.ts";
 import { roleKeyOf, roleLook } from "#/lib/role-look.ts";
 import { useAgentRoles } from "#/lib/team.ts";
 
 /** Lucide glyph for each icon a role can pick. */
-export const roleIconMap: Record<RoleIcon, LucideIcon> = {
+export const roleIconMap: Record<RoleIcon, AppIcon> = {
   bot: BotIcon,
-  search: SearchIcon,
-  wrench: WrenchIcon,
-  bug: BugIcon,
-  eye: EyeIcon,
-  flask: FlaskConicalIcon,
-  code: CodeIcon,
+  search: Search01Icon,
+  wrench: Wrench01Icon,
+  bug: Bug01Icon,
+  eye: ViewIcon,
+  flask: TestTube01Icon,
+  code: SourceCodeIcon,
   terminal: TerminalIcon,
   "git-pull-request": GitPullRequestIcon,
-  shield: ShieldCheckIcon,
+  shield: SecurityCheckIcon,
   database: DatabaseIcon,
-  rocket: RocketIcon,
-  gauge: GaugeIcon,
+  rocket: Rocket01Icon,
+  gauge: DashboardSpeed02Icon,
   "file-text": FileTextIcon,
-  palette: PaletteIcon,
+  palette: PaintBoardIcon,
   sparkles: SparklesIcon,
-  cpu: CpuIcon,
-  workflow: WorkflowIcon,
+  cpu: ChipIcon,
+  workflow: WorkflowCircle03Icon,
 };
 
 /**
- * DESIGN.md 5.11 tint recipe with `--c` set to the role's entity colour: a
- * soft fill, a glyph pulled toward the foreground for contrast in both
- * modes, and a hairline in the same hue so the tile holds on any surface.
+ * The hue behind each role colour. Seven are the theme's own semantic hues
+ * (DESIGN.md 2.1), so they follow the preset and the mode. Indigo and slate
+ * have no theme token: they are set here at the same lightness and chroma
+ * steps as the others, per mode.
+ */
+const ROLE_HUE: Record<RoleColor, string> = {
+  indigo: "light-dark(oklch(0.5 0.18 276), oklch(0.74 0.13 278))",
+  blue: "var(--blue)",
+  teal: "var(--teal)",
+  green: "var(--green)",
+  amber: "var(--amber)",
+  orange: "var(--orange)",
+  rose: "var(--rose)",
+  violet: "var(--violet)",
+  slate: "light-dark(oklch(0.5 0.04 256), oklch(0.74 0.04 256))",
+};
+
+/**
+ * One recipe for every role tile (DESIGN.md 5.11 agent avatar): the hue
+ * mixed into the background as a flat fill, the glyph in the hue itself,
+ * and a faint same-hue hairline so the tile keeps its edge on cards, wells
+ * and hovered rows. Opaque, so it never changes with what is behind it.
  */
 export const roleTintStyle = (color: RoleColor): CSSProperties =>
   ({
-    "--c": entityColor[color],
-    background: "color-mix(in srgb, var(--c) 17%, var(--background))",
-    boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--c) 26%, transparent)",
-    color: "color-mix(in srgb, var(--c) 62%, var(--foreground))",
+    "--c": ROLE_HUE[color],
+    background:
+      "light-dark(color-mix(in oklab, var(--c) 13%, var(--background)), color-mix(in oklab, var(--c) 20%, var(--background)))",
+    boxShadow: "inset 0 0 0 1px color-mix(in oklab, var(--c) 16%, transparent)",
+    color: "var(--c)",
   }) as CSSProperties;
 
-const BOLD_STROKE_BELOW = 20;
 const GENERIC_ROLE_LABEL = "Worker";
 
 interface RoleTileProps {
@@ -93,7 +112,6 @@ export const RoleTile = ({
 }: RoleTileProps) => {
   const edge = avatarPx(size);
   const geometry = avatarGeometry(edge);
-  const Icon = roleIconMap[icon];
   return (
     <AvatarTile
       badge={
@@ -106,10 +124,7 @@ export const RoleTile = ({
       size={edge}
       tileStyle={roleTintStyle(color)}
     >
-      <Icon
-        size={geometry.icon}
-        strokeWidth={edge < BOLD_STROKE_BELOW ? 2 : 1.8}
-      />
+      <Icon icon={roleIconMap[icon]} size={geometry.icon} />
     </AvatarTile>
   );
 };

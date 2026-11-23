@@ -1,7 +1,8 @@
-import { XIcon } from "lucide-react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import type { FormEvent, ReactNode } from "react";
 import { useCallback } from "react";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Sheet,
   SheetClose,
@@ -85,7 +86,7 @@ export const EditSheet = ({
           <SheetDescription className="sr-only">{description}</SheetDescription>
           <SheetClose asChild>
             <Button aria-label="Close" size="icon-sm" variant="ghost">
-              <XIcon />
+              <Icon icon={Cancel01Icon} />
             </Button>
           </SheetClose>
         </div>

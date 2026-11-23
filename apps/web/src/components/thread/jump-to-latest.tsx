@@ -1,6 +1,7 @@
+import { ArrowDown02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ArrowDownIcon } from "lucide-react";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 
 const unreadText = (count: number, noun: string) =>
   `${count} new ${count === 1 ? noun : `${noun}s`}`;
@@ -45,7 +46,7 @@ export const JumpToLatest = ({
         type="button"
         variant={unread ? "default" : "secondary"}
       >
-        <ArrowDownIcon aria-hidden="true" className="size-3.5" />
+        <Icon aria-hidden="true" className="size-3.5" icon={ArrowDown02Icon} />
         {unread ? (
           <span className="tabular-nums">{unreadCount} new</span>
         ) : null}

@@ -1,9 +1,11 @@
+import { FilterIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { ListFilterIcon } from "lucide-react";
 import { useCallback, useId } from "react";
 import { authIcon } from "#/components/integrations/integration-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Checkbox } from "#/components/ui/checkbox.tsx";
+import type { AppIcon } from "#/components/ui/icon.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import {
   Popover,
   PopoverContent,
@@ -42,11 +44,11 @@ const toggle = <T,>(list: readonly T[], value: T): T[] =>
 const CheckRow = ({
   checked,
   label,
-  icon: Icon,
+  icon,
   onToggle,
 }: {
   checked: boolean;
-  icon?: typeof ListFilterIcon;
+  icon?: AppIcon;
   label: string;
   onToggle: () => void;
 }) => {
@@ -58,9 +60,7 @@ const CheckRow = ({
         className="flex flex-1 cursor-pointer items-center gap-2 text-base"
         htmlFor={id}
       >
-        {Icon ? (
-          <Icon aria-hidden="true" className="text-fg-2 size-3.5" />
-        ) : null}
+        {icon ? <Icon className="text-fg-2 size-3.5" icon={icon} /> : null}
         {label}
       </label>
     </div>
@@ -100,7 +100,7 @@ export const IntegrationFilterButton = ({
           )}
           variant="secondary"
         >
-          <ListFilterIcon />
+          <Icon icon={FilterIcon} />
           Filter
           {count > 0 ? (
             <span className="text-brand tabular-nums">{count}</span>
