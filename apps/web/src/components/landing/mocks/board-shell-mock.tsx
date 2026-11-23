@@ -156,7 +156,7 @@ const TopBar = () => (
 );
 
 const Column = ({ column }: { column: MockColumn }) => (
-  <div className="border-divider bg-sunken nav:w-[262px] flex w-[284px] shrink-0 flex-col rounded-xl border">
+  <div className="border-divider bg-sunken wide:w-[calc((100cqw_-_24px)/3)] flex w-[100cqw] shrink-0 flex-col rounded-xl border sm:w-[calc(50cqw_-_6px)]">
     <div className="flex items-center gap-[7px] pt-2.5 pr-2 pb-1.5 pl-3 text-sm font-semibold">
       <StatusIcon status={column.status} />
       {column.label}
@@ -179,10 +179,12 @@ export const BoardShellMock = () => (
     <MockSidebar />
     <div className="flex min-h-0 min-w-0 flex-col">
       <TopBar />
-      <div className="max-nav:px-4 flex min-h-0 flex-1 items-start gap-3 overflow-hidden [mask-image:linear-gradient(to_right,#000_94%,transparent)] px-6 pt-3.5">
-        {/* Columns scrolled off to the left stop at the gutter, not the frame edge. */}
-        <div className="min-w-0 flex-1 [clip-path:inset(0_-100vw_0_0)]">
-          <div className="max-nav:-ml-[296px] nav:max-wide:-ml-[274px] flex items-start gap-3 max-sm:-ml-[592px]">
+      <div className="max-nav:px-4 flex min-h-0 flex-1 items-start gap-3 overflow-hidden px-6 pt-3.5">
+        {/* Whole columns only: one on phones (In progress), two up to 1100px
+            (Todo, In progress), three on wide screens; the rest are clipped at
+            the gutter as if the board were scrolled. */}
+        <div className="@container min-w-0 flex-1 [clip-path:inset(0)]">
+          <div className="wide:ml-0 -ml-[calc(200cqw_+_24px)] flex items-start gap-3 sm:-ml-[calc(50cqw_+_6px)]">
             {BOARD_COLUMNS.map((column) => (
               <Column column={column} key={column.status} />
             ))}

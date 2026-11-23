@@ -134,7 +134,7 @@ const NowCard = () => (
 );
 
 const RecentCard = () => (
-  <Card className="overflow-hidden max-sm:hidden">
+  <Card className="max-nav:hidden overflow-hidden">
     <PanelHeader count="38" title="Recent work" />
     <div className="border-divider flex flex-col border-t">
       {RECENT.map((row) => (
@@ -322,7 +322,7 @@ const Header = () => (
 export const TeammatePageMock = () => (
   <div className="max-nav:px-4 max-nav:pt-5 wide:pb-72 px-6 pt-7 pb-10">
     <Header />
-    <div className="wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-4">
+    <div className="nav:grid-cols-[minmax(0,1fr)_300px] wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-4">
       <div className="flex min-w-0 flex-col gap-4">
         <NowCard />
         <RecentCard />

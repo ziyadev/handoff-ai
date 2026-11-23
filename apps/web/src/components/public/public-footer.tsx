@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { Logo } from "#/components/brand/logo.tsx";
 import { SECTION_LINKS } from "#/components/public/site-links.ts";
 import { useIsAuthenticated } from "#/components/public/use-is-authenticated.ts";
-import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import { SITE_TAGLINE } from "#/lib/seo.ts";
 
 const LINK_CLASS = "text-fg-2 hover:text-foreground text-sm transition-colors";
@@ -42,9 +41,6 @@ const AccountLinks = () => {
 const BottomRow = () => (
   <div className="border-divider text-fg-3 flex items-center border-t pt-5 text-xs">
     <p>© {new Date().getFullYear()} Handoff</p>
-    <div className="ml-auto">
-      <ThemeToggle />
-    </div>
   </div>
 );
 
