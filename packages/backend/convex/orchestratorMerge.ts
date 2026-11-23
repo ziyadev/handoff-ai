@@ -39,8 +39,13 @@ import { permissionGate, planModeRefusal } from "./threadPermissions";
 // refuses; Bypass permissions (the thread's override or the lead's default
 // autonomy) merges without an approval; otherwise an
 // approved, unused approval with purpose {kind: "merge", agent} given after
-// the PR's latest push. Always: the PR is ready (not a draft) and its CI
-// isn't failing or still running unless the approval says `overrideCi`. On success the PR card and link
+// the PR's latest push (in Bypass a stale one is ignored, never asked
+// for again). Always: the PR is ready (not a draft) and its CI
+// isn't failing or still running unless the approval says `overrideCi`. In
+// Bypass permissions nobody is asked for an override: a failing check stops
+// blocking only when the thread's `ci_scope` decision names it AND it fails
+// on the default branch's head right now (pre-existing, checked on GitHub
+// at merge time). On success the PR card and link
 // show merged, a `status` event says "merged PR #n" and the worker's
 // session stops.
 
@@ -48,6 +53,8 @@ const MAX_APPROVALS = 20;
 const MAX_PR_CARDS = 20;
 const LEADING_AT = /^@+/u;
 const MAX_FAILED_NAMES = 3;
+/** note_decision key that records CI failures as out of scope. */
+const CI_SCOPE_DECISION = "ci_scope";
 
 export const mergeToolSchema = z.object({
   agent: z
@@ -61,7 +68,7 @@ export const mergeToolSchema = z.object({
 });
 
 export const MERGE_TOOL_DESCRIPTION =
-  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval, don't ask); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing. Stops the worker's session afterwards.";
+  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval, not even after a new push; don't ask, and never ask people to leave Bypass to merge); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push; the PR must be ready for review (mark_pr_ready first) with CI not failing (in Bypass permissions, a failing check named in decision ci_scope that also fails on the default branch doesn't block). Stops the worker's session afterwards.";
 
 type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
 type PrCardState = "closed" | "draft" | "merged" | "open";
@@ -77,6 +84,8 @@ export interface MergeGate {
   approval: MergeApproval | null;
   branch?: string;
   cardState?: PrCardState;
+  /** The thread's `ci_scope` decision text (names out-of-scope checks). */
+  ciScope?: string;
   pending: boolean;
   /** What the thread's permission mode says about merging. */
   policy: GateDecision;
@@ -129,12 +138,63 @@ export const preMergeRefusal = (gate: MergeGate): string | null => {
 export interface GithubMergeState {
   /** Null = merging without one (Bypass permissions): CI must pass. */
   approval: MergeApproval | null;
+  /** Bypass permissions: never point at a person's CI override. */
+  bypass?: boolean;
   checks: readonly GithubCheck[];
+  /** The thread's `ci_scope` decision text (names out-of-scope checks). */
+  ciScope?: string;
+  /** Checks on the default branch's head (read only when they matter). */
+  defaultBranchChecks?: readonly GithubCheck[];
   /** Committer time of the PR head (ms), when known. */
   headCommittedAt?: number;
   number: number;
   pr: { draft: boolean; merged: boolean; state: "closed" | "open" };
 }
+
+/** Whether the thread's `ci_scope` decision names this check. */
+export const namedInCiScope = (
+  check: GithubCheck,
+  ciScope: string | undefined
+): boolean => {
+  const name = check.name.trim().toLowerCase();
+  return (
+    ciScope !== undefined &&
+    name.length > 0 &&
+    ciScope.toLowerCase().includes(name)
+  );
+};
+
+/**
+ * A failing check that is out of scope for the thread: `ci_scope` names it
+ * and the same check fails on the default branch's head (pre-existing).
+ */
+export const isPreExistingFailure = (
+  check: GithubCheck,
+  ciScope: string | undefined,
+  defaultBranchChecks: readonly GithubCheck[] | undefined
+): boolean =>
+  namedInCiScope(check, ciScope) &&
+  (defaultBranchChecks ?? []).some(
+    (other) => other.name === check.name && other.status === "failed"
+  );
+
+/** Checks on the default branch's head; none when it can't be read. */
+const defaultBranchChecksOf = async (
+  token: string,
+  fullName: string,
+  branch: string | undefined
+): Promise<GithubCheck[]> => {
+  if (!branch) {
+    return [];
+  }
+  try {
+    const head = await getBranchHead(token, fullName, branch);
+    return head ? await listCommitChecks(token, fullName, head.sha) : [];
+  } catch {
+    // Unreadable = not verified: the failure keeps blocking.
+    return [];
+  }
+};
 
 /** Refusals after reading the PR on GitHub (null = merge). */
 export const githubMergeRefusal = (state: GithubMergeState): string | null => {
@@ -148,23 +208,38 @@ export const githubMergeRefusal = (state: GithubMergeState): string | null => {
   if (state.pr.draft) {
     return `${pr} is a draft: call mark_pr_ready first (once CI passed), then merge.`;
   }
-  if (
-    state.approval &&
+  const stale =
+    state.approval !== null &&
     state.headCommittedAt !== undefined &&
-    state.approval.resolvedAt < state.headCommittedAt
-  ) {
+    state.approval.resolvedAt < state.headCommittedAt;
+  // Bypass permissions needs no approval, so one left over from before a
+  // push (or from before the switch to Bypass) is ignored, not a blocker:
+  // approvals are off, so the agent couldn't file a fresh one anyway.
+  if (stale && !state.bypass) {
     return `The merge approval came before the latest push to ${pr}. Request a new one (purpose {kind: "merge", agent}).`;
   }
-  if (state.approval?.overrideCi) {
+  const approval = stale ? null : state.approval;
+  if (approval?.overrideCi) {
     return null;
   }
-  const failed = state.checks.filter((check) => check.status === "failed");
+  // Bypass sits on top of approvals: nobody is asked for an override, and
+  // a failure the thread verified as pre-existing doesn't block.
+  const failed = state.checks.filter(
+    (check) =>
+      check.status === "failed" &&
+      !(
+        state.bypass &&
+        isPreExistingFailure(check, state.ciScope, state.defaultBranchChecks)
+      )
+  );
   if (failed.length > 0) {
     const names = failed
       .slice(0, MAX_FAILED_NAMES)
       .map((check) => check.name)
       .join(", ");
-    return `CI is failing on ${pr} (${names}). Fix it first, or ask for a merge approval that explicitly overrides CI (overrideCi: true).`;
+    return state.bypass
+      ? `CI is failing on ${pr} (${names}). Don't merge it and don't ask for an approval (Bypass permissions). If this thread's change caused it, delegate a fix and merge once it's green. A failure stops blocking only when decision ci_scope names that check and it also fails on the default branch right now. Otherwise say why it can't merge in one message.`
+      : `CI is failing on ${pr} (${names}). Fix it first, or ask for a merge approval that explicitly overrides CI (overrideCi: true).`;
   }
   if (state.checks.some((check) => check.status === "running")) {
     return `CI is still running on ${pr}. Wait for it to finish, then merge.`;
@@ -227,6 +302,9 @@ export const mergeGate = internalQuery({
     const purpose = approved?.purpose as { overrideCi?: boolean } | undefined;
     return {
       agentKey: key,
+      ciScope: (thread.decisions ?? []).find(
+        (decision) => decision.key === CI_SCOPE_DECISION
+      )?.text,
       sessionId: session._id,
       prNumber: session.prNumber,
       branch: session.branch,
@@ -301,6 +379,10 @@ export const mergePullRequest = internalAction({
     approvalId: v.optional(v.id("threadActivities")),
     approvalResolvedAt: v.optional(v.number()),
     overrideCi: v.boolean(),
+    /** Bypass permissions (no CI override from a person). */
+    bypass: v.optional(v.boolean()),
+    /** The thread's `ci_scope` decision text (names out-of-scope checks). */
+    ciScope: v.optional(v.string()),
     method: v.union(
       v.literal("squash"),
       v.literal("merge"),
@@ -331,10 +413,29 @@ export const mergePullRequest = internalAction({
     const checks = pr.headSha
       ? await listCommitChecks(token, target.fullName, pr.headSha)
       : [];
+    // Bypass: a failure ci_scope names is pre-existing only if the default
+    // branch fails it too, so read its checks just then.
+    const needsDefaultBranch =
+      args.bypass === true &&
+      target.defaultBranch !== undefined &&
+      checks.some(
+        (check) =>
+          check.status === "failed" && namedInCiScope(check, args.ciScope)
+      );
+    const defaultBranchChecks = needsDefaultBranch
+      ? await defaultBranchChecksOf(
+          token,
+          target.fullName,
+          target.defaultBranch
+        )
+      : undefined;
     const refusal = githubMergeRefusal({
       number: target.number,
       pr,
       checks,
+      bypass: args.bypass,
+      ciScope: args.ciScope,
+      defaultBranchChecks,
       headCommittedAt:
         head && (!pr.headSha || head.sha === pr.headSha)
           ? head.committedAt
@@ -359,7 +460,7 @@ export const mergePullRequest = internalAction({
     } catch (error) {
       if (error instanceof GithubApiError && error.status === 409) {
         throw mergeFailed(
-          `PR #${target.number} got a new push while merging; check it and ask again.`,
+          `PR #${target.number} got a new push while merging; wait for its CI, then call merge_pull_request again.`,
           error
         );
       }
@@ -414,10 +515,13 @@ export const runMergeTool = async (
         approvalId: gate.approval?.id,
         approvalResolvedAt: gate.approval?.resolvedAt,
         overrideCi: gate.approval?.overrideCi ?? false,
+        bypass: gate.policy === "allow",
+        ciScope: gate.ciScope,
         method: input.method ?? "squash",
         actorKey: options.agentKey,
       }
     );
+    options.turn.actions.push(`Merged PR #${result.number}.`);
     return { ok: true, merged: true, number: result.number };
   } catch (error) {
     return { ok: false, error: toolErrorMessage(error) };
