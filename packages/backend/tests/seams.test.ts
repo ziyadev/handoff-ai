@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../convex/_generated/server";
-import { ciVerdict } from "../convex/ciRules";
 import { buildCiTools } from "../convex/orchestratorCiTools";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
@@ -93,45 +92,6 @@ describe("sessionBrief and repoSecretScope", () => {
     for (const permission of ["read-only", "edit-code", "open-prs"] as const) {
       expect(secretsForRole(secrets, permission)).toEqual(secrets);
     }
-  });
-});
-
-describe("ciRules.ciVerdict", () => {
-  test("a failed check fails, even while others run", () => {
-    expect(
-      ciVerdict({
-        checks: [
-          { name: "lint", status: "running" },
-          { name: "test", status: "failed" },
-        ],
-      })
-    ).toBe("failing");
-  });
-
-  test("all done and passed is passing", () => {
-    expect(
-      ciVerdict({
-        checks: [
-          { name: "lint", status: "passed" },
-          { name: "e2e", status: "skipped" },
-        ],
-      })
-    ).toBe("passing");
-  });
-
-  test("one running check is pending", () => {
-    expect(
-      ciVerdict({
-        checks: [
-          { name: "lint", status: "passed" },
-          { name: "test", status: "running" },
-        ],
-      })
-    ).toBe("pending");
-  });
-
-  test("no checks is pending", () => {
-    expect(ciVerdict({ checks: [] })).toBe("pending");
   });
 });
 

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { ConvexError } from "convex/values";
 import type { Id } from "../convex/_generated/dataModel";
 import type { ActionCtx } from "../convex/_generated/server";
+import { checksHash, SETTLE_MS } from "../convex/ciRules";
 import type {
   GrantableTool,
   GrantConnection,
@@ -555,148 +556,163 @@ describe("merge gate", () => {
     expect(merge.preMergeRefusal(gate)).toBeNull();
   });
 
-  test("GitHub checks: stale approval, failing and running CI, override", () => {
-    const base: Parameters<typeof merge.githubMergeRefusal>[0] = {
+  const NOW = 10_000;
+  const PASSED = [{ key: "check:1", name: "test", status: "passed" as const }];
+  /** A PR whose CI the poll saw passing and settled, no reviews, small diff. */
+  const ghState = (
+    overrides: Partial<Parameters<typeof merge.githubMergeRefusal>[0]> = {}
+  ): Parameters<typeof merge.githubMergeRefusal>[0] => {
+    const checks = overrides.checks ?? PASSED;
+    return {
       number: 20,
+      now: NOW,
       pr: { draft: false, merged: false, state: "open" },
-      checks: [{ key: "check:1", name: "test", status: "passed" }],
-      headCommittedAt: 100,
-      approval: {
-        id: "a" as Id<"threadActivities">,
-        resolvedAt: 200,
-        overrideCi: false,
+      checks,
+      ci: {
+        checksHash: checksHash(merge.toCiChecks(checks)),
+        settledAt: NOW - SETTLE_MS,
       },
+      headCommittedAt: 100,
+      approval: null,
+      readReviews: () => Promise.resolve([]),
+      readFiles: () =>
+        Promise.resolve([
+          {
+            filename: "src/a.ts",
+            status: "modified",
+            additions: 3,
+            deletions: 1,
+          },
+        ]),
+      ...overrides,
     };
-    expect(merge.githubMergeRefusal(base)).toBeNull();
+  };
+
+  test("GitHub checks: stale approval, failing and running CI, override", async () => {
+    const approved = {
+      id: "a" as Id<"threadActivities">,
+      resolvedAt: 200,
+      overrideCi: false,
+    };
+    const base = ghState({ approval: approved });
+    expect(await merge.githubMergeRefusal(base)).toBeNull();
     // No approval (Bypass permissions): no push check, CI still gates.
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({
         ...base,
         approval: null,
+        bypass: true,
         headCommittedAt: 300,
       })
     ).toBeNull();
     expect(
-      merge.githubMergeRefusal({ ...base, pr: { ...base.pr, draft: true } })
+      await merge.githubMergeRefusal({
+        ...base,
+        pr: { ...base.pr, draft: true },
+      })
     ).toContain("mark_pr_ready first");
     expect(
-      merge.githubMergeRefusal({ ...base, headCommittedAt: 300 })
+      await merge.githubMergeRefusal({ ...base, headCommittedAt: 300 })
     ).toContain("before the latest push");
-    const failing = {
-      ...base,
-      checks: [{ key: "check:2", name: "lint", status: "failed" as const }],
-    };
-    expect(merge.githubMergeRefusal(failing)).toContain("CI is failing");
-    expect(merge.githubMergeRefusal({ ...failing, approval: null })).toContain(
-      "CI is failing"
-    );
+    const failing = ghState({
+      approval: approved,
+      checks: [{ key: "check:2", name: "lint", status: "failed" }],
+    });
+    expect(await merge.githubMergeRefusal(failing)).toContain("CI is failing");
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({ ...failing, approval: null })
+    ).toContain("CI is failing");
+    expect(
+      await merge.githubMergeRefusal({
         ...failing,
-        approval: { ...base.approval, overrideCi: true },
+        approval: { ...approved, overrideCi: true },
       })
     ).toBeNull();
     expect(
-      merge.githubMergeRefusal({
-        ...base,
-        checks: [{ key: "check:3", name: "e2e", status: "running" }],
-      })
-    ).toContain("still running");
+      await merge.githubMergeRefusal(
+        ghState({
+          checks: [{ key: "check:3", name: "e2e", status: "running" }],
+        })
+      )
+    ).toContain("CI has not finished reporting on PR #20 (waiting on: e2e)");
     expect(
-      merge.githubMergeRefusal({ ...base, pr: { ...base.pr, merged: true } })
+      await merge.githubMergeRefusal({
+        ...base,
+        pr: { ...base.pr, merged: true },
+      })
     ).toContain("already merged");
   });
 
-  test("Bypass: never points at a CI override; only named, pre-existing failures stop blocking", () => {
+  test("Bypass: never points at a CI override; only exactly named, pre-existing failures stop blocking", async () => {
     const lint = {
       key: "check:4",
       name: "web:lint",
       status: "failed" as const,
     };
-    const failing: Parameters<typeof merge.githubMergeRefusal>[0] = {
+    const failing = ghState({
       number: 21,
-      pr: { draft: false, merged: false, state: "open" },
-      checks: [lint],
-      approval: null,
+      checks: [lint, ...PASSED],
       bypass: true,
-    };
-    const refusal = merge.githubMergeRefusal(failing) ?? "";
+      mergeWhenBaseRed: "allow_unrelated",
+    });
+    const refusal = (await merge.githubMergeRefusal(failing)) ?? "";
     expect(refusal).toContain("CI is failing on PR #21 (web:lint)");
     expect(refusal).not.toContain("overrideCi");
-    expect(refusal).not.toContain("ask for a merge approval");
     expect(refusal).toContain("delegate a fix");
-    const ciScope =
-      "Pre-existing web:lint failures (also red on main) are out of scope.";
-    const redOnMain = [{ ...lint, key: "check:99" }];
-    // Named in ci_scope and red on the default branch: merges.
+    const redOnMain = () => Promise.resolve(["web:lint"]);
+    // Named exactly and red on the base branch: merges.
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({
         ...failing,
-        ciScope,
-        defaultBranchChecks: redOnMain,
+        waived: ["web:lint"],
+        baseFailing: redOnMain,
       })
     ).toBeNull();
-    // Named, but green (or unread) on the default branch: still blocks.
+    // Mentioned in free text only: not waived.
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({
         ...failing,
-        ciScope,
-        defaultBranchChecks: [{ ...lint, status: "passed" }],
+        waived: [],
+        baseFailing: redOnMain,
       })
-    ).toContain("web:lint");
-    expect(merge.githubMergeRefusal({ ...failing, ciScope })).toContain(
-      "CI is failing"
-    );
-    // A new failing check that ci_scope doesn't name blocks, even when it's
-    // also red on the default branch.
+    ).toContain("Do not retry the merge");
+    // Named, but green on the base branch: still blocks.
+    expect(
+      await merge.githubMergeRefusal({
+        ...failing,
+        waived: ["web:lint"],
+        baseFailing: () => Promise.resolve([]),
+      })
+    ).toContain("CI is failing on PR #21 (web:lint)");
+    // A new failing check that ci_scope doesn't name blocks.
     const typecheck = {
       key: "check:5",
       name: "typecheck",
       status: "failed" as const,
     };
     const mixed =
-      merge.githubMergeRefusal({
+      (await merge.githubMergeRefusal({
         ...failing,
-        checks: [lint, typecheck],
-        ciScope,
-        defaultBranchChecks: [...redOnMain, typecheck],
-      }) ?? "";
-    expect(mixed).toContain("CI is failing on PR #21 (typecheck)");
-    expect(mixed).not.toContain("web:lint");
-    // Still waits for running checks, and GitHub's facts still apply.
+        checks: [lint, typecheck, ...PASSED],
+        waived: ["web:lint"],
+        baseFailing: redOnMain,
+      })) ?? "";
+    expect(mixed).toContain("CI is failing on PR #21 (web:lint, typecheck)");
+    // Still waits for running checks.
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({
         ...failing,
-        ciScope,
-        defaultBranchChecks: redOnMain,
+        waived: ["web:lint"],
+        baseFailing: redOnMain,
         checks: [lint, { key: "check:6", name: "e2e", status: "running" }],
       })
-    ).toContain("still running");
-    expect(
-      merge.githubMergeRefusal({
-        ...failing,
-        ciScope,
-        defaultBranchChecks: redOnMain,
-        pr: { ...failing.pr, draft: true },
-      })
-    ).toContain("mark_pr_ready first");
-    // Outside Bypass a ci_scope decision changes nothing: the override stays.
-    expect(
-      merge.githubMergeRefusal({
-        ...failing,
-        bypass: false,
-        ciScope,
-        defaultBranchChecks: redOnMain,
-      })
-    ).toContain("overrideCi: true");
-    expect(merge.namedInCiScope(typecheck, ciScope)).toBe(false);
-    expect(merge.namedInCiScope(lint, undefined)).toBe(false);
+    ).toContain("waiting on: e2e");
   });
 
   test("Bypass: an approval from before the latest push never blocks the merge", async () => {
     // The approval was given before the thread went to Bypass permissions
-    // (approved, unused); then the worker pushed again. Approvals are off,
-    // so the agent can't file a fresh one: the merge must go through.
+    // (approved, unused); then the worker pushed again. Bypass needs none,
+    // so the merge goes through.
     const { threadId } = await seedPr("open", "ask", "bypassPermissions");
     const id = await approval(threadId, {
       purpose: { kind: "merge", agent: "fixer" },
@@ -709,35 +725,26 @@ describe("merge gate", () => {
     expect(gate.policy).toBe("allow");
     expect(gate.approval?.id).toBe(id);
     expect(merge.preMergeRefusal(gate)).toBeNull();
-    const pushedAfter: Parameters<typeof merge.githubMergeRefusal>[0] = {
-      number: 20,
-      pr: { draft: false, merged: false, state: "open" },
-      checks: [{ key: "check:1", name: "test", status: "passed" }],
+    const pushedAfter = ghState({
       headCommittedAt: 300,
       approval: gate.approval,
       bypass: gate.policy === "allow",
-    };
-    expect(merge.githubMergeRefusal(pushedAfter)).toBeNull();
+    });
+    expect(await merge.githubMergeRefusal(pushedAfter)).toBeNull();
     // The stale approval's CI override doesn't carry over the push: CI gates.
-    const failing = {
-      ...pushedAfter,
+    const failing = ghState({
+      headCommittedAt: 300,
+      bypass: true,
       approval: gate.approval ? { ...gate.approval, overrideCi: true } : null,
-      checks: [{ key: "check:2", name: "lint", status: "failed" as const }],
-    };
-    const refusal = merge.githubMergeRefusal(failing) ?? "";
+      checks: [{ key: "check:2", name: "lint", status: "failed" }],
+    });
+    const refusal = (await merge.githubMergeRefusal(failing)) ?? "";
     expect(refusal).toContain("CI is failing");
     expect(refusal).not.toContain("before the latest push");
     expect(refusal).not.toContain("overrideCi");
-    // Still waits for running CI.
-    expect(
-      merge.githubMergeRefusal({
-        ...pushedAfter,
-        checks: [{ key: "check:3", name: "e2e", status: "running" }],
-      })
-    ).toContain("still running");
     // A fresh (after the push) override from a person still counts.
     expect(
-      merge.githubMergeRefusal({
+      await merge.githubMergeRefusal({
         ...failing,
         approval: {
           id: id as Id<"threadActivities">,
@@ -760,33 +767,39 @@ describe("merge gate", () => {
     });
     expect(gate.policy).toBe("approval");
     expect(merge.preMergeRefusal(gate)).toBeNull();
-    const state: Parameters<typeof merge.githubMergeRefusal>[0] = {
-      number: 20,
-      pr: { draft: false, merged: false, state: "open" },
-      checks: [{ key: "check:1", name: "test", status: "passed" }],
+    const state = ghState({
       headCommittedAt: 300,
       approval: gate.approval,
       bypass: gate.policy === "allow",
-    };
-    expect(merge.githubMergeRefusal(state)).toContain("before the latest push");
+    });
+    expect(await merge.githubMergeRefusal(state)).toContain(
+      "before the latest push"
+    );
     expect(
-      merge.githubMergeRefusal({ ...state, headCommittedAt: 40 })
+      await merge.githubMergeRefusal({ ...state, headCommittedAt: 40 })
     ).toBeNull();
   });
 
-  test("the merge gate reads the thread's ci_scope decision", async () => {
+  test("the merge gate reads exact waived names from the ci_scope decision", async () => {
     const { threadId } = await seedPr("open", "ask", "bypassPermissions");
     const args = { threadId, agentKey: "fixer" };
-    expect(
-      (await run<merge.MergeGate>(merge.mergeGate, args)).ciScope
-    ).toBeUndefined();
-    const text =
-      "Pre-existing web:lint failures (also red on main) are out of scope.";
+    const before = await run<merge.MergeGate>(merge.mergeGate, args);
+    expect(before.waived).toEqual([]);
+    expect(before.mergeWhenBaseRed).toBe("ask");
+    expect(before.undeliveredFeedback).toBe(false);
     await db.patch("threads", threadId, {
-      decisions: [{ key: "ci_scope", text, byKey: "handoff", at: 1 }],
+      decisions: [
+        {
+          key: "ci_scope",
+          text: "Pre-existing `web:lint` failures (also red on main) are out of scope.",
+          checks: ["typecheck"],
+          byKey: "handoff",
+          at: 1,
+        },
+      ],
     });
-    expect((await run<merge.MergeGate>(merge.mergeGate, args)).ciScope).toBe(
-      text
-    );
+    expect(
+      (await run<merge.MergeGate>(merge.mergeGate, args)).waived.sort()
+    ).toEqual(["typecheck", "web:lint"]);
   });
 });

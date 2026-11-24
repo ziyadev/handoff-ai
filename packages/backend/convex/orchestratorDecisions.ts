@@ -340,7 +340,11 @@ const threadDecisions = async (
         id: `${thread._id}:${noted.key}`,
         kind: "noted",
         summary: `Noted a decision: ${noted.key}`,
-        detail: detailText(noted.text),
+        detail: detailText(
+          noted.checks?.length
+            ? `${noted.text} (waives: ${noted.checks.join(", ")})`
+            : noted.text
+        ),
         at: noted.at,
         thread: scope.ref,
       });
