@@ -204,6 +204,8 @@ describe("turn clock", () => {
     }
     expect(clock.timedOut()).toBe("turn");
     expect(TURN_BUDGET_MS).toBeLessThan(STALE_TURN_MS);
+    // An aborted turn still records stats and finishes: 2 min of margin.
+    expect(STALE_TURN_MS).toBeGreaterThanOrEqual(TURN_BUDGET_MS + 2 * 60_000);
   });
 });
 

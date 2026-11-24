@@ -240,7 +240,7 @@ export const LIVE_IDLE_LABEL = "Waiting on the model…";
 export const MODEL_STEP_TIMEOUT_MS = 150_000;
 /**
  * Hard cap on one whole turn. It stays under the watchdog
- * (threadModel STALE_TURN_MS, 4 min) so a live turn finishes before the
+ * (threadModel STALE_TURN_MS, 6 min) so a live turn finishes before the
  * watchdog replaces it.
  */
 export const TURN_BUDGET_MS = 3.5 * 60 * 1000;

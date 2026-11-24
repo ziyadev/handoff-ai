@@ -14,7 +14,9 @@ import { DEFAULT_REASONING_EFFORT, TASK_MAX } from "./threadModel";
 // "Runtime choice"). The agent thread keeps every message as stored; this
 // module shapes what is *sent* each step so one degenerate model output can't
 // poison every later prompt:
-// - tool-call inputs and tool results are clipped to HISTORY_PART_MAX chars,
+// - tool-call inputs and tool results are clipped to HISTORY_PART_MAX chars
+//   when replayed from past turns; in the turn that asked for them the read
+//   tools' results keep more (TURN_PART_MAX_BY_TOOL),
 // - "Invalid input for tool X: <the whole raw input>" errors become one line,
 // - reasoning parts and OpenRouter `reasoning_details` are dropped from past
 //   turns (the current turn keeps them, providers may need them mid-loop),
@@ -35,11 +37,29 @@ export const HISTORY_CHAR_BUDGET = 80_000;
 export const HISTORY_PART_MAX = 3000;
 /** Per-tool overrides of HISTORY_PART_MAX (tool name -> max chars). */
 export const HISTORY_PART_MAX_BY_TOOL: Readonly<Record<string, number>> = {};
+/**
+ * Larger clips for the read tools' results in the turn that called them:
+ * the lead sees what it asked for whole, while past turns' copies (sent
+ * again every turn) stay at the history clip.
+ */
+export const TURN_PART_MAX_BY_TOOL: Readonly<Record<string, number>> = {
+  read_diff: 12_000,
+  read_worker_transcript: 10_000,
+  read_file: 8000,
+  read_ci_failures: 8000,
+  read_pr_feedback: 6000,
+  read_worker_report: 4000,
+};
 
 /** The replay clip for one tool's call input / result. */
 export const historyPartMax = (toolName: string | undefined): number =>
   (toolName === undefined ? undefined : HISTORY_PART_MAX_BY_TOOL[toolName]) ??
   HISTORY_PART_MAX;
+
+/** The clip for one tool's call input / result in the current turn. */
+export const turnPartMax = (toolName: string | undefined): number =>
+  (toolName === undefined ? undefined : TURN_PART_MAX_BY_TOOL[toolName]) ??
+  historyPartMax(toolName);
 /** Longest string the model may pass in a tool input field. */
 export const TOOL_INPUT_STRING_MAX = 4000;
 /**
@@ -194,6 +214,8 @@ export const withoutReasoningDetails = (options: unknown): unknown => {
 };
 
 export interface SanitizeOptions {
+  /** The current turn's messages: the read tools' larger clips apply. */
+  currentTurn?: boolean;
   /** Drop reasoning parts and `reasoning_details` (past turns only). */
   dropReasoning: boolean;
   /** Max chars per tool-call input / tool result. */
@@ -219,7 +241,11 @@ const sanitizePart = (part: unknown, options: SanitizeOptions): unknown => {
   }
   const partToolName =
     typeof part.toolName === "string" ? part.toolName : undefined;
-  const max = options.partMax ?? historyPartMax(partToolName);
+  const max =
+    options.partMax ??
+    (options.currentTurn
+      ? turnPartMax(partToolName)
+      : historyPartMax(partToolName));
   let next: Loose = part;
   if (part.type === "tool-call") {
     next = { ...next, input: clipJsonValue(part.input, max) };
@@ -373,7 +399,7 @@ export const createHistoryContextHandler =
         ...withTurnState(args.inputPrompt, state?.()),
         ...args.existingResponses,
       ],
-      { dropReasoning: false }
+      { dropReasoning: false, currentTurn: true }
     );
     if (stats) {
       stats.historyChars = messagesChars(history);
@@ -397,7 +423,10 @@ export const clipTurnMessages = (
 ): ModelMessage[] | undefined => {
   const head = messages.slice(0, initialCount);
   const tail = messages.slice(initialCount);
-  const clipped = sanitizeMessages(tail, { dropReasoning: false });
+  const clipped = sanitizeMessages(tail, {
+    dropReasoning: false,
+    currentTurn: true,
+  });
   const changed =
     clipped.length !== tail.length ||
     clipped.some((message, index) => message !== tail[index]) ||

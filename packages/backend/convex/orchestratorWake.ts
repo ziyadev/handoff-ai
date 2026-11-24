@@ -33,7 +33,7 @@ import { lastTypedAt, TYPING_FRESH_MS } from "./threadPresence";
 // orchestrator: if none is running, the wake marks it running and schedules
 // `orchestratorRuntime.turn` at once; otherwise the event waits and
 // `orchestratorRuntime.finishTurn` schedules the next turn. Each turn carries
-// a `turnSeq`; a turn still running after STALE_TURN_MS (4 min: a dead
+// a `turnSeq`; a turn still running after STALE_TURN_MS (6 min: a dead
 // action, e.g. killed by a deploy, or a lost finish) is replaced by the
 // `recover` watchdog scheduled with it, or by the next wake. A live turn
 // gives up on its own before that (orchestratorAgent.ts TURN_BUDGET_MS).

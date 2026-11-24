@@ -39,8 +39,12 @@ export const MAX_LIST_THREADS = 100;
 export const MAX_LIST_SESSIONS = 100;
 /** Unconsumed orchestrator events read per turn. */
 export const MAX_PENDING_EVENTS = 50;
-/** A turn still marked running after this is considered dead. */
-export const STALE_TURN_MS = 4 * 60 * 1000;
+/**
+ * A turn still marked running after this is considered dead. At least 2 min
+ * above orchestratorLive TURN_BUDGET_MS: a turn the budget aborted still
+ * records its stats and runs a few mutations before `finishTurn`.
+ */
+export const STALE_TURN_MS = 6 * 60 * 1000;
 export const MAX_MENTIONS = 20;
 
 // ---- Threads ------------------------------------------------------------------

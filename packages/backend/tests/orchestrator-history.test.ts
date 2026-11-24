@@ -225,6 +225,41 @@ describe("clipTurnMessages", () => {
   });
 });
 
+describe("read tool results", () => {
+  const diffResult = (value: string): ModelMessage =>
+    ({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "d1",
+          toolName: "read_diff",
+          output: { type: "text", value },
+        },
+      ],
+    }) as ModelMessage;
+  const outputOf = (message: ModelMessage | null | undefined) =>
+    String((firstPart(message ?? null).output as { value: unknown }).value);
+
+  test("a 10,000-char read_diff reaches the model whole in its turn, clipped when replayed", () => {
+    const diff = big(10_000);
+    const current = [user("now"), diffResult(diff)];
+    const sameTurn = clipTurnMessages([user("old"), ...current], 1);
+    expect(outputOf(sameTurn?.[2] ?? current[1])).toBe(diff);
+
+    const replayed = prepareHistory([user("then"), diffResult(diff)]);
+    expect(outputOf(replayed[1]).length).toBeLessThan(HISTORY_PART_MAX + 50);
+  });
+
+  test("other tools keep the history clip in their own turn", () => {
+    const out = clipTurnMessages(
+      [user("now"), toolResult(big(10_000), "text")],
+      0
+    );
+    expect(outputOf(out?.[1]).length).toBeLessThan(HISTORY_PART_MAX + 50);
+  });
+});
+
 describe("refuseInvalidToolCall", () => {
   const call = (toolName: string) => ({
     toolCallId: "c1",
