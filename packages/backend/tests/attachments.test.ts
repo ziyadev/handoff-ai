@@ -605,7 +605,7 @@ describe("context usage", () => {
     await stat(threadId, 3, { agentKey: "specialist", maxStepInputTokens: 9 });
     expect(await run(orchestratorStats.contextUsage, { threadId })).toEqual({
       historyChars: 30_000,
-      historyBudget: 40_000,
+      historyBudget: 80_000,
       historyMessages: 10,
       inputTokens: 40_000,
       modelId: "z-ai/glm-5.3",

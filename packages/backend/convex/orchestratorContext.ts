@@ -1,13 +1,16 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, hasCap, isOverCap, onCallFor } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
+import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
 import { profileBodyOf } from "./memberProfileModel";
 import { handoffCatalog } from "./orchestratorHandoff";
+import type { WaitOn } from "./orchestratorLive";
+import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
 import type {
   ContextAgent,
   ContextAssignee,
@@ -18,7 +21,13 @@ import type {
   SpecialistContext,
   TurnContext,
 } from "./orchestratorPrompt";
-import { TIMELINE_TAIL } from "./orchestratorPrompt";
+import {
+  clipMarked,
+  formatActivity,
+  TIMELINE_TAIL,
+} from "./orchestratorPrompt";
+import { recordWait } from "./orchestratorWake";
+import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import type { TeamMember } from "./teamWorkload";
 import {
   availabilityOf,
@@ -42,6 +51,7 @@ import {
 import type { ReasoningEffort, ThreadActivity } from "./threadModel";
 import {
   agentDisplayName,
+  CLOSED_THREAD_STATUSES,
   clipLine,
   threadKey,
   userIdOfKey,
@@ -504,6 +514,29 @@ const specialistContext = (
 });
 
 /**
+ * The thread's original ask, pinned in every turn: the person-written brief
+ * (sessionBrief.personBrief), else the signal that opened the thread.
+ */
+const originalAskOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">
+): Promise<string | undefined> => {
+  const brief = await personBrief(ctx, thread);
+  if (brief) {
+    return clipMarked(brief.body.trim(), ORIGINAL_ASK_MAX);
+  }
+  const signal = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "signal")
+    )
+    .first();
+  return signal
+    ? clipMarked(formatActivity(signal, []), ORIGINAL_ASK_MAX)
+    : undefined;
+};
+
+/**
  * Everything one turn needs (null when the thread or the orchestrator is
  * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
  */
@@ -642,6 +675,7 @@ export const load = internalQuery({
       ),
       people: await teamPeople(ctx, thread.organizationId, members, now),
       timeline: await loadTimelineTail(ctx, threadId),
+      originalAsk: await originalAskOf(ctx, thread),
       todos: selfAgent
         ? undefined
         : (await listTodoRows(ctx, threadId)).map((row) => ({
@@ -1078,5 +1112,263 @@ export const stopForBudget = internalMutation({
       body: text,
     });
     return null;
+  },
+});
+
+/**
+ * A turn's tool refusals ate it and it said nothing: one system line with
+ * the last refusal ("Blocked: ..."), and the stall sweep (threadStall.ts)
+ * looks at this thread first.
+ */
+export const postBlockedStatus = internalMutation({
+  args: { threadId: v.id("threads"), refusal: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, refusal }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    await postEvent(ctx, thread, {
+      kind: "status",
+      text: blockedLine(refusal),
+    });
+    await ctx.db.patch("threads", threadId, {
+      stall: { level: 1, at: Date.now(), count: 0 },
+    });
+    return null;
+  },
+});
+
+const BLOCKED_REFUSAL_MAX = 240;
+
+/** "Blocked: <refusal>" (clipped to BLOCKED_REFUSAL_MAX). */
+export const blockedLine = (refusal: string): string =>
+  `Blocked: ${clipLine(refusal, BLOCKED_REFUSAL_MAX)}`;
+
+// ---- Event text ----------------------------------------------------------------------
+
+/** Activities expanded per turn (each event names at most one). */
+const MAX_EXPANDED = 50;
+
+/**
+ * The full bodies of the messages behind `thread-created` / `human-message`
+ * events (`payload.activityId`): the event row keeps only its first 2,000
+ * characters, the turn reads them whole (orchestratorAgent.ts).
+ */
+export const expandEvents = internalQuery({
+  args: { threadId: v.id("threads"), activityIds: v.array(v.string()) },
+  returns: v.array(v.object({ activityId: v.string(), body: v.string() })),
+  handler: async (ctx, { threadId, activityIds }) => {
+    const ids = [...new Set(activityIds)].slice(0, MAX_EXPANDED);
+    const rows = await Promise.all(
+      ids.map(async (raw) => {
+        const id = ctx.db.normalizeId("threadActivities", raw);
+        const row = id ? await ctx.db.get("threadActivities", id) : null;
+        return row?.type === "message" && row.threadId === threadId
+          ? { activityId: raw, body: row.body }
+          : null;
+      })
+    );
+    return rows.filter((row) => row !== null);
+  },
+});
+
+// ---- Waits ---------------------------------------------------------------------------------
+
+export type WaitRegistration =
+  | { kind: string; minutes: number; ok: true; until: number }
+  | { error: string; ok: false };
+
+const MINUTES_PER_DAY = 1440;
+/** A timer wait's cap; also the forced final step's wait. */
+export const TIMER_MAX_MINUTES = 60;
+const FORCED_WAIT_MINUTES = 30;
+/** When each kind of wait times out by default (minutes). */
+export const WAIT_DEFAULT_MINUTES: Record<WaitOn, number> = {
+  worker: 75,
+  ci: 45,
+  specialist: 60,
+  timer: FORCED_WAIT_MINUTES,
+  person: MINUTES_PER_DAY,
+  approval: MINUTES_PER_DAY,
+  pr_review: MINUTES_PER_DAY,
+};
+const MAX_WAIT_SESSIONS = 100;
+const MAX_WAIT_CARDS = 50;
+const LIVE_SESSION_STATES: ReadonlySet<string> = new Set([
+  "starting",
+  "running",
+]);
+const OPEN_PR_STATES: ReadonlySet<string> = new Set(["open", "draft"]);
+
+/** For each kind: null when something can end that wait now, else why not. */
+const waitBlockers = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  input: { agent?: string; postedThisTurn: boolean }
+): Promise<Record<WaitOn, string | null>> => {
+  const { agent } = input;
+  const sessions = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_agentKey", (q) => q.eq("threadId", thread._id))
+    .take(MAX_WAIT_SESSIONS);
+  const agents = await threadAgents(ctx, thread._id);
+  const running = sessions.filter(
+    (session) =>
+      LIVE_SESSION_STATES.has(session.state) &&
+      (agent === undefined || session.agentKey === agent)
+  );
+  const approvals = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "approval")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS);
+  const cards = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "pr")
+    )
+    .order("desc")
+    .take(MAX_WAIT_CARDS);
+  const openPrs = new Set(
+    cards.flatMap((card) =>
+      card.type === "pr" && OPEN_PR_STATES.has(card.state) ? [card.number] : []
+    )
+  );
+  const specialists = agents.filter(
+    (row) =>
+      row.kind === "orchestrator" &&
+      row.orchestratorId !== thread.leadOrchestratorId &&
+      row.status === "working" &&
+      (agent === undefined || row.key === agent)
+  );
+  const person =
+    input.postedThisTurn ||
+    thread.attention === "needs-you" ||
+    (await hasOpenRequest(ctx, thread._id));
+  const named = agent ? `@${agent} is not running` : "no worker is running";
+  return {
+    worker: running.length > 0 ? null : named,
+    ci: sessions.some((session) => session.ci?.state === "polling")
+      ? null
+      : "no CI is being watched",
+    person: person
+      ? null
+      : "nobody was asked: you haven't posted or used request_human, and the thread isn't waiting on a person",
+    approval: approvals.some(
+      (row) => row.type === "approval" && row.state === "pending"
+    )
+      ? null
+      : "no approval is pending",
+    pr_review: sessions.some(
+      (session) =>
+        session.prNumber !== undefined && openPrs.has(session.prNumber)
+    )
+      ? null
+      : "no open pull request",
+    specialist:
+      specialists.length > 0
+        ? null
+        : `${agent ? `@${agent} is not a working specialist` : "no specialist is working"}`,
+    timer: null,
+  };
+};
+
+/** "worker, person (after you post or request_human), timer" */
+const validWaitsText = (blockers: Record<WaitOn, string | null>): string =>
+  WAIT_ON.flatMap((kind) => {
+    if (kind === "person" && blockers.person !== null) {
+      return ["person (after you post or request_human)"];
+    }
+    if (kind === "timer") {
+      return [`timer (minutes, at most ${TIMER_MAX_MINUTES})`];
+    }
+    return blockers[kind] === null ? [kind] : [];
+  }).join(", ");
+
+const isWaitOn = (value: string): value is WaitOn =>
+  (WAIT_ON as readonly string[]).includes(value);
+
+/**
+ * `wait`'s check: something must be able to end the wait (a running worker,
+ * CI being watched, a person who was asked...). A valid wait is recorded on
+ * the orchestrator's state with its timeout (orchestratorWake.recordWait);
+ * an invalid one returns what is actually pending and the valid kinds. The
+ * forced last step's wait is always accepted, as a 30 minute timer.
+ */
+export const registerWait = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agentKey: v.optional(v.string()),
+    on: v.string(),
+    agent: v.optional(v.string()),
+    minutes: v.optional(v.number()),
+    postedThisTurn: v.boolean(),
+    forced: v.boolean(),
+  },
+  returns: v.union(
+    v.object({
+      ok: v.literal(true),
+      kind: v.string(),
+      minutes: v.number(),
+      until: v.number(),
+    }),
+    v.object({ ok: v.literal(false), error: v.string() })
+  ),
+  handler: async (ctx, args): Promise<WaitRegistration> => {
+    const thread = await ctx.db.get("threads", args.threadId);
+    if (!thread) {
+      return { ok: false, error: "The thread is gone." };
+    }
+    const record = async (
+      kind: WaitOn,
+      forMinutes: number
+    ): Promise<WaitRegistration> => {
+      const until = await recordWait(ctx, args.threadId, args.agentKey, {
+        kind,
+        minutes: forMinutes,
+        ...(args.agent ? { agentKey: args.agent } : {}),
+      });
+      return until === null
+        ? { ok: false, error: "The thread is gone." }
+        : { ok: true, kind, minutes: forMinutes, until };
+    };
+    if (args.forced || CLOSED_THREAD_STATUSES.has(thread.status)) {
+      // The last step must end the turn; a closed thread has nothing to wait on.
+      return await record("timer", FORCED_WAIT_MINUTES);
+    }
+    if (!isWaitOn(args.on)) {
+      return {
+        ok: false,
+        error: `wait: on must be one of ${WAIT_ON.join(", ")}.`,
+      };
+    }
+    const minutes =
+      args.minutes === undefined
+        ? undefined
+        : Math.min(Math.max(1, Math.round(args.minutes)), WAIT_MINUTES_MAX);
+    if (args.on === "timer") {
+      if (minutes === undefined || minutes > TIMER_MAX_MINUTES) {
+        return {
+          ok: false,
+          error: `wait: a timer needs minutes, at most ${TIMER_MAX_MINUTES}.`,
+        };
+      }
+      return await record("timer", minutes);
+    }
+    const blockers = await waitBlockers(ctx, thread, {
+      ...(args.agent ? { agent: args.agent } : {}),
+      postedThisTurn: args.postedThisTurn,
+    });
+    const blocker = blockers[args.on];
+    if (blocker !== null) {
+      return {
+        ok: false,
+        error: `Nothing will wake this thread for that: ${blocker}. Valid now: ${validWaitsText(blockers)}. If you are blocked, say so with post_message or request_human first.`,
+      };
+    }
+    return await record(args.on, minutes ?? WAIT_DEFAULT_MINUTES[args.on]);
   },
 });

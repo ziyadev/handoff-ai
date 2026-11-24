@@ -28,9 +28,9 @@ import { DEFAULT_REASONING_EFFORT, TASK_MAX } from "./threadModel";
 // orchestratorStats.ts uses it for the dry preview and the stored repair.
 
 /** Agent thread messages fetched as history each turn. */
-export const RECENT_MESSAGES = 20;
+export const RECENT_MESSAGES = 40;
 /** Total history size sent per turn (JSON chars, ~4 chars per token). */
-export const HISTORY_CHAR_BUDGET = 40_000;
+export const HISTORY_CHAR_BUDGET = 80_000;
 /** One tool-call input or tool result as replayed. */
 export const HISTORY_PART_MAX = 3000;
 /** Per-tool overrides of HISTORY_PART_MAX (tool name -> max chars). */

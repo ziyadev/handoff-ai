@@ -1330,12 +1330,15 @@ interface BypassSwitch {
 
 /**
  * Whether Bypass permissions withdraws this pending ask: any ask for a
- * gated action, except workspace changes, which always ask a person. A
+ * gated action, except workspace changes and merges, which always ask a person. A
  * plain yes/no question (no purpose) stays open: withdrawing it would read
  * as a yes.
  */
 const withdrawnByBypass = (row: ApprovalRow): boolean =>
-  row.purpose !== undefined && row.purpose.kind !== "workspace_change";
+  row.purpose !== undefined &&
+  row.purpose.kind !== "workspace_change" &&
+  // The merge gate asks a person for risky or red-base merges in every mode.
+  row.purpose.kind !== "merge";
 
 /**
  * The asker's status once its asks were withdrawn and no turn will follow

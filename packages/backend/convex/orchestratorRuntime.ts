@@ -1,12 +1,15 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import {
   internalAction,
   internalMutation,
   internalQuery,
 } from "./_generated/server";
-import { runOrchestratorTurn } from "./orchestratorAgent";
+import type { TurnResult } from "./orchestratorAgent";
+import { causeOfThrown, runOrchestratorTurn } from "./orchestratorAgent";
+import type { TurnEnd } from "./orchestratorWake";
 import {
   endTurn,
   parkedTurnEventsQuery,
@@ -21,7 +24,9 @@ import {
 // One turn per orchestrator agent of a thread at a time (orchestratorWake.ts
 // schedules it; `agentKey` names a specialist, absent = the lead). `turn`
 // reads `pendingEvents`, runs the model (orchestratorAgent.ts), then calls
-// `finishTurn` with the ids of the events it handled.
+// `finishTurn` with the ids of the events it handled. A failed turn keeps
+// its events when it did nothing (retried after a backoff), or consumes
+// them and tells the retry what it already did (orchestratorWake.ts).
 
 const pendingEventValidator = v.object({
   _id: v.id("orchestratorEvents"),
@@ -58,9 +63,13 @@ export const pendingEvents = internalQuery({
   },
 });
 
+const failureValidator = v.object({ kind: v.string() });
+
 /**
  * Ends turn `turnSeq`: consumes `consumedIds`; starts the next turn when
- * events are still pending (arrived mid-turn), else the orchestrator goes idle.
+ * events are still pending (arrived mid-turn), else the orchestrator goes
+ * idle. `retry` / `blocked`: the turn failed (retried after a backoff, or
+ * escalated); `interrupted`: it acted before failing (orchestratorWake.endTurn).
  */
 export const finishTurn = internalMutation({
   args: {
@@ -68,20 +77,58 @@ export const finishTurn = internalMutation({
     turnSeq: v.number(),
     consumedIds: v.array(v.id("orchestratorEvents")),
     agentKey: v.optional(v.string()),
+    retry: v.optional(failureValidator),
+    blocked: v.optional(failureValidator),
+    interrupted: v.optional(v.array(v.string())),
   },
   returns: v.union(
     v.literal("idle"),
     v.literal("rescheduled"),
-    v.literal("stale")
+    v.literal("stale"),
+    v.literal("retry"),
+    v.literal("escalated")
   ),
-  handler: async (ctx, { threadId, turnSeq, consumedIds, agentKey }) =>
-    await endTurn(ctx, threadId, turnSeq, consumedIds, agentKey),
+  handler: async (
+    ctx,
+    { threadId, turnSeq, consumedIds, agentKey, retry, blocked, interrupted }
+  ) =>
+    await endTurn(ctx, threadId, turnSeq, consumedIds, agentKey, {
+      ...(retry ? { retry } : {}),
+      ...(blocked ? { blocked } : {}),
+      ...(interrupted ? { interrupted } : {}),
+    }),
 });
+
+/**
+ * How a turn's result ends it: a done turn consumes every event; a failed
+ * one that did nothing keeps them for the retry (or the person, when
+ * blocked); a failed one that acted consumes them and is told what it did.
+ */
+export const turnEndFor = (
+  result: TurnResult,
+  eventIds: readonly Id<"orchestratorEvents">[]
+): TurnEnd & { consumedIds: Id<"orchestratorEvents">[] } => {
+  const kind = result.errorKind ?? "internal";
+  if (result.outcome === "blocked") {
+    return { consumedIds: [], blocked: { kind } };
+  }
+  if (result.outcome === "retry") {
+    return result.acted
+      ? {
+          consumedIds: [...eventIds],
+          retry: { kind },
+          interrupted: result.actedTools,
+        }
+      : { consumedIds: [], retry: { kind } };
+  }
+  return { consumedIds: [...eventIds] };
+};
 
 /**
  * One orchestrator turn: runs the lead's (or the specialist's) model on the
  * pending events (orchestratorAgent.ts) and always finishes the turn, also
- * on failure, so it doesn't stay "running" until the watchdog.
+ * on failure, so it doesn't stay "running" until the watchdog. A throw is a
+ * failed turn that may have acted.
  */
 export const turn = internalAction({
   args: {
@@ -95,20 +142,37 @@ export const turn = internalAction({
       internal.orchestratorRuntime.pendingEvents,
       { threadId, agentKey }
     );
+    let result: TurnResult = {
+      outcome: "done",
+      acted: false,
+      actedTools: [],
+    };
     try {
       if (events.length > 0) {
-        await runOrchestratorTurn(ctx, threadId, events, agentKey);
+        result = await runOrchestratorTurn(ctx, threadId, events, agentKey);
       }
     } catch (error) {
       console.error(
         `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} failed: ${error instanceof Error ? error.message : String(error)}`
       );
+      result = {
+        outcome: "retry",
+        errorKind: causeOfThrown(error),
+        acted: true,
+        actedTools: [],
+      };
     } finally {
+      const end = turnEndFor(
+        result,
+        events.map((event) => event._id)
+      );
+      const { interrupted, ...rest } = end;
       await ctx.runMutation(internal.orchestratorRuntime.finishTurn, {
         threadId,
         turnSeq,
-        consumedIds: events.map((event) => event._id),
         agentKey,
+        ...rest,
+        ...(interrupted ? { interrupted: [...interrupted] } : {}),
       });
     }
     return null;

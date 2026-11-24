@@ -4,9 +4,15 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
-import { turnShowsAtStart } from "./orchestratorLive";
+import { notifyEscalation } from "./inboxNotify";
+import { turnFailureText, turnShowsAtStart } from "./orchestratorLive";
 import { rateLimiter } from "./ratelimits";
-import { findAgent, setAgentStatus, threadAgents } from "./threadCore";
+import {
+  findAgent,
+  postEvent,
+  setAgentStatus,
+  threadAgents,
+} from "./threadCore";
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
@@ -70,6 +76,78 @@ export const HOLD_MAX_MS = 30_000;
 export const PARKED_TURN_KINDS: ReadonlySet<string> = new Set([
   "human-message",
 ]);
+
+// Failed turns (orchestratorRuntime.turn): a turn that failed before acting
+// keeps its events and is retried after RETRY_DELAYS_MS[attempt - 1]
+// (`retryTurn`); one that acted consumes them and queues a
+// `turn-interrupted` event so the retry doesn't repeat its actions. A new
+// event during the backoff starts a turn at once (the attempt count is
+// kept). Past MAX_TURN_RETRIES, or when a retry can't help (`blocked`: no
+// key, no credits), the thread is escalated to a person and the events
+// stay queued until someone replies.
+//
+// `wait` (orchestratorContext.registerWait) records what the orchestrator
+// waits on (`waitingOn`) and schedules `waitTimeout`; any turn start clears
+// it, so the timeout only fires when nothing woke the orchestrator.
+
+/** Backoff before each retry of a failed turn (attempt 1 waits 20 s). */
+export const RETRY_DELAYS_MS: readonly number[] = [
+  20_000, 60_000, 180_000, 600_000, 1_800_000,
+];
+export const MAX_TURN_RETRIES = RETRY_DELAYS_MS.length;
+/** Event kind telling the next turn its previous one was cut off. */
+export const TURN_INTERRUPTED_KIND = "turn-interrupted";
+/** Event kind of a wait that ran out (`waitTimeout`). */
+export const WAIT_TIMEOUT_KIND = "wait-timeout";
+/** The `turn-interrupted` text after a dead turn (the watchdog replaced it). */
+export const DEAD_TURN_TEXT =
+  "Your last turn did not finish. Read the thread state before acting; do not repeat actions already visible there.";
+
+/** The `turn-interrupted` text for a failed turn that already acted. */
+export const interruptedText = (tools: readonly string[]): string =>
+  tools.length > 0
+    ? `Your last turn was cut off after these actions: ${[...new Set(tools)].join(", ")}. Read the thread state, finish what is left, and do not repeat them.`
+    : DEAD_TURN_TEXT;
+
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+
+/** "20 seconds", "1 minute", "30 minutes". */
+export const delayText = (ms: number): string => {
+  if (ms < MINUTE_MS) {
+    const seconds = Math.round(ms / SECOND_MS);
+    return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  }
+  const minutes = Math.round(ms / MINUTE_MS);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+};
+
+/** How a turn ended, beyond the events it consumed (orchestratorRuntime.finishTurn). */
+export interface TurnEnd {
+  /** Failed in a way a retry can't fix: escalate now, keep the events. */
+  blocked?: { kind: string };
+  /** The failed turn acted (these tools): the next turn is told so. */
+  interrupted?: readonly string[];
+  /** Failed: retry after the backoff. */
+  retry?: { kind: string };
+}
+
+/** The state without a pending retry. */
+const withoutRetry = (state: OrchestratorState): OrchestratorState => {
+  const {
+    retryAttempt: _attempt,
+    retryAt: _at,
+    retryKind: _kind,
+    ...rest
+  } = state;
+  return rest;
+};
+
+/** The state without what the orchestrator waited on. */
+const withoutWait = (state: OrchestratorState): OrchestratorState => {
+  const { waitingOn: _waitingOn, ...rest } = state;
+  return rest;
+};
 
 /** The queue a turn belongs to: the lead (no agent) or a specialist agent. */
 interface TurnOwner {
@@ -407,7 +485,11 @@ const parkedState = (
   return { ...rest, running: false, pendingWakes };
 };
 
-/** Marks the orchestrator running with a new turn and schedules it (+ its watchdog). */
+/**
+ * Marks the orchestrator running with a new turn and schedules it (+ its
+ * watchdog). Clears what it waited on and a scheduled retry; the retry
+ * attempt count stays (the backoff position isn't lost).
+ */
 const startTurn = async (
   ctx: MutationCtx,
   owner: TurnOwner,
@@ -415,8 +497,9 @@ const startTurn = async (
 ) => {
   const now = Date.now();
   const turnSeq = (owner.state.turnSeq ?? 0) + 1;
+  const { retryAt: _retryAt, ...state } = withoutWait(unheld(owner.state));
   await writeState(ctx, owner, {
-    ...unheld(owner.state),
+    ...state,
     running: true,
     pendingWakes,
     turnStartedAt: now,
@@ -718,17 +801,184 @@ export const wake = internalMutation({
 });
 
 /**
+ * Queues an event for `owner` without waking it (the caller starts or
+ * schedules the turn).
+ */
+const queueEvent = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  event: { kind: string; text: string }
+) => {
+  const agentKey = ownerKey(owner);
+  await ctx.db.insert("orchestratorEvents", {
+    threadId: owner.thread._id,
+    organizationId: owner.thread.organizationId,
+    at: Date.now(),
+    kind: event.kind,
+    text: event.text.slice(0, TEXT_MAX),
+    ...(agentKey ? { agentKey } : {}),
+  });
+};
+
+/** System `escalated` event, skipped when the latest event already says it. */
+const noteOnceEvent = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  text: string
+): Promise<Id<"threadActivities"> | null> => {
+  const latest = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "event")
+    )
+    .order("desc")
+    .first();
+  if (latest?.type === "event" && latest.text === text) {
+    return null;
+  }
+  return await postEvent(ctx, thread, { kind: "escalated", text });
+};
+
+const eventsText = (count: number) =>
+  count === 1 ? "1 event is waiting" : `${count} events are waiting`;
+
+/**
+ * A failed turn a retry can't fix (or past MAX_TURN_RETRIES): the thread
+ * needs a person, one `escalated` event and an inbox row say why, and the
+ * events stay queued (a reply starts the next turn). The backoff is reset.
+ */
+const escalateTurnFailure = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  input: { ended: { lastTurnAt?: number }; kind: string; pending: number }
+) => {
+  const { thread } = owner;
+  const { turnStartedAt: _startedAt, ...state } = withoutRetry(
+    unheld(owner.state)
+  );
+  await writeState(ctx, owner, {
+    ...state,
+    ...input.ended,
+    running: false,
+    pendingWakes: input.pending,
+  });
+  if (
+    thread.attention !== "needs-you" &&
+    !CLOSED_THREAD_STATUSES.has(thread.status)
+  ) {
+    await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
+  }
+  const text = `The orchestrator could not run: ${turnFailureText(input.kind)}. ${eventsText(input.pending)}; reply here to retry.`;
+  const activityId = await postEvent(ctx, thread, {
+    kind: "escalated",
+    text,
+  });
+  const orchestrator = await ctx.db.get(
+    "orchestrators",
+    owner.specialist?.orchestratorId ?? thread.leadOrchestratorId
+  );
+  await notifyEscalation(ctx, thread, orchestrator, {
+    activityId,
+    actorKey: owner.specialist?.key,
+    title: "The orchestrator could not run",
+    preview: text,
+  });
+  await settle(ctx, owner);
+};
+
+/**
+ * A failed turn: schedules `retryTurn` after the backoff (the remaining
+ * events stay queued) with one note per attempt, or escalates when the
+ * failure is `blocked` or the retries are used up.
+ */
+const failTurn = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  input: {
+    blocked: boolean;
+    ended: { lastTurnAt?: number };
+    kind: string;
+    now: number;
+  }
+): Promise<"escalated" | "idle" | "retry"> => {
+  const agentKey = ownerKey(owner);
+  const pending = await pendingEventsQuery(
+    ctx,
+    owner.thread._id,
+    agentKey,
+    MAX_PENDING_EVENTS + 1
+  );
+  const attempt = (owner.state.retryAttempt ?? 0) + 1;
+  if (input.blocked || attempt > MAX_TURN_RETRIES) {
+    await escalateTurnFailure(ctx, owner, {
+      ended: input.ended,
+      kind: input.kind,
+      pending: pending.length,
+    });
+    return "escalated";
+  }
+  const { turnStartedAt: _startedAt, ...state } = withoutRetry(
+    unheld(owner.state)
+  );
+  if (pending.length === 0) {
+    // Nothing left to retry (e.g. the queue was dropped mid-turn).
+    await writeState(ctx, owner, {
+      ...state,
+      ...input.ended,
+      running: false,
+      pendingWakes: 0,
+    });
+    await settle(ctx, owner);
+    return "idle";
+  }
+  const delay =
+    RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS.at(-1) ?? MINUTE_MS;
+  await writeState(ctx, owner, {
+    ...state,
+    ...input.ended,
+    running: false,
+    pendingWakes: pending.length,
+    retryAttempt: attempt,
+    retryAt: input.now + delay,
+    retryKind: input.kind,
+  });
+  await ctx.scheduler.runAfter(delay, internal.orchestratorWake.retryTurn, {
+    threadId: owner.thread._id,
+    attempt,
+    ...(agentKey ? { agentKey } : {}),
+  });
+  await noteOnceEvent(
+    ctx,
+    owner.thread,
+    `${turnFailureText(input.kind)}; retrying in ${delayText(delay)}.`
+  );
+  await settle(ctx, owner);
+  return "retry";
+};
+
+export type EndTurnResult =
+  | "escalated"
+  | "idle"
+  | "rescheduled"
+  | "retry"
+  | "stale";
+
+/**
  * Ends a turn: marks the events it handled consumed and, if more arrived (or
  * remain), starts the next turn; otherwise the orchestrator goes idle. A
- * finish from an older turn (`turnSeq` mismatch) only consumes its events.
+ * failed turn (`end.retry` / `end.blocked`) is retried after a backoff or
+ * escalated instead (failTurn); one that acted first queues a
+ * `turn-interrupted` event. A turn that ends normally clears the backoff.
+ * A finish from an older turn (`turnSeq` mismatch) only consumes its events.
  */
 export const endTurn = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   turnSeq: number,
   consumedIds: readonly Id<"orchestratorEvents">[],
-  agentKey?: string
-): Promise<"idle" | "rescheduled" | "stale"> => {
+  agentKey?: string,
+  end: TurnEnd = {}
+): Promise<EndTurnResult> => {
   const now = Date.now();
   await Promise.all(
     consumedIds.map(async (id) => {
@@ -758,7 +1008,27 @@ export const endTurn = async (
       ? owner.state.lastTurnAt
       : now;
   const ended = lastTurnAt === undefined ? {} : { lastTurnAt };
-  const next = await startOrHold(ctx, owner, { ...owner.state, ...ended }, now);
+  if (end.interrupted) {
+    await queueEvent(ctx, owner, {
+      kind: TURN_INTERRUPTED_KIND,
+      text: interruptedText(end.interrupted),
+    });
+  }
+  const failure = end.blocked ?? end.retry;
+  if (failure) {
+    return await failTurn(ctx, owner, {
+      blocked: end.blocked !== undefined,
+      ended,
+      kind: failure.kind,
+      now,
+    });
+  }
+  const next = await startOrHold(
+    ctx,
+    owner,
+    { ...withoutRetry(owner.state), ...ended },
+    now
+  );
   if (next === "started") {
     return "rescheduled";
   }
@@ -777,6 +1047,10 @@ export const endTurn = async (
     ...(owner.state.heldSeq === undefined
       ? {}
       : { heldSeq: owner.state.heldSeq }),
+    // What this turn waited on (registerWait); its timeout checks it.
+    ...(owner.state.waitingOn === undefined
+      ? {}
+      : { waitingOn: owner.state.waitingOn }),
   });
   await settle(ctx, owner);
   return "idle";
@@ -798,11 +1072,16 @@ export const kickPendingTurn = async (
     return false;
   }
   const { state } = owner;
-  const stale = isStaleState(state, Date.now());
+  const now = Date.now();
+  const stale = isStaleState(state, now);
   if (state.running && !stale) {
     return false;
   }
-  if (state.heldSince !== undefined) {
+  // A held message or a scheduled retry starts the turn on its own.
+  if (
+    state.heldSince !== undefined ||
+    (state.retryAt !== undefined && state.retryAt > now)
+  ) {
     return false;
   }
   const pending = await pendingEventsQuery(
@@ -850,13 +1129,124 @@ export const recover = internalMutation({
     const remaining = pending.length;
     if ((await startableEvents(ctx, owner, pending)).length > 0) {
       await clearLive(ctx, owner);
-      await startTurn(ctx, owner, remaining);
+      // The dead turn may have acted: the next one checks before acting.
+      // (A parked turn reads only people's messages: nothing to tell it.)
+      const parkedLead = isParkedThread(owner.thread) && !owner.specialist;
+      if (!parkedLead) {
+        await queueEvent(ctx, owner, {
+          kind: TURN_INTERRUPTED_KIND,
+          text: DEAD_TURN_TEXT,
+        });
+      }
+      await startTurn(ctx, owner, parkedLead ? remaining : remaining + 1);
       return null;
     }
     // Nothing left, or parked with nothing a parked turn reads: any
     // remaining events wait for the thread to leave Backlog.
     await writeState(ctx, owner, parkedState(owner.state, remaining));
     await settle(ctx, owner);
+    return null;
+  },
+});
+
+/**
+ * A failed turn's backoff is over (failTurn): starts the turn when it is
+ * still that attempt, nothing is running and events wait. A wake during the
+ * backoff already started a turn, so an older attempt does nothing.
+ */
+export const retryTurn = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    attempt: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, attempt, agentKey }) => {
+    const owner = await loadOwner(ctx, threadId, agentKey);
+    if (!owner || owner.state.running || owner.state.retryAttempt !== attempt) {
+      return null;
+    }
+    const pending = await pendingEventsQuery(
+      ctx,
+      owner.thread._id,
+      ownerKey(owner),
+      MAX_PENDING_EVENTS + 1
+    );
+    if ((await startableEvents(ctx, owner, pending)).length === 0) {
+      // Nothing to retry now (dropped, or parked in Backlog).
+      const { retryAt: _retryAt, ...state } = owner.state;
+      await writeState(ctx, owner, { ...state, pendingWakes: pending.length });
+      return null;
+    }
+    await startTurn(ctx, owner, pending.length);
+    return null;
+  },
+});
+
+/**
+ * Records what the orchestrator of `agentKey` (absent = the lead) waits on
+ * and schedules `waitTimeout` at `until`. Returns `until` (null: the thread
+ * is gone).
+ */
+export const recordWait = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined,
+  wait: { agentKey?: string; kind: string; minutes: number }
+): Promise<number | null> => {
+  const owner = await loadOwner(ctx, threadId, agentKey);
+  if (!owner) {
+    return null;
+  }
+  const delay = wait.minutes * MINUTE_MS;
+  const until = Date.now() + delay;
+  await writeState(ctx, owner, {
+    ...owner.state,
+    waitingOn: {
+      kind: wait.kind,
+      until,
+      ...(wait.agentKey ? { agentKey: wait.agentKey } : {}),
+    },
+  });
+  const key = ownerKey(owner);
+  await ctx.scheduler.runAfter(delay, internal.orchestratorWake.waitTimeout, {
+    threadId,
+    until,
+    minutes: wait.minutes,
+    ...(key ? { agentKey: key } : {}),
+  });
+  return until;
+};
+
+/**
+ * A wait ran out (recordWait): when the orchestrator still waits on the same
+ * thing (`until` unchanged; any turn start clears it), it is woken with a
+ * `wait-timeout` event. A closed thread is left alone.
+ */
+export const waitTimeout = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    until: v.number(),
+    minutes: v.number(),
+    agentKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, until, minutes, agentKey }) => {
+    const owner = await loadOwner(ctx, threadId, agentKey);
+    const waiting = owner?.state.waitingOn;
+    if (!(owner && waiting) || waiting.until !== until) {
+      return null;
+    }
+    await writeState(ctx, owner, withoutWait(owner.state));
+    if (CLOSED_THREAD_STATUSES.has(owner.thread.status)) {
+      return null;
+    }
+    const key = ownerKey(owner);
+    await wakeOrchestrator(ctx, threadId, {
+      ...(key ? { agentKey: key } : {}),
+      kind: WAIT_TIMEOUT_KIND,
+      text: `You were waiting on ${waiting.kind}${waiting.agentKey ? ` (@${waiting.agentKey})` : ""} for ${minutes} minutes and nothing arrived. Check the state; continue, ask a person, or say what is blocked.`,
+    });
     return null;
   },
 });

@@ -11,6 +11,7 @@ import {
   ORCHESTRATOR_MESSAGE_MAX,
   THREAD_STATUS_LABELS,
   URL_CHARS,
+  userIdOfKey,
 } from "./threadModel";
 import type { ThreadPermission } from "./threadPermissions";
 import {
@@ -150,6 +151,11 @@ export interface TurnContext {
     scope: string[];
   };
   now: number;
+  /**
+   * The people's original ask, verbatim (orchestratorContext.load): the
+   * thread's brief, or the signal that opened it. Pinned every turn.
+   */
+  originalAsk?: string;
   people: ContextPerson[];
   repositories: ContextRepository[];
   roles: ContextRole[];
@@ -200,8 +206,10 @@ export interface TurnEvent {
   text: string;
 }
 
-export const TIMELINE_TAIL = 15;
+export const TIMELINE_TAIL = 30;
 const LINE_MAX = 220;
+/** A person's message in the timeline tail. */
+const PERSON_LINE_MAX = 600;
 const CHARTER_MAX = 400;
 const PURPOSE_MAX = 160;
 const INSTRUCTIONS_MAX = 160;
@@ -210,8 +218,34 @@ const ROSTER_ROLES_MAX = 25;
 /** A specialist's roles named on its roster line. */
 const SPECIALIST_ROLES_MAX = 6;
 const SCOPE_MAX = 6;
-const BRIEF_MAX = 2000;
+const BRIEF_MAX = 8000;
+/** The pinned original ask. */
+export const ORIGINAL_ASK_PROMPT_MAX = 8000;
+
+// Event caps (formatEvents): a person's words are never cut short, reports
+// and CI get room, the rest stays short; over the total, the oldest
+// non-person events are clipped first. A clipped text always says so.
+export const CLIP_MARKER = " …(clipped)";
+const PERSON_EVENT_MAX = 8000;
+const DETAIL_EVENT_MAX = 4000;
 const EVENT_TEXT_MAX = 1500;
+export const EVENTS_TOTAL_MAX = 30_000;
+/** An event clipped for the total keeps at least this much. */
+const EVENT_CLIPPED_MIN = 200;
+/** Event kinds carrying a person's own words. */
+const PERSON_EVENT_KINDS: ReadonlySet<string> = new Set([
+  "human-message",
+  "thread-created",
+]);
+/** Event kinds whose detail matters (worker reports, CI, reviews). */
+const DETAIL_EVENT_KINDS: ReadonlySet<string> = new Set([
+  "worker-finished",
+  "worker-failed",
+  "ci",
+  "pr-review",
+]);
+/** Characters of a message body used to find it in its event text. */
+const EXPAND_ANCHOR = 80;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -727,6 +761,12 @@ export const teamLines = (context: TurnContext): string[] => {
   return lines;
 };
 
+/** A person's message gets more room in the timeline tail. */
+const timelineLineMax = (activity: ThreadActivity): number =>
+  activity.type === "message" && userIdOfKey(activity.authorId) !== null
+    ? PERSON_LINE_MAX
+    : LINE_MAX;
+
 /**
  * The per-turn thread state (thread, budget, brief, people, agents, timeline
  * tail). Sent each turn as a message after the history, never stored.
@@ -748,12 +788,19 @@ export const buildTurnState = (context: TurnContext): string => {
   if (repoRoles) {
     lines.push(repoRoles);
   }
+  if (context.originalAsk?.trim()) {
+    lines.push(
+      "",
+      "Original ask (pinned, verbatim):",
+      clipMarked(context.originalAsk.trim(), ORIGINAL_ASK_PROMPT_MAX)
+    );
+  }
   if (specialist) {
     const brief = specialist.handoff;
     lines.push(
       "",
       brief
-        ? `Your brief from @${brief.fromKey} (why: ${clipLine(brief.reason, PURPOSE_MAX)}):\n${brief.task.trim().slice(0, BRIEF_MAX)}`
+        ? `Your brief from @${brief.fromKey} (why: ${clipLine(brief.reason, PURPOSE_MAX)}):\n${clipMarked(brief.task.trim(), BRIEF_MAX)}`
         : "Your brief: none found; ask the lead with a short message, then wait."
     );
   }
@@ -791,7 +838,7 @@ export const buildTurnState = (context: TurnContext): string => {
     .map((activity) => {
       const text = formatActivity(activity, context.people);
       return text
-        ? `[${ago(context.now, activity.at)}] ${clipLine(text, LINE_MAX)}`
+        ? `[${ago(context.now, activity.at)}] ${clipLine(text, timelineLineMax(activity))}`
         : "";
     })
     .filter((line) => line.length > 0);
@@ -803,6 +850,71 @@ export const buildTurnState = (context: TurnContext): string => {
 export const buildTurnContext = (context: TurnContext): string =>
   `${buildOrchestratorProfile(context)}\n\n${buildTurnState(context)}`;
 
+/** `text` up to `max` characters; a cut text ends with CLIP_MARKER. */
+export const clipMarked = (text: string, max: number): string =>
+  text.length <= max
+    ? text
+    : `${text.slice(0, Math.max(0, max - CLIP_MARKER.length))}${CLIP_MARKER}`;
+
+/**
+ * An event's text with the message it quotes made whole again: the event row
+ * keeps only its first characters (orchestratorWake TEXT_MAX), `body` is the
+ * full message (orchestratorContext.expandEvents). The prefix ("Dana: ",
+ * `Dana opened HND-3 "Title": `) is kept; unchanged when the body can't be
+ * found in it.
+ */
+export const expandEventText = (text: string, body: string): string => {
+  const full = body.trim();
+  if (!full || text.includes(full)) {
+    return text;
+  }
+  const at = text.indexOf(full.slice(0, EXPAND_ANCHOR));
+  return at < 0 ? text : `${text.slice(0, at)}${full}`;
+};
+
+const eventCap = (kind: string): number => {
+  if (PERSON_EVENT_KINDS.has(kind)) {
+    return PERSON_EVENT_MAX;
+  }
+  return DETAIL_EVENT_KINDS.has(kind) ? DETAIL_EVENT_MAX : EVENT_TEXT_MAX;
+};
+
+/**
+ * Each event's text within its kind's cap; over EVENTS_TOTAL_MAX the oldest
+ * non-person events are clipped first, then (only if still over) the oldest
+ * person events. Every clip is marked.
+ */
+export const clipEventTexts = (
+  events: readonly TurnEvent[],
+  total: number = EVENTS_TOTAL_MAX
+): string[] => {
+  const originals = events.map((event) => event.text.trim());
+  const texts = originals.map((text, index) =>
+    clipMarked(text, eventCap(events[index]?.kind ?? ""))
+  );
+  let excess = texts.reduce((sum, text) => sum + text.length, 0) - total;
+  const indexes = events.map((_, index) => index);
+  const isPerson = (index: number) =>
+    PERSON_EVENT_KINDS.has(events[index]?.kind ?? "");
+  const order = [
+    ...indexes.filter((index) => !isPerson(index)),
+    ...indexes.filter(isPerson),
+  ];
+  for (const index of order) {
+    if (excess <= 0) {
+      break;
+    }
+    const text = texts[index] ?? "";
+    const keep = Math.max(EVENT_CLIPPED_MIN, text.length - excess);
+    if (keep < text.length) {
+      const clipped = clipMarked(originals[index] ?? "", keep);
+      excess -= text.length - clipped.length;
+      texts[index] = clipped;
+    }
+  }
+  return texts;
+};
+
 /** The new events as the turn's user message. */
 export const formatEvents = (
   events: readonly TurnEvent[],
@@ -811,9 +923,10 @@ export const formatEvents = (
   if (events.length === 0) {
     return "No new events. Check the thread state and wait if nothing needs doing.";
   }
+  const texts = clipEventTexts(events);
   const lines = events.map(
-    (event) =>
-      `- [${event.kind}, ${ago(now, event.at)}] ${event.text.trim().slice(0, EVENT_TEXT_MAX)}`
+    (event, index) =>
+      `- [${event.kind}, ${ago(now, event.at)}] ${texts[index] ?? ""}`
   );
   return `New events:\n${lines.join("\n")}\n\nDecide what to do next. Use tools, keep any message short, and finish with wait (or report, if you're a specialist and done).`;
 };

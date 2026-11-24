@@ -24,6 +24,9 @@ import {
   buildInstructions,
   buildTurnContext,
   buildTurnState,
+  CLIP_MARKER,
+  EVENTS_TOTAL_MAX,
+  expandEventText,
   formatEvents,
   TIMELINE_TAIL,
 } from "../convex/orchestratorPrompt";
@@ -185,12 +188,13 @@ describe("buildTurnContext", () => {
   });
 
   test("keeps only the timeline tail and clips long lines", () => {
-    const timeline = Array.from({ length: 30 }, (_, index) => ({
+    const total = TIMELINE_TAIL + 15;
+    const timeline = Array.from({ length: total }, (_, index) => ({
       type: "message" as const,
-      at: NOW - (30 - index) * 1000,
+      at: NOW - (total - index) * 1000,
       authorKey: "handoff",
       authorId: "handoff",
-      body: `message ${index} ${"x".repeat(index === 29 ? 400 : 0)}`,
+      body: `message ${index} ${"x".repeat(index === total - 1 ? 400 : 0)}`,
     }));
     const text = buildTurnContext(baseContext({ timeline }));
     expect(text).not.toContain("message 14\n");
@@ -253,6 +257,81 @@ describe("buildTurnContext", () => {
     );
     expect(text).toContain("- [worker-finished, 2m ago] @fixer done");
     expect(text).toContain("finish with wait");
+  });
+});
+
+describe("no silent truncation", () => {
+  const LAST = "The export must keep the legacy CSV column order.";
+  const brief = `${"Context about the export. ".repeat(240)}${LAST}`;
+
+  test("a 6,000-character brief is whole in the turn's events", () => {
+    expect(brief.length).toBeGreaterThan(6000);
+    const prefix = 'Dana Lee opened HND-3 "Export":';
+    // The event row keeps only its first 2,000 characters.
+    const stored = `${prefix} ${brief}`.slice(0, 2000);
+    const expanded = expandEventText(stored, brief);
+    expect(expanded).toBe(`${prefix} ${brief}`);
+    const text = formatEvents(
+      [{ at: NOW, kind: "thread-created", text: expanded }],
+      NOW
+    );
+    expect(text).toContain(LAST);
+    expect(text).not.toContain(CLIP_MARKER);
+    // A body that can't be found leaves the text alone.
+    expect(expandEventText("Dana: hi", "something else")).toBe("Dana: hi");
+  });
+
+  test("over the total, reports are clipped before a person's words, and marked", () => {
+    const person = `Dana: ${"p".repeat(7000)} END-OF-ASK`;
+    const reports = Array.from({ length: 10 }, (_, index) => ({
+      at: NOW - (20 - index) * 1000,
+      kind: "worker-finished",
+      text: `@w${index} done ${"r".repeat(3900)}`,
+    }));
+    const text = formatEvents(
+      [...reports, { at: NOW, kind: "human-message", text: person }],
+      NOW
+    );
+    expect(text).toContain("END-OF-ASK");
+    expect(text.length).toBeLessThan(EVENTS_TOTAL_MAX + 2000);
+    const lines = text.split("\n").filter((line) => line.startsWith("- ["));
+    // The oldest report is clipped first; every clip is marked.
+    expect(lines[0]?.endsWith(CLIP_MARKER)).toBe(true);
+    expect(lines.at(-1)?.endsWith(CLIP_MARKER)).toBe(false);
+    for (const line of lines) {
+      if (line.length < 3900) {
+        expect(line.endsWith(CLIP_MARKER)).toBe(true);
+      }
+    }
+  });
+
+  test("a short event cap is marked too", () => {
+    const text = formatEvents(
+      [{ at: NOW, kind: "signal", text: "s".repeat(2000) }],
+      NOW
+    );
+    expect(text).toContain(CLIP_MARKER);
+  });
+
+  test("the original ask is pinned for the lead and above a specialist's brief", () => {
+    const lead = buildTurnState(
+      baseContext({ originalAsk: `Please ${brief}` })
+    );
+    expect(lead).toContain(`Original ask (pinned, verbatim):\nPlease ${brief}`);
+    const specialist = buildTurnState(
+      baseContext({
+        originalAsk: "Ship the export.",
+        specialist: {
+          leadKey: "handoff",
+          budgetCapUsd: 5,
+          spentUsd: 0,
+          handoff: { fromKey: "handoff", reason: "QA", task: "Test it." },
+        },
+      })
+    );
+    expect(specialist.indexOf("Original ask (pinned, verbatim):")).toBeLessThan(
+      specialist.indexOf("Your brief from @handoff")
+    );
   });
 });
 
@@ -432,10 +511,23 @@ describe("tool error handling", () => {
 
   test("wait marks the turn as waiting", async () => {
     const scope = scopeFor();
-    const result = await runTool("wait", fakeCtx({ mutations: [] }), scope, {
+    const calls: FakeCalls = { mutations: [] };
+    const ctx = fakeCtx(calls, {
+      mutation: (name) =>
+        name === "orchestratorContext:registerWait"
+          ? { ok: true, kind: "worker", minutes: 75, until: NOW }
+          : null,
+    });
+    const result = await runTool("wait", ctx, scope, {
+      on: "worker",
       reason: "@investigator to report",
     });
     expect(result.ok).toBe(true);
+    expect(calls.mutations[0]?.args).toMatchObject({
+      on: "worker",
+      postedThisTurn: false,
+      forced: false,
+    });
     expect(scope.turn.waited).toBe(true);
     expect(scope.turn.toolCalls).toEqual(["wait"]);
   });
@@ -506,7 +598,7 @@ describe("step cap", () => {
   // length, 281 > 280) used all 8 steps, so the turn hit the cap without wait.
   test("the last step can only wait (lead) or report/wait (specialist)", () => {
     const turn = newTurnState();
-    for (let step = 0; step < MAX_STEPS - 1; step += 1) {
+    for (let step = 0; step < MAX_STEPS - 2; step += 1) {
       expect(finalStepOverride(step, turn, false)).toBeUndefined();
     }
     expect(finalStepOverride(MAX_STEPS - 1, turn, false)).toEqual({
@@ -519,6 +611,36 @@ describe("step cap", () => {
     });
     expect(
       finalStepOverride(MAX_STEPS - 1, { ...turn, waited: true }, false)
+    ).toBeUndefined();
+  });
+
+  test("the step before the last is reserved for speaking or ending", () => {
+    const turn = newTurnState();
+    expect(finalStepOverride(MAX_STEPS - 2, turn, false)).toEqual({
+      activeTools: [
+        "post_message",
+        "request_human",
+        "request_approval",
+        "wait",
+      ],
+      toolChoice: "required",
+    });
+    expect(finalStepOverride(MAX_STEPS - 2, turn, true)).toEqual({
+      activeTools: [
+        "post_message",
+        "request_human",
+        "request_approval",
+        "report",
+        "wait",
+      ],
+      toolChoice: "required",
+    });
+    // Already posted (or waited): no restriction.
+    expect(
+      finalStepOverride(MAX_STEPS - 2, { ...turn, posted: 1 }, false)
+    ).toBeUndefined();
+    expect(
+      finalStepOverride(MAX_STEPS - 2, { ...turn, waited: true }, false)
     ).toBeUndefined();
   });
 

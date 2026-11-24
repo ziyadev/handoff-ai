@@ -77,11 +77,18 @@ const { parseCiEvent } = await import("../convex/threadCi");
 const { parseLinkUrl } = await import("../convex/threadLinkParse");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+// The model never runs here: a turn whose setup loads nothing ends done
+// (orchestratorAgent.runOrchestratorTurn) and consumes its events.
+const orchestratorContextStub = {
+  load: { _handler: () => Promise.resolve(null) },
+};
+
 const MODULES: Record<string, Record<string, unknown>> = {
   threads,
   threadOps,
   orchestratorWake,
   orchestratorRuntime,
+  orchestratorContext: orchestratorContextStub,
   sessions,
   threadDispatch,
   threadSummaries,
@@ -2904,7 +2911,7 @@ describe("Bypass permissions turns approvals off", () => {
       threadId,
       question: "Merge PR #20?",
       detail: "CI is green.",
-      purpose: { kind: "merge", agent: "fixer" },
+      purpose: { kind: "open_pr", agent: "fixer" },
     });
     expect(approvals().map((row) => row.state)).toEqual(["pending"]);
     await run(threads.setPermissionMode, {
@@ -2912,7 +2919,6 @@ describe("Bypass permissions turns approvals off", () => {
       mode: "bypassPermissions",
     });
     for (const purpose of [
-      { kind: "merge", agent: "fixer" },
       { kind: "open_pr", agent: "fixer" },
       { kind: "delegate" },
       undefined,
@@ -2940,15 +2946,25 @@ describe("Bypass permissions turns approvals off", () => {
     expect(approvals().find((row) => row._id === activityId)?.state).toBe(
       "pending"
     );
+    // The merge gate asks a person for risky merges in every mode.
+    const merge = await run<{ activityId: string }>(threadOps.requestApproval, {
+      threadId,
+      question: "Merge PR #20 (it changes the lockfile)?",
+      detail: "",
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+    expect(approvals().find((row) => row._id === merge.activityId)?.state).toBe(
+      "pending"
+    );
   });
 
-  test("switching to Bypass withdraws a pending merge ask and wakes the lead", async () => {
+  test("switching to Bypass withdraws a pending PR ask and wakes the lead", async () => {
     const { threadId } = await idleThread();
     await run(threadOps.requestApproval, {
       threadId,
-      question: "Merge PR #20 despite the lint failure?",
+      question: "Open the PR for the fix?",
       detail: "Lint also fails on main.",
-      purpose: { kind: "merge", agent: "fixer", overrideCi: true },
+      purpose: { kind: "open_pr", agent: "fixer" },
     });
     expect(thread(threadId).attention).toBe("needs-you");
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
@@ -3017,7 +3033,7 @@ describe("Bypass permissions turns approvals off", () => {
       threadId,
       question: "Merge PR #20?",
       detail: "",
-      purpose: { kind: "merge", agent: "fixer" },
+      purpose: { kind: "open_pr", agent: "fixer" },
     });
     await db.patch("threads", threadId, { status: "done" });
     const events = rows("orchestratorEvents").length;
@@ -3054,7 +3070,7 @@ describe("Bypass permissions turns approvals off", () => {
       threadId,
       question: "Merge PR #20?",
       detail: "",
-      purpose: { kind: "merge", agent: "fixer" },
+      purpose: { kind: "open_pr", agent: "fixer" },
     });
     const lead = () =>
       rows("threadAgents").find((row) => row.key === "handoff");
@@ -3083,7 +3099,7 @@ describe("Bypass permissions turns approvals off", () => {
         threadId,
         question: "Merge PR #20?",
         detail: "",
-        purpose: { kind: "merge", agent: "fixer" },
+        purpose: { kind: "open_pr", agent: "fixer" },
       }
     );
     await run(threads.setPermissionMode, {

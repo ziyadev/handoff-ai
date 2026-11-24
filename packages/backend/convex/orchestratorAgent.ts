@@ -1,7 +1,7 @@
 import { Agent, createThread } from "@convex-dev/agent";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type { ModelMessage, StepResult, ToolSet } from "ai";
-import { hasToolCall, isStepCount } from "ai";
+import { isStepCount } from "ai";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
@@ -26,7 +26,9 @@ import {
   turnUsage,
 } from "./orchestratorHistory";
 import { buildInspectTools } from "./orchestratorInspectTools";
+import type { TurnFailureKind, TurnTimeout } from "./orchestratorLive";
 import {
+  BLOCKED_FAILURES,
   createDraftCapture,
   createDraftReporter,
   createLiveReporter,
@@ -54,12 +56,18 @@ import type { TurnEvent } from "./orchestratorPrompt";
 import {
   buildInstructions,
   buildTurnState,
+  expandEventText,
   formatEvents,
   turnStateMessage,
 } from "./orchestratorPrompt";
 import { buildReviewTools } from "./orchestratorReviewTools";
 import type { ToolScope } from "./orchestratorTools";
-import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
+import {
+  actedToolsOf,
+  buildOrchestratorTools,
+  guardRefusals,
+  newTurnState,
+} from "./orchestratorTools";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
 import {
   checkOrchestratorMessage,
@@ -77,15 +85,42 @@ import { permissionGate } from "./threadPermissions";
 // step cap, and record the cost. Each orchestrator agent of a thread (the lead
 // and every specialist it handed work to) runs its own turns.
 // `orchestratorRuntime.turn` calls `runOrchestratorTurn` and always finishes
-// the turn afterwards.
+// the turn afterwards with its result: done, retry (the model provider or
+// the backend failed, or the turn did nothing) or blocked (a person must
+// act: no key, no credits); orchestratorWake.ts retries or escalates.
 
 /** Step cap per turn (each step = one model call + its tool calls). */
-export const MAX_STEPS = 8;
+export const MAX_STEPS = 12;
 const APP_URL = "https://handoff.dev";
 const APP_NAME = "Handoff";
 const LOG_TEXT_MAX = 500;
-const TIMED_OUT_TEXT =
-  "Orchestrator gave up waiting on its model this turn; send a message to retry";
+
+/** How a turn went (orchestratorRuntime.turnEndFor maps it to finishTurn). */
+export interface TurnResult {
+  /** It called a tool that may have changed something (actedTools). */
+  acted: boolean;
+  /** The side-effecting tools it called (orchestratorTools.hasSideEffect). */
+  actedTools: string[];
+  /** Why it failed (orchestratorLive TurnFailureKind). */
+  errorKind?: string;
+  outcome: "blocked" | "done" | "retry";
+}
+
+const DONE: TurnResult = { outcome: "done", acted: false, actedTools: [] };
+
+/** A failed turn's result: blocked when a retry can't help. */
+const failedResult = (
+  kind: TurnFailureKind,
+  turn: ToolScope["turn"] | null
+): TurnResult => {
+  const actedTools = turn ? actedToolsOf(turn) : [];
+  return {
+    outcome: BLOCKED_FAILURES.has(kind) ? "blocked" : "retry",
+    errorKind: kind,
+    acted: actedTools.length > 0,
+    actedTools,
+  };
+};
 
 /** The one re-prompt a turn gets when it ended without any tool call. */
 export const IDLE_TURN_NUDGE =
@@ -94,24 +129,39 @@ export const IDLE_TURN_NUDGE =
 const BLOCKED_FALLBACK =
   "I stopped without finishing and couldn't take any action; the lead should check the brief.";
 
+/** The reserved second-to-last step: say what's blocked, ask, or end. */
+const SAY_TOOLS = ["post_message", "request_human", "request_approval"];
+
 /**
- * The last step a turn may take (0-based `stepNumber`) can only end it:
- * `wait` for the lead, `report` or `wait` for a specialist. Without this a
- * turn that spends its steps on retries (a refused message, a schema error)
- * hits the cap mid-flow and never waits. Undefined = no override.
+ * The last two steps a turn may take (0-based `stepNumber`). The second to
+ * last, when the turn hasn't posted or waited, may only speak or end
+ * (post_message, request_human, request_approval, report, wait): refused
+ * calls can't eat the turn and leave it silent. The last can only end it:
+ * `wait` for the lead, `report` or `wait` for a specialist (any wait is
+ * accepted there). Undefined = no override.
  */
 export const finalStepOverride = (
   stepNumber: number,
   turn: ToolScope["turn"],
   isSpecialist: boolean
 ): { activeTools: string[]; toolChoice: "required" } | undefined => {
-  if (turn.waited || stepNumber < MAX_STEPS - 1) {
+  if (turn.waited) {
     return;
   }
-  return {
-    activeTools: isSpecialist ? ["report", "wait"] : ["wait"],
-    toolChoice: "required",
-  };
+  if (stepNumber >= MAX_STEPS - 1) {
+    return {
+      activeTools: isSpecialist ? ["report", "wait"] : ["wait"],
+      toolChoice: "required",
+    };
+  }
+  if (stepNumber === MAX_STEPS - 2 && turn.posted === 0) {
+    return {
+      activeTools: isSpecialist
+        ? [...SAY_TOOLS, "report", "wait"]
+        : [...SAY_TOOLS, "wait"],
+      toolChoice: "required",
+    };
+  }
 };
 
 /** A turn that called no tool at all (no wait/report either). */
@@ -159,15 +209,11 @@ export const MODEL_ERROR_TEXT: Record<ModelErrorKind, string> = {
   auth: "Orchestrator couldn't reach its model: the API key was rejected. Check OPENROUTER_API_KEY",
   credits:
     "Orchestrator couldn't reach its model: the model account is out of credits",
-  rate_limit:
-    "Orchestrator's model is rate-limited right now; send a message in a minute to retry",
-  server:
-    "Orchestrator's model provider had an error this turn; send a message to retry",
-  timeout: "Orchestrator's model timed out this turn; send a message to retry",
-  network:
-    "Orchestrator lost its connection to the model this turn; send a message to retry",
-  unknown:
-    "Orchestrator couldn't reach its model this turn; send a message to retry",
+  rate_limit: "Orchestrator's model is rate-limited right now",
+  server: "Orchestrator's model provider had an error this turn",
+  timeout: "Orchestrator's model timed out this turn",
+  network: "Orchestrator lost its connection to the model this turn",
+  unknown: "Orchestrator couldn't reach its model this turn",
 };
 
 const HTTP_UNAUTHORIZED = 401;
@@ -251,8 +297,46 @@ export const classifyModelError = (error: unknown): ModelErrorKind => {
 export const modelErrorText = (error: unknown): string =>
   MODEL_ERROR_TEXT[classifyModelError(error)];
 
-export const NOT_CONFIGURED_TEXT =
-  "Orchestrator is not configured (OPENROUTER_API_KEY)";
+const AI_SDK_ERROR_NAME = /^AI_/u;
+const CONVEX_CALL_ERROR =
+  /\[Request ID: |Server Error|Uncaught (?:Convex)?Error|ConvexError|Too many (?:reads|bytes|documents)|Function execution timed out|transient error/iu;
+
+/** An error the model call raised (an AI SDK error, or an HTTP status). */
+const isModelError = (error: unknown): boolean =>
+  statusOf(error) !== undefined ||
+  (error instanceof Error && AI_SDK_ERROR_NAME.test(error.name));
+
+/** An error a Convex call (runQuery / runMutation / runAction) threw. */
+const isConvexCallError = (error: unknown): boolean => {
+  if (error instanceof Error && error.name === "ConvexError") {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return CONVEX_CALL_ERROR.test(message);
+};
+
+/** Why a turn failed outside the model loop (setup, finishing). */
+export const causeOfThrown = (error: unknown): TurnFailureKind =>
+  isConvexCallError(error) ? "backend" : "internal";
+
+/**
+ * Why the model loop failed, by where: the turn clock aborting while a tool
+ * ran is the backend's slowness, while the model was asked the model's; an
+ * error from the model call is classified (classifyModelError); one a
+ * Convex call threw is the backend's; anything else is internal.
+ */
+export const turnFailureKind = (
+  error: unknown,
+  where: { fromModel: boolean; inTool: boolean; timedOut: TurnTimeout | null }
+): TurnFailureKind => {
+  if (where.timedOut) {
+    return where.inTool ? "backend" : "model_timeout";
+  }
+  if (where.fromModel || isModelError(error)) {
+    return classifyModelError(error);
+  }
+  return causeOfThrown(error);
+};
 
 const budgetText = (limit: number) =>
   `I've hit this thread's $${limit.toFixed(2)} budget, so I'm pausing here. Raise the budget or tell me how to continue.`;
@@ -371,29 +455,110 @@ const handleTrailingText = async (
 };
 
 /**
+ * What an idle lead turn (no tool call even after the nudge) does: post its
+ * prose as the reply when a person wrote (`post`), else it failed (`retry`):
+ * a worker report or CI event nobody acted on must not be dropped.
+ */
+export const idleLeadOutcome = (
+  text: string,
+  eventKinds: readonly string[]
+): "post" | "retry" =>
+  text.trim().length > 0 && eventKinds.includes("human-message")
+    ? "post"
+    : "retry";
+
+/**
  * After the model's last step: a turn that still called no tool reports
- * `blocked` (specialist) or posts nothing (lead, logged); otherwise its
- * trailing text may become the turn's message.
+ * `blocked` (specialist), answers a person with its prose or fails with
+ * `no_action` (lead); otherwise its trailing text may become the turn's
+ * message.
  */
 const finishWithText = async (
   ctx: ActionCtx,
   scope: ToolScope,
   text: string,
-  options: { label: string; post: PostReply }
-) => {
+  options: { eventKinds: readonly string[]; label: string; post: PostReply }
+): Promise<TurnResult> => {
   const { label, post } = options;
   if (!isIdleTurn(scope.turn)) {
     await handleTrailingText(post, text, scope);
     await postActionNote(post, scope);
-    return;
+    return DONE;
   }
   if (scope.agentKey) {
     await reportStalled(ctx, scope, text);
-    return;
+    return DONE;
+  }
+  if (idleLeadOutcome(text, options.eventKinds) === "post") {
+    try {
+      await post(clampSummary(text.trim(), ORCHESTRATOR_MESSAGE_MAX));
+      scope.turn.posted += 1;
+      return DONE;
+    } catch (error) {
+      console.warn(
+        `orchestrator turn${label}: idle reply not posted: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }
   console.warn(
-    `orchestrator turn${label}: still no tool call after the nudge; posting nothing: ${text.trim().slice(0, LOG_TEXT_MAX)}`
+    `orchestrator turn${label}: still no tool call after the nudge: ${text.trim().slice(0, LOG_TEXT_MAX)}`
   );
+  return failedResult("no_action", scope.turn);
+};
+
+/**
+ * A turn whose tool calls were refused and that said nothing leaves one
+ * visible line ("Blocked: <last refusal>") instead of going silent.
+ */
+const postBlockedFallback = async (ctx: ActionCtx, scope: ToolScope) => {
+  const { turn } = scope;
+  if (!turn.lastRefusal || turn.posted > 0 || turn.reportId) {
+    return;
+  }
+  await ctx.runMutation(internal.orchestratorContext.postBlockedStatus, {
+    threadId: scope.threadId,
+    refusal: turn.lastRefusal,
+  });
+};
+
+/**
+ * The events with the messages they quote made whole: an event row keeps
+ * only the start of a long brief or message (orchestratorContext.expandEvents).
+ */
+const expandEvents = async <
+  Event extends TurnEvent & { payload?: WakePayload },
+>(
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  events: readonly Event[]
+): Promise<Event[]> => {
+  const activityIdOf = (event: Event) => {
+    const id = event.payload?.activityId;
+    return (event.kind === "thread-created" ||
+      event.kind === "human-message") &&
+      typeof id === "string"
+      ? id
+      : null;
+  };
+  const ids = events.flatMap((event) => {
+    const id = activityIdOf(event);
+    return id ? [id] : [];
+  });
+  if (ids.length === 0) {
+    return [...events];
+  }
+  const bodies: { activityId: string; body: string }[] = await ctx.runQuery(
+    internal.orchestratorContext.expandEvents,
+    { threadId, activityIds: ids }
+  );
+  const byId = new Map(bodies.map((row) => [row.activityId, row.body]));
+  return events.map((event) => {
+    const id = activityIdOf(event);
+    const body = id ? byId.get(id) : undefined;
+    return body === undefined
+      ? event
+      : { ...event, text: expandEventText(event.text, body) };
+  });
 };
 
 const WAITING_PREFIX = /^(?:wait(?:ing)?\b\s*)?(?:(?:for|on)\b\s*)?/iu;
@@ -556,29 +721,38 @@ const buildTurnTools = async (
     ...(requestedBy ? { requestedBy } : {}),
   });
   if (parked) {
+    scope.parked = true;
     return {
       mcp: { instructions: "" },
-      tools: guardToolInputs(
-        parkedToolset(ctx, scope, {
-          ...buildOrchestratorTools(ctx, scope),
-          ...planning,
-        })
+      tools: guardRefusals(
+        guardToolInputs(
+          parkedToolset(ctx, scope, {
+            ...buildOrchestratorTools(ctx, scope),
+            ...planning,
+          })
+        ),
+        scope.turn
       ),
     };
   }
   const mcp = await buildMcpTools(ctx, bridge);
   return {
     mcp,
-    tools: guardToolInputs({
-      ...mcp.tools,
-      ...buildOrchestratorTools(ctx, scope),
-      ...buildMergeTools(ctx, bridge),
-      ...buildCiTools(ctx, bridge),
-      ...buildReviewTools(ctx, bridge),
-      ...buildGitTools(ctx, bridge),
-      ...buildInspectTools(ctx, bridge),
-      ...planning,
-    }),
+    // Every tool, merge_pull_request included: a call refused twice with
+    // the same error isn't run a third time (orchestratorTools.guardRefusals).
+    tools: guardRefusals(
+      guardToolInputs({
+        ...mcp.tools,
+        ...buildOrchestratorTools(ctx, scope),
+        ...buildMergeTools(ctx, bridge),
+        ...buildCiTools(ctx, bridge),
+        ...buildReviewTools(ctx, bridge),
+        ...buildGitTools(ctx, bridge),
+        ...buildInspectTools(ctx, bridge),
+        ...planning,
+      }),
+      scope.turn
+    ),
   };
 };
 
@@ -617,40 +791,60 @@ const turnState = (
   })}`;
 };
 
+type TurnEvents = readonly (TurnEvent & { payload?: WakePayload })[];
+
 /**
  * Runs one orchestrator turn on `events`: the lead's, or the specialist
  * agent `agentKey`'s (own agent thread, charter, roles, budget, and the
- * `report` tool). Throws only on unexpected failures; the caller finishes
- * the turn either way.
+ * `report` tool). Returns how it went (TurnResult); a failure anywhere is a
+ * failed turn that says whether it acted, so the caller can retry it.
  */
 export const runOrchestratorTurn = async (
   ctx: ActionCtx,
   threadId: Id<"threads">,
-  events: readonly (TurnEvent & { payload?: WakePayload })[],
+  events: TurnEvents,
   agentKey?: string
-): Promise<void> => {
+): Promise<TurnResult> => {
+  const turn = newTurnState();
+  try {
+    return await runTurn(ctx, { threadId, events, agentKey, turn });
+  } catch (error) {
+    console.error(
+      `orchestrator turn${agentKey ? ` (@${agentKey})` : ""} failed outside the model: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return failedResult(causeOfThrown(error), turn);
+  }
+};
+
+const runTurn = async (
+  ctx: ActionCtx,
+  args: {
+    agentKey: string | undefined;
+    events: TurnEvents;
+    threadId: Id<"threads">;
+    turn: ToolScope["turn"];
+  }
+): Promise<TurnResult> => {
+  const { threadId, events, agentKey } = args;
   const setup = await loadSetup(ctx, threadId, agentKey);
   if (!setup || setup.orchestratorPaused) {
-    return;
+    return DONE;
   }
   const apiKey = env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    await ctx.runMutation(internal.orchestratorContext.noteOnce, {
-      threadId,
-      text: NOT_CONFIGURED_TEXT,
-    });
-    return;
+    // A person has to configure it: escalated, the events stay queued.
+    return failedResult("not_configured", null);
   }
   if (setup.overBudget) {
     if (setup.specialistKey) {
       await reportOverBudget(ctx, threadId, setup);
-      return;
+      return DONE;
     }
     await ctx.runMutation(internal.orchestratorContext.stopForBudget, {
       threadId,
       text: budgetText(setup.context.thread.budgetLimitUsd),
     });
-    return;
+    return DONE;
   }
   const agentThreadId = await ensureAgentThread(ctx, threadId, setup);
   // [parked turn] A lead turn on a thread parked in Backlog is a planning
@@ -704,7 +898,7 @@ export const runOrchestratorTurn = async (
       }
       return visible ? live.tool(name, input) : Promise.resolve();
     },
-    turn: newTurnState(),
+    turn: args.turn,
     beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
     handoff: handoffAccessOf(setup, parked),
@@ -754,6 +948,9 @@ export const runOrchestratorTurn = async (
   // Every finished step, also of a turn that fails later (cost + usage).
   const doneSteps: StepResult<ToolSet>[] = [];
   let finished = false;
+  let outcome: TurnResult = DONE;
+  // Set when the model call itself failed (failure attribution).
+  let modelFailed = false;
   const label = setup.specialistKey ? ` (@${setup.specialistKey})` : "";
   const captureDraft = createDraftCapture({
     reporter: drafts,
@@ -786,12 +983,16 @@ export const runOrchestratorTurn = async (
           repairToolCall: refuseInvalidToolCall,
           prepareStep: ({ messages, initialMessages, stepNumber }) => {
             const clipped = clipTurnMessages(messages, initialMessages.length);
-            // The last step may only wait (or report): every turn ends waiting.
+            // The last step may only wait (or report): every turn ends
+            // waiting; the one before may only speak or end.
             const final = finalStepOverride(
               stepNumber,
               scope.turn,
               Boolean(setup.specialistKey)
             );
+            if (final && stepNumber >= MAX_STEPS - 1) {
+              scope.turn.finalStep = true;
+            }
             if (!(clipped || final)) {
               return Promise.resolve(undefined);
             }
@@ -800,11 +1001,8 @@ export const runOrchestratorTurn = async (
               ...(final ?? {}),
             });
           },
-          stopWhen: [
-            hasToolCall("wait"),
-            hasToolCall("report"),
-            isStepCount(MAX_STEPS),
-          ],
+          // A refused wait (nothing would wake it) doesn't end the turn.
+          stopWhen: [() => scope.turn.waited, isStepCount(MAX_STEPS)],
           abortSignal: clock.signal,
           onStepFinish: async (step) => {
             doneSteps.push(step);
@@ -827,6 +1025,7 @@ export const runOrchestratorTurn = async (
         throw clock.signal.reason;
       }
       if (streamError) {
+        modelFailed = true;
         throw streamError.error;
       }
       const steps = await result.steps;
@@ -835,13 +1034,16 @@ export const runOrchestratorTurn = async (
       return { steps, text };
     };
     await showStep("thinking", LIVE_START_LABEL);
+    // Long briefs and messages whole, not their event row's first 2,000
+    // characters (orchestratorContext.expandEvents).
+    const expanded = await expandEvents(ctx, threadId, events);
     // [attachments] files on the waking messages (attachments.ts).
     const first = await generate(
       await withAttachments(
         ctx,
         threadId,
-        events,
-        formatEvents(events, now),
+        expanded,
+        formatEvents(expanded, now),
         slug
       )
     );
@@ -857,7 +1059,14 @@ export const runOrchestratorTurn = async (
       ({ text } = retry);
     }
     costUsd = stepsCostUsd(steps);
-    await finishWithText(ctx, scope, text, { label, post });
+    outcome = await finishWithText(ctx, scope, text, {
+      eventKinds: events.map((event) => event.kind),
+      label,
+      post,
+    });
+    if (outcome.outcome === "done") {
+      await postBlockedFallback(ctx, scope);
+    }
     finished = true;
     console.info(
       `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
@@ -865,14 +1074,17 @@ export const runOrchestratorTurn = async (
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const timedOut = clock.timedOut();
-    // Raw provider detail goes to the logs only; the thread gets one sentence.
-    console.error(
-      `orchestrator turn${label} failed${timedOut ? ` (${timedOut} timeout)` : ""}: ${message}`
-    );
-    await ctx.runMutation(internal.orchestratorContext.noteOnce, {
-      threadId,
-      text: timedOut ? TIMED_OUT_TEXT : modelErrorText(error),
+    const kind = turnFailureKind(error, {
+      timedOut,
+      inTool: (scope.turn.toolsRunning ?? 0) > 0,
+      fromModel: modelFailed,
     });
+    // Raw provider detail goes to the logs only; the thread gets one
+    // sentence when the turn is retried or escalated (orchestratorWake.ts).
+    console.error(
+      `orchestrator turn${label} failed (${kind}${timedOut ? `, ${timedOut} timeout` : ""}): ${message}`
+    );
+    outcome = failedResult(kind, scope.turn);
   } finally {
     clock.dispose();
     await drafts.seal();
@@ -904,4 +1116,5 @@ export const runOrchestratorTurn = async (
       });
     }
   }
+  return outcome;
 };

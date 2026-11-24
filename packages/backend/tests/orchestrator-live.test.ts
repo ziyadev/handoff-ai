@@ -8,13 +8,16 @@ import {
   LIVE_LABEL_MAX,
   LIVE_THROTTLE_MS,
   liveLabelFor,
+  MODEL_STEP_TIMEOUT_MS,
   partialJsonStringField,
   shortLinkLabel,
   shownDraft,
+  TURN_BUDGET_MS,
 } from "../convex/orchestratorLive";
 import {
   messageLength as countedLength,
   ORCHESTRATOR_MESSAGE_MAX,
+  STALE_TURN_MS,
 } from "../convex/threadModel";
 
 // Live progress labels for an orchestrator turn (`agentLive` rows).
@@ -164,7 +167,7 @@ describe("turn clock", () => {
     };
   };
 
-  test("a step past 90 s aborts; steps reset it; idle fires after 60 s", () => {
+  test("a step past MODEL_STEP_TIMEOUT_MS aborts; steps reset it; idle fires after 60 s", () => {
     const fake = fakeTimers();
     let idle = 0;
     const clock = createTurnClock({
@@ -180,23 +183,27 @@ describe("turn clock", () => {
     fake.advance(2000);
     expect(idle).toBe(1);
     expect(clock.signal.aborted).toBe(false);
-    fake.advance(30_000);
+    // 61 s since the last step so far (still inside the turn budget).
+    fake.advance(MODEL_STEP_TIMEOUT_MS - 61_500);
+    expect(clock.signal.aborted).toBe(false);
+    fake.advance(1000);
     expect(clock.timedOut()).toBe("step");
     expect(clock.signal.aborted).toBe(true);
     clock.dispose();
   });
 
-  test("the whole turn is capped at 3 minutes", () => {
+  test("the whole turn is capped at TURN_BUDGET_MS (under the 4 min watchdog)", () => {
     const fake = fakeTimers();
     const clock = createTurnClock({
       timers: fake.timers,
       onIdle: () => undefined,
     });
-    for (let elapsed = 0; elapsed < 180_000; elapsed += 50_000) {
+    for (let elapsed = 0; elapsed < TURN_BUDGET_MS; elapsed += 50_000) {
       fake.advance(50_000);
       clock.step();
     }
     expect(clock.timedOut()).toBe("turn");
+    expect(TURN_BUDGET_MS).toBeLessThan(STALE_TURN_MS);
   });
 });
 

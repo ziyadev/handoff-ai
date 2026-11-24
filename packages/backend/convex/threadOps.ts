@@ -1445,9 +1445,11 @@ export const requestApproval = internalMutation({
       );
     }
     // Bypass permissions sits on top of every approval rule: only workspace
-    // changes that always ask a person still file one.
+    // changes and merges (the merge gate asks a person for risky or red-base
+    // merges in every mode, orchestratorMerge.ts) still file one.
     if (
       purpose?.kind !== "workspace_change" &&
+      purpose?.kind !== "merge" &&
       approvalsOff(await threadPermissionOf(ctx, thread))
     ) {
       throw threadError("forbidden", BYPASS_APPROVAL_REFUSAL);
@@ -1516,6 +1518,8 @@ export const consumeApproval = internalMutation({
 // ---- note_decision ------------------------------------------------------------------
 
 const DECISION_KEY = /^[a-z][a-z0-9_]*$/u;
+/** Check names one decision may waive. */
+const MAX_DECISION_CHECKS = 20;
 
 /**
  * Records a standing decision on the thread (one per key, newest last):
@@ -1528,9 +1532,11 @@ export const noteDecision = internalMutation({
     key: v.string(),
     text: v.string(),
     byKey: v.optional(v.string()),
+    /** Exact CI check names the decision waives (`ci_scope`, merge gate). */
+    checks: v.optional(v.array(v.string())),
   },
   returns: v.object({ decisions: v.number() }),
-  handler: async (ctx, { threadId, key, text, byKey }) => {
+  handler: async (ctx, { threadId, key, text, byKey, checks }) => {
     const thread = await requireThreadDoc(ctx, threadId);
     const name = key.trim().toLowerCase();
     if (name.length > DECISION_KEY_MAX || !DECISION_KEY.test(name)) {
@@ -1547,6 +1553,13 @@ export const noteDecision = internalMutation({
       );
     }
     const others = (thread.decisions ?? []).filter((row) => row.key !== name);
+    const names = [
+      ...new Set(
+        (checks ?? [])
+          .map((check) => check.trim())
+          .filter((check) => check.length > 0)
+      ),
+    ].slice(0, MAX_DECISION_CHECKS);
     const next: ThreadDecision[] = body
       ? [
           ...others,
@@ -1555,6 +1568,7 @@ export const noteDecision = internalMutation({
             text: body,
             byKey: await actorKeyOf(ctx, thread, byKey),
             at: Date.now(),
+            ...(names.length > 0 ? { checks: names } : {}),
           },
         ]
       : others;

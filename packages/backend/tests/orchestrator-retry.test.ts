@@ -1,0 +1,485 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  test,
+} from "bun:test";
+import type { ToolSet } from "ai";
+import { getFunctionName } from "convex/server";
+import { FakeDb } from "./fake-db";
+
+// Failed orchestrator turns (orchestratorWake.ts endTurn / retryTurn): a turn
+// that failed before acting keeps its events and is retried after a
+// backoff; one that acted consumes them and tells the retry; past the
+// retries (or when a retry can't help) the thread is escalated to a person.
+// Same in-memory harness as orchestrator-hold.test.ts.
+
+const ORG = "org_1";
+const USER = "user_dana";
+const MEMBERS = [
+  {
+    memberId: "m1",
+    userId: USER,
+    role: "owner",
+    createdAt: 1,
+    name: "Dana Lee",
+    email: "dana@example.com",
+    image: null,
+  },
+];
+
+const active = () => ({
+  userId: USER,
+  access: { organization: { id: ORG } },
+  permissions: { thread: ["create", "handoff"] },
+  isFallback: false,
+});
+
+mock.module("../convex/workspaces", () => ({
+  resolveActive: () => Promise.resolve(active()),
+  requireActive: () => Promise.resolve(active()),
+  requirePermission: () => Promise.resolve(active()),
+}));
+
+const threads = await import("../convex/threads");
+const orchestratorWake = await import("../convex/orchestratorWake");
+const orchestratorRuntime = await import("../convex/orchestratorRuntime");
+const orchestratorContext = await import("../convex/orchestratorContext");
+const { idleLeadOutcome, turnFailureKind, causeOfThrown } = await import(
+  "../convex/orchestratorAgent"
+);
+const { guardRefusals, newTurnState, actedToolsOf, repeatedRefusal } =
+  await import("../convex/orchestratorTools");
+
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+const MODULES: Record<string, Record<string, unknown>> = {
+  threads,
+  orchestratorWake,
+  orchestratorRuntime,
+  orchestratorContext,
+};
+
+interface Job {
+  args: Record<string, unknown>;
+  at: number;
+  name: string;
+}
+interface State {
+  pendingWakes: number;
+  retryAt?: number;
+  retryAttempt?: number;
+  retryKind?: string;
+  running: boolean;
+  turnSeq?: number;
+}
+type Row = Record<string, unknown> & { _id: string };
+
+const T0 = 1_800_000_000_000;
+
+let db: FakeDb;
+let ctx: Record<string, unknown>;
+let scheduled: Job[];
+
+const handlerOf = (name: string): Handler => {
+  const [module = "", fn = ""] = name.split(":");
+  const registered = MODULES[module]?.[fn] as
+    | { _handler?: Handler }
+    | undefined;
+  if (!registered?._handler) {
+    throw new Error(`No handler for ${name}`);
+  }
+  return registered._handler;
+};
+
+const callRef = (ref: unknown, args: unknown) => {
+  const config = (args as { config?: { rate?: unknown } } | undefined)?.config;
+  if (config?.rate !== undefined) {
+    return Promise.resolve({ ok: true, retryAfter: undefined });
+  }
+  const keys = Object.keys((args ?? {}) as object);
+  if (keys.length === 1 && keys[0] === "organizationId") {
+    return Promise.resolve(MEMBERS);
+  }
+  if (keys.length === 1 && keys[0] === "userId") {
+    return Promise.resolve(null);
+  }
+  return handlerOf(getFunctionName(ref as never))(ctx, args);
+};
+
+const at = (ms: number) => setSystemTime(new Date(T0 + ms));
+
+beforeEach(() => {
+  at(0);
+  db = new FakeDb();
+  Object.assign(db, {
+    normalizeId: (table: string, id: string) =>
+      id.startsWith(`${table}:`) ? id : null,
+  });
+  scheduled = [];
+  ctx = {
+    db,
+    runQuery: callRef,
+    runMutation: callRef,
+    scheduler: {
+      runAfter: (ms: number, ref: unknown, args: Record<string, unknown>) => {
+        scheduled.push({
+          name: getFunctionName(ref as never),
+          args,
+          at: Date.now() + ms,
+        });
+        return Promise.resolve("job");
+      },
+    },
+  };
+});
+
+afterEach(() => {
+  setSystemTime();
+});
+
+const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
+  (await (fn as { _handler: Handler })._handler(ctx, args)) as T;
+const named = (name: string) => scheduled.filter((job) => job.name === name);
+const turns = () => named("orchestratorRuntime:turn");
+const retries = () => named("orchestratorWake:retryTurn");
+const rows = (table: string) => db.rows(table) as Row[];
+const threadRow = (threadId: string) =>
+  rows("threads").find((row) => row._id === threadId) as Row & {
+    attention: string;
+    orchestrator: State;
+  };
+const stateOf = (threadId: string) => threadRow(threadId).orchestrator;
+const pending = async (threadId: string) =>
+  await run<{ _id: string; kind: string; text: string }[]>(
+    orchestratorRuntime.pendingEvents,
+    { threadId }
+  );
+const pendingKinds = async (threadId: string) =>
+  (await pending(threadId)).map((event) => event.kind);
+const eventTexts = () =>
+  rows("threadActivities")
+    .filter((row) => row.type === "event")
+    .map((row) => row.text as string);
+
+interface Result {
+  acted: boolean;
+  actedTools: string[];
+  errorKind?: string;
+  outcome: "blocked" | "done" | "retry";
+}
+
+/** Finishes the latest scheduled turn the way orchestratorRuntime.turn does. */
+const finishWith = async (threadId: string, result: Result) => {
+  const job = turns().at(-1);
+  const events = await pending(threadId);
+  const end = orchestratorRuntime.turnEndFor(
+    result as never,
+    events.map((event) => event._id) as never
+  );
+  const { interrupted, ...rest } = end;
+  return await run<string>(orchestratorRuntime.finishTurn, {
+    threadId,
+    turnSeq: job?.args.turnSeq,
+    ...rest,
+    ...(interrupted ? { interrupted: [...interrupted] } : {}),
+  });
+};
+
+const failed = (kind: string, actedTools: string[] = []): Result => ({
+  outcome: "retry",
+  errorKind: kind,
+  acted: actedTools.length > 0,
+  actedTools,
+});
+const DONE: Result = { outcome: "done", acted: false, actedTools: [] };
+
+const runRetry = async (job: Job | undefined) => {
+  if (!job) {
+    throw new Error("no retryTurn scheduled");
+  }
+  setSystemTime(new Date(job.at));
+  await run(orchestratorWake.retryTurn, job.args);
+};
+
+/** A new thread whose creation turn is scheduled (not finished). */
+const newThread = async () => {
+  const { threadId } = await run<{ threadId: string }>(threads.create, {
+    title: "Retry test",
+    brief: "Fix the checkout crash.",
+  });
+  expect(turns()).toHaveLength(1);
+  return threadId;
+};
+
+describe("a failed turn keeps its events and retries", () => {
+  test("a provider 503 leaves the events unconsumed and retries in 20 s", async () => {
+    const threadId = await newThread();
+    const error = Object.assign(new Error("Service Unavailable"), {
+      statusCode: 503,
+    });
+    const kind = turnFailureKind(error, {
+      fromModel: true,
+      inTool: false,
+      timedOut: null,
+    });
+    expect(kind).toBe("server");
+    expect(await finishWith(threadId, failed(kind))).toBe("retry");
+    expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
+    const state = stateOf(threadId);
+    expect(state.running).toBe(false);
+    expect(state.retryAttempt).toBe(1);
+    expect(state.retryKind).toBe("server");
+    expect(state.retryAt).toBe(T0 + 20_000);
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]?.at).toBe(T0 + 20_000);
+    expect(retries()[0]?.args).toMatchObject({ threadId, attempt: 1 });
+    expect(eventTexts().at(-1)).toBe(
+      "The model provider had an error; retrying in 20 seconds."
+    );
+    // No "send a message to retry" note anywhere.
+    expect(eventTexts().some((text) => text.includes("send a message"))).toBe(
+      false
+    );
+  });
+
+  test("the retries back off 20 s, 1 min, 3 min, 10 min, 30 min", async () => {
+    const threadId = await newThread();
+    const delays: number[] = [];
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one failed turn after another.
+      await finishWith(threadId, failed("rate_limit"));
+      const job = retries().at(-1);
+      delays.push((job?.at ?? 0) - Date.now());
+      expect(job?.args.attempt).toBe(attempt);
+      await runRetry(job);
+      expect(turns()).toHaveLength(attempt + 1);
+    }
+    expect(delays).toEqual([20_000, 60_000, 180_000, 600_000, 1_800_000]);
+    expect(eventTexts()).toContain(
+      "The model provider is rate-limiting; retrying in 1 minute."
+    );
+  });
+
+  test("a wake during the backoff starts a turn at once; the old retry is a no-op", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, failed("network"));
+    const retry = retries().at(-1);
+    at(5000);
+    await run(orchestratorWake.wake, { threadId, reason: "worker-finished" });
+    expect(turns()).toHaveLength(2);
+    expect(stateOf(threadId).running).toBe(true);
+    // The backoff position is kept, the scheduled retry time is not.
+    expect(stateOf(threadId).retryAttempt).toBe(1);
+    expect(stateOf(threadId).retryAt).toBeUndefined();
+    await runRetry(retry);
+    expect(turns()).toHaveLength(2);
+  });
+
+  test("the sixth failure escalates once and leaves the events queued", async () => {
+    const threadId = await newThread();
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: one failed turn after another.
+      await finishWith(threadId, failed("server"));
+      await runRetry(retries().at(-1));
+    }
+    expect(retries()).toHaveLength(5);
+    const inboxBefore = rows("inboxItems").length;
+    expect(await finishWith(threadId, failed("server"))).toBe("escalated");
+    expect(retries()).toHaveLength(5);
+    expect(threadRow(threadId).attention).toBe("needs-you");
+    const escalations = eventTexts().filter((text) =>
+      text.startsWith("The orchestrator could not run")
+    );
+    expect(escalations).toEqual([
+      "The orchestrator could not run: The model provider had an error. 1 event is waiting; reply here to retry.",
+    ]);
+    expect(rows("inboxItems").length).toBeGreaterThan(inboxBefore);
+    expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
+    const state = stateOf(threadId);
+    expect(state.running).toBe(false);
+    expect(state.retryAt).toBeUndefined();
+    expect(state.retryAttempt).toBeUndefined();
+  });
+
+  test("a blocked failure escalates without retrying", async () => {
+    const threadId = await newThread();
+    const outcome = await finishWith(threadId, {
+      outcome: "blocked",
+      errorKind: "not_configured",
+      acted: false,
+      actedTools: [],
+    });
+    expect(outcome).toBe("escalated");
+    expect(retries()).toHaveLength(0);
+    expect(threadRow(threadId).attention).toBe("needs-you");
+    expect(eventTexts().at(-1)).toContain(
+      "The orchestrator could not run: The orchestrator is not configured"
+    );
+    expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
+  });
+
+  test("a turn that delegated before failing consumes its events and is told so", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, failed("model_timeout", ["delegate", "wait"]));
+    // The brief that led to the delegation is consumed: the retry reads only
+    // the interruption, so it doesn't delegate a second time.
+    const queued = await pending(threadId);
+    expect(queued.map((event) => event.kind)).toEqual(["turn-interrupted"]);
+    expect(queued[0]?.text).toBe(
+      "Your last turn was cut off after these actions: delegate, wait. Read the thread state, finish what is left, and do not repeat them."
+    );
+    expect(eventTexts().at(-1)).toBe(
+      "The model did not answer in time; retrying in 20 seconds."
+    );
+    await runRetry(retries().at(-1));
+    expect(turns()).toHaveLength(2);
+  });
+
+  test("a successful turn clears the retry fields", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, failed("server"));
+    await runRetry(retries().at(-1));
+    expect(stateOf(threadId).retryAttempt).toBe(1);
+    expect(await finishWith(threadId, DONE)).toBe("idle");
+    const state = stateOf(threadId);
+    expect(state.retryAttempt).toBeUndefined();
+    expect(state.retryKind).toBeUndefined();
+    expect(state.retryAt).toBeUndefined();
+    expect(await pendingKinds(threadId)).toEqual([]);
+  });
+
+  test("the watchdog's restart queues a turn-interrupted event", async () => {
+    const threadId = await newThread();
+    const [job] = turns();
+    at(10 * 60 * 1000);
+    await run(orchestratorWake.recover, job?.args);
+    expect(turns()).toHaveLength(2);
+    expect(await pendingKinds(threadId)).toEqual([
+      "thread-created",
+      "turn-interrupted",
+    ]);
+  });
+});
+
+describe("turn outcomes", () => {
+  test("an idle lead turn with prose answers a person; on a report it fails", () => {
+    expect(idleLeadOutcome("Yes, it's fixed.", ["human-message"])).toBe("post");
+    expect(idleLeadOutcome("  ", ["human-message"])).toBe("retry");
+    expect(idleLeadOutcome("All good.", ["worker-finished"])).toBe("retry");
+  });
+
+  test("failures are attributed to where they arose", () => {
+    const where = { fromModel: false, inTool: false, timedOut: null };
+    expect(
+      turnFailureKind(new Error("orchestrator step timeout"), {
+        ...where,
+        timedOut: "step",
+      })
+    ).toBe("model_timeout");
+    expect(
+      turnFailureKind(new Error("orchestrator turn timeout"), {
+        ...where,
+        timedOut: "turn",
+        inTool: true,
+      })
+    ).toBe("backend");
+    expect(
+      turnFailureKind(
+        Object.assign(new Error("Too Many"), { statusCode: 429 }),
+        where
+      )
+    ).toBe("rate_limit");
+    expect(
+      turnFailureKind(
+        Object.assign(new Error("nope"), { statusCode: 401 }),
+        where
+      )
+    ).toBe("auth");
+    expect(
+      causeOfThrown(new Error("[Request ID: abc] Server Error\nUncaught Error"))
+    ).toBe("backend");
+    expect(causeOfThrown(new TypeError("x is undefined"))).toBe("internal");
+  });
+
+  test("read-only tools don't count as acting", () => {
+    const turn = newTurnState();
+    turn.toolCalls.push("thread_state", "read_thread", "wait");
+    expect(actedToolsOf(turn)).toEqual([]);
+    turn.toolCalls.push("delegate", "post_message", "delegate");
+    expect(actedToolsOf(turn)).toEqual(["delegate", "post_message"]);
+  });
+});
+
+describe("refused calls", () => {
+  const refusing = (calls: { count: number }) =>
+    ({
+      merge_pull_request: {
+        execute: () => {
+          calls.count += 1;
+          return Promise.resolve({ ok: false, error: "CI is failing." });
+        },
+      },
+      wait: {
+        execute: () => {
+          calls.count += 1;
+          return Promise.resolve({ ok: false, error: "Nothing will wake it." });
+        },
+      },
+    }) as unknown as ToolSet;
+  const call = async (tools: ToolSet, name: string) => {
+    const execute = tools[name]?.execute as
+      | ((input: unknown, options: unknown) => unknown)
+      | undefined;
+    if (!execute) {
+      throw new Error(`no tool ${name}`);
+    }
+    return await execute({}, {});
+  };
+
+  test("the third identical refused call is not run", async () => {
+    const turn = newTurnState();
+    const calls = { count: 0 };
+    const tools = guardRefusals(refusing(calls), turn);
+    await call(tools, "merge_pull_request");
+    await call(tools, "merge_pull_request");
+    const third = await call(tools, "merge_pull_request");
+    expect(calls.count).toBe(2);
+    expect(third).toEqual({
+      ok: false,
+      error: repeatedRefusal("CI is failing."),
+    });
+    expect(repeatedRefusal("CI is failing.")).toStartWith(
+      "Already refused twice this turn: CI is failing. Stop calling it."
+    );
+    expect(turn.lastRefusal).toBe("CI is failing.");
+    expect(turn.toolsRunning).toBe(0);
+  });
+
+  test("the forced last step can still run wait", async () => {
+    const turn = newTurnState();
+    const calls = { count: 0 };
+    const tools = guardRefusals(refusing(calls), turn);
+    await call(tools, "wait");
+    await call(tools, "wait");
+    await call(tools, "wait");
+    expect(calls.count).toBe(2);
+    turn.finalStep = true;
+    await call(tools, "wait");
+    expect(calls.count).toBe(3);
+  });
+
+  test("a turn eaten by refusals leaves a Blocked: line and flags the stall sweep", async () => {
+    const threadId = await newThread();
+    await run(orchestratorContext.postBlockedStatus, {
+      threadId,
+      refusal: `CI is failing on PR #3 (web:lint). ${"x".repeat(400)}`,
+    });
+    const line = eventTexts().at(-1) ?? "";
+    expect(line).toStartWith("Blocked: CI is failing on PR #3 (web:lint).");
+    expect(line.length).toBeLessThanOrEqual("Blocked: ".length + 240);
+    expect(threadRow(threadId).stall).toEqual({ level: 1, at: T0, count: 0 });
+  });
+});

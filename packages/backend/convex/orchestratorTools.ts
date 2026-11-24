@@ -7,7 +7,11 @@ import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { requireTool } from "./handoffTools/index";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
-import type { DelegateGate, PullRequestGate } from "./orchestratorContext";
+import type {
+  DelegateGate,
+  PullRequestGate,
+  WaitRegistration,
+} from "./orchestratorContext";
 import type { HandoffAccess, HandoffCallScope } from "./orchestratorHandoff";
 import {
   HandoffRefusal,
@@ -16,6 +20,7 @@ import {
   runHandoffSearch,
   runHandoffWrite,
 } from "./orchestratorHandoff";
+import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
 import type { AgentSuggestion } from "./threadAssign";
 import type { ApprovalPurpose } from "./threadModel";
 import {
@@ -101,8 +106,18 @@ export const orchestratorToolSchemas = {
       .describe(
         'Plan items this task covers, e.g. ["t2"]. They are marked in_progress and assigned to the worker.'
       ),
-    base: z.string().optional().describe("Not available yet."),
-    continue_branch: z.boolean().optional().describe("Not available yet."),
+    base: z
+      .string()
+      .optional()
+      .describe(
+        'Build on another worker\'s work: its handle (e.g. "fixer") or "pr:<n>". The new branch starts from that branch (e.g. to review or test it).'
+      ),
+    continue_branch: z
+      .boolean()
+      .optional()
+      .describe(
+        "With base: commit on that worker's branch instead (its PR then includes this work). Editing roles only, and that worker must not be running."
+      ),
   }),
   update_role: z.object({
     role: z.string().min(1).describe("Role slug from your context."),
@@ -266,6 +281,13 @@ export const orchestratorToolSchemas = {
       .describe(
         'The decision in one plain sentence, e.g. "Pre-existing web:lint failures (also red on main) are out of scope." Empty removes it.'
       ),
+    checks: z
+      .array(z.string().min(1).max(200))
+      .max(20)
+      .optional()
+      .describe(
+        'ci_scope: the exact CI check names it waives, e.g. ["web:lint"]. Only these names (and names in backticks in the text) are waived at merge.'
+      ),
   }),
   update_todos: z.object({
     items: z
@@ -392,11 +414,32 @@ export const orchestratorToolSchemas = {
       ),
   }),
   wait: z.object({
+    on: z
+      .enum(WAIT_ON)
+      .describe(
+        "What will wake you: worker (a running worker reports), ci (CI being watched), person (after you posted or used request_human, or the thread already needs a person), approval (a pending approval), pr_review (an open PR's review), specialist (a working specialist reports), timer (check again after minutes, at most 60)."
+      ),
+    agent: z
+      .string()
+      .optional()
+      .describe("worker / specialist: the handle you wait on, e.g. @fixer."),
+    minutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(WAIT_MINUTES_MAX)
+      .optional()
+      .describe(
+        "How long until you are woken anyway. Required for timer (at most 60)."
+      ),
     reason: z
       .string()
       .describe('What you are waiting for, e.g. "@investigator to report".'),
   }),
 } as const;
+
+/** A parked turn's `wait` (Backlog): `on` may be left out (= person). */
+const PARKED_WAIT_SCHEMA = orchestratorToolSchemas.wait.partial({ on: true });
 
 export type OrchestratorToolName = keyof typeof orchestratorToolSchemas;
 type ToolInput<Name extends OrchestratorToolName> = z.infer<
@@ -421,7 +464,7 @@ export const orchestratorToolDescriptions: Record<
   mark_pr_ready:
     "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; in Bypass permissions it runs directly with no approval and the role's pr-ready gate is lifted (never ask; if CI fails because of this thread's change, delegate a fix; a failing check named in decision ci_scope that also fails on the default branch doesn't block); otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
   request_approval:
-    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. Refused in Bypass permissions: approvals are off there, so act directly.",
+    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Bypass permissions approvals are off, so act directly, except a merge that merge_pull_request refuses until a person approves it (purpose merge).",
   set_status:
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
@@ -451,7 +494,7 @@ export const orchestratorToolDescriptions: Record<
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
   request_human:
     "Pull a person in when you can't go on without one: a product or scope decision, a review that can't approve, a merge conflict or CI failure you couldn't fix after one attempt, access or information only a person has. Posts your question as this turn's one message (with their @handle), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
-  wait: "End your turn. You'll be woken by the next event (worker report, message, CI, approval). If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
+  wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes; a wait nothing can end is refused, and every wait times out (you're woken to check again). If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
 };
 
 /** Per-turn state the tools share (what happened this turn). */
@@ -460,11 +503,21 @@ export interface TurnState {
   actions: string[];
   /** request_approval succeeded this turn (one ask per turn). */
   approvalRequested?: boolean;
+  /** Tool name -> the error it returned twice this turn (further calls are refused unrun). */
+  blockedTools?: Record<string, string>;
+  /** The forced last step (finalStepOverride): any `wait` ends the turn. */
+  finalStep?: boolean;
+  /** The latest tool error this turn (the "Blocked:" fallback line). */
+  lastRefusal?: string;
   /** Messages posted this turn (post_message or a set_status note); at most one. */
   posted: number;
+  /** `tool + error` -> how many times that tool returned that error this turn. */
+  refusals?: Record<string, number>;
   /** The `report` activity posted this turn (specialists). */
   reportId?: Id<"threadActivities">;
   toolCalls: string[];
+  /** Tool calls in flight (failure attribution: the clock hit a tool, not the model). */
+  toolsRunning?: number;
   waited: boolean;
   waitReason?: string;
 }
@@ -486,6 +539,8 @@ export interface ToolScope {
   handoff?: HandoffAccess;
   /** Called before each tool runs (live progress; never throws). */
   onTool?: (name: OrchestratorToolName, input: unknown) => Promise<void>;
+  /** A parked turn (Backlog): `wait` needs no `on` and records nothing. */
+  parked?: boolean;
   /** The acting orchestrator's own key (the lead's key when agentKey is absent). */
   selfKey?: string;
   threadId: Id<"threads">;
@@ -533,10 +588,129 @@ export const toolNamesFor = (
 
 export const newTurnState = (): TurnState => ({
   actions: [],
+  blockedTools: {},
   posted: 0,
+  refusals: {},
   toolCalls: [],
+  toolsRunning: 0,
   waited: false,
 });
+
+// ---- Refused calls ------------------------------------------------------------------
+
+/** A tool returning the same error this many times is not run again this turn. */
+export const REFUSAL_REPEAT_MAX = 2;
+const TRAILING_STOP = /[.\s]+$/u;
+/** Tools the forced last step must always be able to run (finalStepOverride). */
+const ENDING_TOOLS: ReadonlySet<string> = new Set(["wait", "report"]);
+
+/** The short-circuit result for a tool refused REFUSAL_REPEAT_MAX times. */
+export const repeatedRefusal = (error: string): string =>
+  `Already refused twice this turn: ${error.trim().replace(TRAILING_STOP, "")}. Stop calling it. Tell the team in one message what is blocked, or ask a person with request_human, then wait.`;
+
+const refusalOf = (result: unknown): string | null => {
+  if (
+    result &&
+    typeof result === "object" &&
+    "ok" in result &&
+    result.ok === false &&
+    "error" in result &&
+    typeof result.error === "string"
+  ) {
+    return result.error;
+  }
+  return null;
+};
+
+/** Counts a tool's result; the second identical refusal blocks the tool. */
+export const noteToolResult = (
+  turn: TurnState,
+  name: string,
+  result: unknown
+): void => {
+  const error = refusalOf(result);
+  if (error === null) {
+    return;
+  }
+  turn.lastRefusal = error;
+  turn.refusals ??= {};
+  const key = `${name}\n${error}`;
+  const count = (turn.refusals[key] ?? 0) + 1;
+  turn.refusals[key] = count;
+  if (count >= REFUSAL_REPEAT_MAX) {
+    turn.blockedTools ??= {};
+    turn.blockedTools[name] = error;
+  }
+};
+
+/**
+ * Every tool of the turn: a tool that returned the same error twice is not
+ * run again (a short refusal instead), so refused calls can't eat the turn's
+ * steps; `toolsRunning` counts calls in flight (failure attribution). The
+ * forced last step can always end the turn.
+ */
+export const guardRefusals = (tools: ToolSet, turn: TurnState): ToolSet =>
+  Object.fromEntries(
+    Object.entries(tools).map(([name, tool]) => [
+      name,
+      guardRefusalsOf(name, tool, turn),
+    ])
+  );
+
+const guardRefusalsOf = (
+  name: string,
+  tool: ToolSet[string],
+  turn: TurnState
+): ToolSet[string] => {
+  const { execute } = tool;
+  if (!execute) {
+    return tool;
+  }
+  return {
+    ...tool,
+    // A method, not an arrow: @convex-dev/agent tools read `this.ctx`.
+    async execute(this: unknown, input: unknown, options: unknown) {
+      const blocked = turn.blockedTools?.[name];
+      if (
+        blocked !== undefined &&
+        !(turn.finalStep && ENDING_TOOLS.has(name))
+      ) {
+        return { ok: false, error: repeatedRefusal(blocked) };
+      }
+      turn.toolsRunning = (turn.toolsRunning ?? 0) + 1;
+      try {
+        const result: unknown = await (
+          execute as (this: unknown, ...args: unknown[]) => unknown
+        ).call(this, input, options);
+        noteToolResult(turn, name, result);
+        return result;
+      } finally {
+        turn.toolsRunning = Math.max(0, (turn.toolsRunning ?? 1) - 1);
+      }
+    },
+  } as typeof tool;
+};
+
+// ---- Side effects ---------------------------------------------------------------------
+
+/** Tools that change nothing (a failed turn that only ran these did not act). */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "thread_state",
+  "search_threads",
+  "read_thread",
+  "handoff_search_tools",
+  "suggest_owner",
+  "wait",
+]);
+
+/** Whether a tool may have changed something. */
+export const hasSideEffect = (name: string): boolean =>
+  !(READ_ONLY_TOOLS.has(name) || name.startsWith("read_"));
+
+/** The side-effecting tools the turn called, in order (unique). */
+export const actedToolsOf = (turn: TurnState): string[] => [
+  ...new Set(turn.toolCalls.filter(hasSideEffect)),
+];
 
 class ToolRefusal extends Error {}
 
@@ -696,6 +870,10 @@ const planNotes = (result: {
   return notes;
 };
 
+/** delegate's reminder that the worker sees the people's own words. */
+export const DELEGATE_REQUEST_NOTE =
+  "The worker also receives the original request verbatim; do not add requirements the people did not write.";
+
 type Handler<Name extends OrchestratorToolName> = (
   ctx: ActionCtx,
   scope: ToolScope,
@@ -778,10 +956,18 @@ export const orchestratorToolHandlers: {
     const started = result.followUp
       ? `Sent to @${result.agentKey}'s open session as a follow-up (same branch); you'll be woken when it reports.`
       : "The session is starting; you'll be woken when it reports.";
+    // `base` / `continue_branch`: where the work starts (threadOps.delegate).
+    const baseNote = result.note?.trim() ? [result.note.trim()] : [];
     return {
       agent: `@${result.agentKey}`,
       branch: result.branch,
-      note: [started, ...planNotes(result)].join(" "),
+      ...(result.baseRef ? { baseRef: result.baseRef } : {}),
+      note: [
+        started,
+        ...baseNote,
+        ...planNotes(result),
+        DELEGATE_REQUEST_NOTE,
+      ].join(" "),
     };
   },
   update_role: async (ctx, scope, { role, harness, model }) => {
@@ -1010,12 +1196,13 @@ export const orchestratorToolHandlers: {
     return { linked: true };
   },
   thread_state: async (_ctx, scope) => ({ state: await scope.describeState() }),
-  note_decision: async (ctx, scope, { key, text }) => {
+  note_decision: async (ctx, scope, { key, text, checks }) => {
     const result = await ctx.runMutation(internal.threadOps.noteDecision, {
       threadId: scope.threadId,
       key,
       text,
       byKey: scope.agentKey,
+      ...(checks && checks.length > 0 ? { checks } : {}),
     });
     return { noted: text.trim().length > 0, decisions: result.decisions };
   },
@@ -1117,10 +1304,31 @@ export const orchestratorToolHandlers: {
         : { note: `Already assigned to ${result.assignee}.` }),
     };
   },
-  wait: (_ctx, scope, { reason }) => {
+  wait: async (ctx, scope, { on, agent, minutes, reason }) => {
+    if (scope.parked) {
+      // A planning conversation in Backlog: nothing runs, nothing to time out.
+      scope.turn.waited = true;
+      scope.turn.waitReason = reason;
+      return { waiting: true };
+    }
+    const result: WaitRegistration = await ctx.runMutation(
+      internal.orchestratorContext.registerWait,
+      {
+        threadId: scope.threadId,
+        agentKey: scope.agentKey,
+        on,
+        ...(agent?.trim() ? { agent: withoutAt(agent) } : {}),
+        ...(minutes === undefined ? {} : { minutes }),
+        postedThisTurn: scope.turn.posted > 0,
+        forced: scope.turn.finalStep === true,
+      }
+    );
+    if (!result.ok) {
+      return refuse(result.error);
+    }
     scope.turn.waited = true;
     scope.turn.waitReason = reason;
-    return Promise.resolve({ waiting: true });
+    return { waiting: true, on: result.kind, minutes: result.minutes };
   },
 };
 
@@ -1161,9 +1369,9 @@ const wrap = <Name extends OrchestratorToolName>(
   createTool<ToolInput<Name>, ToolResult>({
     description: orchestratorToolDescriptions[name],
     // Indexing the schema table by a generic name widens it to a union.
-    inputSchema: orchestratorToolSchemas[name] as unknown as z.ZodType<
-      ToolInput<Name>
-    >,
+    inputSchema: (name === "wait" && scope.parked
+      ? PARKED_WAIT_SCHEMA
+      : orchestratorToolSchemas[name]) as unknown as z.ZodType<ToolInput<Name>>,
     execute: async (_toolCtx, input) => await runTool(name, ctx, scope, input),
   });
 

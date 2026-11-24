@@ -237,11 +237,88 @@ export const createLiveReporter = (options: {
 export const LIVE_IDLE_MS = 60_000;
 export const LIVE_IDLE_LABEL = "Waiting on the model…";
 /** Hard cap on one model call (a step: one request and its tool calls). */
-export const MODEL_STEP_TIMEOUT_MS = 90_000;
-/** Hard cap on one whole turn; the 4 min watchdog covers dead actions. */
-export const TURN_BUDGET_MS = 3 * 60 * 1000;
+export const MODEL_STEP_TIMEOUT_MS = 150_000;
+/**
+ * Hard cap on one whole turn. It stays under the watchdog
+ * (threadModel STALE_TURN_MS, 4 min) so a live turn finishes before the
+ * watchdog replaces it.
+ */
+export const TURN_BUDGET_MS = 3.5 * 60 * 1000;
 
 export type TurnTimeout = "step" | "turn";
+
+// ---- Waits ------------------------------------------------------------------------------
+
+/** What a `wait` can wait on (orchestratorContext.registerWait checks it). */
+export const WAIT_ON = [
+  "worker",
+  "ci",
+  "person",
+  "approval",
+  "pr_review",
+  "specialist",
+  "timer",
+] as const;
+export type WaitOn = (typeof WAIT_ON)[number];
+/** Longest wait `minutes` (a day). */
+export const WAIT_MINUTES_MAX = 1440;
+
+// ---- Failed turns ----------------------------------------------------------------------
+
+/**
+ * Why a turn failed, by where the failure arose (orchestratorAgent.ts
+ * classifies; orchestratorWake.ts retries or escalates):
+ * - model errors: `rate_limit`, `server`, `network`, `timeout` (the provider
+ *   said so), `unknown`, `auth`, `credits`;
+ * - `model_timeout`: the turn clock aborted while a model request was in flight;
+ * - `backend`: a Convex call failed, or the clock aborted while a tool ran;
+ * - `internal`: anything else; `no_action`: the turn did nothing;
+ * - `not_configured`: no OPENROUTER_API_KEY.
+ */
+export type TurnFailureKind =
+  | "auth"
+  | "backend"
+  | "credits"
+  | "internal"
+  | "model_timeout"
+  | "network"
+  | "no_action"
+  | "not_configured"
+  | "rate_limit"
+  | "server"
+  | "timeout"
+  | "unknown";
+
+const PROVIDER_ERROR = "The model provider had an error";
+
+/** The cause sentence for a failed turn (no trailing period). */
+export const TURN_FAILURE_TEXT: Record<TurnFailureKind, string> = {
+  auth: "The model provider rejected the API key (check OPENROUTER_API_KEY)",
+  backend: "Handoff's backend was slow or unavailable",
+  credits: "The model account is out of credits",
+  internal: "The orchestrator hit an internal error",
+  model_timeout: "The model did not answer in time",
+  network: PROVIDER_ERROR,
+  no_action: "The orchestrator's turn ended without doing anything",
+  not_configured: "The orchestrator is not configured (OPENROUTER_API_KEY)",
+  rate_limit: "The model provider is rate-limiting",
+  server: PROVIDER_ERROR,
+  timeout: PROVIDER_ERROR,
+  unknown: PROVIDER_ERROR,
+};
+
+/** Failure kinds a retry can't fix: a person has to act. */
+export const BLOCKED_FAILURES: ReadonlySet<string> = new Set([
+  "auth",
+  "credits",
+  "not_configured",
+]);
+
+/** The cause sentence for a stored failure kind (unknown kinds: internal). */
+export const turnFailureText = (kind: string): string =>
+  Object.hasOwn(TURN_FAILURE_TEXT, kind)
+    ? TURN_FAILURE_TEXT[kind as TurnFailureKind]
+    : TURN_FAILURE_TEXT.internal;
 
 interface Timers {
   clear: (id: unknown) => void;
