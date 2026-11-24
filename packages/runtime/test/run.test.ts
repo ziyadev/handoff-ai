@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { callbackOutcome, sendRunCallback } from "../src/callback.ts";
+import type { Env } from "../src/env.ts";
 import type { SyncState } from "../src/git-sync.ts";
 import { syncPromptLine } from "../src/git-sync.ts";
 import type { RunCallback, SessionItem } from "../src/run-spec.ts";
@@ -10,9 +12,11 @@ import {
   commitMessage,
   createItemBatcher,
   fitRunCallback,
+  isTerminalRunEvent,
   jsonBytes,
   MAX_MESSAGE_TEXT,
   MAX_TOOL_OUTPUT,
+  MAX_TURN_RECOVERIES,
   parseCommitOutput,
   parseHead,
   parseRunMessage,
@@ -22,7 +26,9 @@ import {
   parseRunSuspend,
   parseTranscriptPaths,
   pushGitToken,
+  queueAfterInterruption,
   queueAfterSuspend,
+  RECOVERY_PROMPT,
   RUN_CAPABILITIES,
   sessionRunnerName,
   sessionSnapshotCommand,
@@ -38,6 +44,7 @@ import {
   RUN_SYSTEM_PROMPT,
   turnCommand,
 } from "../src/run-stream.ts";
+import { RunSession } from "../src/session.ts";
 
 const GIT_TOKEN = "ghs_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 const CLAUDE_TOKEN =
@@ -1105,5 +1112,439 @@ describe("run capabilities", () => {
 
   test("advertises the pre-turn git sync", () => {
     expect(RUN_CAPABILITIES.features).toContain("sync");
+  });
+});
+
+describe("run callback delivery", () => {
+  const response = (status: number): Response =>
+    new Response(JSON.stringify({ ok: status === 200 }), { status });
+
+  test.each([
+    [200, "ack"],
+    [404, "drop"],
+    [400, "drop"],
+    [413, "drop"],
+    [401, "retry"],
+    [429, "retry"],
+    [500, "retry"],
+    [503, "retry"],
+  ] as const)("HTTP %i is %s", async (status, outcome) => {
+    expect(callbackOutcome(status)).toBe(outcome);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (() =>
+      Promise.resolve(response(status))) as unknown as typeof fetch;
+    try {
+      expect(
+        await sendRunCallback(
+          { siteUrl: "https://convex.test", secret: "s" },
+          { kind: "run" }
+        )
+      ).toBe(outcome);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("a timeout or a network error is retried", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (() =>
+      Promise.reject(
+        new DOMException("timed out", "TimeoutError")
+      )) as unknown as typeof fetch;
+    try {
+      expect(
+        await sendRunCallback(
+          { siteUrl: "https://convex.test", secret: "s" },
+          { kind: "run" }
+        )
+      ).toBe("retry");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("fitRunCallback keeps seq and turn when it trims", () => {
+    const fitted = fitRunCallback(
+      {
+        kind: "run",
+        organizationId: "o",
+        userId: "u",
+        sessionId: "s",
+        event: "turn-finished",
+        seq: 41,
+        turn: 7,
+        result: { text: "x".repeat(100_000), pushed: false },
+      },
+      10_000
+    );
+    expect(jsonBytes(fitted)).toBeLessThanOrEqual(10_000);
+    expect(fitted.seq).toBe(41);
+    expect(fitted.turn).toBe(7);
+  });
+
+  test("terminal events are the lifecycle ones", () => {
+    expect(isTerminalRunEvent("turn-finished")).toBe(true);
+    expect(isTerminalRunEvent("failed")).toBe(true);
+    expect(isTerminalRunEvent("remote-control-ended")).toBe(true);
+    expect(isTerminalRunEvent("items")).toBe(false);
+    expect(isTerminalRunEvent("started")).toBe(false);
+  });
+});
+
+// --- RunSession over an in-memory Durable Object ------------------------------
+
+const OWNER = { organizationId: "org_1", userId: "user-1" };
+const SESSION_REF = {
+  ...OWNER,
+  sessionId: "sess1",
+  runnerName: sessionRunnerName("sess1"),
+};
+
+interface FakeObject {
+  alarm: number | null;
+  ctx: DurableObjectState;
+  kv: Map<string, unknown>;
+}
+
+const fakeObject = (): FakeObject => {
+  const kv = new Map<string, unknown>();
+  const object: FakeObject = { kv, alarm: null, ctx: {} as DurableObjectState };
+  const storage = {
+    kv: {
+      get: (key: string) => kv.get(key),
+      put: (key: string, value: unknown) => {
+        kv.set(key, structuredClone(value));
+      },
+      delete: (key: string) => kv.delete(key),
+      list: ({ prefix }: { prefix: string }) =>
+        [...kv.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .sort(([a], [b]) => (a < b ? -1 : 1)),
+    },
+    getAlarm: () => Promise.resolve(object.alarm),
+    setAlarm: (at: number) => {
+      object.alarm = at;
+      return Promise.resolve();
+    },
+    deleteAlarm: () => {
+      object.alarm = null;
+      return Promise.resolve();
+    },
+  };
+  object.ctx = {
+    storage,
+    waitUntil: () => undefined,
+  } as unknown as DurableObjectState;
+  return object;
+};
+
+const ENV = {
+  CONVEX_SITE_URL: "https://convex.test",
+  SERVICE_SECRET: "secret",
+} as unknown as Env;
+
+const seedSession = (
+  object: FakeObject,
+  overrides: Record<string, unknown> = {}
+): void => {
+  object.kv.set("session", {
+    ...OWNER,
+    sessionId: "sess1",
+    harnessId: "claude-code",
+    repo: {},
+    instance: "standard",
+    sealed: {},
+    queue: [],
+    status: "idle",
+    ready: true,
+    startedNotified: true,
+    turns: 2,
+    lastActivityAt: 1000,
+    ...overrides,
+  });
+};
+
+/** Records every callback body the session sends; answers `status`. */
+const captureFetch = (status = 200) => {
+  const bodies: RunCallback[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((_url: URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as RunCallback);
+    return Promise.resolve(new Response("{}", { status }));
+  }) as unknown as typeof fetch;
+  const restore = (): void => {
+    globalThis.fetch = realFetch;
+  };
+  return { bodies, restore };
+};
+
+const tickMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("run session status", () => {
+  test("an unknown session does not exist", async () => {
+    const session = new RunSession(fakeObject().ctx, ENV);
+    expect(await session.status(SESSION_REF)).toEqual({
+      ok: true,
+      value: { exists: false },
+    });
+  });
+
+  test.each(["idle", "running", "stopped"] as const)(
+    "reports a %s session",
+    async (status) => {
+      const object = fakeObject();
+      seedSession(object, {
+        status,
+        queue: ["next"],
+        ...(status === "running"
+          ? { inFlight: { prompt: "p", recorded: true } }
+          : {}),
+      });
+      const session = new RunSession(object.ctx, ENV);
+      const reply = await session.status(SESSION_REF);
+      expect(reply).toEqual({
+        ok: true,
+        value: {
+          exists: true,
+          status,
+          turns: 2,
+          queueLength: 1,
+          inFlight: status === "running",
+          active: false,
+          lastActivityAt: 1000,
+          outbox: { pending: 0, lastSeq: 0 },
+        },
+      });
+    }
+  );
+
+  test("another identity's session answers 404", async () => {
+    const object = fakeObject();
+    seedSession(object);
+    const session = new RunSession(object.ctx, ENV);
+    const reply = await session.status({ ...SESSION_REF, userId: "user-2" });
+    expect(reply.ok).toBe(false);
+    expect(reply.ok ? 0 : reply.status).toBe(404);
+  });
+
+  test("pending callbacks, flush and the last terminal event", async () => {
+    const object = fakeObject();
+    seedSession(object, { status: "suspended" });
+    const down = captureFetch(503);
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      // A resume posts `resumed` (terminal); Convex is down.
+      await session.resume(SESSION_REF).catch(() => undefined);
+      await tickMicrotasks();
+      const pending = await session.status(SESSION_REF);
+      if (!(pending.ok && pending.value.exists)) {
+        throw new Error("expected a session");
+      }
+      expect(pending.value.outbox.pending).toBeGreaterThan(0);
+      expect(pending.value.lastTerminal?.event).toBe("resumed");
+      expect(pending.value.lastTerminal?.seq).toBe(1);
+      expect(pending.value.lastTerminal?.turn).toBe(2);
+      // The alarm stays armed for the retry.
+      expect(object.alarm).not.toBeNull();
+    } finally {
+      down.restore();
+    }
+    const up = captureFetch(200);
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      const flushed = await session.status({ ...SESSION_REF, flush: true });
+      if (!(flushed.ok && flushed.value.exists)) {
+        throw new Error("expected a session");
+      }
+      expect(flushed.value.outbox.pending).toBe(0);
+      expect(up.bodies[0]?.event).toBe("resumed");
+      expect(up.bodies[0]?.seq).toBe(1);
+      // Kept after delivery so Convex can re-apply it.
+      expect(flushed.value.lastTerminal?.seq).toBe(1);
+    } finally {
+      up.restore();
+    }
+  });
+});
+
+describe("run session heartbeat", () => {
+  const T0 = 1_800_000_000_000;
+
+  const markActive = (session: RunSession, beatAt: number): void => {
+    const inner = session as unknown as {
+      active?: { controller: AbortController; promise: Promise<void> };
+      beatAt: number;
+    };
+    inner.active = {
+      controller: new AbortController(),
+      promise: Promise.resolve(),
+    };
+    inner.beatAt = beatAt;
+  };
+
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  test("an empty items batch every fifth tick while a turn runs", async () => {
+    const object = fakeObject();
+    seedSession(object, {
+      status: "running",
+      inFlight: { prompt: "p", recorded: true },
+    });
+    const capture = captureFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      markActive(session, T0);
+      const beats: number[] = [];
+      for (let tick = 1; tick <= 10; tick += 1) {
+        setSystemTime(new Date(T0 + tick * 60_000));
+        const before = capture.bodies.length;
+        // biome-ignore lint/performance/noAwaitInLoops: alarms fire one by one
+        await session.alarm();
+        await tickMicrotasks();
+        if (capture.bodies.length > before) {
+          beats.push(tick);
+        }
+      }
+      expect(beats).toEqual([5, 10]);
+      expect(capture.bodies.map((body) => [body.event, body.items])).toEqual([
+        ["items", []],
+        ["items", []],
+      ]);
+      expect(capture.bodies.map((body) => body.seq)).toEqual([1, 2]);
+    } finally {
+      capture.restore();
+    }
+  });
+
+  test("no heartbeat when no turn runs", async () => {
+    const object = fakeObject();
+    seedSession(object, { status: "idle", lastActivityAt: T0 });
+    const capture = captureFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      markActive(session, T0); // A warm-up drain, not a turn.
+      for (let tick = 1; tick <= 6; tick += 1) {
+        setSystemTime(new Date(T0 + tick * 60_000));
+        // biome-ignore lint/performance/noAwaitInLoops: alarms fire one by one
+        await session.alarm();
+      }
+      await tickMicrotasks();
+      expect(capture.bodies).toEqual([]);
+    } finally {
+      capture.restore();
+    }
+  });
+});
+
+describe("run session message ids", () => {
+  test("the same messageId twice is queued once", async () => {
+    const object = fakeObject();
+    // Suspending: the message is queued without starting a turn.
+    seedSession(object, { status: "suspending", queue: [] });
+    const session = new RunSession(object.ctx, ENV);
+    const input = { ...SESSION_REF, text: "do it", messageId: "m-1" };
+    const first = await session.message(input);
+    const second = await session.message(input);
+    expect(first).toEqual({ ok: true, value: { queued: 1 } });
+    expect(second).toEqual({
+      ok: true,
+      value: { queued: 1, duplicate: true },
+    });
+    const other = await session.message({ ...input, messageId: "m-2" });
+    expect(other).toEqual({ ok: true, value: { queued: 2 } });
+    const state = object.kv.get("session") as {
+      queue: string[];
+      seenMessageIds: string[];
+    };
+    expect(state.queue).toEqual(["do it", "do it"]);
+    expect(state.seenMessageIds).toEqual(["m-1", "m-2"]);
+  });
+
+  test("only the last 20 ids are kept", async () => {
+    const object = fakeObject();
+    seedSession(object, { status: "suspending", queue: [] });
+    const session = new RunSession(object.ctx, ENV);
+    for (let n = 0; n < 25; n += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: queued in order
+      await session.message({ ...SESSION_REF, text: "t", messageId: `m-${n}` });
+    }
+    const state = object.kv.get("session") as { seenMessageIds: string[] };
+    expect(state.seenMessageIds).toHaveLength(20);
+    expect(state.seenMessageIds[0]).toBe("m-5");
+  });
+
+  test("advertises the outbox, status and message ids", () => {
+    expect(RUN_CAPABILITIES.features).toEqual(
+      expect.arrayContaining(["sync", "outbox", "status", "message-id"])
+    );
+  });
+});
+
+describe("turns lost to a runtime restart", () => {
+  test("a prompt the CLI took continues; one it never got runs again", () => {
+    expect(
+      queueAfterInterruption({ prompt: "fix it", recorded: true }, ["next"])
+    ).toEqual([RECOVERY_PROMPT, "next"]);
+    expect(
+      queueAfterInterruption({ prompt: "fix it", recorded: false }, ["next"])
+    ).toEqual(["fix it", "next"]);
+    expect(queueAfterInterruption(undefined, [])).toEqual([RECOVERY_PROMPT]);
+  });
+
+  const waitFor = async (check: () => boolean): Promise<void> => {
+    for (let n = 0; n < 100 && !check(); n += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling a background drain
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+
+  test("the alarm continues a lost turn instead of failing the session", async () => {
+    const object = fakeObject();
+    seedSession(object, {
+      status: "running",
+      ready: false,
+      inFlight: { prompt: "fix it", recorded: true },
+    });
+    const capture = captureFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      await session.alarm();
+      // A new turn started from the recovery prompt (it then fails here:
+      // there is no container in this test).
+      await waitFor(() => capture.bodies.some((b) => b.event === "failed"));
+      const state = object.kv.get("session") as { turns: number };
+      expect(state.turns).toBe(3);
+      const errors = capture.bodies
+        .filter((body) => body.event === "failed")
+        .map((body) => body.error);
+      expect(errors).not.toContain("The turn was interrupted.");
+    } finally {
+      capture.restore();
+    }
+  });
+
+  test("after two recoveries in a row the session fails", async () => {
+    const object = fakeObject();
+    seedSession(object, {
+      status: "running",
+      ready: false,
+      recoveries: MAX_TURN_RECOVERIES,
+      inFlight: { prompt: "fix it", recorded: true },
+    });
+    const capture = captureFetch();
+    try {
+      const session = new RunSession(object.ctx, ENV);
+      await session.alarm();
+      await waitFor(() => capture.bodies.length > 0);
+      expect(capture.bodies.map((body) => [body.event, body.error])).toEqual([
+        ["failed", "The turn was interrupted."],
+      ]);
+      const state = object.kv.get("session") as { status: string };
+      expect(state.status).toBe("stopped");
+    } finally {
+      capture.restore();
+    }
   });
 });

@@ -50,9 +50,12 @@ export const RUN_CAPABILITIES = {
   /**
    * Optional runtime features Convex may rely on. `sync`: every turn fetches
    * the base, work and `fetchRefs` refs first, and a rejected push is
-   * recovered by merge (git-sync.ts).
+   * recovered by merge (git-sync.ts). `outbox`: every run callback carries
+   * `seq` (from 1, never reset) and `turn`, and is stored until Convex
+   * acknowledges it. `status`: POST /run/status answers. `message-id`: a
+   * repeated `/run/message` `messageId` is not queued twice.
    */
-  features: ["sync"] as string[],
+  features: ["sync", "outbox", "status", "message-id"] as string[],
 } as const satisfies {
   features: readonly string[];
   permissionModes: readonly WorkerPermissionMode[];
@@ -119,6 +122,29 @@ export interface RunStopInput extends Owner {
   sessionId: string;
 }
 
+/** `POST /run/status`: the session reference, `flush` sends pending callbacks first. */
+export interface RunStatusInput extends RunStopInput {
+  flush?: boolean;
+}
+
+/** What `POST /run/status` answers (Convex's watchdog reconciles with it). */
+export type RunStatusReply =
+  | { exists: false }
+  | {
+      exists: true;
+      status: "idle" | "running" | "stopped" | "suspending" | "suspended";
+      turns: number;
+      queueLength: number;
+      /** A turn's prompt left the queue and its end was not reported yet. */
+      inFlight: boolean;
+      /** A drain runs in memory (a turn or a warm-up). */
+      active: boolean;
+      lastActivityAt: number;
+      outbox: { pending: number; lastSeq: number; oldestAt?: number };
+      /** The last terminal callback queued (with its `seq`), for a replay. */
+      lastTerminal?: RunCallback;
+    };
+
 /** `POST /run/suspend`: same reference as stop. */
 export type RunSuspendInput = RunStopInput;
 
@@ -142,6 +168,24 @@ export type RunEvent =
   | "resumed"
   | "remote-control-started"
   | "remote-control-ended";
+
+/**
+ * Events that end or change the session's lifecycle: kept in the outbox
+ * until delivered (up to a day) and replayed by `/run/status`. `started`
+ * and `items` may be dropped under pressure.
+ */
+export const TERMINAL_RUN_EVENTS: readonly RunEvent[] = [
+  "turn-finished",
+  "failed",
+  "stopped",
+  "suspended",
+  "resumed",
+  "remote-control-started",
+  "remote-control-ended",
+];
+
+export const isTerminalRunEvent = (event: RunEvent): boolean =>
+  TERMINAL_RUN_EVENTS.includes(event);
 
 /** `remote-control-ended` only: why (see remote-control-spec.ts). */
 export type RemoteControlEndReason =
@@ -570,6 +614,19 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
 export const parseRunStop = (body: unknown): Parsed<RunStopInput> =>
   parseRunnerRef(body);
 
+/** Validates a `POST /run/status` body. */
+export const parseRunStatus = (body: unknown): Parsed<RunStatusInput> => {
+  const ref = parseRunnerRef(body);
+  if (!ref.ok) {
+    return ref;
+  }
+  const { flush } = body as Record<string, unknown>;
+  if (flush !== undefined && typeof flush !== "boolean") {
+    return fail("flush must be a boolean.");
+  }
+  return { ok: true, value: { ...ref.value, ...(flush ? { flush } : {}) } };
+};
+
 /** Validates a `POST /run/suspend` body. */
 export const parseRunSuspend = (body: unknown): Parsed<RunSuspendInput> =>
   parseRunnerRef(body);
@@ -854,6 +911,26 @@ export const queueAfterSuspend = (input: {
     input.transcriptsSaved;
   return inTranscript ? [...queue] : [inFlight.prompt, ...queue];
 };
+
+/** Turns lost to a runtime restart that are continued in a row. */
+export const MAX_TURN_RECOVERIES = 2;
+
+/** The prompt that continues a turn a runtime restart cut. */
+export const RECOVERY_PROMPT =
+  "Your previous turn was interrupted by an infrastructure restart. Check `git status` and `git log`, then continue the task.";
+
+/**
+ * The queue after a turn lost to a runtime restart. The CLI took the
+ * prompt (its conversation, restored by `--resume`, holds it): continue
+ * with `RECOVERY_PROMPT`. It never got it: the prompt itself runs again.
+ */
+export const queueAfterInterruption = (
+  inFlight: InFlightTurn | undefined,
+  queue: readonly string[]
+): string[] =>
+  inFlight && !inFlight.recorded
+    ? [inFlight.prompt, ...queue]
+    : [RECOVERY_PROMPT, ...queue];
 
 /** One per session, overwritten on every suspend, deleted on stop. */
 export const sessionSnapshotKey = ({

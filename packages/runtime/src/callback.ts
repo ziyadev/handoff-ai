@@ -1,4 +1,5 @@
 /** Worker -> Convex status callback (`POST ${CONVEX_SITE_URL}/harness/callback`). */
+import type { SendOutcome } from "./outbox.ts";
 import { logWarning } from "./redact.ts";
 import type { Attempt, Owner } from "./types.ts";
 
@@ -31,6 +32,54 @@ const postOnce = async (
     return response.ok || (response.status < 500 && response.status !== 429);
   } catch {
     return false;
+  }
+};
+
+/**
+ * What a `/harness/callback` status means for a run callback (outbox.ts):
+ * 2xx = applied, ignored or a replay; 400, 404 and 413 (and other 4xx)
+ * cannot get better by retrying; 401, 408, 429 and 5xx (including
+ * `apply_failed`) are retried.
+ */
+export const callbackOutcome = (status: number): SendOutcome => {
+  if (status >= 200 && status < 300) {
+    return "ack";
+  }
+  const retried =
+    status === 401 || status === 408 || status === 429 || status >= 500;
+  if (retried || status < 400) {
+    return "retry";
+  }
+  return "drop";
+};
+
+/**
+ * One delivery attempt of a run callback (the outbox retries). Never
+ * throws: a timeout or a network error is `retry`. Without a Convex URL
+ * (local tests) there is nowhere to send it: `drop`.
+ */
+export const sendRunCallback = async (
+  config: CallbackConfig,
+  payload: object
+): Promise<SendOutcome> => {
+  if (!config.siteUrl) {
+    return "drop";
+  }
+  try {
+    const response = await fetch(new URL("/harness/callback", config.siteUrl), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.secret}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    // Free the connection; the body is not needed.
+    await response.body?.cancel().catch(() => undefined);
+    return callbackOutcome(response.status);
+  } catch {
+    return "retry";
   }
 };
 

@@ -28,7 +28,7 @@
  * and repo env are sealed there with `CRED_KEY`. The harness token is read
  * from `UserVault` on every turn and only ever lives in the exec's env.
  */
-import { postCallback } from "./callback.ts";
+import { sendRunCallback } from "./callback.ts";
 import {
   ACCESS_FLOOR_MS,
   claudeRefreshCommand,
@@ -77,6 +77,8 @@ import {
 } from "./mcp.ts";
 import type { StagedUpload } from "./multipart.ts";
 import { stageMultipartUpload } from "./multipart.ts";
+import type { Outbox } from "./outbox.ts";
+import { createOutbox } from "./outbox.ts";
 import { logWarning } from "./redact.ts";
 import type {
   LoginReadBack,
@@ -138,6 +140,8 @@ import type {
   RunResult,
   RunResumeInput,
   RunStartInput,
+  RunStatusInput,
+  RunStatusReply,
   RunStopInput,
   RunSuspendInput,
   SessionItem,
@@ -153,12 +157,15 @@ import {
   createItemBatcher,
   fitRunCallback,
   headCommand,
+  isTerminalRunEvent,
   MAX_MESSAGE_TEXT,
   MAX_RUN_ERROR,
+  MAX_TURN_RECOVERIES,
   parseCommitOutput,
   parseHead,
   parseTranscriptPaths,
   pushGitToken,
+  queueAfterInterruption,
   queueAfterSuspend,
   RunFailure,
   restoreCommand,
@@ -200,6 +207,12 @@ import {
 } from "./types.ts";
 
 const TICK_MS = 60_000;
+/** An empty `items` callback while a turn runs (refreshes Convex's clock). */
+export const HEARTBEAT_MS = 5 * TICK_MS;
+/** How long "flush what we can" waits for the outbox before going on. */
+const OUTBOX_FLUSH_MS = 10_000;
+/** `/run/message` ids remembered for dedupe. */
+const SEEN_MESSAGE_IDS = 20;
 export const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const TURN_TIMEOUT_MS = 60 * 60 * 1000;
 const RESET_TIMEOUT_MS = 60_000;
@@ -328,6 +341,11 @@ interface SessionState {
   queue: string[];
   /** The running container has the repo checked out. */
   ready: boolean;
+  /**
+   * Turns lost to a DO restart and continued in a row (reset when a turn
+   * reports its end); `MAX_TURN_RECOVERIES` then the session fails.
+   */
+  recoveries?: number;
   /** Set while Remote Control runs: turns wait in the queue meanwhile. */
   remoteControl?: RemoteControlState;
   repo: RunRepo;
@@ -335,6 +353,8 @@ interface SessionState {
   resumeAfterSuspend?: boolean;
   /** `{ gitToken, env }`, sealed with CRED_KEY. */
   sealed: EncryptedRecord;
+  /** The last `/run/message` ids queued (a retried delivery is not re-queued). */
+  seenMessageIds?: string[];
   sessionId: string;
   snapshotKey?: string;
   startedNotified: boolean;
@@ -395,13 +415,16 @@ const failureFields = (
 const isHalted = (status: SessionStatus): boolean =>
   status === "stopped" || status === "suspending" || status === "suspended";
 
-/** Why a turn failed, if it did. */
+/**
+ * Why a turn failed, if it did. The time limit is not a failure: the turn
+ * is reported cut off (`cutOff: "timeout"`) and Convex may continue it.
+ */
 const turnError = (
   summary: TurnSummary,
   result: { exitCode: number; stderrTail: string; timedOut: boolean }
 ): string | undefined => {
   if (result.timedOut) {
-    return `The turn timed out after ${minutes(TURN_TIMEOUT_MS)} minutes.`;
+    return;
   }
   if (summary.error) {
     return summary.error;
@@ -525,6 +548,8 @@ export interface RunStarted {
 }
 
 export interface RunQueued {
+  /** The `messageId` was queued before: nothing was queued now. */
+  duplicate?: boolean;
   /** Turns ahead of this one (0 = it starts now). */
   queued: number;
 }
@@ -680,9 +705,29 @@ const quitRemoteControl = async (container: Container): Promise<void> => {
   }).catch(() => undefined);
 };
 
+/** Queues `text`, remembering its `messageId` (the last 20) for dedupe. */
+const withMessage = (
+  state: SessionState,
+  text: string,
+  messageId: string | undefined
+): SessionState => ({
+  ...state,
+  queue: [...state.queue, text],
+  ...(messageId
+    ? {
+        seenMessageIds: [...(state.seenMessageIds ?? []), messageId].slice(
+          -SEEN_MESSAGE_IDS
+        ),
+      }
+    : {}),
+});
+
 export class RunSession {
   private active?: ActiveDrain;
-  private callbacks: Promise<void> = Promise.resolve();
+  /** When the running turn last sent a heartbeat (or started). */
+  private beatAt = 0;
+  /** Every run callback goes through it (durable, numbered, in order). */
+  private readonly outbox: Outbox<RunCallback>;
   /** A stop's background half (snapshot, teardown) in progress. */
   private stopping?: Promise<void>;
   /** Remote Control launching / winding down (in memory). */
@@ -697,6 +742,80 @@ export class RunSession {
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
     this.env = env;
+    const config = {
+      siteUrl: env.CONVEX_SITE_URL,
+      secret: env.SERVICE_SECRET,
+    };
+    this.outbox = createOutbox<RunCallback>({
+      storage: ctx.storage.kv,
+      send: (payload) => sendRunCallback(config, payload),
+      onArm: (at) => this.armOutboxAlarm(at),
+    });
+  }
+
+  /**
+   * The one alarm of this DO: at `at`, or earlier when the outbox wants to
+   * retry a callback before then. Every alarm is set through here.
+   */
+  private async armAlarm(at: number): Promise<void> {
+    const wake = this.outbox.wakeAt();
+    await this.ctx.storage.setAlarm(
+      wake === undefined ? at : Math.min(at, wake)
+    );
+  }
+
+  /** No more alarm needed, unless a callback still waits for delivery. */
+  private async clearAlarm(): Promise<void> {
+    const wake = this.outbox.wakeAt();
+    if (wake === undefined) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.setAlarm(wake);
+  }
+
+  /** The outbox's retry time: the alarm moves earlier, never later. */
+  private async armOutboxAlarm(at: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > at) {
+      await this.ctx.storage.setAlarm(at);
+    }
+  }
+
+  /** Sends what it can before going on: never throws, waits at most 10 s. */
+  private flushOutbox(options?: { force?: boolean }): Promise<void> {
+    return settle(this.outbox.drain(options), OUTBOX_FLUSH_MS);
+  }
+
+  /**
+   * `POST /run/status`: what this DO knows about the session, for Convex's
+   * watchdog. `flush` sends pending callbacks first (ignoring the backoff).
+   * Read-only otherwise: another identity's session answers 404.
+   */
+  async status(input: RunStatusInput): Promise<Result<RunStatusReply>> {
+    const state = this.load();
+    if (!state) {
+      return ok({ exists: false });
+    }
+    if (sessionOwnership(state, input) === "other") {
+      return fail(404, "not_found", "No such session.");
+    }
+    if (input.flush) {
+      await this.flushOutbox({ force: true });
+    }
+    const latest = this.load() ?? state;
+    const lastTerminal = this.outbox.lastTerminal();
+    return ok({
+      exists: true,
+      status: latest.status,
+      turns: latest.turns,
+      queueLength: latest.queue.length,
+      inFlight: latest.inFlight !== undefined,
+      active: this.active !== undefined,
+      lastActivityAt: latest.lastActivityAt,
+      outbox: this.outbox.status(),
+      ...(lastTerminal ? { lastTerminal } : {}),
+    });
   }
 
   async start(input: RunStartInput): Promise<Result<RunStarted>> {
@@ -749,6 +868,11 @@ export class RunSession {
     if (!first) {
       return fail(404, "not_found", "No such session.");
     }
+    const { messageId } = input;
+    if (messageId && first.seenMessageIds?.includes(messageId)) {
+      // A retried delivery of a message already queued.
+      return ok({ queued: first.queue.length, duplicate: true });
+    }
     if (first.status === "stopped") {
       return fail(409, "invalid_state", "This session was stopped.");
     }
@@ -770,21 +894,23 @@ export class RunSession {
     if (loaded.status === "stopped") {
       return fail(409, "invalid_state", "This session was stopped.");
     }
+    if (messageId && loaded.seenMessageIds?.includes(messageId)) {
+      // The same message came in twice at once: the first one queued it.
+      return ok({ queued: loaded.queue.length, duplicate: true });
+    }
     if (loaded.status === "suspending") {
       // Don't wait for the snapshot: queue it, wake when the suspend is done.
       const queued = this.update((current) => ({
-        ...current,
-        queue: [...current.queue, input.text],
+        ...withMessage(current, input.text, messageId),
         resumeAfterSuspend: true,
       }));
       return ok({ queued: queued?.queue.length ?? 1 });
     }
     // A message wakes a suspended session (the turn restores the workspace).
     const state = loaded.status === "suspended" ? this.wake(loaded) : loaded;
-    const next = this.update((current) => ({
-      ...current,
-      queue: [...current.queue, input.text],
-    }));
+    const next = this.update((current) =>
+      withMessage(current, input.text, messageId)
+    );
     await this.kick();
     const ahead = (next?.queue.length ?? 1) - 1;
     return ok({ queued: ahead + (state.status === "running" ? 1 : 0) });
@@ -828,7 +954,7 @@ export class RunSession {
     const run = this.active;
     run?.controller.abort();
     // The alarm finishes a stop the DO was evicted in the middle of.
-    await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    await this.armAlarm(Date.now() + TICK_MS);
     const work = this.finishStop(state, run)
       .catch((error: unknown) => {
         logWarning("run stop failed:", errorMessage(error));
@@ -865,10 +991,10 @@ export class RunSession {
       this.reopen(after);
       await this.kick(true);
     } else {
-      await this.ctx.storage.deleteAlarm();
       this.post(after ?? state, { event: "stopped" });
+      await this.clearAlarm();
     }
-    await this.callbacks;
+    await this.flushOutbox();
   }
 
   /**
@@ -971,7 +1097,7 @@ export class RunSession {
       }
       this.reopen(this.load() ?? first);
       await this.kick(true);
-      await this.callbacks;
+      await this.flushOutbox();
       return ok({ resumed: true });
     }
     const state = this.load() ?? first;
@@ -984,7 +1110,7 @@ export class RunSession {
     }
     this.wake(state);
     await this.kick(true);
-    await this.callbacks;
+    await this.flushOutbox();
     return ok({ resumed: true });
   }
 
@@ -1040,7 +1166,7 @@ export class RunSession {
       suspendReason: current.suspendReason ?? reason,
     }));
     // Evicted mid-suspend: the alarm runs it again.
-    await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    await this.armAlarm(Date.now() + TICK_MS);
     // Remote Control ends first (the login goes back to the vault; the
     // snapshot never holds credentials).
     await this.endRemoteControlFor("session-ended");
@@ -1087,9 +1213,9 @@ export class RunSession {
       this.wake(suspended);
       await this.kick(true);
     } else {
-      await this.ctx.storage.deleteAlarm();
+      await this.clearAlarm();
     }
-    await this.callbacks;
+    await this.flushOutbox();
   }
 
   /**
@@ -1251,7 +1377,7 @@ export class RunSession {
         startedAt: Date.now(),
       },
     }));
-    await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
+    await this.armAlarm(Date.now() + RC_TICK_MS);
     const work = this.launchRemoteControl(generation).finally(() => {
       if (this.rcStarting === work) {
         this.rcStarting = undefined;
@@ -1601,7 +1727,7 @@ export class RunSession {
    * the login written back to the vault whenever the CLI rotated it.
    */
   private async remoteControlTick(rc: RemoteControlState): Promise<void> {
-    await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
+    await this.armAlarm(Date.now() + RC_TICK_MS);
     if (rc.status === "ending") {
       // Evicted mid-shutdown: finish it.
       await (this.rcEnding ?? this.endRemoteControl("stopped"));
@@ -1785,7 +1911,7 @@ export class RunSession {
       ...(credentialsLost ? { credentialsLost } : {}),
     });
     await this.afterDrain();
-    await this.callbacks;
+    await this.flushOutbox();
   }
 
   /**
@@ -2028,6 +2154,25 @@ export class RunSession {
 
   /** Watchdog: lost turns, queued turns after eviction, idle suspend. */
   async alarm(): Promise<void> {
+    const firedAt = Date.now();
+    // Callbacks first: a retry that is due goes out before anything else.
+    await this.flushOutbox();
+    try {
+      await this.tick();
+    } finally {
+      // Every branch (halted ones too): a pending callback keeps an alarm.
+      const wake = this.outbox.wakeAt();
+      if (wake !== undefined) {
+        const current = await this.ctx.storage.getAlarm();
+        // None set, the one that just fired, or a later one: retry first.
+        if (current === null || current <= firedAt || current > wake) {
+          await this.ctx.storage.setAlarm(wake);
+        }
+      }
+    }
+  }
+
+  private async tick(): Promise<void> {
     const state = this.load();
     if (state?.status === "suspending") {
       // Still going, or the DO was evicted mid-suspend: (re)run it.
@@ -2045,7 +2190,7 @@ export class RunSession {
           await this.saveAndFree();
           this.post(state, { event: "stopped" });
         }
-        await this.ctx.storage.deleteAlarm();
+        await this.clearAlarm();
       }
       return;
     }
@@ -2054,13 +2199,17 @@ export class RunSession {
       return;
     }
     if (this.active) {
-      await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+      await this.armAlarm(Date.now() + TICK_MS);
+      this.heartbeat(state);
       return;
     }
     if (state.status === "running") {
-      // The DO lost the in-memory turn (eviction / restart). The CLI may
-      // still be running in the container; `failed` ends the session in
-      // Convex, so free everything now.
+      // The DO lost the in-memory turn (eviction / restart): continue it
+      // in a fresh container, twice at most in a row.
+      if (await this.recoverTurn(state)) {
+        return;
+      }
+      // `failed` ends the session in Convex, so free everything now.
       this.post(state, { event: "failed", error: "The turn was interrupted." });
       await this.halt();
       return;
@@ -2078,11 +2227,42 @@ export class RunSession {
   }
 
   /**
+   * A turn the DO lost (eviction, runtime restart): the workspace and the
+   * transcript are saved and the container freed (the old CLI may still
+   * run in it), then the turn continues from the front of the queue (the
+   * next `prepare` restores both). False once `MAX_TURN_RECOVERIES` turns
+   * in a row were lost: the caller fails the session.
+   */
+  private async recoverTurn(state: SessionState): Promise<boolean> {
+    const recoveries = state.recoveries ?? 0;
+    if (recoveries >= MAX_TURN_RECOVERIES) {
+      return false;
+    }
+    this.update((current) => ({ ...current, recoveries: recoveries + 1 }));
+    await this.saveAndFree();
+    const latest = this.load();
+    if (latest?.status !== "running" || this.active) {
+      return true; // Stopped or suspended meanwhile: that path owns it.
+    }
+    this.update((current) => {
+      const { inFlight, ...rest } = current;
+      return {
+        ...rest,
+        status: "idle",
+        queue: queueAfterInterruption(inFlight, current.queue),
+        lastActivityAt: Date.now(),
+      };
+    });
+    await this.kick();
+    return true;
+  }
+
+  /**
    * Starts draining the queue unless a drain is already running. `warm`:
    * with nothing queued, still bring the container back (resume).
    */
   private async kick(warm = false): Promise<void> {
-    await this.ctx.storage.setAlarm(Date.now() + TICK_MS);
+    await this.armAlarm(Date.now() + TICK_MS);
     if (this.active) {
       return;
     }
@@ -2149,14 +2329,14 @@ export class RunSession {
     }
     if (state.remoteControl) {
       // Queued turns wait for Remote Control to end; the alarm watches it.
-      await this.ctx.storage.setAlarm(Date.now() + RC_TICK_MS);
+      await this.armAlarm(Date.now() + RC_TICK_MS);
       return;
     }
     if (state.queue.length > 0) {
       await this.kick();
       return;
     }
-    await this.ctx.storage.setAlarm(state.lastActivityAt + IDLE_TIMEOUT_MS);
+    await this.armAlarm(state.lastActivityAt + IDLE_TIMEOUT_MS);
   }
 
   private async drain(signal: AbortSignal): Promise<void> {
@@ -2172,6 +2352,7 @@ export class RunSession {
       return;
     }
     const turn = state.turns + 1;
+    this.beatAt = Date.now();
     this.update((current) => ({
       ...current,
       queue: current.queue.slice(1),
@@ -2183,7 +2364,7 @@ export class RunSession {
     if (outcome !== "aborted") {
       // Reported (finished or failed): a suspend must not re-run it.
       this.update((current) => {
-        const { inFlight: _done, ...rest } = current;
+        const { inFlight: _done, recoveries: _recovered, ...rest } = current;
         return rest;
       });
     }
@@ -2212,7 +2393,7 @@ export class RunSession {
     });
     // Kept (best effort) so the failed session can be reopened.
     await this.saveAndFree();
-    await this.ctx.storage.deleteAlarm();
+    await this.clearAlarm();
   }
 
   /** One turn: setup if needed, the CLI exec, then commit + push. */
@@ -2283,6 +2464,7 @@ export class RunSession {
         text: clampHead(scrub(summary.finalText, secretList), MAX_MESSAGE_TEXT),
         ...git.result,
         ...(summary.costUsd === undefined ? {} : { costUsd: summary.costUsd }),
+        ...(summary.timedOut ? { cutOff: "timeout" as const } : {}),
       };
       const error = summary.error ?? git.error;
       // Only the CLI's own failure gets a code (never a git push error).
@@ -2790,7 +2972,7 @@ export class RunSession {
     secrets: RunSecrets,
     signal: AbortSignal,
     secretList: string[]
-  ): Promise<TurnSummary> {
+  ): Promise<TurnSummary & { timedOut: boolean }> {
     const container = getContainer(this.ctx);
     const state = this.load();
     if (!state) {
@@ -2817,7 +2999,7 @@ export class RunSession {
           items,
           ...(cliSessionId() ? { cliSessionId: cliSessionId() } : {}),
         });
-        await this.callbacks;
+        await this.flushOutbox();
       },
     });
     const add = (items: SessionItem[]): void =>
@@ -2900,6 +3082,7 @@ export class RunSession {
       ...rest,
       ...(costUsd === undefined ? {} : { costUsd }),
       error: turnError(summary, result),
+      timedOut: result.timedOut,
     };
   }
 
@@ -3031,7 +3214,10 @@ export class RunSession {
     });
   }
 
-  /** Queues one `kind: "run"` callback (in order, never throws). */
+  /**
+   * Queues one `kind: "run"` callback in the durable outbox (numbered,
+   * delivered in order, retried until Convex answers; never throws).
+   */
   private post(
     state: SessionState,
     body: Omit<RunCallback, "kind" | "organizationId" | "userId" | "sessionId">
@@ -3041,19 +3227,35 @@ export class RunSession {
       organizationId: state.organizationId,
       userId: state.userId,
       sessionId: state.sessionId,
+      turn: state.turns,
       ...(state.cliSessionId && !body.cliSessionId
         ? { cliSessionId: state.cliSessionId }
         : {}),
       ...body,
     });
-    const config = {
-      siteUrl: this.env.CONVEX_SITE_URL,
-      secret: this.env.SERVICE_SECRET,
-    };
-    const label = `run ${state.sessionId} (${body.event})`;
-    this.callbacks = this.callbacks.then(() =>
-      postCallback(config, payload, label)
-    );
+    this.outbox.enqueue(payload, {
+      terminal: isTerminalRunEvent(body.event),
+      turn: state.turns,
+    });
+    // The delivery `enqueue` started keeps the DO up until it settles.
+    this.ctx.waitUntil(this.outbox.drain());
+  }
+
+  /** While a turn runs: an empty `items` batch every 5 minutes. */
+  private heartbeat(state: SessionState): void {
+    if (state.status !== "running") {
+      return;
+    }
+    const now = Date.now();
+    if (this.beatAt === 0) {
+      this.beatAt = now; // A turn this instance didn't start: count from here.
+      return;
+    }
+    if (now - this.beatAt < HEARTBEAT_MS) {
+      return;
+    }
+    this.beatAt = now;
+    this.post(state, { event: "items", items: [] });
   }
 
   private async destroyContainer(): Promise<void> {

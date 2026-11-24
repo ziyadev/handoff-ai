@@ -25,6 +25,8 @@ import type {
   RunMessageInput,
   RunResumeInput,
   RunStartInput,
+  RunStatusInput,
+  RunStatusReply,
   RunStopInput,
   RunSuspendInput,
 } from "./run-spec.ts";
@@ -64,6 +66,11 @@ export class TaskRunner extends DurableObject<Env> {
   /** `POST /run/stop`: kills the running turn and ends the session. */
   runStop(input: RunStopInput): Promise<Result<{ stopped: boolean }>> {
     return this.session.stop(input);
+  }
+
+  /** `POST /run/status`: the session's state and callback outbox. */
+  runStatus(input: RunStatusInput): Promise<Result<RunStatusReply>> {
+    return this.session.status(input);
   }
 
   /** `POST /run/suspend`: returns at once; snapshots and frees the container in the background. */

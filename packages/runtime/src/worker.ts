@@ -31,6 +31,7 @@ import {
   parseRunMessage,
   parseRunResume,
   parseRunStart,
+  parseRunStatus,
   parseRunStop,
   parseRunSuspend,
   RUN_CAPABILITIES,
@@ -329,7 +330,7 @@ const remoteControlRun = async (
   return notFound();
 };
 
-/** POST /run/start | /message | /stop | /suspend | /resume (docs/threads-runtime-design.md). */
+/** POST /run/start | /message | /stop | /status | /suspend | /resume (docs/threads-runtime-design.md). */
 const run = async (
   request: Request,
   env: Env,
@@ -367,6 +368,14 @@ const run = async (
     }
     const runner = env.RUNNER.getByName(body.value.runnerName);
     return respond(await runner.runStop(body.value));
+  }
+  if (action === "status") {
+    const body = parseRunStatus(json);
+    if (!body.ok) {
+      return badRequest(body.message);
+    }
+    const runner = env.RUNNER.getByName(body.value.runnerName);
+    return respond(await runner.runStatus(body.value));
   }
   if (action === "suspend") {
     const body = parseRunSuspend(json);
