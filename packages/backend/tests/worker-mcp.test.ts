@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Id } from "../convex/_generated/dataModel";
 import { resolveWorkerMcpUrl } from "../convex/apiTokenModel";
+import { WORKER_TOOL_NAMES, WORKER_TOOLS } from "../convex/handoffTools/worker";
 import { authExpiredError } from "../convex/integrationTokens";
 import type { McpTarget } from "../convex/workerMcp";
 import { buildWorkerMcp, mcpPromptLine, toolAccess } from "../convex/workerMcp";
@@ -231,5 +232,30 @@ describe("worker /mcp URL", () => {
         siteUrl: "http://convex.internal:3211",
       })
     ).toBeNull();
+  });
+});
+
+describe("PR feedback worker tools", () => {
+  test("are listed for the handoff server, read tools are read-only", () => {
+    expect(WORKER_TOOL_NAMES).toEqual(
+      expect.arrayContaining([
+        "get_pr_feedback",
+        "get_ci_failures",
+        "submit_review",
+      ])
+    );
+    const kinds = Object.fromEntries(
+      WORKER_TOOLS.map((tool) => [tool.name, tool.kind])
+    );
+    expect(kinds.get_pr_feedback).toBe("read");
+    expect(kinds.get_ci_failures).toBe("read");
+    expect(kinds.submit_review).toBe("write");
+  });
+
+  test("take no session id as input", () => {
+    for (const name of ["get_pr_feedback", "get_ci_failures"]) {
+      const tool = WORKER_TOOLS.find((item) => item.name === name);
+      expect(Object.keys(tool?.input.shape ?? {})).toEqual([]);
+    }
   });
 });

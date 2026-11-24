@@ -8,7 +8,8 @@
  * the Convex deployment of packages/backend. Secrets are never printed, except
  * with --print (which exists for production deployments).
  *
- * The App webhook (POST <public-url>/signals/github, events `workflow_run`, `check_suite`, `pull_request` and
+ * The App webhook (POST <public-url>/signals/github, events `workflow_run`, `check_suite`, `check_run`, `pull_request`,
+ * `pull_request_review`, `pull_request_review_comment`, `issue_comment` and
  * `issues`) feeds signals. GitHub can't reach localhost, so it is only
  * activated with --public-url (e.g. the `bun run dev --tunnel` URL); its
  * secret becomes GITHUB_APP_WEBHOOK_SECRET. `--update-webhook` re-points an
@@ -39,6 +40,17 @@ const JWT_TTL_SECONDS = 9 * 60;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 const ESCAPED_NEWLINE = /\\n/gu;
 
+const REQUIRED_EVENTS = [
+  "workflow_run",
+  "issues",
+  "check_suite",
+  "check_run",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "issue_comment",
+] as const;
+
 const HELP = `Create a GitHub App via the App Manifest flow and store its credentials
 as Convex env vars (GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID,
 GITHUB_APP_CLIENT_SECRET, GITHUB_APP_PRIVATE_KEY).
@@ -53,11 +65,14 @@ Options:
   --public-url <url>
                     Public origin GitHub can reach (e.g. the URL printed by
                     \`bun run dev --tunnel\`). Activates the App webhook at
-                    <public-url>${WEBHOOK_PATH} (events workflow_run, issues, check_suite, pull_request).
+                    <public-url>${WEBHOOK_PATH} (events workflow_run, issues, check_suite, check_run, pull_request, pull_request_review, pull_request_review_comment, issue_comment).
                     Without it the webhook is created inactive
   --update-webhook  Don't create an app: point the existing App's webhook
                     (GITHUB_APP_ID / _PRIVATE_KEY on Convex) at --public-url
                     and set GITHUB_APP_WEBHOOK_SECRET if missing
+  --check           Don't create an app: read the existing App's event
+                    subscriptions (GITHUB_APP_ID / _PRIVATE_KEY on Convex)
+                    and say which of the needed events are missing
   --name <name>     App name (globally unique). Default "Handoff AI (dev xxxx)"
   --print           Print "bunx convex env set" commands instead of setting
                     the vars (for production). WARNING: prints secrets
@@ -66,6 +81,7 @@ Options:
 The flow times out after 10 minutes.`;
 
 interface Options {
+  check: boolean;
   convexSiteUrl: string;
   name: string;
   org?: string;
@@ -105,6 +121,7 @@ const parseOptions = (): Options | null => {
   const { values } = parseArgs({
     args: argv.slice(2),
     options: {
+      check: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       name: { type: "string" },
       org: { type: "string" },
@@ -132,11 +149,13 @@ const parseOptions = (): Options | null => {
       `--public-url must be a public https origin GitHub can reach, got "${publicUrl}"`
     );
   }
+  const check = values.check ?? false;
   const updateWebhook = values["update-webhook"] ?? false;
   if (updateWebhook && publicUrl === undefined) {
     fail("--update-webhook needs --public-url");
   }
   return {
+    check,
     convexSiteUrl: normalizeUrl(
       "--site-url",
       values["site-url"] ?? DEFAULT_CONVEX_SITE_URL
@@ -189,7 +208,9 @@ export const buildManifest = (
   },
   // check_suite + pull_request route CI and PR state back to threads
   // (docs/threads-runtime-design.md, "GitHub").
-  default_events: ["workflow_run", "issues", "check_suite", "pull_request"],
+  // The review events carry human feedback on a worker's PR into the thread
+  // (convex/prFeedback.ts); check_run adds per-check detail for CI failures.
+  default_events: [...REQUIRED_EVENTS],
 });
 
 const escapeHtml = (value: string): string =>
@@ -490,6 +511,49 @@ const updateWebhook = async (publicUrl: string): Promise<void> => {
   );
 };
 
+/** --check: which of the events Handoff needs the existing App isn't subscribed to. */
+const checkEvents = async (): Promise<void> => {
+  const [appId, privateKey] = await Promise.all([
+    runConvexEnvGet("GITHUB_APP_ID"),
+    runConvexEnvGet("GITHUB_APP_PRIVATE_KEY"),
+  ]);
+  if (!(appId && privateKey)) {
+    return fail(
+      "GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY aren't set on the Convex deployment. Run `bun run setup:github-app` first."
+    );
+  }
+  const response = await fetch(`${GITHUB_API}/app`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${appJwt(appId, privateKey)}`,
+      "user-agent": "handoff-setup-github-app",
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!response.ok) {
+    return fail(`GitHub rejected the App lookup (HTTP ${response.status}).`);
+  }
+  const body: unknown = await response.json();
+  const events =
+    typeof body === "object" &&
+    body !== null &&
+    "events" in body &&
+    Array.isArray(body.events)
+      ? body.events.map(String)
+      : [];
+  const missing = REQUIRED_EVENTS.filter((event) => !events.includes(event));
+  if (missing.length === 0) {
+    console.log("The App is subscribed to every event Handoff needs.");
+    return;
+  }
+  console.log(`The App is missing these events: ${missing.join(", ")}`);
+  console.log(
+    "Add them in GitHub: Settings > Developer settings > GitHub Apps > your app > Permissions & events > Subscribe to events.\n" +
+      "Re-running the manifest flow does not change an existing App's events, so this is a manual step. " +
+      "Review events also need the Pull requests permission (already granted) and installations must accept any new permission."
+  );
+};
+
 /** Single-quote a value for a POSIX shell. */
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", `'\\''`)}'`;
@@ -517,6 +581,10 @@ const main = async (): Promise<void> => {
     return;
   }
 
+  if (options.check) {
+    await checkEvents();
+    return;
+  }
   if (options.updateWebhook && options.publicUrl) {
     await updateWebhook(options.publicUrl);
     return;

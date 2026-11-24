@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { internal } from "../_generated/api";
+import { workerFeedbackText } from "../prFeedback";
 import {
   FINDING_DETAIL_MAX,
   FINDING_REF_MAX,
@@ -88,10 +89,37 @@ const askInput = z.object({
     .describe("One clear question the orchestrator can answer."),
 });
 
+const REVIEW_COMMENTS_MAX = 20;
+
+const submitReviewInput = z.object({
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4000)
+    .describe("The review's overall verdict and main points."),
+  comments: z
+    .array(
+      z.object({
+        path: z.string().trim().min(1).max(500),
+        line: z.number().int().min(1),
+        body: z.string().trim().min(1).max(2000),
+      })
+    )
+    .max(REVIEW_COMMENTS_MAX)
+    .optional()
+    .describe(
+      `Inline comments on the PR's diff (file path and line on the new side), at most ${REVIEW_COMMENTS_MAX}.`
+    ),
+});
+
+const noInput = z.object({});
+
 const workerTool = <I extends ToolInput>(spec: {
   description: string;
   handler: AnyHandoffTool["handler"];
   input: I;
+  kind?: "read" | "write";
   name: string;
   title: string;
 }): AnyHandoffTool => ({
@@ -100,9 +128,9 @@ const workerTool = <I extends ToolInput>(spec: {
   title: spec.title,
   description: spec.description,
   input: spec.input,
-  kind: "write",
+  kind: spec.kind ?? "write",
   annotations: {
-    readOnlyHint: false,
+    readOnlyHint: spec.kind === "read",
     destructiveHint: false,
     idempotentHint: false,
     openWorldHint: false,
@@ -169,10 +197,71 @@ export const askOrchestrator: AnyHandoffTool = workerTool({
   },
 });
 
+const NO_CI_FAILURES = "No CI failure detail recorded yet.";
+
+const workerActorOf = (actor: Parameters<AnyHandoffTool["handler"]>[1]) => {
+  if (actor.kind !== "worker") {
+    throw new Error("Only a worker session can do that.");
+  }
+  return actor;
+};
+
+export const getPrFeedback: AnyHandoffTool = workerTool({
+  name: "get_pr_feedback",
+  title: "Read PR review feedback",
+  description:
+    "Read the review comments people left on your pull request (or the one you review), with full text. Call it when told review feedback arrived, then address every point.",
+  input: noInput,
+  kind: "read",
+  handler: async (ctx, actor) => {
+    const result = await ctx.runQuery(internal.prFeedback.sessionFeedback, {
+      actor,
+    });
+    return workerFeedbackText(result);
+  },
+});
+
+export const getCiFailures: AnyHandoffTool = workerTool({
+  name: "get_ci_failures",
+  title: "Read CI failure details",
+  description:
+    "Read why CI failed on your branch: failed check summaries and log tails. Call it before fixing a red check.",
+  input: noInput,
+  kind: "read",
+  handler: async (ctx, actor) => {
+    const failures = await ctx.runAction(
+      internal.githubChecks.failuresForSession,
+      { sessionId: workerActorOf(actor).sessionId }
+    );
+    return failures.length === 0 ? NO_CI_FAILURES : failures;
+  },
+});
+
+export const submitReview: AnyHandoffTool = workerTool({
+  name: "submit_review",
+  title: "Post a review on the PR",
+  description:
+    "Post your review of the pull request on GitHub: a summary and inline comments (as a comment review; it can't approve or request changes). Call it once, then report_result.",
+  input: submitReviewInput,
+  handler: async (ctx, actor, raw) => {
+    const input = parseToolInput(submitReview, raw) as z.output<
+      typeof submitReviewInput
+    >;
+    return await ctx.runMutation(internal.prFeedback.submitReview, {
+      actor,
+      summary: input.summary,
+      comments: input.comments ?? [],
+    });
+  },
+});
+
 export const WORKER_TOOLS: readonly AnyHandoffTool[] = [
   reportResult,
   postProgress,
   askOrchestrator,
+  getPrFeedback,
+  getCiFailures,
+  submitReview,
 ];
 
 export const WORKER_TOOL_NAMES = WORKER_TOOLS.map((tool) => tool.name);

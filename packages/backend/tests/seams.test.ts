@@ -113,7 +113,9 @@ describe("orchestrator tool builders", () => {
     const ctx = {} as never;
     const bridge = {} as never;
     expect(buildCiTools(ctx, bridge)).toEqual({});
-    expect(buildReviewTools(ctx, bridge)).toEqual({});
+    expect(Object.keys(buildReviewTools(ctx, bridge))).toEqual([
+      "read_pr_feedback",
+    ]);
     expect(buildGitTools(ctx, bridge)).toEqual({});
     expect(buildInspectTools(ctx, bridge)).toEqual({});
   });

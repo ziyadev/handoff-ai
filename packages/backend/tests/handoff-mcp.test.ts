@@ -422,6 +422,9 @@ describe("/mcp endpoint", () => {
       "report_result",
       "post_progress",
       "ask_orchestrator",
+      "get_pr_feedback",
+      "get_ci_failures",
+      "submit_review",
       "threads_search",
       "threads_read",
     ]);
