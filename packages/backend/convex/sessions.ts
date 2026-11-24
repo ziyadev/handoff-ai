@@ -39,6 +39,7 @@ import type {
 } from "./runProtocol";
 import { runEventArgs } from "./runProtocol";
 import schema from "./schema";
+import { onUsageLimit, release } from "./sessionCapacity";
 import {
   requireSession,
   requireSessionDriver,
@@ -1010,6 +1011,10 @@ const blockFailedSession = async (
     updatedAt: now,
     endedAt: now,
   });
+  await release(ctx, session);
+  if (failure.code === "usage_limit") {
+    await onUsageLimit(ctx, session, failure.resetsAt);
+  }
   if (session.runnerName && session.runAsUserId) {
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,
@@ -1096,6 +1101,7 @@ export const failSession = async (
     updatedAt: now,
     endedAt: now,
   });
+  await release(ctx, session);
   if (session.runnerName && session.runAsUserId) {
     // The runtime frees the container and drops any suspend snapshot.
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
@@ -1522,6 +1528,7 @@ const finishTurn = async (
     branch,
     updatedAt: Date.now(),
   });
+  await release(ctx, session);
   const deltaUsd = result.costUsd ?? 0;
   const costs = { thread: thread.costUsd, session: session.costUsd };
   await addCost(ctx, thread, deltaUsd, { agent, session });
@@ -1629,6 +1636,7 @@ const applyStopped = async (ctx: MutationCtx, run: RunContext) => {
     updatedAt: now,
     endedAt: now,
   });
+  await release(ctx, run.session);
   if (run.agent && run.agent.status !== "error") {
     await setAgentStatus(ctx, run.agent, "done", "Stopped");
   }
@@ -1650,6 +1658,7 @@ const applySuspended = async (ctx: MutationCtx, run: RunContext) => {
     snapshotSavedAt: run.event.snapshotSavedAt,
     updatedAt: now,
   });
+  await release(ctx, session);
 };
 
 /** The runtime woke the session (resume or a message): idle until a turn. */

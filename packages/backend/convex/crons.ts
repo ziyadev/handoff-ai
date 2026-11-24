@@ -32,6 +32,38 @@ crons.interval(
 // run retention (routines.ts sweep).
 crons.interval("schedule sweep", { minutes: 10 }, internal.routines.sweep, {});
 
+// Sessions whose run went quiet or unreachable (sessionWatchdog.ts).
+crons.interval(
+  "session watchdog",
+  { minutes: 2 },
+  internal.sessionWatchdog.sweep,
+  {}
+);
+
+// Open threads that stopped making progress (threadStall.ts).
+crons.interval(
+  "thread stall sweep",
+  { minutes: 15 },
+  internal.threadStall.sweep,
+  {}
+);
+
+// Queued sessions waiting for a run slot (sessionCapacity.ts).
+crons.interval(
+  "capacity drain",
+  { minutes: 1 },
+  internal.sessionCapacity.drain,
+  {}
+);
+
+// Watched PRs polled for review feedback (prFeedback.ts).
+crons.interval(
+  "pr feedback sweep",
+  { minutes: 5 },
+  internal.prFeedback.sweep,
+  {}
+);
+
 // Daily inbox digest email for users who turned it on (inboxDigest.ts).
 crons.cron("inbox digest", DIGEST_CRON, internal.inboxDigest.sendDigests, {});
 

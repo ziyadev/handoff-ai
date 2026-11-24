@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { env, internalMutation, internalQuery } from "./_generated/server";
 import { decryptSecret, randomToken } from "./integrationCrypto";
+import { routeFeedback } from "./prFeedback";
 import { rateLimiter } from "./ratelimits";
 import { decide } from "./signalMatch";
 import type {
@@ -560,13 +561,18 @@ const routeCiToThreads = async (
   payload: unknown
 ) => {
   const event = parseCiEvent(eventName, payload);
-  if (!event) {
-    return;
+  if (event) {
+    try {
+      await ctx.runMutation(internal.threadCi.onGithubEvent, { event });
+    } catch (error) {
+      console.warn("signals: thread CI routing failed", error);
+    }
   }
+  // PR reviews and comments for watched PRs (prFeedback.ts).
   try {
-    await ctx.runMutation(internal.threadCi.onGithubEvent, { event });
+    await routeFeedback(ctx, eventName, payload);
   } catch (error) {
-    console.warn("signals: thread CI routing failed", error);
+    console.warn("signals: PR feedback routing failed", error);
   }
 };
 

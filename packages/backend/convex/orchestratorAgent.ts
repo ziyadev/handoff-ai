@@ -7,7 +7,9 @@ import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import { withAttachments } from "./attachments";
+import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
+import { buildGitTools } from "./orchestratorGitTools";
 import type { HandoffAccess } from "./orchestratorHandoff";
 import type { HistoryStats } from "./orchestratorHistory";
 import {
@@ -23,6 +25,7 @@ import {
   refuseInvalidToolCall,
   turnUsage,
 } from "./orchestratorHistory";
+import { buildInspectTools } from "./orchestratorInspectTools";
 import {
   createDraftCapture,
   createDraftReporter,
@@ -54,6 +57,7 @@ import {
   formatEvents,
   turnStateMessage,
 } from "./orchestratorPrompt";
+import { buildReviewTools } from "./orchestratorReviewTools";
 import type { ToolScope } from "./orchestratorTools";
 import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
@@ -569,6 +573,10 @@ const buildTurnTools = async (
       ...mcp.tools,
       ...buildOrchestratorTools(ctx, scope),
       ...buildMergeTools(ctx, bridge),
+      ...buildCiTools(ctx, bridge),
+      ...buildReviewTools(ctx, bridge),
+      ...buildGitTools(ctx, bridge),
+      ...buildInspectTools(ctx, bridge),
       ...planning,
     }),
   };

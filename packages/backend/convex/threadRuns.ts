@@ -42,12 +42,17 @@ import type { SeedItem } from "./historySeed";
 import { buildHistorySeed } from "./historySeed";
 import { resolveConnectionRows } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
+import { watchPr } from "./prFeedback";
+import { secretsForRole } from "./repoSecretScope";
 import {
   blockSession,
   findHarnessConnection,
   loadSessionRunAs,
   runAsUsable,
 } from "./runAs";
+import { originalRequestFor } from "./sessionBrief";
+import { admit } from "./sessionCapacity";
+import { runRepoFor } from "./sessionGit";
 import { endRemoteControl, failSession } from "./sessions";
 import {
   patchPrActivity,
@@ -152,6 +157,10 @@ const runTargetValidator = v.object({
     installationId: v.number(),
     snapshotKey: v.optional(v.string()),
     secrets: v.array(v.object({ name: v.string(), valueEnc: v.string() })),
+    /** Ref a new work branch starts from (sessionGit.runRepoFor). */
+    startRef: v.optional(v.string()),
+    /** Extra refs the runtime fetches before the turn. */
+    fetchRefs: v.optional(v.array(v.string())),
   }),
 });
 type RunTarget = typeof runTargetValidator.type;
@@ -199,14 +208,25 @@ const loadTarget = async (
     organizationId: session.organizationId,
     harnessId,
   });
-  const secrets = await ctx.db
+  const allSecrets = await ctx.db
     .query("repositorySecrets")
     .withIndex("by_repositoryId_and_name", (q) =>
       q.eq("repositoryId", repository._id)
     )
     .take(MAX_SECRETS);
-  const branch =
-    session.branch ?? `handoff/hnd-${thread.number}-${session.agentKey}`;
+  const secrets = secretsForRole(allSecrets, role.permission);
+  const runRepo = await runRepoFor(ctx, { session, thread, repository });
+  const branch = runRepo.workBranch;
+  const harnessPrompt = buildHarnessPrompt({
+    instructions: role.instructions,
+    key: session.agentKey,
+    threadKey: threadKey(thread.number),
+    threadTitle: thread.title,
+    repoFullName: repository.fullName,
+    branch,
+    task: session.task,
+  });
+  const originalRequest = await originalRequestFor(ctx, thread);
   return {
     organizationId: session.organizationId,
     runAsUserId,
@@ -226,23 +246,21 @@ const loadTarget = async (
     workerPermissionMode: workerPermissionMode(
       await threadPermissionOf(ctx, thread)
     ),
-    prompt: buildHarnessPrompt({
-      instructions: role.instructions,
-      key: session.agentKey,
-      threadKey: threadKey(thread.number),
-      threadTitle: thread.title,
-      repoFullName: repository.fullName,
-      branch,
-      task: session.task,
-    }),
+    prompt: originalRequest
+      ? `${harnessPrompt}\n\n${originalRequest}`
+      : harnessPrompt,
     repo: {
       fullName: repository.fullName,
       cloneUrl: repository.cloneUrl,
-      defaultBranch: repository.defaultBranch,
+      defaultBranch: runRepo.branch,
       githubRepoId: repository.githubRepoId,
       installationId: installation.installationId,
       snapshotKey: repository.snapshot?.snapshotKey,
       secrets: secrets.map(({ name, valueEnc }) => ({ name, valueEnc })),
+      ...(runRepo.startRef === undefined ? {} : { startRef: runRepo.startRef }),
+      ...(runRepo.fetchRefs === undefined
+        ? {}
+        : { fetchRefs: runRepo.fetchRefs }),
     },
   };
 };
@@ -323,6 +341,9 @@ export const claimRun = internalMutation({
       await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
         sessionId,
       });
+      return false;
+    }
+    if ((await admit(ctx, session)) === "queued") {
       return false;
     }
     await ctx.db.patch("sessions", sessionId, {
@@ -474,6 +495,12 @@ export const startSessionRun = internalAction({
           cloneUrl: target.repo.cloneUrl,
           branch: target.repo.defaultBranch,
           workBranch: target.branch,
+          ...(target.repo.startRef === undefined
+            ? {}
+            : { startRef: target.repo.startRef }),
+          ...(target.repo.fetchRefs === undefined
+            ? {}
+            : { fetchRefs: target.repo.fetchRefs }),
         },
         snapshotKey: target.repo.snapshotKey,
         gitToken,
@@ -1329,6 +1356,8 @@ const recordPr = async (
   const fresh = await ctx.db.get("sessions", session._id);
   if (fresh) {
     await scheduleCiPoll(ctx, fresh);
+    // Review feedback on the PR (prFeedback.ts).
+    await watchPr(ctx, fresh);
   }
 };
 
