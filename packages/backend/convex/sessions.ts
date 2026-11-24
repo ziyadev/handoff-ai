@@ -62,6 +62,7 @@ import {
 } from "./threadCore";
 import type { Fact, SessionItemInput } from "./threadModel";
 import {
+  CLOSED_THREAD_STATUSES,
   clampSummary,
   clipLine,
   HUMAN_MESSAGE_MAX,
@@ -886,6 +887,49 @@ export const resume = mutation({
       actorId: userKey(actor.userId),
       kind: "status",
       text: `resumed @${session.agentKey}'s session`,
+    });
+    return null;
+  },
+});
+
+const USAGE_LIMIT_RESUME_TEXT =
+  "The usage limit has reset. Check `git status` and `git log` to see what you already did, then continue the task from where you stopped.";
+
+/**
+ * Restarts a session the usage limit stopped, once the limit reset
+ * (scheduled by sessionCapacity.resumeAfterLimit / resumeNext; lives here
+ * because it reopens the session). A session restarted or replaced since,
+ * or on a closed thread, is left alone; one that can't be reopened gets a
+ * status event instead.
+ */
+export const restartAfterUsageLimit = internalMutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    if (session?.state !== "failed" || session.errorCode !== "usage_limit") {
+      return null;
+    }
+    const thread = await ctx.db.get("threads", session.threadId);
+    if (!thread || CLOSED_THREAD_STATUSES.has(thread.status)) {
+      return null;
+    }
+    let reopened: Doc<"sessions">;
+    try {
+      reopened = await reopenSession(ctx, session, thread, {
+        kind: "system",
+        label: "usage limit reset",
+      });
+    } catch {
+      await postEvent(ctx, thread, {
+        kind: "status",
+        text: `couldn't restart @${session.agentKey} after the usage limit reset; delegate again`,
+      });
+      return null;
+    }
+    await forwardToSession(ctx, reopened, {
+      authorKey: "handoff",
+      text: USAGE_LIMIT_RESUME_TEXT,
     });
     return null;
   },

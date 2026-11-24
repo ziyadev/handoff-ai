@@ -1,39 +1,557 @@
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import { harnessIdValidator } from "./harnessProtocol";
+import { postEvent, sessionAgent, setAgentStatus } from "./threadCore";
+import { CLOSED_THREAD_STATUSES } from "./threadModel";
 
-// Run slots per workspace and harness (harnessCapacity): `admit` decides
-// whether a starting session runs now or queues (concurrency cap, usage
-// limit), `release` frees its slot, `onUsageLimit` backs the harness off
-// until the limit resets, and `drain` (cron, every minute) starts queued
-// sessions. Stub: filled in by workstream E; today every session runs.
+// Run slots per workspace and harness (harnessCapacity): every worker
+// session of a workspace runs on one subscription. `admit` decides whether
+// a starting session runs now or queues (concurrency cap, usage limit),
+// `release` frees its slot, `onUsageLimit` backs the harness off until the
+// limit resets (then `resumeAfterLimit` restarts the sessions it stopped),
+// and `drain` (cron, every minute) starts queued sessions and fails ones
+// that waited too long.
+//
+// A session holds a slot while `running`, or while `starting` and not
+// queued once it was claimed (`runAsUserId`) or picked by `drainOrg` (it
+// keeps `queueReason` until `admit` lets it run). Follow-up turns to an
+// idle session are not gated.
 
-/** Whether a session about to start may run now; today always `"run"`. */
+type HarnessId = Doc<"sessions">["harnessId"];
+type QueueReason = NonNullable<Doc<"sessions">["queueReason"]>;
+
+/** Concurrent runs per workspace and harness unless the row overrides it. */
+export const DEFAULT_MAX_CONCURRENT = 4;
+/** Sessions read per state when counting active runs. */
+const STATE_SCAN = 50;
+/** `starting` sessions read when draining a workspace's queue. */
+const QUEUE_SCAN = 200;
+/** `starting` sessions read by the cron. */
+const DRAIN_SCAN = 200;
+/** A queued session is failed after waiting this long. */
+export const QUEUE_MAX_WAIT_MS = 6 * 60 * 60_000;
+const QUEUE_GAVE_UP = "Waited 6 hours in the queue and never started.";
+/** Back-off when the limit's reset time is unknown, per probe attempt. */
+export const LIMIT_BACKOFF_MS = [30, 60, 120, 300].map(
+  (minutes) => minutes * 60_000
+);
+/** Resume this long after the reset, so the plan is really usable again. */
+const RESUME_GRACE_MS = 60_000;
+/** Gap between restarted sessions after the canary. */
+export const RESUME_STAGGER_MS = 20_000;
+/** Failed sessions read when looking for ones to restart. */
+const RESUME_SCAN = 100;
+/** Sessions restarted after the canary. */
+const RESUME_MAX_REST = 20;
+/** Sibling sessions read to find an agent's newest session. */
+const SIBLING_SCAN = 50;
+const capacityRow = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId
+): Promise<Doc<"harnessCapacity"> | null> =>
+  await ctx.db
+    .query("harnessCapacity")
+    .withIndex("by_organizationId_and_harnessId", (q) =>
+      q.eq("organizationId", organizationId).eq("harnessId", harnessId)
+    )
+    .first();
+
+const maxConcurrentOf = (row: Doc<"harnessCapacity"> | null): number => {
+  const configured = row?.maxConcurrent;
+  if (configured === undefined || !Number.isFinite(configured)) {
+    return DEFAULT_MAX_CONCURRENT;
+  }
+  return Math.max(1, Math.floor(configured));
+};
+
+const isLimited = (row: Doc<"harnessCapacity"> | null, now: number) =>
+  row?.limitedUntil !== undefined && row.limitedUntil > now;
+
+const sessionsIn = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  state: "running" | "starting",
+  limit: number
+): Promise<Doc<"sessions">[]> =>
+  await ctx.db
+    .query("sessions")
+    .withIndex("by_organizationId_and_state_and_startedAt", (q) =>
+      q.eq("organizationId", organizationId).eq("state", state)
+    )
+    .take(limit);
+
+/** A `starting` session that holds (or was given) a run slot. */
+const holdsSlot = (session: Doc<"sessions">) =>
+  session.state === "starting" &&
+  session.queuedAt === undefined &&
+  (session.runAsUserId !== undefined || session.queueReason !== undefined);
+
+const isQueued = (session: Doc<"sessions">) =>
+  session.state === "starting" && session.queuedAt !== undefined;
+
+/** Runs of the workspace's harness that occupy a slot, except `exceptId`. */
+const activeCount = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId,
+  exceptId?: Id<"sessions">
+): Promise<number> => {
+  const running = await sessionsIn(ctx, organizationId, "running", STATE_SCAN);
+  const starting = await sessionsIn(
+    ctx,
+    organizationId,
+    "starting",
+    STATE_SCAN
+  );
+  const counted = (session: Doc<"sessions">) =>
+    session.harnessId === harnessId && session._id !== exceptId;
+  return (
+    running.filter(counted).length +
+    starting.filter((session) => counted(session) && holdsSlot(session)).length
+  );
+};
+
+const queuedAheadOf = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<number> => {
+  const starting = await sessionsIn(
+    ctx,
+    session.organizationId,
+    "starting",
+    QUEUE_SCAN
+  );
+  return starting.filter(
+    (other) =>
+      other._id !== session._id &&
+      other.harnessId === session.harnessId &&
+      isQueued(other)
+  ).length;
+};
+
+const queuedText = (reason: QueueReason, ahead: number) => {
+  if (reason === "usage_limit") {
+    return "Queued until the usage limit resets";
+  }
+  return `Queued: ${ahead} ${ahead === 1 ? "run" : "runs"} ahead on this workspace's plan`;
+};
+
+/** Puts a session in the queue; its agent and thread hear about it once. */
+const enqueue = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  reason: QueueReason,
+  active: number
+) => {
+  const now = Date.now();
+  const announced =
+    session.queuedAt !== undefined || session.queueReason !== undefined;
+  await ctx.db.patch("sessions", session._id, {
+    queuedAt: session.queuedAt ?? now,
+    queueReason: reason,
+    updatedAt: now,
+  });
+  if (announced) {
+    return;
+  }
+  const text = queuedText(reason, active + (await queuedAheadOf(ctx, session)));
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    await setAgentStatus(ctx, agent, "working", text);
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (thread) {
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "status",
+      text,
+    });
+  }
+};
+
+/**
+ * Whether a session about to start may run now: `"queued"` while the
+ * harness is past its usage limit or the workspace already runs its cap.
+ * Idempotent per session: a session that already holds a slot (a retried
+ * start) runs without taking a second one.
+ */
 export const admit = async (
-  _ctx: MutationCtx,
-  _session: Doc<"sessions">
-): Promise<"run" | "queued"> => await Promise.resolve("run");
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<"run" | "queued"> => {
+  const now = Date.now();
+  const row = await capacityRow(ctx, session.organizationId, session.harnessId);
+  if (isLimited(row, now)) {
+    await enqueue(ctx, session, "usage_limit", 0);
+    return "queued";
+  }
+  const claimed =
+    session.queuedAt === undefined && session.runAsUserId !== undefined;
+  const active = claimed
+    ? 0
+    : await activeCount(
+        ctx,
+        session.organizationId,
+        session.harnessId,
+        session._id
+      );
+  if (active >= maxConcurrentOf(row)) {
+    await enqueue(ctx, session, "concurrency", active);
+    return "queued";
+  }
+  if (session.queuedAt !== undefined || session.queueReason !== undefined) {
+    await ctx.db.patch("sessions", session._id, {
+      queuedAt: undefined,
+      queueReason: undefined,
+      updatedAt: now,
+    });
+  }
+  return "run";
+};
 
 /** The session no longer occupies a run slot (idle, failed, stopped, suspended). */
 export const release = async (
-  _ctx: MutationCtx,
-  _session: Doc<"sessions">
+  ctx: MutationCtx,
+  session: Doc<"sessions">
 ): Promise<void> => {
-  await Promise.resolve();
+  await ctx.scheduler.runAfter(0, internal.sessionCapacity.drainOrg, {
+    organizationId: session.organizationId,
+    harnessId: session.harnessId,
+  });
 };
 
-/** The harness hit its plan's usage limit (resets at `resetsAt`, when known). */
+/**
+ * The harness hit its plan's usage limit (resets at `resetsAt`, when
+ * known): no new runs until then, and the stopped sessions restart after
+ * it (resumeAfterLimit). Without a reset time the back-off grows with each
+ * probe that hits the limit again. Hits while already limited keep the
+ * current time unless they bring a reset time.
+ */
 export const onUsageLimit = async (
-  _ctx: MutationCtx,
-  _session: Doc<"sessions">,
-  _resetsAt: number | undefined
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  resetsAt: number | undefined
 ): Promise<void> => {
-  await Promise.resolve();
+  const now = Date.now();
+  const { organizationId, harnessId } = session;
+  const row = await capacityRow(ctx, organizationId, harnessId);
+  const probeAttempt = row?.probeAttempt ?? 0;
+  const current = row?.limitedUntil;
+  let limitedUntil: number;
+  let nextProbe = probeAttempt;
+  if (resetsAt !== undefined && resetsAt > now) {
+    limitedUntil = resetsAt;
+  } else if (current !== undefined && current > now) {
+    limitedUntil = current;
+  } else {
+    const step = Math.min(probeAttempt, LIMIT_BACKOFF_MS.length - 1);
+    limitedUntil = now + (LIMIT_BACKOFF_MS[step] ?? 0);
+    nextProbe = probeAttempt + 1;
+  }
+  const fields = {
+    limitHitAt: row?.limitHitAt ?? now,
+    limitedUntil,
+    probeAttempt: nextProbe,
+  };
+  if (row) {
+    await ctx.db.patch("harnessCapacity", row._id, fields);
+  } else {
+    await ctx.db.insert("harnessCapacity", {
+      organizationId,
+      harnessId,
+      ...fields,
+    });
+  }
+  if (current === limitedUntil) {
+    return;
+  }
+  await ctx.scheduler.runAfter(
+    limitedUntil + RESUME_GRACE_MS - now,
+    internal.sessionCapacity.resumeAfterLimit,
+    { organizationId, harnessId, limitedUntil }
+  );
 };
 
+/** Whether the thread is gone or closed (closing it stops its sessions). */
+const isClosed = (thread: Doc<"threads"> | null) =>
+  !thread || CLOSED_THREAD_STATUSES.has(thread.status);
+
+/**
+ * Starts the workspace's queued sessions of a harness while slots are
+ * free: urgent threads first, then the longest waiting. A picked session
+ * keeps its `queueReason` (it holds the slot) until `admit` lets it run.
+ */
+export const drainOrg = internalMutation({
+  args: { organizationId: v.string(), harnessId: harnessIdValidator },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, harnessId }) => {
+    const now = Date.now();
+    const row = await capacityRow(ctx, organizationId, harnessId);
+    if (isLimited(row, now)) {
+      return null;
+    }
+    const free =
+      maxConcurrentOf(row) -
+      (await activeCount(ctx, organizationId, harnessId));
+    if (free <= 0) {
+      return null;
+    }
+    const starting = await sessionsIn(
+      ctx,
+      organizationId,
+      "starting",
+      QUEUE_SCAN
+    );
+    const queued = starting.filter(
+      (session) => session.harnessId === harnessId && isQueued(session)
+    );
+    const threads = await Promise.all(
+      queued.map((session) => ctx.db.get("threads", session.threadId))
+    );
+    const candidates = queued
+      .map((session, index) => ({ session, thread: threads[index] ?? null }))
+      .filter(({ thread }) => !isClosed(thread))
+      .map(({ session, thread }) => ({
+        session,
+        urgent: thread?.priority === "urgent",
+      }));
+    candidates.sort((a, b) => {
+      if (a.urgent !== b.urgent) {
+        return a.urgent ? -1 : 1;
+      }
+      return (a.session.queuedAt ?? 0) - (b.session.queuedAt ?? 0);
+    });
+    await Promise.all(
+      candidates.slice(0, free).map(async ({ session }) => {
+        await ctx.db.patch("sessions", session._id, {
+          queuedAt: undefined,
+          updatedAt: now,
+        });
+        await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
+          sessionId: session._id,
+        });
+      })
+    );
+    return null;
+  },
+});
+
+/** Fails a session that waited QUEUE_MAX_WAIT_MS (out of the queue first). */
+const giveUpQueued = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  now: number
+) => {
+  await ctx.db.patch("sessions", session._id, {
+    queuedAt: undefined,
+    queueReason: undefined,
+    updatedAt: now,
+  });
+  await ctx.scheduler.runAfter(0, internal.threadRuns.recordStartFailure, {
+    sessionId: session._id,
+    error: QUEUE_GAVE_UP,
+  });
+};
+
+/**
+ * Cron (every minute): drains every workspace with queued sessions and
+ * fails sessions queued longer than QUEUE_MAX_WAIT_MS.
+ */
 export const drain = internalMutation({
   args: {},
   returns: v.null(),
-  handler: async () => await Promise.resolve(null),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const starting = await ctx.db
+      .query("sessions")
+      .withIndex("by_state_and_updatedAt", (q) => q.eq("state", "starting"))
+      .take(DRAIN_SCAN);
+    const queued = starting.filter((session) => session.queuedAt !== undefined);
+    const expired = queued.filter(
+      (session) => now - (session.queuedAt ?? now) > QUEUE_MAX_WAIT_MS
+    );
+    await Promise.all(
+      expired.map((session) => giveUpQueued(ctx, session, now))
+    );
+    const workspaces = new Map<
+      string,
+      { organizationId: string; harnessId: HarnessId }
+    >();
+    for (const { organizationId, harnessId } of queued) {
+      workspaces.set(`${organizationId}:${harnessId}`, {
+        organizationId,
+        harnessId,
+      });
+    }
+    await Promise.all(
+      [...workspaces.values()].map((target) =>
+        ctx.scheduler.runAfter(0, internal.sessionCapacity.drainOrg, target)
+      )
+    );
+    return null;
+  },
+});
+
+/** The agent's newest session on the thread is this one. */
+const isNewestOfAgent = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<boolean> => {
+  const siblings = await ctx.db
+    .query("sessions")
+    .withIndex("by_threadId_and_agentKey", (q) =>
+      q.eq("threadId", session.threadId).eq("agentKey", session.agentKey)
+    )
+    .take(SIBLING_SCAN);
+  return !siblings.some(
+    (other) => other._id !== session._id && other.startedAt > session.startedAt
+  );
+};
+
+/**
+ * Sessions the usage limit stopped since `limitHitAt` (newest first, at
+ * most a canary plus RESUME_MAX_REST): on open threads and still their
+ * agent's newest session.
+ */
+const sessionsToResume = async (
+  ctx: MutationCtx,
+  row: Doc<"harnessCapacity">
+): Promise<Doc<"sessions">[]> => {
+  const hitAt = row.limitHitAt ?? 0;
+  const failed = await ctx.db
+    .query("sessions")
+    .withIndex("by_organizationId_and_state_and_startedAt", (q) =>
+      q.eq("organizationId", row.organizationId).eq("state", "failed")
+    )
+    .order("desc")
+    .take(RESUME_SCAN);
+  const stopped = failed.filter(
+    (session) =>
+      session.harnessId === row.harnessId &&
+      session.errorCode === "usage_limit" &&
+      (session.endedAt ?? 0) >= hitAt
+  );
+  const resumable = await Promise.all(
+    stopped.map(async (session) => {
+      const thread = await ctx.db.get("threads", session.threadId);
+      return !isClosed(thread) && (await isNewestOfAgent(ctx, session));
+    })
+  );
+  return stopped
+    .filter((_session, index) => resumable[index])
+    .slice(0, RESUME_MAX_REST + 1);
+};
+
+/** One status event per thread naming the agents being restarted. */
+const announceResumes = async (
+  ctx: MutationCtx,
+  sessions: Doc<"sessions">[]
+) => {
+  const keysByThread = new Map<Id<"threads">, string[]>();
+  for (const session of sessions) {
+    const keys = keysByThread.get(session.threadId) ?? [];
+    keys.push(`@${session.agentKey}`);
+    keysByThread.set(session.threadId, keys);
+  }
+  await Promise.all(
+    [...keysByThread].map(async ([threadId, keys]) => {
+      const thread = await ctx.db.get("threads", threadId);
+      if (thread) {
+        await postEvent(ctx, thread, {
+          kind: "status",
+          text: `usage limit reset; restarting ${keys.join(", ")}`,
+        });
+      }
+    })
+  );
+};
+
+/**
+ * The usage limit should have reset (scheduled by onUsageLimit): restarts
+ * the newest stopped session at once as a canary
+ * (sessions.restartAfterUsageLimit), the others RESUME_STAGGER_MS apart
+ * (resumeNext). A later limit hit replaced `limitedUntil`, which makes
+ * this a no-op.
+ */
+export const resumeAfterLimit = internalMutation({
+  args: {
+    organizationId: v.string(),
+    harnessId: harnessIdValidator,
+    limitedUntil: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, harnessId, limitedUntil }) => {
+    const row = await capacityRow(ctx, organizationId, harnessId);
+    if (!row || row.limitedUntil !== limitedUntil) {
+      return null;
+    }
+    await ctx.db.patch("harnessCapacity", row._id, {
+      limitedUntil: undefined,
+    });
+    const [canary, ...rest] = await sessionsToResume(ctx, row);
+    if (canary) {
+      await announceResumes(ctx, [canary, ...rest]);
+      await ctx.scheduler.runAfter(
+        0,
+        internal.sessions.restartAfterUsageLimit,
+        { sessionId: canary._id }
+      );
+    }
+    await ctx.scheduler.runAfter(
+      RESUME_STAGGER_MS,
+      internal.sessionCapacity.resumeNext,
+      {
+        organizationId,
+        harnessId,
+        sessionIds: rest.map((session) => session._id),
+      }
+    );
+    return null;
+  },
+});
+
+/**
+ * Restarts the next stopped session, unless the limit was hit again (the
+ * canary or a queued run re-armed it). Once the list is done the back-off
+ * resets and the queue drains.
+ */
+export const resumeNext = internalMutation({
+  args: {
+    organizationId: v.string(),
+    harnessId: harnessIdValidator,
+    sessionIds: v.array(v.id("sessions")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { organizationId, harnessId, sessionIds }) => {
+    const now = Date.now();
+    const row = await capacityRow(ctx, organizationId, harnessId);
+    if (!row || isLimited(row, now)) {
+      return null;
+    }
+    const [next, ...rest] = sessionIds;
+    if (next === undefined) {
+      await ctx.db.patch("harnessCapacity", row._id, {
+        limitHitAt: undefined,
+        probeAttempt: undefined,
+      });
+      await ctx.scheduler.runAfter(0, internal.sessionCapacity.drainOrg, {
+        organizationId,
+        harnessId,
+      });
+      return null;
+    }
+    await ctx.scheduler.runAfter(0, internal.sessions.restartAfterUsageLimit, {
+      sessionId: next,
+    });
+    await ctx.scheduler.runAfter(
+      RESUME_STAGGER_MS,
+      internal.sessionCapacity.resumeNext,
+      { organizationId, harnessId, sessionIds: rest }
+    );
+    return null;
+  },
 });
