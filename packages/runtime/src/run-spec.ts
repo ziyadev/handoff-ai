@@ -47,7 +47,12 @@ export type WorkerPermissionMode = "plan" | "bypassPermissions";
  */
 export const RUN_CAPABILITIES = {
   permissionModes: ["plan", "bypassPermissions"],
-} as const satisfies { permissionModes: readonly WorkerPermissionMode[] };
+  /** Optional runtime features Convex may rely on (e.g. "sync", "outbox"). */
+  features: [] as string[],
+} as const satisfies {
+  features: readonly string[];
+  permissionModes: readonly WorkerPermissionMode[];
+};
 
 export const isWorkerPermissionMode = (
   value: unknown
@@ -60,7 +65,11 @@ export const AGENT_AUTHOR = "agent";
 export interface RunRepo {
   branch: string;
   cloneUrl: string;
+  /** Extra refs to fetch before the turn (e.g. another session's branch). */
+  fetchRefs?: string[];
   fullName: string;
+  /** Ref the work branch starts from when it is new; absent = `branch`. */
+  startRef?: string;
   workBranch: string;
 }
 
@@ -84,12 +93,16 @@ export interface RunStartInput extends Owner {
 }
 
 export interface RunMessageInput extends Owner {
+  /** Extra refs to fetch before the turn (e.g. another session's branch). */
+  fetchRefs?: string[];
   /** Optional fresh installation token (they expire after an hour). */
   gitToken?: string;
   /** Session history summary, for a conversation that must start over. */
   historySeed?: string;
   /** Fresh MCP servers (OAuth tokens expire); absent = keep the stored ones. */
   mcpServers?: McpServer[];
+  /** Caller's id for this message (dedupes a retried delivery). */
+  messageId?: string;
   /** Replaces the stored mode before this turn; absent keeps it. */
   permissionMode?: WorkerPermissionMode;
   runnerName: string;
@@ -148,11 +161,21 @@ export interface RunResult {
   commitSha?: string;
   /** Cost of this turn only (USD). */
   costUsd?: number;
+  /** The turn was cut short (time limit or interruption). */
+  cutOff?: "timeout" | "interrupted";
   deletions?: number;
   filesChanged?: number;
+  /** The work branch was rewritten (force-pushed) by this turn. */
+  historyRewritten?: boolean;
   /** Commits this turn added (newest first, <= 20); [] = none. */
   newCommits?: TurnCommit[];
+  /** `pushState: "failed"` only: a short machine-readable reason (<= 64). */
+  pushErrorCode?: string;
   pushed: boolean;
+  /** Outcome of the end-of-turn push. */
+  pushState?: "pushed" | "nothing" | "failed";
+  /** Files left out of the commit (too large, ignored, ...). */
+  skippedFiles?: number;
   /** Final assistant text of the turn (<= 4 KB). */
   text: string;
   /** This turn's own diff (turn-start HEAD..HEAD). */
@@ -186,12 +209,16 @@ export interface RunCallback {
   /** `failed` with `usage_limit` only: when the limit resets (ms), if known. */
   resetsAt?: number;
   result?: RunResult;
+  /** Per-run callback sequence number (orders and dedupes events). */
+  seq?: number;
   sessionId: string;
   /**
    * `suspended` only: when the workspace snapshot it resumes from was
    * written (an older one when this suspend saved none); absent = none.
    */
   snapshotSavedAt?: number;
+  /** Turn number within the run the event belongs to. */
+  turn?: number;
   /** `remote-control-started` only: the claude.ai session URL. */
   url?: string;
   userId: string;
@@ -204,11 +231,15 @@ const MAX_MODEL_LENGTH = 128;
 /** Prompts go to the CLI on stdin or as one argv item (Linux caps one at 128 KiB). */
 export const MAX_PROMPT_LENGTH = 32_000;
 const MAX_SNAPSHOT_KEY_LENGTH = 512;
+const MAX_REF_LENGTH = 255;
+const MAX_FETCH_REFS = 20;
+const MAX_MESSAGE_ID_LENGTH = 128;
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/u;
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]*$/u;
 const SNAPSHOT_FILE = /^[A-Za-z0-9_-]+\.tar\.zst$/u;
+const GIT_REF = /^[A-Za-z0-9._/*-]+$/u;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
 const WHITESPACE = /\s/u;
@@ -268,6 +299,29 @@ const parseSessionRef = (body: unknown): Parsed<SessionRef> => {
   return { ok: true, value: { organizationId, userId, sessionId } };
 };
 
+/** A ref name to fetch or start from: 1-255 safe characters, no `..`. */
+const isRunRef = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= MAX_REF_LENGTH &&
+  GIT_REF.test(value) &&
+  !value.includes("..");
+
+/** Optional `fetchRefs`: absent = undefined; otherwise <= 20 valid refs. */
+const parseFetchRefs = (
+  value: unknown,
+  field: string
+): Parsed<string[] | undefined> => {
+  if (value === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const valid =
+    Array.isArray(value) &&
+    value.length <= MAX_FETCH_REFS &&
+    value.every(isRunRef);
+  return valid ? { ok: true, value: [...value] } : fail(`Invalid ${field}.`);
+};
+
 const parseRepo = (value: unknown): Parsed<RunRepo> => {
   if (!isRecord(value)) {
     return fail("Missing repo.");
@@ -292,7 +346,25 @@ const parseRepo = (value: unknown): Parsed<RunRepo> => {
   if (workBranch === branch) {
     return fail("repo.workBranch must differ from repo.branch.");
   }
-  return { ok: true, value: { fullName, cloneUrl, branch, workBranch } };
+  const { startRef } = value;
+  if (startRef !== undefined && !isRunRef(startRef)) {
+    return fail("Invalid repo.startRef.");
+  }
+  const fetchRefs = parseFetchRefs(value.fetchRefs, "repo.fetchRefs");
+  if (!fetchRefs.ok) {
+    return fetchRefs;
+  }
+  return {
+    ok: true,
+    value: {
+      fullName,
+      cloneUrl,
+      branch,
+      workBranch,
+      ...(startRef === undefined ? {} : { startRef }),
+      ...(fetchRefs.value ? { fetchRefs: fetchRefs.value } : {}),
+    },
+  };
 };
 
 const parseModel = (value: unknown): Parsed<string | undefined> => {
@@ -438,8 +510,15 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
   if (!ref.ok) {
     return ref;
   }
-  const { text, gitToken, mcpServers, historySeed, permissionMode } =
-    body as Record<string, unknown>;
+  const {
+    text,
+    gitToken,
+    mcpServers,
+    historySeed,
+    permissionMode,
+    messageId,
+    fetchRefs,
+  } = body as Record<string, unknown>;
   const seed = parseHistorySeed(historySeed);
   const mode = parsePermissionMode(permissionMode);
   if (!mode.ok) {
@@ -456,6 +535,18 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
   if (servers && !servers.ok) {
     return servers;
   }
+  const messageIdValid =
+    messageId === undefined ||
+    (typeof messageId === "string" &&
+      messageId.length > 0 &&
+      messageId.length <= MAX_MESSAGE_ID_LENGTH);
+  if (!messageIdValid) {
+    return fail(`messageId must be 1-${MAX_MESSAGE_ID_LENGTH} characters.`);
+  }
+  const refs = parseFetchRefs(fetchRefs, "fetchRefs");
+  if (!refs.ok) {
+    return refs;
+  }
   return {
     ok: true,
     value: {
@@ -465,6 +556,8 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
       ...(servers ? { mcpServers: servers.value } : {}),
       ...(seed ? { historySeed: seed } : {}),
       ...(mode.value ? { permissionMode: mode.value } : {}),
+      ...(typeof messageId === "string" ? { messageId } : {}),
+      ...(refs.value ? { fetchRefs: refs.value } : {}),
     },
   };
 };

@@ -92,6 +92,8 @@ export default defineSchema({
     // Overdue scheduled starts (routines.sweep). Unscheduled threads sit
     // under `scheduledStartAt: undefined`, before every number.
     .index("by_scheduledStartAt", ["scheduledStartAt"])
+    // Open threads by status, least recently updated first (threadStall.ts).
+    .index("by_status_and_updatedAt", ["status", "updatedAt"])
     // Cross-thread search (threadSearch.ts) over every thread's title.
     .searchIndex("search_title", {
       searchField: "title",
@@ -176,7 +178,85 @@ export default defineSchema({
       "roleId",
       "state",
       "startedAt",
-    ]),
+    ])
+    // Sessions in a state, least recently updated first (sessionWatchdog.ts).
+    .index("by_state_and_updatedAt", ["state", "updatedAt"])
+    // A workspace's sessions by state, oldest started first (sessionCapacity.ts).
+    .index("by_organizationId_and_state_and_startedAt", [
+      "organizationId",
+      "state",
+      "startedAt",
+    ])
+    // Sessions on a repository branch (CI routing, shared branches).
+    .index("by_repositoryId_and_branch", ["repositoryId", "branch"]),
+  // Failed CI check details per session head commit (githubChecks.ts).
+  ciFailures: defineTable({
+    sessionId: v.id("sessions"),
+    organizationId: v.string(),
+    headSha: v.string(),
+    // Stable identity of the check run (e.g. its GitHub id).
+    checkKey: v.string(),
+    checkName: v.string(),
+    summary: v.string(),
+    annotations: v.array(
+      v.object({
+        path: v.string(),
+        line: v.optional(v.number()),
+        message: v.string(),
+      })
+    ),
+    // Last lines of the failed job's log.
+    logTail: v.string(),
+    fetchedAt: v.number(),
+  }).index("by_sessionId_and_headSha", ["sessionId", "headSha"]),
+  // A session's open PR watched for review feedback (prFeedback.ts).
+  prWatches: defineTable({
+    sessionId: v.id("sessions"),
+    threadId: v.id("threads"),
+    organizationId: v.string(),
+    repositoryId: v.id("repositories"),
+    prNumber: v.number(),
+    state: v.union(v.literal("open"), v.literal("closed")),
+    // When the poll sweep next reads the PR.
+    nextPollAt: v.number(),
+    // Newest feedback item time already seen.
+    lastSeenAt: v.optional(v.number()),
+    // Sequence of the scheduled delivery flush (an older flush is a no-op).
+    flushSeq: v.optional(v.number()),
+    // When a review webhook for the PR last arrived.
+    webhookSeenAt: v.optional(v.number()),
+  })
+    .index("by_state_and_nextPollAt", ["state", "nextPollAt"])
+    .index("by_repositoryId_and_prNumber", ["repositoryId", "prNumber"])
+    .index("by_sessionId", ["sessionId"]),
+  // PR reviews and comments routed to the session's thread (prFeedback.ts).
+  prFeedbackItems: defineTable({
+    sessionId: v.id("sessions"),
+    threadId: v.id("threads"),
+    organizationId: v.string(),
+    prNumber: v.number(),
+    // GitHub node or numeric id; dedupes webhook and poll deliveries.
+    githubId: v.string(),
+    kind: v.union(
+      v.literal("review"),
+      v.literal("review_comment"),
+      v.literal("issue_comment")
+    ),
+    author: v.string(),
+    // GitHub author_association (OWNER, MEMBER, CONTRIBUTOR, NONE, ...).
+    association: v.string(),
+    // Review state (APPROVED, CHANGES_REQUESTED, COMMENTED); reviews only.
+    state: v.optional(v.string()),
+    body: v.string(),
+    path: v.optional(v.string()),
+    line: v.optional(v.number()),
+    url: v.string(),
+    at: v.number(),
+    // When it was delivered to the orchestrator; unset = not yet.
+    deliveredAt: v.optional(v.number()),
+  })
+    .index("by_sessionId_and_at", ["sessionId", "at"])
+    .index("by_githubId", ["githubId"]),
   sessionItems: defineTable(sessionItemValidator).index(
     "by_sessionId_and_seq",
     ["sessionId", "seq"]
@@ -489,6 +569,20 @@ export default defineSchema({
     "userId",
     "harnessId",
   ]),
+  // Run slots per workspace and harness (sessionCapacity.ts): the
+  // concurrency cap and the usage-limit backoff.
+  harnessCapacity: defineTable({
+    organizationId: v.string(),
+    harnessId: harnessIdValidator,
+    // Concurrent runs allowed; unset = the default cap.
+    maxConcurrent: v.optional(v.number()),
+    // No new runs until then (the plan's usage limit resets).
+    limitedUntil: v.optional(v.number()),
+    // When the usage limit was last hit.
+    limitHitAt: v.optional(v.number()),
+    // Probe runs tried since the limit was hit.
+    probeAttempt: v.optional(v.number()),
+  }).index("by_organizationId_and_harnessId", ["organizationId", "harnessId"]),
   // In-flight Claude `setup-token` sign-ins driven by the Worker's LoginSession DO (the
   // document id is the Worker's attemptId). Short-lived: expired by a
   // scheduled function and deleted an hour after they end.

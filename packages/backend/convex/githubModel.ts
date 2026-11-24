@@ -169,6 +169,34 @@ export const repositoryFields = {
   // Sandbox prep: the current/last run and the last good snapshot.
   prep: v.optional(currentPrepValidator),
   snapshot: v.optional(readySnapshotValidator),
+  // CI checks learned from the repository's runs (merge gate, CI poll).
+  ciProfile: v.optional(
+    v.object({
+      checkNames: v.array(v.string()),
+      required: v.array(v.string()),
+      hasCi: v.boolean(),
+      learnedAt: v.number(),
+    })
+  ),
+  // CI state of the default branch head (baseHealth.ts).
+  baseHealth: v.optional(
+    v.object({
+      state: v.union(
+        v.literal("green"),
+        v.literal("red"),
+        v.literal("unknown")
+      ),
+      headSha: v.optional(v.string()),
+      failingChecks: v.array(v.string()),
+      since: v.optional(v.number()),
+      notifiedAt: v.optional(v.number()),
+      checkedAt: v.number(),
+    })
+  ),
+  // Merge policy while the base branch is red; unset = "ask".
+  mergeWhenBaseRed: v.optional(
+    v.union(v.literal("ask"), v.literal("block"), v.literal("allow_unrelated"))
+  ),
 };
 
 // Environment secrets injected into the sandbox when an agent runs on the
@@ -182,4 +210,12 @@ export const repositorySecretFields = {
   keyVersion: v.number(),
   updatedBy: v.string(),
   updatedAt: v.number(),
+  // Lowest role permission that receives the secret; unset = every role.
+  minPermission: v.optional(
+    v.union(
+      v.literal("read-only"),
+      v.literal("edit-code"),
+      v.literal("open-prs")
+    )
+  ),
 };

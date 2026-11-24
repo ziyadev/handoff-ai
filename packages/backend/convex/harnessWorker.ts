@@ -432,7 +432,11 @@ export interface RunStart {
   repo: {
     branch: string;
     cloneUrl: string;
+    /** Extra refs the runtime fetches before the turn. */
+    fetchRefs?: string[];
     fullName: string;
+    /** Ref a new work branch starts from; absent = `branch`. */
+    startRef?: string;
     workBranch: string;
   };
   sessionId: string;
@@ -494,12 +498,16 @@ export const requirePlanModeSupport = async (
 export const messageRunRequest = async (
   identity: WorkerIdentity,
   run: {
+    /** Extra refs the runtime fetches before the turn. */
+    fetchRefs?: string[];
     /** Fresh installation token (they expire); absent = keep the session's. */
     gitToken?: string;
     /** Session history, for a conversation that has to start over. */
     historySeed?: string;
     /** Fresh MCP servers (tokens expire); absent = keep the session's. */
     mcpServers?: WorkerMcpServer[];
+    /** Caller's id for this message (dedupes a retried delivery). */
+    messageId?: string;
     /** The thread's current mode for this turn (and the ones after it). */
     permissionMode: WorkerPermissionMode;
     runnerName: string;

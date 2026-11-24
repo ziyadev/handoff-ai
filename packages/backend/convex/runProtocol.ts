@@ -20,6 +20,7 @@ const MAX_COUNT = 1_000_000_000;
 const MAX_COST = 10_000;
 const COMMIT_SHA = /^[0-9a-f]{7,40}$/u;
 const MAX_TURN_COMMITS = 20;
+const MAX_PUSH_ERROR_CODE = 64;
 const MAX_COMMIT_SUBJECT = 200;
 /** A reset time further out than this is ignored (bad clock / bad parse). */
 const MAX_RESET_AHEAD_MS = 32 * 24 * 60 * 60_000;
@@ -32,6 +33,14 @@ const EPOCH_MS_FLOOR = 100_000_000_000;
  * limit. (`needs_reconnect` is accepted as an alias of `auth`.)
  */
 export const RUN_FAILURE_CODES = ["auth", "usage_limit"] as const;
+
+/** Why a run's turn was cut short (`result.cutOff`). */
+export const RUN_CUT_OFFS = ["timeout", "interrupted"] as const;
+export type RunCutOff = (typeof RUN_CUT_OFFS)[number];
+
+/** What happened to the work branch push at the end of a turn (`result.pushState`). */
+export const RUN_PUSH_STATES = ["pushed", "nothing", "failed"] as const;
+export type RunPushState = (typeof RUN_PUSH_STATES)[number];
 export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number];
 
 export const RUN_EVENTS = [
@@ -107,6 +116,18 @@ export const runResultValidator = v.object({
   turnFilesChanged: v.optional(v.number()),
   turnAdditions: v.optional(v.number()),
   turnDeletions: v.optional(v.number()),
+  /** The turn was cut short (time limit or interruption). */
+  cutOff: v.optional(v.union(v.literal("timeout"), v.literal("interrupted"))),
+  /** Outcome of the end-of-turn push. */
+  pushState: v.optional(
+    v.union(v.literal("pushed"), v.literal("nothing"), v.literal("failed"))
+  ),
+  /** `pushState: "failed"` only: a short machine-readable reason. */
+  pushErrorCode: v.optional(v.string()),
+  /** Files left out of the commit (too large, ignored, ...). */
+  skippedFiles: v.optional(v.number()),
+  /** The work branch was rewritten (force-pushed) by this turn. */
+  historyRewritten: v.optional(v.boolean()),
 });
 
 export interface RunResult {
@@ -117,11 +138,21 @@ export interface RunResult {
   commitSha?: string;
   /** Cost of this turn (added to the session, agent and thread). */
   costUsd?: number;
+  /** The turn was cut short (time limit or interruption). */
+  cutOff?: RunCutOff;
   deletions?: number;
   filesChanged?: number;
+  /** The work branch was rewritten (force-pushed) by this turn. */
+  historyRewritten?: boolean;
   /** Commits this turn added, newest first; absent from older runtimes. */
   newCommits?: TurnCommit[];
+  /** `pushState: "failed"` only: a short machine-readable reason. */
+  pushErrorCode?: string;
   pushed: boolean;
+  /** Outcome of the end-of-turn push. */
+  pushState?: RunPushState;
+  /** Files left out of the commit (too large, ignored, ...). */
+  skippedFiles?: number;
   text: string;
   /** This turn's own diff (with `newCommits`). */
   turnAdditions?: number;
@@ -170,6 +201,10 @@ export const runEventArgs = {
   errorCode: v.optional(v.union(v.literal("auth"), v.literal("usage_limit"))),
   /** `failed` + `usage_limit` only: when the limit resets (ms epoch). */
   resetsAt: v.optional(v.number()),
+  /** Per-run callback sequence number (orders and dedupes events). */
+  seq: v.optional(v.number()),
+  /** Turn number within the run the event belongs to. */
+  turn: v.optional(v.number()),
 };
 
 export interface RunEvent {
@@ -184,8 +219,12 @@ export interface RunEvent {
   remoteControlReason?: RemoteControlEndReason;
   resetsAt?: number;
   result?: RunResult;
+  /** Per-run callback sequence number (orders and dedupes events). */
+  seq?: number;
   sessionId: string;
   snapshotSavedAt?: number;
+  /** Turn number within the run the event belongs to. */
+  turn?: number;
   url?: string;
   userId: string;
 }
@@ -298,6 +337,14 @@ const parseResult = (raw: unknown): RunResult | undefined => {
     turnFilesChanged: count(raw.turnFilesChanged, MAX_COUNT),
     turnAdditions: count(raw.turnAdditions, MAX_COUNT),
     turnDeletions: count(raw.turnDeletions, MAX_COUNT),
+    cutOff: oneOf(RUN_CUT_OFFS, raw.cutOff),
+    pushState: oneOf(RUN_PUSH_STATES, raw.pushState),
+    pushErrorCode: clip(raw.pushErrorCode, MAX_PUSH_ERROR_CODE) || undefined,
+    skippedFiles: count(raw.skippedFiles, MAX_COUNT),
+    historyRewritten:
+      typeof raw.historyRewritten === "boolean"
+        ? raw.historyRewritten
+        : undefined,
   };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined) {
@@ -360,6 +407,18 @@ const parseFailureCode = (
     Date.now()
   );
   return resetsAt === undefined ? { errorCode } : { errorCode, resetsAt };
+};
+
+/** `seq` and `turn`, each only when valid. */
+const parseSequence = (
+  value: Record<string, unknown>
+): Pick<RunEvent, "seq" | "turn"> => {
+  const seq = count(value.seq, MAX_COUNT);
+  const turn = count(value.turn, MAX_COUNT);
+  return {
+    ...(seq === undefined ? {} : { seq }),
+    ...(turn === undefined ? {} : { turn }),
+  };
 };
 
 /** Validates a run callback body; null if malformed. */
@@ -425,5 +484,6 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
     parsed.credentialsLost = true;
   }
   Object.assign(parsed, parseFailureCode(event, value));
+  Object.assign(parsed, parseSequence(value));
   return parsed;
 };

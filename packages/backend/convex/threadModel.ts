@@ -188,6 +188,20 @@ export const orchestratorStateValidator = v.object({
   heldSince: v.optional(v.number()),
   heldUntil: v.optional(v.number()),
   heldSeq: v.optional(v.number()),
+  /** Retry count of the current failed-turn backoff (workstream B). */
+  retryAttempt: v.optional(v.number()),
+  /** When the scheduled turn retry runs (ms). */
+  retryAt: v.optional(v.number()),
+  /** What failed and is being retried (e.g. a provider or a timeout). */
+  retryKind: v.optional(v.string()),
+  /** What the orchestrator is waiting on between turns, e.g. a worker or a timer. */
+  waitingOn: v.optional(
+    v.object({
+      kind: v.string(),
+      agentKey: v.optional(v.string()),
+      until: v.optional(v.number()),
+    })
+  ),
 });
 export type OrchestratorState = Infer<typeof orchestratorStateValidator>;
 
@@ -203,6 +217,8 @@ export const decisionValidator = v.object({
   /** Agent key or `user:<id>`. */
   byKey: v.string(),
   at: v.number(),
+  /** Exact check names a `ci_scope` decision waives (merge gate). */
+  checks: v.optional(v.array(v.string())),
 });
 export type ThreadDecision = Infer<typeof decisionValidator>;
 export const MAX_DECISIONS = 10;
@@ -297,6 +313,12 @@ export const threadFields = {
   scheduledStartAt: v.optional(v.number()),
   scheduledStartBy: v.optional(v.string()),
   scheduledStartJobId: v.optional(v.id("_scheduled_functions")),
+  /** Stall detector state (threadStall.ts): escalation level, when, how many times. */
+  stall: v.optional(
+    v.object({ level: v.number(), at: v.number(), count: v.number() })
+  ),
+  /** Worker sessions' summed usage cost (USD), kept apart from `costUsd`. */
+  workerUsageUsd: v.optional(v.number()),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
@@ -888,6 +910,23 @@ export const sessionCiValidator = v.object({
   announced: v.optional(v.string()),
   /** When a poll of this chain last read the branch (absent: every poll failed). */
   readAt: v.optional(v.number()),
+  /** The merge-gate verdict for `headSha` (ciRules.ciVerdict). */
+  verdict: v.optional(
+    v.union(
+      v.literal("pending"),
+      v.literal("passing"),
+      v.literal("failing"),
+      v.literal("none")
+    )
+  ),
+  /** When the verdict last settled (passing / failing / none). */
+  settledAt: v.optional(v.number()),
+  /** Hash of the check names and states the verdict was computed from. */
+  checksHash: v.optional(v.string()),
+  /** When the current CI run was first seen as slow. */
+  slowSince: v.optional(v.number()),
+  /** When the PR became ready to merge (CI green on the current head). */
+  readyAt: v.optional(v.number()),
 });
 export type SessionCi = Infer<typeof sessionCiValidator>;
 
@@ -1037,6 +1076,38 @@ export const sessionFields = {
    * confirmed yet (`resumed`): a late `stopped` callback is ignored.
    */
   reopenPending: v.optional(v.boolean()),
+  /** Highest run-callback `seq` applied (drops replays and out-of-order events). */
+  lastRunSeq: v.optional(v.number()),
+  /** How many times the run was (re)started for delivery (watchdog retries). */
+  startAttempts: v.optional(v.number()),
+  /** How many continuation turns were sent after a cut-off run. */
+  continuations: v.optional(v.number()),
+  /** Session watchdog bookkeeping (sessionWatchdog.ts). */
+  watchdog: v.optional(
+    v.object({
+      checkedAt: v.number(),
+      unreachableSince: v.optional(v.number()),
+      note: v.optional(v.string()),
+    })
+  ),
+  /** When the session was queued for a run slot (sessionCapacity.ts). */
+  queuedAt: v.optional(v.number()),
+  /** Why it is queued: the harness's concurrency cap or its usage limit. */
+  queueReason: v.optional(
+    v.union(v.literal("concurrency"), v.literal("usage_limit"))
+  ),
+  /** Ref the work branch was started from (default: the repo's default branch). */
+  baseRef: v.optional(v.string()),
+  /** Branch shared with another session (continue_branch): that session's branch. */
+  sharedBranchOf: v.optional(v.string()),
+  /** The last failed push of the work branch, as the runtime reported it. */
+  pushError: v.optional(
+    v.object({
+      code: v.optional(v.string()),
+      message: v.string(),
+      at: v.number(),
+    })
+  ),
 };
 
 const sessionItemBase = {
