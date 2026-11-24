@@ -5,22 +5,22 @@ import type { MutationCtx, QueryCtx } from "../convex/_generated/server";
 import { buildCiTools } from "../convex/orchestratorCiTools";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
+import { parkedToolset } from "../convex/orchestratorParked";
 import { buildReviewTools } from "../convex/orchestratorReviewTools";
 import { kickPendingTurn } from "../convex/orchestratorWake";
-import { secretsForRole } from "../convex/repoSecretScope";
 import { originalRequestFor } from "../convex/sessionBrief";
-import { admit, onUsageLimit, release } from "../convex/sessionCapacity";
 import { runRepoFor } from "../convex/sessionGit";
+import { WORKSPACE_RUN_AS } from "../convex/threadModel";
+import { claimRun } from "../convex/threadRuns";
 import { fenceUntrusted } from "../convex/untrusted";
 import { FakeDb } from "./fake-db";
 
-// W0 seams: the stub modules later workstreams fill in. Each returns
-// today's result, so wiring them in changed no behaviour.
+// W0 seams: the modules the reliability workstreams filled in, checked
+// where they are wired in (call sites). Each module's own behaviour is
+// tested in its stream's test file.
 
-const snapshot = (db: FakeDb) =>
-  JSON.stringify(
-    [...db.tables.entries()].map(([name, rows]) => [name, [...rows.values()]])
-  );
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+const handlerOf = (fn: unknown) => (fn as { _handler: Handler })._handler;
 
 const seedSession = async (
   db: FakeDb,
@@ -36,17 +36,54 @@ const seedSession = async (
   return (await db.get("sessions", id)) as unknown as Doc<"sessions">;
 };
 
-describe("sessionCapacity", () => {
-  test("admit runs every session; release and onUsageLimit write nothing", async () => {
+describe("threadRuns.claimRun consults sessionCapacity.admit", () => {
+  // admit, release and onUsageLimit themselves: session-capacity.test.ts.
+  const setup = async (capacity: Record<string, unknown> | null) => {
     const db = new FakeDb();
-    const session = await seedSession(db);
-    const ctx = { db } as unknown as MutationCtx;
-    const before = snapshot(db);
-    expect(await admit(ctx, session)).toBe("run");
-    await release(ctx, session);
-    await onUsageLimit(ctx, session, Date.now() + 60_000);
-    await onUsageLimit(ctx, session, undefined);
-    expect(snapshot(db)).toBe(before);
+    await db.insert("harnessConnections", {
+      organizationId: "org_1",
+      userId: WORKSPACE_RUN_AS,
+      scope: "workspace",
+      harnessId: "claude-code",
+      status: "connected",
+    });
+    if (capacity) {
+      await db.insert("harnessCapacity", {
+        organizationId: "org_1",
+        harnessId: "claude-code",
+        ...capacity,
+      });
+    }
+    const threadId = await db.insert("threads", {
+      organizationId: "org_1",
+      number: 3,
+      status: "progress",
+    });
+    const session = await seedSession(db, { threadId });
+    const ctx = {
+      db,
+      scheduler: { runAfter: () => Promise.resolve("job") },
+    } as unknown as MutationCtx;
+    const claimed = await handlerOf(claimRun)(ctx, {
+      sessionId: session._id,
+      runAsUserId: WORKSPACE_RUN_AS,
+    });
+    return { claimed, row: await db.get("sessions", session._id) };
+  };
+
+  test("an admitted session is claimed for the workspace", async () => {
+    const { claimed, row } = await setup(null);
+    expect(claimed).toBe(true);
+    expect(row).toMatchObject({ runAsUserId: WORKSPACE_RUN_AS });
+  });
+
+  test("a session past the usage limit is queued, not claimed", async () => {
+    const { claimed, row } = await setup({
+      limitedUntil: Date.now() + 60 * 60_000,
+    });
+    expect(claimed).toBe(false);
+    expect(row).toMatchObject({ queueReason: "usage_limit" });
+    expect(row?.runAsUserId).toBeUndefined();
   });
 });
 
@@ -78,22 +115,14 @@ describe("sessionGit.runRepoFor", () => {
 });
 
 describe("sessionBrief and repoSecretScope", () => {
-  test("originalRequestFor adds nothing yet", async () => {
+  test("originalRequestFor adds nothing for a thread with no request", async () => {
     expect(await originalRequestFor({} as QueryCtx, {} as Doc<"threads">)).toBe(
       ""
     );
   });
 
-  test("secretsForRole passes every secret to every role", () => {
-    const secrets = [
-      { name: "A" },
-      { name: "B", minPermission: "open-prs" },
-      { name: "C", minPermission: "read-only" },
-    ];
-    for (const permission of ["read-only", "edit-code", "open-prs"] as const) {
-      expect(secretsForRole(secrets, permission)).toEqual(secrets);
-    }
-  });
+  // secretsForRole and secretsWithheld: secret-scope.test.ts; their call
+  // site in threadRuns.loadTarget: thread-runs.test.ts.
 });
 
 describe("untrusted.fenceUntrusted", () => {
@@ -110,17 +139,32 @@ describe("untrusted.fenceUntrusted", () => {
 });
 
 describe("orchestrator tool builders", () => {
-  test("return no tools yet", () => {
-    const ctx = {} as never;
-    const bridge = {} as never;
-    expect(Object.keys(buildCiTools(ctx, bridge))).toEqual([
+  const ctx = {} as never;
+  const leadTools = () => ({
+    ...buildCiTools(ctx, {} as never),
+    ...buildReviewTools(ctx, {} as never),
+    ...buildGitTools(ctx, {} as never),
+    ...buildInspectTools(ctx, {} as never),
+  });
+
+  test("give the lead the CI, review, git and inspect tools", () => {
+    expect(Object.keys(leadTools()).sort()).toEqual([
       "read_ci_failures",
-    ]);
-    expect(Object.keys(buildReviewTools(ctx, bridge))).toEqual([
+      "read_diff",
+      "read_file",
       "read_pr_feedback",
+      "read_worker_report",
+      "read_worker_transcript",
+      "update_branch",
     ]);
-    expect(Object.keys(buildGitTools(ctx, bridge))).toEqual(["update_branch"]);
-    expect(buildInspectTools(ctx, bridge)).toEqual({});
+  });
+
+  test("update_branch is the lead's only: a specialist's bridge gets none", () => {
+    expect(buildGitTools(ctx, { agentKey: "reviewer" } as never)).toEqual({});
+  });
+
+  test("a parked turn's toolset keeps none of them", () => {
+    expect(parkedToolset(ctx, {} as never, leadTools())).toEqual({});
   });
 });
 
