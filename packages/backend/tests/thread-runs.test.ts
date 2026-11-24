@@ -39,13 +39,28 @@ mock.module("../convex/github", () => ({
 }));
 
 const sent: Record<string, unknown>[] = [];
+/** Stop requests the (fake) runtime got. */
+const stops: Record<string, unknown>[] = [];
 /** Whether the (fake) runtime reports plan-mode support. */
 let runtimeHasPlan = true;
+/** What the (fake) runtime throws for /run/message and /run/stop. */
+let messageError: Error | null = null;
+let stopError: Error | null = null;
 const realWorker = await import("../convex/harnessWorker");
 mock.module("../convex/harnessWorker", () => ({
   ...realWorker,
   messageRunRequest: (identity: object, run: object) => {
+    if (messageError) {
+      return Promise.reject(messageError);
+    }
     sent.push({ ...identity, ...run });
+    return Promise.resolve();
+  },
+  stopRunRequest: (identity: object, run: object) => {
+    if (stopError) {
+      return Promise.reject(stopError);
+    }
+    stops.push({ ...identity, ...run });
     return Promise.resolve();
   },
   requirePlanModeSupport: () =>
@@ -77,6 +92,8 @@ const handlerOf = (fn: unknown) => (fn as { _handler: Handler })._handler;
 
 let db: FakeDb;
 let mutations: string[];
+/** Arguments of each `ctx.runMutation`, in order. */
+let mutationArgs: Record<string, unknown>[];
 
 /** runHandle's ctx (runAs.runAsUsable reads the workspace connection). */
 const memberCtx = () => ({
@@ -95,8 +112,9 @@ const actionCtx = () => ({
     }
     return handlerOf(threadRuns.runHandle)(memberCtx(), args);
   },
-  runMutation: (ref: never) => {
+  runMutation: (ref: never, args: Record<string, unknown>) => {
     mutations.push(getFunctionName(ref));
+    mutationArgs.push(args);
     return Promise.resolve(null);
   },
 });
@@ -142,6 +160,10 @@ const message = (sessionId: string) =>
 beforeEach(() => {
   db = new FakeDb();
   mutations = [];
+  mutationArgs = [];
+  stops.length = 0;
+  messageError = null;
+  stopError = null;
   minted.length = 0;
   sent.length = 0;
   mintFails = false;
@@ -257,5 +279,86 @@ describe("messageRun worker permission mode", () => {
   test("a session whose thread is gone runs read-only", async () => {
     await message(await seed("edit-code"));
     expect(sent[0]?.permissionMode).toBe("plan");
+  });
+});
+
+describe("runs whose start was never confirmed", () => {
+  const unconfirmed = async () => {
+    const sessionId = await seed("edit-code");
+    // Claimed (run-as recorded), but the start request timed out.
+    await db.patch("sessions", sessionId, { runnerName: undefined });
+    return sessionId;
+  };
+
+  test("runHandle derives the runtime's runner name for a claimed session", async () => {
+    const sessionId = await unconfirmed();
+    const handle = (await handlerOf(threadRuns.runHandle)(memberCtx(), {
+      sessionId,
+    })) as { runnerName: string; started: boolean };
+    expect(handle).toMatchObject({
+      runnerName: `session:${sessionId}`,
+      started: false,
+    });
+    await db.patch("sessions", sessionId, { runAsUserId: undefined });
+    expect(
+      await handlerOf(threadRuns.runHandle)(memberCtx(), { sessionId })
+    ).toBeNull();
+  });
+
+  test("messageRun still refuses it (as ended)", async () => {
+    await message(await unconfirmed());
+    expect(sent).toEqual([]);
+    expect(mutations).toEqual(["threadRuns:noteDeliveryFailure"]);
+    expect(mutationArgs[0]).toMatchObject({ reason: "ended" });
+  });
+
+  test("stopRun stops it under the derived name; a 404 is fine", async () => {
+    const sessionId = await unconfirmed();
+    const stop = () =>
+      handlerOf(threadRuns.stopRun)(actionCtx(), { sessionId });
+    await stop();
+    expect(stops).toEqual([
+      expect.objectContaining({
+        sessionId,
+        runnerName: `session:${sessionId}`,
+        userId: "workspace",
+      }),
+    ]);
+    stopError = new realWorker.WorkerError("no such run", {
+      code: "not_found",
+      status: 404,
+    });
+    expect(await stop()).toBeNull();
+    stopError = new Error("network down");
+    expect(await stop()).toBeNull();
+  });
+});
+
+describe("messageRun delivery failures", () => {
+  const failWith = async (error: Error) => {
+    messageError = error;
+    mutationArgs = [];
+    await message(await seed("edit-code"));
+    return mutationArgs[0];
+  };
+
+  test("a 404 or 409 means the session ended; anything else is unreachable", async () => {
+    const { WorkerError } = realWorker;
+    expect(
+      await failWith(
+        new WorkerError("gone", { code: "not_found", status: 404 })
+      )
+    ).toMatchObject({ reason: "ended" });
+    expect(
+      await failWith(
+        new WorkerError("stopped", { code: "invalid_state", status: 409 })
+      )
+    ).toMatchObject({ reason: "ended" });
+    expect(
+      await failWith(new WorkerError("boom", { code: "internal", status: 503 }))
+    ).toMatchObject({ reason: "unreachable", error: "boom" });
+    expect(
+      await failWith(new WorkerError("timeout", { code: "unreachable" }))
+    ).toMatchObject({ reason: "unreachable" });
   });
 });

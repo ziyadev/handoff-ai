@@ -42,6 +42,7 @@ import type { SeedItem } from "./historySeed";
 import { buildHistorySeed } from "./historySeed";
 import { resolveConnectionRows } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
+import { wakeOwner } from "./orchestratorWake";
 import { watchPr } from "./prFeedback";
 import { secretsForRole } from "./repoSecretScope";
 import {
@@ -539,7 +540,13 @@ const runHandleValidator = v.union(
      * (blockLostRunAs); stop and suspend still go out.
      */
     runAsUsable: v.boolean(),
+    /**
+     * The runner's name: the one the runtime answered with, else the name it
+     * derives for the session (a start that timed out may still run).
+     */
     runnerName: v.string(),
+    /** The runtime confirmed the start (`sessions.runnerName` is set). */
+    started: v.boolean(),
     /** The thread's mode as the worker CLI runs it (every turn reads it fresh). */
     workerPermissionMode: workerPermissionModeValidator,
     /** What a fresh git token is minted for (null: no repo access left). */
@@ -558,6 +565,16 @@ const runHandleValidator = v.union(
   })
 );
 type RunHandle = typeof runHandleValidator.type;
+
+/** The runner name the runtime derives for a session (run-spec.ts). */
+const sessionRunnerName = (sessionId: Id<"sessions">) => `session:${sessionId}`;
+
+/**
+ * A handle for work that needs a session the runtime confirmed (a turn,
+ * resume, Remote Control); null for one that never started.
+ */
+const startedHandle = (handle: RunHandle): RunHandle =>
+  handle?.started ? handle : null;
 
 /** The session's repository + installation + role permission, if all exist. */
 const gitTargetOf = async (
@@ -588,7 +605,7 @@ export const runHandle = internalQuery({
   returns: runHandleValidator,
   handler: async (ctx, { sessionId }) => {
     const session = await ctx.db.get("sessions", sessionId);
-    if (!(session?.runnerName && session.runAsUserId)) {
+    if (!session?.runAsUserId) {
       return null;
     }
     const thread = await ctx.db.get("threads", session.threadId);
@@ -598,7 +615,8 @@ export const runHandle = internalQuery({
       // started under a member's login (before the workspace connection).
       runAsUserId: WORKSPACE_RUN_AS,
       runAsUsable: await runAsUsable(ctx, session),
-      runnerName: session.runnerName,
+      runnerName: session.runnerName ?? sessionRunnerName(session._id),
+      started: session.runnerName !== undefined,
       // A removed thread can't loosen anything: run read-only.
       workerPermissionMode: thread
         ? workerPermissionMode(await threadPermissionOf(ctx, thread))
@@ -666,11 +684,44 @@ const toSeedItem = (item: Doc<"sessionItems">): SeedItem => {
   }
 };
 
-/** A follow-up the runtime refused: tell the thread, flag the agent. */
+/** Why a follow-up didn't reach the worker. */
+const deliveryFailureReasonValidator = v.union(
+  v.literal("ended"),
+  v.literal("unreachable")
+);
+type DeliveryFailureReason = typeof deliveryFailureReasonValidator.type;
+
+/**
+ * The reason of a failed /run/message: the runtime has no such run (404)
+ * or refused it as ended (409), else it didn't answer (timeout, 5xx).
+ */
+const deliveryFailureReasonOf = (error: unknown): DeliveryFailureReason =>
+  error instanceof WorkerError && (error.status === 404 || error.status === 409)
+    ? "ended"
+    : "unreachable";
+
+const deliveryWakeText = (
+  agentKey: string,
+  reason: DeliveryFailureReason,
+  error: string
+) =>
+  reason === "ended"
+    ? `@${agentKey} did not get your message: its session has ended. Delegate to its role again to continue on the same branch.`
+    : `@${agentKey} may not have received your message: the harness runtime did not answer (${clipLine(error, ERROR_MAX)}). Its session is idle now. Send the message again with message_worker; if it fails twice, use request_human.`;
+
+/**
+ * A follow-up the runtime refused or never answered: tell the thread, flag
+ * the agent, and wake an agent-driven worker's orchestrator (nobody else
+ * would notice the message was lost).
+ */
 export const noteDeliveryFailure = internalMutation({
-  args: { sessionId: v.id("sessions"), error: v.string() },
+  args: {
+    sessionId: v.id("sessions"),
+    error: v.string(),
+    reason: v.optional(deliveryFailureReasonValidator),
+  },
   returns: v.null(),
-  handler: async (ctx, { sessionId, error }) => {
+  handler: async (ctx, { sessionId, error, reason = "unreachable" }) => {
     const session = await ctx.db.get("sessions", sessionId);
     const thread = session
       ? await ctx.db.get("threads", session.threadId)
@@ -682,15 +733,24 @@ export const noteDeliveryFailure = internalMutation({
     if (agent) {
       await setAgentStatus(ctx, agent, "error", clipLine(error, ERROR_MAX));
     }
-    await ctx.db.patch("sessions", sessionId, {
-      state: "waiting",
-      updatedAt: Date.now(),
-    });
+    if (!isTerminalSession(session.state)) {
+      await ctx.db.patch("sessions", sessionId, {
+        state: "waiting",
+        updatedAt: Date.now(),
+      });
+    }
     await postEvent(ctx, thread, {
       actorId: session.agentKey,
       kind: "status",
       text: `couldn't take the message: ${clipLine(error, ERROR_MAX)}`,
     });
+    if (session.driver.kind === "agent") {
+      await wakeOwner(ctx, thread._id, session.agentKey, {
+        kind: "worker-failed",
+        text: deliveryWakeText(session.agentKey, reason, error),
+        payload: { sessionId: session._id, agentKey: session.agentKey },
+      });
+    }
     return null;
   },
 });
@@ -722,16 +782,15 @@ export const messageRun = internalAction({
   args: { sessionId: v.id("sessions"), text: v.string() },
   returns: v.null(),
   handler: async (ctx, { sessionId, text }) => {
-    const handle: RunHandle = await ctx.runQuery(
-      internal.threadRuns.runHandle,
-      {
-        sessionId,
-      }
+    const handle = startedHandle(
+      await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
     );
     if (!handle) {
+      // Never confirmed started (or no run at all): nothing to deliver to.
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,
         error: "the session isn't running.",
+        reason: "ended",
       });
       return null;
     }
@@ -770,30 +829,39 @@ export const messageRun = internalAction({
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,
         error: attemptErrorOf(error).message,
+        reason: deliveryFailureReasonOf(error),
       });
     }
     return null;
   },
 });
 
-/** POST /run/stop (best effort; the session is already marked finished). */
+/**
+ * POST /run/stop (best effort; the session is already marked finished).
+ * Sent for any claimed run, started or not (a start that timed out may
+ * still have a container); the runtime answering 404 means nothing runs.
+ * Never throws.
+ */
 export const stopRun = internalAction({
   args: { sessionId: v.id("sessions") },
   returns: v.null(),
   handler: async (ctx, { sessionId }) => {
-    const handle = await ctx.runQuery(internal.threadRuns.runHandle, {
-      sessionId,
-    });
-    if (!handle) {
-      return null;
-    }
     try {
+      const handle: RunHandle = await ctx.runQuery(
+        internal.threadRuns.runHandle,
+        { sessionId }
+      );
+      if (!handle) {
+        return null;
+      }
       await stopRunRequest(
         { organizationId: handle.organizationId, userId: handle.runAsUserId },
         { runnerName: handle.runnerName, sessionId }
       );
     } catch (error) {
-      console.warn("stopRun failed", sessionId, error);
+      if (!(error instanceof WorkerError && error.status === 404)) {
+        console.warn("stopRun failed", sessionId, error);
+      }
     }
     return null;
   },
@@ -861,9 +929,8 @@ export const resumeRun = internalAction({
   args: { sessionId: v.id("sessions") },
   returns: v.null(),
   handler: async (ctx, { sessionId }) => {
-    const handle: RunHandle = await ctx.runQuery(
-      internal.threadRuns.runHandle,
-      { sessionId }
+    const handle = startedHandle(
+      await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
     );
     if (!handle) {
       return null;
@@ -1012,9 +1079,8 @@ export const startRemoteControlRun = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, { sessionId, driverUserId, name }) => {
-    const handle: RunHandle = await ctx.runQuery(
-      internal.threadRuns.runHandle,
-      { sessionId }
+    const handle = startedHandle(
+      await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
     );
     if (!handle) {
       await ctx.runMutation(internal.threadRuns.noteRemoteControlFailure, {
@@ -1085,9 +1151,8 @@ export const stopRemoteControlRun = internalAction({
     if (!pending) {
       return null;
     }
-    const handle: RunHandle = await ctx.runQuery(
-      internal.threadRuns.runHandle,
-      { sessionId }
+    const handle = startedHandle(
+      await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
     );
     if (!handle) {
       // No runner left: nothing can be running.
@@ -1151,8 +1216,10 @@ export const refreshRemoteControlToken = internalAction({
       internal.threadRuns.remoteControlActive,
       { sessionId, startedAt }
     );
-    const handle: RunHandle = live
-      ? await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
+    const handle = live
+      ? startedHandle(
+          await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
+        )
       : null;
     if (!handle) {
       return null;

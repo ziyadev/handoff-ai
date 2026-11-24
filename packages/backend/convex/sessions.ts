@@ -78,7 +78,7 @@ import {
   WORKSPACE_RUN_AS,
 } from "./threadModel";
 import { afterCost, stopSession } from "./threadOps";
-import { WRAPPING_UP } from "./threadSummaries";
+import { notPushedSummary, WRAPPING_UP } from "./threadSummaries";
 import {
   clearPendingReports,
   mergeReportFacts,
@@ -967,7 +967,7 @@ const failureClassOf = (reported: ReportedFailure): RunErrorClass | null => {
 };
 
 const USAGE_LIMIT_WAKE_NOTE =
-  "The harness hit its plan's usage limit. Don't retry or delegate this again: post once that it is waiting for the limit to reset, then wait.";
+  "The harness hit its plan's usage limit. Handoff restarts this run by itself when the limit resets. Do not retry or delegate this again: post once that it is waiting for the limit to reset, then wait.";
 
 /** The transcript keeps the raw output when the stored line differs. */
 const keepRawOutput = async (
@@ -1023,7 +1023,8 @@ const blockFailedSession = async (
   if (failure.code === "usage_limit") {
     await onUsageLimit(ctx, session, failure.resetsAt);
   }
-  if (session.runnerName && session.runAsUserId) {
+  if (session.runAsUserId) {
+    // Claimed, maybe never confirmed started: stop whatever the runtime runs.
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,
     });
@@ -1110,8 +1111,9 @@ export const failSession = async (
     endedAt: now,
   });
   await release(ctx, session);
-  if (session.runnerName && session.runAsUserId) {
-    // The runtime frees the container and drops any suspend snapshot.
+  if (session.runAsUserId) {
+    // The runtime frees the container and drops any suspend snapshot (also
+    // for a run whose start request timed out: its runner name is derived).
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,
     });
@@ -1301,13 +1303,14 @@ const finishDriverTurn = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   thread: Doc<"threads">,
-  result: RunResult,
-  branch: string | undefined
+  turn: { branch: string | undefined; pushFailed: boolean; result: RunResult }
 ) => {
   if (session.driver.kind !== "human") {
     return;
   }
-  const commits = pushedCommits(result);
+  const { branch, result } = turn;
+  // A failed push is reported by reportPushFailure: nothing reached GitHub.
+  const commits = turn.pushFailed ? [] : pushedCommits(result);
   if (commits.length === 0) {
     return;
   }
@@ -1376,12 +1379,16 @@ const postAgentTurnUpdate = async (
   turn: {
     agent: Doc<"threadAgents"> | null;
     branch: string | undefined;
+    /** The worker is sent on (cut-off turn): the summarized card wakes nobody. */
+    continuing: boolean;
+    /** The turn's commits didn't reach GitHub: the card says "(not pushed)". */
+    pushFailed: boolean;
     result: RunResult;
     session: Doc<"sessions">;
     thread: Doc<"threads">;
   }
 ): Promise<"reported" | "summarizing"> => {
-  const { agent, branch, result, session, thread } = turn;
+  const { agent, branch, pushFailed, result, session, thread } = turn;
   const facts = updateFacts(result, branch);
   const wake = {
     ...(branch ? { branch } : {}),
@@ -1395,7 +1402,9 @@ const postAgentTurnUpdate = async (
     const fresh = (await ctx.db.get("threads", thread._id)) ?? thread;
     await postReportedUpdate(ctx, session, fresh, {
       at: Date.now(),
-      report,
+      report: pushFailed
+        ? { ...report, summary: notPushedSummary(report.summary) }
+        : report,
       facts: mergeReportFacts(report.facts, facts),
       wake,
     });
@@ -1414,13 +1423,32 @@ const postAgentTurnUpdate = async (
       text: text.slice(0, SUMMARY_SOURCE_MAX),
       fallback: clampSummary(text) || "Finished its turn.",
       ...(facts.length > 0 ? { facts } : {}),
-      wake,
+      ...(pushFailed ? { notPushed: true } : {}),
+      ...(turn.continuing ? {} : { wake }),
     }
   );
   return "summarizing";
 };
 
 const BUDGET_ACTIVITY = "Paused at its session budget";
+const PUSH_FAILED_ACTIVITY = "Couldn't push its work";
+const PUSH_STATUS_MAX = 200;
+/** The branch on GitHub moved on: merge it in, then commit. */
+const PUSH_DIVERGED_CODES: ReadonlySet<string> = new Set([
+  "rejected",
+  "diverged",
+]);
+/** Only a person can fix repository access. */
+const PUSH_ACCESS_CODES: ReadonlySet<string> = new Set([
+  "protected",
+  "auth",
+  "no_token",
+]);
+const TRAILING_STOP = /[.\s]+$/u;
+/** Automatic continuations of cut-off turns in a row (then the owner decides). */
+const MAX_CONTINUATIONS = 3;
+const CONTINUE_TEXT =
+  "You hit the per-turn time limit (or the turn was interrupted). Your work so far is committed. Continue from where you stopped; run long commands with a timeout.";
 
 /**
  * The role's per-session budget (`budgetPerSessionUsd`): the turn that
@@ -1512,6 +1540,177 @@ const enforceSessionBudget = async (
   });
 };
 
+/** The runtime reported a failed commit or push for this turn. */
+const isPushFailure = (event: RunEvent, result: RunResult): boolean =>
+  Boolean(event.error) || result.pushState === "failed";
+
+/** `sessions.pushError` for this turn: set, cleared by a push, or untouched. */
+const pushErrorPatch = (
+  session: Doc<"sessions">,
+  turn: { event: RunEvent; pushFailed: boolean; result: RunResult },
+  now: number
+): Pick<Doc<"sessions">, "pushError"> | Record<string, never> => {
+  if (turn.pushFailed) {
+    const code = turn.result.pushErrorCode;
+    return {
+      pushError: {
+        ...(code ? { code } : {}),
+        message: pushErrorMessage(turn.event),
+        at: now,
+      },
+    };
+  }
+  return turn.result.pushed && session.pushError
+    ? { pushError: undefined }
+    : {};
+};
+
+const pushErrorMessage = (event: RunEvent): string =>
+  (event.error?.trim() || "The push failed.").slice(0, ERROR_MAX);
+
+/** What the orchestrator should do about a failed push, by its code. */
+const pushRetryNote = (
+  code: string | undefined,
+  branch: string | undefined
+): string => {
+  if (code !== undefined && PUSH_DIVERGED_CODES.has(code)) {
+    const merge = `git merge origin/${branch ?? "<its branch>"}`;
+    return `The branch on GitHub has commits the sandbox does not. Message the worker to run \`${merge}\` (never rebase), resolve conflicts and commit.`;
+  }
+  if (code !== undefined && PUSH_ACCESS_CODES.has(code)) {
+    return "A person has to fix repository access: use request_human.";
+  }
+  return "Message the worker once to retry by making any new commit; if it fails again, use request_human.";
+};
+
+/**
+ * A turn whose commits didn't reach GitHub (the runtime's `error` on
+ * `turn-finished`, or `pushState: "failed"`): the CI poll on the branch is
+ * retired, the worker shows the error, the timeline says so, and an
+ * agent-driven worker's orchestrator is told not to report the work as
+ * done (queued in the same mutation as a reported turn's
+ * `worker-finished`).
+ */
+const reportPushFailure = async (
+  ctx: MutationCtx,
+  turn: {
+    branch: string | undefined;
+    event: RunEvent;
+    result: RunResult;
+    session: Doc<"sessions">;
+  }
+) => {
+  const { branch, session } = turn;
+  const message = pushErrorMessage(turn.event);
+  const code = turn.result.pushErrorCode;
+  const fresh = await ctx.db.get("sessions", session._id);
+  if (fresh?.ci?.state === "polling") {
+    // Same seq with another state: the running poll chain retires.
+    await ctx.db.patch("sessions", fresh._id, {
+      ci: { ...fresh.ci, state: "timeout" },
+    });
+  }
+  const agentDriven = session.driver.kind === "agent";
+  const agent = agentDriven ? await sessionAgent(ctx, session) : null;
+  if (agent) {
+    await setAgentStatus(ctx, agent, "error", PUSH_FAILED_ACTIVITY);
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (!thread) {
+    return;
+  }
+  await postEvent(ctx, thread, {
+    actorId: session.agentKey,
+    kind: "status",
+    text: `couldn't push to ${branch ?? "its branch"}: ${clipLine(message, PUSH_STATUS_MAX)}`,
+  });
+  if (!agentDriven) {
+    return;
+  }
+  const said = clipLine(message, WAKE_DETAIL_MAX).replace(TRAILING_STOP, "");
+  await wakeOwner(ctx, thread._id, session.agentKey, {
+    kind: "worker-push-failed",
+    text: `@${session.agentKey}'s commits from this turn are NOT on GitHub: ${said}. Do not tell anyone this work is done, do not open or update a PR, and do not wait for CI on it. ${pushRetryNote(code, branch)}`,
+    payload: {
+      sessionId: session._id,
+      agentKey: session.agentKey,
+      code: code ?? null,
+    },
+  });
+};
+
+/** A push that only went through after Handoff merged rewritten history back. */
+const noteHistoryRewrite = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  turn: { pushFailed: boolean; result: RunResult }
+) => {
+  if (
+    turn.pushFailed ||
+    !(turn.result.pushed && turn.result.historyRewritten)
+  ) {
+    return;
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (thread) {
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "status",
+      text: "rewrote history; Handoff merged it back so it could be pushed",
+    });
+  }
+};
+
+/**
+ * A turn cut short (`result.cutOff`: time limit or interruption). Up to
+ * MAX_CONTINUATIONS times in a row the worker is sent on by Handoff (no
+ * `worker-finished` wake for that turn); past that, or when it can't be
+ * sent, the orchestrator gets a `worker-timeout` wake. A turn that
+ * reported its result, or whose push failed, is left to those paths.
+ */
+const continueCutOffTurn = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  turn: {
+    continuing: boolean;
+    cutOff: RunResult["cutOff"];
+    pushFailed: boolean;
+    session: Doc<"sessions">;
+    update: "reported" | "summarizing";
+  }
+) => {
+  const { cutOff } = turn;
+  if (cutOff === undefined || turn.pushFailed || turn.update === "reported") {
+    return;
+  }
+  const session = await ctx.db.get("sessions", turn.session._id);
+  if (!session) {
+    return;
+  }
+  const done = session.continuations ?? 0;
+  if (turn.continuing) {
+    const sent = await forwardToSession(ctx, session, {
+      authorKey: "handoff",
+      text: CONTINUE_TEXT,
+    });
+    if (sent === "sent") {
+      await ctx.db.patch("sessions", session._id, { continuations: done + 1 });
+      return;
+    }
+  }
+  const why =
+    cutOff === "timeout" ? "hit the per-turn time limit" : "was interrupted";
+  const again =
+    done > 0
+      ? ` again after ${done} automatic continuation${done > 1 ? "s" : ""}`
+      : "";
+  await wakeOwner(ctx, thread._id, session.agentKey, {
+    kind: "worker-timeout",
+    text: `@${session.agentKey}'s turn ${why}${again}. Its work so far is committed. Message it to continue (with long commands run under a timeout) or split the task; if it keeps happening, use request_human.`,
+    payload: { sessionId: session._id, agentKey: session.agentKey, cutOff },
+  });
+};
+
 const finishTurn = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
@@ -1531,10 +1730,17 @@ const finishTurn = async (
     ]);
   }
   const branch = result.branch ?? session.branch;
+  const pushFailed = isPushFailure(event, result);
+  const now = Date.now();
   await ctx.db.patch("sessions", session._id, {
     state: "waiting",
     branch,
-    updatedAt: Date.now(),
+    updatedAt: now,
+    ...pushErrorPatch(session, { event, pushFailed, result }, now),
+    // A turn that ran to its end starts the continuation count over.
+    ...(result.cutOff === undefined && session.continuations
+      ? { continuations: 0 }
+      : {}),
   });
   await release(ctx, session);
   const deltaUsd = result.costUsd ?? 0;
@@ -1548,22 +1754,38 @@ const finishTurn = async (
     session,
     sessionCostBefore: costs.session,
   };
+  await noteHistoryRewrite(ctx, session, { pushFailed, result });
   if (session.driver.kind === "human") {
-    await finishDriverTurn(ctx, session, thread, result, branch);
+    await finishDriverTurn(ctx, session, thread, {
+      branch,
+      pushFailed,
+      result,
+    });
     if (agent) {
       await setAgentStatus(ctx, agent, "paused", "Waiting for its driver");
+    }
+    if (pushFailed) {
+      await reportPushFailure(ctx, { branch, event, result, session });
     }
     await afterCost(ctx, spend);
     return;
   }
+  const continuing =
+    result.cutOff !== undefined &&
+    !pushFailed &&
+    (session.continuations ?? 0) < MAX_CONTINUATIONS;
   const update = await postAgentTurnUpdate(ctx, {
     session,
     thread,
     agent,
     result,
     branch,
+    continuing,
+    pushFailed,
   });
-  if (result.pushed || result.commitSha) {
+  if (pushFailed) {
+    await reportPushFailure(ctx, { branch, event, result, session });
+  } else if (result.pushed || result.commitSha) {
     const fresh = await ctx.db.get("sessions", session._id);
     if (fresh) {
       await scheduleCiPoll(ctx, fresh, result.commitSha);
@@ -1574,6 +1796,13 @@ const finishTurn = async (
     before: costs.session,
     deltaUsd,
     reported: update === "reported",
+  });
+  await continueCutOffTurn(ctx, thread, {
+    continuing,
+    cutOff: result.cutOff,
+    pushFailed,
+    session,
+    update,
   });
   await afterCost(ctx, spend);
 };
@@ -1928,7 +2157,11 @@ export const endRemoteControl = async (
   }
   const fresh = (await ctx.db.get("sessions", session._id)) ?? session;
   if (end.result) {
-    await finishDriverTurn(ctx, fresh, thread, end.result, branch);
+    await finishDriverTurn(ctx, fresh, thread, {
+      branch,
+      pushFailed: end.result.pushState === "failed",
+      result: end.result,
+    });
   }
   const agent = await sessionAgent(ctx, session);
   if (agent) {
@@ -1990,6 +2223,27 @@ const markTranscriptSaved = async (
   }
 };
 
+/**
+ * A callback with a `seq` at or below the last one applied was applied
+ * already (a retried delivery) or is stale; a newer one is recorded. Events
+ * without `seq` (older runtimes) always apply. `seq` must only grow over a
+ * session's life (it is never reset here, also not on reopen).
+ */
+const isReplayedEvent = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  event: RunEvent
+): Promise<boolean> => {
+  if (event.seq === undefined) {
+    return false;
+  }
+  if (event.seq <= (session.lastRunSeq ?? 0)) {
+    return true;
+  }
+  await ctx.db.patch("sessions", session._id, { lastRunSeq: event.seq });
+  return false;
+};
+
 export const applyRunEventTo = async (
   ctx: MutationCtx,
   event: RunEvent
@@ -2007,6 +2261,9 @@ export const applyRunEventTo = async (
       });
     }
     return "ignored";
+  }
+  if (await isReplayedEvent(ctx, session, event)) {
+    return "ok";
   }
   const thread = await ctx.db.get("threads", session.threadId);
   if (!thread) {

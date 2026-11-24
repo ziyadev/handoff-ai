@@ -1,0 +1,445 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { getFunctionName } from "convex/server";
+import { FakeDb } from "./fake-db";
+
+// Run callbacks applied once (sessions.applyRunEventTo dedupes by `seq`),
+// pushes that failed (sessions.finishTurn), follow-ups that never reached the
+// worker (threadRuns.noteDeliveryFailure) and failed runs whose start was
+// never confirmed (still stopped). Handlers run against an in-memory db;
+// scheduled functions are queued and run by hand; the runtime Worker and
+// GitHub are faked.
+
+const ORG = "org_1";
+const DANA = "user_dana";
+const WORKSPACE = "workspace";
+
+const MEMBER_ROWS = [
+  {
+    memberId: "m1",
+    userId: DANA,
+    role: "owner",
+    createdAt: 1,
+    name: "Dana Lee",
+    email: "dana@example.com",
+    image: null,
+  },
+];
+
+const active = () => ({
+  userId: DANA,
+  access: { organization: { id: ORG } },
+  permissions: { thread: ["create", "handoff"], member: ["manage"] },
+  isFallback: false,
+});
+
+mock.module("../convex/workspaces", () => ({
+  resolveActive: () => Promise.resolve(active()),
+  requireActive: () => Promise.resolve(active()),
+  requirePermission: () => Promise.resolve(active()),
+}));
+
+const realGithub = await import("../convex/github");
+mock.module("../convex/github", () => ({
+  ...realGithub,
+  requireGithubAppConfig: () => ({ appId: "1", privateKey: "k" }),
+  installationToken: () => Promise.resolve("ghs_test"),
+}));
+
+const realWorker = await import("../convex/harnessWorker");
+mock.module("../convex/harnessWorker", () => ({
+  ...realWorker,
+  workerConfigured: () => true,
+  requirePlanModeSupport: () => Promise.resolve(),
+  startRunRequest: (_identity: unknown, body: { sessionId: string }) =>
+    Promise.resolve({ runnerName: `session:${body.sessionId}` }),
+}));
+
+const realWorkerMcp = await import("../convex/workerMcp");
+mock.module("../convex/workerMcp", () => ({
+  ...realWorkerMcp,
+  workerMcpForSession: () => Promise.resolve({ servers: [], names: [] }),
+}));
+
+const threads = await import("../convex/threads");
+const threadOps = await import("../convex/threadOps");
+const threadRuns = await import("../convex/threadRuns");
+const sessions = await import("../convex/sessions");
+const orchestratorWake = await import("../convex/orchestratorWake");
+const orchestratorRuntime = await import("../convex/orchestratorRuntime");
+const threadSummaries = await import("../convex/threadSummaries");
+const workerReports = await import("../convex/workerReports");
+const harnesses = await import("../convex/harnesses");
+
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+const MODULES: Record<string, Record<string, unknown>> = {
+  threads,
+  threadOps,
+  threadRuns,
+  sessions,
+  orchestratorWake,
+  orchestratorRuntime,
+  threadSummaries,
+  workerReports,
+  harnesses,
+};
+
+type Row = Record<string, unknown> & { _id: string };
+
+let db: FakeDb;
+let ctx: Record<string, unknown>;
+let scheduled: { args: Record<string, unknown>; name: string }[];
+
+const handlerOf = (name: string): Handler => {
+  const [module = "", fn = ""] = name.split(":");
+  const registered = MODULES[module]?.[fn] as
+    | { _handler?: Handler }
+    | undefined;
+  if (!registered?._handler) {
+    throw new Error(`No handler for ${name}`);
+  }
+  return registered._handler;
+};
+
+const isRateLimitCall = (args: unknown) =>
+  (args as { config?: { rate?: unknown } } | undefined)?.config?.rate !==
+  undefined;
+const isListMembers = (args: unknown) => {
+  const keys = Object.keys((args ?? {}) as object);
+  return keys.length === 1 && keys[0] === "organizationId";
+};
+
+const callRef = (ref: unknown, args: unknown) => {
+  if (isRateLimitCall(args)) {
+    return Promise.resolve({ ok: true, retryAfter: undefined });
+  }
+  if (isListMembers(args)) {
+    return Promise.resolve(MEMBER_ROWS);
+  }
+  return handlerOf(getFunctionName(ref as never))(ctx, args);
+};
+
+const makeCtx = (fakeDb: FakeDb) => {
+  Object.assign(fakeDb, {
+    normalizeId: (table: string, id: string) =>
+      id.startsWith(`${table}:`) ? id : null,
+  });
+  return {
+    db: fakeDb,
+    runQuery: callRef,
+    runMutation: callRef,
+    scheduler: {
+      runAfter: (_ms: number, ref: unknown, args: Record<string, unknown>) => {
+        scheduled.push({ name: getFunctionName(ref as never), args });
+        return Promise.resolve("job");
+      },
+    },
+  };
+};
+
+const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
+  (await (fn as { _handler: Handler })._handler(ctx, args)) as T;
+
+const rows = (table: string) => db.rows(table) as Row[];
+const scheduledNamed = (name: string) =>
+  scheduled.filter((job) => job.name === name);
+const sessionRow = (id: string) => {
+  const row = rows("sessions").find((session) => session._id === id);
+  if (!row) {
+    throw new Error(`missing session ${id}`);
+  }
+  return row;
+};
+const wakes = (kind: string) =>
+  rows("orchestratorEvents").filter((event) => event.kind === kind);
+const statusEvents = (prefix: string) =>
+  rows("threadActivities").filter(
+    (row) =>
+      row.type === "event" &&
+      row.kind === "status" &&
+      String(row.text).startsWith(prefix)
+  );
+const updateCards = () =>
+  rows("threadActivities").filter((row) => row.type === "update");
+
+/** Runs (and drops) every queued summary job: the update cards get posted. */
+const postCards = async () => {
+  const jobs = scheduledNamed("threadSummaries:summarizeAndPostUpdate");
+  scheduled = scheduled.filter((job) => !jobs.includes(job));
+  await Promise.all(
+    jobs.map((job) =>
+      handlerOf("threadSummaries:summarizeAndPostUpdate")(ctx, job.args)
+    )
+  );
+};
+
+/** Dana's thread with a running fixer session on the workspace connection. */
+const runningWorker = async () => {
+  await db.insert("harnessConnections", {
+    organizationId: ORG,
+    userId: WORKSPACE,
+    scope: "workspace",
+    credentialKind: "full",
+    addedByUserId: DANA,
+    harnessId: "claude-code",
+    status: "connected",
+    connectedAt: 1,
+    lastCheckedAt: 1,
+    health: "ok",
+  });
+  const { threadId } = await run<{ threadId: string }>(threads.create, {
+    title: "Checkout fails",
+    brief: "Saved cards fail at checkout.",
+  });
+  const installationId = await db.insert("githubInstallations", {
+    installationId: 4242,
+  });
+  const repositoryId = await db.insert("repositories", {
+    organizationId: ORG,
+    installationId,
+    githubRepoId: 2,
+    owner: "acme",
+    name: "shop",
+    fullName: "acme/shop",
+    defaultBranch: "main",
+    private: true,
+    htmlUrl: "https://github.com/acme/shop",
+    cloneUrl: "https://github.com/acme/shop.git",
+    addedBy: DANA,
+    addedAt: 1,
+    updatedAt: 1,
+    sandboxSize: "small",
+  });
+  const fixer = rows("agentRoles").find((row) => row.slug === "fixer");
+  if (!fixer) {
+    throw new Error("the seeded team has no fixer role");
+  }
+  db.patch("agentRoles", fixer._id, {
+    harnessId: "claude-code",
+    modelId: "claude-sonnet-5-5",
+  });
+  const { sessionId, agentKey } = await run<{
+    agentKey: string;
+    sessionId: string;
+  }>(threadOps.delegate, {
+    threadId,
+    roleSlug: "fixer",
+    summary: "Fix the checkout bug.",
+    task: "Fix the checkout bug.",
+    repositoryId,
+  });
+  await handlerOf("threadRuns:startSessionRun")(ctx, { sessionId });
+  await callback(sessionId, { event: "started" });
+  scheduled = [];
+  return { threadId, sessionId, agentKey };
+};
+
+const callback = async (sessionId: string, body: Record<string, unknown>) =>
+  await run<string>(sessions.applyRunEvent, {
+    organizationId: ORG,
+    userId: sessionRow(sessionId).runAsUserId,
+    sessionId,
+    ...body,
+  });
+
+const turnFinished = async (
+  sessionId: string,
+  extra: Record<string, unknown> = {},
+  result: Record<string, unknown> = {}
+) => {
+  await sleep(2); // A turn's card is keyed by its end time.
+  return await callback(sessionId, {
+    event: "turn-finished",
+    result: { text: "Fixed the checkout bug.", pushed: false, ...result },
+    ...extra,
+  });
+};
+
+beforeEach(() => {
+  db = new FakeDb();
+  ctx = makeCtx(db);
+  scheduled = [];
+});
+
+describe("run callbacks are applied once (seq)", () => {
+  test("the same turn-finished twice adds cost, a card and a wake once", async () => {
+    const { sessionId } = await runningWorker();
+    const event = { seq: 7 };
+    const result = { costUsd: 0.25 };
+    expect(await turnFinished(sessionId, event, result)).toBe("ok");
+    expect(await turnFinished(sessionId, event, result)).toBe("ok");
+    await postCards();
+    expect(sessionRow(sessionId)).toMatchObject({
+      costUsd: 0.25,
+      lastRunSeq: 7,
+    });
+    expect(updateCards()).toHaveLength(1);
+    expect(wakes("worker-finished")).toHaveLength(1);
+  });
+
+  test("a lower seq is ignored; an event without seq still applies", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(sessionId, { seq: 7 }, { costUsd: 0.25 });
+    await turnFinished(sessionId, { seq: 5 }, { costUsd: 1 });
+    expect(sessionRow(sessionId)).toMatchObject({
+      costUsd: 0.25,
+      lastRunSeq: 7,
+    });
+    await turnFinished(sessionId, {}, { costUsd: 1 });
+    await postCards();
+    expect(sessionRow(sessionId)).toMatchObject({
+      costUsd: 1.25,
+      lastRunSeq: 7,
+    });
+    expect(updateCards()).toHaveLength(2);
+    expect(wakes("worker-finished")).toHaveLength(2);
+  });
+});
+
+describe("a push that failed is reported", () => {
+  test("stored, shown, the lead told, CI not polled; a later push clears it", async () => {
+    const { sessionId, agentKey } = await runningWorker();
+    await db.patch("sessions", sessionId, {
+      ci: { seq: 3, state: "polling", since: 1, attempt: 2 },
+    });
+    await turnFinished(
+      sessionId,
+      { error: "Push rejected: the remote has commits you don't." },
+      {
+        commitSha: "abc1234",
+        pushState: "failed",
+        pushErrorCode: "rejected",
+      }
+    );
+    const session = sessionRow(sessionId);
+    expect(session.pushError).toMatchObject({
+      code: "rejected",
+      message: "Push rejected: the remote has commits you don't.",
+    });
+    expect(session.ci).toMatchObject({ seq: 3, state: "timeout" });
+    expect(scheduledNamed("threadCiPoll:poll")).toEqual([]);
+    expect(statusEvents("couldn't push to")).toHaveLength(1);
+    const [pushWake] = wakes("worker-push-failed");
+    expect(wakes("worker-push-failed")).toHaveLength(1);
+    expect(String(pushWake?.text)).toContain(
+      `@${agentKey}'s commits from this turn are NOT on GitHub`
+    );
+    expect(String(pushWake?.text)).toContain(
+      `git merge origin/${String(session.branch)}`
+    );
+    expect(pushWake?.payload).toMatchObject({ code: "rejected", agentKey });
+    await postCards();
+    expect(String(updateCards()[0]?.summary)).toStartWith("(not pushed) ");
+    const agent = rows("threadAgents").find((row) => row.key === agentKey);
+    expect(agent).toMatchObject({
+      status: "error",
+      activity: "Couldn't push its work",
+    });
+
+    await turnFinished(
+      sessionId,
+      {},
+      { pushed: true, commitSha: "def5678", pushState: "pushed" }
+    );
+    expect(sessionRow(sessionId).pushError).toBeUndefined();
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
+    expect(sessionRow(sessionId).ci).toMatchObject({
+      seq: 4,
+      state: "polling",
+    });
+  });
+
+  test("access problems go to a person; unknown codes retry once", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(
+      sessionId,
+      {},
+      { pushState: "failed", pushErrorCode: "protected" }
+    );
+    await turnFinished(sessionId, { error: "git push exited 1" });
+    const texts = wakes("worker-push-failed").map((row) => String(row.text));
+    expect(texts[0]).toContain("The push failed. Do not tell anyone");
+    expect(texts[0]).toContain("fix repository access: use request_human");
+    expect(texts[1]).toContain("retry by making any new commit");
+  });
+
+  test("a rewritten history that was pushed is noted without a wake", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(
+      sessionId,
+      {},
+      { pushed: true, commitSha: "abc1234", historyRewritten: true }
+    );
+    expect(statusEvents("rewrote history")).toHaveLength(1);
+    expect(wakes("worker-push-failed")).toEqual([]);
+  });
+});
+
+describe("a follow-up that never reached the worker wakes its owner", () => {
+  const lost = async (sessionId: string, reason?: string) => {
+    await run(threadRuns.noteDeliveryFailure, {
+      sessionId,
+      error: "The harness runtime failed (HTTP 503).",
+      ...(reason ? { reason } : {}),
+    });
+    return wakes("worker-failed").map((row) => String(row.text));
+  };
+
+  test("ended and unreachable get their own instructions", async () => {
+    const { sessionId, agentKey } = await runningWorker();
+    expect((await lost(sessionId, "ended")).at(-1)).toBe(
+      `@${agentKey} did not get your message: its session has ended. Delegate to its role again to continue on the same branch.`
+    );
+    expect((await lost(sessionId, "unreachable")).at(-1)).toBe(
+      `@${agentKey} may not have received your message: the harness runtime did not answer (The harness runtime failed (HTTP 503).). Its session is idle now. Send the message again with message_worker; if it fails twice, use request_human.`
+    );
+    expect(wakes("worker-failed").at(-1)?.payload).toEqual({
+      sessionId,
+      agentKey,
+    });
+    expect(sessionRow(sessionId).state).toBe("waiting");
+  });
+
+  test("a human-driven session wakes nobody", async () => {
+    const { sessionId } = await runningWorker();
+    await db.patch("sessions", sessionId, {
+      driver: { kind: "human", userId: DANA },
+    });
+    expect(await lost(sessionId, "ended")).toEqual([]);
+  });
+});
+
+describe("a failed run is always stopped", () => {
+  test("claimed but never confirmed started: stopRun is still scheduled", async () => {
+    const { sessionId } = await runningWorker();
+    await db.patch("sessions", sessionId, { runnerName: undefined });
+    await callback(sessionId, { event: "failed", error: "container died" });
+    expect(sessionRow(sessionId).state).toBe("failed");
+    expect(scheduledNamed("threadRuns:stopRun")).toEqual([
+      { name: "threadRuns:stopRun", args: { sessionId } },
+    ]);
+  });
+});
+
+describe("a cut-off turn is continued", () => {
+  test("sent on up to 3 times without waking the lead, then the lead decides", async () => {
+    const { sessionId } = await runningWorker();
+    for (const expected of [1, 2, 3]) {
+      // biome-ignore lint/performance/noAwaitInLoops: turns are sequential.
+      await turnFinished(sessionId, {}, { cutOff: "timeout" });
+      expect(sessionRow(sessionId)).toMatchObject({
+        continuations: expected,
+        state: "running",
+      });
+    }
+    expect(scheduledNamed("threadRuns:messageRun")).toHaveLength(3);
+    await postCards();
+    expect(wakes("worker-finished")).toEqual([]);
+    await turnFinished(sessionId, {}, { cutOff: "timeout" });
+    await postCards();
+    expect(wakes("worker-timeout")).toHaveLength(1);
+    expect(wakes("worker-finished")).toHaveLength(1);
+    await turnFinished(sessionId);
+    expect(sessionRow(sessionId).continuations).toBe(0);
+  });
+});

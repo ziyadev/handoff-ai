@@ -33,7 +33,16 @@ const handleRun = async (
   if (!event) {
     return errorResponse(400, "invalid_body", "Invalid run payload.");
   }
-  const result = await ctx.runMutation(internal.sessions.applyRunEvent, event);
+  let result: "ignored" | "not_found" | "ok";
+  try {
+    result = await ctx.runMutation(internal.sessions.applyRunEvent, event);
+  } catch (error) {
+    // A 500 makes the runtime keep the event and retry it.
+    console.error(
+      `run callback for ${event.sessionId} (${event.event}) failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return errorResponse(500, "apply_failed", "The run event wasn't applied.");
+  }
   if (result === "not_found") {
     return errorResponse(404, "not_found", "Unknown session.");
   }

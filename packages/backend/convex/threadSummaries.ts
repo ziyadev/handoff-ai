@@ -137,11 +137,22 @@ export const summarizeText = async (
   }
 };
 
+/** Prefix of a turn's update card when its commits didn't reach GitHub. */
+export const NOT_PUSHED_PREFIX = "(not pushed) ";
+
+/** A card summary marked as not pushed (once, within the card's length). */
+export const notPushedSummary = (summary: string): string =>
+  summary.startsWith(NOT_PUSHED_PREFIX)
+    ? summary
+    : clampSummary(`${NOT_PUSHED_PREFIX}${summary}`, UPDATE_SUMMARY_MAX);
+
 const postFields = {
   sessionId: v.id("sessions"),
   /** The turn-finished time: the card's `at` and its idempotency key. */
   at: v.number(),
   facts: v.optional(v.array(factValidator)),
+  /** The turn's commits didn't reach GitHub: the card says "(not pushed)". */
+  notPushed: v.optional(v.boolean()),
   /** An agent-driven turn: the worker finishes and the orchestrator wakes. */
   wake: v.optional(
     v.object({
@@ -178,7 +189,8 @@ export const postUpdate = internalMutation({
     ) {
       return null;
     }
-    const summary = args.summary.trim() || "Finished its turn.";
+    const said = args.summary.trim() || "Finished its turn.";
+    const summary = args.notPushed ? notPushedSummary(said) : said;
     // By key, not sessionAgent: a newer session of the same worker still
     // books this turn's summary to the orchestrator that delegated it.
     const worker = await findAgent(ctx, thread._id, session.agentKey);
@@ -237,7 +249,16 @@ export const summarizeAndPostUpdate = internalAction({
   args: { ...postFields, text: v.string(), fallback: v.string() },
   returns: v.null(),
   handler: async (ctx, { text, fallback, ...post }) => {
-    const { summary, costUsd } = await summarizeText(text);
+    let summarized = { summary: "", costUsd: 0 };
+    try {
+      summarized = await summarizeText(text);
+    } catch (error) {
+      // The card goes out with the fallback whatever the model call did.
+      console.warn(
+        `update summary threw: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+    const { summary, costUsd } = summarized;
     await ctx.runMutation(internal.threadSummaries.postUpdate, {
       ...post,
       summary: summary || fallback,
