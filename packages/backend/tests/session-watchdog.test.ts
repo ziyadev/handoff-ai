@@ -239,9 +239,22 @@ const stuckSession = async (ageMs: number) => {
   return { sessionId, threadId };
 };
 
-const sweep = async () => {
+type Answer = Record<string, unknown>;
+
+/** Runs the sweep, then answers each scheduled check like the runtime would. */
+const sweep = async (answer: Answer = { kind: "unsupported" }) => {
   scheduled = [];
   await run(sessionWatchdog.sweep);
+  const checks = scheduledNamed("sessionWatchdog:check");
+  await Promise.all(
+    checks.map((job) =>
+      run(sessionWatchdog.reconcile, {
+        sessionId: job.args.sessionId,
+        seenUpdatedAt: job.args.seenUpdatedAt,
+        status: answer,
+      })
+    )
+  );
 };
 
 const restarts = (sessionId: string) =>
@@ -324,5 +337,267 @@ describe("sessions stuck in starting", () => {
     await sweep();
     expect(sessionRow(sessionId)).toMatchObject({ state: "running" });
     expect(sessionRow(sessionId).startAttempts).toBeUndefined();
+  });
+});
+
+const runtimeState = (overrides: Answer = {}): Answer => ({
+  kind: "status",
+  status: "running",
+  turns: 1,
+  queueLength: 0,
+  inFlight: true,
+  active: true,
+  lastActivityAt: Date.now(),
+  outbox: { pending: 0, lastSeq: 0 },
+  ...overrides,
+});
+
+/** A worker whose `running` session went quiet for 20 minutes. */
+const silentSession = async () => {
+  const worker = await runningWorker();
+  await db.patch("sessions", worker.sessionId, {
+    updatedAt: Date.now() - 20 * MINUTE,
+  });
+  return worker;
+};
+
+const reconcile = async (
+  sessionId: string,
+  status: Answer,
+  extra: Answer = {}
+) => {
+  scheduled = [];
+  await run(sessionWatchdog.reconcile, {
+    sessionId,
+    seenUpdatedAt: sessionRow(sessionId).updatedAt,
+    status,
+    ...extra,
+  });
+};
+
+describe("sweep of silent running sessions", () => {
+  test("schedules staggered checks, skipping fresh, human and remote-control ones", async () => {
+    const silent = await silentSession();
+    const fresh = await runningWorker();
+    const human = await silentSession();
+    await db.patch("sessions", human.sessionId, {
+      driver: { kind: "human", userId: DANA },
+    });
+    const remote = await silentSession();
+    await db.patch("sessions", remote.sessionId, {
+      remoteControl: { status: "active" },
+    });
+    scheduled = [];
+    await run(sessionWatchdog.sweep);
+    const checks = scheduledNamed("sessionWatchdog:check");
+    expect(checks.map((job) => job.args.sessionId)).toEqual([silent.sessionId]);
+    expect(fresh.sessionId).not.toBe(silent.sessionId);
+  });
+});
+
+describe("reconcile of a silent running session", () => {
+  test("1: a runtime without the route is noted, never failed", async () => {
+    const { sessionId } = await silentSession();
+    await reconcile(sessionId, { kind: "unsupported" });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "running",
+      watchdog: { note: "runtime has no status route" },
+    });
+  });
+
+  test("2: an active turn only refreshes the check and clears unreachable", async () => {
+    const { sessionId } = await silentSession();
+    await db.patch("sessions", sessionId, {
+      watchdog: { checkedAt: 1, unreachableSince: 5 },
+    });
+    await reconcile(sessionId, runtimeState());
+    const row = sessionRow(sessionId);
+    expect(row.state).toBe("running");
+    expect(row.watchdog).not.toHaveProperty("unreachableSince");
+  });
+
+  test("3: pending outbox schedules a flush check, at most 3 rounds", async () => {
+    const { sessionId } = await silentSession();
+    const pending = runtimeState({
+      active: false,
+      status: "idle",
+      outbox: { pending: 2, lastSeq: 4 },
+    });
+    await reconcile(sessionId, pending);
+    const [job] = scheduledNamed("sessionWatchdog:check");
+    expect(job?.args).toMatchObject({ flush: true, flushRound: 1 });
+    await reconcile(sessionId, pending, { flushRound: 3 });
+    expect(scheduledNamed("sessionWatchdog:check")).toEqual([]);
+  });
+
+  test("4: a lost turn-finished is applied exactly once", async () => {
+    const { sessionId } = await silentSession();
+    const lastTerminal = {
+      organizationId: ORG,
+      userId: sessionRow(sessionId).runAsUserId,
+      sessionId,
+      event: "turn-finished",
+      seq: 7,
+      result: { text: "All done.", pushed: false },
+    };
+    const status = runtimeState({
+      active: false,
+      status: "idle",
+      lastTerminal,
+    });
+    await reconcile(sessionId, status);
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "waiting",
+      lastRunSeq: 7,
+    });
+    const wakeCount = rows("orchestratorEvents").length;
+    const items = rows("sessionItems").length;
+    await db.patch("sessions", sessionId, { state: "running" });
+    await reconcile(sessionId, status);
+    expect(sessionRow(sessionId).state).toBe("running");
+    expect(rows("orchestratorEvents")).toHaveLength(wakeCount);
+    expect(rows("sessionItems")).toHaveLength(items);
+  });
+
+  test("5: an idle runtime is acted on at the second sweep only", async () => {
+    const { sessionId, agentKey } = await silentSession();
+    const idle = runtimeState({ active: false, status: "idle" });
+    await reconcile(sessionId, idle);
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "running",
+      watchdog: { note: "idle-mismatch" },
+    });
+    expect(wakes("worker-failed")).toHaveLength(0);
+    await reconcile(sessionId, idle);
+    expect(sessionRow(sessionId).state).toBe("waiting");
+    const [wake] = wakes("worker-failed");
+    expect(JSON.stringify(wake)).toContain(`@${agentKey} never received`);
+    const agent = rows("threadAgents").find((row) => row.key === agentKey);
+    expect(agent?.status).toBe("error");
+  });
+
+  test("5: an intervening active turn resets the idle marker", async () => {
+    const { sessionId } = await silentSession();
+    const idle = runtimeState({ active: false, status: "idle" });
+    await reconcile(sessionId, idle);
+    await reconcile(sessionId, runtimeState());
+    await reconcile(sessionId, idle);
+    expect(sessionRow(sessionId).state).toBe("running");
+    expect(wakes("worker-failed")).toHaveLength(0);
+  });
+
+  test("6: a stopped runtime without a report fails the session", async () => {
+    const { sessionId } = await silentSession();
+    await reconcile(
+      sessionId,
+      runtimeState({ active: false, status: "stopped" })
+    );
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      error: "The run stopped in the runtime without reporting.",
+    });
+  });
+
+  test("7: a missing run fails at the second sweep; active resets it", async () => {
+    const { sessionId } = await silentSession();
+    await reconcile(sessionId, { kind: "missing" });
+    expect(sessionRow(sessionId).state).toBe("running");
+    await reconcile(sessionId, runtimeState());
+    await reconcile(sessionId, { kind: "missing" });
+    expect(sessionRow(sessionId).state).toBe("running");
+    await reconcile(sessionId, { kind: "missing" });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      error: "The run was lost in the harness runtime.",
+    });
+  });
+
+  test("8: unreachable fails only after 20 minutes", async () => {
+    const { sessionId } = await silentSession();
+    await reconcile(sessionId, { kind: "unreachable", error: "down" });
+    const since = sessionRow(sessionId).watchdog as {
+      unreachableSince: number;
+    };
+    expect(since.unreachableSince).toBeGreaterThan(0);
+    expect(sessionRow(sessionId).state).toBe("running");
+    await db.patch("sessions", sessionId, {
+      watchdog: { checkedAt: 1, unreachableSince: Date.now() - 21 * MINUTE },
+    });
+    await reconcile(sessionId, { kind: "unreachable", error: "down" });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      error: "The harness runtime has been unreachable for 20 minutes.",
+    });
+  });
+
+  test("a session that moved since the sweep is left alone", async () => {
+    const { sessionId } = await silentSession();
+    await run(sessionWatchdog.reconcile, {
+      sessionId,
+      seenUpdatedAt: sessionRow(sessionId).updatedAt - 1,
+      status: { kind: "missing" },
+    });
+    expect(sessionRow(sessionId).watchdog).toBeUndefined();
+  });
+
+  test("a starting session the runtime knows gets its runner name", async () => {
+    const { sessionId } = await stuckSession(4 * MINUTE);
+    await sweep(runtimeState());
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "starting",
+      runnerName: `session:${sessionId}`,
+    });
+    expect(restarts(sessionId)).toEqual([]);
+  });
+});
+
+describe("statusRunRequest", () => {
+  const identity = { organizationId: ORG, userId: DANA };
+  const run_ = { runnerName: "session:x", sessionId: "x" };
+  const original = globalThis.fetch;
+  const respond = (code: number, payload: unknown) => {
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response(JSON.stringify(payload), { status: code })
+      )) as unknown as typeof fetch;
+  };
+  const request = async () => {
+    process.env.HARNESS_WORKER_URL = "https://worker.test";
+    process.env.SERVICE_SECRET = "secret";
+    try {
+      return await realWorker.statusRunRequest(identity, run_);
+    } finally {
+      globalThis.fetch = original;
+    }
+  };
+  const body = {
+    exists: true,
+    status: "idle",
+    turns: 2,
+    queueLength: 0,
+    inFlight: false,
+    active: false,
+    lastActivityAt: 10,
+    outbox: { pending: 0, lastSeq: 3 },
+  };
+
+  test("parses each answer kind", async () => {
+    respond(200, body);
+    expect(await request()).toMatchObject({ kind: "status", status: "idle" });
+    respond(200, { exists: false });
+    expect(await request()).toEqual({ kind: "missing" });
+    respond(404, { error: "not found" });
+    expect(await request()).toEqual({ kind: "unsupported" });
+    respond(500, { error: "boom" });
+    expect(await request()).toMatchObject({ kind: "unreachable" });
+  });
+
+  test("a malformed body is unreachable", async () => {
+    respond(200, { ...body, outbox: { pending: "x" } });
+    expect(await request()).toMatchObject({ kind: "unreachable" });
+    respond(200, { ...body, status: "napping" });
+    expect(await request()).toMatchObject({ kind: "unreachable" });
+    respond(200, "nope");
+    expect(await request()).toMatchObject({ kind: "unreachable" });
   });
 });

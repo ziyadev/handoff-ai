@@ -598,3 +598,125 @@ export const resumeRunRequest = async (
 ): Promise<void> => {
   await callWorker("POST", "/run/resume", { ...identity, ...run });
 };
+
+// ---- Run status (POST /run/status, read by the session watchdog) ---------------------
+
+const STATUS_TIMEOUT_MS = 15_000;
+const HTTP_NOT_FOUND = 404;
+const RUN_STATUSES = [
+  "idle",
+  "running",
+  "stopped",
+  "suspending",
+  "suspended",
+] as const;
+export type RuntimeRunStatus = (typeof RUN_STATUSES)[number];
+
+export interface RuntimeRunState {
+  active: boolean;
+  inFlight: boolean;
+  kind: "status";
+  lastActivityAt: number;
+  /** A run callback body (with `seq`), validated by `parseRunEvent` later. */
+  lastTerminal?: Record<string, unknown>;
+  outbox: { lastSeq: number; oldestAt?: number; pending: number };
+  queueLength: number;
+  status: RuntimeRunStatus;
+  turns: number;
+}
+
+export type RunStatusResult =
+  | RuntimeRunState
+  | { kind: "missing" }
+  | { kind: "unsupported" }
+  | { error: string; kind: "unreachable" };
+
+const isRecordValue = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const finiteNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const parseOutbox = (value: unknown): RuntimeRunState["outbox"] | null => {
+  if (!isRecordValue(value)) {
+    return null;
+  }
+  const pending = finiteNumber(value.pending);
+  const lastSeq = finiteNumber(value.lastSeq);
+  if (pending === null || lastSeq === null) {
+    return null;
+  }
+  const oldestAt = finiteNumber(value.oldestAt);
+  return { pending, lastSeq, ...(oldestAt === null ? {} : { oldestAt }) };
+};
+
+/** Validates a `/run/status` body that says `exists: true`. */
+const parseRunState = (
+  json: Record<string, unknown>
+): RuntimeRunState | null => {
+  const status = RUN_STATUSES.find((name) => name === json.status);
+  const outbox = parseOutbox(json.outbox);
+  const turns = finiteNumber(json.turns);
+  const queueLength = finiteNumber(json.queueLength);
+  const lastActivityAt = finiteNumber(json.lastActivityAt);
+  const { inFlight, active } = json;
+  if (
+    !(status && outbox) ||
+    turns === null ||
+    queueLength === null ||
+    lastActivityAt === null ||
+    typeof inFlight !== "boolean" ||
+    typeof active !== "boolean"
+  ) {
+    return null;
+  }
+  const state: RuntimeRunState = {
+    kind: "status",
+    status,
+    turns,
+    queueLength,
+    inFlight,
+    active,
+    lastActivityAt,
+    outbox,
+  };
+  if (json.lastTerminal !== undefined) {
+    if (!isRecordValue(json.lastTerminal)) {
+      return null;
+    }
+    state.lastTerminal = json.lastTerminal;
+  }
+  return state;
+};
+
+/** What the runtime knows of a session's run; never throws. */
+export const statusRunRequest = async (
+  identity: WorkerIdentity,
+  run: { flush?: boolean; runnerName: string; sessionId: string }
+): Promise<RunStatusResult> => {
+  let json: unknown;
+  try {
+    json = await callWorker(
+      "POST",
+      "/run/status",
+      { ...identity, ...run },
+      STATUS_TIMEOUT_MS
+    );
+  } catch (error) {
+    if (error instanceof WorkerError && error.status === HTTP_NOT_FOUND) {
+      return { kind: "unsupported" };
+    }
+    return {
+      kind: "unreachable",
+      error: error instanceof Error ? error.message : "unreachable",
+    };
+  }
+  if (!isRecordValue(json) || typeof json.exists !== "boolean") {
+    return { kind: "unreachable", error: "Malformed status response." };
+  }
+  if (!json.exists) {
+    return { kind: "missing" };
+  }
+  const state = parseRunState(json);
+  return state ?? { kind: "unreachable", error: "Malformed status response." };
+};
