@@ -241,11 +241,13 @@ describe("buildTurnContext", () => {
           permission: { mode: "bypassPermissions", explicit },
         },
       });
-      expect(text).toContain("never ask for confirmation");
-      expect(text).toContain("request_approval is refused");
-      expect(text).toContain("Never ask before opening or merging a PR");
+      expect(text).toContain("don't ask for confirmation");
+      expect(text).toContain(
+        "request_approval is refused for every purpose except merge"
+      );
+      expect(text).toContain("Never ask before opening a PR");
       expect(text).toContain("budget hard caps");
-      expect(text).toContain("If CI blocks a merge, fix it");
+      expect(text).toContain("The merge gate still asks a person");
       expect(text).not.toContain("Merging still needs");
     }
   });

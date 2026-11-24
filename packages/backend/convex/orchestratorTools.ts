@@ -1050,7 +1050,12 @@ export const orchestratorToolHandlers: {
     scope.turn.actions.push(
       `Opened PR #${pr.number}${pr.draft ? " as a draft" : ""}.`
     );
-    return { number: pr.number, url: pr.url, draft: pr.draft };
+    return {
+      number: pr.number,
+      url: pr.url,
+      draft: pr.draft,
+      ...(pr.note ? { note: pr.note } : {}),
+    };
   },
   mark_pr_ready: async (ctx, scope, { agent }) => {
     const gate: PullRequestGate | { error: string } = await ctx.runQuery(

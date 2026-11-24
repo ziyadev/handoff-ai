@@ -45,7 +45,11 @@ import { resolveConnectionRows } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
 import { wakeOwner } from "./orchestratorWake";
 import { watchPr } from "./prFeedback";
-import { secretsForRole } from "./repoSecretScope";
+import {
+  SECRETS_WITHHELD_NOTE,
+  secretsForRole,
+  secretsWithheld,
+} from "./repoSecretScope";
 import {
   blockSession,
   findHarnessConnection,
@@ -89,6 +93,8 @@ import { mcpPromptLine, workerMcpForSession } from "./workerMcp";
 // mutations here and in sessions.ts (the runtime callback).
 
 const MAX_SECRETS = 100;
+/** Recent thread events searched for an earlier secrets-withheld note. */
+const WITHHELD_NOTE_SCAN = 200;
 /** Fresh git token for the runtime while Remote Control runs (they last 1 h). */
 const RC_TOKEN_REFRESH_MS = 40 * 60_000;
 const ERROR_MAX = 500;
@@ -149,6 +155,8 @@ const runTargetValidator = v.object({
   workerPermissionMode: workerPermissionModeValidator,
   /** Container size: the role's, at least the repo's sandbox size. */
   instance: containerSizeValidator,
+  /** Repository secrets are withheld (repoSecretScope.secretsWithheld). */
+  secretsWithheld: v.boolean(),
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -219,7 +227,8 @@ const loadTarget = async (
       q.eq("repositoryId", repository._id)
     )
     .take(MAX_SECRETS);
-  const secrets = secretsForRole(allSecrets, role.permission);
+  const withheld = await secretsWithheld(ctx, thread);
+  const secrets = secretsForRole(allSecrets, role.permission, { withheld });
   const runRepo = await runRepoFor(ctx, { session, thread, repository });
   const branch = runRepo.workBranch;
   const harnessPrompt = buildHarnessPrompt({
@@ -244,6 +253,7 @@ const loadTarget = async (
     agentKey: session.agentKey,
     branch,
     permission: role.permission,
+    secretsWithheld: withheld,
     instance: largerContainerSize(
       resolveContainerSize(role.containerSize),
       INSTANCE_BY_SIZE[repository.sandboxSize]
@@ -384,10 +394,48 @@ export const blockLostRunAs = internalMutation({
   },
 });
 
+/**
+ * Tells the thread, once, that its runs start without repository secrets
+ * (repoSecretScope.secretsWithheld).
+ */
+const noteSecretsWithheld = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+) => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return;
+  }
+  const events = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "event")
+    )
+    .order("desc")
+    .take(WITHHELD_NOTE_SCAN);
+  const noted = events.some(
+    (row) => row.type === "event" && row.text === SECRETS_WITHHELD_NOTE
+  );
+  if (!noted) {
+    await postEvent(ctx, thread, {
+      kind: "status",
+      text: SECRETS_WITHHELD_NOTE,
+    });
+  }
+};
+
 export const markStarted = internalMutation({
-  args: { sessionId: v.id("sessions"), runnerName: v.string() },
+  args: {
+    sessionId: v.id("sessions"),
+    runnerName: v.string(),
+    /** The run started without repository secrets: tell the thread once. */
+    secretsWithheld: v.optional(v.boolean()),
+  },
   returns: v.null(),
-  handler: async (ctx, { sessionId, runnerName }) => {
+  handler: async (
+    ctx,
+    { sessionId, runnerName, secretsWithheld: withheld }
+  ) => {
     const session = await ctx.db.get("sessions", sessionId);
     if (!session || isTerminalSession(session.state)) {
       return null;
@@ -396,6 +444,9 @@ export const markStarted = internalMutation({
       runnerName,
       updatedAt: Date.now(),
     });
+    if (withheld) {
+      await noteSecretsWithheld(ctx, session.threadId);
+    }
     return null;
   },
 });
@@ -518,6 +569,7 @@ export const startSessionRun = internalAction({
       await ctx.runMutation(internal.threadRuns.markStarted, {
         sessionId,
         runnerName,
+        ...(target.secretsWithheld ? { secretsWithheld: true } : {}),
       });
     } catch (error) {
       const message =

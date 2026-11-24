@@ -86,6 +86,7 @@ mock.module("../convex/workerMcp", () => ({
 }));
 
 const threadRuns = await import("../convex/threadRuns");
+const { SECRETS_WITHHELD_NOTE } = await import("../convex/repoSecretScope");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 const handlerOf = (fn: unknown) => (fn as { _handler: Handler })._handler;
@@ -379,5 +380,112 @@ describe("messageRun delivery failures", () => {
     expect(
       await failWith(new WorkerError("timeout", { code: "unreachable" }))
     ).toMatchObject({ reason: "unreachable" });
+  });
+});
+
+describe("secrets withheld on an external-origin thread", () => {
+  const seedStart = async (source: { kind: string; label: string }) => {
+    const threadId = await db.insert("threads", {
+      organizationId: "org_1",
+      number: 9,
+      title: "Checkout 500s",
+      status: "progress",
+      source,
+    });
+    const installationId = await db.insert("githubInstallations", {
+      installationId: 4242,
+    });
+    const repositoryId = await db.insert("repositories", {
+      installationId,
+      githubRepoId: 777,
+      fullName: "acme/shop",
+      cloneUrl: "https://github.com/acme/shop.git",
+      defaultBranch: "main",
+      sandboxSize: "small",
+    });
+    await db.insert("repositorySecrets", {
+      repositoryId,
+      name: "STRIPE_KEY",
+      valueEnc: "enc",
+    });
+    const roleId = await db.insert("agentRoles", {
+      permission: "edit-code",
+      instructions: "Fix it.",
+    });
+    await db.insert("harnessConnections", {
+      organizationId: "org_1",
+      userId: "workspace",
+      scope: "workspace",
+      harnessId: "claude-code",
+      status: "connected",
+    });
+    const sessionId = await db.insert("sessions", {
+      organizationId: "org_1",
+      threadId,
+      harnessId: "claude-code",
+      agentKey: "fixer",
+      roleId,
+      repositoryId,
+      state: "starting",
+      task: "Fix the 500s.",
+    });
+    return { sessionId, threadId };
+  };
+
+  const loadTarget = async (sessionId: string) =>
+    (await handlerOf(threadRuns.loadRunTarget)({ db }, { sessionId })) as {
+      ok: boolean;
+      target: {
+        secretsWithheld: boolean;
+        repo: { secrets: { name: string }[] };
+      };
+    };
+
+  const withheldNotes = (threadId: string) =>
+    [...(db.tables.get("threadActivities")?.values() ?? [])].filter(
+      (row) =>
+        row.threadId === threadId &&
+        row.type === "event" &&
+        row.text === SECRETS_WITHHELD_NOTE
+    );
+
+  test("a signal thread nobody joined starts without secrets, noted once", async () => {
+    const { sessionId, threadId } = await seedStart({
+      kind: "sentry",
+      label: "Sentry error",
+    });
+    const loaded = await loadTarget(sessionId);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.target.secretsWithheld).toBe(true);
+    expect(loaded.target.repo.secrets).toEqual([]);
+
+    const markStarted = handlerOf(threadRuns.markStarted);
+    await markStarted(
+      { db },
+      { sessionId, runnerName: "session:a", secretsWithheld: true }
+    );
+    await markStarted(
+      { db },
+      { sessionId, runnerName: "session:a", secretsWithheld: true }
+    );
+    expect(withheldNotes(threadId)).toHaveLength(1);
+    expect(withheldNotes(threadId)[0]).toMatchObject({ kind: "status" });
+  });
+
+  test("a manual thread's run gets its secrets and no note", async () => {
+    const { sessionId, threadId } = await seedStart({
+      kind: "manual",
+      label: "Manual",
+    });
+    const loaded = await loadTarget(sessionId);
+    expect(loaded.target.secretsWithheld).toBe(false);
+    expect(loaded.target.repo.secrets.map((s) => s.name)).toEqual([
+      "STRIPE_KEY",
+    ]);
+    await handlerOf(threadRuns.markStarted)(
+      { db },
+      { sessionId, runnerName: "session:a" }
+    );
+    expect(withheldNotes(threadId)).toEqual([]);
   });
 });

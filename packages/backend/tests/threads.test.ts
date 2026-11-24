@@ -59,6 +59,7 @@ mock.module("../convex/workspaces", () => ({
 const threads = await import("../convex/threads");
 const orchestratorsModule = await import("../convex/orchestrators");
 const threadOps = await import("../convex/threadOps");
+const orchestratorMerge = await import("../convex/orchestratorMerge");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const sessions = await import("../convex/sessions");
@@ -2956,6 +2957,34 @@ describe("Bypass permissions turns approvals off", () => {
     expect(approvals().find((row) => row._id === merge.activityId)?.state).toBe(
       "pending"
     );
+  });
+
+  test("in Bypass a merge approval the lead asks for reaches the merge gate", async () => {
+    const { threadId } = await withWorker();
+    await run(threads.setPermissionMode, {
+      threadId,
+      mode: "bypassPermissions",
+    });
+    const { activityId } = await run<{ activityId: string }>(
+      threadOps.requestApproval,
+      {
+        threadId,
+        question: "Merge PR #20 (it changes the lockfile)?",
+        detail: "",
+        purpose: { kind: "merge", agent: "fixer" },
+      }
+    );
+    const gate = () =>
+      run<{ approval: { id: string } | null; pending: boolean }>(
+        orchestratorMerge.mergeGate,
+        { threadId, agentKey: "@fixer" }
+      );
+    expect(await gate()).toMatchObject({ approval: null, pending: true });
+    await run(threads.resolveApproval, { activityId, approve: true });
+    expect(await gate()).toMatchObject({
+      approval: { id: activityId },
+      pending: false,
+    });
   });
 
   test("switching to Bypass withdraws a pending PR ask and wakes the lead", async () => {

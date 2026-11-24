@@ -802,6 +802,41 @@ describe("pull requests open as drafts", () => {
       "approval given after it opened"
     );
   });
+
+  test("a repo without draft PRs: the lead sees the open result's note", async () => {
+    const fake = {
+      runQuery: () =>
+        Promise.resolve({
+          sessionId: "s1",
+          needsApproval: false,
+          approved: false,
+          pendingApproval: false,
+        }),
+      runMutation: () => Promise.resolve(null),
+      runAction: () =>
+        Promise.resolve({
+          number: 20,
+          url: "u",
+          draft: false,
+          note: "Drafts aren't supported here.",
+        }),
+    } as unknown as ActionCtx;
+    const scope = {
+      threadId: "threads:1" as Id<"threads">,
+      turn: newTurnState(),
+      describeState: () => Promise.resolve(""),
+    };
+    const opened = await runTool("open_pull_request", fake, scope, {
+      agent: "fixer",
+      title: "Fix",
+      body: "Body",
+    });
+    expect(opened).toMatchObject({
+      ok: true,
+      draft: false,
+      note: "Drafts aren't supported here.",
+    });
+  });
 });
 
 describe("update summaries", () => {

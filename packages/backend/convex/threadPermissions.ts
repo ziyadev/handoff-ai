@@ -203,7 +203,8 @@ export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
  * Whether people turned approvals off on the thread (Bypass permissions sits
  * on top of every approval rule): request_approval is refused and pending
  * asks are withdrawn, except workspace changes that always ask a person
- * (they file their own approval, purpose `workspace_change`).
+ * (they file their own approval, purpose `workspace_change`) and the merge
+ * approval the merge gate asks for (risky PRs, a red base).
  */
 export const approvalsOff = ({ mode }: ThreadPermission): boolean =>
   mode === "bypassPermissions";
@@ -237,7 +238,7 @@ const PERMISSION_MODE_RULES: Record<PermissionMode, string> = {
     "you may delegate investigations and fixes on your own, and message workers. Call request_approval before opening a pull request, mark_pr_ready, merging, MCP writes or anything risky (migrations, production data, deleting things), then wait. Workspace changes file their own approval.",
   plan: "no side effects. delegate (except to read-only roles), message_worker to workers that can edit, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes, workspace changes and update_role are refused. Workers run in their CLI's plan mode: they read and investigate but can't edit or commit. Investigate with reads and read-only roles, post the plan in one message, and ask a person to switch the thread's mode to carry it out.",
   bypassPermissions:
-    "people turned approvals off: you proceed on your own and never ask for confirmation. Thread approvals and role approval gates (migrations, prod-queries, pr-ready) are off: delegate, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, and request_approval is refused. Never ask before opening or merging a PR, and don't tell people you're waiting on them. Still enforced: budget hard caps, read-only roles' scope (they never push), and GitHub's facts (a draft PR must be marked ready first; a closed or merged PR can't merge). If CI blocks a merge, fix it (delegate the fix, merge once green) or say why in one message; a failing check named in decision ci_scope stops blocking only while it also fails on the default branch (pre-existing). Only workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
+    "people turned approvals off: you proceed on your own and don't ask for confirmation. Thread approvals and role approval gates (migrations, prod-queries, pr-ready) are off: delegate, open_pull_request, mark_pr_ready, merge_pull_request, MCP writes and workspace changes run directly, and request_approval is refused for every purpose except merge. Never ask before opening a PR or merging a clean one, and don't tell people you're waiting on them. The merge gate still asks a person in this mode: a PR that touches dependencies, lockfiles, migrations, CI config or root config, or is large, and a PR whose failing checks also fail on the base branch (pre-existing), need request_approval with purpose {kind: \"merge\", agent} (or request_human when the repository blocks merges on a red base), then wait with on approval. Still enforced: budget hard caps, read-only roles' scope (they never push), and GitHub's facts (a draft PR must be marked ready first; a closed or merged PR can't merge). When CI fails because of the branch, have the worker fix it and merge once green; never record ci_scope to get around red CI yourself. Workspace changes that always need a person (privilege or budget raises, destructive changes) still file their own approval.",
 };
 
 /** The rule text for the thread's permission (what permissionGate enforces). */

@@ -134,10 +134,13 @@ describe("Bypass permissions sits on top of approval rules", () => {
       explicit: true,
     });
     expect(rules).toContain("migrations, prod-queries, pr-ready");
-    expect(rules).toContain("Never ask before opening or merging a PR");
+    expect(rules).toContain("Never ask before opening a PR");
     expect(rules).toContain("budget hard caps");
     expect(rules).toContain("read-only roles' scope");
-    expect(rules).toContain("If CI blocks a merge, fix it");
+    // The merge gate's asks survive Bypass (orchestratorMerge.ts).
+    expect(rules).toContain("refused for every purpose except merge");
+    expect(rules).toContain('purpose {kind: "merge", agent}');
+    expect(rules).not.toContain("If CI blocks a merge, fix it");
     expect(rules).not.toContain("overrideCi");
   });
 });
