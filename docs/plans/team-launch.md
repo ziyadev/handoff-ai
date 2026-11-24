@@ -26,6 +26,8 @@ Read before implementing: `AGENTS.md`, `DESIGN.md`, `packages/backend/AGENTS.md`
 
 ## 1. Credentials policy
 
+> **Superseded (2026-11-25).** Sections 1.1-1.3 and the credential test cases in 4.1 describe per-member connections and an Anthropic API workspace key. The code now runs every worker on **one connection per workspace per harness** (the `harnessConnections` row with `userId: "workspace"`), whoever asked for the run, and refuses Anthropic API keys (subscriptions only). Without that connection the run is blocked (`needs_connection`). Source of truth: the header of `packages/backend/convex/runAs.ts` (and `harnesses.ts`).
+
 ### 1.1 Decision
 
 **A run uses the harness connection of the person who caused it. It never falls back to another person.** If that person has no working connection, the run uses the workspace's own key when an admin has added one, and otherwise it does not start and tells that person what to do.
@@ -301,7 +303,7 @@ Preview deployments, deploy from CI, a second region, per-member spend caps, SSO
 
 These run in CI. Better Auth component calls (invite, accept, role change) cannot run here; they are covered in 4.2.
 
-Credentials (`tests/run-as.test.ts`, extend `tests/thread-runs.test.ts`):
+Credentials (`tests/run-as.test.ts`, extend `tests/thread-runs.test.ts`). Superseded (2026-11-25): with one workspace connection per harness the cases below reduce to "runs as `workspace` when it is connected, else blocked"; see section 1 and `packages/backend/convex/runAs.ts`.
 
 - Creator connected, teammate sends the last message and is connected: runs as the teammate.
 - Requester not connected, another member connected, no workspace key: **blocked**, `runAsUserId` unset, `needs_connection` recorded, one `connection` inbox item for the requester, none for anyone else. (This is the regression test for the owner's bug.)

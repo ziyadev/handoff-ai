@@ -235,7 +235,7 @@ starts over then (CLI history lives in the container). Turn timeout 60 min.
 Turn = one CLI exec in `/home/agent/work` (token as its env var, repo env
 minus credential vars, `HOME=/home/agent`):
 
-- Claude Code 2.1.329: `claude -p --output-format stream-json --verbose
+- Claude Code 2.1.330: `claude -p --output-format stream-json --verbose
   --dangerously-skip-permissions --append-system-prompt <Handoff note>
   [--model <model>] [--resume <cliSessionId>]`, prompt on stdin.
   `IS_SANDBOX=1` is required: the container runs as root and Claude refuses
@@ -320,10 +320,14 @@ OpenRouter models (GLM default, Anthropic models).
   contents:read, `edit-code` -> contents:write, `open-prs` -> contents:write +
   pull_requests:write. `open_pull_request` mints its own pull_requests:write
   token.
-- The run-as user is the thread creator if their harness connection is
-  `connected`, else the first connected member for that harness.
-- CI routing needs the GitHub App subscribed to `check_suite` and
-  `pull_request` (setup script subscribes `workflow_run` and `issues` today).
+- The run-as identity is always the workspace (`WORKSPACE_RUN_AS`): one
+  harness connection per workspace and harness, used by every run, else the
+  run is blocked (`needs_connection`). See the header of `convex/runAs.ts`.
+- CI routing and PR review feedback need the GitHub App subscribed to
+  `check_suite`, `check_run`, `pull_request`, `pull_request_review`,
+  `pull_request_review_comment` and `issue_comment`; the setup script
+  subscribes them, and `bun scripts/setup-github-app.ts --check` lists the
+  ones an older App is missing.
 - Specialist orchestrators: every orchestrator agent of a thread has its own
   agent-component thread, context (its charter, autonomy, own roles only,
   budget = `perThreadCapUsd` over its own model cost + its workers) and wake
@@ -401,3 +405,36 @@ OpenRouter models (GLM default, Anthropic models).
   facts) and wakes the owner with the structured report. Without it, the
   summarizer fallback posts the card (no swap).
 - `inbox.list` pages read at most 50 rows (`maximumRowsRead`).
+
+## Reliability (2026-11)
+
+What keeps threads moving when something fails (backend paths under
+`packages/backend/convex/`, runtime under `packages/runtime/src/`):
+
+- **Turn retry and escalation** (`orchestratorWake.ts`): a failed lead turn
+  keeps its events and is retried after `RETRY_DELAYS_MS`; past
+  `MAX_TURN_RETRIES`, or when a retry can't help, the thread is escalated to
+  a person. A dead turn is replaced after `STALE_TURN_MS` (6 min), above the
+  live turn's own `TURN_BUDGET_MS` (`orchestratorLive.ts`).
+- **Validated waits** (`orchestratorContext.ts`): `wait` names what will wake
+  the thread and is refused when nothing can.
+- **Stall detector** (`threadStall.ts`): a cron finds threads idle without a
+  valid wait, wakes the lead with `stall-check`, then escalates.
+- **Session watchdog** (`sessionWatchdog.ts`): asks the runtime for
+  `/run/status` on silent sessions and reconciles lost starts and finishes.
+- **Run-callback outbox and `seq` dedupe** (`outbox.ts` in the runtime,
+  `sessions.ts`): every run callback carries a growing `seq` and is resent
+  until Convex acknowledges it; a callback at or below the last applied `seq`
+  is ignored.
+- **Pre-turn git sync and merge-based push recovery** (`git-sync.ts` in the
+  runtime): each turn fetches the base, work and `fetchRefs` refs first; a
+  rejected push is recovered by a merge, never by discarding commits.
+- **Merge gate** (`orchestratorMerge.ts`, `mergeSafety.ts`): one CI rule,
+  review state, exact `ci_scope` waivers, and a person's approval for risky
+  PRs or a red base in every permission mode.
+- **PR feedback loop** (`prFeedback.ts`): reviews and comments arrive by
+  webhook or poll, wake the lead with `pr-review` and reach the worker.
+- **Base-branch health** (`baseHealth.ts`): the default branch's failing
+  checks, so failures already on the base are reported as pre-existing.
+- **Concurrency queue** (`sessionCapacity.ts`): a per-workspace run cap with
+  a queue, and auto-resume once a usage limit resets.

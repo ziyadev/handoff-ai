@@ -814,9 +814,9 @@ export const delegateWork = async (
     }),
     state: "starting",
     driver: { kind: "agent" },
-    // The requester (runAs.ts): the member who last drove the thread. The
-    // session runs on their connection or the workspace key, never anyone
-    // else's; a retry re-reads it here.
+    // The requester: the member who last drove the thread (kept for
+    // attribution). The session always runs on the workspace's connection
+    // for its harness (runAs.ts); a retry re-reads it here.
     ...(thread.actingUserId ? { requestedByUserId: thread.actingUserId } : {}),
     costUsd: 0,
     startedAt: now,
