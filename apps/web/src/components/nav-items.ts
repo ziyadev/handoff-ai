@@ -8,6 +8,7 @@ import {
   InboxIcon,
   MessageMultiple01Icon,
   Plug01Icon,
+  RepeatIcon,
   Settings01Icon,
   UserCircleIcon,
 } from "@hugeicons/core-free-icons";
@@ -35,6 +36,7 @@ export type AppPath =
   | "/my-threads"
   | "/threads"
   | "/signals"
+  | "/routines"
   | "/sessions"
   | "/repositories"
   | "/agents"
@@ -68,6 +70,7 @@ export const primaryNav: NavItem[] = [
 export const workspaceNav: NavItem[] = [
   { label: "Threads", icon: MessageMultiple01Icon, to: "/threads", goKey: "t" },
   { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "a" },
+  { label: "Routines", icon: RepeatIcon, to: "/routines", goKey: "u" },
   {
     label: "Sessions",
     icon: ComputerTerminal01Icon,
@@ -111,6 +114,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/my-threads": "My threads",
   "/threads": "Threads",
   "/signals": "Signals",
+  "/routines": "Routines",
   "/sessions": "Sessions",
   "/repositories": "Repositories",
   "/agents": "Agent roles",

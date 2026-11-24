@@ -23,6 +23,7 @@
     "better-auth": "catalog:",
     "convex": "catalog:",
     "convex-helpers": "catalog:",
+    "croner": "^11",
     "zod": "catalog:"
   },
   "devDependencies": {

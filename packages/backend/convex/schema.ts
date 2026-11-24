@@ -30,6 +30,7 @@ import {
 import { memberProfileFields } from "./memberProfileModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
+import { routineFields, routineRunFields } from "./routineModel";
 import {
   signalEventFields,
   signalFields,
@@ -88,11 +89,29 @@ export default defineSchema({
       "assigneeUserId",
       "status",
     ])
+    // Overdue scheduled starts (routines.sweep). Unscheduled threads sit
+    // under `scheduledStartAt: undefined`, before every number.
+    .index("by_scheduledStartAt", ["scheduledStartAt"])
     // Cross-thread search (threadSearch.ts) over every thread's title.
     .searchIndex("search_title", {
       searchField: "title",
       filterFields: ["organizationId"],
     }),
+  // Saved, scheduled agent runs and their run history (routineModel.ts,
+  // routines.ts, docs/plans/routines.md).
+  routines: defineTable(routineFields)
+    .index("by_organizationId_and_createdAt", ["organizationId", "createdAt"])
+    .index("by_organizationId_and_ownerUserId", [
+      "organizationId",
+      "ownerUserId",
+    ])
+    // Overdue active routines (routines.sweep).
+    .index("by_status_and_nextRunAt", ["status", "nextRunAt"]),
+  routineRuns: defineTable(routineRunFields)
+    .index("by_routineId_and_firedAt", ["routineId", "firedAt"])
+    .index("by_routineId_and_status", ["routineId", "status"])
+    // Retention (routines.sweep deletes runs older than 90 days).
+    .index("by_firedAt", ["firedAt"]),
   threadCounters: defineTable(threadCounterFields).index("by_organizationId", [
     "organizationId",
   ]),

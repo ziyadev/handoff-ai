@@ -35,6 +35,8 @@ import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
 import { Route as AppAgentsRoleSlugRouteImport } from './routes/_app/agents.$roleSlug'
 import { Route as AppOrchestratorsIndexRouteImport } from './routes/_app/orchestrators.index'
 import { Route as AppOrchestratorsOrchestratorIdRouteImport } from './routes/_app/orchestrators.$orchestratorId'
+import { Route as AppRoutinesIndexRouteImport } from './routes/_app/routines.index'
+import { Route as AppRoutinesRoutineIdRouteImport } from './routes/_app/routines.$routineId'
 import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.index'
 import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
@@ -182,6 +184,16 @@ const AppOrchestratorsOrchestratorIdRoute =
     path: '/orchestrators/$orchestratorId',
     getParentRoute: () => AppRoute,
   } as any)
+const AppRoutinesIndexRoute = AppRoutinesIndexRouteImport.update({
+  id: '/routines/',
+  path: '/routines/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppRoutinesRoutineIdRoute = AppRoutinesRoutineIdRouteImport.update({
+  id: '/routines/$routineId',
+  path: '/routines/$routineId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSessionsIndexRoute = AppSessionsIndexRouteImport.update({
   id: '/sessions/',
   path: '/sessions/',
@@ -287,6 +299,7 @@ export interface FileRoutesByFullPath {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -302,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/agents/': typeof AppAgentsIndexRoute
   '/orchestrators/': typeof AppOrchestratorsIndexRoute
+  '/routines/': typeof AppRoutinesIndexRoute
   '/sessions/': typeof AppSessionsIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/threads/': typeof AppThreadsIndexRoute
@@ -329,6 +343,7 @@ export interface FileRoutesByTo {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -344,6 +359,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/agents': typeof AppAgentsIndexRoute
   '/orchestrators': typeof AppOrchestratorsIndexRoute
+  '/routines': typeof AppRoutinesIndexRoute
   '/sessions': typeof AppSessionsIndexRoute
   '/settings': typeof AppSettingsIndexRoute
   '/threads': typeof AppThreadsIndexRoute
@@ -374,6 +390,7 @@ export interface FileRoutesById {
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
+  '/_app/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
@@ -389,6 +406,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/_app/agents/': typeof AppAgentsIndexRoute
   '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
+  '/_app/routines/': typeof AppRoutinesIndexRoute
   '/_app/sessions/': typeof AppSessionsIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/threads/': typeof AppThreadsIndexRoute
@@ -419,6 +437,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/agents/$roleSlug'
     | '/orchestrators/$orchestratorId'
+    | '/routines/$routineId'
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
     | '/settings/appearance'
@@ -434,6 +453,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/agents/'
     | '/orchestrators/'
+    | '/routines/'
     | '/sessions/'
     | '/settings/'
     | '/threads/'
@@ -461,6 +481,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/agents/$roleSlug'
     | '/orchestrators/$orchestratorId'
+    | '/routines/$routineId'
     | '/sessions/$sessionId'
     | '/settings/api-tokens'
     | '/settings/appearance'
@@ -476,6 +497,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/agents'
     | '/orchestrators'
+    | '/routines'
     | '/sessions'
     | '/settings'
     | '/threads'
@@ -505,6 +527,7 @@ export interface FileRouteTypes {
     | '/invite/$invitationId'
     | '/_app/agents/$roleSlug'
     | '/_app/orchestrators/$orchestratorId'
+    | '/_app/routines/$routineId'
     | '/_app/sessions/$sessionId'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
@@ -520,6 +543,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/_app/agents/'
     | '/_app/orchestrators/'
+    | '/_app/routines/'
     | '/_app/sessions/'
     | '/_app/settings/'
     | '/_app/threads/'
@@ -725,6 +749,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrchestratorsOrchestratorIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/routines/': {
+      id: '/_app/routines/'
+      path: '/routines'
+      fullPath: '/routines/'
+      preLoaderRoute: typeof AppRoutinesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/routines/$routineId': {
+      id: '/_app/routines/$routineId'
+      path: '/routines/$routineId'
+      fullPath: '/routines/$routineId'
+      preLoaderRoute: typeof AppRoutinesRoutineIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/sessions/': {
       id: '/_app/sessions/'
       path: '/sessions'
@@ -883,11 +921,13 @@ interface AppRouteChildren {
   AppSignalsRoute: typeof AppSignalsRoute
   AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
+  AppRoutinesRoutineIdRoute: typeof AppRoutinesRoutineIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
   AppSignalsRevealRoute: typeof AppSignalsRevealRoute
   AppThreadsThreadIdRoute: typeof AppThreadsThreadIdRoute
   AppAgentsIndexRoute: typeof AppAgentsIndexRoute
   AppOrchestratorsIndexRoute: typeof AppOrchestratorsIndexRoute
+  AppRoutinesIndexRoute: typeof AppRoutinesIndexRoute
   AppSessionsIndexRoute: typeof AppSessionsIndexRoute
   AppThreadsIndexRoute: typeof AppThreadsIndexRoute
 }
@@ -905,11 +945,13 @@ const AppRouteChildren: AppRouteChildren = {
   AppSignalsRoute: AppSignalsRoute,
   AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
+  AppRoutinesRoutineIdRoute: AppRoutinesRoutineIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,
   AppSignalsRevealRoute: AppSignalsRevealRoute,
   AppThreadsThreadIdRoute: AppThreadsThreadIdRoute,
   AppAgentsIndexRoute: AppAgentsIndexRoute,
   AppOrchestratorsIndexRoute: AppOrchestratorsIndexRoute,
+  AppRoutinesIndexRoute: AppRoutinesIndexRoute,
   AppSessionsIndexRoute: AppSessionsIndexRoute,
   AppThreadsIndexRoute: AppThreadsIndexRoute,
 }

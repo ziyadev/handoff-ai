@@ -15,6 +15,8 @@ export const SIGNAL_EVENT_DAYS = 7;
 export const CLOSED_SIGNAL_DAYS = 90;
 /** Audit log rows, from when they were written. */
 export const AUDIT_LOG_DAYS = 90;
+/** Routine run history rows, from when they fired. */
+export const ROUTINE_RUN_RETENTION_DAYS = 90;
 
 /**
  * When a suspended session's workspace snapshot expires: from when the

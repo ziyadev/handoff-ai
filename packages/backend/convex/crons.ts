@@ -28,6 +28,10 @@ crons.interval(
   {}
 );
 
+// Routines and scheduled thread starts whose job is overdue, plus routine
+// run retention (routines.ts sweep).
+crons.interval("schedule sweep", { minutes: 10 }, internal.routines.sweep, {});
+
 // Daily inbox digest email for users who turned it on (inboxDigest.ts).
 crons.cron("inbox digest", DIGEST_CRON, internal.inboxDigest.sendDigests, {});
 

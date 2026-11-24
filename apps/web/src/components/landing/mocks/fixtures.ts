@@ -127,6 +127,7 @@ const card = (input: CardInput): BoardCard => {
     status: input.status,
     priority: input.priority,
     attention: "none",
+    scheduledStartAt: undefined,
     source: input.source ?? MANUAL,
     repositoryId: input.repo
       ? mockId<"repositories">(`repo-${input.repo}`)

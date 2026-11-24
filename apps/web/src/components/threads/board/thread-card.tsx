@@ -22,6 +22,7 @@ import {
   PriorityIcon,
   PriorityRadioItems,
 } from "#/components/threads/priority.tsx";
+import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -112,6 +113,9 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
       {card.planTotal > 0 ? (
         <PlanProgress done={card.planDone} total={card.planTotal} />
       ) : null}
+      {card.scheduledStartAt === undefined ? null : (
+        <ScheduledStartBadge at={card.scheduledStartAt} />
+      )}
       <span className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
         <span className="font-mono text-[11px]">{card.key}</span>
         <PriorityIcon priority={card.priority} />

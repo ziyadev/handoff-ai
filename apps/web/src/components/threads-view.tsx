@@ -72,6 +72,7 @@ const SOURCE_ORDER: ThreadSource[] = [
   "linear",
   "grafana",
   "webhook",
+  "routine",
   "manual",
 ];
 

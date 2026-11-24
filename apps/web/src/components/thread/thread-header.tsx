@@ -2,9 +2,11 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowDown01Icon,
   BotIcon,
+  Clock01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { useCallback, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useCallback, useRef, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
@@ -21,6 +23,11 @@ import {
   PriorityPicker,
   priorityLabel,
 } from "#/components/threads/priority.tsx";
+import type { ScheduleMode } from "#/components/threads/schedule-start.tsx";
+import {
+  ScheduledStartBadge,
+  ScheduledStartControl,
+} from "#/components/threads/schedule-start.tsx";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { useSetThreadPriority } from "#/components/threads/thread-writes.ts";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -30,6 +37,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -160,19 +168,42 @@ const StatusOption = ({
 const StatusControl = ({
   attention,
   live,
+  onSchedule,
   onSetStatus,
+  scheduled,
   status,
   threadKey,
 }: {
   attention: "none" | "needs-you";
   /** An agent on the thread is working right now. */
   live: boolean;
+  /** Opens the schedule picker; omitted when the thread can't be scheduled. */
+  onSchedule?: () => void;
   onSetStatus: (status: ThreadStatus) => void;
+  /** A start is already scheduled (the menu offers "Reschedule start…"). */
+  scheduled: boolean;
   status: ThreadStatus;
   threadKey: string;
 }) => {
   const canEdit = useCan("thread:create");
   const [pending, setPending] = useState<PendingStatusMove | null>(null);
+  // Keep focus off the trigger when the menu hands over to the picker popover.
+  const handingOver = useRef<boolean>(false);
+  const schedule = useCallback(() => {
+    handingOver.current = true;
+  }, []);
+  // Open the picker only once the menu has fully closed (it is modal: it holds
+  // pointer events and focus until then, which dismissed the popover at once).
+  const keepFocus = useCallback(
+    (event: Event) => {
+      if (handingOver.current) {
+        handingOver.current = false;
+        event.preventDefault();
+        onSchedule?.();
+      }
+    },
+    [onSchedule]
+  );
   const request = useCallback(
     (next: ThreadStatus) => {
       if (live && confirmsWhenLive(next)) {
@@ -224,7 +255,11 @@ const StatusControl = ({
             />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-[200px]">
+        <DropdownMenuContent
+          align="start"
+          className="w-[200px]"
+          onCloseAutoFocus={keepFocus}
+        >
           <DropdownMenuLabel>Move thread to</DropdownMenuLabel>
           {THREAD_STATUSES.map((item) => (
             <StatusOption
@@ -234,6 +269,15 @@ const StatusControl = ({
               status={item}
             />
           ))}
+          {onSchedule ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={schedule}>
+                <Icon icon={Clock01Icon} />
+                {scheduled ? "Reschedule start…" : "Schedule start…"}
+              </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -272,8 +316,8 @@ const PriorityControl = ({
 const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
   const content = (
     <>
-      {source.icon === "manual" ? (
-        <SourceIcon source="manual" />
+      {source.icon === "manual" || source.icon === "routine" ? (
+        <SourceIcon source={source.icon} />
       ) : (
         <IntegrationIcon name={source.icon} size={12} />
       )}
@@ -285,6 +329,19 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
       ) : null}
     </>
   );
+  if (source.icon === "routine" && source.routineId) {
+    return (
+      <Badge asChild>
+        <Link
+          className="hover:bg-surface-3 transition-colors"
+          params={{ routineId: source.routineId }}
+          to="/routines/$routineId"
+        >
+          {content}
+        </Link>
+      </Badge>
+    );
+  }
   if (!source.url) {
     return <Badge>{content}</Badge>;
   }
@@ -339,6 +396,23 @@ export const ThreadHeader = ({
   const live = participants.some(
     (participant) => isAgent(participant) && participant.status === "working"
   );
+  const canSchedule = useCan("thread:create");
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("closed");
+  const openPicker = useCallback(() => setScheduleMode("pick"), []);
+  const inBacklog = thread.status === "backlog";
+  const scheduledAt = inBacklog ? thread.scheduledStartAt : undefined;
+  const schedulable = canSchedule && inBacklog && threadId !== undefined;
+  const statusControl = (
+    <StatusControl
+      attention={attention}
+      live={live}
+      onSchedule={schedulable ? openPicker : undefined}
+      onSetStatus={onSetStatus}
+      scheduled={scheduledAt !== undefined}
+      status={thread.status}
+      threadKey={thread.key}
+    />
+  );
   return (
     <header className="max-nav:px-4 max-nav:pt-4 flex shrink-0 flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
       <div className="flex items-start gap-3">
@@ -359,13 +433,23 @@ export const ThreadHeader = ({
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <StatusControl
-          attention={attention}
-          live={live}
-          onSetStatus={onSetStatus}
-          status={thread.status}
-          threadKey={thread.key}
-        />
+        {schedulable ? (
+          <ScheduledStartControl
+            at={scheduledAt}
+            mode={scheduleMode}
+            onModeChange={setScheduleMode}
+            threadId={threadId}
+          >
+            {statusControl}
+          </ScheduledStartControl>
+        ) : (
+          <>
+            {statusControl}
+            {scheduledAt === undefined ? null : (
+              <ScheduledStartBadge at={scheduledAt} />
+            )}
+          </>
+        )}
         <PriorityControl priority={thread.priority} threadId={threadId} />
         {threadId ? <AssigneePicker threadId={threadId} /> : null}
         <SourceBadge source={thread.source} />

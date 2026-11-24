@@ -56,14 +56,26 @@ const placeCard = (
 const patchListAndDetail = (
   store: OptimisticLocalStore,
   threadId: ThreadId,
-  patch: { priority?: ThreadPriority; status?: ThreadStatus }
+  patch: {
+    priority?: ThreadPriority;
+    /** `null` clears the scheduled start. */
+    scheduledStartAt?: number | null;
+    status?: ThreadStatus;
+  }
 ) => {
+  const { scheduledStartAt, ...rest } = patch;
+  const rowPatch =
+    scheduledStartAt === undefined
+      ? rest
+      : { ...rest, scheduledStartAt: scheduledStartAt ?? undefined };
   for (const { args, value } of store.getAllQueries(api.threads.list)) {
     if (value?.some((row) => row._id === threadId)) {
       store.setQuery(
         api.threads.list,
         args,
-        value.map((row) => (row._id === threadId ? { ...row, ...patch } : row))
+        value.map((row) =>
+          row._id === threadId ? { ...row, ...rowPatch } : row
+        )
       );
     }
   }
@@ -78,6 +90,9 @@ const patchListAndDetail = (
     if (patch.priority) {
       thread.priority = patch.priority === "none" ? undefined : patch.priority;
     }
+    if (scheduledStartAt !== undefined) {
+      thread.scheduledStartAt = scheduledStartAt ?? undefined;
+    }
     store.setQuery(api.threads.get, args, { ...value, thread });
   }
 };
@@ -87,10 +102,20 @@ export const useSetThreadStatus = () => {
   const mutate = useMutation(api.threads.setStatus).withOptimisticUpdate(
     (store, { threadId, status }) => {
       const card = findCard(store, threadId);
+      // Leaving backlog clears the scheduled start on the server too.
+      const clearsSchedule = status !== "backlog";
       if (card) {
-        placeCard(store, threadId, { ...card, status, updatedAt: Date.now() });
+        placeCard(store, threadId, {
+          ...card,
+          status,
+          updatedAt: Date.now(),
+          scheduledStartAt: clearsSchedule ? undefined : card.scheduledStartAt,
+        });
       }
-      patchListAndDetail(store, threadId, { status });
+      patchListAndDetail(store, threadId, {
+        status,
+        scheduledStartAt: clearsSchedule ? null : undefined,
+      });
     }
   );
   return useCallback(
@@ -130,4 +155,59 @@ export const useSetThreadPriority = () => {
     },
     [mutate]
   );
+};
+
+/**
+ * `api.threads.scheduleStart` / `clearScheduledStart`, optimistic: the badge
+ * shows (or goes) at once; a failure rolls back and toasts the backend's
+ * message. Both resolve `true` on success.
+ */
+export const useScheduleThreadStart = () => {
+  const scheduleMutation = useMutation(
+    api.threads.scheduleStart
+  ).withOptimisticUpdate((store, { threadId, at }) => {
+    const card = findCard(store, threadId);
+    if (card) {
+      placeCard(store, threadId, { ...card, scheduledStartAt: at });
+    }
+    patchListAndDetail(store, threadId, { scheduledStartAt: at });
+  });
+  const clearMutation = useMutation(
+    api.threads.clearScheduledStart
+  ).withOptimisticUpdate((store, { threadId }) => {
+    const card = findCard(store, threadId);
+    if (card) {
+      placeCard(store, threadId, { ...card, scheduledStartAt: undefined });
+    }
+    patchListAndDetail(store, threadId, { scheduledStartAt: null });
+  });
+  const schedule = useCallback(
+    async (threadId: ThreadId, at: number): Promise<boolean> => {
+      try {
+        await scheduleMutation({ threadId, at });
+        return true;
+      } catch (error) {
+        toast.error(
+          threadErrorMessage(error, "Couldn't schedule the start. Try again.")
+        );
+        return false;
+      }
+    },
+    [scheduleMutation]
+  );
+  const clear = useCallback(
+    async (threadId: ThreadId): Promise<boolean> => {
+      try {
+        await clearMutation({ threadId });
+        return true;
+      } catch (error) {
+        toast.error(
+          threadErrorMessage(error, "Couldn't cancel the schedule. Try again.")
+        );
+        return false;
+      }
+    },
+    [clearMutation]
+  );
+  return { schedule, clear };
 };

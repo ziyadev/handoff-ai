@@ -1,4 +1,4 @@
-import { Edit02Icon } from "@hugeicons/core-free-icons";
+import { Edit02Icon, RepeatIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -13,6 +13,7 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { PriorityIcon } from "#/components/threads/priority.tsx";
+import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
@@ -45,12 +46,12 @@ export const SourceIcon = ({
   size?: number;
   source: ThreadSource;
 }) => {
-  if (source === "manual") {
+  if (source === "manual" || source === "routine") {
     return (
       <Icon
-        aria-label={sourceLabel.manual}
+        aria-label={sourceLabel[source]}
         className="text-fg-4 shrink-0"
-        icon={Edit02Icon}
+        icon={source === "manual" ? Edit02Icon : RepeatIcon}
         role="img"
         style={{ width: size, height: size }}
       />
@@ -210,6 +211,12 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
             <span className="shrink-0 max-sm:hidden">
               <StatusBadge thread={thread} />
             </span>
+            {thread.scheduledStartAt === undefined ? null : (
+              <ScheduledStartBadge
+                at={thread.scheduledStartAt}
+                className="max-sm:hidden"
+              />
+            )}
           </span>
           <LastUpdate thread={thread} />
         </span>

@@ -10,7 +10,7 @@ import {
   attachmentNote,
   linkAttachments,
 } from "./attachments";
-import { memberPermissions } from "./handoffTools/actor";
+import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
 import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
@@ -58,6 +58,7 @@ import type {
   PermissionMode,
   ReasoningEffort,
   ThreadPriority,
+  ThreadSource,
   ThreadStatus,
 } from "./threadModel";
 import {
@@ -101,6 +102,12 @@ import {
   PERMISSION_MODE_LABELS,
 } from "./threadPermissions";
 import { clearTyping } from "./threadPresence";
+import {
+  clearFiredSchedule,
+  clearThreadSchedule,
+  scheduledStartError,
+  scheduleThreadStart,
+} from "./threadSchedule";
 import { settleTodosOnClose } from "./threadTodos";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
@@ -145,6 +152,8 @@ const listRowValidator = v.object({
   agents: v.array(listAgentValidator),
   /** The viewer created it or took part (posted, was mentioned, approved, drove). */
   involvesViewer: v.boolean(),
+  /** When a backlog thread is scheduled to move to todo; unset = not scheduled. */
+  scheduledStartAt: v.optional(v.number()),
 });
 
 const humanValidator = v.object({
@@ -222,6 +231,7 @@ export const list = query({
         involvesViewer:
           thread.createdBy === actor.userId ||
           (thread.humanUserIds ?? []).includes(actor.userId),
+        scheduledStartAt: thread.scheduledStartAt,
       }))
     );
   },
@@ -290,7 +300,11 @@ export const get = query({
   returns: v.union(
     v.null(),
     v.object({
-      thread: v.object({ ...schema.doc("threads").fields, key: v.string() }),
+      // The scheduler job id stays server-side.
+      thread: schema
+        .doc("threads")
+        .omit("scheduledStartJobId")
+        .extend({ key: v.string() }),
       agents: v.array(schema.doc("threadAgents")),
       humans: v.array(humanValidator),
       /**
@@ -326,8 +340,9 @@ export const get = query({
       ctx,
       members.filter((member) => ids.has(member.userId))
     );
+    const { scheduledStartJobId: _job, ...visible } = thread;
     return {
-      thread: { ...thread, key: threadKey(thread.number) },
+      thread: { ...visible, key: threadKey(thread.number) },
       agents,
       humans: humans.map((member) => ({
         key: userKey(member.userId),
@@ -607,6 +622,8 @@ export const createManualThread = async (
     priority?: ThreadPriority;
     /** Who drives it first; omitted = the creator (threadCore.createThread). */
     actingUserId?: string | null;
+    /** Where it came from; omitted = manual (a routine run passes its own). */
+    source?: ThreadSource;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -638,7 +655,7 @@ export const createManualThread = async (
     title,
     status: parked ? "backlog" : "todo",
     priority: args.priority ? storedPriority(args.priority) : undefined,
-    source: { kind: "manual", label: "Manual" },
+    source: args.source ?? { kind: "manual", label: "Manual" },
     repository,
     createdBy: actor.userId,
     ...(args.actingUserId === undefined
@@ -726,12 +743,34 @@ export const create = mutation({
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
     status: v.optional(v.union(v.literal("backlog"), v.literal("todo"))),
     priority: v.optional(threadPriorityValidator),
+    /**
+     * Scheduled start (ms): the thread is parked in backlog and moves to
+     * todo at this time (scheduleStart). Not with a specialist pick.
+     */
+    startAt: v.optional(v.number()),
   },
   returns: v.object({ threadId: v.id("threads"), key: v.string() }),
-  handler: async (ctx, args) => {
+  handler: async (ctx, { startAt, ...args }) => {
     const actor = await requireThreadWriter(ctx, "threadCreate");
     await requirePermissionModeSetter(ctx, args.permissionMode);
-    return await createManualThread(ctx, actor, args);
+    if (startAt === undefined) {
+      return await createManualThread(ctx, actor, args);
+    }
+    const invalid = scheduledStartError(startAt, Date.now());
+    if (invalid) {
+      throw threadError("invalid", invalid);
+    }
+    const created = await createManualThread(ctx, actor, {
+      ...args,
+      status: "backlog",
+    });
+    await scheduleThreadStart(
+      ctx,
+      await reloadThread(ctx, created.threadId),
+      startAt,
+      actor.userId
+    );
+    return created;
   },
 });
 
@@ -1465,6 +1504,109 @@ export const setStatus = mutation({
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
     await moveThreadStatus(ctx, actor, thread, status);
+    return null;
+  },
+});
+
+// ---- Scheduled start (docs/plans/routines.md) -----------------------------------------
+
+/**
+ * Schedules a backlog thread to move to todo at `at` (now + 1 minute ..
+ * now + 365 days); reschedules when one is set. "Start now" is
+ * setStatus(todo), which clears the schedule.
+ */
+export const scheduleStart = mutation({
+  args: { threadId: v.id("threads"), at: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, at }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    await scheduleThreadStart(ctx, thread, at, actor.userId);
+    return null;
+  },
+});
+
+/** Cancels a thread's scheduled start (a no-op when none is set). */
+export const clearScheduledStart = mutation({
+  args: { threadId: v.id("threads") },
+  returns: v.null(),
+  handler: async (ctx, { threadId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    await clearThreadSchedule(ctx, thread, userKey(actor.userId));
+    return null;
+  },
+});
+
+/**
+ * The scheduled start job: a no-op unless the thread is still in backlog
+ * waiting for `at`. Moves it to todo as the member who scheduled it, or,
+ * when they left or lost `thread:create`, clears the schedule and says so.
+ */
+export const fireScheduledStart = internalMutation({
+  args: { threadId: v.id("threads"), at: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, at }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (thread?.scheduledStartAt !== at) {
+      return null;
+    }
+    if (thread.status !== "backlog" || !thread.scheduledStartBy) {
+      // Left over on a thread that already left backlog: just clear it.
+      await clearFiredSchedule(ctx, thread);
+      return null;
+    }
+    const userId = thread.scheduledStartBy;
+    await clearFiredSchedule(ctx, thread);
+    const permissions = await memberPermissions(
+      ctx,
+      thread.organizationId,
+      userId
+    );
+    if (!(permissions && hasCapability(permissions, "thread:create"))) {
+      await postEvent(ctx, thread, {
+        kind: "status",
+        // No actor: rendered "Handoff skipped ...".
+        text: "skipped the scheduled start: the member who scheduled it can no longer start threads",
+      });
+      return null;
+    }
+    try {
+      // Its own subtransaction: if the move throws, its writes roll back
+      // but the cleared schedule stays (no overdue start retried forever).
+      const started: null = await ctx.runMutation(
+        internal.threads.startOnSchedule,
+        { threadId, userId }
+      );
+      return started;
+    } catch (error) {
+      await postEvent(ctx, await reloadThread(ctx, thread._id), {
+        kind: "status",
+        // No actor: rendered "Handoff couldn't start ...".
+        text: `couldn't start the thread on schedule: ${errorMessage(error)}`,
+      });
+      return null;
+    }
+  },
+});
+
+/** The move of a scheduled start (fireScheduledStart's subtransaction). */
+export const startOnSchedule = internalMutation({
+  args: { threadId: v.id("threads"), userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, userId }) => {
+    const thread = await reloadThread(ctx, threadId);
+    await postEvent(ctx, thread, {
+      actorId: userKey(userId),
+      kind: "status",
+      text: "started the thread on schedule",
+    });
+    await moveThreadStatus(
+      ctx,
+      { organizationId: thread.organizationId, userId },
+      await reloadThread(ctx, threadId),
+      "todo"
+    );
     return null;
   },
 });

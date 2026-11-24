@@ -93,6 +93,8 @@ export const boardCardValidator = v.object({
   involvesViewer: v.boolean(),
   /** The human assignee (threadAssign); unset = unassigned. */
   assigneeUserId: v.optional(v.string()),
+  /** When a backlog thread is scheduled to move to todo; unset = not scheduled. */
+  scheduledStartAt: v.optional(v.number()),
 });
 
 /** Board filter by assignee: the viewer, nobody, or a member's user id. */
@@ -368,6 +370,7 @@ export const column = query({
             thread.createdBy === actor.userId ||
             (thread.humanUserIds ?? []).includes(actor.userId),
           assigneeUserId: thread.assigneeUserId,
+          scheduledStartAt: thread.scheduledStartAt,
         };
       })
     );

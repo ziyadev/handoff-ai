@@ -92,6 +92,10 @@ const CASCADE =
   "Destructive disconnect or removal that cascades; candidate for a v2 always-ask tool.";
 const GITHUB_UI = "GitHub App install flow: runs in the GitHub UI.";
 const PER_USER = "Per-user UI state, not workspace configuration.";
+const ROUTINES_UI =
+  "Routines run on their owner's Claude subscription: people create and drive them from the Routines page (UI-only in v1).";
+const SCHEDULED_START_UI =
+  "A thread's scheduled start is set by people from the thread or the new-thread dialog (UI-only in v1).";
 
 /**
  * Admin public mutations/actions that deliberately have no tool, with the
@@ -176,6 +180,14 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "inbox:markThreadRead": PER_USER,
   "inbox:archive": PER_USER,
   "inbox:unarchive": PER_USER,
+  "routines:create": ROUTINES_UI,
+  "routines:update": ROUTINES_UI,
+  "routines:setEnabled": ROUTINES_UI,
+  "routines:takeOver": ROUTINES_UI,
+  "routines:remove": ROUTINES_UI,
+  "routines:runNow": ROUTINES_UI,
+  "threads:scheduleStart": SCHEDULED_START_UI,
+  "threads:clearScheduledStart": SCHEDULED_START_UI,
 };
 
 /** Member and permission writes go through Better Auth's own endpoints (no Convex function). */

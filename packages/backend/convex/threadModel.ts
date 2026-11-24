@@ -155,7 +155,9 @@ export const attentionValidator = v.union(
 
 export const threadSourceKindValidator = v.union(
   signalSourceKindValidator,
-  v.literal("manual")
+  v.literal("manual"),
+  /** Opened by a routine fire or "Run now" (routines.ts). */
+  v.literal("routine")
 );
 
 export const threadSourceValidator = v.object({
@@ -164,6 +166,8 @@ export const threadSourceValidator = v.object({
   issueKey: v.optional(v.string()),
   label: v.string(),
   url: v.optional(v.string()),
+  /** The routine that opened it (`kind: "routine"`). */
+  routineId: v.optional(v.id("routines")),
 });
 export type ThreadSource = Infer<typeof threadSourceValidator>;
 
@@ -284,6 +288,14 @@ export const threadFields = {
   /** Who assigned it: `user:<id>` or an agent key (orchestrators may only override their own). */
   assignedBy: v.optional(v.string()),
   assignedAt: v.optional(v.number()),
+  /**
+   * Scheduled start of a backlog thread (docs/plans/routines.md): at this
+   * time threads.fireScheduledStart moves it to todo on behalf of
+   * `scheduledStartBy`. Cleared whenever the thread leaves backlog.
+   */
+  scheduledStartAt: v.optional(v.number()),
+  scheduledStartBy: v.optional(v.string()),
+  scheduledStartJobId: v.optional(v.id("_scheduled_functions")),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

@@ -63,6 +63,7 @@ import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { usePreferences } from "#/lib/preferences.ts";
+import { useRoutineName } from "#/lib/routines.ts";
 import { isLive, useSessionDetail } from "#/lib/sessions.ts";
 import { useAgentRoles, useOrchestratorBySlug } from "#/lib/team.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
@@ -107,6 +108,8 @@ const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
 const ORCHESTRATOR_PATH = /^\/orchestrators\/(?<slug>[^/]+)/u;
 // An agent role's teammate page gets "Agent roles / Fixer".
 const AGENT_PATH = /^\/agents\/(?<slug>[^/]+)/u;
+// A routine's page gets "Routines / Weekly dependency audit".
+const ROUTINE_PATH = /^\/routines\/(?<id>[^/]+)/u;
 
 const crumbTitle = (pathname: string, threadId: string | undefined) => {
   if (threadId !== undefined) {
@@ -140,11 +143,17 @@ const TopBreadcrumbs = () => {
   const inRole = roleSlug !== undefined;
   const { roles, isPending: rolesPending } = useAgentRoles();
   const roleName = roles.find((role) => role.slug === roleSlug)?.name;
+  const routineId = ROUTINE_PATH.exec(pathname)?.groups?.id;
+  const inRoutine = routineId !== undefined;
+  const { name: routineName, isPending: routinePending } =
+    useRoutineName(routineId);
   let title = session?.agent ?? crumbTitle(pathname, threadId);
   if (inOrchestrator) {
     title = orchestratorCrumb(orchestrator?.name, orchestratorPending);
   } else if (inRole) {
     title = orchestratorCrumb(roleName, rolesPending);
+  } else if (inRoutine) {
+    title = orchestratorCrumb(routineName, routinePending);
   }
   const { workspace } = useActiveWorkspace();
 
@@ -182,6 +191,16 @@ const TopBreadcrumbs = () => {
             <BreadcrumbItem className="max-sm:hidden">
               <BreadcrumbLink asChild>
                 <Link to="/agents">Agent roles</Link>
+              </BreadcrumbLink>
+            </BreadcrumbItem>
+            <BreadcrumbSeparator className="max-sm:hidden" />
+          </>
+        ) : null}
+        {inRoutine ? (
+          <>
+            <BreadcrumbItem className="max-sm:hidden">
+              <BreadcrumbLink asChild>
+                <Link to="/routines">Routines</Link>
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="max-sm:hidden" />

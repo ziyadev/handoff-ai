@@ -122,10 +122,12 @@ const toDetail = (
     participants,
     priority: thread.priority ?? "none",
     repo: thread.repoFullName ?? NO_REPO,
+    scheduledStartAt: thread.scheduledStartAt,
     source: {
       icon: thread.source.kind,
       issueKey: thread.source.issueKey ?? "",
       label: thread.source.label,
+      routineId: thread.source.routineId,
       url: thread.source.url,
     },
   };

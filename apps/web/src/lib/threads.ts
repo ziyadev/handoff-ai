@@ -145,7 +145,7 @@ export const formatOpened = (at: number, now: number = Date.now()) =>
 // ---- Labels --------------------------------------------------------------------------------
 
 /** Where a thread came from: a signal source kind, or opened by hand. */
-export type ThreadSource = SignalCardSource | "manual";
+export type ThreadSource = SignalCardSource | "manual" | "routine";
 
 export const sourceLabel: Record<ThreadSource, string> = {
   sentry: "Sentry",
@@ -157,6 +157,7 @@ export const sourceLabel: Record<ThreadSource, string> = {
   grafana: "Grafana",
   webhook: "Webhook",
   manual: "Manual",
+  routine: "Routine",
 };
 
 /** List-level state; "needs-you" is work blocked on a human, "backlog" is parked. */
@@ -642,6 +643,8 @@ export interface ThreadListItem {
   lastUpdate?: { authorKey: string; text: string };
   priority: ThreadListRow["priority"];
   repo: string;
+  /** Epoch ms a backlog thread is set to start on its own. */
+  scheduledStartAt?: number;
   source: ThreadSource;
   sourceRef?: string;
   status: ThreadListStatus;
@@ -689,6 +692,7 @@ export const toListItem = (row: ThreadListRow): ThreadListItem => ({
   involvesViewer: row.involvesViewer,
   lastUpdate: row.lastUpdate,
   priority: row.priority,
+  scheduledStartAt: row.scheduledStartAt,
   updatedAt: row.updatedAt,
 });
 

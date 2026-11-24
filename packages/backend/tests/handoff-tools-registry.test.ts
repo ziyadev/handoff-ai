@@ -47,6 +47,7 @@ const ADMIN_MODULES = [
   "inbox",
   "threadAssign",
   "memberProfiles",
+  "routines",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */

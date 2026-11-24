@@ -110,6 +110,20 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 20,
   },
+  // Routine changes (create, edit, pause/resume, take over, remove), per user + workspace.
+  routineWrite: {
+    kind: "token bucket",
+    rate: 60,
+    period: HOUR,
+    capacity: 20,
+  },
+  // "Run now" on a routine, per routine (each run opens a thread on the owner's plan).
+  routineRunNow: {
+    kind: "token bucket",
+    rate: 10,
+    period: HOUR,
+    capacity: 3,
+  },
   // Session take over / hand back / driver messages / stop, per user + workspace.
   sessionDrive: {
     kind: "token bucket",

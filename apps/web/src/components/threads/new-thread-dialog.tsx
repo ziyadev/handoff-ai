@@ -13,6 +13,10 @@ import {
   PriorityIcon,
   priorityLabel,
 } from "#/components/threads/priority.tsx";
+import {
+  formatScheduledStart,
+  ScheduleStartPicker,
+} from "#/components/threads/schedule-start.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Dialog,
@@ -87,9 +91,9 @@ const NewThreadForm = ({
 
   const canSubmit = canCreate && title.trim().length > 0 && !saving;
   const open = useCallback(
-    async (status: NewThreadStatus) => {
+    async (status: NewThreadStatus, startAt?: number): Promise<boolean> => {
       if (!canSubmit) {
-        return;
+        return false;
       }
       setSaving(true);
       try {
@@ -100,6 +104,7 @@ const NewThreadForm = ({
             repo === AUTO_REPO ? undefined : (repo as Id<"repositories">),
           status,
           priority,
+          startAt,
         });
         if (assignee) {
           // threads.create takes no assignee: assign right after it opens.
@@ -119,22 +124,31 @@ const NewThreadForm = ({
           to: "/threads/$threadId",
           params: { threadId: threadParam(key) },
         } as const;
+        if (startAt !== undefined) {
+          toast.success(`Scheduled to start ${formatScheduledStart(startAt)}`, {
+            description: `${key} waits in Backlog until then.`,
+            action: { label: "Open", onClick: () => navigate(target) },
+          });
+          return true;
+        }
         if (status === "backlog") {
           toast.success(`Saved ${key} to Backlog`, {
             description: "Nobody starts on it until it moves out of Backlog.",
             action: { label: "Open", onClick: () => navigate(target) },
           });
-          return;
+          return true;
         }
         toast.success(`Opened ${key}`, {
           description: "Handoff is planning the work.",
         });
         await navigate(target);
+        return true;
       } catch (error) {
         toast.error(
           threadErrorMessage(error, "Couldn't open the thread. Try again.")
         );
         setSaving(false);
+        return false;
       }
     },
     [
@@ -157,6 +171,10 @@ const NewThreadForm = ({
       open(initialStatus).catch(() => undefined);
     },
     [initialStatus, open]
+  );
+  const schedule = useCallback(
+    (startAt: number) => open("backlog", startAt),
+    [open]
   );
   const other: NewThreadStatus =
     initialStatus === "backlog" ? "todo" : "backlog";
@@ -257,15 +275,25 @@ const NewThreadForm = ({
         </p>
       )}
       <DialogFooter className="-mx-4 -mb-4 border-t px-4 py-3">
-        <Button
-          className="sm:mr-auto"
-          disabled={!canSubmit}
-          onClick={openOther}
-          type="button"
-          variant="secondary"
-        >
-          {otherLabel}
-        </Button>
+        <div className="flex flex-wrap gap-2 sm:mr-auto">
+          <Button
+            disabled={!canSubmit}
+            onClick={openOther}
+            type="button"
+            variant="secondary"
+          >
+            {otherLabel}
+          </Button>
+          <ScheduleStartPicker
+            confirmLabel="Schedule"
+            disabled={!canSubmit}
+            onConfirm={schedule}
+          >
+            <Button disabled={!canSubmit} type="button" variant="secondary">
+              Schedule…
+            </Button>
+          </ScheduleStartPicker>
+        </div>
         <Button onClick={onDone} type="button" variant="ghost">
           Cancel
         </Button>

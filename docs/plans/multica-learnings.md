@@ -84,7 +84,7 @@ Columns: Backlog · Todo · In progress · In review · Done, plus Failed as a c
 
 ### Phase 3 — Work that starts itself
 
-**3.1 Routines (scheduled threads) — M/L**
+**3.1 Routines (scheduled threads) — M/L** — built; design and contract in `docs/plans/routines.md` (plus scheduled start for backlog threads).
 
 - _Sees:_ `/routines`: table of Name, Schedule, Lead, Repository, Last run, Next run, Status; a sheet with brief, lead, repository, schedule, budget; templates (dependency audit, weekly report, stale PR reminder, docs check). Each run opens a thread tagged with the routine.
 - _Why:_ the largest intake gap; signals cover events, nothing covers time.
@@ -125,5 +125,5 @@ Resolved (owner, Phase 1 backend):
 
 Still open:
 
-5. Routines: a new thread per run (clean history, more threads) or one standing thread per routine that each run appends to?
+5. ~~Routines: a new thread per run (clean history, more threads) or one standing thread per routine that each run appends to?~~ Resolved: a new thread per run (source `routine`, linked back to the routine; the routine page lists its runs). See `docs/plans/routines.md`.
 6. ~~Should a person closing a thread stop its sessions?~~ Resolved: yes. Closing (done / failed / cancelled), by a person or the orchestrator, stops every agent-driven worker session (suspended ones too), drops queued orchestrator wakes and settles the agents; a turn already running can't delegate again. Sessions a person drives are left to them. Moving to Backlog pauses them instead (see 4: park is pause, close is stop).

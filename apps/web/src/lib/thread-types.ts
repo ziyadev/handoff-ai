@@ -426,11 +426,15 @@ export interface ThreadDetail {
   /** Linear-style priority (`none` = not triaged). */
   priority: "urgent" | "high" | "medium" | "low" | "none";
   repo: string;
+  /** Epoch ms a backlog thread is set to start on its own. */
+  scheduledStartAt?: number;
   source: {
     /** Brand mark in the header; matches the signal card. */
-    icon: SignalCardSource | "manual";
+    icon: SignalCardSource | "manual" | "routine";
     issueKey: string;
     label: string;
+    /** The routine that opened the thread (`routine` source). */
+    routineId?: string;
     url?: string;
   };
   status: ThreadStatus;

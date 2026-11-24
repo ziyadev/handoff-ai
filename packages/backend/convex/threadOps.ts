@@ -108,6 +108,7 @@ import {
 } from "./threadModel";
 import { approvalsOff, BYPASS_APPROVAL_REFUSAL } from "./threadPermissions";
 import { roleRunFor } from "./threadRoleOverrides";
+import { clearScheduleOnLeavingBacklog } from "./threadSchedule";
 import { linkTodos, openTodoIds, settleTodosOnClose } from "./threadTodos";
 
 // The orchestrator's internal API (docs/threads-runtime-design.md,
@@ -226,6 +227,7 @@ const moveToProgress = async (
   if (thread.status === "progress") {
     return;
   }
+  await clearScheduleOnLeavingBacklog(ctx, thread, "progress");
   // Reopening a closed thread: it isn't closed any more.
   await ctx.db.patch("threads", thread._id, {
     status: "progress",
@@ -1376,6 +1378,8 @@ export const setThreadStatus = async (
   if (thread.status === status) {
     return false;
   }
+  // Leaving backlog ends its scheduled start (cancels the job).
+  await clearScheduleOnLeavingBacklog(ctx, thread, status);
   await ctx.db.patch("threads", thread._id, {
     status,
     closedAt: CLOSED_THREAD_STATUSES.has(status) ? Date.now() : undefined,

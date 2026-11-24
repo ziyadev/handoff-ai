@@ -27,6 +27,7 @@ import {
   getAvatarUrl,
   MAX_AVATAR_BYTES,
 } from "./profile";
+import { deleteWorkspaceRoutines, pauseMemberRoutines } from "./routineCleanup";
 import { deleteWorkspaceSignals } from "./signalCleanup";
 import {
   deleteMemberTeamData,
@@ -591,6 +592,7 @@ export const deleteWorkspaceData = internalMutation({
     await deleteWorkspaceGithub(ctx, organizationId);
     await deleteWorkspaceTeam(ctx, organizationId);
     await deleteWorkspaceSignals(ctx, organizationId);
+    await deleteWorkspaceRoutines(ctx, organizationId);
     await deleteWorkspaceThreads(ctx, organizationId);
     await ctx.runMutation(
       components.betterAuth.workspace.deleteOrganizationData,
@@ -605,7 +607,8 @@ export const deleteWorkspaceData = internalMutation({
  * afterRemoveMember / leave): their profile, backups naming them and their
  * thread assignments (teamCleanup.deleteMemberTeamData), and their harness
  * connections there: rows, runtime credentials, and the open sessions
- * running on their account (harnessCleanup.deleteMemberHarnesses).
+ * running on their account (harnessCleanup.deleteMemberHarnesses); the
+ * routines they own pause (routineCleanup.pauseMemberRoutines).
  */
 export const memberRemoved = internalMutation({
   args: { organizationId: v.string(), userId: v.string() },
@@ -613,6 +616,7 @@ export const memberRemoved = internalMutation({
   handler: async (ctx, { organizationId, userId }) => {
     await deleteMemberTeamData(ctx, organizationId, userId);
     await deleteMemberHarnesses(ctx, organizationId, userId);
+    await pauseMemberRoutines(ctx, organizationId, userId);
     return null;
   },
 });
