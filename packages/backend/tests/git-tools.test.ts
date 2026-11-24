@@ -152,6 +152,21 @@ describe("update_branch", () => {
     expect(named("sendMergeInstruction")).toHaveLength(1);
   });
 
+  test("a diverged push with a PR sends the worker to merge its own remote branch", async () => {
+    // GitHub says the PR is clean against the base: only the work branch's remote moved.
+    pulls = [{ mergeableState: "clean", baseRef: "main" }];
+    target = { ...baseTarget, pushRefused: true };
+    const result = await update();
+    expect(result.ok).toBe(true);
+    expect(updates).toEqual([]);
+    const sent = named("sendMergeInstruction");
+    expect(sent).toHaveLength(1);
+    expect(String(sent[0]?.args.text)).toContain(
+      "git merge origin/handoff/hnd-1-fixer"
+    );
+    expect(String(sent[0]?.args.text)).not.toMatch(RUN_REBASE);
+  });
+
   test("Plan mode is refused", async () => {
     target = { ...baseTarget, planMode: true };
     const result = await update();

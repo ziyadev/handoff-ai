@@ -36,6 +36,7 @@ import {
   waivedCheckNames,
   waiverAllowed,
 } from "./mergeSafety";
+import { deleteBranch } from "./orchestratorGitTools";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { patchPrActivity, patchPrLinkState } from "./threadCi";
@@ -666,6 +667,24 @@ const gateCiValidator = v.object({
   since: v.optional(v.number()),
 });
 
+/** Best effort: a merged PR's `handoff/` branch is deleted; failures are logged. */
+const deleteMergedBranch = async (
+  token: string,
+  fullName: string,
+  branch: string | undefined
+) => {
+  if (!branch?.startsWith("handoff/")) {
+    return;
+  }
+  try {
+    await deleteBranch(token, fullName, branch);
+  } catch (error) {
+    console.warn(
+      `Deleting merged branch ${branch} of ${fullName} failed: ${toolErrorMessage(error)}`
+    );
+  }
+};
+
 /**
  * Checks the PR on GitHub (state, head time vs approval, reviews, risk, CI)
  * and merges it with the head sha pinned; records the merge.
@@ -802,6 +821,7 @@ export const mergePullRequest = internalAction({
       approvalId: args.approvalId,
       actorKey: args.actorKey,
     });
+    await deleteMergedBranch(token, target.fullName, args.branch);
     return { number: target.number, merged: true };
   },
 });

@@ -1,9 +1,15 @@
 import type { ToolSet } from "ai";
 import { tool as aiTool } from "ai";
+import { v } from "convex/values";
 import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+} from "./_generated/server";
 import {
   GithubApiError,
   githubFetch,
@@ -14,6 +20,8 @@ import {
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import type { UpdateBranchTarget } from "./sessionGit";
+import { patchPrActivity, patchPrLinkState } from "./threadCi";
+import { leadKey, postEvent } from "./threadCore";
 import { planModeRefusal } from "./threadPermissions";
 
 // Orchestrator Git workflow tools (lead only), spread into the non-parked
@@ -146,16 +154,24 @@ const readSettledPull = async (
 const mergeInstruction = (base: string) =>
   `The base branch \`${base}\` has changed and conflicts with your branch. It is already fetched as \`origin/${base}\`. Run \`git merge origin/${base}\` (do not rebase, do not force-push), resolve every conflict keeping both sides' intent, run the tests, and commit the merge.`;
 
-/** Sends the worker to merge the base in; says what happened. */
+const remoteBranchInstruction = (branch: string) =>
+  `Your push of \`${branch}\` was rejected because the branch on GitHub has commits you don't have. Run \`git fetch origin ${branch}\` and \`git merge origin/${branch}\` (do not rebase, do not force-push), resolve every conflict keeping both sides' intent, run the tests, commit the merge and push.`;
+
+/** Sends the worker to merge the base (or its own remote branch) in; says what happened. */
 const sendWorker = async (
   ctx: ActionCtx,
   options: McpBridgeOptions,
-  input: { base: string; key: string; sessionId: Id<"sessions"> },
+  input: {
+    base: string;
+    instruction?: string;
+    key: string;
+    sessionId: Id<"sessions">;
+  },
   why: string
 ): Promise<UpdateBranchResult> => {
   const sent = await ctx.runMutation(internal.sessionGit.sendMergeInstruction, {
     sessionId: input.sessionId,
-    text: mergeInstruction(input.base),
+    text: input.instruction ?? mergeInstruction(input.base),
     authorKey: options.agentKey,
   });
   if (sent !== "sent") {
@@ -169,6 +185,39 @@ const sendWorker = async (
     state: "dirty",
     note: `${why} Sent @${input.key} to resolve it. Call wait with on worker.`,
   };
+};
+
+/**
+ * A diverged push on a session with a PR: the work branch's remote moved, so
+ * merging the base on GitHub would not help. The worker merges its remote.
+ */
+const sendRemoteMerge = async (
+  ctx: ActionCtx,
+  options: McpBridgeOptions,
+  input: {
+    key: string;
+    sessionId: Id<"sessions">;
+    target: { baseBranch: string; branch: string };
+  }
+): Promise<UpdateBranchResult> => {
+  const { key, sessionId, target } = input;
+  const result = await sendWorker(
+    ctx,
+    options,
+    {
+      key,
+      sessionId,
+      base: target.baseBranch,
+      instruction: remoteBranchInstruction(target.branch),
+    },
+    `@${key}'s push of \`${target.branch}\` was refused: the branch on GitHub has newer commits.`
+  );
+  if (result.ok) {
+    options.turn.actions.push(
+      `Sent @${key} to merge origin/${target.branch} into its branch.`
+    );
+  }
+  return result;
 };
 
 const refusalFor = (target: UpdateBranchTarget): string | null => {
@@ -199,6 +248,9 @@ export const runUpdateBranch = async (
       return { ok: false, error: refusal ?? "update_branch refused." };
     }
     const worker = { key, sessionId: target.sessionId };
+    if (target.pushRefused && target.prNumber !== undefined) {
+      return await sendRemoteMerge(ctx, options, { ...worker, target });
+    }
     if (target.prNumber === undefined) {
       if (!target.pushRefused) {
         return {
@@ -285,3 +337,153 @@ export const buildGitTools = (
           execute: async (input) => await runUpdateBranch(ctx, bridge, input),
         }),
       };
+
+// ---- Branch cleanup --------------------------------------------------------------------------
+
+const HANDOFF_BRANCH_PREFIX = "handoff/";
+const CANCEL_PERMISSIONS: Record<string, "read" | "write"> = {
+  contents: "write",
+  pull_requests: "write",
+};
+
+/**
+ * Deletes a `handoff/` branch on GitHub. A 404 (already gone) or 422 (the
+ * repository deletes head branches itself) counts as success. Never touches
+ * any other branch.
+ */
+export const deleteBranch = async (
+  token: string,
+  fullName: string,
+  branch: string
+): Promise<void> => {
+  if (!branch.startsWith(HANDOFF_BRANCH_PREFIX)) {
+    throw new Error(`Refusing to delete ${branch}: not a handoff/ branch.`);
+  }
+  const ref = branch.split("/").map(encodeURIComponent).join("/");
+  try {
+    await githubFetch(
+      `/repos/${repoPath(fullName)}/git/refs/heads/${ref}`,
+      token,
+      { method: "DELETE" }
+    );
+  } catch (error) {
+    if (
+      error instanceof GithubApiError &&
+      (error.status === 404 || error.status === 422)
+    ) {
+      return;
+    }
+    throw error;
+  }
+};
+
+// ---- Cancelled thread: close its draft PRs -----------------------------------------------------
+
+export const loadCancelTarget = internalQuery({
+  args: { sessionId: v.id("sessions") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      number: v.number(),
+      branch: v.optional(v.string()),
+      fullName: v.string(),
+      githubRepoId: v.number(),
+      installationId: v.number(),
+    })
+  ),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const repository = session?.repositoryId
+      ? await ctx.db.get("repositories", session.repositoryId)
+      : null;
+    const installation = repository
+      ? await ctx.db.get("githubInstallations", repository.installationId)
+      : null;
+    if (!(session && repository && installation && session.prNumber)) {
+      return null;
+    }
+    return {
+      number: session.prNumber,
+      branch: session.branch,
+      fullName: repository.fullName,
+      githubRepoId: repository.githubRepoId,
+      installationId: installation.installationId,
+    };
+  },
+});
+
+export const markCancelledPrClosed = internalMutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const thread = session
+      ? await ctx.db.get("threads", session.threadId)
+      : null;
+    if (!(session && thread) || session.prNumber === undefined) {
+      return null;
+    }
+    await patchPrActivity(ctx, session, { state: "closed" });
+    await patchPrLinkState(ctx, thread._id, session.prNumber, "closed");
+    await postEvent(ctx, thread, {
+      actorId: await leadKey(ctx, thread),
+      kind: "status",
+      text: `closed draft PR #${session.prNumber} because the thread was cancelled`,
+    });
+    return null;
+  },
+});
+
+/** Comments on, closes and deletes the branch of a cancelled thread's draft PR. */
+export const closeCancelledPullRequest = internalAction({
+  args: { sessionId: v.id("sessions"), threadKey: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, threadKey }) => {
+    try {
+      const target = await ctx.runQuery(
+        internal.orchestratorGitTools.loadCancelTarget,
+        { sessionId }
+      );
+      if (!target) {
+        return null;
+      }
+      const token = await installationToken(
+        requireGithubAppConfig(),
+        target.installationId,
+        {
+          repositoryIds: [target.githubRepoId],
+          permissions: CANCEL_PERMISSIONS,
+        }
+      );
+      const repo = repoPath(target.fullName);
+      await githubFetch(
+        `/repos/${repo}/issues/${target.number}/comments`,
+        token,
+        {
+          method: "POST",
+          body: {
+            body: `Closed by Handoff: thread ${threadKey} was cancelled.`,
+          },
+        }
+      );
+      await githubFetch(`/repos/${repo}/pulls/${target.number}`, token, {
+        method: "PATCH",
+        body: { state: "closed" },
+      });
+      await ctx.runMutation(
+        internal.orchestratorGitTools.markCancelledPrClosed,
+        {
+          sessionId,
+        }
+      );
+      if (target.branch?.startsWith(HANDOFF_BRANCH_PREFIX)) {
+        await deleteBranch(token, target.fullName, target.branch);
+      }
+    } catch (error) {
+      console.error(
+        `Closing the draft PR of cancelled thread ${threadKey} failed: ${toolErrorMessage(error)}`
+      );
+    }
+    return null;
+  },
+});

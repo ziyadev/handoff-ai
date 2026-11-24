@@ -7,6 +7,7 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { baseHealthFor } from "./baseHealth";
 import {
   containerSizeValidator,
   largerContainerSize,
@@ -94,6 +95,9 @@ const ERROR_MAX = 500;
 const PR_TITLE_MAX = 256;
 const PR_BODY_MAX = 60_000;
 const MAX_PR_CARDS = 20;
+const MAX_CHECK_ROWS = 200;
+const DRAFTS_UNSUPPORTED_NOTE =
+  "Opened as a normal PR: this repository's plan does not support drafts.";
 
 const INSTANCE_BY_SIZE: Record<
   Doc<"repositories">["sandboxSize"],
@@ -1494,11 +1498,17 @@ export const openPullRequest = internalAction({
     number: v.number(),
     url: v.string(),
     draft: v.boolean(),
+    note: v.optional(v.string()),
   }),
   handler: async (
     ctx,
     { sessionId, title, body, draft, actorKey }
-  ): Promise<{ draft: boolean; number: number; url: string }> => {
+  ): Promise<{
+    draft: boolean;
+    note?: string;
+    number: number;
+    url: string;
+  }> => {
     const target: PrTarget = await ctx.runQuery(
       internal.threadRuns.loadPrTarget,
       {
@@ -1548,7 +1558,12 @@ export const openPullRequest = internalAction({
       files: pr.changedFiles,
       draft: pr.draft,
     });
-    return { number: pr.number, url: pr.htmlUrl, draft: pr.draft };
+    return {
+      number: pr.number,
+      url: pr.htmlUrl,
+      draft: pr.draft,
+      ...(pr.draftUnsupported ? { note: DRAFTS_UNSUPPORTED_NOTE } : {}),
+    };
   },
 });
 
@@ -1565,6 +1580,12 @@ export const loadReadyTarget = internalQuery({
       githubRepoId: v.number(),
       installationId: v.number(),
       defaultBranch: v.optional(v.string()),
+      /** The CI verdict for the head (absent: not settled / no CI poll yet). */
+      verdict: v.optional(v.string()),
+      /** Checks failing on the head commit. */
+      failingChecks: v.array(v.string()),
+      /** Checks failing on the default branch itself (pre-existing). */
+      baseFailingChecks: v.array(v.string()),
     })
   ),
   handler: async (ctx, { sessionId }) => {
@@ -1584,6 +1605,23 @@ export const loadReadyTarget = internalQuery({
         error: "The session's repository isn't connected anymore.",
       };
     }
+    const runs = await ctx.db
+      .query("sessionChecks")
+      .withIndex("by_sessionId_and_runKey", (q) => q.eq("sessionId", sessionId))
+      .take(MAX_CHECK_ROWS);
+    const headSha = session.ci?.headSha;
+    const failingChecks = [
+      ...new Set(
+        runs
+          .filter(
+            (run) =>
+              run.status === "failed" &&
+              (headSha === undefined || run.headSha === headSha)
+          )
+          .map((run) => run.name)
+      ),
+    ];
+    const baseHealth = await baseHealthFor(ctx, repository._id);
     return {
       ok: true as const,
       number: session.prNumber,
@@ -1591,6 +1629,9 @@ export const loadReadyTarget = internalQuery({
       githubRepoId: repository.githubRepoId,
       installationId: installation.installationId,
       defaultBranch: repository.defaultBranch,
+      verdict: session.ci?.verdict,
+      failingChecks,
+      baseFailingChecks: baseHealth.failingChecks,
     };
   },
 });
@@ -1621,6 +1662,28 @@ export const recordPullRequestReady = internalMutation({
 });
 
 /**
+ * The failing check names a branch caused (empty string: none). A failing
+ * verdict whose every failing check also fails on the default branch is
+ * pre-existing and allowed; pending, passing and none always are.
+ */
+const branchCausedFailure = (target: {
+  baseFailingChecks: string[];
+  failingChecks: string[];
+  verdict?: string;
+}): string => {
+  if (target.verdict !== "failing") {
+    return "";
+  }
+  const caused = target.failingChecks.filter(
+    (name) => !target.baseFailingChecks.includes(name)
+  );
+  if (target.failingChecks.length > 0 && caused.length === 0) {
+    return "";
+  }
+  return (caused.length > 0 ? caused : ["unknown check"]).join(", ");
+};
+
+/**
  * Marks the session's draft PR ready for review (GitHub GraphQL
  * markPullRequestReadyForReview). Already-ready PRs only update the card.
  */
@@ -1633,6 +1696,12 @@ export const markPullRequestReady = internalAction({
     });
     if (!target.ok) {
       throw new ConvexError(`mark_pr_ready: ${target.error}`);
+    }
+    const redness = branchCausedFailure(target);
+    if (redness) {
+      throw new ConvexError(
+        `mark_pr_ready: CI is failing on PR #${target.number} because of this branch (${redness}). Have the worker fix it first.`
+      );
     }
     const token = await installationToken(
       requireGithubAppConfig(),

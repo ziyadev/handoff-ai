@@ -601,6 +601,8 @@ export const findOpenPullRequest = async (
   );
 };
 
+const DRAFTS_UNSUPPORTED = /draft.*not supported|not supported.*draft/iu;
+
 /**
  * Opens a pull request from `head` into `base`. When one is already open from
  * that branch (GitHub 422), returns that one instead.
@@ -615,8 +617,8 @@ export const createPullRequest = async (
     head: string;
     title: string;
   }
-): Promise<GithubPullRequest> => {
-  try {
+): Promise<GithubPullRequest & { draftUnsupported?: boolean }> => {
+  const post = async (draft: boolean): Promise<GithubPullRequest> => {
     const parsed = parsePullRequest(
       await githubFetch(`/repos/${repoPath(fullName)}/pulls`, token, {
         method: "POST",
@@ -625,7 +627,7 @@ export const createPullRequest = async (
           body: input.body,
           head: input.head,
           base: input.base,
-          draft: input.draft ?? false,
+          draft,
         },
       })
     );
@@ -636,12 +638,20 @@ export const createPullRequest = async (
       );
     }
     return parsed;
+  };
+  try {
+    return await post(input.draft ?? false);
   } catch (error) {
-    if (error instanceof GithubApiError && error.status === 422) {
-      const existing = await findOpenPullRequest(token, fullName, input.head);
-      if (existing) {
-        return existing;
-      }
+    if (!(error instanceof GithubApiError && error.status === 422)) {
+      throw error;
+    }
+    const existing = await findOpenPullRequest(token, fullName, input.head);
+    if (existing) {
+      return existing;
+    }
+    if ((input.draft ?? false) && DRAFTS_UNSUPPORTED.test(error.message)) {
+      // A private repository on a plan without draft PRs: open a normal one.
+      return { ...(await post(false)), draftUnsupported: true };
     }
     throw error;
   }

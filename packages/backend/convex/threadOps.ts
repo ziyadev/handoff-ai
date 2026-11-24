@@ -103,6 +103,7 @@ import {
   TASK_MAX,
   THREAD_STATUS_LABELS,
   threadError,
+  threadKey,
   threadStatusValidator,
   workBranch,
 } from "./threadModel";
@@ -1660,6 +1661,53 @@ export const finishWorkspaceChange = internalMutation({
   },
 });
 
+const MAX_CANCEL_PRS = 20;
+
+/**
+ * Cancelling: each worker's draft PR is closed on GitHub (an internal
+ * action; failures are logged there). Returns the numbers of PRs that
+ * stay open (ready for review): a person decides about those.
+ */
+const closeDraftPrsOfCancelled = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<number[]> => {
+  const cards = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "pr")
+    )
+    .order("desc")
+    .take(MAX_CANCEL_PRS);
+  const stateOf = new Map<number, string>();
+  for (const card of cards) {
+    if (card.type === "pr" && !stateOf.has(card.number)) {
+      stateOf.set(card.number, card.state);
+    }
+  }
+  const stillOpen: number[] = [];
+  for (const agent of await threadAgents(ctx, thread._id)) {
+    const session = agent.sessionId
+      ? // biome-ignore lint/performance/noAwaitInLoops: few workers, read in order.
+        await ctx.db.get("sessions", agent.sessionId)
+      : null;
+    if (!session || session.prNumber === undefined) {
+      continue;
+    }
+    const cardState = stateOf.get(session.prNumber);
+    if (cardState === "draft") {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.orchestratorGitTools.closeCancelledPullRequest,
+        { sessionId: session._id, threadKey: threadKey(thread.number) }
+      );
+    } else if (cardState === "open") {
+      stillOpen.push(session.prNumber);
+    }
+  }
+  return stillOpen;
+};
+
 /**
  * Sets the thread's status with a `status` event (no-op when unchanged).
  * Closing it stamps `closedAt`; reopening clears it.
@@ -1682,10 +1730,15 @@ export const setThreadStatus = async (
     closedAt: CLOSED_THREAD_STATUSES.has(status) ? Date.now() : undefined,
     ...(finished ? { attention: "none" as const } : {}),
   });
+  const openPrs =
+    status === "cancelled" ? await closeDraftPrsOfCancelled(ctx, thread) : [];
+  const stillOpen = openPrs
+    .map((number) => ` PR #${number} is still open on GitHub.`)
+    .join("");
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "status",
-    text: `moved the thread to ${THREAD_STATUS_LABELS[status]}`,
+    text: `moved the thread to ${THREAD_STATUS_LABELS[status]}${stillOpen ? "." : ""}${stillOpen}`,
   });
   await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: resolve on close
   if (status === "done") {
