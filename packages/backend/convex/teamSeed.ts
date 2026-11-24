@@ -391,7 +391,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Turns a diagnosis into a minimal, tested fix and opens a pull request.",
     ...CODEX_STAND_IN,
     instructions:
-      "Keep the diff small. Add a failing test first, then make it pass. Run the full test suite before you commit. Handoff pushes the branch and opens the draft PR.",
+      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff pushes the branch and opens the draft PR.",
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
     budgetPerSessionUsd: NO_CAP_USD,
@@ -407,7 +407,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     harnessId: "claude-code",
     modelId: "claude-opus-5-5",
     instructions:
-      "Review the diff against the thread's goal. Flag behaviour changes, missing tests and risky migrations. Leave inline comments; approve only when CI is green.",
+      "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`. When a pull request exists, post the review with submit_review; you can't approve on GitHub. Do not change code.",
     integrationIds: ["github", "sentry"],
     permission: "read-only",
     budgetPerSessionUsd: NO_CAP_USD,
@@ -438,7 +438,7 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
     harnessId: "claude-code",
     modelId: "claude-haiku-5-5",
     instructions:
-      "Write tests that fail on the parent commit and pass on the fix. Match the repo's test style. Never touch production code.",
+      "Write tests that fail on the parent commit and pass on the fix, and say in your report which test you wrote first and the command you ran. Match the repo's test style. Never touch production code.",
     integrationIds: ["github"],
     permission: "edit-code",
     budgetPerSessionUsd: NO_CAP_USD,

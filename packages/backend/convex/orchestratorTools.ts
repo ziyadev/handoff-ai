@@ -453,18 +453,18 @@ export const orchestratorToolDescriptions: Record<
   post_message:
     "Post a short chat message in the thread as yourself. Everyone in the thread reads it. At most one per turn: act first, then post once about what actually happened.",
   delegate:
-    "Give a role work on a repository. If the role's worker is idle it takes the task on its same branch (as a follow-up in its open session, or a new run when the harness or model changed); a new numbered worker only starts while it is busy. Reports back when done (you'll be woken). Pass todoIds to tie the task to plan items.",
+    "Give a role work on a repository. If the role's worker is idle it takes the task on its same branch (as a follow-up in its open session, or a new run when the harness or model changed); a new numbered worker only starts while it is busy. Set base to another worker's handle so a reviewer or tester starts from that worker's change. Add continue_branch: true for an editing role that should commit on that worker's branch (same pull request; only while that worker is idle). Reports back when done (you'll be woken). Pass todoIds to tie the task to plan items.",
   update_role:
     "Run a role on another harness and/or model in THIS thread only (e.g. after a worker failed because its harness rejected the model, or people asked for it here). The workspace role is unchanged. Refused in Plan mode; unless the mode is Bypass permissions it files its own approval with the before/after; call wait, it's applied on yes.",
   message_worker:
-    "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push or touch a PR: Handoff pushes its branch after every turn.",
+    "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push, rebase, amend or touch a PR: Handoff pushes its branch after every turn, and update_branch brings it up to date.",
   stop_worker: "Stop a worker's session.",
   open_pull_request:
     "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
   mark_pr_ready:
-    "Mark a worker's draft PR ready for review, once CI passed (or there is no CI) and the role's instructions allow. Refused in Plan mode; in Bypass permissions it runs directly with no approval and the role's pr-ready gate is lifted (never ask; if CI fails because of this thread's change, delegate a fix; a failing check named in decision ci_scope that also fails on the default branch doesn't block); otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+    "Mark a worker's draft PR ready for review, once CI passed (or the state says no CI is configured) and the role's instructions allow. Don't merge in the same turn: CI runs again on the ready PR, so wait with on ci. Refused in Plan mode; in Bypass permissions it runs directly with no approval and the role's pr-ready gate is lifted; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
   request_approval:
-    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Bypass permissions approvals are off, so act directly, except a merge that merge_pull_request refuses until a person approves it (purpose merge).",
+    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Bypass permissions approvals are off, so act directly, except a merge that needs a person in every mode (the PR touches dependencies, lockfiles, migrations, CI or root config, is large, or the base branch is red): ask with purpose merge.",
   set_status:
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
@@ -477,9 +477,9 @@ export const orchestratorToolDescriptions: Record<
   thread_state:
     "Re-read the current thread state (agents, sessions, PRs, timeline tail).",
   note_decision:
-    'Record a standing decision for this thread (e.g. key "ci_scope" when a person says pre-existing CI failures are out of scope). It shows under "Decisions so far" every turn; respect it.',
+    'Record a standing decision for this thread, e.g. a scope limit a person set. It shows under "Decisions so far" every turn; respect it. Key "ci_scope" (with checks) names failing checks a person said are out of scope: by itself it never lets you merge on red CI, and it only counts for checks that also fail on the base branch.',
   update_todos:
-    "Create or update the thread's plan, the to-do list people see above the composer. Pass only the items that change: an item with an id is updated (only the fields you pass), an item without an id is added at the end and gets an id back. Statuses: pending, in_progress, done, cancelled. Mark an item done only after you checked the result yourself. Returns the full list.",
+    "Create or update the thread's plan, the to-do list people see above the composer. Pass only the items that change: an item with an id is updated (only the fields you pass), an item without an id is added at the end and gets an id back. Statuses: pending, in_progress, done, cancelled. Mark an item done only after read_worker_report and read_diff (or a tool result this turn) show it is done. Returns the full list.",
   search_threads:
     "Search this workspace's other threads (title, last update, decisions) to check whether something was already investigated or fixed. Returns key, title, status and last update, best match first; this thread is left out.",
   read_thread:
@@ -493,8 +493,8 @@ export const orchestratorToolDescriptions: Record<
   assign_thread:
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
   request_human:
-    "Pull a person in when you can't go on without one: a product or scope decision, a review that can't approve, a merge conflict or CI failure you couldn't fix after one attempt, access or information only a person has. Posts your question as this turn's one message (with their @handle), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
-  wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes; a wait nothing can end is refused, and every wait times out (you're woken to check again). If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
+    "Pull a person in when you can't go on without one: an ask too vague to build from (one concrete question, before any code), a product or scope decision, something broken outside the ask (a red base branch, a dependency or config problem), conflicts update_branch couldn't settle, CI still red after two fix attempts, access or information only a person has. Posts your question as this turn's one message (with their @handle), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
+  wait: "End your turn, naming what will wake you (on): a running worker, CI being watched, a person (after you posted or asked with request_human), a pending approval, an open PR's review, a working specialist, or a timer of at most 60 minutes. A wait nothing can end is refused, and every wait times out (you're woken to check again). Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI: use timer or ask a person. If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
 };
 
 /** Per-turn state the tools share (what happened this turn). */
