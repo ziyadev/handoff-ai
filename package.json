@@ -25,6 +25,7 @@
   "scripts": {
     "build": "bun run --filter '@handoff/*' build",
     "check": "ultracite check",
+    "check:prod-env": "bun scripts/check-prod-env.ts",
     "dev": "bun scripts/dev.ts",
     "dev:backend": "bun run --filter @handoff/backend dev",
     "dev:runtime": "bun run --filter @handoff/runtime dev",
