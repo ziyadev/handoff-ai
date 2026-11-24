@@ -49,6 +49,24 @@ import type { ContainerSize } from "./container-sizes.ts";
 import type { EncryptedRecord } from "./crypto.ts";
 import { decryptRecord, encryptRecord, importKek } from "./crypto.ts";
 import type { Env } from "./env.ts";
+import type {
+  GitNotice,
+  PushOutcome,
+  ReconcileState,
+  SyncState,
+} from "./git-sync.ts";
+import {
+  noticeAfterPush,
+  parseReconcileOutput,
+  parseSyncOutput,
+  pushFailureMessage,
+  pushWithRecovery,
+  RECONCILE_TIMEOUT_MS,
+  reconcileCommand,
+  SYNC_TIMEOUT_MS,
+  syncCommand,
+  syncPromptLine,
+} from "./git-sync.ts";
 import type { McpServer } from "./mcp.ts";
 import {
   mcpCleanupCommand,
@@ -140,7 +158,6 @@ import {
   parseCommitOutput,
   parseHead,
   parseTranscriptPaths,
-  pushCommand,
   pushGitToken,
   queueAfterSuspend,
   RunFailure,
@@ -190,7 +207,6 @@ const RESTORE_TIMEOUT_MS = 10 * 60 * 1000;
 const CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 const CHECKOUT_TIMEOUT_MS = 2 * 60 * 1000;
 const COMMIT_TIMEOUT_MS = 2 * 60 * 1000;
-const PUSH_TIMEOUT_MS = 3 * 60 * 1000;
 const HEAD_TIMEOUT_MS = 30_000;
 const MCP_WRITE_TIMEOUT_MS = 30_000;
 const TRANSCRIPTS_TIMEOUT_MS = 30_000;
@@ -294,6 +310,8 @@ interface SessionState {
    * until it is deleted (`prepare` deletes it first).
    */
   credentialsOnDisk?: boolean;
+  /** What the last push left for the next turn's prompt (shown once). */
+  gitNotice?: GitNotice;
   harnessId: TokenHarnessId;
   /** Convex's summary of the session, for a conversation that restarts. */
   historySeed?: string;
@@ -325,6 +343,8 @@ interface SessionState {
   suspendReason?: SuspendReason;
   /** Set while suspended (and until the next container is ready). */
   suspendSnapshot?: SuspendSnapshot;
+  /** `origin/<base>` head the last prompt was told about (git sync). */
+  syncedBaseHead?: string;
   /** Turns started so far; item ids are `t<turn>-<n>`. */
   turns: number;
   userId: string;
@@ -735,6 +755,14 @@ export class RunSession {
     if (input.permissionMode) {
       const { permissionMode } = input;
       this.update((current) => ({ ...current, permissionMode }));
+    }
+    if (input.fetchRefs) {
+      // Replaces the refs every later turn fetches first.
+      const { fetchRefs } = input;
+      this.update((current) => ({
+        ...current,
+        repo: { ...current.repo, fetchRefs },
+      }));
     }
     await this.storeSecrets(first, input);
     // Re-read after the await: a suspend may have moved on meanwhile.
@@ -2211,12 +2239,18 @@ export class RunSession {
       if (signal.aborted) {
         return "aborted";
       }
+      // Warm, restored or fresh: fetch what changed and take in the remote
+      // work branch before the agent starts (never dropping local commits).
+      const syncLine = await this.syncBeforeTurn(secrets, turn, secretList);
+      if (signal.aborted) {
+        return "aborted";
+      }
       // After setup: a Claude login refresh runs in this container.
       const token = await this.harnessToken(state);
       secretList = secretsOf([token, ...secretList]);
       const turnStart = await this.currentHead();
       const summary = await this.runCli(
-        prompt,
+        syncLine ? `${syncLine}\n\n${prompt}` : prompt,
         turn,
         token,
         secrets,
@@ -2271,6 +2305,80 @@ export class RunSession {
       this.postTurnFailure(state, error, secretList);
       return "failed";
     }
+  }
+
+  /**
+   * Before a turn: fetches the base, work and extra refs with the latest
+   * git token, then reconciles the local work branch with the remote one
+   * (git-sync.ts). Returns the line for the front of the prompt ("" =
+   * none). Never fatal: a failure or timeout is logged and the turn runs.
+   */
+  private async syncBeforeTurn(
+    secrets: RunSecrets,
+    turn: number,
+    secretList: string[]
+  ): Promise<string> {
+    const state = this.load();
+    if (!state) {
+      return "";
+    }
+    const clean = (text: string): string =>
+      cleanLog(text, secretList, LOG_TAIL);
+    let sync: SyncState | undefined;
+    let reconcile: ReconcileState | undefined;
+    try {
+      const container = getContainer(this.ctx);
+      if (container.running) {
+        const latest = await this.unseal(state);
+        const gitToken = pushGitToken(secrets.gitToken, latest.gitToken);
+        const fetched = await runWithTimeout(
+          container,
+          syncCommand(state.repo),
+          {
+            env: gitAuthEnv(gitToken),
+            timeoutMs: SYNC_TIMEOUT_MS,
+          }
+        );
+        if (fetched.timedOut || fetched.exitCode !== 0) {
+          logWarning(
+            `run git sync failed (exit ${fetched.exitCode}${fetched.timedOut ? ", timed out" : ""}):`,
+            clean(fetched.stderr)
+          );
+        } else {
+          sync = parseSyncOutput(fetched.stdout);
+        }
+        const merged = await runWithTimeout(
+          container,
+          reconcileCommand(state.repo, commitMessage("", turn)),
+          { env: { HOME: AGENT_HOME }, timeoutMs: RECONCILE_TIMEOUT_MS }
+        );
+        if (merged.timedOut || merged.exitCode !== 0) {
+          logWarning(
+            `run git reconcile failed (exit ${merged.exitCode}${merged.timedOut ? ", timed out" : ""}):`,
+            clean(merged.stderr)
+          );
+        } else {
+          reconcile = parseReconcileOutput(merged.stdout);
+        }
+      }
+    } catch (error) {
+      logWarning("run git sync failed:", clean(errorMessage(error)));
+    }
+    const baseHead = sync?.baseHead;
+    const line = syncPromptLine({
+      repo: state.repo,
+      announceBehind:
+        baseHead !== undefined && baseHead !== state.syncedBaseHead,
+      ...(sync ? { sync } : {}),
+      ...(reconcile ? { reconcile } : {}),
+      ...(state.gitNotice ? { previous: state.gitNotice } : {}),
+    });
+    // The notice is shown once; the next push sets a fresh one.
+    this.update((current) => {
+      const { gitNotice: _shown, ...rest } = current;
+      return { ...rest, ...(baseHead ? { syncedBaseHead: baseHead } : {}) };
+    });
+    return clean(line);
   }
 
   /** A turn threw: `failed` with a transcript-safe message. */
@@ -2843,6 +2951,7 @@ export class RunSession {
     const parsed = parseCommitOutput(commit.stdout);
     const { turn } = parsed;
     const stats = {
+      ...(parsed.skippedFiles > 0 ? { skippedFiles: parsed.skippedFiles } : {}),
       filesChanged: parsed.filesChanged,
       additions: parsed.additions,
       deletions: parsed.deletions,
@@ -2868,26 +2977,58 @@ export class RunSession {
         : {}),
     });
     if (!parsed.needsPush) {
-      return { result: onRemote(false, parsed.remoteExists) };
-    }
-    if (!secrets.gitToken) {
+      this.setGitNotice(undefined);
       return {
-        result: onRemote(false, parsed.remoteExists),
-        error:
-          "Changes were committed in the sandbox but not pushed (no git token).",
+        result: {
+          ...onRemote(false, parsed.remoteExists),
+          pushState: "nothing",
+        },
       };
     }
-    const push = await runWithTimeout(container, pushCommand(state.repo), {
-      env: gitAuthEnv(secrets.gitToken),
-      timeoutMs: PUSH_TIMEOUT_MS,
+    const outcome: PushOutcome = secrets.gitToken
+      ? await pushWithRecovery(
+          (cmd, options) => runWithTimeout(container, cmd, options),
+          state.repo,
+          secrets.gitToken,
+          { fallbackMessage: commitMessage("", input.turn) }
+        )
+      : {
+          pushState: "failed",
+          code: "no_token",
+          message: pushFailureMessage("no_token", state.repo, {}),
+          historyRewritten: false,
+        };
+    this.setGitNotice(noticeAfterPush(outcome));
+    if (outcome.pushState === "failed") {
+      return {
+        result: {
+          ...onRemote(false, parsed.remoteExists),
+          pushState: "failed",
+          ...(outcome.code ? { pushErrorCode: outcome.code } : {}),
+        },
+        error: clean(outcome.message ?? "git push failed."),
+      };
+    }
+    const onBranch = onRemote(true, true);
+    return {
+      result: {
+        ...onBranch,
+        // A recovery merge is the commit that went out.
+        ...(outcome.head && (onBranch.commitSha || outcome.tookRemote)
+          ? { commitSha: outcome.head }
+          : {}),
+        pushState: "pushed",
+        historyRewritten: outcome.historyRewritten,
+      },
+    };
+  }
+
+  /** Keeps (or clears) what the last push left for the next prompt. */
+  private setGitNotice(notice: GitNotice | undefined): void {
+    this.update((current) => {
+      const { gitNotice: _old, ...rest } = current;
+      return notice ? { ...rest, gitNotice: notice } : rest;
     });
-    if (push.timedOut || push.exitCode !== 0) {
-      return {
-        result: onRemote(false, parsed.remoteExists),
-        error: `git push failed (exit ${push.exitCode}): ${clean(push.stderr)}`,
-      };
-    }
-    return { result: onRemote(true, true) };
   }
 
   /** Queues one `kind: "run"` callback (in order, never throws). */

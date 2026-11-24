@@ -47,8 +47,12 @@ export type WorkerPermissionMode = "plan" | "bypassPermissions";
  */
 export const RUN_CAPABILITIES = {
   permissionModes: ["plan", "bypassPermissions"],
-  /** Optional runtime features Convex may rely on (e.g. "sync", "outbox"). */
-  features: [] as string[],
+  /**
+   * Optional runtime features Convex may rely on. `sync`: every turn fetches
+   * the base, work and `fetchRefs` refs first, and a rejected push is
+   * recovered by merge (git-sync.ts).
+   */
+  features: ["sync"] as string[],
 } as const satisfies {
   features: readonly string[];
   permissionModes: readonly WorkerPermissionMode[];
@@ -926,25 +930,65 @@ export const sessionSnapshotCommand = (transcripts: readonly string[]) => [
   ...transcripts,
 ];
 
+const PULL_HEAD = /^refs\/pull\/(?<n>[0-9]+|\*)\/head$/u;
+const HEADS_PREFIX = "refs/heads/";
+
+/**
+ * Where a fetched ref lands: `refs/heads/<x>` (or a bare `<x>`) in
+ * `refs/remotes/origin/<x>`, `refs/pull/<n>/head` in
+ * `refs/remotes/origin/pr/<n>`; globs keep their `*`. Other refs: undefined.
+ */
+export const trackingRefspec = (
+  ref: string
+): { dst: string; src: string } | undefined => {
+  const pull = PULL_HEAD.exec(ref)?.groups?.n;
+  if (pull) {
+    return { src: ref, dst: `refs/remotes/origin/pr/${pull}` };
+  }
+  if (ref.startsWith(HEADS_PREFIX)) {
+    const name = ref.slice(HEADS_PREFIX.length);
+    return name ? { src: ref, dst: `refs/remotes/origin/${name}` } : undefined;
+  }
+  if (ref.startsWith("refs/")) {
+    return;
+  }
+  return { src: `${HEADS_PREFIX}${ref}`, dst: `refs/remotes/origin/${ref}` };
+};
+
 /**
  * Fetches the base branch (and the work branch if a previous container
  * already pushed it), checks out the work branch, and sets the identity.
- * `$1` = base branch, `$2` = work branch. Needs `gitAuthEnv`.
+ * A new work branch starts from `startRef` when it can be fetched, else
+ * from the base. A local work branch with commits the remote one lacks (or,
+ * with no remote one, beyond its start) is kept as is: `reconcileCommand`
+ * merges it with the remote later, local commits are never discarded.
+ * `$1` = base branch, `$2` = work branch, `$3`/`$4` = the start ref and its
+ * tracking ref ("" = none). Needs `gitAuthEnv`.
  */
-export const checkoutCommand = (repo: RunRepo): string[] => [
-  "sh",
-  "-c",
-  [
-    `cd ${WORKDIR} || exit 90`,
-    'git fetch -q --depth=50 --no-tags origin "+refs/heads/$1:refs/remotes/origin/$1" || exit 91',
-    'if git fetch -q --depth=50 --no-tags origin "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null; then start="refs/remotes/origin/$2"; else start="refs/remotes/origin/$1"; fi',
-    'git checkout -q -f -B "$2" "$start" || exit 92',
-    `git config user.name "${GIT_NAME}" && git config user.email "${GIT_EMAIL}" || exit 93`,
-  ].join("\n"),
-  "checkout",
-  repo.branch,
-  repo.workBranch,
-];
+export const checkoutCommand = (repo: RunRepo): string[] => {
+  const start = repo.startRef ? trackingRefspec(repo.startRef) : undefined;
+  return [
+    "sh",
+    "-c",
+    [
+      `cd ${WORKDIR} || exit 90`,
+      'git fetch -q --depth=50 --no-tags origin "+refs/heads/$1:refs/remotes/origin/$1" || exit 91',
+      'remote=""',
+      'if git fetch -q --depth=50 --no-tags origin "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null; then remote="refs/remotes/origin/$2"; fi',
+      'start="refs/remotes/origin/$1"',
+      'if [ -n "$remote" ]; then start="$remote"; elif [ -n "$4" ] && git fetch -q --depth=50 --no-tags origin "+$3:$4" 2>/dev/null; then start="$4"; fi',
+      "keep=no",
+      'if git rev-parse -q --verify "refs/heads/$2" >/dev/null && [ -n "$(git rev-list -n 1 "refs/heads/$2" --not "$start" 2>/dev/null)" ]; then keep=yes; fi',
+      'if [ "$keep" = yes ]; then git checkout -q "$2" || exit 92; else git checkout -q -f -B "$2" "$start" || exit 92; fi',
+      `git config user.name "${GIT_NAME}" && git config user.email "${GIT_EMAIL}" || exit 93`,
+    ].join("\n"),
+    "checkout",
+    repo.branch,
+    repo.workBranch,
+    start?.src ?? "",
+    start?.dst ?? "",
+  ];
+};
 
 /** Prints the work tree's HEAD sha (taken before a turn starts). */
 export const headCommand = (): string[] => [
@@ -956,8 +1000,13 @@ export const headCommand = (): string[] => [
 /** Commits listed per turn (newest first). */
 export const MAX_TURN_COMMITS = 20;
 
+/** Newly added files over this size are left out of the turn's commit. */
+export const MAX_COMMIT_FILE_BYTES = 5 * 1024 * 1024;
+
 /**
- * After a turn: commits any change (hooks off), then prints
+ * After a turn: commits any change (hooks off), leaving out newly added
+ * files over 5 MB and junk (`*.log`, `core`, `*.dump`, `npm-debug.log*`;
+ * printed as `skipped=<n>`), then prints
  * `head=<sha>`, `push=yes|no` (HEAD differs from what the remote work
  * branch, or else the base, points at), `remote=yes|no` (the work branch
  * exists on the remote) and `stat=<git diff --shortstat base...HEAD>`.
@@ -976,6 +1025,17 @@ export const commitCommand = (
   [
     `cd ${WORKDIR} || exit 90`,
     "git add -A || exit 91",
+    "skipped=0",
+    'added="$(git rev-parse --git-dir)/handoff-added"',
+    'git -c core.quotePath=false diff --cached --name-only --diff-filter=A > "$added" 2>/dev/null',
+    "while IFS= read -r f; do",
+    "  skip=no",
+    '  case "$f" in *.log|core|*/core|*.dump|npm-debug.log*|*/npm-debug.log*) skip=yes ;; esac',
+    `  if [ "$skip" = no ] && [ -f "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -gt ${MAX_COMMIT_FILE_BYTES} ]; then skip=yes; fi`,
+    '  if [ "$skip" = yes ] && git rm -q --cached -- "$f" >/dev/null 2>&1; then skipped=$((skipped + 1)); fi',
+    'done < "$added"',
+    'rm -f "$added"',
+    'echo "skipped=$skipped"',
     'if ! git diff --cached --quiet; then git -c core.hooksPath=/dev/null commit -q --no-verify -m "$3" || exit 92; fi',
     "head=$(git rev-parse HEAD) || exit 93",
     'if pushed=$(git rev-parse -q --verify "refs/remotes/origin/$2"); then echo "remote=yes"; else echo "remote=no"; pushed=$(git rev-parse "refs/remotes/origin/$1"); fi',
@@ -992,7 +1052,6 @@ export const commitCommand = (
   turnStart ?? "",
 ];
 
-/** Pushes HEAD to the work branch (needs `gitAuthEnv`). `$1` = work branch. */
 /**
  * The git token a turn pushes with: the latest one Convex sent (a follow-up's
  * fresh token may have replaced an expired one while the turn ran;
@@ -1003,6 +1062,10 @@ export const pushGitToken = (
   latestToken: string | undefined
 ): string => latestToken || turnToken;
 
+/**
+ * Pushes HEAD to the work branch, never forced (needs `gitAuthEnv`; git's
+ * stderr says why it failed). `$1` = work branch. Use `pushWithRecovery`.
+ */
 export const pushCommand = (repo: RunRepo): string[] => [
   "sh",
   "-c",
@@ -1024,6 +1087,8 @@ export interface CommitState {
   head?: string;
   needsPush: boolean;
   remoteExists: boolean;
+  /** Files left out of the commit (too large, junk). */
+  skippedFiles: number;
   /** Set when the turn's starting HEAD was known. */
   turn?: {
     additions: number;
@@ -1083,6 +1148,7 @@ export const parseCommitOutput = (stdout: string): CommitState => {
     ...(SHA.test(head) ? { head } : {}),
     needsPush: fields.get("push") === "yes",
     remoteExists: fields.get("remote") === "yes",
+    skippedFiles: Number(fields.get("skipped") ?? 0) || 0,
     filesChanged: count(FILES, stat),
     additions: count(INSERTIONS, stat),
     deletions: count(DELETIONS, stat),
@@ -1137,5 +1203,5 @@ export const commitMessage = (prompt: string, turn: number): string => {
   const subject = clampHead(line.replace(CONTROL_CHARS, " "), MAX_SUBJECT);
   return subject
     ? `${subject}\n\nHandoff agent, turn ${turn}.`
-    : `Handoff agent, turn ${turn}`;
+    : `Uncommitted changes from turn ${turn}`;
 };

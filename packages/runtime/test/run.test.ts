@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import type { SyncState } from "../src/git-sync.ts";
+import { syncPromptLine } from "../src/git-sync.ts";
 import type { RunCallback, SessionItem } from "../src/run-spec.ts";
 import {
+  checkoutCommand,
   chunkItems,
   cleanItem,
   commitCommand,
@@ -24,6 +27,7 @@ import {
   sessionRunnerName,
   sessionSnapshotCommand,
   sessionSnapshotKey,
+  trackingRefspec,
   transcriptPathsCommand,
   turnCostUsd,
 } from "../src/run-spec.ts";
@@ -151,6 +155,71 @@ describe("run request validation", () => {
     expect(parseRunMessage({ ...ref, text: "x", gitToken: "a b" }).ok).toBe(
       false
     );
+  });
+
+  test("start takes an optional startRef and fetchRefs on the repo", () => {
+    const parsed = parseRunStart(
+      withRepo({
+        startRef: "handoff/hnd-1-lead",
+        fetchRefs: ["refs/heads/handoff/hnd-1-*", "refs/pull/84/head"],
+      })
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.repo.startRef).toBe("handoff/hnd-1-lead");
+      expect(parsed.value.repo.fetchRefs).toEqual([
+        "refs/heads/handoff/hnd-1-*",
+        "refs/pull/84/head",
+      ]);
+    }
+    const plain = parseRunStart(startBody());
+    expect(plain.ok && "startRef" in plain.value.repo).toBe(false);
+    expect(plain.ok && "fetchRefs" in plain.value.repo).toBe(false);
+  });
+
+  test.each([
+    [{ startRef: "" }],
+    [{ startRef: "a..b" }],
+    [{ startRef: "has space" }],
+    [{ startRef: "x".repeat(256) }],
+    [{ startRef: 7 }],
+    [{ fetchRefs: "refs/pull/1/head" }],
+    [{ fetchRefs: ["ok", "bad ref"] }],
+    [{ fetchRefs: ["refs/heads/a..b"] }],
+    [{ fetchRefs: Array.from({ length: 21 }, (_, i) => `b${i}`) }],
+  ])("rejects repo refs %p", (patch) => {
+    expect(parseRunStart(withRepo(patch)).ok).toBe(false);
+  });
+
+  test("message takes optional fetchRefs and a messageId", () => {
+    const parsed = parseRunMessage({
+      ...ref,
+      text: "x",
+      fetchRefs: ["refs/pull/9/head"],
+      messageId: "m_1",
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.fetchRefs).toEqual(["refs/pull/9/head"]);
+      expect(parsed.value.messageId).toBe("m_1");
+    }
+    const plain = parseRunMessage({ ...ref, text: "x" });
+    expect(plain.ok && "fetchRefs" in plain.value).toBe(false);
+    expect(plain.ok && "messageId" in plain.value).toBe(false);
+    // An empty list is kept: it clears the refs later turns fetch.
+    const empty = parseRunMessage({ ...ref, text: "x", fetchRefs: [] });
+    expect(empty.ok && empty.value.fetchRefs).toEqual([]);
+  });
+
+  test.each([
+    [{ fetchRefs: ["a b"] }],
+    [{ fetchRefs: [1] }],
+    [{ fetchRefs: {} }],
+    [{ messageId: "" }],
+    [{ messageId: "x".repeat(129) }],
+    [{ messageId: 5 }],
+  ])("message rejects %p", (patch) => {
+    expect(parseRunMessage({ ...ref, text: "x", ...patch }).ok).toBe(false);
   });
 
   test("pushes use the latest git token a follow-up sent", () => {
@@ -586,6 +655,7 @@ describe("git after a turn", () => {
       head: sha,
       needsPush: true,
       remoteExists: false,
+      skippedFiles: 0,
       filesChanged: 3,
       additions: 10,
       deletions: 2,
@@ -593,6 +663,7 @@ describe("git after a turn", () => {
     expect(parseCommitOutput("remote=yes\nhead=x\npush=no\nstat=\n")).toEqual({
       needsPush: false,
       remoteExists: true,
+      skippedFiles: 0,
       filesChanged: 0,
       additions: 0,
       deletions: 0,
@@ -665,11 +736,31 @@ describe("git after a turn", () => {
     );
   });
 
+  test("the commit leaves out large and junk files and counts them", () => {
+    const cmd = commitCommand(
+      {
+        fullName: "acme/shop",
+        cloneUrl: "https://github.com/acme/shop.git",
+        branch: "main",
+        workBranch: "handoff/hnd-1-fixer",
+      },
+      "msg"
+    );
+    expect(cmd[2]).toContain("-gt 5242880");
+    expect(cmd[2]).toContain("*.log|core|*/core|*.dump|npm-debug.log*");
+    expect(cmd[2]).toContain('echo "skipped=$skipped"');
+    expect(
+      parseCommitOutput(
+        `remote=yes\nhead=${"a".repeat(40)}\npush=yes\nskipped=3\nstat=\n`
+      ).skippedFiles
+    ).toBe(3);
+  });
+
   test("commit message from the prompt", () => {
     expect(commitMessage("\n  Fix the login bug\nmore", 2)).toBe(
       "Fix the login bug\n\nHandoff agent, turn 2."
     );
-    expect(commitMessage("", 1)).toBe("Handoff agent, turn 1");
+    expect(commitMessage("", 1)).toBe("Uncommitted changes from turn 1");
     expect(commitMessage("y".repeat(200), 1).split("\n")[0]).toHaveLength(72);
   });
 });
@@ -825,11 +916,194 @@ describe("queue after a suspend", () => {
   });
 });
 
+describe("checkout", () => {
+  const repo = {
+    fullName: "acme/shop",
+    cloneUrl: "https://github.com/acme/shop.git",
+    branch: "main",
+    workBranch: "handoff/hnd-1-fixer",
+  };
+
+  test("without a startRef the new branch starts from the base", () => {
+    const cmd = checkoutCommand(repo);
+    expect(cmd.slice(3)).toEqual([
+      "checkout",
+      "main",
+      "handoff/hnd-1-fixer",
+      "",
+      "",
+    ]);
+    // Local commits the remote lacks are kept, not reset away.
+    expect(cmd[2]).toContain('git checkout -q "$2"');
+    expect(cmd[2]).toContain('--not "$start"');
+    expect(cmd[2]).not.toContain("hnd-1");
+  });
+
+  test("a startRef is fetched to its tracking ref and used when new", () => {
+    expect(
+      checkoutCommand({ ...repo, startRef: "handoff/hnd-1-lead" }).slice(-2)
+    ).toEqual([
+      "refs/heads/handoff/hnd-1-lead",
+      "refs/remotes/origin/handoff/hnd-1-lead",
+    ]);
+    expect(
+      checkoutCommand({ ...repo, startRef: "refs/pull/84/head" }).slice(-2)
+    ).toEqual(["refs/pull/84/head", "refs/remotes/origin/pr/84"]);
+    // Unsupported refs fall back to the base.
+    expect(
+      checkoutCommand({ ...repo, startRef: "refs/tags/v1" }).slice(-2)
+    ).toEqual(["", ""]);
+  });
+
+  test("tracking refs", () => {
+    expect(trackingRefspec("refs/pull/*/head")).toEqual({
+      src: "refs/pull/*/head",
+      dst: "refs/remotes/origin/pr/*",
+    });
+    expect(trackingRefspec("refs/heads/handoff/hnd-12-*")).toEqual({
+      src: "refs/heads/handoff/hnd-12-*",
+      dst: "refs/remotes/origin/handoff/hnd-12-*",
+    });
+    expect(trackingRefspec("main")).toEqual({
+      src: "refs/heads/main",
+      dst: "refs/remotes/origin/main",
+    });
+    expect(trackingRefspec("refs/heads/")).toBeUndefined();
+    expect(trackingRefspec("refs/pull/x/head")).toBeUndefined();
+  });
+});
+
+describe("git sync prompt line", () => {
+  const repo = { branch: "main", workBranch: "handoff/hnd-12-fixer" };
+  const quiet: SyncState = {
+    baseFetched: true,
+    workFetchFailed: false,
+    mergeBase: "ok",
+    behind: 0,
+    fetched: [],
+    missing: [],
+  };
+
+  test("empty when nothing happened and nothing extra was fetched", () => {
+    expect(syncPromptLine({ repo, announceBehind: true })).toBe("");
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: true,
+        sync: quiet,
+        reconcile: { state: "ahead", rewritten: false, conflicts: [] },
+      })
+    ).toBe("");
+    // Behind, but already told about this base head.
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        sync: { ...quiet, behind: 4 },
+      })
+    ).toBe("");
+  });
+
+  test("the base moved and extra refs are available", () => {
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: true,
+        sync: {
+          ...quiet,
+          behind: 12,
+          fetched: ["origin/handoff/hnd-12-reviewer", "origin/pr/84"],
+        },
+      })
+    ).toBe(
+      "Git sync: `origin/main` has 12 new commits since your branch's merge base. Available: `origin/handoff/hnd-12-reviewer`, `origin/pr/84`. To take in main, run `git merge origin/main` (never rebase)."
+    );
+  });
+
+  test("fetch failures are named", () => {
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        sync: { ...quiet, baseFetched: false, missing: ["refs/pull/9/head"] },
+      })
+    ).toBe(
+      "Git sync: Could not fetch `origin/main`; it may be stale. Could not fetch: `refs/pull/9/head`."
+    );
+  });
+
+  test("remote commits taken in, or a conflict", () => {
+    for (const state of ["merged", "fast-forwarded"] as const) {
+      expect(
+        syncPromptLine({
+          repo,
+          announceBehind: false,
+          reconcile: { state, rewritten: false, conflicts: [] },
+        })
+      ).toBe(
+        "Git sync: Your branch now includes commits pushed to it from outside."
+      );
+    }
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        reconcile: { state: "diverged", rewritten: false, conflicts: ["a.ts"] },
+      })
+    ).toBe(
+      "Git sync: `origin/handoff/hnd-12-fixer` has commits that conflict with yours (a.ts); run `git merge origin/handoff/hnd-12-fixer`, resolve the conflicts and commit (never rebase)."
+    );
+  });
+
+  test("the last push failed or converted a rebase", () => {
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        previous: { pushFailed: "protected" },
+      })
+    ).toBe(
+      "Git sync: Your last turn's commits were not pushed: the branch is protected on GitHub."
+    );
+    const rewritten =
+      "Git sync: Your rebase was converted to a merge so it could be pushed. Never rebase, amend or force-push here.";
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        previous: { rewritten: true },
+      })
+    ).toBe(rewritten);
+    // Said once even when this sync converted one too.
+    expect(
+      syncPromptLine({
+        repo,
+        announceBehind: false,
+        previous: { rewritten: true },
+        reconcile: { state: "merged", rewritten: true, conflicts: [] },
+      })
+    ).toBe(rewritten);
+    // A diverged push that still conflicts: the conflict line alone.
+    const line = syncPromptLine({
+      repo,
+      announceBehind: false,
+      previous: { pushFailed: "diverged" },
+      reconcile: { state: "diverged", rewritten: false, conflicts: [] },
+    });
+    expect(line).not.toContain("not pushed");
+    expect(line).toContain("conflict with yours");
+  });
+});
+
 describe("run capabilities", () => {
   test("advertises plan mode, so Convex can fail closed without it", () => {
     expect([...RUN_CAPABILITIES.permissionModes]).toEqual([
       "plan",
       "bypassPermissions",
     ]);
+  });
+
+  test("advertises the pre-turn git sync", () => {
+    expect(RUN_CAPABILITIES.features).toContain("sync");
   });
 });
