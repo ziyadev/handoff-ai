@@ -547,6 +547,11 @@ const runHandleValidator = v.union(
     runnerName: v.string(),
     /** The runtime confirmed the start (`sessions.runnerName` is set). */
     started: v.boolean(),
+    /**
+     * Refs a turn fetches first (sessionGit.runRepoFor: the thread's sibling
+     * work branches and PR heads), so follow-ups see branches made since.
+     */
+    fetchRefs: v.optional(v.array(v.string())),
     /** The thread's mode as the worker CLI runs it (every turn reads it fresh). */
     workerPermissionMode: workerPermissionModeValidator,
     /** What a fresh git token is minted for (null: no repo access left). */
@@ -575,6 +580,22 @@ const sessionRunnerName = (sessionId: Id<"sessions">) => `session:${sessionId}`;
  */
 const startedHandle = (handle: RunHandle): RunHandle =>
   handle?.started ? handle : null;
+
+/** The session's fetch refs (none without its thread or repository). */
+const fetchRefsOf = async (
+  ctx: QueryCtx,
+  session: Doc<"sessions">,
+  thread: Doc<"threads"> | null
+): Promise<string[] | undefined> => {
+  const repository = session.repositoryId
+    ? await ctx.db.get("repositories", session.repositoryId)
+    : null;
+  if (!(thread && repository)) {
+    return;
+  }
+  const { fetchRefs } = await runRepoFor(ctx, { session, thread, repository });
+  return fetchRefs && fetchRefs.length > 0 ? fetchRefs : undefined;
+};
 
 /** The session's repository + installation + role permission, if all exist. */
 const gitTargetOf = async (
@@ -609,6 +630,7 @@ export const runHandle = internalQuery({
       return null;
     }
     const thread = await ctx.db.get("threads", session.threadId);
+    const fetchRefs = await fetchRefsOf(ctx, session, thread);
     return {
       organizationId: session.organizationId,
       // Always the workspace identity: the runtime re-homes a session
@@ -622,6 +644,7 @@ export const runHandle = internalQuery({
         ? workerPermissionMode(await threadPermissionOf(ctx, thread))
         : "plan",
       git: await gitTargetOf(ctx, session),
+      ...(fetchRefs ? { fetchRefs } : {}),
     };
   },
 });
@@ -824,6 +847,7 @@ export const messageRun = internalAction({
         permissionMode: handle.workerPermissionMode,
         ...(gitToken ? { gitToken } : {}),
         ...(historySeed ? { historySeed } : {}),
+        ...(handle.fetchRefs ? { fetchRefs: handle.fetchRefs } : {}),
       });
     } catch (error) {
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {

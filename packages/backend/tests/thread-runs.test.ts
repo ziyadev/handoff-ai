@@ -276,6 +276,25 @@ describe("messageRun worker permission mode", () => {
     ]);
   });
 
+  test("a follow-up fetches the thread's sibling branches and PR heads", async () => {
+    const sessionId = await seedThread(null, "acceptEdits");
+    const { threadId } = (await db.get("sessions", sessionId)) as {
+      threadId: string;
+    };
+    // A sibling worker opened PR #12 after this session started.
+    await db.insert("sessions", {
+      organizationId: "org_1",
+      threadId,
+      agentKey: "reviewer",
+      prNumber: 12,
+    });
+    await message(sessionId);
+    expect(sent[0]?.fetchRefs).toEqual([
+      "refs/heads/handoff/hnd-1-*",
+      "refs/pull/12/head",
+    ]);
+  });
+
   test("a session whose thread is gone runs read-only", async () => {
     await message(await seed("edit-code"));
     expect(sent[0]?.permissionMode).toBe("plan");
