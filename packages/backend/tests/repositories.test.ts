@@ -592,6 +592,102 @@ describe("repository writes", () => {
   });
 });
 
+describe("secret minimum permission", () => {
+  const secretRow = (name: string) =>
+    db.rows("repositorySecrets").find((row) => row.name === name) as
+      | { minPermission?: string; valueEnc: string }
+      | undefined;
+
+  test("a new secret defaults to edit-code", async () => {
+    const repositoryId = await seedRepository();
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "API_KEY",
+      valueEnc: "v1:x:y",
+    });
+    expect(secretRow("API_KEY")?.minPermission).toBe("edit-code");
+  });
+
+  test("an update without the field keeps the stored value, with it replaces", async () => {
+    const repositoryId = await seedRepository();
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "API_KEY",
+      valueEnc: "v1:x:y",
+      minPermission: "read-only",
+    });
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "API_KEY",
+      valueEnc: "v1:x:z",
+    });
+    expect(secretRow("API_KEY")).toMatchObject({
+      minPermission: "read-only",
+      valueEnc: "v1:x:z",
+    });
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "API_KEY",
+      valueEnc: "v1:x:z",
+      minPermission: "open-prs",
+    });
+    expect(secretRow("API_KEY")?.minPermission).toBe("open-prs");
+  });
+
+  test("an older secret without the field stays unset on update", async () => {
+    const repositoryId = await seedRepository();
+    await db.insert("repositorySecrets", {
+      organizationId: ORG,
+      repositoryId,
+      name: "OLD",
+      valueEnc: "v1:a:b",
+      keyVersion: 1,
+      updatedBy: ADMIN.userId,
+      updatedAt: 1,
+    });
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "OLD",
+      valueEnc: "v1:c:d",
+    });
+    expect(secretRow("OLD")?.minPermission).toBeUndefined();
+  });
+
+  test("the overview returns it, never the value", async () => {
+    const repositoryId = await seedRepository();
+    await run(repositories.saveSecret, {
+      repositoryId,
+      name: "API_KEY",
+      valueEnc: "v1:x:y",
+      minPermission: "read-only",
+    });
+    const overview = await run<{
+      repositories: { secrets: Record<string, unknown>[] }[];
+    }>(repositories.overview);
+    const [secret] = overview.repositories[0]?.secrets ?? [];
+    expect(secret).toMatchObject({
+      name: "API_KEY",
+      minPermission: "read-only",
+    });
+    expect(secret).not.toHaveProperty("valueEnc");
+  });
+
+  test("a member without the manage permission cannot set it", async () => {
+    const repositoryId = await seedRepository();
+    viewer = MEMBER;
+    expect(
+      await message(
+        run(repositories.saveSecret, {
+          repositoryId,
+          name: "API_KEY",
+          valueEnc: "v1:x:y",
+          minPermission: "read-only",
+        })
+      )
+    ).toBe("You don't have permission to do that.");
+  });
+});
+
 describe("github installation", () => {
   test("installing the App activates GitHub signal sources waiting for it", async () => {
     const source = (organizationId: string) => ({

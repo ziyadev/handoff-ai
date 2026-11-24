@@ -29,6 +29,7 @@ import {
   threadKey,
   userKey,
 } from "./threadModel";
+import { fenceUntrusted } from "./untrusted";
 
 // Signal -> thread (docs/threads-runtime-design.md, Triggers 1). Called when
 // routing matched a rule that opens work (`signalIngest` schedules
@@ -133,6 +134,31 @@ const wakePayloadOf = (signal: Doc<"signals">): WakePayload => {
 };
 
 /**
+ * The orchestrator's wake text for a new signal thread. The title and summary
+ * are written by whoever triggered the signal, so they are fenced as data and
+ * come last: the closing tag is never cut by the wake text cap.
+ */
+export const signalWakeText = (input: {
+  key: string;
+  label: string;
+  signal: Pick<
+    Doc<"signals">,
+    "occurrenceCount" | "severity" | "source" | "summary" | "title"
+  >;
+  rule?: string;
+  roleNote?: string;
+}): string => {
+  const { key, label, signal, rule, roleNote } = input;
+  const count = `${signal.occurrenceCount} occurrence${signal.occurrenceCount === 1 ? "" : "s"}`;
+  const header = `${key} opened from ${label} (${signal.severity}, ${count})${rule ? `. Rule: ${clipLine(rule, 300)}` : ""}${roleNote ?? ""}. Signal:`;
+  const title = clipLine(signal.title, TITLE_MAX);
+  const content = signal.summary
+    ? `${title}\n${clipLine(signal.summary, 1000)}`
+    : title;
+  return `${header}\n${fenceUntrusted(`signal-${signal.source}`, content)}`;
+};
+
+/**
  * Opens the signal's thread (status `todo`, priority from the signal's
  * severity) with its `signal` activity and source link, marks the signal
  * dispatched and wakes the orchestrator with the signal and the rule. Returns the existing thread when there is one.
@@ -218,7 +244,13 @@ export const openThreadForSignal = async (
     : "";
   await wakeOrchestrator(ctx, thread._id, {
     kind: "signal",
-    text: `${threadKey(thread.number)} opened from ${label}: "${signal.title}" (${signal.severity}, ${signal.occurrenceCount} occurrence${signal.occurrenceCount === 1 ? "" : "s"})${rule ? `. Rule: ${rule}` : ""}${roleNote}${signal.summary ? `\n${clipLine(signal.summary, 1000)}` : ""}`,
+    text: signalWakeText({
+      key: threadKey(thread.number),
+      label,
+      signal,
+      rule,
+      roleNote,
+    }),
     payload: wakePayloadOf(signal),
   });
   return thread;

@@ -121,10 +121,20 @@ export const toSetupView = (
   };
 };
 
+const minPermissionValidator = v.union(
+  v.literal("read-only"),
+  v.literal("edit-code"),
+  v.literal("open-prs")
+);
+
+/** Lowest role permission a secret reaches when none was chosen. */
+const DEFAULT_SECRET_MIN_PERMISSION = "edit-code";
+
 const secretView = v.object({
   _id: v.id("repositorySecrets"),
   name: v.string(),
   updatedAt: v.number(),
+  minPermission: v.optional(minPermissionValidator),
 });
 
 const installationView = v.object({
@@ -197,6 +207,7 @@ const toRepositoryView = (
       _id: secret._id,
       name: secret.name,
       updatedAt: secret.updatedAt,
+      minPermission: secret.minPermission,
     }))
     .sort((a, b) => a.name.localeCompare(b.name)),
   setup: toSetupView(row, secrets),
@@ -400,6 +411,7 @@ export const setSecret = action({
     repositoryId: v.id("repositories"),
     name: v.string(),
     value: v.string(),
+    minPermission: v.optional(minPermissionValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -415,6 +427,7 @@ export const setSecret = action({
       repositoryId: args.repositoryId,
       name,
       valueEnc,
+      minPermission: args.minPermission,
     });
     return null;
   },
@@ -425,6 +438,7 @@ export const saveSecret = internalMutation({
     repositoryId: v.id("repositories"),
     name: v.string(),
     valueEnc: v.string(),
+    minPermission: v.optional(minPermissionValidator),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -443,6 +457,8 @@ export const saveSecret = internalMutation({
         keyVersion: INTEGRATION_KEY_VERSION,
         updatedBy: current.userId,
         updatedAt: now,
+        // Omitted keeps the stored level (including "unset").
+        ...(args.minPermission ? { minPermission: args.minPermission } : {}),
       });
       return null;
     }
@@ -465,6 +481,7 @@ export const saveSecret = internalMutation({
       keyVersion: INTEGRATION_KEY_VERSION,
       updatedBy: current.userId,
       updatedAt: now,
+      minPermission: args.minPermission ?? DEFAULT_SECRET_MIN_PERMISSION,
     });
     return null;
   },
