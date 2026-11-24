@@ -138,6 +138,9 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
   if (reason === "start_error") {
     return `Failed to start: ${run.error ?? "unknown error"}`;
   }
+  if (reason === "timed_out") {
+    return "Timed out — its thread was still open after 24 hours";
+  }
   return null;
 };
 

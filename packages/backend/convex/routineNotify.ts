@@ -180,6 +180,55 @@ export const notifyRoutineStopped = async (
   return recipients.length;
 };
 
+/**
+ * The owner is told a routine skipped several runs in a row because its
+ * previous run's thread is still open. One open row per routine, refreshed.
+ */
+export const notifyRoutineSkipped = async (
+  ctx: MutationCtx,
+  routine: Doc<"routines">,
+  blockerKey: string
+): Promise<void> => {
+  const recipients = await recipientsOf(ctx, routine, "failures");
+  const title = clampLine(
+    `${routine.name} skipped 3 runs because ${blockerKey} is still open.`,
+    INBOX_TITLE_MAX
+  );
+  const preview = clampLine(
+    "Close or finish that thread so the routine can run again.",
+    INBOX_PREVIEW_MAX
+  );
+  const now = Date.now();
+  for (const userId of recipients) {
+    // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient (bounded).
+    const prefs = await ctx.db
+      .query("userPreferences")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .first();
+    const muted = !wantsKind(prefs, "routine");
+    const open = await openRowOf(ctx, routine._id, userId);
+    if (open) {
+      await ctx.db.patch("inboxItems", open._id, {
+        title,
+        preview,
+        createdAt: now,
+        readAt: muted ? (open.readAt ?? now) : undefined,
+      });
+      continue;
+    }
+    await ctx.db.insert("inboxItems", {
+      organizationId: routine.organizationId,
+      userId,
+      kind: "routine",
+      routineId: routine._id,
+      title,
+      preview,
+      createdAt: now,
+      ...(muted ? { readAt: now } : {}),
+    });
+  }
+};
+
 /** The routine runs again (resumed, taken over): its open rows are done. */
 export const resolveRoutineRows = async (
   ctx: MutationCtx,

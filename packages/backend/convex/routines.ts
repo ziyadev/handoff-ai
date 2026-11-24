@@ -32,7 +32,11 @@ import {
   routineRunTriggerValidator,
   SWEEP_GRACE_MS,
 } from "./routineModel";
-import { notifyRoutineStopped, resolveRoutineRows } from "./routineNotify";
+import {
+  notifyRoutineSkipped,
+  notifyRoutineStopped,
+  resolveRoutineRows,
+} from "./routineNotify";
 import type { RoutineSchedule } from "./routineSchedule";
 import {
   isTimeZone,
@@ -868,6 +872,11 @@ const countFailures = async (
   return count;
 };
 
+/** A run still open after this long is ended as `timed_out`. */
+export const ROUTINE_RUN_MAX_MS = 24 * 60 * 60 * 1000;
+/** Consecutive `previous_run_open` skips that tell the owner. */
+export const SKIPPED_RUNS_NOTICE = 3;
+
 /**
  * Settles `started` runs whose thread finished (done -> succeeded, failed
  * -> failed, cancelled or deleted -> cancelled), newest first (at most
@@ -894,6 +903,15 @@ const settleRuns = async (
         await ctx.db.get("threads", run.threadId)
       : null;
     const status = liveRunStatus(run, thread);
+    if (status === "running" && now - run.firedAt >= ROUTINE_RUN_MAX_MS) {
+      await ctx.db.patch("routineRuns", run._id, {
+        status: "failed",
+        reason: "timed_out",
+        error: "The run's thread was still open after 24 hours.",
+        endedAt: now,
+      });
+      continue;
+    }
     if (status === "running") {
       open.push(run);
       continue;
@@ -972,6 +990,37 @@ const failOut = async (
 };
 
 /**
+ * After a `previous_run_open` skip: the owner hears once, on exactly the
+ * SKIPPED_RUNS_NOTICE-th skip in a row (the fourth does not repeat it).
+ */
+const noticeRepeatedSkips = async (
+  ctx: MutationCtx,
+  routine: Doc<"routines">,
+  blockerId: Id<"threads"> | undefined
+) => {
+  const latest = await ctx.db
+    .query("routineRuns")
+    .withIndex("by_routineId_and_firedAt", (q) =>
+      q.eq("routineId", routine._id)
+    )
+    .order("desc")
+    .take(SKIPPED_RUNS_NOTICE + 1);
+  const streak = latest.findIndex(
+    (run) => !(run.status === "skipped" && run.reason === "previous_run_open")
+  );
+  const length = streak === -1 ? latest.length : streak;
+  if (length !== SKIPPED_RUNS_NOTICE) {
+    return;
+  }
+  const blocker = blockerId ? await ctx.db.get("threads", blockerId) : null;
+  await notifyRoutineSkipped(
+    ctx,
+    routine,
+    blocker ? threadKey(blocker.number) : "the previous run"
+  );
+};
+
+/**
  * One scheduled fire (docs/plans/routines.md 4): idempotent on
  * `nextRunAt`; pauses when the owner can't run it any more; settles open
  * runs; errors out after FAILURE_LIMIT failures; schedules the next fire
@@ -1025,6 +1074,7 @@ const fireRoutine = async (
       reason: "previous_run_open",
       threadId: newestOpen.threadId,
     });
+    await noticeRepeatedSkips(ctx, routine, newestOpen.threadId);
     return;
   }
   if (routine.overlap === "allow" && open.length >= MAX_OPEN_RUNS) {

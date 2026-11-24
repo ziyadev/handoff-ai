@@ -305,6 +305,42 @@ describe("edit, pause, take over, remove", () => {
   });
 });
 
+describe("run ageing", () => {
+  test("a 25-hour-old open run times out as failed and the next fire starts", async () => {
+    const id = await createRoutine();
+    await fireNext(id);
+    const [first] = runsOf(id);
+    await db.patch("routineRuns", String(first?._id), {
+      firedAt: Date.now() - 25 * 3_600_000,
+    });
+    await fireNext(id);
+    expect(row("routineRuns", first?._id)).toMatchObject({
+      status: "failed",
+      reason: "timed_out",
+    });
+    expect(routineThreads()).toHaveLength(2);
+    expect(routine(id).consecutiveFailures).toBe(1);
+  });
+
+  test("the third consecutive previous_run_open skip notifies once", async () => {
+    const id = await createRoutine();
+    await fireNext(id);
+    const routineRows = () =>
+      rows("inboxItems").filter((item) => item.routineId === id);
+    await fireNext(id);
+    await fireNext(id);
+    expect(routineRows()).toHaveLength(0);
+    await fireNext(id);
+    expect(routineRows()).toHaveLength(1);
+    expect(String(routineRows()[0]?.title)).toContain("skipped 3 runs");
+    await db.patch("inboxItems", String(routineRows()[0]?._id), {
+      title: "seen",
+    });
+    await fireNext(id);
+    expect(routineRows()[0]?.title).toBe("seen");
+  });
+});
+
 describe("run now", () => {
   test("opens a routine thread on the owner's behalf, in any status", async () => {
     const id = await createRoutine({ enabled: false, priority: "urgent" });
@@ -817,14 +853,13 @@ describe("inbox notifications", () => {
     expect(inboxRows(OWNER)[0]?.readAt).toBeDefined();
   });
 
-  test("skipped runs never notify", async () => {
+  test("one or two skipped runs stay quiet", async () => {
     const id = await createRoutine();
     await fireNext(id);
     await fireNext(id);
     await fireNext(id);
-    await fireNext(id);
     expect(runsOf(id).filter((item) => item.status === "skipped")).toHaveLength(
-      3
+      2
     );
     expect(inboxRows()).toHaveLength(0);
   });

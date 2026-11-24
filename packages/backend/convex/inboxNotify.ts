@@ -753,6 +753,49 @@ export const notifySessionFailed = async (
   });
 };
 
+const STALLED_TITLE = "Stalled: no progress";
+
+/**
+ * Hook of the stall detector (threadStall.ts): a thread with nothing running
+ * and nothing it waits on gets one `failure` row for its assignee, else its
+ * creator. An unresolved row with the same title is not repeated.
+ */
+export const notifyStalled = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  text: string
+): Promise<void> => {
+  const current = await freshThread(ctx, thread._id);
+  if (!current) {
+    return;
+  }
+  const recipient = current.assigneeUserId ?? current.createdBy;
+  if (!recipient) {
+    return;
+  }
+  const open = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q
+        .eq("threadId", current._id)
+        .eq("kind", "failure")
+        .eq("resolvedAt", undefined)
+    )
+    .take(INBOX_BULK_MAX);
+  if (open.some((row) => row.title === STALLED_TITLE)) {
+    return;
+  }
+  const event = await latestEvent(ctx, current._id);
+  await deliver(ctx, {
+    thread: current,
+    kind: "failure",
+    activityId: event?._id,
+    title: STALLED_TITLE,
+    preview: text,
+    recipients: [recipient],
+  });
+};
+
 /** Statuses that end the work: nothing on the thread waits for anyone. */
 const FINISHED_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "done",
