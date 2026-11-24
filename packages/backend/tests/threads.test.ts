@@ -1832,14 +1832,19 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
       harnessId: "cursor",
       modelId: "gpt-6.2-sol",
     });
-    const delegate = () =>
-      run<{ agentKey: string; sessionId: string }>(threadOps.delegate, {
+    // A distinct task each time: the same task twice in a row is refused
+    // as a repeated call (threadOps.recentDuplicate).
+    let delegations = 0;
+    const delegate = () => {
+      delegations += 1;
+      return run<{ agentKey: string; sessionId: string }>(threadOps.delegate, {
         threadId,
         roleSlug: "fixer",
         summary: "Fix the checkout bug",
-        task: "Fix the checkout bug and add a test.",
+        task: `Fix the checkout bug and add a test (${delegations}).`,
         repositoryId,
       });
+    };
     return { threadId, roleId: fixer._id, delegate };
   };
 

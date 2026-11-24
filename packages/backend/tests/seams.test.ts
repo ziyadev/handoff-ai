@@ -11,7 +11,6 @@ import { secretsForRole } from "../convex/repoSecretScope";
 import { originalRequestFor } from "../convex/sessionBrief";
 import { admit, onUsageLimit, release } from "../convex/sessionCapacity";
 import { runRepoFor } from "../convex/sessionGit";
-import { delegateWork } from "../convex/threadOps";
 import { fenceUntrusted } from "../convex/untrusted";
 import { FakeDb } from "./fake-db";
 
@@ -53,14 +52,15 @@ describe("sessionCapacity", () => {
 
 describe("sessionGit.runRepoFor", () => {
   const repository = { defaultBranch: "main" } as Doc<"repositories">;
-  const thread = { number: 42 } as Doc<"threads">;
-  const ctx = {} as QueryCtx;
+  const thread = { _id: "threads:1", number: 42 } as Doc<"threads">;
+  const ctx = { db: new FakeDb() } as unknown as QueryCtx;
 
   test("a new session works on handoff/hnd-<n>-<agent> off the default branch", async () => {
     const session = { agentKey: "fixer" } as Doc<"sessions">;
     expect(await runRepoFor(ctx, { session, thread, repository })).toEqual({
       branch: "main",
       workBranch: "handoff/hnd-42-fixer",
+      fetchRefs: ["refs/heads/handoff/hnd-42-*"],
     });
   });
 
@@ -72,6 +72,7 @@ describe("sessionGit.runRepoFor", () => {
     expect(await runRepoFor(ctx, { session, thread, repository })).toEqual({
       branch: "main",
       workBranch: "feature/kept",
+      fetchRefs: ["refs/heads/handoff/hnd-42-*"],
     });
   });
 });
@@ -116,27 +117,8 @@ describe("orchestrator tool builders", () => {
     expect(Object.keys(buildReviewTools(ctx, bridge))).toEqual([
       "read_pr_feedback",
     ]);
-    expect(buildGitTools(ctx, bridge)).toEqual({});
+    expect(Object.keys(buildGitTools(ctx, bridge))).toEqual(["update_branch"]);
     expect(buildInspectTools(ctx, bridge)).toEqual({});
-  });
-});
-
-describe("threadOps.delegateWork", () => {
-  test("base and continue_branch are refused and start nothing", async () => {
-    const db = new FakeDb();
-    const threadId = (await db.insert("threads", {
-      organizationId: "org_1",
-      number: 1,
-    })) as Id<"threads">;
-    const ctx = { db } as unknown as MutationCtx;
-    const input = { threadId, roleSlug: "fixer", task: "Fix it" };
-    await expect(
-      delegateWork(ctx, { ...input, base: "release/1.2" })
-    ).rejects.toThrow();
-    await expect(
-      delegateWork(ctx, { ...input, continueBranch: true })
-    ).rejects.toThrow();
-    expect(db.rows("sessions")).toEqual([]);
   });
 });
 

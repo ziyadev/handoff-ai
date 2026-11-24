@@ -191,13 +191,170 @@ export const addEvent = internalMutation({
 
 export interface Delegated {
   agentKey: string;
+  /** Ref the new work branch starts from (delegate `base`). */
+  baseRef?: string;
   branch: string;
   /** Sent as a follow-up turn in the worker's open session (no new run). */
   followUp: boolean;
+  /** What `base` / `continue_branch` did, for the delegating agent. */
+  note?: string;
   /** A new run for a worker whose last run failed. */
   retry?: boolean;
   sessionId: Id<"sessions">;
 }
+
+/** Another worker's work a delegation builds on (delegate `base`). */
+interface BaseTarget {
+  agentKey: string;
+  branch: string;
+  prNumber?: number;
+  prUrl?: string;
+  session: Doc<"sessions">;
+}
+
+const BASE_PR = /^pr:(?<number>\d+)$/iu;
+const BASE_SESSION_SCAN = 10;
+const PR_SESSION_SCAN = 200;
+const DUPLICATE_DELEGATION_MS = 120_000;
+const RECENT_DELEGATION_SCAN = 10;
+
+const agentsWithBranches = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  repositoryId: Id<"repositories">
+): Promise<string[]> => {
+  const workers = (await threadAgents(ctx, thread._id)).filter(
+    (agent) => agent.kind === "worker" && agent.sessionId
+  );
+  const sessions = await Promise.all(
+    workers.map((agent) =>
+      agent.sessionId ? ctx.db.get("sessions", agent.sessionId) : null
+    )
+  );
+  return workers
+    .filter((_, index) => {
+      const session = sessions[index];
+      return session?.branch && session.repositoryId === repositoryId;
+    })
+    .map((agent) => `@${agent.key}`);
+};
+
+/**
+ * The session a `base` names: an agent key (`fixer`, `@fixer`: its newest
+ * session with a branch) or `pr:<n>`, in this thread and repository.
+ */
+const resolveBase = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  repository: Doc<"repositories">,
+  base: string
+): Promise<BaseTarget> => {
+  const ref = base.trim().replace(LEADING_AT_SIGN, "");
+  const prNumber = BASE_PR.exec(ref)?.groups?.number;
+  let session: Doc<"sessions"> | undefined;
+  if (prNumber === undefined) {
+    const candidates = await ctx.db
+      .query("sessions")
+      .withIndex("by_threadId_and_agentKey", (q) =>
+        q.eq("threadId", thread._id).eq("agentKey", ref)
+      )
+      .order("desc")
+      .take(BASE_SESSION_SCAN);
+    session = candidates.find(
+      (row) => row.branch && row.repositoryId === repository._id
+    );
+  } else {
+    const all = await ctx.db
+      .query("sessions")
+      .withIndex("by_threadId_and_agentKey", (q) =>
+        q.eq("threadId", thread._id)
+      )
+      .order("desc")
+      .take(PR_SESSION_SCAN);
+    session = all.find(
+      (row) =>
+        row.prNumber === Number(prNumber) &&
+        row.branch &&
+        row.repositoryId === repository._id
+    );
+  }
+  if (!session?.branch) {
+    const valid = await agentsWithBranches(ctx, thread, repository._id);
+    throw threadError(
+      "not_found",
+      `delegate refused, nothing was started: base "${base}" matches no worker or pull request with a branch on this thread. ${valid.length > 0 ? `Workers with branches: ${valid.join(", ")} (or pr:<number>).` : "No worker has a branch yet, so leave base out."}`
+    );
+  }
+  return {
+    agentKey: session.agentKey,
+    branch: session.branch,
+    prNumber: session.prNumber,
+    prUrl: session.prUrl,
+    session,
+  };
+};
+
+/**
+ * `continue_branch` puts the new worker's commits on another worker's
+ * branch: only for an editing role, while that worker is not running or
+ * driven by a person.
+ */
+const continueRefusal = (
+  role: Doc<"agentRoles">,
+  target: BaseTarget
+): string | null => {
+  const other = `@${target.agentKey}`;
+  if (role.permission === "read-only") {
+    return `continue_branch needs an editing role; "${role.slug}" is read-only. Leave continue_branch out to review ${other}'s work on its own branch.`;
+  }
+  const { session } = target;
+  if (session.state === "starting" || session.state === "running") {
+    return `${other} is still ${session.state === "starting" ? "starting" : "working"} on that branch. Wait for it to report, then delegate again.`;
+  }
+  if (session.driver.kind === "human") {
+    return `${other}'s session is being driven by a person right now. Wait until they hand it back.`;
+  }
+  return null;
+};
+
+/**
+ * The same role was given the same task moments ago and that worker is
+ * still starting or working on it: a repeated tool call, not new work.
+ */
+const recentDuplicate = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  role: Doc<"agentRoles">,
+  task: string
+): Promise<string | null> => {
+  const recent = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q
+        .eq("threadId", thread._id)
+        .eq("type", "delegation")
+        .gte("at", Date.now() - DUPLICATE_DELEGATION_MS)
+    )
+    .order("desc")
+    .take(RECENT_DELEGATION_SCAN);
+  for (const row of recent) {
+    if (row.type !== "delegation" || row.task !== task) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: at most RECENT_DELEGATION_SCAN rows, usually one.
+    const agent = await findAgent(ctx, thread._id, row.toId);
+    const session = agent?.sessionId
+      ? await ctx.db.get("sessions", agent.sessionId)
+      : null;
+    if (
+      agent?.roleId === role._id &&
+      (session?.state === "starting" || session?.state === "running")
+    ) {
+      return `delegate refused: already started as @${agent.key} a moment ago; nothing new was started.`;
+    }
+  }
+  return null;
+};
 
 const findRole = async (
   ctx: MutationCtx,
@@ -483,12 +640,106 @@ const checkDelegation = async (
   return { fromKey, repository, role, run, task };
 };
 
+/**
+ * The pull request a new session inherits: the continued worker's, or (same
+ * worker, same branch) the one its previous run opened.
+ */
+const carriedPr = (input: {
+  continueBranch: boolean;
+  ownBranch: string;
+  repositoryId: Id<"repositories">;
+  reused: Doc<"sessions"> | null;
+  target: BaseTarget | null;
+}): { prNumber?: number; prUrl?: string } => {
+  const { reused, target } = input;
+  const from = target
+    ? input.continueBranch && target
+    : reused?.branch === input.ownBranch &&
+      reused.repositoryId === input.repositoryId;
+  const source = target ? target : reused;
+  if (!(from && source) || source.prNumber === undefined) {
+    return {};
+  }
+  return { prNumber: source.prNumber, prUrl: source.prUrl };
+};
+
+/** Resolves and checks `base` / `continue_branch`; refuses a repeated delegation. */
+const checkBase = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  input: {
+    base?: string;
+    continueBranch: boolean;
+    repository: Doc<"repositories">;
+    role: Doc<"agentRoles">;
+    task: string;
+  }
+): Promise<BaseTarget | null> => {
+  const { continueBranch, role } = input;
+  if (continueBranch && !input.base?.trim()) {
+    throw threadError(
+      "invalid",
+      "delegate refused, nothing was started: continue_branch needs a base (the worker whose branch to continue)."
+    );
+  }
+  const target = input.base?.trim()
+    ? await resolveBase(ctx, thread, input.repository, input.base)
+    : null;
+  const refusal =
+    target && continueBranch ? continueRefusal(role, target) : null;
+  if (refusal) {
+    throw threadError(
+      "conflict",
+      `delegate refused, nothing was started: ${refusal}`
+    );
+  }
+  const duplicate = await recentDuplicate(ctx, thread, role, input.task);
+  if (duplicate) {
+    throw threadError("conflict", duplicate);
+  }
+  return target;
+};
+
+/** The new session's branch, and the ref it starts from when it has its own. */
+const branchRefs = (
+  target: BaseTarget | null,
+  continueBranch: boolean,
+  ownBranch: string
+): { baseRef?: string; branch: string } => {
+  if (!target) {
+    return { branch: ownBranch };
+  }
+  return continueBranch
+    ? { branch: target.branch }
+    : { branch: ownBranch, baseRef: target.branch };
+};
+
+/** A reused session carries on only when it already works from that base. */
+const worksFromBase = (
+  last: Doc<"sessions"> | null,
+  target: BaseTarget | null,
+  continueBranch: boolean
+): boolean =>
+  !target ||
+  last?.branch === target.branch ||
+  (!continueBranch && last?.baseRef === target.branch);
+
+const baseNote = (target: BaseTarget, continueBranch: boolean): string => {
+  const owner = `@${target.agentKey}`;
+  if (!continueBranch) {
+    return `Starts from \`${target.branch}\` (${owner}'s work).`;
+  }
+  return target.prNumber === undefined
+    ? `Commits on ${owner}'s branch \`${target.branch}\`.`
+    : `Commits on ${owner}'s branch \`${target.branch}\`; its PR #${target.prNumber} will include this work.`;
+};
+
 export const delegateWork = async (
   ctx: MutationCtx,
   input: {
-    /** Ref the new work branch starts from (not available yet). */
+    /** A worker's agent key or `pr:<n>`: the work the new session builds on. */
     base?: string;
-    /** Continue another session's branch (not available yet). */
+    /** Commit on the `base` worker's branch instead of a branch of its own. */
     continueBranch?: boolean;
     delegatedByKey?: string;
     repositoryId?: Id<"repositories">;
@@ -498,28 +749,31 @@ export const delegateWork = async (
     threadId: Id<"threads">;
   }
 ): Promise<Delegated> => {
-  if (input.base !== undefined || input.continueBranch !== undefined) {
-    // Implemented by workstream C2 (sessionGit.ts).
-    throw threadError(
-      "invalid",
-      "delegate refused, nothing was started: base and continue_branch are not available yet."
-    );
-  }
   const thread = await requireThreadDoc(ctx, input.threadId);
   const { fromKey, repository, role, run, task } = await checkDelegation(
     ctx,
     thread,
     input
   );
+  const continueBranch = input.continueBranch === true;
+  const target = await checkBase(ctx, thread, {
+    base: input.base,
+    continueBranch,
+    repository,
+    role,
+    task,
+  });
   const reused = await idleWorkerOf(ctx, thread._id, role);
   const key =
     reused?.agent.key ?? (await uniqueAgentKey(ctx, thread._id, role.slug));
-  const branch = workBranch(thread.number, key);
+  const ownBranch = workBranch(thread.number, key);
+  const { branch, baseRef } = branchRefs(target, continueBranch, ownBranch);
   const harnessId = run.harnessId as Doc<"sessions">["harnessId"];
   const modelId = runModelId(harnessId, run.modelId);
   const summary = delegationSummary(input.summary, task);
   if (
     reused &&
+    worksFromBase(reused.last, target, continueBranch) &&
     takesFollowUp(reused.last, {
       harnessId,
       modelId,
@@ -537,10 +791,6 @@ export const delegateWork = async (
   if (reused?.last) {
     await retireIdleSession(ctx, reused.last);
   }
-  const carriesPr =
-    reused?.last?.branch === branch &&
-    reused.last.repositoryId === repository._id &&
-    reused.last.prNumber !== undefined;
   const now = Date.now();
   const sessionId = await ctx.db.insert("sessions", {
     organizationId: thread.organizationId,
@@ -552,10 +802,15 @@ export const delegateWork = async (
     task,
     repositoryId: repository._id,
     branch,
-    // Same worker, same branch: its pull request carries over to the new run.
-    ...(carriesPr && reused?.last
-      ? { prNumber: reused.last.prNumber, prUrl: reused.last.prUrl }
-      : {}),
+    ...(baseRef ? { baseRef } : {}),
+    ...(target && continueBranch ? { sharedBranchOf: target.agentKey } : {}),
+    ...carriedPr({
+      continueBranch,
+      ownBranch,
+      repositoryId: repository._id,
+      reused: reused?.last ?? null,
+      target,
+    }),
     state: "starting",
     driver: { kind: "agent" },
     // The requester (runAs.ts): the member who last drove the thread. The
@@ -625,6 +880,8 @@ export const delegateWork = async (
     branch,
     followUp: false,
     sessionId,
+    ...(baseRef ? { baseRef } : {}),
+    ...(target ? { note: baseNote(target, continueBranch) } : {}),
     ...(reused?.last?.state === "failed" ? { retry: true } : {}),
   };
 };
@@ -680,13 +937,15 @@ export const delegate = internalMutation({
     delegatedByKey: v.optional(v.string()),
     /** Plan items this task covers (threadTodos.linkTodos). */
     todoIds: v.optional(v.array(v.string())),
-    /** Ref the new work branch starts from (not available yet). */
+    /** A worker's agent key or `pr:<n>`: the work the new session builds on. */
     base: v.optional(v.string()),
-    /** Continue another session's branch (not available yet). */
+    /** Commit on the `base` worker's branch instead of a branch of its own. */
     continueBranch: v.optional(v.boolean()),
   },
   returns: v.object({
     agentKey: v.string(),
+    baseRef: v.optional(v.string()),
+    note: v.optional(v.string()),
     branch: v.string(),
     followUp: v.boolean(),
     retry: v.optional(v.boolean()),
