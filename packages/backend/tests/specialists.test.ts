@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getFunctionName } from "convex/server";
 import type { Id } from "../convex/_generated/dataModel";
 import type { ActionCtx } from "../convex/_generated/server";
+import { SETTLE_MS } from "../convex/ciRules";
 import { FakeDb } from "./fake-db";
 
 // Specialist orchestrators, CI polling and the other thread fixes from the
@@ -618,14 +619,22 @@ describe("CI poll fallback", () => {
       title: "Fix checkout",
       state: "draft" as const,
     };
-    const running = await run(threadCiPoll.applyPoll, {
-      sessionId,
-      seq: 1,
-      headSha: "sha2",
-      committedAt: Date.now(),
-      checks: [{ key: "check:1", name: "main", status: "running" }],
-      pr,
-    });
+    const now = Date.now();
+    const poll = async (
+      status: "passed" | "running",
+      at: number,
+      extra: Record<string, unknown> = {}
+    ) =>
+      await threadCiPoll.applyPollResult(ctx as never, {
+        sessionId: sessionId as never,
+        seq: 1,
+        headSha: "sha2",
+        checks: [{ key: "check:1", name: "main", status }],
+        pr,
+        now: at,
+        ...extra,
+      });
+    const running = await poll("running", now, { committedAt: now });
     expect(running).toBe("continue");
     expect(prCard()).toMatchObject({
       additions: 30,
@@ -635,13 +644,10 @@ describe("CI poll fallback", () => {
     });
     expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(2);
 
-    const done = await run(threadCiPoll.applyPoll, {
-      sessionId,
-      seq: 1,
-      headSha: "sha2",
-      checks: [{ key: "check:1", name: "main", status: "passed" }],
-      pr,
-    });
+    // Passed, but the set only just changed: not settled yet.
+    expect(await poll("passed", now + 1000)).toBe("continue");
+    expect(ciWakes()).toHaveLength(0);
+    const done = await poll("passed", now + 1000 + SETTLE_MS);
     expect(done).toBe("complete");
     expect(rows("sessionChecks")).toHaveLength(1);
     expect(prCard()).toMatchObject({
@@ -671,6 +677,10 @@ describe("CI poll fallback", () => {
 
   test("no checks after the grace period means no CI", async () => {
     const { sessionId } = await sessionWithPr();
+    const [repository] = rows("repositories");
+    await db.patch("repositories", repository?._id ?? "", {
+      ciProfile: { checkNames: [], required: [], hasCi: false, learnedAt: 1 },
+    });
     const early = await run(threadCiPoll.applyPoll, {
       sessionId,
       seq: 1,

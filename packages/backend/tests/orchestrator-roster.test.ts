@@ -498,20 +498,27 @@ describe("CI lines", () => {
   });
 
   /** The chain's last poll, past the time limit, failing with `error`. */
-  const timeOut = async (sessionId: Id<"sessions">, error: string) =>
+  const timeOut = async (
+    sessionId: Id<"sessions">,
+    error: string,
+    now = 1 + threadCiPoll.POLL_MAX_MS
+  ) =>
     await threadCiPoll.applyPollResult(ctx as never, {
       checks: [],
       seq: 1,
       sessionId,
-      now: 1 + threadCiPoll.POLL_MAX_MS,
+      now,
       error,
     });
 
   test("a poll that times out says so on an open PR", async () => {
-    const { sessionId } = await sessionWithPr("draft", { readAt: 5 });
-    expect(await timeOut(sessionId, "GitHub 502")).toBe("timeout");
+    const end = 1 + threadCiPoll.SLOW_POLL_MAX_MS;
+    const { sessionId } = await sessionWithPr("draft", {
+      readAt: end - 60_000,
+    });
+    expect(await timeOut(sessionId, "GitHub 502", end)).toBe("timeout");
     expect(statusLines()).toEqual([
-      "CI on PR #84 didn't finish within 30 minutes; stopped watching it",
+      "CI on PR #84 didn't finish within 6 hours; stopped watching it",
     ]);
   });
 

@@ -165,42 +165,137 @@ export class GithubApiError extends Error {
   }
 }
 
+/** Per-request timeout for GitHub REST calls. */
+export const GITHUB_TIMEOUT_MS = 20_000;
+/** Backoff between retries when GitHub doesn't say how long to wait. */
+const RETRY_DELAYS_MS = [1000, 3000, 8000] as const;
+const RETRY_AFTER_MAX_MS = 20_000;
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+/** Methods GitHub treats as idempotent here: retried on a retryable status. */
+const IDEMPOTENT_METHODS = new Set(["GET", "PUT"]);
+
+/** Waits between retries; tests replace `wait` to run without delays. */
+export const githubRetry = {
+  wait: (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+};
+
+/** Seconds from `retry-after` (capped), or null without one. */
+const retryAfterMs = (response: Response): number | null => {
+  const seconds = Number(response.headers.get("retry-after"));
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.min(RETRY_AFTER_MAX_MS, seconds * 1000)
+    : null;
+};
+
+/** GitHub said "slow down": 429, 5xx gateway errors, or a rate-limited 403. */
+const isRetryableResponse = (response: Response): boolean => {
+  if (RETRY_STATUSES.has(response.status)) {
+    return true;
+  }
+  return (
+    response.status === 403 &&
+    (response.headers.get("retry-after") !== null ||
+      response.headers.get("x-ratelimit-remaining") === "0")
+  );
+};
+
+/** A fetch that timed out may have reached GitHub: not safe to repeat a write. */
+const isTimeout = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === "TimeoutError" || error.name === "AbortError");
+
+/**
+ * One GitHub REST request with a 20 s timeout. GET and PUT are retried up
+ * to 3 times on 429 / 502 / 503 / 504, a rate-limited 403, or a network
+ * error; POST, PATCH and DELETE only when `fetch` failed before reaching
+ * GitHub. Waits `retry-after` (capped at 20 s) or 1 s, 3 s, 8 s.
+ */
+const githubRequest = async (
+  path: string,
+  token: string,
+  init: { accept?: string; body?: unknown; method?: string }
+): Promise<Response> => {
+  const method = (init.method ?? "GET").toUpperCase();
+  const idempotent = IDEMPOTENT_METHODS.has(method);
+  const url = path.startsWith("https://") ? path : `${API}${path}`;
+  for (let attempt = 0; ; attempt += 1) {
+    const last = attempt >= RETRY_DELAYS_MS.length;
+    const backoff =
+      RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+    let response: Response;
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: retries are sequential.
+      response = await fetch(url, {
+        method,
+        headers: {
+          Accept: init.accept ?? "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "User-Agent": USER_AGENT,
+          "X-GitHub-Api-Version": API_VERSION,
+          ...(init.body === undefined
+            ? {}
+            : { "Content-Type": "application/json" }),
+        },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const retryable = idempotent || !isTimeout(error);
+      if (last || !retryable) {
+        throw error;
+      }
+      await githubRetry.wait(backoff);
+      continue;
+    }
+    if (last || !idempotent || !isRetryableResponse(response)) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => undefined);
+    await githubRetry.wait(retryAfterMs(response) ?? backoff);
+  }
+};
+
+const errorFrom = (response: Response, body: unknown): GithubApiError => {
+  const message =
+    body && typeof body === "object" && "message" in body
+      ? String(body.message)
+      : response.statusText;
+  return new GithubApiError(
+    response.status,
+    `GitHub ${response.status}: ${message}`
+  );
+};
+
 export const githubFetch = async (
   path: string,
   token: string,
   init: { method?: string; body?: unknown } = {}
 ): Promise<unknown> => {
-  const response = await fetch(
-    path.startsWith("https://") ? path : `${API}${path}`,
-    {
-      method: init.method ?? "GET",
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "User-Agent": USER_AGENT,
-        "X-GitHub-Api-Version": API_VERSION,
-        ...(init.body === undefined
-          ? {}
-          : { "Content-Type": "application/json" }),
-      },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    }
-  );
+  const response = await githubRequest(path, token, init);
   if (response.status === 204) {
     return null;
   }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message =
-      body && typeof body === "object" && "message" in body
-        ? String(body.message)
-        : response.statusText;
-    throw new GithubApiError(
-      response.status,
-      `GitHub ${response.status}: ${message}`
-    );
+    throw errorFrom(response, body);
   }
   return body;
+};
+
+/** A GET whose response is text (job logs; redirects are followed). */
+export const githubFetchText = async (
+  path: string,
+  token: string
+): Promise<string> => {
+  const response = await githubRequest(path, token, {});
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    throw errorFrom(response, body);
+  }
+  return await response.text();
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -640,7 +735,22 @@ export interface GithubCheck {
   /** `check:<id>` or `status:<context>`. */
   key: string;
   name: string;
-  status: "failed" | "passed" | "running";
+  /** `skipped`: concluded skipped or neutral (neither passed nor failed). */
+  status: "failed" | "passed" | "running" | "skipped";
+}
+
+/** A check with what CI-failure details need (githubChecks.ts). */
+export interface GithubCheckDetail extends GithubCheck {
+  /** Slug of the app that ran a check run (`github-actions`, ...). */
+  app?: string;
+  /** Check run id (also the Actions job id), absent for commit statuses. */
+  checkRunId?: number;
+  /** Commit status description, or the check run's output title. */
+  description?: string;
+  /** Check run output summary. */
+  summary?: string;
+  /** Where the check's details live (status target URL / details URL). */
+  url?: string;
 }
 
 const CHECK_FAILED = new Set([
@@ -650,19 +760,44 @@ const CHECK_FAILED = new Set([
   "cancelled",
   "action_required",
 ]);
+const CHECK_SKIPPED = new Set(["skipped", "neutral"]);
 const MAX_CHECK_RUNS = 100;
+/** Check-run pages read per commit (up to 500 check runs). */
+const MAX_CHECK_PAGES = 5;
+const DETAIL_MAX = 2000;
 
-const parseCheckRun = (run: unknown): GithubCheck | null => {
+/** One check run from the Checks API (null when malformed). */
+export const parseCheckRun = (run: unknown): GithubCheckDetail | null => {
   const id = isRecord(run) ? num(run.id) : undefined;
   if (!isRecord(run) || id === undefined) {
     return null;
   }
-  const conclusion = str(run.conclusion);
+  const conclusion = str(run.conclusion) ?? "";
   let status: GithubCheck["status"] = "running";
   if (str(run.status) === "completed") {
-    status = conclusion && CHECK_FAILED.has(conclusion) ? "failed" : "passed";
+    if (CHECK_FAILED.has(conclusion)) {
+      status = "failed";
+    } else if (CHECK_SKIPPED.has(conclusion)) {
+      status = "skipped";
+    } else {
+      status = "passed";
+    }
   }
-  return { key: `check:${id}`, name: str(run.name) ?? "check", status };
+  const output = isRecord(run.output) ? run.output : null;
+  const app = isRecord(run.app) ? str(run.app.slug) : undefined;
+  const title = output ? str(output.title) : undefined;
+  const summary = output ? str(output.summary) : undefined;
+  const url = str(run.details_url) ?? str(run.html_url);
+  return {
+    key: `check:${id}`,
+    name: str(run.name) ?? "check",
+    status,
+    checkRunId: id,
+    ...(app ? { app } : {}),
+    ...(title ? { description: title.slice(0, DETAIL_MAX) } : {}),
+    ...(summary ? { summary: summary.slice(0, DETAIL_MAX) } : {}),
+    ...(url ? { url } : {}),
+  };
 };
 
 const STATUS_STATES: Record<string, GithubCheck["status"]> = {
@@ -671,15 +806,19 @@ const STATUS_STATES: Record<string, GithubCheck["status"]> = {
   error: "failed",
 };
 
-const parseCommitStatus = (entry: unknown): GithubCheck | null => {
+const parseCommitStatus = (entry: unknown): GithubCheckDetail | null => {
   const context = isRecord(entry) ? str(entry.context) : undefined;
   if (!(isRecord(entry) && context)) {
     return null;
   }
+  const description = str(entry.description);
+  const url = str(entry.target_url);
   return {
     key: `status:${context}`,
     name: context,
     status: STATUS_STATES[str(entry.state) ?? ""] ?? "running",
+    ...(description ? { description: description.slice(0, DETAIL_MAX) } : {}),
+    ...(url ? { url } : {}),
   };
 };
 
@@ -689,24 +828,39 @@ const listOf = (body: unknown, field: string): unknown[] => {
 };
 
 /**
- * CI for one commit: its check runs (Checks API) plus commit statuses
- * (legacy Status API; skipped when the token can't read them).
+ * CI for one commit with details: its check runs (Checks API, up to five
+ * pages of 100) plus commit statuses (legacy Status API; skipped when the
+ * token can't read them).
  */
-export const listCommitChecks = async (
+export const listCommitChecksDetailed = async (
   token: string,
   fullName: string,
   sha: string
-): Promise<GithubCheck[]> => {
+): Promise<GithubCheckDetail[]> => {
   const base = `/repos/${repoPath(fullName)}/commits/${encodeURIComponent(sha)}`;
-  const runs = await githubFetch(
-    `${base}/check-runs?per_page=${MAX_CHECK_RUNS}&filter=latest`,
-    token
-  );
-  const checks = listOf(runs, "check_runs")
-    .map(parseCheckRun)
-    .filter((check): check is GithubCheck => check !== null);
+  const checks: GithubCheckDetail[] = [];
+  for (let page = 1; page <= MAX_CHECK_PAGES; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: pages are read in order until a short one.
+    const body = await githubFetch(
+      `${base}/check-runs?per_page=${MAX_CHECK_RUNS}&filter=latest&page=${page}`,
+      token
+    );
+    const runs = listOf(body, "check_runs");
+    for (const run of runs) {
+      const check = parseCheckRun(run);
+      if (check) {
+        checks.push(check);
+      }
+    }
+    if (runs.length < MAX_CHECK_RUNS) {
+      break;
+    }
+  }
   try {
-    const combined = await githubFetch(`${base}/status`, token);
+    const combined = await githubFetch(
+      `${base}/status?per_page=${MAX_CHECK_RUNS}`,
+      token
+    );
     for (const entry of listOf(combined, "statuses")) {
       const check = parseCommitStatus(entry);
       if (check) {
@@ -723,6 +877,57 @@ export const listCommitChecks = async (
     }
   }
   return checks;
+};
+
+/** CI for one commit: `{ key, name, status }` per check run and status. */
+export const listCommitChecks = async (
+  token: string,
+  fullName: string,
+  sha: string
+): Promise<GithubCheck[]> =>
+  (await listCommitChecksDetailed(token, fullName, sha)).map(
+    ({ key, name, status }) => ({ key, name, status })
+  );
+
+/** Commits read back from a branch head looking for settled CI. */
+const MAX_BASE_COMMITS = 5;
+
+export interface CommitChecks {
+  checks: GithubCheck[];
+  sha: string;
+}
+
+/**
+ * The newest `MAX_BASE_COMMITS` commits of `branch` with their checks,
+ * newest first, stopping at the first one whose checks are all done
+ * (`settled`). `settled` is null when none of them qualifies.
+ */
+export const recentBranchChecks = async (
+  token: string,
+  fullName: string,
+  branch: string
+): Promise<{ commits: CommitChecks[]; settled: CommitChecks | null }> => {
+  const body = await githubFetch(
+    `/repos/${repoPath(fullName)}/commits?sha=${encodeURIComponent(branch)}&per_page=${MAX_BASE_COMMITS}`,
+    token
+  );
+  const shas = (Array.isArray(body) ? body : [])
+    .map((commit) => (isRecord(commit) ? str(commit.sha) : undefined))
+    .filter((sha): sha is string => sha !== undefined)
+    .slice(0, MAX_BASE_COMMITS);
+  const commits: CommitChecks[] = [];
+  for (const sha of shas) {
+    // biome-ignore lint/performance/noAwaitInLoops: newest first, stops at the first settled commit.
+    const checks = await listCommitChecks(token, fullName, sha);
+    const entry = { sha, checks };
+    commits.push(entry);
+    const done =
+      checks.length > 0 && checks.every((check) => check.status !== "running");
+    if (done) {
+      return { commits, settled: entry };
+    }
+  }
+  return { commits, settled: null };
 };
 
 // ---------------------------------------------------------------------------

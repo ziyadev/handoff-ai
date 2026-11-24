@@ -1,0 +1,486 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { getFunctionName } from "convex/server";
+import type { Id } from "../convex/_generated/dataModel";
+import type { GithubCheck } from "../convex/github";
+import { FakeDb } from "./fake-db";
+
+// The CI poll as the one rule for "CI is done" (threadCiPoll.applyPollResult
+// with ciRules.ciVerdict): settling, expected checks, skipped checks, no CI,
+// failing at once, draft -> ready, webhooks only restarting the poll, and
+// the slow / unreadable windows that end with a `ci-timeout` wake. Same
+// in-memory harness as specialists.test.ts.
+
+const ORG = "org_1";
+const USER = "user_dana";
+const MEMBERS = [
+  {
+    memberId: "m1",
+    userId: USER,
+    role: "owner",
+    createdAt: 1,
+    name: "Dana Lee",
+    email: "dana@example.com",
+    image: null,
+  },
+];
+
+const active = () => ({
+  userId: USER,
+  access: { organization: { id: ORG } },
+  permissions: { thread: ["create", "handoff"] },
+  isFallback: false,
+});
+
+mock.module("../convex/workspaces", () => ({
+  resolveActive: () => Promise.resolve(active()),
+  requireActive: () => Promise.resolve(active()),
+  requirePermission: () => Promise.resolve(active()),
+}));
+
+const threads = await import("../convex/threads");
+const orchestratorRuntime = await import("../convex/orchestratorRuntime");
+const orchestratorWake = await import("../convex/orchestratorWake");
+const threadCi = await import("../convex/threadCi");
+const threadCiPoll = await import("../convex/threadCiPoll");
+const { SETTLE_MS } = await import("../convex/ciRules");
+
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+const MODULES: Record<string, Record<string, unknown>> = {
+  threads,
+  orchestratorRuntime,
+  orchestratorWake,
+  threadCi,
+  threadCiPoll,
+};
+
+type Row = Record<string, unknown> & { _id: string };
+interface Scheduled {
+  args: Record<string, unknown>;
+  ms: number;
+  name: string;
+}
+
+let db: FakeDb;
+let ctx: Record<string, unknown>;
+let scheduled: Scheduled[];
+
+const handlerOf = (name: string): Handler => {
+  const [module = "", fn = ""] = name.split(":");
+  const registered = MODULES[module]?.[fn] as
+    | { _handler?: Handler }
+    | undefined;
+  if (!registered?._handler) {
+    throw new Error(`No handler for ${name}`);
+  }
+  return registered._handler;
+};
+
+const callRef = (ref: unknown, args: unknown) => {
+  const config = (args as { config?: { rate?: unknown } } | undefined)?.config;
+  if (config?.rate !== undefined) {
+    return Promise.resolve({ ok: true, retryAfter: undefined });
+  }
+  const keys = Object.keys((args ?? {}) as object);
+  if (keys.length === 1 && keys[0] === "organizationId") {
+    return Promise.resolve(MEMBERS);
+  }
+  return handlerOf(getFunctionName(ref as never))(ctx, args);
+};
+
+beforeEach(() => {
+  db = new FakeDb();
+  Object.assign(db, {
+    normalizeId: (table: string, id: string) =>
+      id.startsWith(`${table}:`) ? id : null,
+  });
+  scheduled = [];
+  ctx = {
+    db,
+    runQuery: callRef,
+    runMutation: callRef,
+    scheduler: {
+      runAfter: (ms: number, ref: unknown, args: Record<string, unknown>) => {
+        scheduled.push({ name: getFunctionName(ref as never), args, ms });
+        return Promise.resolve("job");
+      },
+    },
+  };
+});
+
+const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
+  (await (fn as { _handler: Handler })._handler(ctx, args)) as T;
+const rows = (table: string) => db.rows(table) as Row[];
+const scheduledNamed = (name: string) =>
+  scheduled.filter((job) => job.name === name);
+const wakes = (kind: string) =>
+  rows("orchestratorEvents").filter((row) => row.kind === kind);
+const statusLines = () =>
+  rows("threadActivities")
+    .filter((row) => row.type === "event" && row.kind === "status")
+    .map((row) => row.text as string);
+
+interface CiRow {
+  checksHash?: string;
+  headSha?: string;
+  notified?: string;
+  readyAt?: number;
+  seq: number;
+  settledAt?: number;
+  since: number;
+  slowSince?: number;
+  state: string;
+  verdict?: string;
+}
+const ciOf = (sessionId: string) =>
+  (
+    rows("sessions").find((row) => row._id === sessionId) as Row & {
+      ci: CiRow;
+    }
+  ).ci;
+
+/** A thread whose creation turn already finished (lead idle). */
+const idleThread = async () => {
+  const { threadId } = await run<{ threadId: string }>(threads.create, {
+    title: "Checkout fails",
+    brief: "Saved cards fail at checkout.",
+  });
+  const [job] = scheduledNamed("orchestratorRuntime:turn");
+  const pending = await run<{ _id: string }[]>(
+    orchestratorRuntime.pendingEvents,
+    { threadId }
+  );
+  await run(orchestratorRuntime.finishTurn, {
+    threadId,
+    turnSeq: job?.args.turnSeq,
+    consumedIds: pending.map((event) => event._id),
+  });
+  scheduled = [];
+  return threadId;
+};
+
+const PROFILE = {
+  checkNames: ["test", "lint"],
+  required: [],
+  hasCi: true,
+  learnedAt: Date.now(),
+};
+
+/** A worker session with a PR card and a running poll (seq 1). */
+const setup = async (
+  options: {
+    cardState?: "draft" | "open";
+    profile?: Record<string, unknown> | null;
+  } = {}
+) => {
+  const threadId = await idleThread();
+  const installationId = await db.insert("githubInstallations", {
+    organizationId: ORG,
+    installationId: 7,
+  });
+  const repositoryId = await db.insert("repositories", {
+    organizationId: ORG,
+    installationId,
+    githubRepoId: 42,
+    fullName: "acme/shop",
+    defaultBranch: "main",
+    ...(options.profile === null
+      ? {}
+      : { ciProfile: options.profile ?? PROFILE }),
+    baseHealth: {
+      state: "green",
+      failingChecks: [],
+      checkedAt: Date.now(),
+    },
+  });
+  const sessionId = await db.insert("sessions", {
+    organizationId: ORG,
+    threadId,
+    agentKey: "fixer",
+    roleId: "agentRoles:x",
+    harnessId: "claude-code",
+    modelId: "m",
+    task: "Fix it",
+    repositoryId,
+    branch: "handoff/hnd-1-fixer",
+    prNumber: 19,
+    state: "waiting",
+    driver: { kind: "agent" },
+    costUsd: 0,
+    startedAt: 1,
+    updatedAt: 1,
+  });
+  await db.insert("threadActivities", {
+    threadId,
+    organizationId: ORG,
+    at: 5,
+    type: "pr",
+    authorKey: "fixer",
+    authorId: "fixer",
+    additions: 1,
+    deletions: 0,
+    files: 1,
+    branch: "handoff/hnd-1-fixer",
+    checks: { done: 0, total: 0, state: "passing" },
+    number: 19,
+    state: options.cardState ?? "open",
+    title: "Fix",
+    url: "https://github.com/acme/shop/pull/19",
+    sessionId,
+  });
+  const session = rows("sessions").find((row) => row._id === sessionId);
+  await threadCiPoll.scheduleCiPoll(ctx as never, session as never, "sha1");
+  const { since } = ciOf(sessionId);
+  return { threadId, sessionId, repositoryId, since };
+};
+
+const check = (name: string, status: GithubCheck["status"]): GithubCheck => ({
+  key: `check:${name}`,
+  name,
+  status,
+});
+
+const pollAt = async (
+  sessionId: string,
+  now: number,
+  checks: GithubCheck[],
+  extra: Record<string, unknown> = {}
+) =>
+  await threadCiPoll.applyPollResult(ctx as never, {
+    sessionId: sessionId as Id<"sessions">,
+    seq: ciOf(sessionId).seq,
+    headSha: "sha1",
+    committedAt: ciOf(sessionId).since,
+    checks,
+    now,
+    ...extra,
+  });
+
+describe("CI poll verdict", () => {
+  test("waits for the expected checks and a settled set, then wakes once", async () => {
+    const { sessionId, since } = await setup();
+    expect(scheduledNamed("githubChecks:learnProfile")).toHaveLength(0);
+    // One fast check passed; the profile expects `lint` too.
+    expect(
+      await pollAt(sessionId, since + 20_000, [check("test", "passed")])
+    ).toBe("continue");
+    expect(ciOf(sessionId).verdict).toBe("pending");
+    const both = [check("test", "passed"), check("lint", "passed")];
+    const t1 = since + 60_000;
+    expect(await pollAt(sessionId, t1, both)).toBe("continue");
+    expect(ciOf(sessionId).settledAt).toBe(t1);
+    expect(await pollAt(sessionId, t1 + SETTLE_MS - 1, both)).toBe("continue");
+    expect(wakes("ci")).toHaveLength(0);
+    expect(await pollAt(sessionId, t1 + SETTLE_MS, both)).toBe("complete");
+    expect(ciOf(sessionId)).toMatchObject({
+      state: "complete",
+      verdict: "passing",
+      settledAt: t1,
+    });
+    expect(ciOf(sessionId).checksHash).toBeDefined();
+    const [wake] = wakes("ci");
+    expect(wakes("ci")).toHaveLength(1);
+    expect(wake?.text).toBe(
+      "CI passed on handoff/hnd-1-fixer (2 checks) for @fixer, PR #19."
+    );
+  });
+
+  test("a new check appearing resets the settle window", async () => {
+    const { sessionId, since } = await setup();
+    const both = [check("test", "passed"), check("lint", "passed")];
+    await pollAt(sessionId, since, both);
+    const t1 = since + 60_000;
+    const more = [...both, check("e2e", "running")];
+    expect(await pollAt(sessionId, t1, more)).toBe("continue");
+    expect(ciOf(sessionId).settledAt).toBe(t1);
+    const t2 = t1 + 30_000;
+    const done = [...both, check("e2e", "passed")];
+    expect(await pollAt(sessionId, t2, done)).toBe("continue");
+    expect(await pollAt(sessionId, since + SETTLE_MS, done)).toBe("continue");
+    expect(await pollAt(sessionId, t2 + SETTLE_MS, done)).toBe("complete");
+    expect(wakes("ci")[0]?.text).toContain("(3 checks)");
+  });
+
+  test("all skipped never completes as passed", async () => {
+    const { sessionId, since } = await setup();
+    const skipped = [check("test", "skipped"), check("lint", "skipped")];
+    for (const offset of [0, 5 * 60_000, 20 * 60_000]) {
+      // biome-ignore lint/performance/noAwaitInLoops: polls apply in order.
+      expect(await pollAt(sessionId, since + offset, skipped)).toBe("continue");
+    }
+    expect(ciOf(sessionId).verdict).toBe("pending");
+    expect(wakes("ci")).toHaveLength(0);
+    // Skipped checks aren't stored as session check rows.
+    expect(rows("sessionChecks")).toHaveLength(0);
+  });
+
+  test("zero checks completes as none only when the repository has no CI", async () => {
+    const withCi = await setup();
+    const late = withCi.since + 4 * 60_000;
+    expect(await pollAt(withCi.sessionId, late, [])).toBe("continue");
+    const noCi = await setup({
+      profile: { checkNames: [], required: [], hasCi: false, learnedAt: 1 },
+    });
+    expect(await pollAt(noCi.sessionId, noCi.since + 4 * 60_000, [])).toBe(
+      "none"
+    );
+    expect(ciOf(noCi.sessionId).state).toBe("none");
+    expect(wakes("ci")).toHaveLength(0);
+    // An old profile is re-learned when the poll starts.
+    expect(scheduledNamed("githubChecks:learnProfile")).toHaveLength(1);
+  });
+
+  test("a failed check wakes at once, once, and polling continues slowly", async () => {
+    const { sessionId, since } = await setup();
+    const failing = [check("test", "failed"), check("lint", "running")];
+    expect(await pollAt(sessionId, since + 20_000, failing)).toBe("continue");
+    expect(wakes("ci")).toHaveLength(1);
+    expect(wakes("ci")[0]?.text).toContain(
+      "CI failed on handoff/hnd-1-fixer for @fixer, PR #19. Failing because of this branch: `test`."
+    );
+    expect(wakes("ci")[0]?.text).toContain("read_ci_failures");
+    expect(scheduledNamed("githubChecks:collectFailures")).toHaveLength(1);
+    expect(scheduledNamed("threadCiPoll:poll").at(-1)?.ms).toBe(
+      threadCiPoll.SLOW_INTERVAL_MS
+    );
+    expect(await pollAt(sessionId, since + 60_000, failing)).toBe("continue");
+    expect(wakes("ci")).toHaveLength(1);
+    const done = [check("test", "failed"), check("lint", "passed")];
+    expect(await pollAt(sessionId, since + 120_000, done)).toBe("complete");
+    expect(wakes("ci")).toHaveLength(1);
+    expect(ciOf(sessionId).verdict).toBe("failing");
+  });
+
+  test("a failing verdict with stale base health waits for a fresh read", async () => {
+    const { sessionId, since, repositoryId } = await setup();
+    await db.patch("repositories", repositoryId, { baseHealth: undefined });
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    expect(wakes("ci")).toHaveLength(0);
+    expect(scheduledNamed("baseHealth:refresh")[0]?.args).toMatchObject({
+      repositoryId,
+      force: true,
+    });
+    const [delayed] = scheduledNamed("threadCi:notifyFailing");
+    expect(delayed?.ms).toBe(threadCi.FAILING_NOTIFY_DELAY_MS);
+    await run(threadCi.notifyFailing, delayed?.args);
+    expect(wakes("ci")).toHaveLength(1);
+  });
+});
+
+describe("CI poll restarts", () => {
+  test("draft -> open resets the verdict and restarts the poll", async () => {
+    const { sessionId, since } = await setup({ cardState: "draft" });
+    const failing = [check("test", "failed"), check("lint", "running")];
+    await pollAt(sessionId, since, failing);
+    expect(ciOf(sessionId).notified).toBe("sha1:failing");
+    scheduled = [];
+    const outcome = await pollAt(sessionId, since + 1000, failing, {
+      pr: {
+        additions: 1,
+        deletions: 0,
+        files: 1,
+        title: "Fix",
+        state: "open",
+      },
+    });
+    expect(outcome).toBe("stale");
+    const ci = ciOf(sessionId);
+    expect(ci).toMatchObject({ seq: 2, state: "polling" });
+    expect(ci.readyAt).toBeDefined();
+    expect(ci.verdict).toBeUndefined();
+    expect(ci.notified).toBeUndefined();
+    expect(scheduledNamed("threadCiPoll:poll")[0]?.args).toMatchObject({
+      seq: 2,
+    });
+    // The ready PR's failure is reported again.
+    await pollAt(sessionId, ci.since + 1000, failing);
+    expect(wakes("ci")).toHaveLength(2);
+  });
+
+  test("a completed webhook run schedules a poll and doesn't wake by itself", async () => {
+    const { sessionId, since } = await setup();
+    const both = [check("test", "passed"), check("lint", "passed")];
+    await pollAt(sessionId, since, both);
+    await pollAt(sessionId, since + SETTLE_MS, both);
+    expect(wakes("ci")).toHaveLength(1);
+    scheduled = [];
+    const event = {
+      kind: "run",
+      repo: "acme/shop",
+      branch: "handoff/hnd-1-fixer",
+      runKey: "run:9",
+      headSha: "sha2",
+      name: "CI",
+      status: "failed",
+      installationId: 7,
+      repoId: 42,
+    };
+    expect(await run(threadCi.onGithubEvent, { event })).toBe(1);
+    expect(wakes("ci")).toHaveLength(1);
+    const [poll] = scheduledNamed("threadCiPoll:poll");
+    expect(poll?.ms).toBe(threadCi.WEBHOOK_POLL_DELAY_MS);
+    expect(ciOf(sessionId)).toMatchObject({
+      state: "polling",
+      headSha: "sha2",
+    });
+    // A new head drops the old fingerprint.
+    expect(ciOf(sessionId).checksHash).toBeUndefined();
+    // While that poll runs, more completed runs for the head leave it alone.
+    scheduled = [];
+    await run(threadCi.onGithubEvent, {
+      event: { ...event, runKey: "run:10", status: "passed" },
+    });
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(0);
+  });
+});
+
+describe("CI poll windows", () => {
+  test("after 30 minutes it polls every 5 minutes and says so once", async () => {
+    const { sessionId, since } = await setup();
+    const running = [check("test", "running")];
+    const t1 = since + threadCiPoll.POLL_MAX_MS + 1000;
+    expect(await pollAt(sessionId, t1, running)).toBe("continue");
+    expect(scheduledNamed("threadCiPoll:poll").at(-1)?.ms).toBe(
+      threadCiPoll.SLOW_INTERVAL_MS
+    );
+    expect(ciOf(sessionId).slowSince).toBe(t1);
+    expect(await pollAt(sessionId, t1 + 300_000, running)).toBe("continue");
+    expect(statusLines()).toEqual([
+      "CI is running on PR #19 (1 check); waiting for it to finish",
+      "CI on PR #19 is still running; checking every 5 minutes",
+    ]);
+    expect(wakes("ci-timeout")).toHaveLength(0);
+  });
+
+  test("at 6 hours it stops and wakes the owner with ci-timeout", async () => {
+    const { sessionId, since } = await setup();
+    const end = since + threadCiPoll.SLOW_POLL_MAX_MS;
+    expect(await pollAt(sessionId, end, [check("test", "running")])).toBe(
+      "timeout"
+    );
+    expect(ciOf(sessionId).state).toBe("timeout");
+    const [wake] = wakes("ci-timeout");
+    expect(wake?.text).toBe(
+      "CI on handoff/hnd-1-fixer did not finish in 6 hours (still running: test). Decide: wait longer with wait on timer, or ask a person with request_human."
+    );
+  });
+
+  test("a branch unreadable for 15 minutes stops and wakes the owner", async () => {
+    const { sessionId, since } = await setup();
+    const early = await pollAt(sessionId, since + 60_000, [], {
+      headSha: undefined,
+      error: "GitHub 502",
+    });
+    expect(early).toBe("continue");
+    const late = await pollAt(sessionId, since + 15 * 60_000, [], {
+      headSha: undefined,
+      error: "GitHub 502",
+    });
+    expect(late).toBe("timeout");
+    expect(wakes("ci-timeout")[0]?.text).toBe(
+      "CI status for handoff/hnd-1-fixer could not be read for 15 minutes (GitHub 502). Decide: wait longer with wait on timer, or ask a person with request_human."
+    );
+    expect(statusLines()).toEqual([
+      "couldn't read CI status for PR #19; stopped watching it",
+    ]);
+  });
+});

@@ -7,6 +7,8 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import type { CiCheck } from "./ciRules";
+import { checksHash, ciVerdict } from "./ciRules";
 import type { GithubCheck, GithubPullRequestState } from "./github";
 import {
   getBranchHead,
@@ -15,6 +17,7 @@ import {
   listCommitChecks,
   requireGithubAppConfig,
 } from "./github";
+import { wakeOwner } from "./orchestratorWake";
 import type { PrSnapshot } from "./threadCi";
 import {
   announceCiRunning,
@@ -26,59 +29,40 @@ import {
 } from "./threadCi";
 import { postEvent } from "./threadCore";
 import type { SessionCi } from "./threadModel";
+import { CLOSED_THREAD_STATUSES } from "./threadModel";
 
-// Pull-based CI fallback (docs/threads-runtime-design.md, Triggers 5).
-// GitHub webhooks can't reach a local deployment without a tunnel, so after
-// a worker pushes (and after a PR opens) the session's branch is polled:
-// the head commit's check runs + commit statuses become `sessionChecks`,
-// the PR card's checks and diff stats are refreshed, and the owning
-// orchestrator is woken once when CI completes (deduped with the webhook
-// path by threadCi.notifyCiOutcome). Polls every ~30-60 s with backoff for
-// up to 30 min; a commit with no checks 3 min after it was made means the
-// repo has no CI ("none"), which the orchestrator context says plainly.
+// The CI poll (docs/threads-runtime-design.md, Triggers 5), the one code
+// path that decides a session's CI outcome; webhooks only (re)start it.
+// After a push, a PR opening, a completed-run webhook or the PR leaving
+// draft, the session's branch is polled: the head commit's check runs and
+// commit statuses become `sessionChecks` and the PR card's checks; the
+// check set's fingerprint and when it last changed are stored for the merge
+// gate (`ci.checksHash`, `ci.settledAt`), and ciRules.ciVerdict decides:
+// passing wakes the owning orchestrator once and ends the poll, failing
+// wakes it at once and keeps the card current until every check is done,
+// none (a repository without CI) ends quietly, pending polls again. Every
+// 30-60 s for 30 minutes, then every 5 minutes up to 6 hours with one line
+// on the thread; at the end, or after 15 minutes without a successful read,
+// the owner is woken (`ci-timeout`) to decide.
 
-/** First poll after a push (CI needs a moment to register runs). */
-export const FIRST_POLL_MS = 20_000;
+/** Delay between polls once CI is slow, or failing with checks still running. */
+export const SLOW_INTERVAL_MS = 5 * 60_000;
 const BASE_INTERVAL_MS = 30_000;
 const MAX_INTERVAL_MS = 60_000;
 const BACKOFF = 1.5;
-/** No checks this long after the head commit = no CI configured. */
-export const NO_CHECKS_GRACE_MS = 3 * 60_000;
-/** Give up polling after this long. */
+/** The fast window: polls back off from 30 s to 60 s. */
 export const POLL_MAX_MS = 30 * 60_000;
+/** The slow window ends (and the owner decides) this long after the poll started. */
+export const SLOW_POLL_MAX_MS = 6 * 60 * 60_000;
+/** No successful read of the branch for this long ends the poll. */
+export const UNREADABLE_MAX_MS = 15 * 60_000;
 
 /** Delay before poll `attempt` (0-based): 30 s, 45 s, then 60 s. */
 export const pollDelay = (attempt: number) =>
   Math.min(MAX_INTERVAL_MS, Math.round(BASE_INTERVAL_MS * BACKOFF ** attempt));
 
-/**
- * Starts (or restarts) the CI poll for a session's branch: a new `seq`
- * retires any running poll chain. No-op without a branch or repository.
- */
-export const scheduleCiPoll = async (
-  ctx: MutationCtx,
-  session: Doc<"sessions">,
-  headSha?: string
-) => {
-  if (!(session.branch && session.repositoryId)) {
-    return;
-  }
-  const seq = (session.ci?.seq ?? 0) + 1;
-  const ci: SessionCi = {
-    seq,
-    state: "polling",
-    since: Date.now(),
-    attempt: 0,
-    ...(headSha ? { headSha } : {}),
-    ...(session.ci?.notified ? { notified: session.ci.notified } : {}),
-    ...(session.ci?.announced ? { announced: session.ci.announced } : {}),
-  };
-  await ctx.db.patch("sessions", session._id, { ci });
-  await ctx.scheduler.runAfter(FIRST_POLL_MS, internal.threadCiPoll.poll, {
-    sessionId: session._id,
-    seq,
-  });
-};
+// Implemented in threadCi.ts (the webhook path restarts the poll too).
+export { FIRST_POLL_MS, scheduleCiPoll } from "./threadCi";
 
 const pollTargetValidator = v.union(
   v.null(),
@@ -129,7 +113,8 @@ const checkValidator = v.object({
   status: v.union(
     v.literal("failed"),
     v.literal("passed"),
-    v.literal("running")
+    v.literal("running"),
+    v.literal("skipped")
   ),
 });
 
@@ -169,34 +154,250 @@ export type PollOutcome =
   | "stale"
   | "timeout";
 
+const MAX_RUNNING_ROWS = 50;
+const MAX_RUNNING_SHOWN = 8;
+const HOUR_MS = 60 * 60_000;
+
+/** "6 hours", "1 hour", "15 minutes". */
+export const durationText = (ms: number): string => {
+  const hours = ms / HOUR_MS;
+  if (Number.isInteger(hours)) {
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  const minutes = Math.round(ms / 60_000);
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+};
+
+const DECIDE_LINE =
+  "Decide: wait longer with wait on timer, or ask a person with request_human.";
+
 /**
- * Says on the thread that the poll gave up on the session's PR (the
- * orchestrator isn't woken for it), so nobody waits on it silently: CI
- * didn't finish in time, or no poll could read the branch at all. Same
- * guards as the CI-running line (open PR, open thread).
+ * The thread to tell about this session's CI: its PR is still open (or it
+ * has none yet) and the thread isn't closed. Null otherwise.
  */
-const noteCiTimeout = async (
+const ciWakeThread = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<Doc<"threads"> | null> => {
+  if (session.prNumber !== undefined) {
+    return await ciNoticeThread(ctx, session);
+  }
+  const thread = await ctx.db.get("threads", session.threadId);
+  return thread && !CLOSED_THREAD_STATUSES.has(thread.status) ? thread : null;
+};
+
+/** Names of the session's checks still running at the last read. */
+const runningNames = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">
+): Promise<string[]> => {
+  const rows = await ctx.db
+    .query("sessionChecks")
+    .withIndex("by_sessionId_and_runKey", (q) => q.eq("sessionId", sessionId))
+    .take(MAX_RUNNING_ROWS);
+  return [
+    ...new Set(
+      rows.filter((row) => row.status === "running").map((row) => row.name)
+    ),
+  ];
+};
+
+/**
+ * The poll gave up: one line on the thread (open PR, open thread) and a
+ * `ci-timeout` wake so the owner decides what to do: CI didn't finish in
+ * the slow window, or the branch couldn't be read for 15 minutes.
+ */
+const timeOut = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
-  unreadable: boolean
+  reason: { error?: string; unreadable: boolean }
 ) => {
+  const thread = await ciWakeThread(ctx, session);
+  if (!thread) {
+    return;
+  }
+  if (session.prNumber !== undefined) {
+    const pr = `PR #${session.prNumber}`;
+    await postEvent(ctx, thread, {
+      kind: "status",
+      text: reason.unreadable
+        ? `couldn't read CI status for ${pr}; stopped watching it`
+        : `CI on ${pr} didn't finish within ${durationText(SLOW_POLL_MAX_MS)}; stopped watching it`,
+    });
+  }
+  const branch = session.branch ?? "its branch";
+  let text = `CI status for ${branch} could not be read for ${durationText(UNREADABLE_MAX_MS)} (${reason.error ?? "no response from GitHub"}).`;
+  if (!reason.unreadable) {
+    const running = await runningNames(ctx, session._id);
+    const shown = running.slice(0, MAX_RUNNING_SHOWN).join(", ");
+    text = `CI on ${branch} did not finish in ${durationText(SLOW_POLL_MAX_MS)}${shown ? ` (still running: ${shown})` : ""}.`;
+  }
+  await wakeOwner(ctx, session.threadId, session.agentKey, {
+    kind: "ci-timeout",
+    text: `${text} ${DECIDE_LINE}`,
+    payload: {
+      sessionId: session._id,
+      agentKey: session.agentKey,
+      headSha: session.ci?.headSha ?? null,
+      unreadable: reason.unreadable,
+    },
+  });
+};
+
+/** One line when the fast window ends with CI still running. */
+const noteSlowCi = async (ctx: MutationCtx, session: Doc<"sessions">) => {
   const thread = await ciNoticeThread(ctx, session);
   if (!thread) {
     return;
   }
-  const pr = `PR #${session.prNumber}`;
   await postEvent(ctx, thread, {
     kind: "status",
-    text: unreadable
-      ? `couldn't read CI status for ${pr}; stopped watching it`
-      : `CI on ${pr} didn't finish within ${POLL_MAX_MS / 60_000} minutes; stopped watching it`,
+    text: `CI on PR #${session.prNumber} is still running; checking every ${durationText(SLOW_INTERVAL_MS)}`,
   });
 };
 
+type ChecksOutcome = "complete" | "failing" | "none" | "pending";
+
 /**
- * Applies one poll result and decides what's next: `complete` (all checks
- * done, owner woken once), `none` (no checks after the grace period),
- * `timeout`, or `continue` (next poll scheduled with backoff). Exported for
+ * Stores one read of the head commit's checks (rows, card, CI-running
+ * line, fingerprint, settle time, verdict) and wakes the owner on a
+ * passing or failing verdict. `failing` = failed with checks still running.
+ */
+const applyChecks = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  ci: SessionCi,
+  input: {
+    checks: GithubCheck[];
+    committedAt?: number;
+    headSha: string;
+    now: number;
+  }
+): Promise<ChecksOutcome> => {
+  const { headSha, now } = input;
+  const stored = input.checks.flatMap((check) =>
+    check.status === "skipped"
+      ? []
+      : [{ key: check.key, name: check.name, status: check.status }]
+  );
+  const summary = await replaceRuns(ctx, session, headSha, stored);
+  await patchPrActivity(ctx, session, { checks: summary });
+  await announceCiRunning(ctx, session._id, headSha, summary, {
+    isHead: true,
+  });
+  const checks: CiCheck[] = input.checks.map(({ name, status }) => ({
+    name,
+    status,
+  }));
+  const hash = checksHash(checks);
+  const changed =
+    ci.headSha !== headSha ||
+    ci.checksHash !== hash ||
+    ci.settledAt === undefined;
+  const settledAt = changed ? now : (ci.settledAt ?? now);
+  const repository = session.repositoryId
+    ? await ctx.db.get("repositories", session.repositoryId)
+    : null;
+  const profile = repository?.ciProfile;
+  const result = ciVerdict({
+    checks,
+    now,
+    lastChangeAt: settledAt,
+    profile: profile
+      ? {
+          checkNames: profile.checkNames,
+          required: profile.required,
+          hasCi: profile.hasCi,
+        }
+      : undefined,
+    firstSeenAt: Math.max(input.committedAt ?? 0, ci.since),
+  });
+  // Re-read: announceCiRunning may have marked the commit announced.
+  const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
+  await ctx.db.patch("sessions", session._id, {
+    ci: {
+      ...latest,
+      headSha,
+      checksHash: hash,
+      settledAt,
+      verdict: result.verdict,
+      readAt: now,
+      polledAt: now,
+    },
+  });
+  switch (result.verdict) {
+    case "passing":
+      await notifyCiOutcome(
+        ctx,
+        session._id,
+        headSha,
+        { ...summary, state: "passing" },
+        { notRun: result.notRun }
+      );
+      return "complete";
+    case "failing": {
+      await notifyCiOutcome(
+        ctx,
+        session._id,
+        headSha,
+        { ...summary, state: "failing" },
+        { failed: result.failed }
+      );
+      const done = checks.every((check) => check.status !== "running");
+      return done ? "complete" : "failing";
+    }
+    case "none":
+      return "none";
+    default:
+      return "pending";
+  }
+};
+
+/**
+ * Schedules the chain's next poll: backoff in the fast window, every 5
+ * minutes once slow (with one line on the thread) or while failing checks
+ * are still running.
+ */
+const scheduleNextPoll = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  ci: SessionCi,
+  input: {
+    failingRunning: boolean;
+    headSha?: string;
+    now: number;
+    read: boolean;
+    seq: number;
+  }
+) => {
+  const slow = input.now - ci.since >= POLL_MAX_MS;
+  const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
+  const startsSlow = slow && latest.slowSince === undefined;
+  await ctx.db.patch("sessions", session._id, {
+    ci: {
+      ...latest,
+      attempt: ci.attempt + 1,
+      polledAt: input.now,
+      ...(input.read ? { readAt: input.now } : {}),
+      ...(input.headSha ? { headSha: input.headSha } : {}),
+      ...(startsSlow ? { slowSince: input.now } : {}),
+    },
+  });
+  if (startsSlow) {
+    await noteSlowCi(ctx, session);
+  }
+  await ctx.scheduler.runAfter(
+    slow || input.failingRunning ? SLOW_INTERVAL_MS : pollDelay(ci.attempt),
+    internal.threadCiPoll.poll,
+    { sessionId: session._id, seq: input.seq }
+  );
+};
+
+/**
+ * Applies one poll result and decides what's next: `complete` (verdict
+ * passing, or failing with every check done; owner woken once), `none`
+ * (no CI), `timeout` (slow window over or branch unreadable for 15
+ * minutes; owner woken), or `continue` (next poll scheduled). Exported for
  * tests; `applyPoll` is the registered mutation.
  */
 export const applyPollResult = async (
@@ -212,13 +413,20 @@ export const applyPollResult = async (
     sessionId: Id<"sessions">;
   }
 ): Promise<PollOutcome> => {
-  const session = await ctx.db.get("sessions", input.sessionId);
-  const ci = session?.ci;
-  if (!(session && ci) || ci.seq !== input.seq || ci.state !== "polling") {
+  const isCurrent = (row: Doc<"sessions"> | null) =>
+    row?.ci?.seq === input.seq && row.ci.state === "polling";
+  const initial = await ctx.db.get("sessions", input.sessionId);
+  if (!(initial && isCurrent(initial))) {
     return "stale";
   }
   if (input.pr) {
-    await applyPrSnapshot(ctx, session, input.pr);
+    await applyPrSnapshot(ctx, initial, input.pr);
+  }
+  // The PR leaving draft restarts the poll (a new chain).
+  const session = await ctx.db.get("sessions", input.sessionId);
+  const ci = session?.ci;
+  if (!(session && ci && isCurrent(session))) {
+    return "stale";
   }
   const finish = async (state: SessionCi["state"]) => {
     const fresh = await ctx.db.get("sessions", session._id);
@@ -233,52 +441,37 @@ export const applyPollResult = async (
       });
     }
   };
-  if (input.headSha && !input.error) {
-    const summary = await replaceRuns(
-      ctx,
-      session,
-      input.headSha,
-      input.checks
-    );
-    await patchPrActivity(ctx, session, { checks: summary });
-    await announceCiRunning(ctx, session._id, input.headSha, summary, {
-      isHead: true,
+  const read = input.headSha !== undefined && !input.error;
+  let failingRunning = false;
+  if (input.headSha !== undefined && read) {
+    const outcome = await applyChecks(ctx, session, ci, {
+      checks: input.checks,
+      committedAt: input.committedAt,
+      headSha: input.headSha,
+      now: input.now,
     });
-    if (summary.total > 0 && summary.done === summary.total) {
-      await notifyCiOutcome(ctx, session._id, input.headSha, summary);
-      await finish("complete");
-      return "complete";
+    if (outcome === "complete" || outcome === "none") {
+      await finish(outcome);
+      return outcome;
     }
-    // Grace from the push (or the head commit, if later): workers commit as
-    // they go, so an older commit can reach GitHub only now.
-    const madeAt = Math.max(input.committedAt ?? 0, ci.since);
-    if (summary.total === 0 && input.now - madeAt >= NO_CHECKS_GRACE_MS) {
-      await finish("none");
-      return "none";
-    }
+    failingRunning = outcome === "failing";
   }
-  const read = Boolean(input.headSha && !input.error);
-  if (input.now - ci.since >= POLL_MAX_MS) {
+  const lastRead = read ? input.now : (ci.readAt ?? ci.since);
+  const unreadable = input.now - lastRead >= UNREADABLE_MAX_MS;
+  const elapsed = input.now - ci.since;
+  if (unreadable || elapsed >= SLOW_POLL_MAX_MS) {
     await finish("timeout");
-    await noteCiTimeout(ctx, session, !(read || ci.readAt !== undefined));
+    const fresh = (await ctx.db.get("sessions", session._id)) ?? session;
+    await timeOut(ctx, fresh, { unreadable, error: input.error });
     return "timeout";
   }
-  // Re-read: announceCiRunning may have marked the commit announced.
-  const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
-  await ctx.db.patch("sessions", session._id, {
-    ci: {
-      ...latest,
-      attempt: ci.attempt + 1,
-      polledAt: input.now,
-      ...(read ? { readAt: input.now } : {}),
-      ...(input.headSha ? { headSha: input.headSha } : {}),
-    },
+  await scheduleNextPoll(ctx, session, ci, {
+    failingRunning,
+    headSha: input.headSha,
+    now: input.now,
+    read,
+    seq: input.seq,
   });
-  await ctx.scheduler.runAfter(
-    pollDelay(ci.attempt),
-    internal.threadCiPoll.poll,
-    { sessionId: session._id, seq: input.seq }
-  );
   return "continue";
 };
 
