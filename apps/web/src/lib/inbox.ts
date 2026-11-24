@@ -4,6 +4,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type {
   InboxActor,
   InboxFilter,
+  InboxKind,
   InboxView,
 } from "@handoff/backend/convex/inboxModel";
 import { usePaginatedQuery } from "convex/react";
@@ -64,16 +65,39 @@ export const actionText = (item: InboxView): string => {
       return "assigned you this thread";
     case "connection":
       return "needs a Claude connection to run";
+    case "routine":
+      return "stopped a routine";
     default:
       return item.sessionId ? "failed" : "moved the thread to Failed";
   }
 };
 
+/** A row about a thread (every kind but `routine`). */
+export type ThreadInboxView = InboxView & {
+  kind: Exclude<InboxKind, "routine">;
+  thread: NonNullable<InboxView["thread"]>;
+};
+
+export const isThreadItem = (item: InboxView): item is ThreadInboxView =>
+  item.thread !== undefined && item.kind !== "routine";
+
+/** What the row is about: the thread key + title, or "Routine" + its name. */
+export const subjectOf = (item: InboxView): { key: string; title: string } =>
+  item.thread
+    ? { key: item.thread.key, title: item.thread.title }
+    : { key: "Routine", title: item.routine?.name ?? "" };
+
 /** The thread page, scrolled to the entry the item points at. */
-export const threadLinkOf = (item: InboxView) => ({
+export const threadLinkOf = (item: ThreadInboxView) => ({
   to: "/threads/$threadId" as const,
   params: { threadId: threadParam(item.thread.key) },
   hash: item.activityId ? `activity-${item.activityId}` : undefined,
+});
+
+/** The routine page of a `routine` row. */
+export const routineLinkOf = (routineId: string) => ({
+  to: "/routines/$routineId" as const,
+  params: { routineId },
 });
 
 export const isPendingApproval = (item: InboxView): boolean =>

@@ -1,4 +1,8 @@
-import { PlugSocketIcon, UserAdd01Icon } from "@hugeicons/core-free-icons";
+import {
+  PlugSocketIcon,
+  RepeatIcon,
+  UserAdd01Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { KeyboardEvent } from "react";
 import { useCallback } from "react";
@@ -8,7 +12,7 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { InboxView } from "#/lib/inbox.ts";
-import { actionText, actorParticipant } from "#/lib/inbox.ts";
+import { actionText, actorParticipant, subjectOf } from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
 
@@ -37,6 +41,9 @@ export const stateBadgeOf = (item: InboxView): StateBadgeInfo | null => {
   }
   if (item.kind === "failure" && item.resolvedAt !== undefined) {
     return { label: "Recovered", variant: "default" };
+  }
+  if (item.kind === "routine" && item.resolvedAt !== undefined) {
+    return { label: "Running again", variant: "default" };
   }
   return null;
 };
@@ -68,6 +75,16 @@ const KindChip = ({ item }: { item: InboxView }) => {
       />
     );
   }
+  if (item.kind === "routine") {
+    return (
+      <Icon
+        aria-label="Routine"
+        className="text-fg-3 size-3 shrink-0"
+        icon={RepeatIcon}
+        role="img"
+      />
+    );
+  }
   return null;
 };
 
@@ -89,6 +106,7 @@ export const InboxRow = ({
   const now = useNow();
   const unread = item.readAt === undefined;
   const choose = useCallback(() => onSelect(item), [item, onSelect]);
+  const subject = subjectOf(item);
 
   return (
     <button
@@ -141,10 +159,8 @@ export const InboxRow = ({
         ) : null}
         <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
           <KindChip item={item} />
-          <span className="shrink-0 font-mono text-[11px]">
-            {item.thread.key}
-          </span>
-          <span className="truncate">{item.thread.title}</span>
+          <span className="shrink-0 font-mono text-[11px]">{subject.key}</span>
+          <span className="truncate">{subject.title}</span>
           <span className="ml-auto shrink-0">
             <StateBadge item={item} />
           </span>

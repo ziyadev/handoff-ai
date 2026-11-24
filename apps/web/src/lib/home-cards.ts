@@ -7,11 +7,12 @@ import type { FunctionReturnType } from "convex/server";
 import { useMemo } from "react";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import { harnessConnectionsQuery, useHarnesses } from "#/lib/harnesses.ts";
-import type { InboxView } from "#/lib/inbox.ts";
+import type { InboxView, ThreadInboxView } from "#/lib/inbox.ts";
 import {
   actorParticipant,
   inboxCountsQuery,
   isPendingApproval,
+  isThreadItem,
   recentInboxQuery,
 } from "#/lib/inbox.ts";
 import { integrationConnectionsQuery } from "#/lib/integrations.ts";
@@ -95,7 +96,7 @@ export interface NeedsYouItem {
   time: string;
 }
 
-const kindOfItem = (item: InboxView): NeedsYouKind =>
+const kindOfItem = (item: ThreadInboxView): NeedsYouKind =>
   item.kind === "review" ? "pr" : item.kind;
 
 const textOfItem = (item: InboxView): string => {
@@ -120,7 +121,7 @@ const needsViewer = (item: InboxView): boolean => {
   return item.readAt === undefined;
 };
 
-const toNeedsYou = (item: InboxView, now: number): NeedsYouItem => {
+const toNeedsYou = (item: ThreadInboxView, now: number): NeedsYouItem => {
   const { detail } = item;
   return {
     id: item._id,
@@ -153,7 +154,9 @@ export const useNeedsYou = (): CardState<NeedsYouItem> & {
   const { data: counts } = useQuery(inboxCountsQuery);
   const items = useMemo(
     () =>
+      // Routine rows have no thread; they live in the inbox only.
       (data?.page ?? [])
+        .filter(isThreadItem)
         .filter(needsViewer)
         .map((item) => toNeedsYou(item, now)),
     [data, now]

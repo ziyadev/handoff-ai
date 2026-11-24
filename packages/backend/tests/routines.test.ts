@@ -12,6 +12,7 @@ import {
   ctx,
   db,
   errorText,
+  inbox,
   MEMBER,
   ORG,
   OWNER,
@@ -19,6 +20,7 @@ import {
   READER,
   reset,
   routineCleanup,
+  routineNotify,
   routines,
   row,
   rows,
@@ -749,5 +751,182 @@ describe("sweep and cleanup", () => {
     expect(listed.find((item) => item._id === threadId)?.source.kind).toBe(
       "routine"
     );
+  });
+});
+
+describe("inbox notifications", () => {
+  const inboxRows = (userId?: string) =>
+    rows("inboxItems").filter(
+      (item) => item.kind === "routine" && (!userId || item.userId === userId)
+    );
+
+  const failingRoutine = async () => {
+    const repositoryId = await db.insert("repositories", {
+      organizationId: ORG,
+      fullName: "acme/api",
+    });
+    const id = await createRoutine({ repositoryId });
+    await db.delete("repositories", repositoryId);
+    return id;
+  };
+
+  test("3 failed runs: only the owner hears, once, with the last error", async () => {
+    const id = await failingRoutine();
+    await fireNext(id);
+    await fireNext(id);
+    // Start errors fold into the failure count: no row per failed start.
+    expect(inboxRows()).toHaveLength(0);
+    await fireNext(id);
+    expect(routine(id).status).toBe("error");
+    expect(inboxRows()).toHaveLength(1);
+    expect(inboxRows(OWNER)[0]).toMatchObject({
+      organizationId: ORG,
+      routineId: id,
+      title: "Routine Nightly triage stopped after 3 failed runs",
+      preview: "Last error: Repository not found.",
+    });
+    expect(inboxRows(OWNER)[0]?.threadId).toBeUndefined();
+    expect(inboxRows(OWNER)[0]?.readAt).toBeUndefined();
+
+    const page = await run<{
+      page: {
+        detail: unknown;
+        kind: string;
+        routine?: { _id: string; name: string };
+        thread?: unknown;
+      }[];
+    }>(inbox.list, {
+      filter: "open",
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(page.page).toHaveLength(1);
+    expect(page.page[0]).toMatchObject({
+      kind: "routine",
+      routine: { _id: id, name: "Nightly triage" },
+      detail: { kind: "routine", status: "error", pauseReason: "failures" },
+    });
+    expect(page.page[0]?.thread).toBeUndefined();
+    const counts = await run<{ byKind: { routine: number }; open: number }>(
+      inbox.counts
+    );
+    expect(counts.byKind.routine).toBe(1);
+
+    // Resuming resolves it (and it leaves the to-do view).
+    await run(routines.setEnabled, { routineId: id, enabled: true });
+    expect(inboxRows(OWNER)[0]?.resolvedAt).toBe(Date.now());
+    expect(inboxRows(OWNER)[0]?.readAt).toBeDefined();
+  });
+
+  test("skipped runs never notify", async () => {
+    const id = await createRoutine();
+    await fireNext(id);
+    await fireNext(id);
+    await fireNext(id);
+    await fireNext(id);
+    expect(runsOf(id).filter((item) => item.status === "skipped")).toHaveLength(
+      3
+    );
+    expect(inboxRows()).toHaveLength(0);
+  });
+
+  test("schedule_invalid and owner_lost_permission tell the owner", async () => {
+    const never = await db.insert("routines", {
+      organizationId: ORG,
+      name: "Leap day",
+      prompt: "x",
+      ownerUserId: OWNER,
+      schedule: { kind: "custom", cron: "0 0 31 2 *" },
+      timezone: "UTC",
+      status: "active",
+      overlap: "skip",
+      nextRunAt: NOW,
+      consecutiveFailures: 0,
+      runCount: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await run(routines.fire, { routineId: never, scheduledFor: NOW });
+    expect(inboxRows(OWNER).map((item) => item.title)).toEqual([
+      "Routine Leap day can't compute its next run",
+    ]);
+
+    as(MEMBER);
+    const theirs = await createRoutine({ name: "Sam's sweep" });
+    state.perms[MEMBER] = READER;
+    await fireNext(theirs);
+    expect(inboxRows(MEMBER).map((item) => item.title)).toEqual([
+      "Routine Sam's sweep paused: you can no longer run it",
+    ]);
+    expect(inboxRows(ADMIN)).toHaveLength(0);
+  });
+
+  test("one open row per recipient and routine, refreshed in place", async () => {
+    const id = await createRoutine();
+    await run(routines.setEnabled, { routineId: id, enabled: false });
+    const saved = routine(id) as never;
+    await routineNotify.notifyRoutineStopped(ctx as never, saved, "failures");
+    const [first] = inboxRows(OWNER);
+    await db.patch("inboxItems", String(first?._id), { readAt: NOW });
+    setSystemTime(new Date(NOW + 60_000));
+    await routineNotify.notifyRoutineStopped(
+      ctx as never,
+      saved,
+      "failures",
+      "boom"
+    );
+    expect(inboxRows(OWNER)).toHaveLength(1);
+    expect(inboxRows(OWNER)[0]).toMatchObject({
+      preview: "Last error: boom",
+      createdAt: NOW + 60_000,
+    });
+    expect(inboxRows(OWNER)[0]?.readAt).toBeUndefined();
+    // Manual pauses are never announced.
+    expect(
+      await routineNotify.notifyRoutineStopped(ctx as never, saved, "manual")
+    ).toBe(0);
+  });
+
+  test("muted run-failure notifications arrive read", async () => {
+    await db.insert("userPreferences", {
+      userId: OWNER,
+      updatedAt: 0,
+      notifyRunFailures: false,
+    });
+    const id = await createRoutine();
+    await routineNotify.notifyRoutineStopped(
+      ctx as never,
+      routine(id) as never,
+      "schedule_invalid"
+    );
+    expect(inboxRows(OWNER)[0]?.readAt).toBe(NOW);
+  });
+
+  test("owner left: agent managers hear (not the owner, not plain members)", async () => {
+    const running = await createRoutine({ name: "Running" });
+    const paused = await createRoutine({ name: "Paused", enabled: false });
+    state.perms[OWNER] = null;
+    await routineCleanup.pauseMemberRoutines(ctx as never, ORG, OWNER);
+    expect(routine(running).pauseReason).toBe("owner_removed");
+    expect(routine(paused).pauseReason).toBe("owner_removed");
+    expect(inboxRows(ADMIN).map((item) => item.title)).toEqual([
+      "Routine Running paused: its owner left the workspace",
+    ]);
+    expect(inboxRows(MEMBER)).toHaveLength(0);
+    expect(inboxRows(OWNER)).toHaveLength(0);
+
+    // Taking it over resolves everyone's row.
+    as(ADMIN);
+    await run(routines.takeOver, { routineId: running });
+    expect(inboxRows(ADMIN)[0]?.resolvedAt).toBeDefined();
+  });
+
+  test("removing a routine deletes its rows", async () => {
+    const id = await failingRoutine();
+    await fireNext(id);
+    await fireNext(id);
+    await fireNext(id);
+    expect(inboxRows()).toHaveLength(1);
+    await run(routines.remove, { routineId: id });
+    expect(inboxRows()).toHaveLength(0);
   });
 });

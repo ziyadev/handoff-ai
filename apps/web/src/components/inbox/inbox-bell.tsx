@@ -28,7 +28,10 @@ import {
   actorParticipant,
   badgeText,
   inboxCountsQuery,
+  isThreadItem,
   recentInboxQuery,
+  routineLinkOf,
+  subjectOf,
   threadLinkOf,
 } from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
@@ -47,49 +50,70 @@ const RecentRow = ({
   const now = useNow();
   const unread = item.readAt === undefined;
   const open = useCallback(() => onOpen(item), [item, onOpen]);
-  const link = threadLinkOf(item);
+  const className = cn(
+    "hover:bg-surface-2 flex items-start gap-3 px-3.5 py-[11px]",
+    unread && "bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]"
+  );
+  const content = (
+    <>
+      <ParticipantAvatar
+        className="mt-px"
+        participant={actorParticipant(item.actor)}
+        size={22}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-sm">
+          <span className="truncate">
+            <span className="font-medium">{item.actor.name}</span>{" "}
+            <span className="text-fg-2">{actionText(item)}</span>
+          </span>
+          <span className="text-fg-3 ml-auto shrink-0 text-xs tabular-nums">
+            {formatAgoAt(item.createdAt, now)}
+          </span>
+        </div>
+        <p className="text-fg-2 line-clamp-2 text-sm">
+          <InlineMarkdown text={item.title} />
+        </p>
+        <div className="text-fg-3 mt-0.5 flex items-center gap-2 text-xs">
+          <span className="font-mono text-[11px]">{subjectOf(item).key}</span>
+          <span className="ml-auto">
+            <StateBadge item={item} />
+          </span>
+        </div>
+      </div>
+      {unread ? (
+        <span className="bg-primary mt-1.5 size-1.5 shrink-0 rounded-full">
+          <span className="sr-only">Unread</span>
+        </span>
+      ) : null}
+    </>
+  );
+  if (isThreadItem(item)) {
+    const link = threadLinkOf(item);
+    return (
+      <li className="border-divider border-t first:border-t-0">
+        <Link
+          className={className}
+          hash={link.hash}
+          onClick={open}
+          params={link.params}
+          to={link.to}
+        >
+          {content}
+        </Link>
+      </li>
+    );
+  }
+  const link = routineLinkOf(item.routine?._id ?? "");
   return (
     <li className="border-divider border-t first:border-t-0">
       <Link
-        className={cn(
-          "hover:bg-surface-2 flex items-start gap-3 px-3.5 py-[11px]",
-          unread && "bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]"
-        )}
-        hash={link.hash}
+        className={className}
         onClick={open}
         params={link.params}
         to={link.to}
       >
-        <ParticipantAvatar
-          className="mt-px"
-          participant={actorParticipant(item.actor)}
-          size={22}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="truncate">
-              <span className="font-medium">{item.actor.name}</span>{" "}
-              <span className="text-fg-2">{actionText(item)}</span>
-            </span>
-            <span className="text-fg-3 ml-auto shrink-0 text-xs tabular-nums">
-              {formatAgoAt(item.createdAt, now)}
-            </span>
-          </div>
-          <p className="text-fg-2 line-clamp-2 text-sm">
-            <InlineMarkdown text={item.title} />
-          </p>
-          <div className="text-fg-3 mt-0.5 flex items-center gap-2 text-xs">
-            <span className="font-mono text-[11px]">{item.thread.key}</span>
-            <span className="ml-auto">
-              <StateBadge item={item} />
-            </span>
-          </div>
-        </div>
-        {unread ? (
-          <span className="bg-primary mt-1.5 size-1.5 shrink-0 rounded-full">
-            <span className="sr-only">Unread</span>
-          </span>
-        ) : null}
+        {content}
       </Link>
     </li>
   );

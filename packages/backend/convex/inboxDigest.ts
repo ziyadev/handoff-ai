@@ -34,6 +34,7 @@ const KIND_LABEL: Record<InboxKind, string> = {
   failure: "Failure",
   assignment: "Assigned",
   connection: "Connect",
+  routine: "Routine",
 };
 
 /** Workspaces the user is currently a member of. */
@@ -85,12 +86,18 @@ export const sendDigestFor = async (
   }
   const lines = await Promise.all(
     items.map(async (item) => {
-      const thread = await ctx.db.get("threads", item.threadId);
+      const thread = item.threadId
+        ? await ctx.db.get("threads", item.threadId)
+        : null;
+      const routine = item.routineId
+        ? await ctx.db.get("routines", item.routineId)
+        : null;
+      const fallback = item.routineId ? "Routine" : "Thread";
       return {
         label: KIND_LABEL[item.kind],
         thread: thread
           ? `${threadKey(thread.number)} · ${thread.title}`
-          : "Thread",
+          : (routine?.name ?? fallback),
         title: item.title,
       };
     })

@@ -247,6 +247,33 @@ const connectionDetail = async (
   };
 };
 
+/** A review row's PR card: its own entry, or ("ready for review") the session's card. */
+const prCardOf = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">,
+  activity: Doc<"threadActivities"> | null
+): Promise<Doc<"threadActivities"> | null> => {
+  if (activity?.type === "pr") {
+    return activity;
+  }
+  const { threadId } = row;
+  if (!threadId) {
+    return null;
+  }
+  const cards = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "pr")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS_PER_THREAD);
+  return (
+    cards.find(
+      (item) => item.type === "pr" && item.sessionId === row.sessionId
+    ) ?? null
+  );
+};
+
 /** Detail of the kinds that point at a timeline entry or a failed session. */
 const activityDetailOf = async (
   ctx: QueryCtx,
@@ -298,21 +325,7 @@ const activityDetailOf = async (
   if (row.kind !== "review") {
     return null;
   }
-  // A "ready for review" row points at its event; find the PR card.
-  const card =
-    activity?.type === "pr"
-      ? activity
-      : (
-          await ctx.db
-            .query("threadActivities")
-            .withIndex("by_threadId_and_type_and_at", (q) =>
-              q.eq("threadId", row.threadId).eq("type", "pr")
-            )
-            .order("desc")
-            .take(MAX_APPROVALS_PER_THREAD)
-        ).find(
-          (item) => item.type === "pr" && item.sessionId === row.sessionId
-        );
+  const card = await prCardOf(ctx, row, activity);
   if (card?.type !== "pr") {
     return null;
   }
@@ -345,11 +358,49 @@ const detailOf = async (
   return await activityDetailOf(ctx, row, members);
 };
 
+/** Fields every view shares. */
+const baseView = (row: Doc<"inboxItems">) => ({
+  _id: row._id,
+  kind: row.kind,
+  title: row.title,
+  preview: row.preview,
+  createdAt: row.createdAt,
+  readAt: row.readAt,
+  archivedAt: row.archivedAt,
+  activityId: row.activityId,
+  sessionId: row.sessionId,
+});
+
+/** A `routine` row: no thread; the routine, live (null detail status once removed). */
+const routineView = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">
+): Promise<InboxView | null> => {
+  if (!row.routineId) {
+    return null;
+  }
+  const routine = await ctx.db.get("routines", row.routineId);
+  return {
+    ...baseView(row),
+    resolvedAt: row.resolvedAt,
+    routine: { _id: row.routineId, name: routine?.name ?? "Removed routine" },
+    actor: SYSTEM_ACTOR,
+    detail: {
+      kind: "routine",
+      status: routine?.status ?? null,
+      ...(routine?.pauseReason ? { pauseReason: routine.pauseReason } : {}),
+    },
+  };
+};
+
 const toView = async (
   ctx: QueryCtx,
   row: Doc<"inboxItems">,
   members: readonly MemberInfo[]
 ): Promise<InboxView | null> => {
+  if (!row.threadId) {
+    return await routineView(ctx, row);
+  }
   const viewerId = row.userId;
   const thread = await ctx.db.get("threads", row.threadId);
   if (!thread) {
@@ -360,20 +411,12 @@ const toView = async (
     detailOf(ctx, row, thread, members),
   ]);
   return {
-    _id: row._id,
-    kind: row.kind,
-    title: row.title,
-    preview: row.preview,
-    createdAt: row.createdAt,
-    readAt: row.readAt,
-    archivedAt: row.archivedAt,
+    ...baseView(row),
     resolvedAt:
       row.resolvedAt ??
       (detail?.kind === "approval" && detail.state !== "pending"
         ? (detail.resolvedAt ?? row.createdAt)
         : undefined),
-    activityId: row.activityId,
-    sessionId: row.sessionId,
     thread: {
       _id: thread._id,
       key: threadKey(thread.number),
@@ -445,6 +488,7 @@ export const counts = query({
       failure: 0,
       assignment: 0,
       connection: 0,
+      routine: 0,
     };
     const actor = await threadReader(ctx);
     if (!actor) {

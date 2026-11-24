@@ -2,6 +2,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { MAX_ROUTINES } from "./routineModel";
+import { deleteRoutineRows, notifyRoutineStopped } from "./routineNotify";
 
 // Routine cleanup when its owner leaves or the workspace is deleted
 // (docs/plans/routines.md 5). Kept out of routines.ts so workspaces.ts can
@@ -27,6 +28,7 @@ export const deleteRoutine = async (
 ): Promise<void> => {
   await cancelRoutineJob(ctx, routine);
   await ctx.db.delete("routines", routine._id);
+  await deleteRoutineRows(ctx, routine._id);
   await ctx.scheduler.runAfter(0, internal.routines.deleteRunsBatch, {
     routineId: routine._id,
   });
@@ -35,7 +37,8 @@ export const deleteRoutine = async (
 /**
  * A member left or was removed (workspaces.memberRemoved): the routines
  * they own stop (they run on that member's Claude subscription) until
- * someone with `agent:manage` takes them over.
+ * someone with `agent:manage` takes them over; those members hear about
+ * each one that was running (routineNotify.notifyRoutineStopped).
  */
 export const pauseMemberRoutines = async (
   ctx: MutationCtx,
@@ -59,6 +62,10 @@ export const pauseMemberRoutines = async (
       nextRunJobId: undefined,
       updatedAt: now,
     });
+    // Ones paused by hand weren't going to run anyway: no need to chase anyone.
+    if (routine.status !== "paused") {
+      await notifyRoutineStopped(ctx, routine, "owner_removed");
+    }
   }
 };
 

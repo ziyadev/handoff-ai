@@ -1,5 +1,9 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import {
+  routinePauseReasonValidator,
+  routineStatusValidator,
+} from "./routineModel";
 import { orchestratorIconValidator } from "./teamModel";
 
 // The inbox: one row per (recipient, thing that needs them). Rows are written
@@ -16,6 +20,8 @@ export const INBOX_KINDS = [
   "assignment",
   // A run is blocked until someone connects a harness (notifyConnectionNeeded).
   "connection",
+  // A routine stopped on its own (routineNotify.ts): no thread, `routineId` set.
+  "routine",
 ] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export const inboxKindValidator = v.union(
@@ -24,7 +30,8 @@ export const inboxKindValidator = v.union(
   v.literal("review"),
   v.literal("failure"),
   v.literal("assignment"),
-  v.literal("connection")
+  v.literal("connection"),
+  v.literal("routine")
 );
 
 /** Headline (question, message, PR title, failure reason). */
@@ -61,6 +68,7 @@ export const STANDING_KINDS: readonly InboxKind[] = [
   "approval",
   "assignment",
   "connection",
+  "routine",
 ];
 /** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
 export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
@@ -70,7 +78,10 @@ export const inboxItemFields = {
   /** Recipient (Better Auth user id). */
   userId: v.string(),
   kind: inboxKindValidator,
-  threadId: v.id("threads"),
+  /** Unset only for `routine` rows (they point at `routineId`). */
+  threadId: v.optional(v.id("threads")),
+  /** `routine` rows: the routine that stopped. */
+  routineId: v.optional(v.id("routines")),
   /** The timeline entry it points at (deep link + dedupe). */
   activityId: v.optional(v.id("threadActivities")),
   sessionId: v.optional(v.id("sessions")),
@@ -292,6 +303,13 @@ export const inboxDetailValidator = v.union(
     /** The session's error (who has no connection, and what to do). */
     reason: v.string(),
     sessionAgentKey: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("routine"),
+    /** The routine's status now; null once it was removed. */
+    status: v.union(routineStatusValidator, v.null()),
+    /** Why it is paused / in error now (unset once it runs again). */
+    pauseReason: v.optional(routinePauseReasonValidator),
   })
 );
 export type InboxDetail = Infer<typeof inboxDetailValidator>;
@@ -307,12 +325,17 @@ export const inboxViewValidator = v.object({
   resolvedAt: v.optional(v.number()),
   activityId: v.optional(v.id("threadActivities")),
   sessionId: v.optional(v.id("sessions")),
-  thread: v.object({
-    _id: v.id("threads"),
-    key: v.string(),
-    title: v.string(),
-    status: v.string(),
-  }),
+  /** Unset for `routine` rows (see `routine`). */
+  thread: v.optional(
+    v.object({
+      _id: v.id("threads"),
+      key: v.string(),
+      title: v.string(),
+      status: v.string(),
+    })
+  ),
+  /** `routine` rows: the routine (links to /routines/<id>). */
+  routine: v.optional(v.object({ _id: v.id("routines"), name: v.string() })),
   actor: actorValidator,
   detail: v.union(inboxDetailValidator, v.null()),
 });
@@ -331,6 +354,7 @@ export const inboxCountsValidator = v.object({
     failure: v.number(),
     assignment: v.number(),
     connection: v.number(),
+    routine: v.number(),
   }),
 });
 
@@ -348,6 +372,7 @@ export const NOTIFY_PREF_OF_KIND = {
   failure: "notifyRunFailures",
   assignment: "notifyAssignments",
   connection: "notifyRunFailures",
+  routine: "notifyRunFailures",
 } as const satisfies Record<InboxKind, string>;
 
 export type NotifyPrefKey = (typeof NOTIFY_PREF_OF_KIND)[InboxKind];

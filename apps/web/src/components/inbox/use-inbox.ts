@@ -129,9 +129,13 @@ export const useInbox = (
 
   const reply = useCallback(
     async (item: InboxView, body: string) => {
+      const { thread } = item;
+      if (!thread) {
+        return false;
+      }
       try {
-        await sendMessage({ threadId: item.thread._id, body });
-        toast.success(`Replied in ${item.thread.key}`);
+        await sendMessage({ threadId: thread._id, body });
+        toast.success(`Replied in ${thread.key}`);
         return true;
       } catch (error) {
         toast.error(threadErrorMessage(error, "Couldn't send the reply."));

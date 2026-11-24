@@ -105,6 +105,7 @@ import type * as retention from "../retention.js";
 import type * as roleLook from "../roleLook.js";
 import type * as routineCleanup from "../routineCleanup.js";
 import type * as routineModel from "../routineModel.js";
+import type * as routineNotify from "../routineNotify.js";
 import type * as routineSchedule from "../routineSchedule.js";
 import type * as routines from "../routines.js";
 import type * as routingModel from "../routingModel.js";
@@ -269,6 +270,7 @@ declare const fullApi: ApiFromModules<{
   roleLook: typeof roleLook;
   routineCleanup: typeof routineCleanup;
   routineModel: typeof routineModel;
+  routineNotify: typeof routineNotify;
   routineSchedule: typeof routineSchedule;
   routines: typeof routines;
   routingModel: typeof routingModel;

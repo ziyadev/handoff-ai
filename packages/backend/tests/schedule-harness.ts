@@ -100,6 +100,8 @@ const threadDispatch = await import("../convex/threadDispatch");
 const threadSummaries = await import("../convex/threadSummaries");
 export const workspaces = await import("../convex/workspaces");
 export const routineCleanup = await import("../convex/routineCleanup");
+export const routineNotify = await import("../convex/routineNotify");
+export const inbox = await import("../convex/inbox");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 const MODULES: Record<string, Record<string, unknown>> = {
@@ -123,27 +125,46 @@ export const handlerOf = (name: string): Handler => {
   return registered._handler;
 };
 
+/** Each member has their own dynamic role carrying `state.perms[userId]`. */
+const roleOf = (userId: string) => `role_${userId}`;
+
+const roles = () =>
+  Object.entries(state.perms)
+    .filter(([, perms]) => perms !== null)
+    .map(([userId, perms]) => ({
+      id: roleOf(userId),
+      role: roleOf(userId),
+      permission: JSON.stringify(perms),
+    }));
+
 const listMembers = () =>
   Object.entries(state.perms)
     .filter(([, perms]) => perms !== null)
     .map(([userId], index) => ({
       memberId: `m_${userId}`,
       userId,
-      role: "member",
+      role: roleOf(userId),
       createdAt: index,
       name: NAMES[userId] ?? userId,
       email: `${userId}@example.com`,
       image: null,
     }));
 
-const memberAccess = (userId: string) => {
-  const perms = permsOf(userId);
-  return perms
-    ? {
-        role: "custom",
-        dynamicRoles: [{ role: "custom", permission: JSON.stringify(perms) }],
-      }
-    : null;
+const memberAccess = (userId: string) =>
+  permsOf(userId) ? { role: roleOf(userId), dynamicRoles: roles() } : null;
+
+const REFERENCE_PATH = Symbol.for("toReferencePath");
+/** A function reference's name (component references carry a path). */
+const refName = (ref: unknown): string => {
+  const path: unknown = Reflect.get(ref as object, REFERENCE_PATH);
+  if (typeof path === "string") {
+    return path;
+  }
+  try {
+    return getFunctionName(ref as never);
+  } catch {
+    return "";
+  }
 };
 
 export let db: FakeDb;
@@ -160,7 +181,9 @@ const callRef = (ref: unknown, args: unknown) => {
   }
   const keys = Object.keys(record).sort().join(",");
   if (keys === "organizationId") {
-    return Promise.resolve(listMembers());
+    return Promise.resolve(
+      refName(ref).endsWith("listRoles") ? roles() : listMembers()
+    );
   }
   if (keys === "organizationId,userId") {
     return Promise.resolve(memberAccess(String(record.userId)));

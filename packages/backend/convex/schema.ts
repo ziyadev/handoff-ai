@@ -279,6 +279,8 @@ export default defineSchema({
       "archivedAt",
     ])
     .index("by_userId_and_activityId", ["userId", "activityId"])
+    // A routine's rows (routineNotify.ts: refresh, resolve, delete).
+    .index("by_routineId_and_userId", ["routineId", "userId"])
     .index("by_activityId", ["activityId"])
     .index("by_threadId_and_kind_and_resolvedAt", [
       "threadId",

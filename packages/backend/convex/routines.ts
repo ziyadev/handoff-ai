@@ -32,6 +32,7 @@ import {
   routineRunTriggerValidator,
   SWEEP_GRACE_MS,
 } from "./routineModel";
+import { notifyRoutineStopped, resolveRoutineRows } from "./routineNotify";
 import type { RoutineSchedule } from "./routineSchedule";
 import {
   isTimeZone,
@@ -728,6 +729,7 @@ const resume = async (ctx: MutationCtx, routine: Doc<"routines">) => {
     ...(await scheduleNext(ctx, routine, now)),
     updatedAt: now,
   });
+  await resolveRoutineRows(ctx, routine._id);
 };
 
 /**
@@ -771,6 +773,8 @@ export const takeOver = mutation({
       ownerUserId: actor.userId,
       updatedAt: Date.now(),
     });
+    // Someone took it over: "owner left" / "can no longer run it" rows are done.
+    await resolveRoutineRows(ctx, routine._id);
     return null;
   },
 });
@@ -940,7 +944,10 @@ const recordEndedRun = async (
   });
 };
 
-/** Puts a routine in `error` after FAILURE_LIMIT failed runs in a row. */
+/**
+ * Puts a routine in `error` after FAILURE_LIMIT failed runs in a row and
+ * tells its owner (with the latest run error, if any).
+ */
 const failOut = async (
   ctx: MutationCtx,
   routine: Doc<"routines">,
@@ -954,6 +961,14 @@ const failOut = async (
     ...STOPPED,
     updatedAt: Date.now(),
   });
+  const lastFailed = await ctx.db
+    .query("routineRuns")
+    .withIndex("by_routineId_and_status", (q) =>
+      q.eq("routineId", routine._id).eq("status", "failed")
+    )
+    .order("desc")
+    .first();
+  await notifyRoutineStopped(ctx, routine, "failures", lastFailed?.error);
 };
 
 /**
@@ -980,6 +995,7 @@ const fireRoutine = async (
       ...STOPPED,
       updatedAt: Date.now(),
     });
+    await notifyRoutineStopped(ctx, routine, pauseReason);
     return;
   }
   const { failures, open } = await settleRuns(ctx, routine);
@@ -998,6 +1014,7 @@ const fireRoutine = async (
     ...(next.status === undefined ? {} : { updatedAt: Date.now() }),
   });
   if (next.status === "error") {
+    await notifyRoutineStopped(ctx, routine, "schedule_invalid");
     return;
   }
   const [newestOpen] = open;

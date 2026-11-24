@@ -184,6 +184,19 @@ fireScheduledStart({ threadId, at })      // internal; the move runs in startOnS
 - Robustness (review fixes): when the schedule yields no next run (create, edit, resume or a fire) the routine goes to `error` / `schedule_invalid` instead of staying active with nothing scheduled. Settling reads `started` runs newest first (MAX_SETTLE_RUNS = 20). With overlap `allow`, a fire is skipped (`too_many_open`) while MAX_OPEN_RUNS = 3 runs are open; skips never count as failures. Failed runs in a row are recounted each fire from failed runs fired after max(`failuresResetAt`, newest succeeded run). Editing the schedule while a fire is due (`nextRunAt <= now`) keeps that fire, which then computes the next slot from the new schedule. Resume doesn't re-check the stored schedule's min gap. A scheduled start whose move throws is rolled back in its subtransaction; the schedule is cleared and "Handoff couldn't start the thread on schedule: ..." is posted.
 - Error messages are `ConvexError({ code, message })` like thread errors (`invalid`, `forbidden`, `not_found`, `limit`, `rate_limited`).
 
+### Inbox notifications (routineNotify.ts)
+
+- Inbox kind `routine` (a STANDING kind, governed by the `notifyRunFailures` toggle). Its rows have no `threadId`; they carry `routineId`. `inboxItems` gains `threadId?` (now optional), `routineId?` and the index `by_routineId_and_userId`.
+- `inbox.list` view: for `routine` rows `thread` is unset and `routine: { _id, name }` is set. `detail` is `{ kind: "routine", status: RoutineStatus | null (null once removed), pauseReason? }` and the actor is the system ("Handoff"). `inbox.counts.byKind` gains `routine`.
+- Who hears (one open row per recipient and routine, refreshed in place and unread again):
+  - `failures` (3 failed runs in a row, start errors included): the owner. Title "Routine <name> stopped after 3 failed runs", preview "Last error: ...".
+  - `schedule_invalid` (from a fire): the owner. "Routine <name> can't compute its next run".
+  - `owner_lost_permission` (from a fire): the owner. "Routine <name> paused: you can no longer run it".
+  - `owner_removed` (member removal, for routines that were active or errored): members with `agent:manage`, workspace owners first, at most 10, never the departed owner. "Routine <name> paused: its owner left the workspace".
+- Never notified: manual pauses, skipped runs, and a single failed start (it only counts toward `failures`). Create, edit or resume landing in `schedule_invalid` isn't announced either, because the owner is the one acting.
+- Resume and take over resolve the routine's rows (resolved implies read). Removing the routine deletes them.
+- Web: kind label "stopped a routine", a repeat icon, links to `/routines/$routineId`, and the preview body shows Stopped / Paused / Running again / Removed. Home "Needs you" skips routine rows.
+
 ## 6. UI (follow DESIGN.md)
 
 **Routines (web package B)**

@@ -6,6 +6,7 @@ import {
   LinkSquare02Icon,
   Mail01Icon,
   PlugSocketIcon,
+  RepeatIcon,
   Tick02Icon,
   Unarchive03Icon,
 } from "@hugeicons/core-free-icons";
@@ -28,7 +29,14 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type { InboxView } from "#/lib/inbox.ts";
-import { actionText, actorParticipant, threadLinkOf } from "#/lib/inbox.ts";
+import {
+  actionText,
+  actorParticipant,
+  isThreadItem,
+  routineLinkOf,
+  subjectOf,
+  threadLinkOf,
+} from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
 import { formatAgoAt, threadParam } from "#/lib/threads.ts";
 
@@ -173,11 +181,11 @@ const MentionBody = ({ item, detail, inbox }: BodyProps<Detail<"mention">>) => {
         onSubmit={submit}
       >
         <textarea
-          aria-label={`Reply in ${item.thread.key}`}
+          aria-label={`Reply in ${subjectOf(item).key}`}
           className="placeholder:text-fg-3 min-h-12 w-full resize-none bg-transparent text-base leading-[1.55] outline-none"
           onChange={change}
           onKeyDown={keyDown}
-          placeholder={`Reply in ${item.thread.key}…`}
+          placeholder={`Reply in ${subjectOf(item).key}…`}
           value={draft}
         />
         <div className="flex items-center justify-end gap-2">
@@ -256,7 +264,7 @@ const FailureBody = ({
         {detail.tail}
       </pre>
     ) : null}
-    {detail.sessionAgentKey ? (
+    {detail.sessionAgentKey && item.thread ? (
       <div className="flex flex-wrap gap-1.5">
         <Button asChild variant="secondary">
           <Link
@@ -324,6 +332,57 @@ const ConnectionBody = ({
   </>
 );
 
+/** The routine's state now, under a `routine` row. */
+const routineBadge = (
+  item: InboxView,
+  detail: Detail<"routine">
+): { label: string; variant: "red" | "amber" | "default" } => {
+  if (detail.status === null) {
+    return { label: "Removed", variant: "default" };
+  }
+  if (item.resolvedAt !== undefined || detail.status === "active") {
+    return { label: "Running again", variant: "default" };
+  }
+  return detail.status === "error"
+    ? { label: "Stopped", variant: "red" }
+    : { label: "Paused", variant: "amber" };
+};
+
+const RoutineBody = ({
+  item,
+  detail,
+}: {
+  detail: Detail<"routine">;
+  item: InboxView;
+}) => {
+  const badge = routineBadge(item, detail);
+  return (
+    <>
+      <div className="flex items-start gap-2">
+        <Badge variant={badge.variant}>{badge.label}</Badge>
+        <p className="text-base font-medium">
+          <InlineMarkdown text={item.title} />
+        </p>
+      </div>
+      {item.preview ? (
+        <p className="text-fg-2 text-base leading-[1.55]">
+          <InlineMarkdown text={item.preview} />
+        </p>
+      ) : null}
+      {item.routine && detail.status !== null ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Button asChild>
+            <Link {...routineLinkOf(item.routine._id)}>
+              <Icon icon={RepeatIcon} />
+              Open routine
+            </Link>
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+};
+
 /** The row's own text, when its timeline entry is gone. */
 const FallbackBody = ({ item }: { item: InboxView }) => (
   <>
@@ -361,9 +420,69 @@ const KindBody = ({
       return <AssignmentBody detail={detail} item={item} />;
     case "connection":
       return <ConnectionBody detail={detail} item={item} />;
+    case "routine":
+      return <RoutineBody detail={detail} item={item} />;
     default:
       return <FallbackBody item={item} />;
   }
+};
+
+const SUBJECT_LINK_CLASS =
+  "text-fg-2 hover:text-foreground flex min-w-0 items-center gap-2 text-sm";
+
+/** The thread (key + title) or routine the row is about, as a link. */
+const SubjectLink = ({ item }: { item: InboxView }) => {
+  const subject = subjectOf(item);
+  const label = (
+    <>
+      <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+        {subject.key}
+      </span>
+      <span className="truncate">{subject.title}</span>
+    </>
+  );
+  if (isThreadItem(item)) {
+    const link = threadLinkOf(item);
+    return (
+      <ThreadLink
+        className={SUBJECT_LINK_CLASS}
+        hash={link.hash}
+        threadId={link.params.threadId}
+      >
+        {label}
+      </ThreadLink>
+    );
+  }
+  if (!item.routine) {
+    return <span className={SUBJECT_LINK_CLASS}>{label}</span>;
+  }
+  return (
+    <Link className={SUBJECT_LINK_CLASS} {...routineLinkOf(item.routine._id)}>
+      {label}
+    </Link>
+  );
+};
+
+/** "Open thread" / "Open routine" in the preview header. */
+const OpenSubjectButton = ({ item }: { item: InboxView }) => {
+  if (isThreadItem(item)) {
+    const link = threadLinkOf(item);
+    return (
+      <Button asChild size="sm" variant="secondary">
+        <ThreadLink hash={link.hash} threadId={link.params.threadId}>
+          Open thread
+        </ThreadLink>
+      </Button>
+    );
+  }
+  if (!item.routine) {
+    return null;
+  }
+  return (
+    <Button asChild size="sm" variant="secondary">
+      <Link {...routineLinkOf(item.routine._id)}>Open routine</Link>
+    </Button>
+  );
 };
 
 /** Right pane on desktop, inline under the selected row on phones. */
@@ -381,22 +500,12 @@ export const InboxPreview = ({
     () => (item.archivedAt === undefined ? archive(item) : unarchive(item)),
     [archive, item, unarchive]
   );
-  const link = threadLinkOf(item);
   const archived = item.archivedAt !== undefined;
 
   return (
     <article className="animate-rise-in flex flex-col gap-3.5">
       <header className="flex flex-wrap items-center gap-2">
-        <ThreadLink
-          className="text-fg-2 hover:text-foreground flex min-w-0 items-center gap-2 text-sm"
-          hash={link.hash}
-          threadId={link.params.threadId}
-        >
-          <span className="text-fg-3 shrink-0 font-mono text-[11px]">
-            {item.thread.key}
-          </span>
-          <span className="truncate">{item.thread.title}</span>
-        </ThreadLink>
+        <SubjectLink item={item} />
         <div className="ml-auto flex gap-1">
           {archived ? null : (
             <Button
@@ -422,11 +531,7 @@ export const InboxPreview = ({
               <Icon icon={ArchiveIcon} />
             )}
           </Button>
-          <Button asChild size="sm" variant="secondary">
-            <ThreadLink hash={link.hash} threadId={link.params.threadId}>
-              Open thread
-            </ThreadLink>
-          </Button>
+          <OpenSubjectButton item={item} />
         </div>
       </header>
       <div className="flex items-center gap-2.5">
