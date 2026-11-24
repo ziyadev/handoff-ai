@@ -165,7 +165,7 @@ export class GithubApiError extends Error {
   }
 }
 
-const githubFetch = async (
+export const githubFetch = async (
   path: string,
   token: string,
   init: { method?: string; body?: unknown } = {}
@@ -475,7 +475,7 @@ const parsePullRequest = (raw: unknown): GithubPullRequest | null => {
   };
 };
 
-const repoPath = (fullName: string) =>
+export const repoPath = (fullName: string) =>
   fullName
     .split("/")
     .map((part) => encodeURIComponent(part))

@@ -486,6 +486,10 @@ const checkDelegation = async (
 export const delegateWork = async (
   ctx: MutationCtx,
   input: {
+    /** Ref the new work branch starts from (not available yet). */
+    base?: string;
+    /** Continue another session's branch (not available yet). */
+    continueBranch?: boolean;
     delegatedByKey?: string;
     repositoryId?: Id<"repositories">;
     roleSlug: string;
@@ -494,6 +498,13 @@ export const delegateWork = async (
     threadId: Id<"threads">;
   }
 ): Promise<Delegated> => {
+  if (input.base !== undefined || input.continueBranch !== undefined) {
+    // Implemented by workstream C2 (sessionGit.ts).
+    throw threadError(
+      "invalid",
+      "delegate refused, nothing was started: base and continue_branch are not available yet."
+    );
+  }
   const thread = await requireThreadDoc(ctx, input.threadId);
   const { fromKey, repository, role, run, task } = await checkDelegation(
     ctx,
@@ -669,6 +680,10 @@ export const delegate = internalMutation({
     delegatedByKey: v.optional(v.string()),
     /** Plan items this task covers (threadTodos.linkTodos). */
     todoIds: v.optional(v.array(v.string())),
+    /** Ref the new work branch starts from (not available yet). */
+    base: v.optional(v.string()),
+    /** Continue another session's branch (not available yet). */
+    continueBranch: v.optional(v.boolean()),
   },
   returns: v.object({
     agentKey: v.string(),

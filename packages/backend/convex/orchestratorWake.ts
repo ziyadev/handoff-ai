@@ -782,6 +782,45 @@ export const endTurn = async (
   return "idle";
 };
 
+/**
+ * Starts the owner's turn when events are waiting and nothing else will:
+ * no turn running (or the running one is stale), no hold pending, and at
+ * least one startable unconsumed event. Returns whether a turn started.
+ * For callers that queued events without a wake (e.g. a sweep).
+ */
+export const kickPendingTurn = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey?: string
+): Promise<boolean> => {
+  const owner = await loadOwner(ctx, threadId, agentKey);
+  if (!owner) {
+    return false;
+  }
+  const { state } = owner;
+  const stale = isStaleState(state, Date.now());
+  if (state.running && !stale) {
+    return false;
+  }
+  if (state.heldSince !== undefined) {
+    return false;
+  }
+  const pending = await pendingEventsQuery(
+    ctx,
+    owner.thread._id,
+    ownerKey(owner),
+    MAX_PENDING_EVENTS + 1
+  );
+  if ((await startableEvents(ctx, owner, pending)).length === 0) {
+    return false;
+  }
+  if (stale) {
+    await clearLive(ctx, owner);
+  }
+  await startTurn(ctx, owner, pending.length);
+  return true;
+};
+
 /** Watchdog: a turn still running STALE_TURN_MS after it started is replaced. */
 export const recover = internalMutation({
   args: {

@@ -33,6 +33,13 @@ export const RECENT_MESSAGES = 20;
 export const HISTORY_CHAR_BUDGET = 40_000;
 /** One tool-call input or tool result as replayed. */
 export const HISTORY_PART_MAX = 3000;
+/** Per-tool overrides of HISTORY_PART_MAX (tool name -> max chars). */
+export const HISTORY_PART_MAX_BY_TOOL: Readonly<Record<string, number>> = {};
+
+/** The replay clip for one tool's call input / result. */
+export const historyPartMax = (toolName: string | undefined): number =>
+  (toolName === undefined ? undefined : HISTORY_PART_MAX_BY_TOOL[toolName]) ??
+  HISTORY_PART_MAX;
 /** Longest string the model may pass in a tool input field. */
 export const TOOL_INPUT_STRING_MAX = 4000;
 /**
@@ -210,7 +217,9 @@ const sanitizePart = (part: unknown, options: SanitizeOptions): unknown => {
   if (!isRecord(part)) {
     return part;
   }
-  const max = options.partMax ?? HISTORY_PART_MAX;
+  const partToolName =
+    typeof part.toolName === "string" ? part.toolName : undefined;
+  const max = options.partMax ?? historyPartMax(partToolName);
   let next: Loose = part;
   if (part.type === "tool-call") {
     next = { ...next, input: clipJsonValue(part.input, max) };

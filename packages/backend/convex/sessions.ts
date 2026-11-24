@@ -789,11 +789,16 @@ const requireReopenable = async (
  * conversation): `waiting`, end fields cleared, the agent active again,
  * a timeline event. Returns the reopened document.
  */
-const reopenSession = async (
+/** Who reopens a session: a member, or the system (e.g. PR feedback). */
+export type ReopenActor =
+  | { kind: "user"; userId: string }
+  | { kind: "system"; label: string };
+
+export const reopenSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   thread: Doc<"threads">,
-  actorUserId: string
+  actor: ReopenActor
 ): Promise<Doc<"sessions">> => {
   await requireReopenable(ctx, session);
   const wasBlocked = isBlockedSession(session);
@@ -823,7 +828,7 @@ const reopenSession = async (
     await setAgentStatus(ctx, agent, "working", RESTARTING_ACTIVITY);
   }
   await postEvent(ctx, thread, {
-    actorId: userKey(actorUserId),
+    ...(actor.kind === "user" ? { actorId: userKey(actor.userId) } : {}),
     kind: "status",
     text: `restarted @${session.agentKey}'s session`,
   });
@@ -853,7 +858,10 @@ export const resume = mutation({
     }
     if (isTerminalSession(session.state)) {
       await setActingUser(ctx, thread, actor.userId);
-      await reopenSession(ctx, session, thread, actor.userId);
+      await reopenSession(ctx, session, thread, {
+        kind: "user",
+        userId: actor.userId,
+      });
       await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
         sessionId: session._id,
       });
@@ -1768,7 +1776,10 @@ export const startRemoteControl = mutation({
     // Finished / failed: reopened here; the runtime reopens it and starts
     // Remote Control in one go (a fresh conversation if none was kept).
     if (isTerminalSession(session.state)) {
-      session = await reopenSession(ctx, session, thread, actor.userId);
+      session = await reopenSession(ctx, session, thread, {
+        kind: "user",
+        userId: actor.userId,
+      });
     }
     const now = Date.now();
     const tookOver = session.driver.kind === "agent";

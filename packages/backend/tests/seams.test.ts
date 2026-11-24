@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import type { Doc } from "../convex/_generated/dataModel";
+import { getFunctionName } from "convex/server";
+import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../convex/_generated/server";
 import { ciVerdict } from "../convex/ciRules";
 import { buildCiTools } from "../convex/orchestratorCiTools";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
 import { buildReviewTools } from "../convex/orchestratorReviewTools";
+import { kickPendingTurn } from "../convex/orchestratorWake";
 import { secretsForRole } from "../convex/repoSecretScope";
 import { originalRequestFor } from "../convex/sessionBrief";
 import { admit, onUsageLimit, release } from "../convex/sessionCapacity";
 import { runRepoFor } from "../convex/sessionGit";
+import { delegateWork } from "../convex/threadOps";
 import { fenceUntrusted } from "../convex/untrusted";
 import { FakeDb } from "./fake-db";
 
@@ -153,5 +156,71 @@ describe("orchestrator tool builders", () => {
     expect(buildReviewTools(ctx, bridge)).toEqual({});
     expect(buildGitTools(ctx, bridge)).toEqual({});
     expect(buildInspectTools(ctx, bridge)).toEqual({});
+  });
+});
+
+describe("threadOps.delegateWork", () => {
+  test("base and continue_branch are refused and start nothing", async () => {
+    const db = new FakeDb();
+    const threadId = (await db.insert("threads", {
+      organizationId: "org_1",
+      number: 1,
+    })) as Id<"threads">;
+    const ctx = { db } as unknown as MutationCtx;
+    const input = { threadId, roleSlug: "fixer", task: "Fix it" };
+    await expect(
+      delegateWork(ctx, { ...input, base: "release/1.2" })
+    ).rejects.toThrow();
+    await expect(
+      delegateWork(ctx, { ...input, continueBranch: true })
+    ).rejects.toThrow();
+    expect(db.rows("sessions")).toEqual([]);
+  });
+});
+
+describe("orchestratorWake.kickPendingTurn", () => {
+  const setup = async () => {
+    const db = new FakeDb();
+    const scheduled: string[] = [];
+    const threadId = (await db.insert("threads", {
+      organizationId: "org_1",
+      number: 7,
+      status: "progress",
+      orchestrator: { running: false, pendingWakes: 0 },
+    })) as Id<"threads">;
+    const ctx = {
+      db,
+      scheduler: {
+        runAfter: (_ms: number, ref: unknown) => {
+          scheduled.push(getFunctionName(ref as never));
+          return Promise.resolve("job");
+        },
+      },
+    } as unknown as MutationCtx;
+    return { ctx, db, scheduled, threadId };
+  };
+
+  test("does nothing with no pending events", async () => {
+    const { ctx, scheduled, threadId } = await setup();
+    expect(await kickPendingTurn(ctx, threadId)).toBe(false);
+    expect(scheduled).toEqual([]);
+  });
+
+  test("starts a turn for one unconsumed event when none is running", async () => {
+    const { ctx, db, scheduled, threadId } = await setup();
+    await db.insert("orchestratorEvents", {
+      organizationId: "org_1",
+      threadId,
+      kind: "worker-finished",
+      text: "done",
+      at: Date.now(),
+    });
+    expect(await kickPendingTurn(ctx, threadId)).toBe(true);
+    expect(scheduled).toContain("orchestratorRuntime:turn");
+    const thread = await db.get("threads", threadId);
+    expect(thread?.orchestrator).toMatchObject({
+      running: true,
+      pendingWakes: 1,
+    });
   });
 });

@@ -718,7 +718,8 @@ export const createManualThread = async (
     text: `${author.name} opened ${key} "${title}"${brief ? `: ${brief}` : "."}${attachmentNote(attached)}`,
     payload: {
       userId: actor.userId,
-      ...(briefId && attached.length > 0 ? { activityId: briefId } : {}),
+      // The brief message (its attachments, if any, go into the turn prompt).
+      ...(briefId ? { activityId: briefId } : {}),
     },
   });
   return { threadId: thread._id, key };

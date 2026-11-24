@@ -101,6 +101,8 @@ export const orchestratorToolSchemas = {
       .describe(
         'Plan items this task covers, e.g. ["t2"]. They are marked in_progress and assigned to the worker.'
       ),
+    base: z.string().optional().describe("Not available yet."),
+    continue_branch: z.boolean().optional().describe("Not available yet."),
   }),
   update_role: z.object({
     role: z.string().min(1).describe("Role slug from your context."),
@@ -721,7 +723,15 @@ export const orchestratorToolHandlers: {
   delegate: async (
     ctx,
     scope,
-    { role, summary, task, repository, todoIds }
+    {
+      role,
+      summary,
+      task,
+      repository,
+      todoIds,
+      base,
+      continue_branch: continueBranch,
+    }
   ) => {
     const gate: DelegateGate | null = await ctx.runQuery(
       internal.orchestratorContext.delegateGate,
@@ -760,6 +770,8 @@ export const orchestratorToolHandlers: {
       delegatedByKey: scope.agentKey,
       // The plan is the lead's: a specialist's delegations don't touch it.
       todoIds: scope.agentKey === undefined ? todoIds : undefined,
+      base,
+      continueBranch,
     });
     await consume(ctx, gate.approvalId, needsApproval);
     scope.turn.actions.push(delegateNote(result));
