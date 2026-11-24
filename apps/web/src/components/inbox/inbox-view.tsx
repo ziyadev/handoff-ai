@@ -1,6 +1,6 @@
 import { InboxIcon, TickDouble01Icon } from "@hugeicons/core-free-icons";
 import type { KeyboardEvent } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { InboxPreview } from "#/components/inbox/inbox-preview.tsx";
 import { InboxRow, InboxRowsSkeleton } from "#/components/inbox/inbox-row.tsx";
@@ -16,8 +16,8 @@ import { INBOX_PAGE_SIZE } from "#/lib/inbox.ts";
 const FILTERS: { label: string; value: InboxFilter }[] = [
   { value: "open", label: "Open" },
   { value: "approvals", label: "Approvals" },
+  { value: "requests", label: "Requests" },
   { value: "mentions", label: "Mentions" },
-  { value: "reviews", label: "Reviews" },
   { value: "failures", label: "Failed" },
   { value: "read", label: "Read" },
   { value: "archived", label: "Archived" },
@@ -28,11 +28,11 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
   open: {
     title: "You're all caught up",
     description:
-      "Nothing needs you right now. New approvals, mentions, PRs to review and failed runs land here.",
+      "Nothing needs you right now. Approvals, questions agents ask you, mentions and assignments land here.",
   },
   unread: {
     title: "Nothing unread",
-    description: "New approvals, mentions, reviews and failures land here.",
+    description: "New approvals, requests, mentions and assignments land here.",
   },
   approvals: {
     title: "No open approvals",
@@ -42,9 +42,14 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
     title: "No unread mentions",
     description: "Messages that @mention you in a thread show up here.",
   },
+  requests: {
+    title: "No open requests",
+    description:
+      "When an agent can't go on without your input, it asks you here.",
+  },
   reviews: {
     title: "No PRs to review",
-    description: "PRs opened or marked ready on your threads show up here.",
+    description: "Older PR notifications show up here.",
   },
   failures: {
     title: "No failures",
@@ -61,7 +66,7 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
   all: {
     title: "Your inbox is empty",
     description:
-      "Approvals, mentions, PRs to review and failed runs will show up here.",
+      "Approvals, requests from agents, mentions and assignments will show up here.",
   },
 };
 
@@ -135,10 +140,57 @@ const tabCount = (
     open: counts.open,
     approvals: counts.byKind.approval,
     mentions: counts.byKind.mention,
-    reviews: counts.byKind.review,
+    requests: counts.byKind.request,
     failures: counts.byKind.failure,
   };
   return byFilter[filter] || undefined;
+};
+
+/** Gap kept between the active tab and the strip's edge when scrolling to it. */
+const TAB_SCROLL_PAD = 24;
+
+/**
+ * Keeps the active filter tab visible in the horizontally scrolling strip
+ * (narrow screens) and flags `data-more-start` / `data-more-end` on the
+ * wrapper while tabs are cut off, so the strip fades out at that edge instead
+ * of ending in a clipped label beside the action.
+ */
+const useTabStrip = (filter: InboxFilter) => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const wrapper = ref.current;
+    const strip = wrapper?.querySelector<HTMLElement>("[role=radiogroup]");
+    if (!(wrapper && strip)) {
+      return;
+    }
+    const sync = () => {
+      const end = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+      wrapper.toggleAttribute("data-more-start", strip.scrollLeft > 1);
+      wrapper.toggleAttribute("data-more-end", end);
+    };
+    const active =
+      strip.children[FILTERS.findIndex((option) => option.value === filter)];
+    if (active) {
+      const box = strip.getBoundingClientRect();
+      const tab = active.getBoundingClientRect();
+      if (tab.right > box.right - TAB_SCROLL_PAD) {
+        strip.scrollLeft += tab.right - box.right + TAB_SCROLL_PAD;
+      } else if (tab.left < box.left) {
+        strip.scrollLeft -= box.left - tab.left;
+      }
+    }
+    sync();
+    strip.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(strip);
+    return () => {
+      strip.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  }, [filter]);
+
+  return ref;
 };
 
 interface InboxViewProps {
@@ -148,6 +200,7 @@ interface InboxViewProps {
 
 export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
   const inbox = useInbox(filter, onFilterChange);
+  const tabStrip = useTabStrip(filter);
   const { changeFilter, counts, items, status, loadMore } = inbox;
   const more = useCallback(() => loadMore(INBOX_PAGE_SIZE), [loadMore]);
   const showOpen = useCallback(() => changeFilter("open"), [changeFilter]);
@@ -159,60 +212,71 @@ export const InboxView = ({ filter, onFilterChange }: InboxViewProps) => {
   const loading = status === "LoadingFirstPage";
   const shown = inbox.selected ?? items[0] ?? null;
 
+  let list = (
+    <>
+      <InboxList inbox={inbox} />
+      {status === "CanLoadMore" || status === "LoadingMore" ? (
+        <div className="border-divider border-t p-2">
+          <Button
+            className="w-full"
+            disabled={status === "LoadingMore"}
+            onClick={more}
+            size="sm"
+            variant="ghost"
+          >
+            {status === "LoadingMore" ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+  if (loading) {
+    list = <InboxRowsSkeleton />;
+  }
+
+  // Desktop: list and preview run flush from the tab row to the bottom of the
+  // window and scroll on their own. Below `nav` it stays a bordered card with
+  // the selected item's preview inline.
   let body = (
-    <div className="nav:grid nav:grid-cols-[minmax(0,380px)_minmax(0,1fr)] overflow-hidden rounded-xl border">
-      <div className="nav:max-h-[calc(100dvh-220px)] nav:overflow-y-auto nav:border-r bg-background scrollbar-none">
-        <InboxList inbox={inbox} />
-        {status === "CanLoadMore" || status === "LoadingMore" ? (
-          <div className="border-divider border-t p-2">
-            <Button
-              className="w-full"
-              disabled={status === "LoadingMore"}
-              onClick={more}
-              size="sm"
-              variant="ghost"
-            >
-              {status === "LoadingMore" ? "Loading…" : "Load more"}
-            </Button>
-          </div>
-        ) : null}
+    <div className="nav:grid nav:grid-cols-[minmax(0,380px)_minmax(0,1fr)] nav:min-h-0 nav:flex-1 max-nav:mx-4 max-nav:mt-3 max-nav:overflow-hidden max-nav:rounded-xl max-nav:border">
+      <div className="nav:min-h-0 nav:overflow-y-auto nav:border-r bg-background scrollbar-none">
+        {list}
       </div>
-      <div className="max-nav:hidden nav:max-h-[calc(100dvh-220px)] overflow-y-auto px-6 py-5">
-        {shown ? <InboxPreview inbox={inbox} item={shown} /> : null}
+      <div className="max-nav:hidden nav:min-h-0 overflow-y-auto px-8 py-6">
+        {shown && !loading ? <InboxPreview inbox={inbox} item={shown} /> : null}
       </div>
     </div>
   );
-  if (loading) {
+  if (!loading && items.length === 0) {
     body = (
-      <div className="overflow-hidden rounded-xl border">
-        <InboxRowsSkeleton />
+      <div className="nav:min-h-0 nav:flex-1 flex flex-col items-center justify-center overflow-y-auto">
+        <EmptyState
+          description={emptyCopy[filter].description}
+          icon={InboxIcon}
+          title={emptyCopy[filter].title}
+        >
+          {filter === "open" ? null : (
+            <Button
+              onClick={showOpen}
+              size="sm"
+              type="button"
+              variant="secondary"
+            >
+              Back to open items
+            </Button>
+          )}
+        </EmptyState>
       </div>
-    );
-  } else if (items.length === 0) {
-    body = (
-      <EmptyState
-        description={emptyCopy[filter].description}
-        icon={InboxIcon}
-        title={emptyCopy[filter].title}
-      >
-        {filter === "open" ? null : (
-          <Button
-            onClick={showOpen}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            Back to open items
-          </Button>
-        )}
-      </EmptyState>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1">
+    <div className="nav:min-h-0 nav:flex-1 flex flex-col">
+      <div className="max-nav:px-4 flex shrink-0 items-end gap-2 border-b px-6 [&_[role=radiogroup]]:border-b-0">
+        <div
+          className="-ml-2.5 min-w-0 flex-1 data-more-end:[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)] data-more-start:[mask-image:linear-gradient(to_right,transparent,black_32px)] data-more-start:data-more-end:[mask-image:linear-gradient(to_right,transparent,black_32px,black_calc(100%-32px),transparent)]"
+          ref={tabStrip}
+        >
           <FilterTabs
             label="Inbox filter"
             onChange={changeFilter}

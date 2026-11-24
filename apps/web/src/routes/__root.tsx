@@ -125,7 +125,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       <head>
         {/* The theme preset's `--app-bg`: the init script and
             lib/appearance.ts update it to the active theme and mode. */}
-        <meta content="#f5f7f9" name="theme-color" suppressHydrationWarning />
+        <meta content="#fbfaf8" name="theme-color" suppressHydrationWarning />
         <HeadContent />
       </head>
       <body>

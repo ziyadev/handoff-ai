@@ -1057,7 +1057,8 @@ export const stopForBudget = internalMutation({
       return null;
     }
     const author = await leadKey(ctx, thread);
-    if (thread.attention !== "needs-you") {
+    const finished = thread.status === "done" || thread.status === "cancelled";
+    if (thread.attention !== "needs-you" && !finished) {
       await ctx.db.patch("threads", threadId, { attention: "needs-you" });
     }
     const latest = await ctx.db

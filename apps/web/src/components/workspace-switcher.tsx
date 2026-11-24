@@ -143,13 +143,13 @@ export const WorkspaceSwitcher = ({
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link to="/harnesses">
+              <Link to="/settings/harnesses">
                 <Icon icon={ChipIcon} />
                 Harnesses & runners
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link to="/mcps">
+              <Link to="/settings/mcps">
                 <Icon icon={Plug01Icon} />
                 MCPs
               </Link>

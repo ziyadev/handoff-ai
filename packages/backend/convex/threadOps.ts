@@ -336,7 +336,7 @@ const retireIdleSession = async (
   }
 };
 
-/** "switched from Cursor (GPT-6.2 Sol) to Claude Code (Claude Sonnet 5.5)", or null. */
+/** "switched from Cursor (GPT-6.2 Sol) to Claude Agent (Claude Sonnet 5.5)", or null. */
 export const switchNote = (
   from: { harnessId: string; modelId: string },
   to: { harnessId: string; modelId: string }
@@ -1156,6 +1156,13 @@ export const requestApproval = internalMutation({
     { threadId, question, detail, authorKey, purpose, change }
   ) => {
     const thread = await requireThreadDoc(ctx, threadId);
+    // A Done/Cancelled thread needs nobody: an ask racing the close is refused.
+    if (thread.status === "done" || thread.status === "cancelled") {
+      throw threadError(
+        "invalid",
+        "request_approval: the thread is closed. Move it back to In progress (set_status) first if work remains."
+      );
+    }
     const trimmed = question.trim();
     if (trimmed.length === 0 || trimmed.length > NOTE_MAX) {
       throw threadError(
@@ -1380,16 +1387,19 @@ export const setThreadStatus = async (
   }
   // Leaving backlog ends its scheduled start (cancels the job).
   await clearScheduleOnLeavingBacklog(ctx, thread, status);
+  // Done/Cancelled: nothing waits on a person any more (threadAttention.ts).
+  const finished = status === "done" || status === "cancelled";
   await ctx.db.patch("threads", thread._id, {
     status,
     closedAt: CLOSED_THREAD_STATUSES.has(status) ? Date.now() : undefined,
+    ...(finished ? { attention: "none" as const } : {}),
   });
   await postEvent(ctx, thread, {
     actorId: actorKey,
     kind: "status",
     text: `moved the thread to ${THREAD_STATUS_LABELS[status]}`,
   });
-  await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: failed / recovered
+  await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: resolve on close
   if (status === "done") {
     await followSignalStatus(ctx, thread, "resolved");
   }
@@ -1418,11 +1428,11 @@ export const setStatus = internalMutation({
       status !== "backlog" &&
       !CLOSED_THREAD_STATUSES.has(status)
     ) {
-      // Parked during this turn (no turn starts while parked): only a
-      // person takes it out of Backlog.
+      // Parked (during this turn, or a parked turn answering a person):
+      // only a person takes it out of Backlog (start_thread on their ask).
       throw threadError(
         "conflict",
-        "set_status refused: the thread was parked in Backlog during your turn and its work is paused. Only a person moves it out of Backlog; you'll be woken then. Say one short line or wait."
+        "set_status refused: the thread is parked in Backlog and its work is paused. Only a person moves it out of Backlog; you'll be woken then. If a person asked you in this conversation to start it, call start_thread. Otherwise say one short line or wait."
       );
     }
     if (status === "done") {

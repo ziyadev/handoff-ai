@@ -19,6 +19,7 @@ import {
   MAX_FALLBACK_RECIPIENTS,
   pickConnectionRecipients,
   pickRecipients,
+  pickRequestRecipients,
   tailOf,
   VIEW_FRESH_MS,
   wantsKind,
@@ -38,29 +39,37 @@ import {
 
 // Writes inbox rows from the thread runtime. Each export is a one-line hook
 // called where the event happens (marked `// inbox:` at the call site):
-//   threadCore.insertActivity      -> notifyActivity (approvals, @mentions, PR opened)
+//   threadCore.insertActivity      -> notifyActivity (approvals, @mentions)
 //   threads.answerApproval         -> resolveInboxApproval
-//   sessions.failSession           -> notifySessionFailed
-//   threadOps.setThreadStatus      -> notifyThreadStatus (failed / recovered)
-//   threadRuns.recordPullRequestReady -> notifyPrReady
+//   sessions.failSession           -> notifySessionFailed (repeated failures only)
+//   threadOps.setThreadStatus      -> notifyThreadStatus (resolves rows on close)
 //   threadAssign.assign            -> notifyAssigned / resolveAssignmentRows
 //   threadRuns (needs_connection)  -> notifyConnectionNeeded / resolveConnectionRows
+//   threadAttention.requestHuman   -> notifyHumanRequest / resolveRequestRows
+// The inbox is for things a person has to do, never for a thread's status:
+// moving to In review, opening a PR or marking it ready, a failed worker run
+// or a thread moved to Failed creates no row (the thread shows it, and the
+// orchestrator is woken to deal with it). A person is pulled in explicitly:
+// an approval, an @mention, an assignment, a run blocked on their harness
+// connection, a budget escalation, or an agent's request_human (`request`).
+// Done/Cancelled resolves the thread's open requests, approvals and legacy
+// reviews in the same transaction, so nothing stale survives a race.
 // Rows are deduped per (recipient, activity) and never go to the person who
 // caused them. Members viewing the thread (threadViewers heartbeat) get no
-// mention/review/failure rows and get approvals pre-read; failures and
-// reviews collapse into one open row per (recipient, thread). Resolving an
-// approval or recovering a failure also marks its rows read. A recipient who
-// turned the kind's notification toggle off (inboxModel.NOTIFY_PREF_OF_KIND)
-// still gets the row, but already read: no badge, no digest (except
-// approvals for members who can answer them, which always arrive unread).
+// mention/failure rows and get standing kinds pre-read; failures and
+// requests collapse into one open row per (recipient, thread). Resolving an
+// approval or a request also marks its rows read. A recipient who turned the
+// kind's notification toggle off (inboxModel.NOTIFY_PREF_OF_KIND) still gets
+// the row, but already read: no badge, no digest (except approvals for
+// members who can answer them and requests, which always arrive unread).
 // Escalation routing (budgetModel.onCallFor): approvals always reach the
 // thread's people at once; an on-call of the orchestrator behind the actor
 // who isn't one of them gets it after ON_CALL_GRACE_MS if still pending
-// (inboxEscalation.approvalFallback). Thread failures, budget notices
-// (notifyEscalation) and, with "Repeated failures" on, a second failed
-// session in a row also reach the on-call. A session blocked for want of a
-// harness connection (`needs_connection`) is not a failure here: it gets a
-// `connection` row instead and never counts toward "Repeated failures".
+// (inboxEscalation.approvalFallback). Budget notices (notifyEscalation) and,
+// with "Repeated failures" on, a second failed session in a row reach the
+// on-call. A session blocked for want of a harness connection
+// (`needs_connection`) is not a failure here: it gets a `connection` row
+// instead and never counts toward "Repeated failures".
 // No threadCore import here (threadCore imports this file).
 
 interface Member {
@@ -229,6 +238,30 @@ const refreshOpenRow = async (
  * failure/review row in the thread (refreshed here unless it is this very
  * activity) or a row for the same activity.
  */
+/**
+ * A request's message @mentions the person it asks; the request row (new, or
+ * the open one refreshed) replaces that message's mention row, so asking
+ * again never leaves a second, unread mention behind.
+ */
+const dropRequestMention = async (
+  ctx: MutationCtx,
+  input: Delivery,
+  userId: string
+): Promise<void> => {
+  if (!input.activityId) {
+    return;
+  }
+  const mention = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_userId_and_activityId", (q) =>
+      q.eq("userId", userId).eq("activityId", input.activityId)
+    )
+    .first();
+  if (mention?.kind === "mention") {
+    await ctx.db.delete("inboxItems", mention._id);
+  }
+};
+
 const coveredByExistingRow = async (
   ctx: MutationCtx,
   input: Delivery,
@@ -236,6 +269,9 @@ const coveredByExistingRow = async (
   now: number,
   muted: boolean
 ): Promise<boolean> => {
+  if (input.kind === "request") {
+    await dropRequestMention(ctx, input, userId);
+  }
   if (COLLAPSED_KINDS.includes(input.kind)) {
     const open = await openRowOf(ctx, userId, input.thread._id, input.kind);
     if (open) {
@@ -281,7 +317,9 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
   const now = input.createdAt ?? Date.now();
   const wallClock = Date.now();
   const threadId = input.thread._id;
-  // Approvals stay unread for anyone who can answer them, muted or not.
+  // Approvals stay unread for anyone who can answer them, muted or not, and
+  // a request for input is addressed to its recipients by name.
+  const alwaysUnread = input.kind === "request";
   const approvers =
     input.kind === "approval"
       ? await approverIds(ctx, input.thread.organizationId)
@@ -294,6 +332,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       continue;
     }
     const muted = !(
+      alwaysUnread ||
       approvers.has(userId) ||
       wantsKind(await notifyPrefsOf(ctx, userId), input.kind)
     );
@@ -313,7 +352,9 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
         threadKey(input.thread.number),
       preview: clampLine(input.preview, INBOX_PREVIEW_MAX),
       createdAt: now,
-      ...(viewing || muted ? { readAt: wallClock } : {}),
+      // A request starts unread even for a viewer (the open thread page's
+      // heartbeat reads it like any row); it stays in To-do either way.
+      ...((viewing && !alwaysUnread) || muted ? { readAt: wallClock } : {}),
     });
     inserted += 1;
   }
@@ -493,8 +534,9 @@ const latestEvent = async (ctx: MutationCtx, threadId: Id<"threads">) =>
 
 /**
  * Hook in `insertActivity`: approvals go to the thread's humans (or every
- * thread writer when it has none), `@member` mentions to those members, a new
- * PR to the thread's humans as a review. Other entry types are ignored.
+ * thread writer when it has none), `@member` mentions to those members.
+ * Other entry types (PR cards included: a PR needs nobody by itself) are
+ * ignored.
  */
 export const notifyActivity = async (
   ctx: MutationCtx,
@@ -503,11 +545,7 @@ export const notifyActivity = async (
   activity: ActivityInput,
   options: { at?: number } = {}
 ): Promise<void> => {
-  if (
-    activity.type !== "approval" &&
-    activity.type !== "message" &&
-    activity.type !== "pr"
-  ) {
+  if (activity.type !== "approval" && activity.type !== "message") {
     return;
   }
   const handles =
@@ -548,32 +586,19 @@ export const notifyActivity = async (
     }
     return;
   }
-  if (activity.type === "message") {
-    const { ids, members } = await mentionedMembers(ctx, current, handles);
-    await deliver(ctx, {
-      thread: current,
-      kind: "mention",
-      activityId,
-      actorKey,
-      title: activity.body,
-      preview: current.title,
-      recipients: pickRecipients({
-        actorUserId: userIdOfKey(actorKey),
-        candidates: ids,
-        members,
-      }),
-    });
-    return;
-  }
+  const { ids, members } = await mentionedMembers(ctx, current, handles);
   await deliver(ctx, {
     thread: current,
-    kind: "review",
+    kind: "mention",
     activityId,
-    sessionId: activity.sessionId,
     actorKey,
-    title: activity.title,
-    preview: `${activity.state === "draft" ? "Draft PR" : "PR"} #${activity.number} · ${activity.branch}`,
-    recipients: await involvedRecipients(ctx, current, actorKey),
+    title: activity.body,
+    preview: current.title,
+    recipients: pickRecipients({
+      actorUserId: userIdOfKey(actorKey),
+      candidates: ids,
+      members,
+    }),
   });
 };
 
@@ -690,7 +715,12 @@ const repeatedFailureOnCall = async (
   );
 };
 
-/** Hook in `failSession` (after its timeline event): the thread's humans hear about it. */
+/**
+ * Hook in `failSession` (after its timeline event). A failed run is the
+ * orchestrator's to handle (it is woken, retries or calls request_human), so
+ * nobody gets a row for it, except the on-call when the orchestrator has
+ * "Repeated failures" on and this is the second failed session in a row.
+ */
 export const notifySessionFailed = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
@@ -705,110 +735,60 @@ export const notifySessionFailed = async (
   if (!thread) {
     return;
   }
+  const onCall = await repeatedFailureOnCall(ctx, thread, session);
+  if (!onCall) {
+    return;
+  }
   const event = await latestEvent(ctx, thread._id);
-  const actorKey = session.agentKey;
   const raw = stored?.error ?? "";
   await deliver(ctx, {
     thread,
     kind: "failure",
     activityId: event?._id,
     sessionId: session._id,
-    actorKey,
+    actorKey: session.agentKey,
     title: summary,
     preview: raw && raw !== summary ? tailOf(raw, FAILURE_TAIL_MAX) : "",
-    recipients: withFirst(
-      await repeatedFailureOnCall(ctx, thread, session),
-      await involvedRecipients(ctx, thread, actorKey)
-    ),
+    recipients: [onCall],
   });
 };
 
+/** Statuses that end the work: nothing on the thread waits for anyone. */
+const FINISHED_STATUSES: ReadonlySet<ThreadStatus> = new Set([
+  "done",
+  "cancelled",
+]);
+
 /**
- * Hook in `setThreadStatus` (after its event): moving to Failed notifies the
- * thread's humans; any other status resolves the thread's open failure rows.
+ * Hook in `setThreadStatus` (after its event). A status never creates a row
+ * (In review or Failed needs nobody by itself). Closing resolves what no
+ * longer applies: assignments, blocked runs and legacy review rows; Done and
+ * Cancelled also resolve open requests and approvals (an agent's ask that
+ * raced the close never lingers). Leaving Failed resolves failure rows.
  */
 export const notifyThreadStatus = async (
   ctx: MutationCtx,
   threadId: Id<"threads">,
   status: ThreadStatus,
-  actorKey: string | undefined
+  _actorKey: string | undefined
 ): Promise<void> => {
   const thread = await freshThread(ctx, threadId);
   if (!thread) {
     return;
   }
   if (CLOSED_THREAD_STATUSES.has(status)) {
-    // Closed: nothing left to own or to connect for.
+    // Closed: nothing left to own, to connect for or to review.
     await resolveOpenRows(ctx, threadId, "assignment");
     await resolveOpenRows(ctx, threadId, "connection");
+    await resolveOpenRows(ctx, threadId, "review");
+  }
+  if (FINISHED_STATUSES.has(status)) {
+    await resolveOpenRows(ctx, threadId, "request");
+    await resolveOpenRows(ctx, threadId, "approval");
   }
   if (status !== "failed") {
-    const open = await ctx.db
-      .query("inboxItems")
-      .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
-        q
-          .eq("threadId", threadId)
-          .eq("kind", "failure")
-          .eq("resolvedAt", undefined)
-      )
-      .take(INBOX_BULK_MAX);
-    const now = Date.now();
-    for (const row of open) {
-      // biome-ignore lint/performance/noAwaitInLoops: one patch per open row.
-      await ctx.db.patch("inboxItems", row._id, {
-        resolvedAt: now,
-        readAt: row.readAt ?? now,
-      });
-    }
-    return;
+    await resolveOpenRows(ctx, threadId, "failure");
   }
-  const event = await latestEvent(ctx, threadId);
-  await deliver(ctx, {
-    thread,
-    kind: "failure",
-    activityId: event?._id,
-    actorKey,
-    title: "The thread was moved to Failed",
-    preview: thread.lastUpdate?.text ?? "",
-    recipients: withFirst(
-      await onCallOf(ctx, thread, actorKey),
-      await involvedRecipients(ctx, thread, actorKey)
-    ),
-  });
-};
-
-/** Hook in `recordPullRequestReady` (after its event): a review for the thread's humans. */
-export const notifyPrReady = async (
-  ctx: MutationCtx,
-  session: Doc<"sessions">
-): Promise<void> => {
-  const thread = await freshThread(ctx, session.threadId);
-  if (!thread || session.prNumber === undefined) {
-    return;
-  }
-  const event = await latestEvent(ctx, thread._id);
-  const prs = await ctx.db
-    .query("threadActivities")
-    .withIndex("by_threadId_and_type_and_at", (q) =>
-      q.eq("threadId", thread._id).eq("type", "pr")
-    )
-    .order("desc")
-    .take(MAX_THREAD_AGENTS);
-  const card = prs.find(
-    (row) => row.type === "pr" && row.number === session.prNumber
-  );
-  const title = card?.type === "pr" ? card.title : `PR #${session.prNumber}`;
-  const branch = card?.type === "pr" ? card.branch : (session.branch ?? "");
-  await deliver(ctx, {
-    thread,
-    kind: "review",
-    activityId: event?._id,
-    sessionId: session._id,
-    actorKey: card?.authorKey,
-    title,
-    preview: `Ready for review · PR #${session.prNumber}${branch ? ` · ${branch}` : ""}`,
-    recipients: await involvedRecipients(ctx, thread, card?.authorKey),
-  });
 };
 
 /**
@@ -1010,30 +990,69 @@ export const notifyConnectionNeeded = async (
     return;
   }
   const members = await listMembers(ctx, current.organizationId);
+  const memberIds = new Set(members.map((member) => member.userId));
+  // The workspace connection is fixed by members with `harness:manage`: the
+  // requester plus them; without any, the older fallback chain.
+  const managers = await harnessManagerIds(
+    ctx,
+    current.organizationId,
+    members
+  );
   const lead = await ctx.db.get("orchestrators", current.leadOrchestratorId);
-  const recipients = pickConnectionRecipients({
-    requesterUserIds: input.recipients,
-    assigneeUserId: current.assigneeUserId,
-    onCallUserId: lead?.onCallUserId,
-    ownerIds: ownerIdsOf(members),
-    members: new Set(members.map((member) => member.userId)),
-  });
+  const recipients =
+    managers.length > 0
+      ? [
+          ...new Set([
+            ...input.recipients.filter((userId) => memberIds.has(userId)),
+            ...managers,
+          ]),
+        ]
+      : pickConnectionRecipients({
+          requesterUserIds: input.recipients,
+          assigneeUserId: current.assigneeUserId,
+          onCallUserId: lead?.onCallUserId,
+          ownerIds: ownerIdsOf(members),
+          members: memberIds,
+        });
   const stored = await ctx.db.get("sessions", input.session._id);
   const label = harnessLabel(input.harnessId);
+  const agent = `@${input.session.agentKey}`;
+  const titles: Record<string, string> = {
+    needs_reconnect: `Reconnect ${label} so ${agent} can run`,
+    usage_limit: `${label} usage limit reached for ${agent}`,
+  };
   await deliver(ctx, {
     thread: current,
     kind: "connection",
     activityId: input.activityId,
     sessionId: input.session._id,
     actorKey: input.session.agentKey,
-    title: `Connect ${label} so @${input.session.agentKey} can run`,
+    title:
+      titles[stored?.errorCode ?? ""] ?? `Connect ${label} so ${agent} can run`,
     preview: stored?.error ?? input.session.error ?? "",
     recipients,
   });
 };
 
+/** Members who may connect harnesses (`harness:manage`), oldest first. */
+const harnessManagerIds = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  members: readonly Member[]
+): Promise<string[]> => {
+  const roles = await ctx.runQuery(components.betterAuth.workspace.listRoles, {
+    organizationId,
+  });
+  return members
+    .filter((member) =>
+      hasCapability(effectivePermissions(member.role, roles), "harness:manage")
+    )
+    .slice(0, MAX_FALLBACK_RECIPIENTS)
+    .map((member) => member.userId);
+};
+
 /**
- * A blocked run went ahead (someone connected, "Run on my connection", a
+ * A blocked run went ahead (someone connected and retried it, or a
  * restart that resolved a connection): the thread's open `connection` rows
  * are resolved and read. With `sessionId`, only the rows about that session
  * (another blocked run of the thread keeps its row).
@@ -1067,4 +1086,117 @@ export const resolveConnectionRows = async (
       readAt: row.readAt ?? now,
     });
   }
+};
+
+// ---- Requests for input (threadAttention.requestHuman) ---------------------------
+
+/**
+ * Who an agent's request for input reaches (inboxModel.pickRequestRecipients):
+ * `namedUserId` when it named someone, else the assignee, the on-call of the
+ * orchestrator asking, the thread's people, every thread writer.
+ */
+export const requestRecipients = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorKey: string | undefined,
+  namedUserId: string | undefined
+): Promise<string[]> => {
+  const members = await listMembers(ctx, thread.organizationId);
+  const memberIds = new Set(members.map((member) => member.userId));
+  if (namedUserId) {
+    return pickRequestRecipients({
+      namedUserId,
+      involvedUserIds: [],
+      writerIds: [],
+      members: memberIds,
+    });
+  }
+  return pickRequestRecipients({
+    assigneeUserId: thread.assigneeUserId,
+    onCallUserId: await onCallMember(
+      ctx,
+      thread,
+      await escalatingOrchestrator(ctx, thread, actorKey),
+      memberIds,
+      undefined
+    ),
+    involvedUserIds: await involvedHumans(ctx, thread),
+    writerIds: await threadWriters(ctx, thread.organizationId, members),
+    members: memberIds,
+  });
+};
+
+/**
+ * One standing `request` row per recipient, pointing at the agent's question
+ * (a mention row of that message becomes the request). Kept as one open row
+ * per (recipient, thread): asking again refreshes it. Always unread.
+ */
+export const notifyHumanRequest = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  input: {
+    activityId: Id<"threadActivities">;
+    actorKey: string;
+    question: string;
+    recipients: readonly string[];
+  }
+): Promise<void> => {
+  const current = await freshThread(ctx, thread._id);
+  if (!current) {
+    return;
+  }
+  await deliver(ctx, {
+    thread: current,
+    kind: "request",
+    activityId: input.activityId,
+    actorKey: input.actorKey,
+    title: input.question,
+    preview: `${threadKey(current.number)} ${current.title}`,
+    recipients: input.recipients,
+  });
+};
+
+/** Whether the thread has an open (unresolved) request for input. */
+export const hasOpenRequest = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<boolean> =>
+  (await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q
+        .eq("threadId", threadId)
+        .eq("kind", "request")
+        .eq("resolvedAt", undefined)
+    )
+    .first()) !== null;
+
+/**
+ * Resolves (and reads) the thread's open request rows. Returns the agent
+ * keys that asked (unique; empty when nothing was open).
+ */
+export const resolveRequestRows = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<string[]> => {
+  const open = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q
+        .eq("threadId", threadId)
+        .eq("kind", "request")
+        .eq("resolvedAt", undefined)
+    )
+    .take(INBOX_BULK_MAX);
+  if (open.length === 0) {
+    return [];
+  }
+  await resolveOpenRows(ctx, threadId, "request");
+  const askers = new Set<string>();
+  for (const row of open) {
+    if (row.actorKey && !userIdOfKey(row.actorKey)) {
+      askers.add(row.actorKey);
+    }
+  }
+  return [...askers];
 };

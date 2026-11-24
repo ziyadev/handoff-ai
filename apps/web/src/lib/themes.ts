@@ -44,13 +44,13 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
   handoff: {
     id: "handoff",
     name: "Handoff",
-    tagline: "Crisp cool neutrals, one indigo.",
+    tagline: "Warm stone neutrals, one indigo.",
     modes: BOTH,
-    font: "inter",
+    font: "geist",
     radius: "default",
     density: "comfortable",
-    appBg: { light: "#f5f7f9", dark: "#0b0c0f" },
-    primary: { light: "#3855bf", dark: "#8097f5" },
+    appBg: { light: "#fbfaf8", dark: "#1a1a19" },
+    primary: { light: "#4b5bd6", dark: "#8e9af3" },
   },
   graphite: {
     id: "graphite",

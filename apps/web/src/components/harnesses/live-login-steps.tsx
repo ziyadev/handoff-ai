@@ -332,7 +332,7 @@ const CODE_REJECTED =
 
 const claudeStatusLabel = (status: LoginStatus | undefined) => {
   if (status === "verifying") {
-    return "Checking the code and creating your token…";
+    return "Checking the code and creating the token…";
   }
   if (status === "awaiting-user") {
     return "Waiting for your code…";
@@ -356,6 +356,13 @@ const ClaudeCodeForm = ({
   const [submitting, setSubmitting] = useState(false);
   /** The attempt's invalid_code only counts for a code the user just sent. */
   const [awaitingVerdict, setAwaitingVerdict] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // The code field is this step's one job: focus it as soon as it shows, so
+  // the user can paste right away when they come back from the Claude window.
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
 
   const onChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setCode(event.target.value);
@@ -364,9 +371,15 @@ const ClaudeCodeForm = ({
   }, []);
 
   const attemptId = attempt?.id;
+  const status = attempt?.status;
+  /** Only an attempt waiting for a code accepts one. */
+  const ready = status === "awaiting-user";
   const submit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+      if (!ready || submitting) {
+        return;
+      }
       const cleaned = cleanClaudeCode(code);
       if (!isFullClaudeCode(cleaned)) {
         setLocalError(NOT_FULL_CODE);
@@ -388,17 +401,14 @@ const ClaudeCodeForm = ({
         setSubmitting(false);
       }
     },
-    [attemptId, client, code]
+    [attemptId, client, code, ready, submitting]
   );
 
-  const status = attempt?.status;
   const rejected =
-    awaitingVerdict &&
-    status === "awaiting-user" &&
-    attempt?.error?.code === "invalid_code";
+    awaitingVerdict && ready && attempt?.error?.code === "invalid_code";
   const error = localError ?? (rejected ? CODE_REJECTED : null);
   const verifying = status === "verifying";
-  const locked = status !== "awaiting-user" || submitting;
+  const busy = submitting || verifying;
 
   return (
     <form
@@ -416,16 +426,19 @@ const ClaudeCodeForm = ({
           autoCapitalize="off"
           autoComplete="off"
           className="font-mono text-sm"
-          disabled={locked}
           id={inputId}
           onChange={onChange}
-          placeholder="Paste code"
+          placeholder="Paste code here"
+          // Never `disabled`: a disabled input drops clicks, right-click
+          // paste and Ctrl/Cmd+V (they land on the list item behind it).
+          readOnly={busy}
+          ref={inputRef}
           spellCheck={false}
           value={code}
         />
         <Button
           className="shrink-0"
-          disabled={locked || code.trim() === ""}
+          disabled={!ready || busy || code.trim() === ""}
           type="submit"
         >
           {submitting || verifying ? <Spinner /> : null}
@@ -508,18 +521,18 @@ export const ClaudePasteStep = ({
                 className="mt-px size-3 shrink-0"
                 icon={SecurityCheckIcon}
               />
-              Handoff never sees your password. It keeps your Claude sign-in
-              (encrypted) so your agents can run and open in Claude; disconnect
-              to delete it.
+              Handoff never sees your password. It keeps this Claude sign-in
+              (encrypted) so every agent in this workspace can run on it;
+              disconnect to delete it.
             </p>
           </div>
         }
         harness={harness}
         title="Sign in with Claude"
       >
-        Sign in with your claude.ai account (Pro, Max, Team or Enterprise). A
-        Claude window opens: sign in there, then copy the code it shows you back
-        here.
+        Sign in with the claude.ai account (Pro, Max, Team or Enterprise) the
+        whole workspace runs on. A Claude window opens: sign in there, then copy
+        the code it shows you back here.
       </Intro>
     );
   }

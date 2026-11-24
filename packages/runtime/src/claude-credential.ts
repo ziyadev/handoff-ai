@@ -9,9 +9,10 @@
  * - `legacy`: a `claude setup-token` token (1 year, inference only), from
  *   users who connected before; turns keep working, Remote Control needs
  *   a reconnect.
- * - `api-key`: an Anthropic Console API key (`sk-ant-api…`), only ever the
- *   workspace key. Injected as `ANTHROPIC_API_KEY`; never refreshed; no
- *   Remote Control.
+ *
+ * An Anthropic Console API key (`sk-ant-api…`) is never usable (Handoff
+ * runs on Claude subscriptions only): it parses as nothing, so the run
+ * asks for a reconnect.
  *
  * Refresh tokens rotate, so the vault is the single owner of the refresh
  * token. A worker turn never sees it: it gets only the current access
@@ -37,7 +38,6 @@ export const ACCESS_FLOOR_MS = 5 * 60 * 1000;
 export const REFRESH_LOCK_MS = 3 * 60 * 1000;
 
 export type StoredClaude =
-  | { kind: "api-key"; token: string }
   | { kind: "legacy"; token: string }
   | {
       accessToken: string;
@@ -79,7 +79,7 @@ export const parseStoredClaude = (
     };
   }
   if (isClaudeApiKey(plaintext)) {
-    return { kind: "api-key", token: plaintext };
+    return;
   }
   return LEGACY_TOKEN.test(plaintext)
     ? { kind: "legacy", token: plaintext }
@@ -105,7 +105,7 @@ export const decideTurnCredential = (input: {
   stored: StoredClaude;
 }): TurnDecision => {
   const { stored, now } = input;
-  if (stored.kind === "legacy" || stored.kind === "api-key") {
+  if (stored.kind === "legacy") {
     return { action: "use", token: stored.token };
   }
   const remaining =

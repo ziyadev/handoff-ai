@@ -1,3 +1,4 @@
+import { ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -6,7 +7,12 @@ import {
   HarnessTile,
   RuntimePill,
 } from "#/components/harnesses/harness-badges.tsx";
-import type { HarnessWithConnection } from "#/lib/harness-types.ts";
+import { Icon } from "#/components/ui/icon.tsx";
+import type {
+  HarnessConnection,
+  HarnessWithConnection,
+} from "#/lib/harness-types.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 const MAX_PROVIDER_ICONS = 3;
 
@@ -21,12 +27,21 @@ const modelsLabel = (count: number) => {
   return count === 1 ? "1 model" : `${count} models`;
 };
 
-const CardFooterMeta = ({ harness }: { harness: HarnessWithConnection }) => {
+const CardFooterMeta = ({
+  canConnect,
+  harness,
+}: {
+  canConnect: boolean;
+  harness: HarnessWithConnection;
+}) => {
   const providers = uniqueProviders(harness).slice(0, MAX_PROVIDER_ICONS);
-  if (harness.connection) {
-    const { account } = harness.connection;
+  // Not connected yet: admins see the next step (the card opens the sheet).
+  if (canConnect && harness.status === "available") {
     return (
-      <span className="min-w-0 truncate">{account.email ?? account.name}</span>
+      <span className="text-brand inline-flex items-center gap-1 font-medium whitespace-nowrap">
+        Connect
+        <Icon aria-hidden="true" className="size-3" icon={ArrowRight02Icon} />
+      </span>
     );
   }
   return (
@@ -43,6 +58,30 @@ const CardFooterMeta = ({ harness }: { harness: HarnessWithConnection }) => {
   );
 };
 
+/** The workspace connection in the card's two description lines. */
+const ConnectionSummary = ({
+  connection,
+}: {
+  connection: HarnessConnection;
+}) => {
+  const account = connection.account.email ?? connection.account.name;
+  const meta = [
+    connection.account.plan,
+    connection.connectedBy ? `by ${connection.connectedBy.name}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="min-h-[2lh] text-sm">
+      <p className="truncate" title={account}>
+        <span className="text-fg-2">Connected as </span>
+        <span className="font-medium">{account}</span>
+      </p>
+      {meta ? <p className="text-fg-3 truncate">{meta}</p> : null}
+    </div>
+  );
+};
+
 /** DESIGN.md 5.6 project card, as a link that opens the detail sheet. */
 export const HarnessCard = ({
   harness,
@@ -51,6 +90,7 @@ export const HarnessCard = ({
   harness: HarnessWithConnection;
   index: number;
 }) => {
+  const canConnect = useCan("harness:manage");
   const comingSoon = harness.status === "coming-soon";
   return (
     <Link
@@ -62,7 +102,7 @@ export const HarnessCard = ({
       resetScroll={false}
       search={{ harness: harness.id }}
       style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
-      to="/harnesses"
+      to="/settings/harnesses"
     >
       <div className="flex items-start gap-3">
         <HarnessTile
@@ -76,9 +116,13 @@ export const HarnessCard = ({
         </div>
         <HarnessStatusBadge harness={harness} />
       </div>
-      <p className="text-fg-2 line-clamp-2 min-h-[2lh] text-sm">
-        {harness.description}
-      </p>
+      {harness.connection ? (
+        <ConnectionSummary connection={harness.connection} />
+      ) : (
+        <p className="text-fg-2 line-clamp-2 min-h-[2lh] text-sm">
+          {harness.description}
+        </p>
+      )}
       <div className="border-divider text-fg-3 mt-auto flex items-center gap-2 border-t pt-2.5 text-xs">
         <span className="flex shrink-0 gap-1">
           {harness.runtimes.map((runtime) => (
@@ -86,7 +130,7 @@ export const HarnessCard = ({
           ))}
         </span>
         <span className="ml-auto flex min-w-0 justify-end">
-          <CardFooterMeta harness={harness} />
+          <CardFooterMeta canConnect={canConnect} harness={harness} />
         </span>
       </div>
     </Link>

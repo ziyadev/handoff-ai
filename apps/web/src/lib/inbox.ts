@@ -47,6 +47,19 @@ export const useInboxFeed = (filter: InboxFilter) =>
 export const badgeText = (count: number): string =>
   count > BADGE_MAX ? `${BADGE_MAX}+` : String(count);
 
+/** A `connection` row's action, by why the run is blocked. */
+const connectionActionText = (item: InboxView): string => {
+  const detail = item.detail?.kind === "connection" ? item.detail : undefined;
+  const harness = detail ? harnessName(detail.harnessId) : "a harness";
+  if (detail?.errorCode === "usage_limit") {
+    return `hit the ${harness} usage limit`;
+  }
+  if (detail?.errorCode === "needs_reconnect") {
+    return `needs ${harness} reconnected to run`;
+  }
+  return `needs ${harness} connected to run`;
+};
+
 /** "asks for approval", "mentioned you", ... after the actor's name. */
 export const actionText = (item: InboxView): string => {
   switch (item.kind) {
@@ -54,6 +67,8 @@ export const actionText = (item: InboxView): string => {
       return "asks for approval";
     case "mention":
       return "mentioned you";
+    case "request":
+      return "needs your input";
     case "review": {
       const number =
         item.detail?.kind === "review" ? ` #${item.detail.number}` : "";
@@ -64,7 +79,7 @@ export const actionText = (item: InboxView): string => {
     case "assignment":
       return "assigned you this thread";
     case "connection":
-      return "needs a Claude connection to run";
+      return connectionActionText(item);
     case "routine":
       return "stopped a routine";
     default:

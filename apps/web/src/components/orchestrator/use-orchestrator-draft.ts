@@ -33,6 +33,8 @@ export interface OrchestratorDraft {
   defaultPermissionMode: PermissionMode;
   escalateTo: EscalateTo;
   escalations: Escalation[];
+  /** The tile icon; the lead keeps its logo (the server rejects a change). */
+  icon: OrchestratorDetail["icon"];
   /** MCP grants; undefined = the default (lead reads all, specialists none). */
   mcpGrants: McpGrant[] | undefined;
   modelId: string;
@@ -48,6 +50,7 @@ export interface OrchestratorDraft {
 
 export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   name: doc.name,
+  icon: doc.icon,
   charter: doc.charter,
   scope: doc.scope,
   defaultPermissionMode: orchestratorDefaultMode(doc),
@@ -114,6 +117,7 @@ type PlainField = Exclude<
 
 const PLAIN_FIELDS: readonly PlainField[] = [
   "name",
+  "icon",
   "charter",
   "scope",
   "defaultPermissionMode",

@@ -187,6 +187,20 @@ const accountField = (value: unknown): string | undefined =>
     ? value
     : undefined;
 
+/** The account fields of a Worker answer (unknown / oversized ones dropped). */
+const accountOf = (value: object): Account => {
+  const { email, label, plan } = value as {
+    email?: unknown;
+    label?: unknown;
+    plan?: unknown;
+  };
+  return {
+    email: accountField(email),
+    label: accountField(label),
+    plan: accountField(plan),
+  };
+};
+
 /** Whether the CLI is logged in, per the Worker (no prompt is sent). */
 export const connectionStatusRequest = async (
   identity: WorkerIdentity,
@@ -221,69 +235,7 @@ export const connectionStatusRequest = async (
   if (typeof account !== "object" || account === null) {
     return { connected, ...claude };
   }
-  const { email, label, plan } = account as {
-    email?: unknown;
-    label?: unknown;
-    plan?: unknown;
-  };
-  return {
-    connected,
-    ...claude,
-    account: {
-      email: accountField(email),
-      label: accountField(label),
-      plan: accountField(plan),
-    },
-  };
-};
-
-export interface RemoteControlLoginStatus {
-  connected: boolean;
-  expiresAt?: number;
-  subscriptionType?: string;
-}
-
-/** The viewer's full claude.ai login for Remote Control (metadata only). */
-export const remoteControlLoginStatusRequest = async (
-  identity: WorkerIdentity
-): Promise<RemoteControlLoginStatus> => {
-  const json = await callWorker("POST", "/connection/remote-control/status", {
-    userId: identity.userId,
-    organizationId: identity.organizationId,
-  });
-  if (
-    typeof json !== "object" ||
-    json === null ||
-    typeof (json as { connected?: unknown }).connected !== "boolean"
-  ) {
-    throw new WorkerError("The harness runtime sent an unexpected response.", {
-      code: "internal",
-    });
-  }
-  const { connected, expiresAt, subscriptionType } = json as {
-    connected: boolean;
-    expiresAt?: unknown;
-    subscriptionType?: unknown;
-  };
-  return {
-    connected,
-    ...(typeof expiresAt === "number" && Number.isFinite(expiresAt)
-      ? { expiresAt }
-      : {}),
-    ...(accountField(subscriptionType)
-      ? { subscriptionType: accountField(subscriptionType) }
-      : {}),
-  };
-};
-
-/** Deletes the viewer's Remote Control login from the runtime vault. */
-export const remoteControlLogoutRequest = async (
-  identity: WorkerIdentity
-): Promise<void> => {
-  await callWorker("POST", "/connection/remote-control/disconnect", {
-    userId: identity.userId,
-    organizationId: identity.organizationId,
-  });
+  return { connected, ...claude, account: accountOf(account) };
 };
 
 /**
@@ -349,6 +301,65 @@ export const disconnectRequest = async (
     organizationId: identity.organizationId,
     harnessId,
   });
+};
+
+export interface AdoptResult {
+  account?: Account;
+  /**
+   * True: moved now. False: a repeat call (the member has nothing left and
+   * the workspace already holds a credential; `account` / `kind` describe
+   * it). Nothing at either end is a 404 `not_found` error instead.
+   */
+  adopted: boolean;
+  /** Claude only: which kind of login the workspace holds (`token` dropped). */
+  kind?: "full" | "legacy";
+  /** The member whose credential the workspace now holds (newer runtimes). */
+  sourceUserId?: string;
+}
+
+/**
+ * Moves a member's stored credential for `harnessId` into the workspace
+ * identity (POST /connection/adopt): re-sealed there, OVERWRITING what the
+ * workspace held, and deleted at the source. Errors: 404 `not_found`, 409
+ * `invalid_token` / `busy`. Only the migration (harnessMigration.ts) calls it.
+ */
+export const adoptRequest = async (
+  identity: WorkerIdentity,
+  input: { fromUserId: string; harnessId: HarnessId }
+): Promise<AdoptResult> => {
+  const json = await callWorker("POST", "/connection/adopt", {
+    organizationId: identity.organizationId,
+    userId: identity.userId,
+    fromUserId: input.fromUserId,
+    harnessId: input.harnessId,
+  });
+  if (
+    typeof json !== "object" ||
+    json === null ||
+    typeof (json as { adopted?: unknown }).adopted !== "boolean"
+  ) {
+    throw new WorkerError("The harness runtime sent an unexpected response.", {
+      code: "internal",
+    });
+  }
+  const { adopted, account, kind, sourceUserId } = json as {
+    account?: unknown;
+    adopted: boolean;
+    kind?: unknown;
+    sourceUserId?: unknown;
+  };
+  const claudeKind: "full" | "legacy" | undefined =
+    kind === "full" || kind === "legacy" ? kind : undefined;
+  return {
+    adopted,
+    ...(accountField(sourceUserId)
+      ? { sourceUserId: String(sourceUserId) }
+      : {}),
+    ...(claudeKind ? { kind: claudeKind } : {}),
+    ...(typeof account === "object" && account !== null
+      ? { account: accountOf(account) }
+      : {}),
+  };
 };
 
 // ---- Repository sandbox prep (RepoPrep Durable Object) ----------------------------

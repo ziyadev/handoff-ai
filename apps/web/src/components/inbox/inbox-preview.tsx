@@ -28,6 +28,12 @@ import {
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import {
+  blockBadge,
+  blockTitle,
+  isHarnessBlockCode,
+  useTickUntil,
+} from "#/lib/harness-blocks.ts";
 import type { InboxView } from "#/lib/inbox.ts";
 import {
   actionText,
@@ -38,7 +44,8 @@ import {
   threadLinkOf,
 } from "#/lib/inbox.ts";
 import { useNow } from "#/lib/signals.ts";
-import { formatAgoAt, threadParam } from "#/lib/threads.ts";
+import { formatAgoAt, harnessName, threadParam } from "#/lib/threads.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 type Detail<K extends NonNullable<InboxView["detail"]>["kind"]> = Extract<
   NonNullable<InboxView["detail"]>,
@@ -311,26 +318,55 @@ const ConnectionBody = ({
 }: {
   detail: Detail<"connection">;
   item: InboxView;
-}) => (
-  <>
-    <div className="flex items-start gap-2">
-      {item.resolvedAt === undefined ? (
-        <Badge variant="brand">Needs a connection</Badge>
-      ) : (
-        <Badge>Resolved</Badge>
-      )}
-      <p className="text-base font-medium">{detail.reason}</p>
-    </div>
-    <div className="flex flex-wrap gap-1.5">
-      <Button asChild>
-        <Link to="/harnesses">
-          <Icon icon={PlugSocketIcon} />
-          Connect Claude
-        </Link>
-      </Button>
-    </div>
-  </>
-);
+}) => {
+  const canManage = useCan("harness:manage");
+  const code = isHarnessBlockCode(detail.errorCode)
+    ? detail.errorCode
+    : "needs_connection";
+  const limited = code === "usage_limit";
+  const resetsAt = limited ? detail.resetsAt : undefined;
+  const now = useTickUntil(resetsAt);
+  const harness = harnessName(detail.harnessId);
+  const open = item.resolvedAt === undefined;
+  const title = blockTitle({ code, harness, now, resetsAt });
+  let hint: string | null = null;
+  if (open && limited) {
+    hint = resetsAt === undefined ? "Try again later." : null;
+  } else if (open && !canManage) {
+    hint = `Ask an admin to ${code === "needs_reconnect" ? "reconnect" : "connect"} ${harness}.`;
+  }
+  return (
+    <>
+      <div className="flex items-start gap-2">
+        {open ? (
+          <Badge variant={limited ? "amber" : "brand"}>
+            {blockBadge[code]}
+          </Badge>
+        ) : (
+          <Badge>Resolved</Badge>
+        )}
+        <p className="text-base font-medium">{title}</p>
+      </div>
+      {detail.reason ? (
+        <p className="text-fg-2 text-base leading-[1.55]">{detail.reason}</p>
+      ) : null}
+      {hint ? <p className="text-fg-3 text-sm">{hint}</p> : null}
+      {canManage ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Button asChild variant={limited ? "secondary" : "default"}>
+            <Link
+              search={{ harness: detail.harnessId }}
+              to="/settings/harnesses"
+            >
+              <Icon icon={PlugSocketIcon} />
+              Open harness settings
+            </Link>
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+};
 
 /** The routine's state now, under a `routine` row. */
 const routineBadge = (
@@ -414,6 +450,18 @@ const KindBody = ({
       );
     case "review":
       return <ReviewBody detail={detail} />;
+    case "request":
+      // An agent waiting for the viewer's input: replying in the thread answers it.
+      return detail.open ? (
+        <MentionBody
+          detail={{ kind: "mention", body: detail.question }}
+          inbox={inbox}
+          item={item}
+          key={item._id}
+        />
+      ) : (
+        <FallbackBody item={item} />
+      );
     case "failure":
       return <FailureBody detail={detail} item={item} />;
     case "assignment":

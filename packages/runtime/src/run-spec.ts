@@ -24,10 +24,11 @@ import {
   SNAPSHOT_PREFIX,
   WORKDIR,
 } from "./repo-prep-spec.ts";
+import type { RunErrorCode } from "./run-failure.ts";
 import { MAX_TOKEN_LENGTH } from "./tokens.ts";
 import { parseHistorySeed } from "./transcript-spec.ts";
 import type { Owner, TokenHarnessId } from "./types.ts";
-import { isTokenHarnessId } from "./types.ts";
+import { isTokenHarnessId, WORKSPACE_USER_ID } from "./types.ts";
 
 /** Transcript entry, same shape as `SessionItem` in apps/web mock-thread.ts. */
 export type SessionItem =
@@ -168,6 +169,12 @@ export interface RunCallback {
    */
   credentialsLost?: boolean;
   error?: string;
+  /**
+   * `failed` only: why, when it is one Convex acts on (run-failure.ts):
+   * `auth` = the harness login is missing or dead (reconnect), `usage_limit`
+   * = the plan's limit was hit. Absent = an ordinary failure.
+   */
+  errorCode?: RunErrorCode;
   event: RunEvent;
   items?: SessionItem[];
   kind: "run";
@@ -176,6 +183,8 @@ export interface RunCallback {
   reason?: SuspendReason;
   /** `remote-control-ended` only: why. */
   remoteControlReason?: RemoteControlEndReason;
+  /** `failed` with `usage_limit` only: when the limit resets (ms), if known. */
+  resetsAt?: number;
   result?: RunResult;
   sessionId: string;
   /**
@@ -489,8 +498,43 @@ export const parseRunResume = (body: unknown): Parsed<RunResumeInput> => {
   };
 };
 
-/** A setup or turn step failed, with a message fit for the transcript. */
-export class RunFailure extends Error {}
+/**
+ * How a request's owner relates to a session's: the same owner; the
+ * workspace identity taking over a member's session of the same workspace
+ * (`rehome`: one connection per workspace, every run on it); or anyone
+ * else (refused).
+ */
+export const sessionOwnership = (
+  state: Owner & { sessionId: string },
+  ref: Owner & { sessionId: string }
+): "same" | "rehome" | "other" => {
+  if (
+    state.sessionId !== ref.sessionId ||
+    state.organizationId !== ref.organizationId
+  ) {
+    return "other";
+  }
+  if (state.userId === ref.userId) {
+    return "same";
+  }
+  return ref.userId === WORKSPACE_USER_ID ? "rehome" : "other";
+};
+
+/**
+ * A setup or turn step failed, with a message fit for the transcript.
+ * `errorCode`: the `failed` callback's code (run-failure.ts), e.g. `auth`
+ * when the harness isn't connected or its login expired.
+ */
+export class RunFailure extends Error {
+  readonly errorCode?: RunErrorCode;
+
+  constructor(message: string, errorCode?: RunErrorCode) {
+    super(message);
+    if (errorCode) {
+      this.errorCode = errorCode;
+    }
+  }
+}
 
 // --- Items: clamping, redaction, batching ---------------------------------
 

@@ -13,12 +13,12 @@ import { formatIn } from "#/lib/routines.ts";
 import { formatAgoAt, threadParam } from "#/lib/threads.ts";
 
 // The /routines table (DESIGN.md 5.8 list + header row): one grid row per
-// routine at container widths >= 64rem, a stacked card-like row below. The
+// routine at container widths >= 48rem, a stacked card-like row below. The
 // name is a link stretched over the row; the thread link, status tooltip and
 // "…" menu sit above it.
 
 const ROUTINE_GRID =
-  "@5xl:grid @5xl:grid-cols-[minmax(0,1fr)_170px_110px_140px_130px_120px_76px_26px] @5xl:items-center @5xl:gap-3";
+  "@3xl:grid @3xl:grid-cols-[minmax(0,1fr)_170px_130px_120px_76px_26px] @3xl:items-center @3xl:gap-3 @5xl:grid-cols-[minmax(0,1fr)_170px_110px_140px_130px_120px_76px_26px]";
 
 /** Stacks above the row's stretched name link. */
 const ABOVE_LINK = "relative z-[1]";
@@ -78,9 +78,9 @@ const RoutineRowItem = ({
   const schedule = describeSchedule(routine.schedule, routine.timezone);
   return (
     <li
-      className={`hover:bg-surface-2 border-divider relative flex flex-col gap-1.5 border-b px-3.5 py-2.5 transition-colors last:border-b-0 max-sm:px-3 @5xl:min-h-10 @5xl:py-1.5 ${ROUTINE_GRID}`}
+      className={`hover:bg-surface-2 border-divider relative flex flex-col gap-1.5 border-b px-3.5 py-2.5 transition-colors last:border-b-0 max-sm:px-3 @3xl:min-h-10 @3xl:py-1.5 ${ROUTINE_GRID}`}
     >
-      <div className="flex min-w-0 items-center pr-[120px] @5xl:pr-0">
+      <div className="flex min-w-0 items-center pr-[120px] @3xl:pr-0">
         <Link
           className="decoration-border-strong truncate text-base font-[450] underline-offset-3 outline-none after:absolute after:inset-0 hover:underline focus-visible:after:rounded-md focus-visible:after:shadow-[inset_0_0_0_2px_var(--ring)]"
           params={{ routineId: routine._id }}
@@ -90,8 +90,8 @@ const RoutineRowItem = ({
         </Link>
       </div>
 
-      <div className="text-fg-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs @5xl:contents">
-        <span className="@5xl:text-fg-2 min-w-0 truncate @5xl:text-sm">
+      <div className="text-fg-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs @3xl:contents">
+        <span className="@3xl:text-fg-2 min-w-0 truncate @3xl:text-sm">
           {schedule}
         </span>
         <span className="text-fg-2 truncate text-sm @max-5xl:hidden">
@@ -111,7 +111,7 @@ const RoutineRowItem = ({
         <NextRun now={now} routine={routine} />
       </div>
 
-      <div className="absolute top-2 right-3 flex items-center gap-1.5 @5xl:contents">
+      <div className="absolute top-2 right-3 flex items-center gap-1.5 @3xl:contents">
         <span className={ABOVE_LINK}>
           <RoutineStatusBadge
             pauseReason={routine.pauseReason}
@@ -142,12 +142,12 @@ export const RoutinesTable = ({
     <div className="@container overflow-hidden rounded-xl border">
       <div
         aria-hidden="true"
-        className={`text-fg-3 flex min-h-8 items-center border-b px-3.5 text-xs font-medium @max-5xl:hidden ${ROUTINE_GRID}`}
+        className={`text-fg-3 flex min-h-8 items-center border-b px-3.5 text-xs font-medium @max-3xl:hidden ${ROUTINE_GRID}`}
       >
         <span>Name</span>
         <span>Schedule</span>
-        <span>Owner</span>
-        <span>Repository</span>
+        <span className="@max-5xl:hidden">Owner</span>
+        <span className="@max-5xl:hidden">Repository</span>
         <span>Last run</span>
         <span>Next run</span>
         <span>Status</span>

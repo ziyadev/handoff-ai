@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { FunctionReturnType } from "convex/server";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
@@ -45,15 +45,6 @@ import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { useFormatDate } from "#/lib/format-date.ts";
-import type { SpendTotal } from "#/lib/member-spend.ts";
-import {
-  formatUsd,
-  sessionsText,
-  totalsByUser,
-  USAGE_LABEL,
-  useCurrentMonth,
-  workspaceSpendQuery,
-} from "#/lib/member-spend.ts";
 import { availabilityLabel } from "#/lib/ownership.ts";
 import { seo } from "#/lib/seo.ts";
 import type { ActiveWorkspace } from "#/lib/workspace.ts";
@@ -206,21 +197,11 @@ const MemberMeta = ({ ownership }: { ownership: Ownership }) => {
   );
 };
 
-const UsageCell = ({ spend }: { spend: SpendTotal | undefined }) => (
-  <span
-    className="text-fg-2 w-[128px] shrink-0 text-right text-sm tabular-nums max-sm:hidden"
-    title={spend ? sessionsText(spend.sessions) : "No runs this month"}
-  >
-    {spend ? formatUsd(spend.costUsd) : "–"}
-  </span>
-);
-
 interface MemberRowProps {
   canManage: boolean;
   member: Member;
   onEditOwnership: (userId: string) => void;
   roleOptions: RoleOption[];
-  spend: SpendTotal | undefined;
   viewerIsOwner: boolean;
   workspace: ActiveWorkspace;
 }
@@ -232,7 +213,6 @@ const MemberRow = ({
   canManage,
   viewerIsOwner,
   roleOptions,
-  spend,
   onEditOwnership,
 }: MemberRowProps) => {
   const format = useFormatDate();
@@ -311,13 +291,7 @@ const MemberRow = ({
           {format.date(member.createdAt, { withYear: true })}
         </div>
         {member.ownership ? <MemberMeta ownership={member.ownership} /> : null}
-        {spend ? (
-          <div className="text-fg-3 mt-0.5 text-xs sm:hidden">
-            {formatUsd(spend.costUsd)} this month
-          </div>
-        ) : null}
       </div>
-      <UsageCell spend={spend} />
       <div className="flex min-w-[132px] justify-end max-sm:min-w-0">
         {rolePill}
       </div>
@@ -439,9 +413,6 @@ function MembersPage() {
   const { workspace } = useActiveWorkspace();
   const { data } = useQuery(membersQuery);
   const roleOptions = useRoleOptions(workspace);
-  const month = useCurrentMonth();
-  const { data: spendRows } = useQuery(workspaceSpendQuery(month));
-  const spendByUser = useMemo(() => totalsByUser(spendRows ?? []), [spendRows]);
   const [ownershipUserId, setOwnershipUserId] = useState<string | null>(null);
   const [ownershipOpen, setOwnershipOpen] = useState(false);
   const editOwnership = useCallback((userId: string) => {
@@ -495,16 +466,6 @@ function MembersPage() {
     >
       <SettingsSection title="People">
         <SettingsPanel>
-          <div className="text-fg-3 border-divider flex items-center gap-2.5 border-b px-3.5 py-1.5 text-xs max-sm:hidden">
-            <span className="flex-1">Person</span>
-            <span
-              className="w-[128px] text-right"
-              title="This month. Cost the harness reports for runs; not money charged for subscription logins."
-            >
-              {USAGE_LABEL}
-            </span>
-            <span aria-hidden="true" className="w-[178px] shrink-0" />
-          </div>
           <ul>
             {data.members.map((member) => (
               <MemberRow
@@ -513,7 +474,6 @@ function MembersPage() {
                 member={member}
                 onEditOwnership={editOwnership}
                 roleOptions={roleOptions}
-                spend={spendByUser.get(member.userId)}
                 viewerIsOwner={viewerIsOwner}
                 workspace={workspace}
               />

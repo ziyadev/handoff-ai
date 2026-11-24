@@ -6,9 +6,18 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import { deleteSessionTokens } from "./apiTokens";
 import { crossedCap, usd } from "./budgetModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
-import { hasRemoteControlLogin, markRemoteControlReconnect } from "./harnesses";
+import {
+  findWorkspaceConnection,
+  hasRemoteControlLogin,
+  markRemoteControlReconnect,
+} from "./harnesses";
+import type { RunErrorClass } from "./harnessModels";
 import { harnessLabel, runErrorSummary, runLabel } from "./harnessModels";
-import { notifySessionFailed } from "./inboxNotify";
+import {
+  notifyConnectionNeeded,
+  notifySessionFailed,
+  resolveConnectionRows,
+} from "./inboxNotify";
 import { budgetNotice, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
 import {
@@ -16,16 +25,14 @@ import {
   sessionTranscriptExpiresAt,
 } from "./retention";
 import {
-  findHarnessConnection,
-  isUsableConnection,
-  requireRunAsDriver,
+  BLOCKED_WAKE_NOTE,
   restartBlockedSession,
-  restartOnOwnConnection,
   setActingUser,
 } from "./runAs";
 import type {
   RemoteControlEndReason,
   RunEvent,
+  RunFailureCode,
   RunItem,
   RunResult,
   TurnCommit,
@@ -119,8 +126,9 @@ const sessionViewValidator = v.object({
     })
   ),
   /**
-   * Whose harness account runs it ("Runs on Sara's Claude" / "Runs on the
-   * workspace key"); null until the run is claimed (or when it was blocked).
+   * `{ kind: "workspace" }` once the run is claimed (every run uses the
+   * workspace's connection); null before (or when it was blocked). The
+   * `member` variant is no longer produced.
    */
   runAs: v.union(
     v.null(),
@@ -222,18 +230,8 @@ export const attributionOf = (
   names: MemberNames
 ): Pick<SessionView, "requestedBy" | "runAs"> => {
   const { runAsUserId, requestedByUserId } = session;
-  let runAs: SessionView["runAs"] = null;
-  if (runAsUserId === WORKSPACE_RUN_AS) {
-    runAs = { kind: "workspace" };
-  } else if (runAsUserId) {
-    runAs = {
-      kind: "member",
-      userId: runAsUserId,
-      name: nameIn(names, runAsUserId),
-    };
-  }
   return {
-    runAs,
+    runAs: runAsUserId ? { kind: "workspace" } : null,
     requestedBy: requestedByUserId
       ? { userId: requestedByUserId, name: nameIn(names, requestedByUserId) }
       : null,
@@ -456,6 +454,38 @@ const requireRemoteControlOwner = async (
 };
 
 /**
+ * Continue in Claude opens the session in the claude.ai account of the
+ * workspace's Claude connection, so only the member who connected it may
+ * start it (D7). Everyone else is told who can.
+ */
+const requireClaudeConnector = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  actorUserId: string
+) => {
+  const row = await findWorkspaceConnection(ctx, {
+    organizationId: session.organizationId,
+    harnessId: "claude-code",
+  });
+  const connector = row?.status === "connected" ? row.addedByUserId : undefined;
+  if (connector === actorUserId) {
+    return;
+  }
+  if (!connector) {
+    throw threadError(
+      "REMOTE_CONTROL_LOGIN_REQUIRED",
+      "Sign in to Claude in Settings > Harnesses for Continue in Claude first."
+    );
+  }
+  const name = await memberName(ctx, session.organizationId, connector);
+  const who = name === "Someone" ? "the member" : name;
+  throw threadError(
+    "forbidden",
+    `Only ${who}, who connected Claude, can continue this in Claude.`
+  );
+};
+
+/**
  * Marks Remote Control `ending` and asks the runtime to stop it (again, if
  * it was already ending: the runtime call is idempotent and only its
  * confirmation or callback ends it here).
@@ -504,9 +534,6 @@ export const takeOver = mutation({
         "Someone else is driving this session. Ask them to hand it back."
       );
     }
-    // Driving spends the run-as account: only its owner (or anyone on the
-    // workspace key).
-    await requireRunAsDriver(ctx, session, actor.userId);
     await ctx.db.patch("sessions", session._id, {
       driver: { kind: "human", userId: actor.userId },
       driverCommits: [],
@@ -768,18 +795,25 @@ const reopenSession = async (
   actorUserId: string
 ): Promise<Doc<"sessions">> => {
   await requireReopenable(ctx, session);
+  const wasBlocked = isBlockedSession(session);
   const now = Date.now();
   await ctx.db.patch("sessions", session._id, {
     state: "waiting",
     endedAt: undefined,
     endReason: undefined,
     error: undefined,
+    errorCode: undefined,
+    limitResetsAt: undefined,
     suspendedAt: undefined,
     suspendReason: undefined,
     suspendedBy: undefined,
     reopenPending: true,
     updatedAt: now,
   });
+  if (wasBlocked) {
+    // Its `connection` inbox row is done (it runs again).
+    await resolveConnectionRows(ctx, thread._id, session._id);
+  }
   const agent = await sessionAgent(ctx, session);
   if (agent) {
     if (agent.sessionId !== session._id) {
@@ -817,7 +851,6 @@ export const resume = mutation({
       return null;
     }
     if (isTerminalSession(session.state)) {
-      await requireRunAsDriver(ctx, session, actor.userId);
       await setActingUser(ctx, thread, actor.userId);
       await reopenSession(ctx, session, thread, actor.userId);
       await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
@@ -849,50 +882,6 @@ export const resume = mutation({
   },
 });
 
-/**
- * "Run on my connection": the caller becomes the thread's acting user and
- * the worker runs on their own connection for its harness. A blocked run
- * that never started starts again as them; a session on someone else's
- * account (or one whose account went away) ends there and a new session of
- * the same worker, branch and task starts as them. Refused when the caller
- * has no working connection, or the session already runs on it.
- */
-export const runOnMyConnection = mutation({
-  args: { sessionId: v.id("sessions") },
-  returns: v.null(),
-  handler: async (ctx, { sessionId }) => {
-    const actor = await requireSessionDriver(ctx);
-    const { session, thread } = await loadDriven(
-      ctx,
-      sessionId,
-      actor.organizationId
-    );
-    const own = await findHarnessConnection(ctx, {
-      organizationId: actor.organizationId,
-      userId: actor.userId,
-      harnessId: session.harnessId,
-    });
-    if (!isUsableConnection(own)) {
-      throw threadError(
-        "needs_connection",
-        `Connect ${harnessLabel(session.harnessId)} in Settings > Harnesses first.`
-      );
-    }
-    if (isBlockedSession(session) && !session.runnerName) {
-      await restartBlockedSession(ctx, session, thread, actor.userId);
-      return null;
-    }
-    if (session.runAsUserId === actor.userId) {
-      throw threadError(
-        "conflict",
-        "This session already runs on your connection."
-      );
-    }
-    await restartOnOwnConnection(ctx, session, thread, actor.userId);
-    return null;
-  },
-});
-
 /** The agent's line after a resume (only if the suspend set it). */
 const restoreAgentAfterResume = async (
   ctx: MutationCtx,
@@ -919,11 +908,6 @@ const WAKE_DETAIL_MAX = 300;
 const EXIT_CODE = /exited with code (?<code>-?\d+)/u;
 
 /**
- * Fails a session: the raw error stays on the session (and as a tool-result
- * in its transcript); the agent, the timeline event and the orchestrator get
- * one short sentence (harnessModels.summarizeRunError).
- */
-/**
  * A session that ended: its MCP session tokens and any unposted report go,
  * and a Remote Control still marked on is closed (the runtime ends it with
  * the container).
@@ -945,12 +929,163 @@ const endWorkerAccess = async (ctx: MutationCtx, session: Doc<"sessions">) => {
   }
 };
 
+/** A structured reason the runtime reported with `failed` (runProtocol.ts). */
+export interface ReportedFailure {
+  errorCode?: RunFailureCode;
+  resetsAt?: number;
+}
+
+/** The structured reason a `failed` callback carried, if any. */
+const reportedFailureOf = (event: RunEvent): ReportedFailure => ({
+  ...(event.errorCode ? { errorCode: event.errorCode } : {}),
+  ...(event.resetsAt === undefined ? {} : { resetsAt: event.resetsAt }),
+});
+
+/**
+ * The blocked-run class of a failure: only the runtime's `errorCode` (no
+ * guessing from text; an uncoded failure is an ordinary one).
+ */
+const failureClassOf = (reported: ReportedFailure): RunErrorClass | null => {
+  if (reported.errorCode === "auth") {
+    return { code: "needs_reconnect" };
+  }
+  if (reported.errorCode === "usage_limit") {
+    return reported.resetsAt === undefined
+      ? { code: "usage_limit" }
+      : { code: "usage_limit", resetsAt: reported.resetsAt };
+  }
+  return null;
+};
+
+const USAGE_LIMIT_WAKE_NOTE =
+  "The harness hit its plan's usage limit. Don't retry or delegate this again: post once that it is waiting for the limit to reset, then wait.";
+
+/** The transcript keeps the raw output when the stored line differs. */
+const keepRawOutput = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  raw: string,
+  shown: string
+) => {
+  if (raw === shown) {
+    return;
+  }
+  const code = EXIT_CODE.exec(raw)?.groups?.code;
+  await appendSessionItems(ctx, session, [
+    {
+      type: "tool-result",
+      output: raw.slice(0, RAW_OUTPUT_MAX),
+      ...(code === undefined ? {} : { exitCode: Number(code) }),
+    },
+  ]);
+};
+
+/**
+ * A run stopped by its harness connection (rejected login or usage limit):
+ * the session fails with the structured code (no `failure` inbox rows), its
+ * agent and the timeline say why, one `connection` inbox item goes out and
+ * the orchestrator is told to wait. A rejected login also asks the runtime
+ * for the connection's real status, so Settings shows "reconnect".
+ */
+const blockFailedSession = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  raw: string,
+  failure: RunErrorClass
+) => {
+  const label = harnessLabel(session.harnessId);
+  const limited = failure.code === "usage_limit";
+  const message = limited
+    ? `${label} usage limit reached. The run can continue once it resets.`
+    : `${label} rejected the workspace's login. Reconnect it in Settings > Harnesses, then retry.`;
+  const now = Date.now();
+  await endWorkerAccess(ctx, session);
+  await ctx.db.patch("sessions", session._id, {
+    state: "failed",
+    endReason: "failed",
+    error: message,
+    errorCode: failure.code,
+    limitResetsAt:
+      failure.code === "usage_limit" ? failure.resetsAt : undefined,
+    updatedAt: now,
+    endedAt: now,
+  });
+  if (session.runnerName && session.runAsUserId) {
+    await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
+      sessionId: session._id,
+    });
+  }
+  if (!limited) {
+    await ctx.scheduler.runAfter(
+      0,
+      internal.harnesses.checkWorkspaceConnection,
+      { organizationId: session.organizationId, harnessId: session.harnessId }
+    );
+  }
+  await keepRawOutput(ctx, session, raw, message);
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (!thread) {
+    return;
+  }
+  const agent = await sessionAgent(ctx, session);
+  if (agent) {
+    await setAgentStatus(
+      ctx,
+      agent,
+      "error",
+      clipLine(
+        limited
+          ? `${label} usage limit reached`
+          : `Waiting for ${label} to be reconnected`,
+        ACTIVITY_MAX
+      )
+    );
+  }
+  const activityId = await postEvent(ctx, thread, {
+    actorId: session.agentKey,
+    kind: "status",
+    text: `stopped: ${clipLine(message, ERROR_MAX)}`,
+  });
+  const blocked = (await ctx.db.get("sessions", session._id)) ?? session;
+  await notifyConnectionNeeded(ctx, thread, {
+    session: blocked,
+    recipients: session.requestedByUserId ? [session.requestedByUserId] : [],
+    harnessId: session.harnessId,
+    activityId,
+  });
+  if (session.driver.kind === "agent") {
+    await wakeOwner(ctx, thread._id, session.agentKey, {
+      kind: "worker-blocked",
+      text: `@${session.agentKey}'s run on ${label} stopped: ${message} ${limited ? USAGE_LIMIT_WAKE_NOTE : BLOCKED_WAKE_NOTE}`,
+      payload: {
+        sessionId: session._id,
+        agentKey: session.agentKey,
+        errorCode: failure.code,
+      },
+    });
+  }
+};
+
+/**
+ * Fails a session. A rejected login or a usage limit (the runtime's
+ * `errorCode` on the `failed` callback) is a blocked run
+ * (`needs_reconnect` / `usage_limit`, see blockFailedSession). Otherwise
+ * the raw error stays on the session (and as a tool-result in its
+ * transcript); the agent, the timeline event and the orchestrator get one
+ * short sentence (harnessModels.summarizeRunError).
+ */
 export const failSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
-  rawError: string
+  rawError: string,
+  reported: ReportedFailure = {}
 ) => {
   const raw = rawError.trim().slice(0, RAW_ERROR_MAX) || "The run failed.";
+  const failure = failureClassOf(reported);
+  if (failure) {
+    await blockFailedSession(ctx, session, raw, failure);
+    return;
+  }
   const summary = runErrorSummary({ ...session, error: raw });
   const now = Date.now();
   await endWorkerAccess(ctx, session);
@@ -967,16 +1102,7 @@ export const failSession = async (
       sessionId: session._id,
     });
   }
-  if (raw !== summary) {
-    const code = EXIT_CODE.exec(raw)?.groups?.code;
-    await appendSessionItems(ctx, session, [
-      {
-        type: "tool-result",
-        output: raw.slice(0, RAW_OUTPUT_MAX),
-        ...(code === undefined ? {} : { exitCode: Number(code) }),
-      },
-    ]);
-  }
+  await keepRawOutput(ctx, session, raw, summary);
   const thread = await ctx.db.get("threads", session.threadId);
   if (!thread) {
     return;
@@ -1449,8 +1575,14 @@ const findRunSession = async (
   if (session?.organizationId !== event.organizationId) {
     return null;
   }
+  // Every run is the workspace's; a runtime session started under a
+  // member's login (before the workspace connection) may still report that
+  // member until it is re-homed on its next request.
   const isRunAs =
-    session.runAsUserId === undefined || session.runAsUserId === event.userId;
+    session.runAsUserId === undefined ||
+    session.runAsUserId === event.userId ||
+    session.runAsUserId === WORKSPACE_RUN_AS ||
+    event.userId === WORKSPACE_RUN_AS;
   return isRunAs ? session : null;
 };
 
@@ -1567,7 +1699,7 @@ const RC_NAME_MAX = 80;
  * `active` with `url`, then `ended` or `error`. Idempotent for the same
  * person. Errors: `REMOTE_CONTROL_LOGIN_REQUIRED` (sign in with
  * `harnesses.startLogin({ harnessId: "claude-code", mode:
- * "remote-control" })`), `REMOTE_CONTROL_UNSUPPORTED` (not Claude Code),
+ * "remote-control" })`), `REMOTE_CONTROL_UNSUPPORTED` (not a Claude Agent worker),
  * `conflict` (ended, busy, someone else drives), `unavailable` (starting).
  */
 export const startRemoteControl = mutation({
@@ -1581,7 +1713,7 @@ export const startRemoteControl = mutation({
     if (session.harnessId !== "claude-code") {
       throw threadError(
         "REMOTE_CONTROL_UNSUPPORTED",
-        "Continue in Claude only works for Claude Code workers."
+        "Continue in Claude only works for Claude Agent workers."
       );
     }
     if (isRemoteControlLive(session)) {
@@ -1602,13 +1734,7 @@ export const startRemoteControl = mutation({
         "Someone else is driving this session. Ask them to hand it back."
       );
     }
-    if (session.runAsUserId === WORKSPACE_RUN_AS) {
-      throw threadError(
-        "REMOTE_CONTROL_UNSUPPORTED",
-        "Continue in Claude isn't available for sessions that run on the workspace key."
-      );
-    }
-    await requireRunAsDriver(ctx, session, actor.userId);
+    await requireClaudeConnector(ctx, session, actor.userId);
     if (!(session.runnerName && session.runAsUserId)) {
       throw threadError(
         "unavailable",
@@ -1623,12 +1749,11 @@ export const startRemoteControl = mutation({
     }
     const hasLogin = await hasRemoteControlLogin(ctx, {
       organizationId: actor.organizationId,
-      userId: actor.userId,
     });
     if (!hasLogin) {
       throw threadError(
         "REMOTE_CONTROL_LOGIN_REQUIRED",
-        "Connect your Claude account for Remote Control first."
+        "Sign in to Claude in Settings > Harnesses for Continue in Claude first."
       );
     }
     // Finished / failed: reopened here; the runtime reopens it and starts
@@ -1691,9 +1816,12 @@ export const stopRemoteControl = mutation({
   },
 });
 
-/** `harnesses.disconnectRemoteControl`: ends every live run of the user. */
+/**
+ * Ends live Remote Control runs in the workspace: every one (the Claude
+ * connection was disconnected or replaced), or only `userId`'s.
+ */
 export const stopRemoteControlsOf = internalMutation({
-  args: { organizationId: v.string(), userId: v.string() },
+  args: { organizationId: v.string(), userId: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, { organizationId, userId }) => {
     const recent = await ctx.db
@@ -1705,7 +1833,8 @@ export const stopRemoteControlsOf = internalMutation({
       .take(RC_SCAN_SESSIONS);
     const live = recent.filter(
       (session) =>
-        session.remoteControl?.userId === userId && isRemoteControlLive(session)
+        (userId === undefined || session.remoteControl?.userId === userId) &&
+        isRemoteControlLive(session)
     );
     for (const session of live) {
       // biome-ignore lint/performance/noAwaitInLoops: a handful of sessions.
@@ -1745,7 +1874,6 @@ export const endRemoteControl = async (
   if (end.credentialsLost && rc) {
     await markRemoteControlReconnect(ctx, {
       organizationId: session.organizationId,
-      userId: rc.userId,
     });
   }
   if (!(rc && isRemoteControlLive(session))) {
@@ -1854,13 +1982,9 @@ export const applyRunEventTo = async (
     // Ended elsewhere (e.g. stopped by the orchestrator): drop its MCP token.
     await endWorkerAccess(ctx, session);
     if (event.event === "remote-control-ended" && event.credentialsLost) {
-      const userId = session.remoteControl?.userId;
-      if (userId) {
-        await markRemoteControlReconnect(ctx, {
-          organizationId: session.organizationId,
-          userId,
-        });
-      }
+      await markRemoteControlReconnect(ctx, {
+        organizationId: session.organizationId,
+      });
     }
     return "ignored";
   }
@@ -1894,7 +2018,12 @@ export const applyRunEventTo = async (
       return "ok";
     case "failed":
       await ctx.db.patch("sessions", session._id, run.cli);
-      await failSession(ctx, session, event.error ?? "The harness run failed.");
+      await failSession(
+        ctx,
+        session,
+        event.error ?? "The harness run failed.",
+        reportedFailureOf(event)
+      );
       return "ok";
     case "suspended":
       await applySuspended(ctx, run);

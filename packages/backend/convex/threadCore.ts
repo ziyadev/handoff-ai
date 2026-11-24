@@ -510,9 +510,11 @@ export const addCost = async (
   const costUsd = thread.costUsd + deltaUsd;
   const crossed =
     thread.costUsd < thread.budgetLimitUsd && costUsd >= thread.budgetLimitUsd;
+  // Late spend on a Done/Cancelled thread needs nobody (threadAttention.ts).
+  const finished = thread.status === "done" || thread.status === "cancelled";
   await ctx.db.patch("threads", thread._id, {
     costUsd,
-    ...(crossed ? { attention: "needs-you" as const } : {}),
+    ...(crossed && !finished ? { attention: "needs-you" as const } : {}),
   });
   if (targets.agent) {
     await ctx.db.patch("threadAgents", targets.agent._id, {

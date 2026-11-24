@@ -50,14 +50,17 @@ const cancelJob = async (
 };
 
 /**
- * Schedules (or reschedules) a backlog thread's start at `at` for `userId`,
- * with a timeline event. The caller checked access.
+ * Schedules (or reschedules) a backlog thread's start at `at` for `userId`
+ * (the member it starts as), with a timeline event by `actorKey` (default:
+ * that member; an agent scheduling it passes its own key). The caller
+ * checked access.
  */
 export const scheduleThreadStart = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
   at: number,
-  userId: string
+  userId: string,
+  actorKey: string = userKey(userId)
 ): Promise<void> => {
   if (thread.status !== "backlog") {
     throw threadError(
@@ -82,7 +85,7 @@ export const scheduleThreadStart = async (
     scheduledStartJobId: jobId,
   });
   await postEvent(ctx, thread, {
-    actorId: userKey(userId),
+    actorId: actorKey,
     kind: "status",
     text: `${rescheduled ? "rescheduled the start for" : "scheduled the thread to start"} ${whenText(at)}`,
   });

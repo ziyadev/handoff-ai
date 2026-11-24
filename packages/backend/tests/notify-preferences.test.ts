@@ -253,6 +253,20 @@ describe("gating", () => {
   test("muted run failures stay read when the open row is refreshed", async () => {
     await setPrefs(DANA, { notifyRunFailures: false });
     const threadId = await createThread();
+    // Only the "Repeated failures" on-call gets failure rows now.
+    for (const row of db.rows("orchestrators") as Row[]) {
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of seeded rows.
+      await db.patch("orchestrators", row._id, { onCallUserId: DANA });
+    }
+    await db.insert("sessions", {
+      threadId,
+      organizationId: ORG,
+      agentKey: "claude-0",
+      state: "failed",
+      error: "exit 1",
+      updatedAt: 1,
+      endedAt: 1,
+    });
     const { notifySessionFailed, notifyThreadStatus } = await import(
       "../convex/inboxNotify"
     );
@@ -260,9 +274,13 @@ describe("gating", () => {
       threadId,
       organizationId: ORG,
       agentKey: "claude",
+      state: "failed",
       error: "exit 1",
+      updatedAt: 2,
+      endedAt: 2,
     });
     const session = (await db.get("sessions", sessionId)) as Row;
+    await notifySessionFailed(ctx as never, session as never, "Crashed");
     await notifySessionFailed(ctx as never, session as never, "Crashed");
     await notifyThreadStatus(
       ctx as never,

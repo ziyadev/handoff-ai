@@ -34,24 +34,6 @@ import { membersQuery } from "#/lib/workspace.ts";
 
 export type SessionState = SessionView["state"];
 export type SessionId = Id<"sessions">;
-/** Whose account a session runs on (null: it predates the field). */
-export type RunAs = SessionView["runAs"];
-
-/** "Runs on Sara's Claude", "Runs on your Claude", "Runs on the workspace key". */
-export const runAsText = (
-  runAs: NonNullable<RunAs>,
-  viewerUserId?: string
-): string => {
-  if (runAs.kind === "workspace") {
-    return "Runs on the workspace key";
-  }
-  if (runAs.userId === viewerUserId) {
-    return "Runs on your Claude";
-  }
-  const first = runAs.name.split(" ")[0] || runAs.name;
-  return `Runs on ${first}'s Claude`;
-};
-
 const sessionStateLabel: Record<SessionState, string> = {
   starting: "Starting",
   running: "Running",
@@ -203,8 +185,6 @@ export interface SessionSummary {
   remoteControl?: RemoteControlView;
   role: string;
   roleId: string;
-  /** Whose account it runs on. */
-  runAs: RunAs;
   state: SessionState;
   suspended?: SuspendedInfo;
   task: string;
@@ -241,7 +221,6 @@ export const toSessionSummary = (
 ): SessionSummary => ({
   id: view._id,
   roleId: view.roleId,
-  runAs: view.runAs,
   agent: agentDisplayName(view.agent?.name ?? view.agentKey, view.agentKey),
   agentKey: view.agentKey,
   role: view.agent?.roleLabel ?? "Worker",

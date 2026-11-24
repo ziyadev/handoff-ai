@@ -40,13 +40,18 @@ import { Route as AppRoutinesRoutineIdRouteImport } from './routes/_app/routines
 import { Route as AppSessionsIndexRouteImport } from './routes/_app/sessions.index'
 import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
+import { Route as AppSettingsAgentRolesRouteImport } from './routes/_app/settings/agent-roles'
 import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsHarnessesRouteImport } from './routes/_app/settings/harnesses'
 import { Route as AppSettingsMcpServerRouteImport } from './routes/_app/settings/mcp-server'
+import { Route as AppSettingsMcpsRouteImport } from './routes/_app/settings/mcps'
 import { Route as AppSettingsMembersRouteImport } from './routes/_app/settings/members'
+import { Route as AppSettingsOrchestratorsRouteImport } from './routes/_app/settings/orchestrators'
 import { Route as AppSettingsPermissionsRouteImport } from './routes/_app/settings/permissions'
 import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settings/preferences'
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
+import { Route as AppSettingsRepositoriesRouteImport } from './routes/_app/settings/repositories'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
 import { Route as AppSettingsWorkspaceRouteImport } from './routes/_app/settings/workspace'
 import { Route as AppSignalsRevealRouteImport } from './routes/_app/signals_.reveal'
@@ -209,6 +214,11 @@ const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAgentRolesRoute = AppSettingsAgentRolesRouteImport.update({
+  id: '/agent-roles',
+  path: '/agent-roles',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsApiTokensRoute = AppSettingsApiTokensRouteImport.update({
   id: '/api-tokens',
   path: '/api-tokens',
@@ -219,9 +229,19 @@ const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsHarnessesRoute = AppSettingsHarnessesRouteImport.update({
+  id: '/harnesses',
+  path: '/harnesses',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsMcpServerRoute = AppSettingsMcpServerRouteImport.update({
   id: '/mcp-server',
   path: '/mcp-server',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsMcpsRoute = AppSettingsMcpsRouteImport.update({
+  id: '/mcps',
+  path: '/mcps',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AppSettingsMembersRoute = AppSettingsMembersRouteImport.update({
@@ -229,6 +249,12 @@ const AppSettingsMembersRoute = AppSettingsMembersRouteImport.update({
   path: '/members',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsOrchestratorsRoute =
+  AppSettingsOrchestratorsRouteImport.update({
+    id: '/orchestrators',
+    path: '/orchestrators',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
 const AppSettingsPermissionsRoute = AppSettingsPermissionsRouteImport.update({
   id: '/permissions',
   path: '/permissions',
@@ -242,6 +268,11 @@ const AppSettingsPreferencesRoute = AppSettingsPreferencesRouteImport.update({
 const AppSettingsProfileRoute = AppSettingsProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsRepositoriesRoute = AppSettingsRepositoriesRouteImport.update({
+  id: '/repositories',
+  path: '/repositories',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const AppSettingsSecurityRoute = AppSettingsSecurityRouteImport.update({
@@ -301,13 +332,18 @@ export interface FileRoutesByFullPath {
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
+  '/settings/mcps': typeof AppSettingsMcpsRoute
   '/settings/members': typeof AppSettingsMembersRoute
+  '/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
   '/settings/profile': typeof AppSettingsProfileRoute
+  '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
@@ -345,13 +381,18 @@ export interface FileRoutesByTo {
   '/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
+  '/settings/mcps': typeof AppSettingsMcpsRoute
   '/settings/members': typeof AppSettingsMembersRoute
+  '/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/settings/permissions': typeof AppSettingsPermissionsRoute
   '/settings/preferences': typeof AppSettingsPreferencesRoute
   '/settings/profile': typeof AppSettingsProfileRoute
+  '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
@@ -392,13 +433,18 @@ export interface FileRoutesById {
   '/_app/orchestrators/$orchestratorId': typeof AppOrchestratorsOrchestratorIdRoute
   '/_app/routines/$routineId': typeof AppRoutinesRoutineIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
+  '/_app/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/_app/settings/mcp-server': typeof AppSettingsMcpServerRoute
+  '/_app/settings/mcps': typeof AppSettingsMcpsRoute
   '/_app/settings/members': typeof AppSettingsMembersRoute
+  '/_app/settings/orchestrators': typeof AppSettingsOrchestratorsRoute
   '/_app/settings/permissions': typeof AppSettingsPermissionsRoute
   '/_app/settings/preferences': typeof AppSettingsPreferencesRoute
   '/_app/settings/profile': typeof AppSettingsProfileRoute
+  '/_app/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
   '/_app/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/_app/signals_/reveal': typeof AppSignalsRevealRoute
@@ -439,13 +485,18 @@ export interface FileRouteTypes {
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
+    | '/settings/agent-roles'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/harnesses'
     | '/settings/mcp-server'
+    | '/settings/mcps'
     | '/settings/members'
+    | '/settings/orchestrators'
     | '/settings/permissions'
     | '/settings/preferences'
     | '/settings/profile'
+    | '/settings/repositories'
     | '/settings/security'
     | '/settings/workspace'
     | '/signals/reveal'
@@ -483,13 +534,18 @@ export interface FileRouteTypes {
     | '/orchestrators/$orchestratorId'
     | '/routines/$routineId'
     | '/sessions/$sessionId'
+    | '/settings/agent-roles'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/harnesses'
     | '/settings/mcp-server'
+    | '/settings/mcps'
     | '/settings/members'
+    | '/settings/orchestrators'
     | '/settings/permissions'
     | '/settings/preferences'
     | '/settings/profile'
+    | '/settings/repositories'
     | '/settings/security'
     | '/settings/workspace'
     | '/signals/reveal'
@@ -529,13 +585,18 @@ export interface FileRouteTypes {
     | '/_app/orchestrators/$orchestratorId'
     | '/_app/routines/$routineId'
     | '/_app/sessions/$sessionId'
+    | '/_app/settings/agent-roles'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
+    | '/_app/settings/harnesses'
     | '/_app/settings/mcp-server'
+    | '/_app/settings/mcps'
     | '/_app/settings/members'
+    | '/_app/settings/orchestrators'
     | '/_app/settings/permissions'
     | '/_app/settings/preferences'
     | '/_app/settings/profile'
+    | '/_app/settings/repositories'
     | '/_app/settings/security'
     | '/_app/settings/workspace'
     | '/_app/signals_/reveal'
@@ -784,6 +845,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/agent-roles': {
+      id: '/_app/settings/agent-roles'
+      path: '/agent-roles'
+      fullPath: '/settings/agent-roles'
+      preLoaderRoute: typeof AppSettingsAgentRolesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/api-tokens': {
       id: '/_app/settings/api-tokens'
       path: '/api-tokens'
@@ -798,6 +866,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAppearanceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/harnesses': {
+      id: '/_app/settings/harnesses'
+      path: '/harnesses'
+      fullPath: '/settings/harnesses'
+      preLoaderRoute: typeof AppSettingsHarnessesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/mcp-server': {
       id: '/_app/settings/mcp-server'
       path: '/mcp-server'
@@ -805,11 +880,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsMcpServerRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/mcps': {
+      id: '/_app/settings/mcps'
+      path: '/mcps'
+      fullPath: '/settings/mcps'
+      preLoaderRoute: typeof AppSettingsMcpsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/members': {
       id: '/_app/settings/members'
       path: '/members'
       fullPath: '/settings/members'
       preLoaderRoute: typeof AppSettingsMembersRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/orchestrators': {
+      id: '/_app/settings/orchestrators'
+      path: '/orchestrators'
+      fullPath: '/settings/orchestrators'
+      preLoaderRoute: typeof AppSettingsOrchestratorsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/permissions': {
@@ -831,6 +920,13 @@ declare module '@tanstack/react-router' {
       path: '/profile'
       fullPath: '/settings/profile'
       preLoaderRoute: typeof AppSettingsProfileRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/repositories': {
+      id: '/_app/settings/repositories'
+      path: '/repositories'
+      fullPath: '/settings/repositories'
+      preLoaderRoute: typeof AppSettingsRepositoriesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/_app/settings/security': {
@@ -879,26 +975,36 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppSettingsRouteChildren {
+  AppSettingsAgentRolesRoute: typeof AppSettingsAgentRolesRoute
   AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsHarnessesRoute: typeof AppSettingsHarnessesRoute
   AppSettingsMcpServerRoute: typeof AppSettingsMcpServerRoute
+  AppSettingsMcpsRoute: typeof AppSettingsMcpsRoute
   AppSettingsMembersRoute: typeof AppSettingsMembersRoute
+  AppSettingsOrchestratorsRoute: typeof AppSettingsOrchestratorsRoute
   AppSettingsPermissionsRoute: typeof AppSettingsPermissionsRoute
   AppSettingsPreferencesRoute: typeof AppSettingsPreferencesRoute
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
+  AppSettingsRepositoriesRoute: typeof AppSettingsRepositoriesRoute
   AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
   AppSettingsWorkspaceRoute: typeof AppSettingsWorkspaceRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsAgentRolesRoute: AppSettingsAgentRolesRoute,
   AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsHarnessesRoute: AppSettingsHarnessesRoute,
   AppSettingsMcpServerRoute: AppSettingsMcpServerRoute,
+  AppSettingsMcpsRoute: AppSettingsMcpsRoute,
   AppSettingsMembersRoute: AppSettingsMembersRoute,
+  AppSettingsOrchestratorsRoute: AppSettingsOrchestratorsRoute,
   AppSettingsPermissionsRoute: AppSettingsPermissionsRoute,
   AppSettingsPreferencesRoute: AppSettingsPreferencesRoute,
   AppSettingsProfileRoute: AppSettingsProfileRoute,
+  AppSettingsRepositoriesRoute: AppSettingsRepositoriesRoute,
   AppSettingsSecurityRoute: AppSettingsSecurityRoute,
   AppSettingsWorkspaceRoute: AppSettingsWorkspaceRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,

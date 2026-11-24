@@ -149,8 +149,8 @@ export const escalationPrompt = (
     ? `@${route.targetHandle}`
     : "the people on the thread";
   const intro = route.bypass
-    ? `Flag it to a person when any of these hold: approvals are off (Bypass permissions), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps:`
-    : "Pull in a person (request_approval, before acting) when any of these hold:";
+    ? `Flag it to a person when any of these hold: approvals are off (Bypass permissions), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps (call request_human only if you can't go on without them):`
+    : "Pull in a person (request_approval, before acting; request_human when it isn't a yes/no on an action) when any of these hold:";
   return [
     intro,
     ...judged.map((item) => `- ${item.title}: ${item.description}`),

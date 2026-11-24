@@ -31,7 +31,6 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import { LogoTile } from "#/components/brand/logo.tsx";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { PaletteItem } from "#/components/command-palette.tsx";
 import { usePaletteGroups } from "#/components/command-palette.tsx";
@@ -62,6 +61,7 @@ import {
 } from "#/components/home/composer-results.tsx";
 import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
+import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
@@ -233,7 +233,7 @@ const repositoryGroups = (
       {
         id: AUTO_REPO,
         label: "Let Handoff pick",
-        icon: <LogoTile size={REPO_ICON_SIZE} />,
+        icon: <LeadAvatar size={REPO_ICON_SIZE} />,
       },
     ],
   },
@@ -357,7 +357,7 @@ const RepositoryPicker = ({ data, onChange, value }: RepositoryPickerProps) => {
   }
   if (data.repositories.length === 0) {
     return (
-      <Link className={PILL_LINK_CLASS} to="/repositories">
+      <Link className={PILL_LINK_CLASS} to="/settings/repositories">
         Connect a repository…
       </Link>
     );
@@ -394,7 +394,7 @@ const OrchestratorPicker = ({
   }
   if (data.orchestrators.length === 0) {
     return (
-      <Link className={PILL_LINK_CLASS} to="/orchestrators">
+      <Link className={PILL_LINK_CLASS} to="/settings/orchestrators">
         Set up an orchestrator…
       </Link>
     );

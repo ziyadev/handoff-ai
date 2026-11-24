@@ -230,7 +230,7 @@ const RelatedIntegrations = ({
               className="hover:border-border-strong hover:bg-surface-2 focus-visible:border-ring flex items-center gap-2.5 rounded-lg border p-2.5 transition-colors outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
               resetScroll={false}
               search={{ mcp: item.id }}
-              to="/mcps"
+              to="/settings/mcps"
             >
               <IntegrationTile icon={item.icon} size={28} />
               <span className="min-w-0 flex-1">

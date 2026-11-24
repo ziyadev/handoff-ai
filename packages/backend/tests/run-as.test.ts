@@ -4,12 +4,14 @@ import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import { FakeDb } from "./fake-db";
 
-// Whose harness connection a worker session runs on
-// (docs/plans/team-launch.md section 1 and 4.1, runAs.ts): the requester's
-// own, else the workspace key, else blocked. Never another member's. Handlers
-// run against an in-memory db; `viewer` is the signed-in member, Better
-// Auth's member list is `members`, scheduled functions are queued and run by
-// hand, and the runtime Worker / GitHub are faked.
+// Every worker run uses the workspace's one harness connection (runAs.ts):
+// whoever asked for it, there is no fallback to a member's own login, and
+// without a usable workspace connection the run is blocked. Also: who may
+// change the connection (`harness:manage`), the connector leaving, and runs
+// stopped by a rejected login or a usage limit. Handlers run against an
+// in-memory db; `viewer` is the signed-in member, Better Auth's member list
+// is `members`, scheduled functions are queued and run by hand, and the
+// runtime Worker / GitHub are faked.
 
 const ORG = "org_1";
 const DANA = "user_dana";
@@ -39,15 +41,15 @@ const MEMBER_ROWS = [
 
 let viewer = DANA;
 let members = MEMBER_ROWS;
-/** Whether the viewer holds `member:manage`. */
-let managesMembers = true;
+/** Whether the viewer holds `harness:manage` (requirePermission). */
+let managesHarnesses = true;
 
 const active = () => ({
   userId: viewer,
   access: { organization: { id: ORG } },
   permissions: {
     thread: ["create", "handoff"],
-    ...(managesMembers ? { member: ["manage"] } : {}),
+    member: ["manage"],
   },
   isFallback: false,
 });
@@ -55,7 +57,15 @@ const active = () => ({
 mock.module("../convex/workspaces", () => ({
   resolveActive: () => Promise.resolve(active()),
   requireActive: () => Promise.resolve(active()),
-  requirePermission: () => Promise.resolve(active()),
+  requirePermission: (_ctx: unknown, permissions: { harness?: string[] }) =>
+    permissions.harness && !managesHarnesses
+      ? Promise.reject(
+          new ConvexError({
+            code: "forbidden",
+            message: "You don't have permission to do that.",
+          })
+        )
+      : Promise.resolve(active()),
 }));
 
 const realGithub = await import("../convex/github");
@@ -67,6 +77,14 @@ mock.module("../convex/github", () => ({
 
 /** Identities the fake runtime was asked to start a run as. */
 const started: { organizationId: string; userId: string }[] = [];
+/** The fake runtime refuses disconnects. */
+let disconnectFails = false;
+/** Identities + harnesses the fake runtime was asked to disconnect. */
+const disconnected: {
+  harnessId: string;
+  organizationId: string;
+  userId: string;
+}[] = [];
 const realWorker = await import("../convex/harnessWorker");
 mock.module("../convex/harnessWorker", () => ({
   ...realWorker,
@@ -75,6 +93,16 @@ mock.module("../convex/harnessWorker", () => ({
   startRunRequest: (identity: { organizationId: string; userId: string }) => {
     started.push(identity);
     return Promise.resolve({ runnerName: `runner-${started.length}` });
+  },
+  disconnectRequest: (
+    identity: { organizationId: string; userId: string },
+    harnessId: string
+  ) => {
+    if (disconnectFails) {
+      return Promise.reject(new Error("runtime unreachable"));
+    }
+    disconnected.push({ ...identity, harnessId });
+    return Promise.resolve();
   },
 }));
 
@@ -92,11 +120,12 @@ const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const threadSummaries = await import("../convex/threadSummaries");
 const workerReports = await import("../convex/workerReports");
-const memberSpend = await import("../convex/memberSpend");
 const harnessCleanup = await import("../convex/harnessCleanup");
+const auditLog = await import("../convex/auditLog");
+const harnesses = await import("../convex/harnesses");
 const threadCore = await import("../convex/threadCore");
 const { resolveRunAs, blockedMessage } = await import("../convex/runAs");
-const { sanitizeWorkspaceKey } = await import("../convex/harnessProtocol");
+const { parseRunEvent } = await import("../convex/runProtocol");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 const MODULES: Record<string, Record<string, unknown>> = {
@@ -108,6 +137,9 @@ const MODULES: Record<string, Record<string, unknown>> = {
   orchestratorRuntime,
   threadSummaries,
   workerReports,
+  harnessCleanup,
+  harnesses,
+  auditLog,
 };
 
 type Row = Record<string, unknown> & { _id: string };
@@ -198,7 +230,7 @@ const errorText = async (promise: Promise<unknown>): Promise<string> => {
   throw new Error("expected an error");
 };
 
-/** A connected Claude row for `userId` (or the workspace key). */
+/** A member's own connected Claude row (from before the workspace connection). */
 const connect = (userId: string, extra: Record<string, unknown> = {}) =>
   db.insert("harnessConnections", {
     organizationId: ORG,
@@ -211,10 +243,19 @@ const connect = (userId: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 
-const addWorkspaceKey = (preferred = false) =>
-  connect(WORKSPACE, { scope: "workspace", preferred, addedByUserId: DANA });
+/** The workspace's Claude connection (connected by Dana unless `extra` says). */
+const connectWorkspace = (extra: Record<string, unknown> = {}) =>
+  connect(WORKSPACE, {
+    scope: "workspace",
+    credentialKind: "full",
+    addedByUserId: DANA,
+    ...extra,
+  });
 
-/** Dana opens a thread; the seeded fixer runs on Claude Code. */
+const workspaceRow = () =>
+  rows("harnessConnections").find((row) => row.userId === WORKSPACE);
+
+/** Dana opens a thread; the seeded fixer runs on Claude Agent. */
 const setup = async () => {
   viewer = DANA;
   const { threadId } = await run<{ threadId: string }>(threads.create, {
@@ -298,141 +339,96 @@ beforeEach(() => {
   ctx = makeCtx(db);
   scheduled = [];
   started.length = 0;
+  disconnected.length = 0;
+  disconnectFails = false;
   viewer = DANA;
   members = MEMBER_ROWS;
-  managesMembers = true;
+  managesHarnesses = true;
 });
 
-describe("run-as rule (pure)", () => {
-  const usable = { status: "connected" as const };
-  const key = (preferred = false) => ({
-    status: "connected" as const,
-    scope: "workspace" as const,
-    preferred,
-  });
+/** Runs an internal function's handler with the shared ctx. */
+const act = (name: string, args: Record<string, unknown>) =>
+  handlerOf(name)(ctx, args);
 
-  test("requester first, then the workspace key, then blocked", () => {
-    expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: true,
-        requesterConnection: usable,
-        workspaceKey: key(),
-      })
-    ).toEqual({ ok: true, runAs: { kind: "member", userId: SAM } });
-    expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: true,
-        requesterConnection: null,
-        workspaceKey: key(),
-      })
-    ).toEqual({ ok: true, runAs: { kind: "workspace" } });
-    expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: true,
-        requesterConnection: { status: "connected", needsReconnect: true },
-        workspaceKey: null,
-      })
-    ).toEqual({
+const workerEvents = (kind: string) =>
+  rows("orchestratorEvents").filter((event) => event.kind === kind);
+
+describe("run-as rule (pure)", () => {
+  const row = (extra: Record<string, unknown> = {}) =>
+    ({ status: "connected", scope: "workspace", ...extra }) as never;
+
+  test("a usable workspace row runs; anything else blocks", () => {
+    expect(resolveRunAs(row())).toEqual({ ok: true });
+    expect(resolveRunAs(null)).toEqual({ ok: false, reason: "not_connected" });
+    // A member's own row (no scope) never runs anything.
+    expect(resolveRunAs(row({ scope: undefined }))).toEqual({
+      ok: false,
+      reason: "not_connected",
+    });
+    expect(resolveRunAs(row({ status: "disconnected" }))).toEqual({
+      ok: false,
+      reason: "not_connected",
+    });
+    expect(resolveRunAs(row({ needsReconnect: true }))).toEqual({
       ok: false,
       reason: "needs_reconnect",
-      workspaceKeyFailing: false,
     });
   });
 
-  test("a preferred key wins; a broken preferred key blocks", () => {
+  test("the blocked line names the harness, not a person", () => {
     expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: true,
-        requesterConnection: usable,
-        workspaceKey: key(true),
-      })
-    ).toEqual({ ok: true, runAs: { kind: "workspace" } });
+      blockedMessage({ harnessId: "claude-code", reason: "not_connected" })
+    ).toBe("Claude Agent isn't connected for this workspace.");
     expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: true,
-        requesterConnection: usable,
-        workspaceKey: { ...key(true), status: "error" },
-      })
-    ).toMatchObject({ ok: false, reason: "workspace_key_failing" });
-  });
-
-  test("a former member, no requester or a non-workspace key row never run", () => {
-    expect(
-      resolveRunAs({
-        requesterUserId: SAM,
-        requesterIsMember: false,
-        requesterConnection: usable,
-        workspaceKey: null,
-      })
-    ).toMatchObject({ ok: false, reason: "left" });
-    expect(
-      resolveRunAs({
-        requesterUserId: undefined,
-        requesterIsMember: false,
-        requesterConnection: null,
-        // A row under `workspace` without scope isn't a workspace key.
-        workspaceKey: usable,
-      })
-    ).toMatchObject({ ok: false, reason: "no_requester" });
-    expect(
-      blockedMessage({
-        harnessId: "claude-code",
-        reason: "not_connected",
-        requesterName: "Sara",
-        workspaceKeyFailing: false,
-      })
-    ).toBe("Sara hasn't connected Claude Code.");
-  });
-
-  test("the workspace key slot takes only a Console API key", () => {
-    expect(
-      sanitizeWorkspaceKey(
-        "claude-code",
-        "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-      ).ok
-    ).toBe(true);
-    const oauth = sanitizeWorkspaceKey(
-      "claude-code",
-      "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz012345"
-    );
-    expect(oauth.ok).toBe(false);
-    expect(JSON.stringify(oauth)).not.toContain("AbCdEf");
-    expect(
-      sanitizeWorkspaceKey("cursor", "key_abcdefghijklmnopqrstuvwxyz").ok
-    ).toBe(false);
+      blockedMessage({ harnessId: "cursor", reason: "needs_reconnect" })
+    ).toBe("Cursor needs to be reconnected.");
   });
 });
 
-describe("who a new session runs as", () => {
-  test("creator connected, a connected teammate posts last: runs as the teammate", async () => {
-    await connect(DANA);
-    await connect(SAM);
+describe("every run uses the workspace connection", () => {
+  test("any member's request runs on it, and the view says so", async () => {
+    await connectWorkspace();
     const { threadId, delegate } = await setup();
-    expect(threadRow(threadId).actingUserId).toBe(DANA);
-    await say(threadId, SAM, "Please fix the saved-card path too.");
-    expect(threadRow(threadId).actingUserId).toBe(SAM);
-    const { sessionId } = await delegate();
-    expect(sessionRow(sessionId).requestedByUserId).toBe(SAM);
-    await start(sessionId);
-    expect(started).toEqual([{ organizationId: ORG, userId: SAM }]);
-    expect(sessionRow(sessionId).runAsUserId).toBe(SAM);
-    const views = await run<{ runAs: unknown; requestedBy: unknown }[]>(
-      sessions.listForThread,
-      { threadId }
-    );
-    expect(views[0]).toMatchObject({
-      runAs: { kind: "member", userId: SAM, name: "Sam Ortiz" },
+    const first = await delegate();
+    await start(first.sessionId);
+    expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
+    expect(sessionRow(first.sessionId).runAsUserId).toBe(WORKSPACE);
+
+    await say(threadId, SAM, "Another change, please.");
+    await run(threadOps.stopWorker, { threadId, agentKey: first.agentKey });
+    const second = await delegate("Another change.");
+    expect(second.sessionId).not.toBe(first.sessionId);
+    expect(sessionRow(second.sessionId).requestedByUserId).toBe(SAM);
+    await start(second.sessionId);
+    expect(started).toEqual([
+      { organizationId: ORG, userId: WORKSPACE },
+      { organizationId: ORG, userId: WORKSPACE },
+    ]);
+    const views = await run<
+      { _id: string; requestedBy: unknown; runAs: unknown }[]
+    >(sessions.listForThread, { threadId });
+    expect(views.find((view) => view._id === second.sessionId)).toMatchObject({
+      runAs: { kind: "workspace" },
       requestedBy: { userId: SAM, name: "Sam Ortiz" },
     });
   });
 
-  test("regression: never falls back to another member's connection", async () => {
-    await connect(DANA); // Only the owner is connected.
+  test("a signal thread (nobody asked) runs on it too", async () => {
+    await connectWorkspace();
+    const { threadId, delegate } = await setup();
+    db.patch("threads", threadId, {
+      actingUserId: undefined,
+      createdBy: undefined,
+    });
+    const { sessionId } = await delegate();
+    expect(sessionRow(sessionId).requestedByUserId).toBeUndefined();
+    await start(sessionId);
+    expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
+  });
+
+  test("a member's own connection is never used: no workspace connection blocks", async () => {
+    await connect(DANA);
+    await connect(SAM);
     const { threadId, delegate } = await setup();
     await say(threadId, SAM, "Can someone take this?");
     const { sessionId } = await delegate();
@@ -442,136 +438,83 @@ describe("who a new session runs as", () => {
     expect(session).toMatchObject({
       state: "failed",
       errorCode: "needs_connection",
-      error: "Sam Ortiz hasn't connected Claude Code.",
+      error: "Claude Agent isn't connected for this workspace.",
     });
     expect(session.runAsUserId).toBeUndefined();
-    expect(connectionItems().map((item) => item.userId)).toEqual([SAM]);
-    expect(rows("inboxItems").filter((item) => item.userId === DANA)).toEqual(
-      []
-    );
+    // The requester and the members who can connect it (Dana, the owner).
     expect(
-      rows("orchestratorEvents").filter(
-        (event) => event.kind === "worker-blocked"
-      )
-    ).toHaveLength(1);
-    expect(
-      rows("orchestratorEvents").some((event) => event.kind === "worker-failed")
-    ).toBe(false);
+      connectionItems()
+        .map((item) => item.userId)
+        .sort()
+    ).toEqual([DANA, SAM].sort());
+    expect(workerEvents("worker-blocked")).toHaveLength(1);
+    expect(workerEvents("worker-failed")).toHaveLength(0);
     expect(rows("memberSpend")).toEqual([]);
   });
 
-  test("a claim for anyone but the rule's pick is refused", async () => {
-    await connect(DANA);
-    await connect(SAM);
-    const { threadId, delegate } = await setup();
-    await say(threadId, SAM, "Go.");
-    const { sessionId } = await delegate();
-    scheduled = [];
-    const claimed = await run(threadRuns.claimRun, {
-      sessionId,
-      runAsUserId: DANA,
-    });
-    expect(claimed).toBe(false);
-    expect(sessionRow(sessionId).runAsUserId).toBeUndefined();
-    expect(scheduledNamed("threadRuns:startSessionRun")).toHaveLength(1);
-  });
-
-  test("requester not connected, workspace key present: runs on the key", async () => {
-    await connect(DANA);
-    await addWorkspaceKey();
-    const { threadId, delegate } = await setup();
-    await say(threadId, SAM, "Go.");
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
-    expect(sessionRow(sessionId).runAsUserId).toBe(WORKSPACE);
-    const views = await run<{ runAs: unknown }[]>(sessions.listForThread, {
-      threadId,
-    });
-    expect(views[0]?.runAs).toEqual({ kind: "workspace" });
-  });
-
-  test("a preferred workspace key runs even when the requester is connected", async () => {
-    await connect(DANA);
-    await addWorkspaceKey(true);
+  test("a workspace login that needs reconnecting blocks", async () => {
+    await connectWorkspace({ needsReconnect: true });
     const { delegate } = await setup();
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
-  });
-
-  test("a requester who left the workspace isn't used", async () => {
-    await connect(SAM);
-    const { threadId, delegate } = await setup();
-    await say(threadId, SAM, "Go.");
-    members = MEMBER_ROWS.filter((member) => member.userId !== SAM);
     const { sessionId } = await delegate();
     await start(sessionId);
     expect(started).toEqual([]);
     expect(sessionRow(sessionId)).toMatchObject({
       errorCode: "needs_connection",
-      error: "The person who asked for this is no longer in this workspace.",
+      error: "Claude Agent needs to be reconnected.",
     });
-    // Sam isn't a member any more: the item goes to the owners.
-    expect(connectionItems().map((item) => item.userId)).toEqual([DANA]);
   });
-});
 
-describe("signal threads (no requester)", () => {
-  const unclaimed = async () => {
-    const context = await setup();
-    db.patch("threads", context.threadId, {
-      actingUserId: undefined,
-      createdBy: undefined,
-    });
-    return context;
-  };
-
-  test("run on the workspace key when there is one", async () => {
-    await connect(DANA);
-    await addWorkspaceKey();
-    const { delegate } = await unclaimed();
+  test("a claim for anything but the workspace identity is refused", async () => {
+    await connectWorkspace();
+    const { delegate } = await setup();
     const { sessionId } = await delegate();
-    expect(sessionRow(sessionId).requestedByUserId).toBeUndefined();
+    scheduled = [];
+    expect(
+      await run(threadRuns.claimRun, { sessionId, runAsUserId: DANA })
+    ).toBe(false);
+    expect(sessionRow(sessionId).runAsUserId).toBeUndefined();
+    expect(scheduledNamed("threadRuns:startSessionRun")).toHaveLength(1);
+    expect(
+      await run(threadRuns.claimRun, { sessionId, runAsUserId: WORKSPACE })
+    ).toBe(true);
+  });
+
+  test("once someone connects, Retry starts the blocked run", async () => {
+    const { threadId, delegate } = await setup();
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
+    await connectWorkspace();
+    scheduled = [];
+    viewer = SAM;
+    await run(sessions.resume, { sessionId });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "starting",
+      requestedByUserId: SAM,
+    });
+    expect(sessionRow(sessionId).errorCode).toBeUndefined();
+    expect(threadRow(threadId).actingUserId).toBe(SAM);
+    expect(connectionItems().every((item) => item.resolvedAt)).toBe(true);
     await start(sessionId);
     expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
   });
 
-  test("blocked: the item goes to the assignee", async () => {
-    await connect(DANA);
-    const { threadId, delegate } = await unclaimed();
-    db.patch("threads", threadId, { assigneeUserId: SAM });
+  test("anyone may drive a session (no per-member account any more)", async () => {
+    await connectWorkspace();
+    const { delegate } = await setup();
     const { sessionId } = await delegate();
     await start(sessionId);
-    expect(started).toEqual([]);
-    expect(sessionRow(sessionId).error).toBe(
-      "Nobody has picked this thread up yet."
-    );
-    expect(connectionItems().map((item) => item.userId)).toEqual([SAM]);
+    await finishTurn(sessionId);
+    viewer = SAM;
+    await run(sessions.takeOver, { sessionId });
+    expect(sessionRow(sessionId).driver).toEqual({
+      kind: "human",
+      userId: SAM,
+    });
   });
 
-  test("blocked: then the lead's on-call", async () => {
-    const { threadId, delegate } = await unclaimed();
-    const lead = rows("orchestrators").find((row) => row.isLead);
-    db.patch("orchestrators", String(lead?._id), { onCallUserId: SAM });
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    expect(connectionItems().map((item) => item.userId)).toEqual([SAM]);
-    expect(threadRow(threadId).actingUserId).toBeUndefined();
-  });
-
-  test("blocked: then the workspace owners", async () => {
-    const { delegate } = await unclaimed();
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    expect(connectionItems().map((item) => item.userId)).toEqual([DANA]);
-  });
-});
-
-describe("a session keeps its account", () => {
-  test("follow-ups and resume stay on the run-as after another member posts", async () => {
-    await connect(DANA);
-    await connect(SAM);
+  test("follow-ups and resume stay on the workspace identity", async () => {
+    await connectWorkspace();
     const { threadId, delegate } = await setup();
     const first = await delegate();
     await start(first.sessionId);
@@ -582,38 +525,83 @@ describe("a session keeps its account", () => {
       followUp: true,
       sessionId: first.sessionId,
     });
-    expect(sessionRow(first.sessionId).runAsUserId).toBe(DANA);
-    const handle = await run<{ runAsUserId: string }>(threadRuns.runHandle, {
-      sessionId: first.sessionId,
-    });
-    expect(handle.runAsUserId).toBe(DANA);
-
-    await finishTurn(first.sessionId);
-    viewer = SAM;
-    await run(sessions.suspend, { sessionId: first.sessionId });
-    await run(sessions.resume, { sessionId: first.sessionId });
-    expect(sessionRow(first.sessionId).runAsUserId).toBe(DANA);
-    expect(threadRow(threadId).actingUserId).toBe(SAM);
+    const handle = await run<{ runAsUserId: string; runAsUsable: boolean }>(
+      threadRuns.runHandle,
+      { sessionId: first.sessionId }
+    );
+    expect(handle).toMatchObject({ runAsUserId: WORKSPACE, runAsUsable: true });
+    // An older session claimed for a member still talks to the runtime as
+    // the workspace (the runtime re-homes it).
+    db.patch("sessions", first.sessionId, { runAsUserId: DANA });
+    expect(
+      (
+        await run<{ runAsUserId: string }>(threadRuns.runHandle, {
+          sessionId: first.sessionId,
+        })
+      ).runAsUserId
+    ).toBe(WORKSPACE);
+    // Its callbacks, re-homed, report the workspace identity.
+    expect(
+      await run(sessions.applyRunEvent, {
+        organizationId: ORG,
+        userId: WORKSPACE,
+        sessionId: first.sessionId,
+        event: "items",
+        items: [],
+      })
+    ).toBe("ok");
   });
 
-  test("a retry after a failure re-resolves from the current acting user", async () => {
-    await connect(DANA);
-    await connect(SAM);
+  test("a follow-up turn never runs once the connection is gone", async () => {
+    await connectWorkspace();
     const { threadId, delegate } = await setup();
-    const first = await delegate();
-    await start(first.sessionId);
-    expect(sessionRow(first.sessionId).runAsUserId).toBe(DANA);
-    await run(threadRuns.recordStartFailure, {
-      sessionId: first.sessionId,
-      error: "The container crashed.",
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    await finishTurn(sessionId);
+    db.patch("harnessConnections", String(workspaceRow()?._id), {
+      status: "disconnected",
     });
-    await say(threadId, SAM, "Try again please.");
-    const retry = await delegate();
-    expect(retry.sessionId).not.toBe(first.sessionId);
-    expect(retry.retry).toBe(true);
-    await start(retry.sessionId);
-    expect(sessionRow(retry.sessionId).runAsUserId).toBe(SAM);
-    expect(started.map((identity) => identity.userId)).toEqual([DANA, SAM]);
+    await say(threadId, DANA, "One more thing.");
+    await act("threadRuns:messageRun", { sessionId, text: "One more thing." });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      errorCode: "needs_connection",
+      // Kept so its container is stopped.
+      runAsUserId: WORKSPACE,
+    });
+    expect(workerEvents("worker-blocked")).toHaveLength(1);
+    expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
+  });
+
+  test("a restart is refused at the orchestrator's monthly cap", async () => {
+    const { delegate } = await setup();
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    await connectWorkspace();
+    const lead = rows("orchestrators").find((row) => row.isLead);
+    db.patch("orchestrators", String(lead?._id), { monthlyCapUsd: 1 });
+    await db.insert("orchestratorSpend", {
+      organizationId: ORG,
+      orchestratorId: lead?._id,
+      month: new Date().toISOString().slice(0, 7),
+      spentUsd: 5,
+      updatedAt: 1,
+    });
+    expect(await errorText(run(sessions.resume, { sessionId }))).toContain(
+      "monthly cap"
+    );
+    expect(sessionRow(sessionId).state).toBe("failed");
+  });
+
+  test("usage is recorded under the workspace identity", async () => {
+    await connectWorkspace();
+    const { delegate } = await setup();
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    await finishTurn(sessionId, 0.5);
+    expect(rows("memberSpend")).toEqual([
+      expect.objectContaining({ userId: WORKSPACE, costUsd: 0.5 }),
+    ]);
   });
 });
 
@@ -650,247 +638,6 @@ describe("who drives the thread", () => {
   });
 });
 
-describe("Run on my connection", () => {
-  const blocked = async () => {
-    await connect(DANA);
-    const context = await setup();
-    await say(context.threadId, SAM, "Go.");
-    const { sessionId } = await context.delegate();
-    await start(sessionId);
-    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
-    scheduled = [];
-    return { ...context, sessionId };
-  };
-
-  test("refused for a member without a connection", async () => {
-    const { sessionId } = await blocked();
-    viewer = SAM;
-    expect(
-      await errorText(run(sessions.runOnMyConnection, { sessionId }))
-    ).toBe("Connect Claude Code in Settings > Harnesses first.");
-    expect(sessionRow(sessionId).state).toBe("failed");
-  });
-
-  test("a connected member restarts it on their own connection", async () => {
-    const { threadId, sessionId } = await blocked();
-    viewer = DANA;
-    await run(sessions.runOnMyConnection, { sessionId });
-    expect(sessionRow(sessionId)).toMatchObject({
-      state: "starting",
-      requestedByUserId: DANA,
-    });
-    expect(sessionRow(sessionId).errorCode).toBeUndefined();
-    expect(threadRow(threadId).actingUserId).toBe(DANA);
-    expect(connectionItems().every((item) => item.resolvedAt)).toBe(true);
-    expect(scheduledNamed("threadRuns:startSessionRun")).toHaveLength(1);
-    await start(sessionId);
-    expect(started).toEqual([{ organizationId: ORG, userId: DANA }]);
-  });
-
-  test("restarting a blocked session re-resolves as the person restarting it", async () => {
-    const { sessionId } = await blocked();
-    await connect(SAM);
-    viewer = SAM;
-    await run(sessions.resume, { sessionId });
-    await start(sessionId);
-    expect(started).toEqual([{ organizationId: ORG, userId: SAM }]);
-  });
-});
-
-describe("per-member usage", () => {
-  test("memberSpend rows are keyed by runAsUserId, including the workspace key", async () => {
-    await connect(DANA);
-    await addWorkspaceKey();
-    const { threadId, delegate } = await setup();
-    const own = await delegate();
-    await start(own.sessionId);
-    await finishTurn(own.sessionId, 0.5);
-    await finishTurn(own.sessionId, 0.25);
-
-    await say(threadId, SAM, "Another change, please.");
-    await run(threadOps.stopWorker, { threadId, agentKey: own.agentKey });
-    const keyed = await delegate("Another change.");
-    expect(keyed.sessionId).not.toBe(own.sessionId);
-    await start(keyed.sessionId);
-    expect(sessionRow(keyed.sessionId).runAsUserId).toBe(WORKSPACE);
-    await finishTurn(keyed.sessionId, 1);
-
-    const month = new Date().toISOString().slice(0, 7);
-    const spend = await run<
-      { costUsd: number; sessions: number; userId: string }[]
-    >(memberSpend.forWorkspace, { month });
-    const byUser = Object.fromEntries(
-      spend.map((row) => [row.userId, [row.costUsd, row.sessions]])
-    );
-    expect(byUser).toEqual({ [DANA]: [0.75, 1], [WORKSPACE]: [1, 1] });
-    viewer = DANA;
-    const mine = await run<{ userId: string }[]>(memberSpend.mine, { month });
-    expect(mine.map((row) => row.userId)).toEqual([DANA]);
-    // The per-person breakdown is for member managers only.
-    managesMembers = false;
-    expect(await run(memberSpend.forWorkspace, { month })).toEqual([]);
-    expect((await run<unknown[]>(memberSpend.mine, { month })).length).toBe(1);
-  });
-});
-
-/** Runs an internal action's handler with the shared ctx. */
-const act = (name: string, args: Record<string, unknown>) =>
-  handlerOf(name)(ctx, args);
-
-/** A session of Sam's that started on his own connection. */
-const samsRunningSession = async () => {
-  await connect(DANA);
-  await connect(SAM);
-  const context = await setup();
-  await say(context.threadId, SAM, "Please fix it.");
-  const { sessionId, agentKey } = await context.delegate();
-  await start(sessionId);
-  expect(sessionRow(sessionId).runAsUserId).toBe(SAM);
-  return { ...context, sessionId, agentKey };
-};
-
-describe("a run-as account that goes away", () => {
-  test("removing a member deletes their connections and blocks their open sessions", async () => {
-    const { sessionId } = await samsRunningSession();
-    members = MEMBER_ROWS.filter((member) => member.userId !== SAM);
-    scheduled = [];
-    await harnessCleanup.deleteMemberHarnesses(ctx as never, ORG, SAM);
-    expect(rows("harnessConnections").map((row) => row.userId)).toEqual([DANA]);
-    const purge = scheduledNamed("harnessCleanup:purgeRuntime");
-    expect(purge.map((job) => job.args)).toEqual([
-      { organizationId: ORG, userIds: [SAM] },
-    ]);
-    const [sweep] = scheduledNamed("threadRuns:blockMemberSessions");
-    await act("threadRuns:blockMemberSessions", sweep?.args ?? {});
-    expect(sessionRow(sessionId)).toMatchObject({
-      state: "failed",
-      errorCode: "needs_connection",
-      // Kept so its container is stopped on the account it ran on.
-      runAsUserId: SAM,
-    });
-    expect(String(sessionRow(sessionId).error)).toContain(
-      "a former member's Claude Code account"
-    );
-    expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
-    // Sam isn't a member: the item goes to the owner.
-    expect(connectionItems().map((item) => item.userId)).toEqual([DANA]);
-  });
-
-  test("a follow-up turn or resume never runs on a connection that went away", async () => {
-    const { threadId, sessionId } = await samsRunningSession();
-    await finishTurn(sessionId);
-    const samRow = rows("harnessConnections").find((row) => row.userId === SAM);
-    db.delete("harnessConnections", String(samRow?._id));
-    const handle = await run<{ runAsUsable: boolean }>(threadRuns.runHandle, {
-      sessionId,
-    });
-    expect(handle.runAsUsable).toBe(false);
-    await say(threadId, DANA, "One more thing.");
-    await act("threadRuns:messageRun", { sessionId, text: "One more thing." });
-    expect(sessionRow(sessionId)).toMatchObject({
-      state: "failed",
-      errorCode: "needs_connection",
-    });
-    expect(
-      rows("orchestratorEvents").some(
-        (event) => event.kind === "worker-blocked"
-      )
-    ).toBe(true);
-    // Only the first start went to the runtime.
-    expect(started).toEqual([{ organizationId: ORG, userId: SAM }]);
-  });
-});
-
-describe("driving someone else's session", () => {
-  const danasSession = async () => {
-    await connect(DANA);
-    const context = await setup();
-    const { sessionId } = await context.delegate();
-    await start(sessionId);
-    await finishTurn(sessionId);
-    return { ...context, sessionId };
-  };
-
-  test("take over, reopen and Continue in Claude are refused for another member's account", async () => {
-    const { sessionId } = await danasSession();
-    viewer = SAM;
-    const refusal =
-      'This session runs on Dana Lee\'s Claude Code account. Use "Run on my connection" to continue it on yours.';
-    expect(await errorText(run(sessions.takeOver, { sessionId }))).toBe(
-      refusal
-    );
-    expect(
-      await errorText(run(sessions.startRemoteControl, { sessionId }))
-    ).toBe(refusal);
-    viewer = DANA;
-    await run(sessions.stop, { sessionId });
-    viewer = SAM;
-    expect(await errorText(run(sessions.resume, { sessionId }))).toBe(refusal);
-    expect(sessionRow(sessionId).driver).toEqual({ kind: "agent" });
-  });
-
-  test("Run on my connection moves the worker to a new session on the caller's account", async () => {
-    const { threadId, sessionId } = await danasSession();
-    await connect(SAM);
-    viewer = SAM;
-    scheduled = [];
-    await run(sessions.runOnMyConnection, { sessionId });
-    expect(sessionRow(sessionId)).toMatchObject({
-      state: "finished",
-      runAsUserId: DANA,
-    });
-    expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
-    const [job] = scheduledNamed("threadRuns:startSessionRun");
-    const next = String(job?.args.sessionId);
-    expect(next).not.toBe(sessionId);
-    expect(sessionRow(next)).toMatchObject({
-      state: "starting",
-      requestedByUserId: SAM,
-      branch: sessionRow(sessionId).branch,
-    });
-    expect(threadRow(threadId).actingUserId).toBe(SAM);
-    await start(next);
-    expect(started.at(-1)).toEqual({ organizationId: ORG, userId: SAM });
-    // Its own account now: nothing to move.
-    expect(
-      await errorText(run(sessions.runOnMyConnection, { sessionId: next }))
-    ).toBe("This session already runs on your connection.");
-  });
-
-  test("anyone may drive a session on the workspace key", async () => {
-    await addWorkspaceKey(true);
-    const { delegate } = await setup();
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    await finishTurn(sessionId);
-    viewer = SAM;
-    await run(sessions.takeOver, { sessionId });
-    expect(sessionRow(sessionId).driver).toEqual({
-      kind: "human",
-      userId: SAM,
-    });
-  });
-
-  test("a restart is refused at the orchestrator's monthly cap", async () => {
-    const { sessionId } = await danasSession();
-    await connect(SAM);
-    const lead = rows("orchestrators").find((row) => row.isLead);
-    db.patch("orchestrators", String(lead?._id), { monthlyCapUsd: 1 });
-    await db.insert("orchestratorSpend", {
-      organizationId: ORG,
-      orchestratorId: lead?._id,
-      month: new Date().toISOString().slice(0, 7),
-      spentUsd: 5,
-      updatedAt: 1,
-    });
-    viewer = SAM;
-    expect(
-      await errorText(run(sessions.runOnMyConnection, { sessionId }))
-    ).toContain("monthly cap");
-    expect(sessionRow(sessionId).state).not.toBe("finished");
-  });
-});
-
 describe("agent-created threads", () => {
   test("an agent id never becomes the acting user; a split inherits its source's", async () => {
     const { threadId } = await setup();
@@ -922,18 +669,310 @@ describe("agent-created threads", () => {
 
 describe("connection inbox rows", () => {
   test("a claim resolves only its own session's row", async () => {
-    await connect(DANA);
     const { threadId, delegate } = await setup();
     await say(threadId, SAM, "Go.");
     const blocked = await delegate();
     await start(blocked.sessionId);
-    const [row] = connectionItems();
-    expect(row?.sessionId).toBe(blocked.sessionId);
-    // Another run on the thread starts fine: Sam's row stays open.
-    await say(threadId, DANA, "I'll take it.");
+    const samsRow = connectionItems().find((item) => item.userId === SAM);
+    expect(samsRow?.sessionId).toBe(blocked.sessionId);
+    // Another run on the thread starts fine: the blocked run's rows stay open.
+    await connectWorkspace();
     const other = await delegate("Another fix.");
     await start(other.sessionId);
-    expect(sessionRow(other.sessionId).runAsUserId).toBe(DANA);
-    expect(connectionItems()[0]?.resolvedAt).toBeUndefined();
+    expect(sessionRow(other.sessionId).runAsUserId).toBe(WORKSPACE);
+    expect(connectionItems().every((item) => !item.resolvedAt)).toBe(true);
+  });
+});
+
+describe("who may change the workspace connection", () => {
+  test("everyone sees it with who connected it; member rows aren't listed", async () => {
+    await connect(SAM);
+    await connectWorkspace({ addedByUserId: SAM, accountEmail: "sam@x.dev" });
+    viewer = SAM;
+    managesHarnesses = false;
+    const list = await run<Record<string, unknown>[]>(harnesses.connections);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      userId: WORKSPACE,
+      accountEmail: "sam@x.dev",
+      connectedBy: { userId: SAM, name: "Sam Ortiz" },
+    });
+    expect(await run(harnesses.claudeConnection)).toMatchObject({
+      connected: true,
+      kind: "full",
+      connectedByViewer: true,
+    });
+  });
+
+  test("only harness:manage sets the default model (audit-logged)", async () => {
+    await connectWorkspace();
+    managesHarnesses = false;
+    expect(
+      await errorText(
+        run(harnesses.setDefaultModel, {
+          harnessId: "claude-code",
+          modelId: "claude-sonnet-5-5",
+        })
+      )
+    ).toBe("You don't have permission to do that.");
+    expect(workspaceRow()?.defaultModelId).toBeUndefined();
+    managesHarnesses = true;
+    await run(harnesses.setDefaultModel, {
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+    });
+    expect(workspaceRow()?.defaultModelId).toBe("claude-sonnet-5-5");
+    expect(rows("auditLog").map((row) => row.tool)).toEqual([
+      "harnesses_connection",
+    ]);
+  });
+});
+
+describe("the member who connected it leaves", () => {
+  const removeMember = async (userId: string) => {
+    members = MEMBER_ROWS.filter((member) => member.userId !== userId);
+    scheduled = [];
+    await harnessCleanup.deleteMemberHarnesses(ctx as never, ORG, userId);
+  };
+
+  test("their connection is disconnected and its credential deleted", async () => {
+    await connectWorkspace({ addedByUserId: SAM });
+    await connect(SAM); // a leftover row from before
+    const { delegate } = await setup();
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    await finishTurn(sessionId);
+    await removeMember(SAM);
+    expect(rows("harnessConnections")).toEqual([
+      expect.objectContaining({ userId: WORKSPACE, status: "disconnected" }),
+    ]);
+    expect(rows("auditLog").map((row) => row.summary)).toEqual([
+      "Disconnected the workspace's Claude Agent connection: the member who connected it left",
+    ]);
+    // Every live Remote Control ends (they ran under that login).
+    expect(
+      scheduledNamed("sessions:stopRemoteControlsOf").map((job) => job.args)
+    ).toEqual([{ organizationId: ORG }]);
+    const [drop] = scheduledNamed("harnessCleanup:dropDepartedConnections");
+    await act("harnessCleanup:dropDepartedConnections", drop?.args ?? {});
+    expect(disconnected).toEqual([
+      { organizationId: ORG, userId: WORKSPACE, harnessId: "claude-code" },
+    ]);
+    // The next turn blocks instead of running on their subscription.
+    const handle = await run<{ runAsUsable: boolean }>(threadRuns.runHandle, {
+      sessionId,
+    });
+    expect(handle.runAsUsable).toBe(false);
+  });
+
+  test("a failed runtime delete is retried with backoff, then audited", async () => {
+    await connectWorkspace({ addedByUserId: SAM });
+    await removeMember(SAM);
+    const [drop] = scheduledNamed("harnessCleanup:dropDepartedConnections");
+    disconnectFails = true;
+    scheduled = [];
+    await act("harnessCleanup:dropDepartedConnections", drop?.args ?? {});
+    const [retry] = scheduledNamed("harnessCleanup:dropDepartedConnections");
+    expect(retry?.args).toMatchObject({
+      harnessIds: ["claude-code"],
+      attempt: 1,
+    });
+    // The last attempt gives up and leaves an error in the audit log.
+    scheduled = [];
+    await act("harnessCleanup:dropDepartedConnections", {
+      ...(retry?.args ?? {}),
+      attempt: 4,
+    });
+    expect(scheduledNamed("harnessCleanup:dropDepartedConnections")).toEqual(
+      []
+    );
+    expect(rows("auditLog").at(-1)).toMatchObject({
+      outcome: "error",
+      tool: "harnesses_connection",
+    });
+    // A later attempt that works deletes it.
+    disconnectFails = false;
+    await act("harnessCleanup:dropDepartedConnections", retry?.args ?? {});
+    expect(disconnected).toEqual([
+      { organizationId: ORG, userId: WORKSPACE, harnessId: "claude-code" },
+    ]);
+  });
+
+  test("a reconnect before the runtime cleanup wins", async () => {
+    await connectWorkspace({ addedByUserId: SAM });
+    await removeMember(SAM);
+    const [drop] = scheduledNamed("harnessCleanup:dropDepartedConnections");
+    db.patch("harnessConnections", String(workspaceRow()?._id), {
+      status: "connected",
+      addedByUserId: DANA,
+    });
+    await act("harnessCleanup:dropDepartedConnections", drop?.args ?? {});
+    expect(disconnected).toEqual([]);
+  });
+
+  test("another member leaving changes nothing", async () => {
+    await connectWorkspace({ addedByUserId: DANA });
+    await removeMember(SAM);
+    expect(workspaceRow()?.status).toBe("connected");
+    expect(scheduledNamed("harnessCleanup:dropDepartedConnections")).toEqual(
+      []
+    );
+    expect(
+      scheduledNamed("sessions:stopRemoteControlsOf").map((job) => job.args)
+    ).toEqual([{ organizationId: ORG, userId: SAM }]);
+  });
+});
+
+describe("runs stopped by the harness connection", () => {
+  const running = async () => {
+    await connectWorkspace();
+    const context = await setup();
+    await say(context.threadId, SAM, "Please fix it.");
+    const { sessionId } = await context.delegate();
+    await start(sessionId);
+    scheduled = [];
+    return { ...context, sessionId };
+  };
+  const fail = (sessionId: string, fields: Record<string, unknown>) =>
+    run(sessions.applyRunEvent, {
+      organizationId: ORG,
+      userId: WORKSPACE,
+      sessionId,
+      event: "failed",
+      ...fields,
+    });
+  const failureItems = () =>
+    rows("inboxItems").filter((item) => item.kind === "failure");
+
+  test("a rejected login: needs_reconnect, a connection item, a status check", async () => {
+    const { sessionId } = await running();
+    await fail(sessionId, {
+      error: "Claude is not connected for this workspace.",
+      errorCode: "auth",
+    });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "failed",
+      errorCode: "needs_reconnect",
+      error:
+        "Claude Agent rejected the workspace's login. Reconnect it in Settings > Harnesses, then retry.",
+    });
+    expect(failureItems()).toHaveLength(0);
+    expect(connectionItems().map((item) => item.title)).toContain(
+      `Reconnect Claude Agent so @${sessionRow(sessionId).agentKey} can run`
+    );
+    expect(
+      scheduledNamed("harnesses:checkWorkspaceConnection").map(
+        (job) => job.args
+      )
+    ).toEqual([{ organizationId: ORG, harnessId: "claude-code" }]);
+    expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
+    expect(workerEvents("worker-blocked")).toHaveLength(1);
+    expect(workerEvents("worker-failed")).toHaveLength(0);
+  });
+
+  test("a usage limit stores when it resets and tells the orchestrator to wait", async () => {
+    const { sessionId } = await running();
+    const resetsAt = Date.now() + 3_600_000;
+    await fail(sessionId, {
+      error: "You've hit your 5-hour limit · resets 3pm (Etc/UTC)",
+      errorCode: "usage_limit",
+      resetsAt,
+    });
+    expect(sessionRow(sessionId)).toMatchObject({
+      errorCode: "usage_limit",
+      limitResetsAt: resetsAt,
+    });
+    expect(scheduledNamed("harnesses:checkWorkspaceConnection")).toEqual([]);
+    expect(failureItems()).toHaveLength(0);
+    expect(String(workerEvents("worker-blocked")[0]?.text)).toContain(
+      "waiting for the limit to reset"
+    );
+  });
+
+  test("without the runtime's code it is an ordinary failure, whatever the text", async () => {
+    // Texts the runtime deliberately leaves uncoded (transient limits, git /
+    // gh logins): the backend must not guess a block from them.
+    const uncoded = [
+      "Server is temporarily limiting requests (not your usage limit)",
+      "Rate limit reached for requests",
+      "batch response: This repository is over its data quota. Account responsible for LFS bandwidth should purchase more data packs to restore access.",
+      "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+      "error: token has expired",
+      "Claude AI usage limit reached|1900000000",
+      "The CLI exited with code 1: remote: Permission to acme/shop.git denied. fatal: unable to access: The requested URL returned error: 403",
+    ];
+    for (const error of uncoded) {
+      // biome-ignore lint/performance/noAwaitInLoops: one run per text.
+      const { sessionId } = await running();
+      await fail(sessionId, { error });
+      expect(sessionRow(sessionId)).toMatchObject({ state: "failed", error });
+      expect(sessionRow(sessionId).errorCode).toBeUndefined();
+      expect(sessionRow(sessionId).limitResetsAt).toBeUndefined();
+    }
+    expect(workerEvents("worker-failed")).toHaveLength(uncoded.length);
+    expect(workerEvents("worker-blocked")).toHaveLength(0);
+    expect(connectionItems()).toHaveLength(0);
+  });
+
+  test("Retry reopens it and clears the block", async () => {
+    const { sessionId } = await running();
+    await fail(sessionId, {
+      error: "limit",
+      errorCode: "usage_limit",
+      resetsAt: Date.now() + 60_000,
+    });
+    scheduled = [];
+    await run(sessions.resume, { sessionId });
+    const session = sessionRow(sessionId);
+    expect(session.state).toBe("waiting");
+    expect(session.errorCode).toBeUndefined();
+    expect(session.limitResetsAt).toBeUndefined();
+    expect(connectionItems().every((item) => item.resolvedAt)).toBe(true);
+    expect(scheduledNamed("threadRuns:resumeRun")).toHaveLength(1);
+  });
+});
+
+describe("failure codes (pure)", () => {
+  const base = {
+    kind: "run",
+    organizationId: ORG,
+    userId: WORKSPACE,
+    sessionId: "s1",
+  };
+
+  test("the callback carries a code and reset time only on failed", () => {
+    const now = Date.now();
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "failed",
+        error: "x",
+        errorCode: "usage_limit",
+        resetsAt: Math.floor(now / 1000) + 600,
+      })
+    ).toMatchObject({
+      errorCode: "usage_limit",
+      resetsAt: (Math.floor(now / 1000) + 600) * 1000,
+    });
+    expect(
+      parseRunEvent({ ...base, event: "failed", errorCode: "needs_reconnect" })
+        ?.errorCode
+    ).toBe("auth");
+    // A nonsense reset time is dropped; an unknown code too.
+    expect(
+      parseRunEvent({
+        ...base,
+        event: "failed",
+        errorCode: "usage_limit",
+        resetsAt: now + 400 * 24 * 3_600_000,
+      })?.resetsAt
+    ).toBeUndefined();
+    expect(
+      parseRunEvent({ ...base, event: "failed", errorCode: "boom" })?.errorCode
+    ).toBeUndefined();
+    expect(
+      parseRunEvent({ ...base, event: "turn-finished", errorCode: "auth" })
+        ?.errorCode
+    ).toBeUndefined();
   });
 });

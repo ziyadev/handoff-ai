@@ -5,7 +5,6 @@ import {
 import { Add01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
-import { LogoTile } from "#/components/brand/logo.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
   LeadBadge,
@@ -50,7 +49,7 @@ export const LeadCard = ({
     >
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex min-w-0 flex-1 basis-[300px] items-center gap-3">
-          <LogoTile size={36} />
+          <OrchestratorAvatar icon={lead.icon} isLead size={36} />
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
               {lead.name}
@@ -181,7 +180,7 @@ export const NewOrchestratorCard = ({ index }: { index: number }) => (
     resetScroll={false}
     search={{ new: true }}
     style={{ animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms` }}
-    to="/orchestrators"
+    to="/settings/orchestrators"
   >
     <Icon
       aria-hidden="true"

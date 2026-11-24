@@ -71,7 +71,7 @@ export const RepoCard = ({
     style={{
       animationDelay: `${Math.min(index, MAX_STAGGER) * STAGGER_MS}ms`,
     }}
-    to="/repositories"
+    to="/settings/repositories"
   >
     <div className="flex items-start gap-3">
       <RepoTile />

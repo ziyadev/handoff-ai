@@ -162,7 +162,7 @@ export const RoleAvatar = ({
 interface WorkerAvatarProps {
   badge?: boolean;
   className?: string;
-  /** Harness display name ("Claude Code") the worker runs on. */
+  /** Harness display name ("Claude Agent") the worker runs on. */
   harness?: string;
   /** Harness id ("claude-code"); wins over `harness`. */
   harnessId?: string;

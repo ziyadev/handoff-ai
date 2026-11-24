@@ -558,8 +558,9 @@ describe("repeated failures", () => {
       (await db.get("sessions", first)) as never,
       "Crashed"
     );
+    // One failed run is the orchestrator's to handle: nobody's inbox.
     expect(inboxFor(SAM)).toHaveLength(0);
-    expect(inboxFor(DANA).map((row) => row.kind)).toEqual(["failure"]);
+    expect(inboxFor(DANA)).toHaveLength(0);
     const second = await failed(threadId, 2);
     await notifySessionFailed(
       ctx as never,
@@ -567,6 +568,7 @@ describe("repeated failures", () => {
       "Crashed again"
     );
     expect(inboxFor(SAM).map((row) => row.kind)).toEqual(["failure"]);
+    expect(inboxFor(DANA)).toHaveLength(0);
   });
 
   test("an old failure before a newer success doesn't count", async () => {

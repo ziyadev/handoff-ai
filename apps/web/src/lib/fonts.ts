@@ -1,7 +1,7 @@
 import type { FontId } from "#/lib/themes.ts";
 
 // Self-hosted font pairings (DESIGN.md "Themes" > Fonts). Inter and Geist are imported
-// statically in __root.tsx (Inter is the default, no swap). Every other pairing is a
+// statically in __root.tsx (Geist is the default, no swap). Every other pairing is a
 // dynamic import, so Vite splits it into its own CSS chunk that only loads
 // when a theme or override uses it.
 

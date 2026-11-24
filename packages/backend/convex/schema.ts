@@ -228,6 +228,15 @@ export default defineSchema({
       "agentKey",
       "consumedAt",
       "at",
+    ])
+    // One kind of one queue: a parked turn's human messages, and whether a
+    // thread ever started (threads.ts neverStarted).
+    .index("by_threadId_and_agentKey_and_kind_and_consumedAt_and_at", [
+      "threadId",
+      "agentKey",
+      "kind",
+      "consumedAt",
+      "at",
     ]),
   // Typing presence per (thread, member) (threadPresence.ts).
   threadPresence: defineTable({
@@ -444,10 +453,11 @@ export default defineSchema({
     fetchedAt: v.number(),
   }).index("by_connectionId_and_name", ["connectionId", "name"]),
   // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
-  // parked), one per user + workspace + harness. Metadata only: the token is
-  // encrypted in the runtime Worker's UserVault (packages/runtime), never in
-  // Convex. The workspace key (docs/plans/team-launch.md 1.3) is a row with
-  // `userId: "workspace"` and `scope: "workspace"`.
+  // parked): one per workspace + harness, the row with `userId: "workspace"`
+  // and `scope: "workspace"`, used by every run (runAs.ts). Rows with a
+  // member's user id are from before and are moved over by
+  // harnessMigration.ts. Metadata only: the token is encrypted in the runtime
+  // Worker's vault (`${orgId}:workspace`), never in Convex.
   harnessConnections: defineTable({
     organizationId: v.string(),
     userId: v.string(),
@@ -468,11 +478,11 @@ export default defineSchema({
     needsReconnect: v.optional(v.boolean()),
     /** Catalog model new worker runs on this harness use when the role picks "Harness default". */
     defaultModelId: v.optional(v.string()),
-    /** `workspace`: the workspace's shared key; absent = a member's own. */
+    /** `workspace`: the workspace's connection; absent = a member's own (legacy). */
     scope: v.optional(v.literal("workspace")),
-    /** Workspace key only: "Always use the workspace key" (personal connections unused). */
+    /** Unused (the removed "Always use the workspace key"); kept for old rows. */
     preferred: v.optional(v.boolean()),
-    /** Workspace key only: the member who added or last replaced it. */
+    /** The member who connected or last replaced the workspace connection. */
     addedByUserId: v.optional(v.string()),
   }).index("by_organizationId_and_userId_and_harnessId", [
     "organizationId",

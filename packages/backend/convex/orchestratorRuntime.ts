@@ -7,8 +7,16 @@ import {
   internalQuery,
 } from "./_generated/server";
 import { runOrchestratorTurn } from "./orchestratorAgent";
-import { endTurn, pendingEventsQuery } from "./orchestratorWake";
-import { MAX_PENDING_EVENTS, wakePayloadValidator } from "./threadModel";
+import {
+  endTurn,
+  parkedTurnEventsQuery,
+  pendingEventsQuery,
+} from "./orchestratorWake";
+import {
+  isParkedThread,
+  MAX_PENDING_EVENTS,
+  wakePayloadValidator,
+} from "./threadModel";
 
 // One turn per orchestrator agent of a thread at a time (orchestratorWake.ts
 // schedules it; `agentKey` names a specialist, absent = the lead). `turn`
@@ -23,17 +31,23 @@ const pendingEventValidator = v.object({
   payload: v.optional(wakePayloadValidator),
 });
 
-/** Unconsumed events for one orchestrator's queue, oldest first (max 50). */
+/**
+ * Unconsumed events for one orchestrator's queue, oldest first (max 50).
+ * On a thread parked in Backlog the lead's turn is a parked turn: it reads
+ * only the human messages (PARKED_TURN_KINDS); the rest stays queued until
+ * the thread leaves Backlog.
+ */
 export const pendingEvents = internalQuery({
   args: { threadId: v.id("threads"), agentKey: v.optional(v.string()) },
   returns: v.array(pendingEventValidator),
   handler: async (ctx, { threadId, agentKey }) => {
-    const rows = await pendingEventsQuery(
-      ctx,
-      threadId,
-      agentKey,
-      MAX_PENDING_EVENTS
-    );
+    const thread = await ctx.db.get("threads", threadId);
+    const parked =
+      agentKey === undefined && thread !== null && isParkedThread(thread);
+    // Read by kind while parked: queued reports can't crowd them out.
+    const rows = parked
+      ? await parkedTurnEventsQuery(ctx, threadId, MAX_PENDING_EVENTS)
+      : await pendingEventsQuery(ctx, threadId, agentKey, MAX_PENDING_EVENTS);
     return rows.map(({ _id, at, kind, text, payload }) => ({
       _id,
       at,

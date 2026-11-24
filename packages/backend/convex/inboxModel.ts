@@ -22,6 +22,8 @@ export const INBOX_KINDS = [
   "connection",
   // A routine stopped on its own (routineNotify.ts): no thread, `routineId` set.
   "routine",
+  // An agent asked a person for input (request_human -> notifyHumanRequest).
+  "request",
 ] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export const inboxKindValidator = v.union(
@@ -31,13 +33,16 @@ export const inboxKindValidator = v.union(
   v.literal("failure"),
   v.literal("assignment"),
   v.literal("connection"),
-  v.literal("routine")
+  v.literal("routine"),
+  v.literal("request")
 );
 
 /** Headline (question, message, PR title, failure reason). */
 export const INBOX_TITLE_MAX = 200;
 /** Second line (approval detail, PR number/branch, raw error tail). */
 export const INBOX_PREVIEW_MAX = 280;
+/** An agent's request for input (request_human): the question's length cap. */
+export const REQUEST_QUESTION_MAX = 240;
 /** Page size cap for `inbox.list`. */
 export const INBOX_PAGE_MAX = 50;
 /** Counts stop here; the badge shows "99+". */
@@ -58,17 +63,20 @@ export const COLLAPSED_KINDS: readonly InboxKind[] = [
   "failure",
   "review",
   "connection",
+  "request",
 ];
 /**
  * Kinds that stay in the To-do view until resolved, even once read: a
  * pending approval, a thread assigned to you (until it closes or is
- * reassigned), a run waiting for your connection.
+ * reassigned), a run waiting for your connection, an agent waiting for your
+ * input (until someone replies or the thread is done).
  */
 export const STANDING_KINDS: readonly InboxKind[] = [
   "approval",
   "assignment",
   "connection",
   "routine",
+  "request",
 ];
 /** Kinds a member viewing the thread still gets (pre-read) instead of skipping. */
 export const KEPT_WHILE_VIEWING: readonly InboxKind[] = STANDING_KINDS;
@@ -112,6 +120,7 @@ export const INBOX_FILTERS = [
   "mentions",
   "reviews",
   "failures",
+  "requests",
   "archived",
 ] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
@@ -124,6 +133,7 @@ export const inboxFilterValidator = v.union(
   v.literal("mentions"),
   v.literal("reviews"),
   v.literal("failures"),
+  v.literal("requests"),
   v.literal("archived")
 );
 
@@ -132,6 +142,7 @@ export const kindOfFilter: Partial<Record<InboxFilter, InboxKind>> = {
   mentions: "mention",
   reviews: "review",
   failures: "failure",
+  requests: "request",
 };
 
 const WHITESPACE_RUN = /\s+/gu;
@@ -197,6 +208,41 @@ export const pickConnectionRecipients = (input: {
     input.onCallUserId ? [input.onCallUserId] : [],
     input.ownerIds,
   ];
+  for (const step of chain) {
+    const picked = pickRecipients({
+      actorUserId: null,
+      candidates: step,
+      members: input.members,
+    });
+    if (picked.length > 0) {
+      return picked;
+    }
+  }
+  return [];
+};
+
+/**
+ * Who an agent's request for input (request_human) reaches: the member it
+ * named; else the thread's assignee; else the on-call of the orchestrator
+ * asking; else the thread's people; else every thread writer. Only the first
+ * non-empty step is used.
+ */
+export const pickRequestRecipients = (input: {
+  assigneeUserId?: string;
+  involvedUserIds: readonly string[];
+  members: ReadonlySet<string>;
+  namedUserId?: string;
+  onCallUserId?: string | null;
+  writerIds: readonly string[];
+}): string[] => {
+  const chain: readonly (readonly string[])[] = input.namedUserId
+    ? [[input.namedUserId]]
+    : [
+        input.assigneeUserId ? [input.assigneeUserId] : [],
+        input.onCallUserId ? [input.onCallUserId] : [],
+        input.involvedUserIds,
+        input.writerIds,
+      ];
   for (const step of chain) {
     const picked = pickRecipients({
       actorUserId: null,
@@ -303,6 +349,13 @@ export const inboxDetailValidator = v.union(
     /** The session's error (who has no connection, and what to do). */
     reason: v.string(),
     sessionAgentKey: v.optional(v.string()),
+    /**
+     * Why the run is blocked (sessions.errorCode): `needs_connection`,
+     * `needs_reconnect` or `usage_limit`; absent once it runs again.
+     */
+    errorCode: v.optional(v.string()),
+    /** `usage_limit`: when the plan's limit resets (ms), when known. */
+    resetsAt: v.optional(v.number()),
   }),
   v.object({
     kind: v.literal("routine"),
@@ -310,6 +363,13 @@ export const inboxDetailValidator = v.union(
     status: v.union(routineStatusValidator, v.null()),
     /** Why it is paused / in error now (unset once it runs again). */
     pauseReason: v.optional(routinePauseReasonValidator),
+  }),
+  v.object({
+    kind: v.literal("request"),
+    /** What the agent needs from the recipient. */
+    question: v.string(),
+    /** Still waiting (false once someone replied or the thread closed). */
+    open: v.boolean(),
   })
 );
 export type InboxDetail = Infer<typeof inboxDetailValidator>;
@@ -355,6 +415,7 @@ export const inboxCountsValidator = v.object({
     assignment: v.number(),
     connection: v.number(),
     routine: v.number(),
+    request: v.number(),
   }),
 });
 
@@ -373,6 +434,7 @@ export const NOTIFY_PREF_OF_KIND = {
   assignment: "notifyAssignments",
   connection: "notifyRunFailures",
   routine: "notifyRunFailures",
+  request: "notifyAgentQuestions",
 } as const satisfies Record<InboxKind, string>;
 
 export type NotifyPrefKey = (typeof NOTIFY_PREF_OF_KIND)[InboxKind];

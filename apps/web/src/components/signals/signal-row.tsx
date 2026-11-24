@@ -116,7 +116,7 @@ export const SignalRowsSkeleton = () => (
   >
     {SKELETON_ROWS.map((key) => (
       <li
-        className="border-divider flex min-h-[58px] items-center gap-3 border-b px-3.5 last:border-b-0"
+        className="border-divider flex min-h-(--row-h-2) items-center gap-3 border-b px-3.5 last:border-b-0"
         key={key}
       >
         <Skeleton className="size-[26px] rounded-md" />

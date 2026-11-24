@@ -31,8 +31,6 @@ import type { ThreadStatus } from "#/lib/thread-types.ts";
 // per column, so a change in one column doesn't re-run the others.
 
 const SKELETON_CARDS = ["a", "b", "c"] as const;
-/** Columns scroll on their own once they would pass the viewport. */
-const COLUMN_HEIGHT = "max-h-[max(24rem,calc(100dvh-15rem))]";
 const COLUMN_FRAME = "border-divider bg-sunken rounded-xl border";
 const DROP_OVER =
   "border-brand-line bg-[color-mix(in_srgb,var(--brand)_6%,var(--sunken))]";
@@ -60,6 +58,13 @@ const columnArgs = (
   }
   return args;
 };
+
+/**
+ * A specialist's filter is client-side, so a first page of 50 could look
+ * empty: its columns load the most a column allows.
+ */
+const firstLimit = (filters: BoardFilters) =>
+  filters.orchestratorId === undefined ? COLUMN_PAGE : COLUMN_MAX;
 
 interface BoardColumnProps extends CardActions {
   def: BoardColumnDef;
@@ -104,7 +109,7 @@ export const BoardColumn = ({
   onPriority,
 }: BoardColumnProps) => {
   const headingId = useId();
-  const [limit, setLimit] = useState(COLUMN_PAGE);
+  const [limit, setLimit] = useState(() => firstLimit(filters));
   const args = useMemo(
     () => columnArgs(def, filters, limit, now),
     [def, filters, limit, now]
@@ -152,14 +157,12 @@ export const BoardColumn = ({
           />
         ))
       ) : (
-        <li className="text-fg-4 grid min-h-[52px] place-items-center text-xs">
-          No threads
-        </li>
+        <li className="sr-only">No threads</li>
       );
   } else {
     body = SKELETON_CARDS.map((item) => (
       <li key={item}>
-        <Skeleton className="h-[76px] rounded-lg" />
+        <Skeleton className="h-[68px] rounded-lg" />
       </li>
     ));
   }
@@ -170,7 +173,7 @@ export const BoardColumn = ({
       aria-labelledby={headingId}
       className={cn(
         COLUMN_FRAME,
-        COLUMN_HEIGHT,
+        "min-h-0",
         "group relative flex w-[284px] shrink-0 flex-col transition-colors",
         isOver && DROP_OVER
       )}
@@ -198,7 +201,7 @@ export const BoardColumn = ({
           </Button>
         ) : null}
       </header>
-      <ul className="flex min-h-[60px] scrollbar-none flex-col gap-1.5 overflow-y-auto px-2 pt-1 pb-2">
+      <ul className="flex min-h-[60px] flex-1 scrollbar-none flex-col gap-1.5 overflow-y-auto px-2 pt-1 pb-2">
         {body}
       </ul>
       {hasMore && limit < COLUMN_MAX ? (
@@ -211,6 +214,16 @@ export const BoardColumn = ({
             Show more
           </button>
         </div>
+      ) : null}
+      {onAdd ? (
+        <button
+          className="text-fg-3 hover:bg-surface-3 hover:text-foreground mx-2 mb-2 flex h-7.5 items-center gap-1.5 rounded-md px-2 text-sm transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          onClick={add}
+          type="button"
+        >
+          <Icon className="size-3.5" icon={Add01Icon} />
+          New thread
+        </button>
       ) : null}
       {hasMore && limit >= COLUMN_MAX ? (
         <p className="text-fg-4 px-3 pb-2.5 text-xs">

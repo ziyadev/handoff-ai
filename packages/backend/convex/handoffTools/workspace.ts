@@ -8,7 +8,7 @@ import {
   effectivePermissions,
 } from "../permissions";
 import { activeOrchestrators, activeRoles } from "../teamModel";
-import { threadKey } from "../threadModel";
+import { threadKey, WORKSPACE_RUN_AS } from "../threadModel";
 import { readTool, writeTool } from "./define";
 import {
   resolveConnection,
@@ -163,7 +163,7 @@ export const harnessesList = readTool({
   area: "harnesses",
   title: "List harness connections",
   description:
-    "Which members have connected which coding harness (Claude Code, Copilot, Cursor) and its status. No tokens.",
+    "The workspace's coding harness connections (Claude Agent, Copilot, Cursor; one per harness, used by every run), their status and who connected each. No tokens.",
   capability: "member",
   input: z.object({}),
   read: async (ctx, scope) => {
@@ -171,7 +171,9 @@ export const harnessesList = readTool({
       ctx.db
         .query("harnessConnections")
         .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-          q.eq("organizationId", scope.organizationId)
+          q
+            .eq("organizationId", scope.organizationId)
+            .eq("userId", WORKSPACE_RUN_AS)
         )
         .take(MAX_HARNESS_ROWS),
       ctx.runQuery(components.betterAuth.workspace.listMembers, {
@@ -181,13 +183,13 @@ export const harnessesList = readTool({
     const names = new Map(members.map((row) => [row.userId, row.name]));
     return {
       connections: rows.map((row) => ({
-        member:
-          row.scope === "workspace"
-            ? "Workspace key"
-            : (names.get(row.userId) ?? "A former member"),
         harness: row.harnessId,
         status: row.status,
         health: row.health,
+        ...(row.needsReconnect ? { needsReconnect: true } : {}),
+        connectedBy: row.addedByUserId
+          ? (names.get(row.addedByUserId) ?? "A former member")
+          : null,
       })),
     };
   },

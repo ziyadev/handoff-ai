@@ -550,6 +550,8 @@ export const sanitizeClaudeCode = (raw: string): ClaudeCodeResult => {
 /** Same rules as the Worker (`packages/runtime/src/tokens.ts`); it re-checks. */
 export const MAX_TOKEN_LENGTH = 512;
 const CLAUDE_TOKEN = /^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$/u;
+/** An Anthropic Console API key: refused (subscriptions only). */
+const CLAUDE_API_KEY = /^sk-ant-api\d+-/u;
 const GITHUB_FINE_GRAINED = /^github_pat_[A-Za-z0-9_]{20,}$/u;
 const GITHUB_CLASSIC = /^ghp_/u;
 const CURSOR_KEY = /^[A-Za-z0-9_-]{20,}$/u;
@@ -588,6 +590,11 @@ export const sanitizeToken = (
   if (token.length > MAX_TOKEN_LENGTH) {
     return invalidToken("That token is too long. Copy it again and paste it.");
   }
+  if (harnessId === "claude-code" && CLAUDE_API_KEY.test(token)) {
+    return invalidToken(
+      "Anthropic API keys aren't supported. Run `claude setup-token` and paste the token it prints, or sign in."
+    );
+  }
   if (harnessId === "github-copilot" && GITHUB_CLASSIC.test(token)) {
     return invalidToken(
       "Classic tokens (ghp_) don't work with Copilot CLI. Create a fine-grained token with the Copilot Requests permission."
@@ -602,48 +609,6 @@ export const sanitizeToken = (
   return valid
     ? { ok: true, token }
     : invalidToken(TOKEN_SHAPE_MESSAGES[harnessId]);
-};
-
-// ---- Workspace key -------------------------------------------------------------
-
-/** Anthropic Console API key (`sk-ant-api03-…`), billed to the company. */
-const CLAUDE_API_KEY = /^sk-ant-api\d+-[A-Za-z0-9_-]{20,}$/u;
-/** A Claude subscription token (setup-token / OAuth access token). */
-const CLAUDE_SUBSCRIPTION = /^sk-ant-o(?:at|rt)\d+-/u;
-
-/** Harnesses that may hold a workspace key (launch: Claude only). */
-export const WORKSPACE_KEY_HARNESS_IDS = ["claude-code"] as const;
-
-/**
- * Cleans and checks a workspace key (docs/plans/team-launch.md 1.3): only
- * an Anthropic Console API key. A subscription token is refused: one
- * person's subscription serving everyone is account sharing. Never echoes
- * the key.
- */
-export const sanitizeWorkspaceKey = (
-  harnessId: LiveHarnessId,
-  raw: string
-): TokenResult => {
-  if (harnessId !== "claude-code") {
-    return invalidToken("Only Claude Code can use a workspace key for now.");
-  }
-  const token = raw.replace(CONTROL_CHARS, "").replace(WHITESPACE, "");
-  if (token.length === 0) {
-    return invalidToken("Paste an API key to continue.");
-  }
-  if (token.length > MAX_TOKEN_LENGTH) {
-    return invalidToken("That key is too long. Copy it again and paste it.");
-  }
-  if (CLAUDE_SUBSCRIPTION.test(token)) {
-    return invalidToken(
-      "That is a Claude subscription token. The workspace key must be an Anthropic Console API key (it starts with sk-ant-api)."
-    );
-  }
-  return CLAUDE_API_KEY.test(token)
-    ? { ok: true, token }
-    : invalidToken(
-        "That isn't an Anthropic API key. Create one in the Anthropic Console (it starts with sk-ant-api)."
-      );
 };
 
 // ---- Bearer auth --------------------------------------------------------------

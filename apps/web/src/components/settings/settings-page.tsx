@@ -13,6 +13,8 @@ interface SettingsPageProps {
   /** One-line lead under the title. */
   description: ReactNode;
   title: string;
+  /** Card-grid pages (harnesses, repositories) need more than the 720px column. */
+  wide?: boolean;
 }
 
 /** `.set-in`: page header (h1 + lead) followed by sections. */
@@ -21,8 +23,14 @@ export const SettingsPage = ({
   description,
   actions,
   children,
+  wide = false,
 }: SettingsPageProps) => (
-  <div className="animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 max-w-[720px] px-10 pt-8 pb-20">
+  <div
+    className={cn(
+      "animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 px-10 pt-8 pb-20",
+      wide ? "max-w-[1080px]" : "max-w-[720px]"
+    )}
+  >
     <h1 className="mb-1 text-xl font-semibold tracking-[-0.015em]">{title}</h1>
     <p className="text-fg-2 mb-6 text-base">{description}</p>
     {actions ? (

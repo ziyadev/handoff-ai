@@ -105,7 +105,8 @@ const useRoutineActions = (routine: RoutineRow, onDeleted?: () => void) => {
     try {
       await takeOverMutation({ routineId });
       toast.success(`You own ${routine.name} now`, {
-        description: "Its runs use your Claude connection.",
+        description:
+          "Its runs keep using the workspace's connected Claude account.",
       });
       return true;
     } catch (error) {
@@ -185,7 +186,7 @@ const ConfirmRoutineDialog = ({
           <AlertDialogDescription>
             {deleting
               ? "It stops running and its run history is deleted. Threads it already opened stay."
-              : `Future runs use your Claude connection instead of ${routine.ownerName}'s, and you become its owner.`}
+              : `You become its owner instead of ${routine.ownerName}. Its runs keep using the workspace's connected Claude account.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

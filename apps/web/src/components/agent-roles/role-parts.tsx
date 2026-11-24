@@ -18,7 +18,7 @@ import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import type { OrchestratorView, RolePermission } from "#/lib/team-types.ts";
 import { integrationLabel, permissionInfo } from "#/lib/team-types.ts";
 
-/** Display name of a harness id ("claude-code" -> "Claude Code"). */
+/** Display name of a harness id ("claude-code" -> "Claude Agent"). */
 export const harnessName = (harnessId: string): string =>
   getHarness(harnessId)?.name ?? harnessId;
 

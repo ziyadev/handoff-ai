@@ -30,7 +30,6 @@ import {
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
-import { RunAccountNote } from "#/components/composer/run-account-note.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import {
   AvatarWithPip,
@@ -247,7 +246,7 @@ interface ThreadComposerProps {
   onSend: (text: string) => Promise<boolean>;
   /** Called on each edit of the text (the caller throttles it). */
   onTyping?: () => void;
-  /** The thread is parked in Backlog: sends are queued, not read yet. */
+  /** The thread is parked in Backlog: Handoff answers in a planning-only chat and starts no work until asked. */
   parked?: boolean;
   /** Mentionable people (the viewer is left out). */
   people: HumanParticipant[];
@@ -528,79 +527,80 @@ export const ThreadComposer = ({
     (text.trim().length > 0 || files.attachmentIds.length > 0);
 
   return (
-    <>
-      <ChatComposer
-        action="send"
-        canSubmit={canSubmit}
-        footer={
-          <ComposerStrip
-            action="send"
-            contextUsage={usage}
-            onPermissionModeChange={onPermissionModeChange}
-            permissionMode={permissionMode}
-            permissionModeDefault={permissionModeDefault}
-            permissionModeOverridden={permissionModeOverridden}
+    <ChatComposer
+      action="send"
+      canSubmit={canSubmit}
+      footer={
+        <ComposerStrip
+          action="send"
+          contextUsage={usage}
+          onPermissionModeChange={onPermissionModeChange}
+          permissionMode={permissionMode}
+          permissionModeDefault={permissionModeDefault}
+          permissionModeOverridden={permissionModeOverridden}
+        />
+      }
+      header={
+        hasFiles
+          ? files.attachments.map((attachment) => (
+              <AttachmentChip
+                attachment={attachment}
+                key={attachment.id}
+                onRemove={files.remove}
+              />
+            ))
+          : undefined
+      }
+      label="Message the thread"
+      onChange={onChange}
+      onFiles={threadId ? files.add : undefined}
+      onKeyDown={onKeyDown}
+      onSubmit={send}
+      overlay={
+        open ? (
+          <MentionList
+            activeId={activeId}
+            agents={matches.agents}
+            id={listId}
+            onHover={hover}
+            onPick={pick}
+            people={matches.people}
           />
-        }
-        header={
-          hasFiles
-            ? files.attachments.map((attachment) => (
-                <AttachmentChip
-                  attachment={attachment}
-                  key={attachment.id}
-                  onRemove={files.remove}
-                />
-              ))
-            : undefined
-        }
-        label="Message the thread"
-        onChange={onChange}
-        onFiles={threadId ? files.add : undefined}
-        onKeyDown={onKeyDown}
-        onSubmit={send}
-        overlay={
-          open ? (
-            <MentionList
-              activeId={activeId}
-              agents={matches.agents}
-              id={listId}
-              onHover={hover}
-              onPick={pick}
-              people={matches.people}
-            />
-          ) : null
-        }
-        placeholder="Reply to the thread…"
-        sending={sendingFiles}
-        submitLabel="Send message"
-        textareaProps={{
-          "aria-activedescendant": activeId,
-          "aria-autocomplete": "list",
-          "aria-controls": open ? listId : undefined,
-          "aria-expanded": open,
-          onBlur: closeMention,
-          role: "combobox",
-        }}
-        textareaRef={textareaRef}
-        tools={
-          <>
-            {threadId ? <AttachButton onFiles={files.add} /> : null}
-            <ComposerToolButton
-              label="Mention an agent (@)"
-              onClick={startMention}
-            >
-              <Icon className="size-4" icon={AtIcon} />
-            </ComposerToolButton>
-          </>
-        }
-        tray={
-          mentioned.length > 0 ? (
-            <Recipients mentioned={mentioned} onRemove={removeMention} />
-          ) : null
-        }
-        value={text}
-      />
-      <RunAccountNote />
-    </>
+        ) : null
+      }
+      placeholder={
+        parked
+          ? "Ask Handoff about this thread — it won't start work until you say so"
+          : "Reply to the thread…"
+      }
+      sending={sendingFiles}
+      submitLabel="Send message"
+      textareaProps={{
+        "aria-activedescendant": activeId,
+        "aria-autocomplete": "list",
+        "aria-controls": open ? listId : undefined,
+        "aria-expanded": open,
+        onBlur: closeMention,
+        role: "combobox",
+      }}
+      textareaRef={textareaRef}
+      tools={
+        <>
+          {threadId ? <AttachButton onFiles={files.add} /> : null}
+          <ComposerToolButton
+            label="Mention an agent (@)"
+            onClick={startMention}
+          >
+            <Icon className="size-4" icon={AtIcon} />
+          </ComposerToolButton>
+        </>
+      }
+      tray={
+        mentioned.length > 0 ? (
+          <Recipients mentioned={mentioned} onRemove={removeMention} />
+        ) : null
+      }
+      value={text}
+    />
   );
 };

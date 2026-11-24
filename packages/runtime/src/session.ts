@@ -109,6 +109,8 @@ import {
   secretsOf,
   WORKDIR,
 } from "./repo-prep-spec.ts";
+import type { RunErrorClass } from "./run-failure.ts";
+import { classifyRunFailure } from "./run-failure.ts";
 import type {
   InFlightTurn,
   RemoteControlEndReason,
@@ -144,6 +146,7 @@ import {
   RunFailure,
   restoreCommand,
   scrub,
+  sessionOwnership,
   sessionRunnerName,
   sessionSnapshotCommand,
   sessionSnapshotKey,
@@ -224,7 +227,9 @@ const CLAUDE_WAIT_MS = 90_000;
 const CLAUDE_WAIT_POLL_MS = 5000;
 const CLAUDE_REFRESH_TIMEOUT_MS = 90_000;
 const CLAUDE_RECONNECT =
-  "Your Claude login expired. Reconnect Claude in Settings and try again.";
+  "The Claude login expired. Reconnect Claude in Settings and try again.";
+/** Taking a session over for the workspace identity, at most this often. */
+const REHOME_ATTEMPTS = 3;
 
 type SessionStatus =
   | "idle"
@@ -239,12 +244,18 @@ interface RemoteControlState {
   credId?: string;
   /** The login was written to the container (a lost read-back matters). */
   credsWritten?: boolean;
-  /** Whose full claude.ai login (vault) it runs under. */
+  /** Who started it (only they may start it again while it runs). */
   driverUserId: string;
   /** Per start: a stale launch never touches a newer run. */
   generation: string;
   /** HEAD at launch: the commits made in Remote Control are pushed after. */
   headAtStart?: string;
+  /**
+   * Whose vault holds the login it runs under and its lease: the session's
+   * owner (the workspace identity) at start. Absent (older state) =
+   * `driverUserId`, as before one connection per workspace.
+   */
+  loginUserId?: string;
   name: string;
   /** Vault entry the login came from (`claude-code`, or the older one). */
   provider?: VaultProvider;
@@ -342,6 +353,24 @@ const settle = (promise: Promise<unknown>, ms: number): Promise<void> =>
 
 const minutes = (ms: number): number => Math.round(ms / 60_000);
 
+/** Whose vault a Remote Control run's login and lease live in. */
+const loginOwnerOf = (state: SessionState, rc: RemoteControlState): Owner => ({
+  organizationId: state.organizationId,
+  userId: rc.loginUserId ?? rc.driverUserId,
+});
+
+/** A failed turn's callback fields (`errorCode`, `resetsAt`). */
+const failureFields = (
+  failure: RunErrorClass | undefined
+): { errorCode?: RunErrorClass["errorCode"]; resetsAt?: number } => {
+  if (!failure) {
+    return {};
+  }
+  return failure.resetsAt === undefined
+    ? { errorCode: failure.errorCode }
+    : { errorCode: failure.errorCode, resetsAt: failure.resetsAt };
+};
+
 /** It takes no turns: stopped, or saved away (or being saved). */
 const isHalted = (status: SessionStatus): boolean =>
   status === "stopped" || status === "suspending" || status === "suspended";
@@ -362,14 +391,6 @@ const turnError = (
     return `The CLI exited with code ${result.exitCode}${output ? `: ${output}` : "."}`;
   }
 };
-
-const sameSession = (
-  state: SessionState,
-  ref: Owner & { sessionId: string }
-): boolean =>
-  state.sessionId === ref.sessionId &&
-  state.organizationId === ref.organizationId &&
-  state.userId === ref.userId;
 
 /** Deletes the MCP config files (they hold bearer tokens). */
 const removeMcpConfig = async (container: Container): Promise<void> => {
@@ -662,7 +683,7 @@ export class RunSession {
     const runnerName = sessionRunnerName(input.sessionId);
     const existing = this.load();
     if (existing) {
-      if (!sameSession(existing, input)) {
+      if (!(await this.ownedState(input))) {
         return fail(
           409,
           "invalid_state",
@@ -704,8 +725,8 @@ export class RunSession {
   }
 
   async message(input: RunMessageInput): Promise<Result<RunQueued>> {
-    const first = this.load();
-    if (!(first && sameSession(first, input))) {
+    const first = await this.ownedState(input);
+    if (!first) {
       return fail(404, "not_found", "No such session.");
     }
     if (first.status === "stopped") {
@@ -765,8 +786,8 @@ export class RunSession {
 
   /** Doesn't wait for a suspend in progress: it sees `stopped` and cleans up. */
   async stop(input: RunStopInput): Promise<Result<{ stopped: boolean }>> {
-    const state = this.load();
-    if (!(state && sameSession(state, input))) {
+    const state = await this.ownedState(input);
+    if (!state) {
       return fail(404, "not_found", "No such session.");
     }
     if (state.status === "stopped") {
@@ -884,9 +905,11 @@ export class RunSession {
    * destroys the container, then posts `suspended`. Queued prompts wait for
    * the resume. Idempotent.
    */
-  suspend(input: RunSuspendInput): Result<{ suspended: boolean }> {
-    const state = this.load();
-    if (!(state && sameSession(state, input))) {
+  async suspend(
+    input: RunSuspendInput
+  ): Promise<Result<{ suspended: boolean }>> {
+    const state = await this.ownedState(input);
+    if (!state) {
       return fail(404, "not_found", "No such session.");
     }
     if (state.status === "stopped") {
@@ -907,8 +930,8 @@ export class RunSession {
    * marks the session to wake once the snapshot is saved. Idempotent.
    */
   async resume(input: RunResumeInput): Promise<Result<{ resumed: boolean }>> {
-    const first = this.load();
-    if (!(first && sameSession(first, input))) {
+    const first = await this.ownedState(input);
+    if (!first) {
       return fail(404, "not_found", "No such session.");
     }
     await this.storeSecrets(first, input);
@@ -1116,8 +1139,8 @@ export class RunSession {
   async startRemoteControl(
     input: RemoteControlStartInput
   ): Promise<Result<{ starting: boolean }>> {
-    const state = this.load();
-    if (!(state && sameSession(state, input))) {
+    const state = await this.ownedState(input);
+    if (!state) {
       return fail(404, "not_found", "No such session.");
     }
     const refused = this.remoteControlRefusal(state, input.driverUserId);
@@ -1128,16 +1151,17 @@ export class RunSession {
     if (state.remoteControl) {
       return ok({ starting: false }); // Same driver: already on.
     }
+    // The session owner's login (the workspace connection), whoever drives.
     const driver = {
       organizationId: state.organizationId,
-      userId: input.driverUserId,
+      userId: state.userId,
     };
     const vault = this.vaultOf(driver);
     if (!(await vault.hasRemoteControlLogin())) {
       return fail(
         409,
         "not_logged_in",
-        "Connect your Claude account for Remote Control first."
+        "Remote Control needs Claude connected with a claude.ai sign-in. Reconnect Claude first."
       );
     }
     // Keyed by session: a concurrent start of this session gets it too.
@@ -1149,14 +1173,14 @@ export class RunSession {
       return fail(
         409,
         "busy",
-        "Your Claude login is being refreshed. Try again in a moment."
+        "The Claude login is being refreshed. Try again in a moment."
       );
     }
     if (leased === "busy") {
       return fail(
         409,
         "busy",
-        "Your Claude account is already in Remote Control in another session. End that one first."
+        "The Claude account is already in Remote Control in another session. End that one first."
       );
     }
     // Re-check after the awaits: a turn (or a concurrent start) came first.
@@ -1193,6 +1217,7 @@ export class RunSession {
       remoteControl: {
         status: "starting",
         driverUserId: input.driverUserId,
+        loginUserId: driver.userId,
         generation,
         name: input.name,
         startedAt: Date.now(),
@@ -1217,8 +1242,8 @@ export class RunSession {
   async stopRemoteControl(
     input: RemoteControlStopInput
   ): Promise<Result<{ stopping: boolean }>> {
-    const state = this.load();
-    if (!(state && sameSession(state, input))) {
+    const state = await this.ownedState(input);
+    if (!state) {
       return fail(404, "not_found", "No such session.");
     }
     await this.storeSecrets(state, input);
@@ -1320,14 +1345,11 @@ export class RunSession {
       // No conversation to resume (never had one, or it wasn't kept): a
       // fresh one, whose id is recorded once it connects.
       const cliSessionId = this.load()?.cliSessionId;
-      const driver = {
-        organizationId: state.organizationId,
-        userId: rc.driverUserId,
-      };
+      const driver = loginOwnerOf(state, rc);
       const stored = await this.vaultOf(driver).remoteControlLogin(driver);
       if (!stored) {
         throw new RunFailure(
-          "Your Claude account isn't connected for Remote Control anymore."
+          "Claude isn't connected with a claude.ai sign-in anymore."
         );
       }
       secretList = secretsOf([
@@ -1613,10 +1635,7 @@ export class RunSession {
     if (digest === rc.syncedDigest) {
       return { kind: "unchanged" };
     }
-    const driver = {
-      organizationId: state.organizationId,
-      userId: rc.driverUserId,
-    };
+    const driver = loginOwnerOf(state, rc);
     const credId = await this.vaultOf(driver).swapCredential(
       driver,
       rc.provider ?? REMOTE_CONTROL_PROVIDER,
@@ -1713,10 +1732,7 @@ export class RunSession {
     } catch (failure) {
       logWarning("remote control shutdown step failed:", errorMessage(failure));
     } finally {
-      await this.vaultOf({
-        organizationId: state.organizationId,
-        userId: rc.driverUserId,
-      })
+      await this.vaultOf(loginOwnerOf(state, rc))
         .releaseLogin(RC_LEASE, state.sessionId)
         .catch((failure: unknown) =>
           logWarning(
@@ -1775,10 +1791,7 @@ export class RunSession {
       )
     );
     const tokens = fileText ? credentialSecrets(fileText) : [];
-    const driver = {
-      organizationId: state.organizationId,
-      userId: rc.driverUserId,
-    };
+    const driver = loginOwnerOf(state, rc);
     const vault = this.vaultOf(driver);
     let readBack: LoginReadBack = { kind: "unread" };
     if (fileText) {
@@ -1944,6 +1957,41 @@ export class RunSession {
       return;
     }
     return this.updateRemoteControl(patch);
+  }
+
+  /**
+   * The session for a request from its owner, else undefined. A request
+   * from the workspace identity takes over a member's session of the same
+   * workspace (one connection per workspace): the sealed secrets move to
+   * the new owner (their AAD binds it), and every later turn reads the
+   * workspace's vault. Retried when the secrets changed meanwhile.
+   */
+  private async ownedState(
+    ref: Owner & { sessionId: string },
+    attempt = 1
+  ): Promise<SessionState | undefined> {
+    const state = this.load();
+    if (!state) {
+      return;
+    }
+    const ownership = sessionOwnership(state, ref);
+    if (ownership !== "rehome") {
+      return ownership === "same" ? state : undefined;
+    }
+    const secrets = await this.unseal(state);
+    const sealed = await this.seal(ref, secrets);
+    const next = this.update((current) =>
+      current.userId === state.userId &&
+      current.sealed.ciphertext === state.sealed.ciphertext
+        ? { ...current, userId: ref.userId, sealed }
+        : current
+    );
+    if (next && sessionOwnership(next, ref) === "same") {
+      return next;
+    }
+    return attempt < REHOME_ATTEMPTS
+      ? this.ownedState(ref, attempt + 1)
+      : undefined;
   }
 
   private vaultOf(owner: Owner) {
@@ -2203,12 +2251,17 @@ export class RunSession {
         ...(summary.costUsd === undefined ? {} : { costUsd: summary.costUsd }),
       };
       const error = summary.error ?? git.error;
+      // Only the CLI's own failure gets a code (never a git push error).
+      const failure = summary.error
+        ? classifyRunFailure(summary.error, summary.signals)
+        : undefined;
       this.post(latest, {
         event: summary.error ? "failed" : "turn-finished",
         result,
         ...(error
           ? { error: clampHead(scrub(error, secretList), MAX_RUN_ERROR) }
           : {}),
+        ...failureFields(failure),
       });
       return summary.error ? "failed" : "ok";
     } catch (error) {
@@ -2236,9 +2289,12 @@ export class RunSession {
         cleanLog(message, secretList, MAX_RUN_ERROR)
       );
     }
+    // Only the runtime's own coded failures (a missing or dead login).
+    const errorCode = error instanceof RunFailure ? error.errorCode : undefined;
     this.post(this.load() ?? state, {
       event: "failed",
       error: cleanLog(message, secretList, MAX_RUN_ERROR),
+      ...(errorCode ? { errorCode } : {}),
     });
   }
 
@@ -2250,7 +2306,8 @@ export class RunSession {
     const stored = await vault.readCredential(state, state.harnessId);
     if (!stored) {
       throw new RunFailure(
-        `${state.harnessId} is not connected for this user. Connect it in Settings and try again.`
+        `${state.harnessId} is not connected for this workspace. Connect it in Settings and try again.`,
+        "auth"
       );
     }
     return stored.plaintext;
@@ -2273,11 +2330,12 @@ export class RunSession {
     }
     if (lease.action === "none") {
       throw new RunFailure(
-        "Claude is not connected for this user. Connect it in Settings and try again."
+        "Claude is not connected for this workspace. Connect it in Settings and try again.",
+        "auth"
       );
     }
     if (lease.action === "expired") {
-      throw new RunFailure(CLAUDE_RECONNECT);
+      throw new RunFailure(CLAUDE_RECONNECT, "auth");
     }
     if (lease.action === "wait") {
       if (Date.now() >= deadline) {
@@ -2321,7 +2379,7 @@ export class RunSession {
       return old.accessToken;
     }
     await vault.markClaudeNeedsReconnect();
-    throw new RunFailure(CLAUDE_RECONNECT);
+    throw new RunFailure(CLAUDE_RECONNECT, "auth");
   }
 
   /** Makes sure the container runs with the repo on the work branch. */

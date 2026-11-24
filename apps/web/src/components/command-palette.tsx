@@ -22,9 +22,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
-import { LogoMark } from "#/components/brand/logo.tsx";
 import type { NavIcon } from "#/components/nav-items.ts";
 import { goTargets, isAppIcon } from "#/components/nav-items.ts";
+import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
@@ -47,6 +47,7 @@ import {
   useOrchestrators,
   useSetOrchestratorStatus,
 } from "#/lib/team.ts";
+import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -200,13 +201,16 @@ export const usePaletteGroups = ({
             icon: Add01Icon,
             search: "specialist security release qa",
             run: () =>
-              navigate({ to: "/orchestrators", search: { new: true } }),
+              navigate({
+                to: "/settings/orchestrators",
+                search: { new: true },
+              }),
           },
           ...orchestrators.map((orchestrator) => ({
             id: `orchestrator-${orchestrator._id}`,
-            label: `Open orchestrator: ${orchestrator.name}`,
+            label: `Go to ${orchestrator.name}`,
             icon: orchestrator.isLead
-              ? LogoMark
+              ? LeadMark
               : orchestratorIconMap[
                   orchestrator.icon === "logo" ? "shield" : orchestrator.icon
                 ],
@@ -221,19 +225,23 @@ export const usePaletteGroups = ({
             id: "create-agent-role",
             label: "Create agent role",
             icon: Add01Icon,
-            run: () => navigate({ to: "/agents" }),
+            run: () =>
+              navigate({
+                to: "/settings/agent-roles",
+                search: { role: NEW_ROLE_ID },
+              }),
           },
           {
             id: "connect-harness",
             label: "Connect harness…",
             icon: ConnectIcon,
-            run: () => navigate({ to: "/harnesses" }),
+            run: () => navigate({ to: "/settings/harnesses" }),
           },
           {
             id: "connect-mcp",
             label: "Connect MCP server…",
             icon: Plug01Icon,
-            run: () => navigate({ to: "/mcps" }),
+            run: () => navigate({ to: "/settings/mcps" }),
           },
         ],
       },

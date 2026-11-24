@@ -1,0 +1,227 @@
+import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
+import { clearAgentDraft, clearAgentLive } from "./agentLive";
+import { isOverCap } from "./budgetModel";
+import { REQUEST_QUESTION_MAX } from "./inboxModel";
+import {
+  hasOpenRequest,
+  notifyHumanRequest,
+  requestRecipients,
+  resolveRequestRows,
+} from "./inboxNotify";
+import { teamMembers } from "./teamWorkload";
+import { assignableHandles, resolveMember } from "./threadAssign";
+import {
+  addHumanUser,
+  findAgent,
+  insertActivity,
+  leadKey,
+  reloadThread,
+  setAgentStatus,
+  threadAgents,
+} from "./threadCore";
+import { checkOrchestratorMessage, clipLine } from "./threadModel";
+
+// Whether a thread needs a person is its own signal, separate from its
+// status (In review, Failed or Done need nobody by themselves). The
+// thread's `attention` is "needs-you" exactly while something explicitly
+// waits on a person: a pending approval, an open request for input
+// (request_human below), or the thread being over its budget. Only those put
+// it in someone's inbox. A person replying in the thread answers the open
+// requests; Done/Cancelled settles everything (threadOps.setThreadStatus and
+// inboxNotify.notifyThreadStatus run in the same transaction as the close).
+
+/** Statuses that end the work: nothing on the thread waits for anyone. */
+const FINISHED: ReadonlySet<string> = new Set(["done", "cancelled"]);
+/** Approvals read to find one still pending. */
+const MAX_APPROVALS_READ = 50;
+/** People @mentioned in the question itself; more are only notified. */
+const MAX_MESSAGE_HANDLES = 3;
+/** Names listed in the agent's "Waiting for ..." line. */
+const MAX_WAITING_NAMES = 2;
+
+const hasPendingApproval = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<boolean> => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", threadId).eq("type", "approval")
+    )
+    .order("desc")
+    .take(MAX_APPROVALS_READ);
+  return rows.some((row) => row.type === "approval" && row.state === "pending");
+};
+
+/**
+ * Recomputes the thread's `attention` from what explicitly waits on a
+ * person (pending approval, open request, over budget). A Done/Cancelled
+ * thread never needs anyone.
+ */
+export const settleAttention = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<void> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (!thread) {
+    return;
+  }
+  const needed =
+    !FINISHED.has(thread.status) &&
+    (isOverCap(thread.costUsd, thread.budgetLimitUsd) ||
+      (await hasOpenRequest(ctx, threadId)) ||
+      (await hasPendingApproval(ctx, threadId)));
+  const attention = needed ? "needs-you" : "none";
+  if (thread.attention !== attention) {
+    await ctx.db.patch("threads", threadId, { attention });
+  }
+};
+
+/**
+ * A person wrote in the thread: the agents' open requests for input are
+ * answered (their inbox rows resolve) and the thread's attention settles.
+ * Returns the agent keys that asked, so the reply wakes each of them.
+ */
+export const answerHumanRequests = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">
+): Promise<string[]> => {
+  const askers = await resolveRequestRows(ctx, threadId);
+  if (askers.length > 0) {
+    await settleAttention(ctx, threadId);
+  }
+  return askers;
+};
+
+const waitingLine = (names: readonly string[]): string => {
+  const shown = names.slice(0, MAX_WAITING_NAMES).join(", ");
+  const more = names.length - MAX_WAITING_NAMES;
+  return `Waiting for ${shown}${more > 0 ? ` +${more}` : ""}`;
+};
+
+/**
+ * request_human: an agent needs a person's input to go on (a decision, a
+ * review it can't give, a conflict it can't resolve, access only a person
+ * has). Posts the question as the agent's message (@mentioning who it asks),
+ * flags the thread needs-you, marks the agent waiting and puts a standing
+ * `request` row in each recipient's inbox. Recipients: the member named in
+ * `user`, else the assignee, the on-call, the thread's people (see
+ * inboxNotify.requestRecipients). Refused on a Done/Cancelled thread.
+ */
+export const requestHuman = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    question: v.string(),
+    /** Member handle, email, name or user id; omitted = the default chain. */
+    user: v.optional(v.string()),
+    authorKey: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.object({
+      ok: v.literal(true),
+      activityId: v.id("threadActivities"),
+      /** Names of the people asked. */
+      asked: v.array(v.string()),
+    }),
+    v.object({ ok: v.literal(false), error: v.string() })
+  ),
+  handler: async (ctx, { threadId, question, user, authorKey }) => {
+    const thread = await reloadThread(ctx, threadId);
+    if (FINISHED.has(thread.status)) {
+      return {
+        ok: false as const,
+        error:
+          "request_human: the thread is closed, so nobody needs to be asked.",
+      };
+    }
+    const text = question.trim();
+    if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
+      return {
+        ok: false as const,
+        error: `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`,
+      };
+    }
+    const author = authorKey ?? (await leadKey(ctx, thread));
+    const agents = await threadAgents(ctx, thread._id);
+    const members = await teamMembers(
+      ctx,
+      thread.organizationId,
+      agents.map((agent) => agent.key)
+    );
+    const named = user?.trim() ? resolveMember(members, user) : null;
+    if (user?.trim() && !named) {
+      return {
+        ok: false as const,
+        error: `request_human: no member "${clipLine(user, 60)}". Members: ${assignableHandles(members)}.`,
+      };
+    }
+    const recipients = await requestRecipients(
+      ctx,
+      thread,
+      author,
+      named?.userId
+    );
+    const asked = members.filter((member) =>
+      recipients.includes(member.userId)
+    );
+    if (asked.length === 0) {
+      return {
+        ok: false as const,
+        error:
+          "request_human: there is nobody in this workspace to ask. Say what's blocked in a message instead.",
+      };
+    }
+    const handles = asked
+      .map((member) => `@${member.handle}`)
+      .filter((handle) => !text.includes(handle));
+    const body =
+      handles.length > 0 && handles.length <= MAX_MESSAGE_HANDLES
+        ? `${handles.join(" ")}, ${text}`
+        : text;
+    let checked: string;
+    try {
+      checked = checkOrchestratorMessage(body);
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: `request_human: ${(error as Error).message.replace("post_message: ", "")}`,
+      };
+    }
+    const activityId = await insertActivity(ctx, thread, {
+      type: "message",
+      authorKey: author,
+      authorId: author,
+      body: checked,
+    });
+    await clearAgentDraft(ctx, thread._id, author);
+    for (const member of asked) {
+      // biome-ignore lint/performance/noAwaitInLoops: a few people per request.
+      await addHumanUser(ctx, thread, member.userId);
+    }
+    await notifyHumanRequest(ctx, thread, {
+      activityId,
+      actorKey: author,
+      question: text,
+      recipients: asked.map((member) => member.userId),
+    });
+    await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
+    const asker = await findAgent(ctx, thread._id, author);
+    if (asker) {
+      await setAgentStatus(
+        ctx,
+        asker,
+        "needs-you",
+        waitingLine(asked.map((member) => member.name))
+      );
+      await clearAgentLive(ctx, thread._id, asker.key);
+    }
+    return {
+      ok: true as const,
+      activityId,
+      asked: asked.map((member) => member.name),
+    };
+  },
+});

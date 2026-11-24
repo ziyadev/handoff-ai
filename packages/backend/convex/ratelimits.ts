@@ -173,6 +173,14 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 3,
   },
+  // Lead turns on a thread parked in Backlog (a person's message wakes a
+  // planning conversation), per thread (orchestratorWake.ts).
+  parkedTurn: {
+    kind: "token bucket",
+    rate: 20,
+    period: HOUR,
+    capacity: 10,
+  },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {
     kind: "token bucket",

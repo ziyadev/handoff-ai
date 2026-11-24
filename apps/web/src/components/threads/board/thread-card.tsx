@@ -1,12 +1,7 @@
 import { useDraggable } from "@dnd-kit/core";
-import {
-  CheckListIcon,
-  MoreHorizontalIcon,
-  MoveToIcon,
-} from "@hugeicons/core-free-icons";
+import { MoreHorizontalIcon, MoveToIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { useCallback } from "react";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { AssigneeAvatar } from "#/components/thread/assignee-avatar.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
@@ -17,6 +12,11 @@ import {
   MOVE_TARGETS,
 } from "#/components/threads/board/board-model.ts";
 import { CardAvatars } from "#/components/threads/board/card-avatars.tsx";
+import {
+  PlanProgress,
+  RepoChip,
+  WorkingChip,
+} from "#/components/threads/board/card-chips.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PriorityIcon,
@@ -53,36 +53,6 @@ export interface CardActions {
 const isClosed = (status: ThreadStatus) =>
   status === "done" || status === "cancelled";
 
-const PlanProgress = ({ done, total }: { done: number; total: number }) => (
-  <span className="text-fg-3 text-2xs flex items-center gap-1.5 tabular-nums">
-    <Icon aria-hidden="true" className="size-3 shrink-0" icon={CheckListIcon} />
-    <span>
-      <span className="sr-only">Plan </span>
-      {done}/{total}
-    </span>
-    <span className="bg-surface-3 h-1 min-w-10 flex-1 overflow-hidden rounded-full">
-      <span
-        className="bg-primary block h-full origin-left rounded-full transition-transform duration-300"
-        style={{ transform: `scaleX(${total > 0 ? done / total : 0})` }}
-      />
-    </span>
-  </span>
-);
-
-const WorkingChip = () => (
-  <span className="text-fg-2 inline-flex h-5 items-center gap-[5px] text-xs font-medium">
-    <span className="bg-st-progress size-1.5 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" />
-    Working
-  </span>
-);
-
-const RepoPill = ({ name }: { name: string }) => (
-  <span className="rounded-pill bg-background text-fg-2 inline-flex h-5 max-w-full min-w-0 items-center gap-[5px] border pr-[7px] pl-1.5 text-xs">
-    <IntegrationIcon name="github" size={12} />
-    <span className="truncate">{name}</span>
-  </span>
-);
-
 const costTitle = (card: BoardCard) =>
   card.budgetLimitUsd > 0
     ? `Spent ${formatUsd(card.costUsd)} of ${formatUsd(card.budgetLimitUsd)}`
@@ -96,9 +66,9 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
     <>
       {hasLabels ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1 pr-7">
-          {card.live ? <WorkingChip /> : null}
           {needsYou ? <Badge variant="amber">Needs you</Badge> : null}
-          {card.repoFullName ? <RepoPill name={card.repoFullName} /> : null}
+          {card.live ? <WorkingChip /> : null}
+          {card.repoFullName ? <RepoChip fullName={card.repoFullName} /> : null}
         </span>
       ) : null}
       <span
@@ -113,19 +83,22 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
       {card.planTotal > 0 ? (
         <PlanProgress done={card.planDone} total={card.planTotal} />
       ) : null}
-      {card.scheduledStartAt === undefined ? null : (
-        <ScheduledStartBadge at={card.scheduledStartAt} />
-      )}
       <span className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
         <span className="font-mono text-[11px]">{card.key}</span>
         <PriorityIcon priority={card.priority} />
-        <span className="tabular-nums" title={costTitle(card)}>
+        {card.scheduledStartAt === undefined ? null : (
+          <ScheduledStartBadge
+            at={card.scheduledStartAt}
+            className="min-w-0 overflow-hidden"
+          />
+        )}
+        <span className="shrink-0 tabular-nums" title={costTitle(card)}>
           <span className="sr-only">Cost </span>
           {formatUsd(card.costUsd)}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <CardAvatars card={card} />
-          <AssigneeAvatar userId={card.assigneeUserId} />
+          <AssigneeAvatar size={20} userId={card.assigneeUserId} />
         </span>
       </span>
     </>
@@ -248,7 +221,7 @@ export const ThreadCard = ({ card, onMove, onPriority }: ThreadCardProps) => {
       <ThreadLink
         className={cn(
           CARD_CLASS,
-          "transition-[transform,box-shadow] duration-180 outline-none hover:-translate-y-px hover:shadow-[0_2px_6px_-2px_rgba(0,0,0,.08),0_0_0_1px_var(--border-strong)] focus-visible:shadow-[0_0_0_2px_var(--ring)] motion-reduce:hover:translate-y-0",
+          "transition-shadow duration-180 outline-none hover:shadow-[0_2px_6px_-2px_rgba(0,0,0,.08),0_0_0_1px_var(--border-strong)] focus-visible:shadow-[0_0_0_2px_var(--ring)]",
           editable && "cursor-pointer"
         )}
         draggable={false}

@@ -232,7 +232,10 @@ const NewThreadForm = ({
         {overview && repositories.length === 0 ? (
           <FieldDescription>
             No repositories yet.{" "}
-            <Link className="text-brand hover:underline" to="/repositories">
+            <Link
+              className="text-brand hover:underline"
+              to="/settings/repositories"
+            >
               Connect one
             </Link>{" "}
             so agents can work on code.

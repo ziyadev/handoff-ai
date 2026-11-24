@@ -7,7 +7,14 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { useCallback, useEffect, useId, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { BoardColumn } from "#/components/threads/board/board-column.tsx";
 import type {
@@ -63,14 +70,67 @@ interface BoardViewProps {
   /** "+" on Backlog / Todo. */
   onAdd?: (status: ThreadStatus) => void;
   showCancelled: boolean;
+  /** Narrow to these columns (the status tab); all columns when unset. */
+  statuses?: ThreadStatus[];
 }
+
+const MIN_BOARD_HEIGHT = 320;
+const SCROLLABLE = /^(?:auto|scroll)$/u;
+
+const scrollParentOf = (node: HTMLElement): HTMLElement | null => {
+  let parent = node.parentElement;
+  while (parent && !SCROLLABLE.test(getComputedStyle(parent).overflowY)) {
+    parent = parent.parentElement;
+  }
+  return parent;
+};
+
+/**
+ * Height that fills what is left of the shell's scroll area below the board's
+ * top edge (minus the page's bottom padding), so the horizontal scrollbar sits
+ * at the bottom of the window and the page never double-scrolls.
+ */
+const useFillHeight = () => {
+  const ref = useRef<HTMLElement>(null);
+  const [height, setHeight] = useState<number | undefined>();
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const scroller = node ? scrollParentOf(node) : null;
+    if (!(node && scroller)) {
+      return;
+    }
+    const measure = () => {
+      const page = node.parentElement?.parentElement;
+      const bottom = page
+        ? Number.parseFloat(getComputedStyle(page).paddingBottom)
+        : 0;
+      const top =
+        node.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top +
+        scroller.scrollTop;
+      setHeight(
+        Math.max(
+          MIN_BOARD_HEIGHT,
+          Math.round(scroller.clientHeight - top - bottom)
+        )
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+  return { height, ref };
+};
 
 export const BoardView = ({
   filters,
   onAdd,
   showCancelled,
+  statuses,
 }: BoardViewProps) => {
   const dndId = useId();
+  const fill = useFillHeight();
   const now = useNow();
   const canEdit = useCan("thread:create");
   const setStatus = useSetThreadStatus();
@@ -135,9 +195,14 @@ export const BoardView = ({
   );
   const dragCancel = useCallback(() => setActive(null), []);
 
-  const columns = showCancelled
-    ? [...BOARD_COLUMNS, CANCELLED_COLUMN]
-    : BOARD_COLUMNS;
+  // The Done tab counts cancelled threads, so it shows their column too.
+  const allColumns =
+    showCancelled || statuses?.includes("cancelled")
+      ? [...BOARD_COLUMNS, CANCELLED_COLUMN]
+      : BOARD_COLUMNS;
+  const columns = statuses
+    ? allColumns.filter((def) => statuses.includes(def.status))
+    : allColumns;
   const actions = canEdit ? { onMove: move, onPriority: changePriority } : {};
 
   return (
@@ -150,7 +215,9 @@ export const BoardView = ({
     >
       <section
         aria-label="Thread board"
-        className="max-nav:-mx-4 max-nav:px-4 relative -mx-6 flex items-start gap-3 overflow-x-auto px-6 pt-0.5 pb-6"
+        className="max-nav:-mx-4 max-nav:px-4 relative -mx-6 flex items-stretch gap-3 overflow-x-auto border-t px-6 pt-3.5 pb-6"
+        ref={fill.ref}
+        style={{ height: fill.height }}
       >
         {columns.map((def) => (
           <BoardColumn

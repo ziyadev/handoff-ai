@@ -20,7 +20,7 @@ export interface HarnessInfo {
   icon?: HarnessId;
   id: HarnessId | "github-copilot";
   models: readonly ModelOption[];
-  name: HarnessName | "GitHub Copilot";
+  name: HarnessName | "Claude Agent" | "GitHub Copilot";
 }
 
 const m = (provider: string, id: string, name: string): ModelOption => ({
@@ -56,8 +56,10 @@ const runnable = (harnessId: LiveHarnessId): readonly ModelOption[] =>
 // Claude Code, GitHub Copilot and Cursor list only the models their CLI in
 // the harness image accepts (plus "Harness default"); the role editor's
 // picker shows exactly these, and the backend rejects any other pairing.
+// UI copy names `claude-code` "Claude Agent", not "Claude Code"
+// (docs/harness-auth-plan.md); the CLI it runs is still Claude Code.
 export const harnessCatalog: readonly HarnessInfo[] = [
-  { id: "claude-code", name: "Claude Code", models: runnable("claude-code") },
+  { id: "claude-code", name: "Claude Agent", models: runnable("claude-code") },
   {
     id: "github-copilot",
     icon: "copilot",
@@ -94,8 +96,14 @@ export const harnessIconId = (id: string): string => {
   return harness ? iconOf(harness) : id;
 };
 
-/** Maps a harness display name ("Claude Code") to its icon id. */
+/** Older display names still found in stored or sample data. */
+const LEGACY_NAMES: Readonly<Record<string, string>> = {
+  "Claude Code": "Claude Agent",
+};
+
+/** Maps a harness display name ("Claude Agent") to its icon id. */
 export const harnessIdFromName = (name: string): HarnessId => {
-  const harness = harnessCatalog.find((item) => item.name === name);
+  const current = LEGACY_NAMES[name] ?? name;
+  const harness = harnessCatalog.find((item) => item.name === current);
   return harness ? iconOf(harness) : "custom";
 };

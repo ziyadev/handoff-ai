@@ -104,7 +104,7 @@ export const SignalFilters = ({
           ))}
         </fieldset>
       ) : null}
-      <div className="nav:ml-auto flex gap-2">
+      <div className="flex gap-2">
         <Select onValueChange={changeStatus} value={filters.status ?? ANY}>
           <SelectTrigger aria-label="Status" size="sm">
             <SelectValue>

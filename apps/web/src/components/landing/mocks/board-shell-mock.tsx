@@ -1,5 +1,6 @@
 import {
   Add01Icon,
+  BotIcon,
   KanbanIcon,
   LeftToRightListBulletIcon,
   PencilEdit02Icon,
@@ -13,13 +14,9 @@ import type { ReactNode } from "react";
 import { UserAvatar, WorkspaceTile } from "#/components/entity-avatars.tsx";
 import type { MockColumn } from "#/components/landing/mocks/fixtures.ts";
 import { BOARD_COLUMNS } from "#/components/landing/mocks/fixtures.ts";
-import type { NavIcon } from "#/components/nav-items.ts";
-import {
-  configureNav,
-  isAppIcon,
-  primaryNav,
-  workspaceNav,
-} from "#/components/nav-items.ts";
+import type { NavIcon, NavItem } from "#/components/nav-items.ts";
+import { isAppIcon, primaryNav, workspaceNav } from "#/components/nav-items.ts";
+import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
   CARD_CLASS,
@@ -40,9 +37,10 @@ const NAV_ACTIVE =
 const GROUP_LABEL =
   "text-2xs text-fg-3 mt-3.5 flex h-6 items-center px-2 font-semibold tracking-[0.06em] uppercase";
 
-const shownConfigure = configureNav.filter(
-  (item) => item.to === "/agents" || item.to === "/orchestrators"
-);
+const shownConfigure: NavItem[] = [
+  { label: "Agent roles", icon: BotIcon, to: "/settings/agent-roles" },
+  { label: "Orchestrators", icon: LeadMark, to: "/settings/orchestrators" },
+];
 
 const NavGlyph = ({ icon }: { icon: NavIcon }) => {
   if (isAppIcon(icon)) {

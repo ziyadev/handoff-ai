@@ -12,12 +12,12 @@ import {
   avatarGeometry,
   avatarPx,
 } from "#/components/avatars/avatar-tile.tsx";
-import { LogoMark, LogoTile } from "#/components/brand/logo.tsx";
+import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
-/** Lucide glyph for each specialist icon. The lead uses the app logo instead. */
+/** Glyph for each specialist icon. The lead has its own mark (`LeadMark`). */
 export const orchestratorIconMap: Record<
   Exclude<OrchestratorIcon, "logo">,
   AppIcon
@@ -32,7 +32,7 @@ export const orchestratorIconMap: Record<
 
 interface OrchestratorAvatarProps {
   className?: string;
-  /** Show the tiny logo mark that tags a specialist as an orchestrator. */
+  /** Show the tiny lead emblem that tags a specialist as part of Handoff's team. */
   corner?: boolean;
   icon?: OrchestratorIcon;
   isLead?: boolean;
@@ -41,8 +41,8 @@ interface OrchestratorAvatarProps {
 }
 
 /**
- * The lead is the app logo tile. A specialist is a neutral tile with an icon
- * icon (no hue), and an optional logo corner mark that says "orchestrator".
+ * The lead is its own dimensional emblem on a brand enamel tile (`LeadAvatar`). A specialist is a neutral tile with an icon
+ * icon (no hue), and an optional corner chip, the lead's emblem in miniature, that says "on Handoff's team".
  * Agent roles use the same tile with their own colour and a harness badge
  * (`RoleAvatar`).
  */
@@ -57,7 +57,7 @@ export function OrchestratorAvatar({
   const icon = iconProp ?? "shield";
   const isLead = isLeadProp === true;
   if (isLead) {
-    return <LogoTile className={className} size={size} />;
+    return <LeadAvatar className={className} size={size} />;
   }
 
   const glyph = orchestratorIconMap[icon === "logo" ? "shield" : icon];
@@ -65,8 +65,8 @@ export function OrchestratorAvatar({
 
   return (
     <AvatarTile
-      badge={corner ? <LogoMark size={geometry.badgeGlyph} /> : undefined}
-      badgeClassName="bg-foreground text-fg-inv"
+      badge={corner ? <LeadAvatar size={geometry.badge} /> : undefined}
+      badgeClassName="overflow-hidden"
       className={className}
       size={size}
       tileClassName="bg-surface-3 text-foreground border-border border"

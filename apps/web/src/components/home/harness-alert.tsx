@@ -40,7 +40,7 @@ export const HarnessAlert = ({ broken }: { broken: BrokenHarness[] }) => {
       </AlertDescription>
       <AlertAction>
         <Button asChild size="sm" variant="secondary">
-          <Link to="/harnesses">Reconnect</Link>
+          <Link to="/settings/harnesses">Reconnect</Link>
         </Button>
       </AlertAction>
     </Alert>

@@ -1,23 +1,31 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import {
+  applyAttempt,
   cancelLogin,
-  connectWorkspaceKey,
-  recordWorkspaceKey,
-  recordWorkspaceKeyCheck,
-  recordWorkspaceKeyRemoved,
+  connectWithToken,
+  createAttempt,
+  disconnect,
+  recordDisconnect,
+  recordTokenConnect,
   startLogin,
   submitClaudeCode,
+  testConnection,
 } from "../convex/harnesses";
 import { FakeDb } from "./fake-db";
 
-// Access rules for the harness actions: any active member acts on their OWN
-// attempts only. The actions run against a stub ctx (no Convex backend) and a
+// Access rules for the harness actions: one connection per workspace and
+// harness, under the runtime identity `${org}:workspace`. Only members with
+// `harness:manage` (requireHarnessManager) connect, replace, test or
+// disconnect it; login attempts still belong to the member who started
+// them. The actions run against a stub ctx (no Convex backend) and a
 // stubbed Worker `fetch`; `_handler` is the registered function's raw handler.
 
 const ME = { userId: "user_me", organizationId: "org_1" };
 const MINE = "attempt_mine";
 const THEIRS = "attempt_theirs";
+const OAUTH = "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+const API_KEY = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 
 const attempts: Record<string, Record<string, unknown>> = {
   [MINE]: {
@@ -35,6 +43,11 @@ const attempts: Record<string, Record<string, unknown>> = {
   },
 };
 
+interface Raw {
+  _handler: (c: never, a: unknown) => Promise<unknown>;
+}
+const handlerOf = (fn: unknown) => (fn as Raw)._handler;
+
 const nameOf = (ref: unknown): string => {
   try {
     return getFunctionName(ref as never);
@@ -43,8 +56,13 @@ const nameOf = (ref: unknown): string => {
   }
 };
 
-const makeCtx = (viewer: typeof ME | null = ME) => {
-  const mutations: string[] = [];
+/** A stub action ctx: `viewer` is the member, `manager` their harness:manage. */
+const makeCtx = (
+  options: { manager?: boolean; viewer?: typeof ME | null } = {}
+) => {
+  const viewer = options.viewer === undefined ? ME : options.viewer;
+  const manager = options.manager ?? true;
+  const mutations: { args: unknown; name: string }[] = [];
   const ctx = {
     runQuery: (ref: unknown, args: Record<string, string>) => {
       const name = nameOf(ref);
@@ -61,10 +79,15 @@ const makeCtx = (viewer: typeof ME | null = ME) => {
       }
       throw new Error(`unexpected query ${name}`);
     },
-    runMutation: (ref: unknown) => {
+    runMutation: (ref: unknown, args: unknown) => {
       const name = nameOf(ref);
-      mutations.push(name);
-      if (name.startsWith("harnesses:createAttempt")) {
+      if (name === "harnesses:requireHarnessManager") {
+        return viewer && manager
+          ? Promise.resolve(viewer)
+          : Promise.reject(new Error("You don't have permission to do that."));
+      }
+      mutations.push({ name, args });
+      if (name === "harnesses:createAttempt") {
         return Promise.resolve({ attemptId: MINE, superseded: [] });
       }
       // rate limiter component call
@@ -75,24 +98,26 @@ const makeCtx = (viewer: typeof ME | null = ME) => {
 };
 
 const workerCalls: string[] = [];
+const bodies: Record<string, unknown>[] = [];
 const realFetch = globalThis.fetch;
+let workerAnswer: Record<string, unknown> = {};
 
 beforeEach(() => {
   process.env.HARNESS_WORKER_URL = "https://worker.test";
   process.env.SERVICE_SECRET = "test-service-secret-0123456789abcdef";
   workerCalls.length = 0;
-  globalThis.fetch = ((url: string) => {
+  bodies.length = 0;
+  workerAnswer = {
+    attemptId: MINE,
+    harnessId: "claude-code",
+    status: "awaiting-user",
+    expiresAt: 1_800_000_000_000,
+  };
+  globalThis.fetch = ((url: string, init?: { body?: string }) => {
     workerCalls.push(String(url));
+    bodies.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>);
     return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          attemptId: MINE,
-          harnessId: "claude-code",
-          status: "awaiting-user",
-          expiresAt: 1_800_000_000_000,
-        }),
-        { status: 200 }
-      )
+      new Response(JSON.stringify(workerAnswer), { status: 200 })
     );
   }) as unknown as typeof fetch;
 });
@@ -101,145 +126,59 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe("harness actions", () => {
-  test("a plain member (no harness:manage) can start a login", async () => {
-    // viewerAccess no longer reports any capability: membership is enough.
-    const { ctx, mutations } = makeCtx();
-    const result = await (
-      startLogin as unknown as {
-        _handler: (c: never, a: unknown) => Promise<{ attemptId: string }>;
-      }
-    )._handler(ctx, { harnessId: "claude-code" });
-    expect(result.attemptId).toBe(MINE);
-    expect(mutations).toContain("harnesses:createAttempt");
-    expect(workerCalls).toEqual(["https://worker.test/login/start"]);
-  });
-
-  test("without an active workspace nothing runs", async () => {
-    const { ctx, mutations } = makeCtx(null);
-    const run = (
-      startLogin as unknown as {
-        _handler: (c: never, a: unknown) => Promise<unknown>;
-      }
-    )._handler(ctx, { harnessId: "claude-code" });
-    await expect(run).rejects.toThrow();
-    expect(mutations).toHaveLength(0);
-    expect(workerCalls).toHaveLength(0);
-  });
-
-  test("a member can't cancel another user's attempt", async () => {
-    const { ctx, mutations } = makeCtx();
-    const run = (
-      cancelLogin as unknown as {
-        _handler: (c: never, a: unknown) => Promise<unknown>;
-      }
-    )._handler(ctx, { attemptId: THEIRS });
-    await expect(run).rejects.toThrow();
-    expect(mutations).toHaveLength(0);
-    expect(workerCalls).toHaveLength(0);
-  });
-
-  test("a member can't submit a code to another user's attempt", async () => {
-    const { ctx, mutations } = makeCtx();
-    const run = (
-      submitClaudeCode as unknown as {
-        _handler: (c: never, a: unknown) => Promise<unknown>;
-      }
-    )._handler(ctx, { attemptId: THEIRS, code: "abc#state" });
-    await expect(run).rejects.toThrow();
-    expect(mutations).toHaveLength(0);
-    expect(workerCalls).toHaveLength(0);
-  });
-
-  test("a member can cancel their own attempt", async () => {
-    const { ctx, mutations } = makeCtx();
-    await (
-      cancelLogin as unknown as {
-        _handler: (c: never, a: unknown) => Promise<unknown>;
-      }
-    )._handler(ctx, { attemptId: MINE });
-    expect(mutations).toContain("harnesses:endAttempt");
-  });
-});
-
-// The workspace key (docs/plans/team-launch.md 1.3): `harness:manage` only
-// (requireKeyManager), a Console API key only, stored under the reserved
-// `workspace` identity, and every change audit-logged.
-
-const API_KEY = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
-const OAUTH = "sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
-
-interface Raw {
-  _handler: (c: never, a: unknown) => Promise<unknown>;
-}
-const handlerOf = (fn: unknown) => (fn as Raw)._handler;
-
-const keyCtx = (manager: boolean) => {
-  const mutations: { args: unknown; name: string }[] = [];
-  const ctx = {
-    runQuery: () => Promise.reject(new Error("unexpected query")),
-    runMutation: (ref: unknown, args: unknown) => {
-      const name = nameOf(ref);
-      if (name === "harnesses:requireKeyManager") {
-        return manager
-          ? Promise.resolve(ME)
-          : Promise.reject(new Error("You don't have permission to do that."));
-      }
-      mutations.push({ name, args });
-      return Promise.resolve({ ok: true, retryAfter: 0 });
-    },
-  };
-  return { ctx: ctx as never, mutations };
-};
-
-describe("workspace key", () => {
-  const bodies: Record<string, unknown>[] = [];
-  beforeEach(() => {
-    bodies.length = 0;
-    globalThis.fetch = ((url: string, init?: { body?: string }) => {
-      workerCalls.push(String(url));
-      bodies.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>);
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            connected: true,
-            test: { ok: true, durationMs: 10, reply: "HANDOFF_OK" },
-          }),
-          { status: 200 }
-        )
-      );
-    }) as unknown as typeof fetch;
-  });
-
-  test("a member without harness:manage can't add it", async () => {
-    const { ctx, mutations } = keyCtx(false);
-    await expect(
-      handlerOf(connectWorkspaceKey)(ctx, {
-        harnessId: "claude-code",
-        token: API_KEY,
-      })
-    ).rejects.toThrow();
+describe("who may change the workspace connection", () => {
+  test("a member without harness:manage can't connect, sign in, test or disconnect", async () => {
+    const { ctx, mutations } = makeCtx({ manager: false });
+    const calls = [
+      () => handlerOf(startLogin)(ctx, { harnessId: "claude-code" }),
+      () =>
+        handlerOf(connectWithToken)(ctx, {
+          harnessId: "claude-code",
+          token: OAUTH,
+        }),
+      () => handlerOf(testConnection)(ctx, { harnessId: "claude-code" }),
+      () => handlerOf(disconnect)(ctx, { harnessId: "claude-code" }),
+      () =>
+        handlerOf(submitClaudeCode)(ctx, { attemptId: MINE, code: "abc#st" }),
+    ];
+    for (const call of calls) {
+      // biome-ignore lint/performance/noAwaitInLoops: each must reject.
+      await expect(call()).rejects.toThrow();
+    }
     expect(workerCalls).toHaveLength(0);
     expect(mutations).toHaveLength(0);
   });
 
-  test("a subscription token is refused before the Worker sees it", async () => {
-    const { ctx } = keyCtx(true);
-    await expect(
-      handlerOf(connectWorkspaceKey)(ctx, {
-        harnessId: "claude-code",
-        token: OAUTH,
-      })
-    ).rejects.toThrow();
-    expect(workerCalls).toHaveLength(0);
-  });
-
-  test("an API key is stored under the workspace identity", async () => {
-    const { ctx, mutations } = keyCtx(true);
-    await handlerOf(connectWorkspaceKey)(ctx, {
+  test("a manager's sign-in runs under the workspace identity", async () => {
+    const { ctx, mutations } = makeCtx();
+    const result = (await handlerOf(startLogin)(ctx, {
       harnessId: "claude-code",
-      token: API_KEY,
-      preferred: true,
+    })) as { attemptId: string };
+    expect(result.attemptId).toBe(MINE);
+    // The attempt row is the member's own.
+    expect(
+      mutations.find((call) => call.name === "harnesses:createAttempt")?.args
+    ).toMatchObject({ userId: ME.userId, organizationId: ME.organizationId });
+    expect(workerCalls).toEqual(["https://worker.test/login/start"]);
+    expect(bodies[0]).toMatchObject({
+      organizationId: ME.organizationId,
+      userId: "workspace",
+    });
+    // The Worker's answer is recorded for the workspace identity too.
+    expect(
+      mutations.find((call) => call.name === "harnesses:applyAttempt")?.args
+    ).toMatchObject({ userId: "workspace", attemptId: MINE });
+  });
+
+  test("a pasted token is stored for the workspace, attributed to the manager", async () => {
+    workerAnswer = {
+      connected: true,
+      test: { ok: true, durationMs: 10, reply: "HANDOFF_OK" },
+    };
+    const { ctx, mutations } = makeCtx();
+    await handlerOf(connectWithToken)(ctx, {
+      harnessId: "claude-code",
+      token: OAUTH,
     });
     expect(workerCalls).toEqual(["https://worker.test/connection/token"]);
     expect(bodies[0]).toMatchObject({
@@ -247,77 +186,202 @@ describe("workspace key", () => {
       userId: "workspace",
       harnessId: "claude-code",
     });
-    const recorded = mutations.find(
-      (call) => call.name === "harnesses:recordWorkspaceKey"
-    );
-    expect(recorded?.args).toMatchObject({
+    expect(
+      mutations.find((call) => call.name === "harnesses:recordTokenConnect")
+        ?.args
+    ).toMatchObject({
       organizationId: ME.organizationId,
       actorUserId: ME.userId,
-      preferred: true,
     });
-    expect(JSON.stringify(mutations)).not.toContain(API_KEY);
+    expect(JSON.stringify(mutations)).not.toContain(OAUTH);
   });
 
-  test("adding, replacing and removing are audit-logged", async () => {
+  test("an Anthropic API key is refused before the Worker sees it", async () => {
+    const { ctx } = makeCtx();
+    await expect(
+      handlerOf(connectWithToken)(ctx, {
+        harnessId: "claude-code",
+        token: API_KEY,
+      })
+    ).rejects.toThrow("Anthropic API keys aren't supported");
+    expect(workerCalls).toHaveLength(0);
+  });
+
+  test("disconnect deletes the workspace credential and ends Remote Control", async () => {
+    workerAnswer = {};
+    const { ctx, mutations } = makeCtx();
+    await handlerOf(disconnect)(ctx, { harnessId: "claude-code" });
+    expect(workerCalls).toEqual(["https://worker.test/connection/disconnect"]);
+    expect(bodies[0]).toMatchObject({ userId: "workspace" });
+    expect(mutations.map((call) => call.name)).toEqual([
+      "sessions:stopRemoteControlsOf",
+      "harnesses:recordDisconnect",
+    ]);
+    // Every live Remote Control in the workspace, not just the caller's.
+    expect(mutations[0]?.args).toEqual({ organizationId: ME.organizationId });
+  });
+});
+
+describe("login attempts", () => {
+  test("without an active workspace nothing runs", async () => {
+    const { ctx, mutations } = makeCtx({ viewer: null });
+    await expect(
+      handlerOf(startLogin)(ctx, { harnessId: "claude-code" })
+    ).rejects.toThrow();
+    expect(mutations).toHaveLength(0);
+    expect(workerCalls).toHaveLength(0);
+  });
+
+  test("a member can't cancel another user's attempt", async () => {
+    const { ctx, mutations } = makeCtx();
+    await expect(
+      handlerOf(cancelLogin)(ctx, { attemptId: THEIRS })
+    ).rejects.toThrow();
+    expect(mutations).toHaveLength(0);
+    expect(workerCalls).toHaveLength(0);
+  });
+
+  test("a manager can't submit a code to another manager's attempt", async () => {
+    const { ctx, mutations } = makeCtx();
+    await expect(
+      handlerOf(submitClaudeCode)(ctx, { attemptId: THEIRS, code: "abc#st" })
+    ).rejects.toThrow();
+    expect(mutations).toHaveLength(0);
+    expect(workerCalls).toHaveLength(0);
+  });
+
+  test("a member can cancel their own attempt", async () => {
+    const { ctx, mutations } = makeCtx();
+    await handlerOf(cancelLogin)(ctx, { attemptId: MINE });
+    expect(mutations.map((call) => call.name)).toContain(
+      "harnesses:endAttempt"
+    );
+    expect(bodies[0]).toMatchObject({ userId: "workspace" });
+  });
+});
+
+describe("recorders (one row per workspace and harness)", () => {
+  const ORG = ME.organizationId;
+  const DANA = "user_dana";
+  const SAM = "user_sam";
+  const dbCtx = (db: FakeDb) => {
+    Object.assign(db, {
+      normalizeId: (table: string, id: string) =>
+        id.startsWith(`${table}:`) ? id : null,
+    });
+    return {
+      db,
+      scheduler: {
+        runAfter: () => Promise.resolve("job"),
+        runAt: () => Promise.resolve("job"),
+      },
+    } as never;
+  };
+
+  test("a second connect replaces the first, audit-logged with what it replaced", async () => {
     const db = new FakeDb();
-    const ctx = { db } as never;
-    const record = (preferred?: boolean) =>
-      handlerOf(recordWorkspaceKey)(ctx, {
-        organizationId: ME.organizationId,
-        actorUserId: ME.userId,
+    const ctx = dbCtx(db);
+    const connect = (actorUserId: string, email: string) =>
+      handlerOf(recordTokenConnect)(ctx, {
+        organizationId: ORG,
+        actorUserId,
         harnessId: "claude-code",
         health: "ok",
-        ...(preferred === undefined ? {} : { preferred }),
+        account: { email },
       });
-    await record(true);
-    await record();
+    await connect(DANA, "dana@example.com");
+    await connect(SAM, "sam@example.com");
     const rows = db.rows("harnessConnections");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
+      organizationId: ORG,
       userId: "workspace",
       scope: "workspace",
-      preferred: true,
-      addedByUserId: ME.userId,
-      status: "connected",
-    });
-    await handlerOf(recordWorkspaceKeyRemoved)(ctx, {
-      organizationId: ME.organizationId,
-      actorUserId: ME.userId,
       harnessId: "claude-code",
+      status: "connected",
+      credentialKind: "legacy",
+      accountEmail: "sam@example.com",
+      addedByUserId: SAM,
     });
+    const audit = db.rows("auditLog");
+    expect(audit.map((row) => row.summary)).toEqual([
+      "Connected the workspace's Claude Agent connection (token)",
+      "Replaced the workspace's Claude Agent connection (token)",
+    ]);
+    expect(audit[1]?.before).toEqual({
+      accountEmail: "dana@example.com",
+      addedByUserId: DANA,
+    });
+
+    await handlerOf(recordDisconnect)(ctx, {
+      organizationId: ORG,
+      harnessId: "claude-code",
+      actorUserId: DANA,
+    });
+    expect(db.rows("harnessConnections")[0]?.status).toBe("disconnected");
+    expect(db.rows("auditLog")).toHaveLength(3);
+  });
+
+  test("a sign-in callback lands on the workspace row only for the workspace identity", async () => {
+    const db = new FakeDb();
+    const ctx = dbCtx(db);
+    const { attemptId } = (await handlerOf(createAttempt)(ctx, {
+      organizationId: ORG,
+      userId: DANA,
+      harnessId: "claude-code",
+      mode: "remote-control",
+    })) as { attemptId: string };
+    const callback = {
+      attemptId,
+      organizationId: ORG,
+      harnessId: "claude-code",
+      mode: "remote-control",
+      status: "connected",
+      expiresAt: Date.now() + 60_000,
+      account: { plan: "max" },
+    };
+    // A member identity (a sign-in from before) or another workspace: ignored.
+    expect(
+      await handlerOf(applyAttempt)(ctx, { ...callback, userId: DANA })
+    ).toBe("not_found");
+    expect(
+      await handlerOf(applyAttempt)(ctx, {
+        ...callback,
+        userId: "workspace",
+        organizationId: "org_2",
+      })
+    ).toBe("not_found");
     expect(db.rows("harnessConnections")).toHaveLength(0);
-    expect(db.rows("auditLog").map((row) => row.summary)).toEqual([
-      "Added the Claude Code workspace key",
-      "Replaced the Claude Code workspace key",
-      "Removed the Claude Code workspace key",
+    expect(
+      await handlerOf(applyAttempt)(ctx, { ...callback, userId: "workspace" })
+    ).toBe("ok");
+    expect(db.rows("harnessConnections")).toEqual([
+      expect.objectContaining({
+        userId: "workspace",
+        scope: "workspace",
+        credentialKind: "full",
+        plan: "max",
+        addedByUserId: DANA,
+      }),
     ]);
   });
 
-  test("only a rejected key leaves service; a timeout just degrades it", async () => {
+  test("a new sign-in supersedes any open one for the workspace, whoever started it", async () => {
     const db = new FakeDb();
-    const ctx = { db } as never;
-    await handlerOf(recordWorkspaceKey)(ctx, {
-      organizationId: ME.organizationId,
-      actorUserId: ME.userId,
-      harnessId: "claude-code",
-      health: "ok",
-      preferred: true,
-    });
-    const check = (ok: boolean, errorCode?: string) =>
-      handlerOf(recordWorkspaceKeyCheck)(ctx, {
-        organizationId: ME.organizationId,
+    const ctx = dbCtx(db);
+    const start = (userId: string) =>
+      handlerOf(createAttempt)(ctx, {
+        organizationId: ORG,
+        userId,
         harnessId: "claude-code",
-        ok,
-        ...(errorCode ? { errorCode } : {}),
-      });
-    const key = () => db.rows("harnessConnections")[0];
-    await check(false, "timeout");
-    expect(key()).toMatchObject({ status: "connected", health: "degraded" });
-    await check(false, "rate_limited");
-    expect(key()).toMatchObject({ status: "connected", health: "degraded" });
-    await check(false, "invalid_token");
-    expect(key()).toMatchObject({ status: "error", health: "failing" });
-    await check(true);
-    expect(key()).toMatchObject({ status: "connected", health: "ok" });
+        mode: "remote-control",
+      }) as Promise<{ attemptId: string; superseded: string[] }>;
+    const first = await start(DANA);
+    const second = await start(SAM);
+    expect(second.superseded).toEqual([first.attemptId]);
+    expect(
+      db.rows("harnessLoginAttempts").find((row) => row._id === first.attemptId)
+        ?.status
+    ).toBe("cancelled");
   });
 });

@@ -24,12 +24,10 @@ import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import type { NewThreadStatus } from "#/components/threads/new-thread-dialog.tsx";
 import { NewThreadDialog } from "#/components/threads/new-thread-dialog.tsx";
-import {
-  SourceIcon,
-  ThreadListHeader,
-  ThreadListSkeleton,
-  ThreadRow,
-} from "#/components/threads/thread-row.tsx";
+import { groupByStatus } from "#/components/threads/table/thread-groups.ts";
+import { ThreadTable } from "#/components/threads/table/thread-table.tsx";
+import { ThreadTableSkeleton } from "#/components/threads/table/thread-table-skeleton.tsx";
+import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -42,6 +40,7 @@ import {
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import type { OrchestratorId } from "#/lib/team-types.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type {
   ThreadListItem,
@@ -49,6 +48,7 @@ import type {
   ThreadSource,
 } from "#/lib/threads.ts";
 import {
+  listStatusGlyph,
   liveIndex,
   sourceLabel,
   threadListQuery,
@@ -56,7 +56,7 @@ import {
   withLive,
   workspaceLiveQuery,
 } from "#/lib/threads.ts";
-import { membersQuery } from "#/lib/workspace.ts";
+import { membersQuery, useCan } from "#/lib/workspace.ts";
 
 type Tab = "all" | "needs-you" | "running" | "review" | "done" | "failed";
 
@@ -100,8 +100,23 @@ const pickedAssignee = (value: string): BoardFilters["assignee"] => {
   }
 };
 
+/** Board columns a tab narrows to; every column on "All". */
+const boardTabStatuses = (tab: Tab): ThreadStatus[] | undefined => {
+  if (tab === "all") {
+    return undefined;
+  }
+  // Attention is independent of status: needs-you can sit in any open column.
+  if (tab === "needs-you") {
+    return ["backlog", "todo", "progress", "review"];
+  }
+  return tabStatuses[tab].map((status) => listStatusGlyph[status]);
+};
+
+const tabHasStatus = (status: ThreadListStatus, tab: Tab) =>
+  tab === "all" || tabStatuses[tab].includes(status);
+
 const inTab = (thread: ThreadListItem, tab: Tab) =>
-  tab === "all" || tabStatuses[tab].includes(thread.status);
+  tabHasStatus(thread.status, tab);
 
 const matchesAssignee = (
   thread: ThreadListItem,
@@ -224,6 +239,47 @@ const AssigneeFilter = ({
   );
 };
 
+/** The status filter as a select (embedded views, where page tabs switch views). */
+const StatusFilter = ({
+  onChange,
+  options,
+  value,
+}: {
+  onChange: (value: Tab) => void;
+  options: FilterTabOption<Tab>[];
+  value: Tab;
+}) => {
+  const change = useCallback(
+    (next: string) => {
+      const match = options.find((option) => option.value === next);
+      if (match) {
+        onChange(match.value);
+      }
+    },
+    [onChange, options]
+  );
+  const labelOf = (option: FilterTabOption<Tab>) =>
+    option.value === "all" ? "All statuses" : option.label;
+  const selected = options.find((option) => option.value === value);
+  return (
+    <Select onValueChange={change} value={value}>
+      <SelectTrigger aria-label="Filter by status" size="sm">
+        <SelectValue>
+          {selected ? labelOf(selected) : "All statuses"}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {labelOf(option)}
+            <span className="text-fg-3 tabular-nums">{option.count}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+};
+
 const ViewSwitch = ({
   onChange,
   value,
@@ -279,13 +335,58 @@ export const useThreadListItems = () => {
   return { threads, isPending: data === undefined && !isError, isError };
 };
 
+/** Narrows the view to one orchestrator's threads (its page). */
+export interface ThreadsScope {
+  /** Specialist: only threads it joined. Unset for the lead (it is on every thread). */
+  orchestratorId?: OrchestratorId;
+  /** Thread ids in scope; undefined while loading. Ignored when orchestratorId is unset. */
+  threadIds?: ReadonlySet<string>;
+}
+
+/** The workspace's threads, narrowed to `scope` when it names a specialist. */
+const useScopedThreads = (scope: ThreadsScope | undefined) => {
+  const { threads, isPending, isError } = useThreadListItems();
+  const scopeId = scope?.orchestratorId;
+  const scopeIds = scope?.threadIds;
+  const scoped = useMemo(() => {
+    if (scopeId === undefined) {
+      return threads;
+    }
+    if (scopeIds === undefined) {
+      return EMPTY_LIST;
+    }
+    return threads.filter((thread) => scopeIds.has(thread.threadId));
+  }, [scopeId, scopeIds, threads]);
+  const idsPending = scopeId !== undefined && scopeIds === undefined;
+  return { threads: scoped, isPending: isPending || idsPending, isError };
+};
+
 interface ThreadsViewProps {
+  /** Default true; false hides the "+" on list bands and board columns. */
+  allowAdd?: boolean;
+  /** Inside a page with its own view tabs: no view switch, status as a select. */
+  embedded?: boolean;
+  /** The "No threads yet" action; defaults to "New thread". */
+  emptyAction?: ReactNode;
+  /** The "No threads yet" description. */
+  emptyDescription?: string;
   onViewChange: (view: ThreadsViewMode) => void;
+  /** Default: the whole workspace. */
+  scope?: ThreadsScope;
   view: ThreadsViewMode;
 }
 
-export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
-  const { threads, isPending, isError } = useThreadListItems();
+export const ThreadsView = ({
+  allowAdd = true,
+  emptyAction,
+  emptyDescription = "Threads open from signals your rules match, or start one by hand.",
+  embedded = false,
+  onViewChange,
+  scope,
+  view,
+}: ThreadsViewProps) => {
+  const { threads, isPending, isError } = useScopedThreads(scope);
+  const scopeId = scope?.orchestratorId;
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const [showCancelled, setShowCancelled] = useState(false);
   const [addStatus, setAddStatus] = useState<NewThreadStatus | null>(null);
@@ -301,6 +402,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   const add = useCallback((status: ThreadStatus) => {
     setAddStatus(status === "backlog" ? "backlog" : "todo");
   }, []);
+  const canCreate = useCan("thread:create");
   const [tab, setTab] = useState<Tab>("all");
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<string>(ALL);
@@ -364,13 +466,19 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   const boardFilters = useMemo<BoardFilters>(
     () => ({
       assignee: pickedAssignee(assignee),
+      listStatus:
+        tab === "all"
+          ? undefined
+          : (status: ThreadListStatus) => tabHasStatus(status, tab),
+      orchestratorId: scopeId,
       repo: repo === ALL ? undefined : repo,
       repositoryId,
       search: query,
       source: pickedSource,
     }),
-    [assignee, pickedSource, query, repo, repositoryId]
+    [assignee, pickedSource, query, repo, repositoryId, scopeId, tab]
   );
+  const onAdd = allowAdd ? add : undefined;
 
   // The board's columns load on their own; it only gives way to the
   // "No threads yet" state.
@@ -380,12 +488,13 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     body = (
       <BoardView
         filters={boardFilters}
-        onAdd={add}
+        onAdd={onAdd}
         showCancelled={showCancelled}
+        statuses={boardTabStatuses(tab)}
       />
     );
   } else if (isPending) {
-    body = <ThreadListSkeleton />;
+    body = <ThreadTableSkeleton />;
   } else if (isError) {
     body = (
       <EmptyState
@@ -398,11 +507,11 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
   } else if (threads.length === 0) {
     body = (
       <EmptyState
-        description="Threads open from signals your rules match, or start one by hand."
+        description={emptyDescription}
         icon={MessageMultiple01Icon}
         title="No threads yet"
       >
-        <NewThreadButton size="sm" />
+        {emptyAction ?? <NewThreadButton size="sm" />}
       </EmptyState>
     );
   } else if (visible.length === 0) {
@@ -419,28 +528,30 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
     );
   } else {
     body = (
-      <div className="overflow-hidden rounded-xl border">
-        <ThreadListHeader />
-        <ul>
-          {visible.map((thread) => (
-            <ThreadRow key={thread.id} thread={thread} />
-          ))}
-        </ul>
-      </div>
+      <ThreadTable
+        groups={groupByStatus(visible)}
+        onAdd={canCreate ? onAdd : undefined}
+      />
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
-      {view === "list" ? (
+      {embedded ? null : (
         <FilterTabs
           label="Thread status"
           onChange={setTab}
           options={tabs}
           value={tab}
         />
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
+      )}
+      <div
+        className={
+          embedded
+            ? "flex min-h-[30px] flex-wrap items-center gap-2"
+            : "flex flex-wrap items-center gap-2"
+        }
+      >
         <div className="relative min-w-0 flex-1 max-sm:basis-full sm:max-w-[320px]">
           <Icon
             aria-hidden="true"
@@ -451,11 +562,16 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
             aria-label="Search threads"
             className="h-6.5 pl-[30px] text-sm"
             onChange={onQuery}
-            placeholder="Search by key, title or repo"
+            placeholder={
+              embedded ? "Search threads" : "Search by key, title or repo"
+            }
             type="search"
             value={query}
           />
         </div>
+        {embedded ? (
+          <StatusFilter onChange={setTab} options={tabs} value={tab} />
+        ) : null}
         <SourceFilter onChange={setSource} sources={sources} value={source} />
         <RepoFilter onChange={setRepo} repos={repos} value={repo} />
         <AssigneeFilter onChange={setAssignee} value={assignee} />
@@ -471,7 +587,7 @@ export const ThreadsView = ({ onViewChange, view }: ThreadsViewProps) => {
             Cancelled
           </Button>
         ) : null}
-        <ViewSwitch onChange={onViewChange} value={view} />
+        {embedded ? null : <ViewSwitch onChange={onViewChange} value={view} />}
       </div>
       {body}
       <NewThreadDialog

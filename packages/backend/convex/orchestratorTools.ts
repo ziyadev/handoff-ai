@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { requireTool } from "./handoffTools/index";
+import { REQUEST_QUESTION_MAX } from "./inboxModel";
 import type { DelegateGate, PullRequestGate } from "./orchestratorContext";
 import type { HandoffAccess, HandoffCallScope } from "./orchestratorHandoff";
 import {
@@ -373,6 +374,21 @@ export const orchestratorToolSchemas = {
         'Why them, one short line (use suggest_owner\'s reason), e.g. "owns acme/api src/payments/**, load 6/10".'
       ),
   }),
+  request_human: z.object({
+    question: z
+      .string()
+      .min(1)
+      .max(REQUEST_QUESTION_MAX)
+      .describe(
+        "What you need from them, as one or two short sentences a teammate would write (it is posted as your message, with their @handle)."
+      ),
+    user: z
+      .string()
+      .optional()
+      .describe(
+        'Who to ask: a handle from "Team", e.g. "@sara". Omit to ask the thread\'s assignee (else the on-call, else the people on the thread).'
+      ),
+  }),
   wait: z.object({
     reason: z
       .string()
@@ -431,6 +447,8 @@ export const orchestratorToolDescriptions: Record<
     "Rank who should own this thread's work (owners of the repo, paths or areas it touches, lightest load first, at the thread's priority). Read-only; then assign_thread.",
   assign_thread:
     "Assign this thread to a person (one assignee). Only while it is unassigned or an agent assigned it: never change a person's assignment. Posts a status line and notifies them.",
+  request_human:
+    "Pull a person in when you can't go on without one: a product or scope decision, a review that can't approve, a merge conflict or CI failure you couldn't fix after one attempt, access or information only a person has. Posts your question as this turn's one message (with their @handle), flags the thread as needing them and puts it in their inbox until someone replies or the thread is done. Name the person with user, or omit it for the thread's owner. Not for yes/no on a gated action (request_approval) and never just to report progress, a PR in review or a finished thread. Call wait afterwards.",
   wait: "End your turn. You'll be woken by the next event (worker report, message, CI, approval). If this turn started or changed something, your one message should already say what you're waiting for; don't post when nothing changed.",
 };
 
@@ -1040,6 +1058,29 @@ export const orchestratorToolHandlers: {
       owners: result.owners,
       next: result.next,
     };
+  },
+  request_human: async (ctx, scope, { question, user }) => {
+    if (scope.turn.posted > 0) {
+      return refuse(
+        `${ALREADY_POSTED} request_human posts your question as this turn's message; ask in your next turn.`
+      );
+    }
+    await scope.beforePost?.();
+    const result = await ctx.runMutation(
+      internal.threadAttention.requestHuman,
+      {
+        threadId: scope.threadId,
+        question: normalizeMessage(question),
+        authorKey: scope.agentKey,
+        ...(user?.trim() ? { user: withoutAt(user) } : {}),
+      }
+    );
+    if (!result.ok) {
+      return refuse(result.error);
+    }
+    scope.turn.posted += 1;
+    scope.turn.actions.push(`Asked ${result.asked.join(", ")} for input.`);
+    return { asked: result.asked, next: "Call wait." };
   },
   assign_thread: async (ctx, scope, { user, reason }) => {
     if (scope.agentKey !== undefined) {

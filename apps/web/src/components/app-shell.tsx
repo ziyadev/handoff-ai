@@ -24,6 +24,7 @@ import { InboxBell } from "#/components/inbox/inbox-bell.tsx";
 import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
 import { pageTitle } from "#/components/nav-items.ts";
+import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import { ThreadPeekProvider } from "#/components/thread/thread-peek.tsx";
 import {
@@ -65,7 +66,11 @@ import { useDateFormatSync } from "#/lib/format-date.ts";
 import { usePreferences } from "#/lib/preferences.ts";
 import { useRoutineName } from "#/lib/routines.ts";
 import { isLive, useSessionDetail } from "#/lib/sessions.ts";
-import { useAgentRoles, useOrchestratorBySlug } from "#/lib/team.ts";
+import {
+  useAgentRoles,
+  useOrchestratorBySlug,
+  useOrchestrators,
+} from "#/lib/team.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { keyFromParam, workspaceSessionsQuery } from "#/lib/threads.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
@@ -104,9 +109,9 @@ const isAppPath = (pathname: string): pathname is AppPath =>
 // "Threads / HND-88 / Fixer", the thread crumb linking back to the thread.
 const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
 const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
-// An orchestrator detail page gets "Orchestrators / Security".
+// An orchestrator page gets "Orchestrators / Security" (the list lives in Settings).
 const ORCHESTRATOR_PATH = /^\/orchestrators\/(?<slug>[^/]+)/u;
-// An agent role's teammate page gets "Agent roles / Fixer".
+// An agent role's page gets "Orchestrators / Security / Fixer".
 const AGENT_PATH = /^\/agents\/(?<slug>[^/]+)/u;
 // A routine's page gets "Routines / Weekly dependency audit".
 const ROUTINE_PATH = /^\/routines\/(?<id>[^/]+)/u;
@@ -142,7 +147,12 @@ const TopBreadcrumbs = () => {
   const roleSlug = AGENT_PATH.exec(pathname)?.groups?.slug;
   const inRole = roleSlug !== undefined;
   const { roles, isPending: rolesPending } = useAgentRoles();
-  const roleName = roles.find((role) => role.slug === roleSlug)?.name;
+  const role = roles.find((item) => item.slug === roleSlug);
+  const roleName = role?.name;
+  const { orchestrators } = useOrchestrators();
+  const roleOwner = orchestrators.find(
+    (item) => item._id === role?.orchestratorId
+  );
   const routineId = ROUTINE_PATH.exec(pathname)?.groups?.id;
   const inRoutine = routineId !== undefined;
   const { name: routineName, isPending: routinePending } =
@@ -176,21 +186,30 @@ const TopBreadcrumbs = () => {
             <BreadcrumbSeparator className="max-sm:hidden" />
           </>
         ) : null}
-        {inOrchestrator ? (
+        {inOrchestrator || inRole ? (
           <>
             <BreadcrumbItem className="max-sm:hidden">
-              <BreadcrumbLink asChild>
-                <Link to="/orchestrators">Orchestrators</Link>
-              </BreadcrumbLink>
+              {inRole ? (
+                <BreadcrumbLink asChild>
+                  <Link to="/settings/orchestrators">Orchestrators</Link>
+                </BreadcrumbLink>
+              ) : (
+                <span className="text-fg-3">Orchestrators</span>
+              )}
             </BreadcrumbItem>
             <BreadcrumbSeparator className="max-sm:hidden" />
           </>
         ) : null}
-        {inRole ? (
+        {inRole && roleOwner ? (
           <>
             <BreadcrumbItem className="max-sm:hidden">
               <BreadcrumbLink asChild>
-                <Link to="/agents">Agent roles</Link>
+                <Link
+                  params={{ orchestratorId: roleOwner.slug }}
+                  to="/orchestrators/$orchestratorId"
+                >
+                  {roleOwner.name}
+                </Link>
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator className="max-sm:hidden" />
@@ -232,6 +251,13 @@ const TopBreadcrumbs = () => {
           </>
         ) : null}
         <BreadcrumbItem>
+          {inOrchestrator && orchestrator ? (
+            <OrchestratorAvatar
+              icon={orchestrator.icon}
+              isLead={orchestrator.isLead}
+              size={16}
+            />
+          ) : null}
           <BreadcrumbPage>{title}</BreadcrumbPage>
         </BreadcrumbItem>
       </BreadcrumbList>
@@ -268,13 +294,13 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
         {canManageTeam ? (
           <DropdownMenuGroup>
             <DropdownMenuItem asChild>
-              <Link search={{ new: true }} to="/orchestrators">
+              <Link search={{ new: true }} to="/settings/orchestrators">
                 <Icon icon={WorkflowCircle03Icon} />
                 Orchestrator
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link search={{ role: NEW_ROLE_ID }} to="/agents">
+              <Link search={{ role: NEW_ROLE_ID }} to="/settings/agent-roles">
                 <Icon icon={BotIcon} />
                 Agent role
               </Link>
@@ -283,7 +309,7 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
         ) : null}
         {canManageRepos ? (
           <DropdownMenuItem asChild>
-            <Link search={{ add: true }} to="/repositories">
+            <Link search={{ add: true }} to="/settings/repositories">
               <Icon icon={FolderGitIcon} />
               Repositories
             </Link>
@@ -351,7 +377,7 @@ const mobileTabs: {
     to: "/sessions",
     live: true,
   },
-  { label: "Agents", icon: BotIcon, to: "/agents" },
+  { label: "Agents", icon: BotIcon, to: "/settings/agent-roles" },
 ];
 
 // DESIGN.md 4.2 / 8.8: bottom tab bar below 640px; "More" opens the drawer.
@@ -445,7 +471,9 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
           <SidebarInset className="min-h-0 min-w-0">
             <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
             <ConnectionBar />
-            <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+            <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
+              {children}
+            </div>
             <MobileTabBar />
           </SidebarInset>
           <CommandPalette

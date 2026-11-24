@@ -125,7 +125,10 @@ export const useCountdown = (deadline: number | null) => {
 export const CopyButton = ({
   text,
   label = "Copy command",
+  compact = false,
 }: {
+  /** Icon-only ghost button, small enough to sit inline after a code chip. */
+  compact?: boolean;
   label?: string;
   text: string;
 }) => {
@@ -145,6 +148,24 @@ export const CopyButton = ({
       setCopied(false);
     }
   }, [text]);
+  if (compact) {
+    return (
+      <Button
+        aria-label={copied ? "Copied" : label}
+        className="size-5 shrink-0 align-middle"
+        onClick={copy}
+        size="icon-xs"
+        type="button"
+        variant="ghost"
+      >
+        {copied ? (
+          <Icon className="text-green size-3" icon={Tick02Icon} />
+        ) : (
+          <Icon className="size-3" icon={Copy01Icon} />
+        )}
+      </Button>
+    );
+  }
   return (
     <Button
       aria-label={copied ? "Copied" : label}

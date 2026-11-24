@@ -15,6 +15,7 @@ import { useCallback, useState } from "react";
 import { ProviderIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { ConnectFlow } from "#/components/harnesses/connect-flow.tsx";
 import { ConnectedPanel } from "#/components/harnesses/connected-panel.tsx";
+import { useConnector } from "#/components/harnesses/connector.ts";
 import {
   HarnessLogo,
   HarnessStatusBadge,
@@ -26,6 +27,7 @@ import {
   AuthMethodIcon,
   SheetSection,
 } from "#/components/harnesses/harness-ui.tsx";
+import { ReplaceConnectionDialog } from "#/components/harnesses/replace-connection-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -43,6 +45,7 @@ import type {
   HarnessWithConnection,
 } from "#/lib/harness-types.ts";
 import { useHarness } from "#/lib/harnesses.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 const featureIcon: Record<HarnessFeatureId, AppIcon> = {
   sandbox: CubeIcon,
@@ -62,9 +65,11 @@ const isConnected = (
   harness.connection !== null;
 
 const HeroActions = ({
+  canManage,
   harness,
   onConnect,
 }: {
+  canManage: boolean;
   harness: HarnessWithConnection;
   onConnect: () => void;
 }) => {
@@ -87,6 +92,16 @@ const HeroActions = ({
   if (harness.connection) {
     return <div className="flex flex-wrap gap-2">{docs}</div>;
   }
+  if (!canManage) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {docs}
+        <p className="text-fg-2 text-sm">
+          Ask an admin to connect {harness.name}.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap gap-2">
       <Button onClick={onConnect}>Connect {harness.name}</Button>
@@ -96,9 +111,11 @@ const HeroActions = ({
 };
 
 const HarnessDetail = ({
+  canManage,
   harness,
   onConnect,
 }: {
+  canManage: boolean;
   harness: HarnessWithConnection;
   onConnect: () => void;
 }) => (
@@ -126,7 +143,11 @@ const HarnessDetail = ({
         {harness.description}
       </SheetDescription>
       <div className="mt-4">
-        <HeroActions harness={harness} onConnect={onConnect} />
+        <HeroActions
+          canManage={canManage}
+          harness={harness}
+          onConnect={onConnect}
+        />
       </div>
     </header>
 
@@ -279,13 +300,26 @@ const HarnessDetail = ({
 );
 
 const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
+  const canManage = useCan("harness:manage");
   const [view, setView] = useState<"detail" | "connect" | "reconnect">(
     "detail"
   );
-  const connect = useCallback(
-    () => setView(harness.connection ? "reconnect" : "connect"),
-    [harness.connection]
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const { connection } = harness;
+  const connector = useConnector(connection?.connectedBy ?? null);
+  // Connecting over someone else's connection switches every run: ask first.
+  const othersConnection = connection !== null && !connector?.isViewer;
+  const startConnect = useCallback(
+    () => setView(connection ? "reconnect" : "connect"),
+    [connection]
   );
+  const connect = useCallback(() => {
+    if (othersConnection) {
+      setConfirmReplace(true);
+      return;
+    }
+    startConnect();
+  }, [othersConnection, startConnect]);
   const exit = useCallback(() => setView("detail"), []);
   const connecting = view !== "detail";
 
@@ -341,9 +375,22 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
             onExit={exit}
           />
         ) : (
-          <HarnessDetail harness={harness} onConnect={connect} />
+          <HarnessDetail
+            canManage={canManage}
+            harness={harness}
+            onConnect={connect}
+          />
         )}
       </div>
+      {connection ? (
+        <ReplaceConnectionDialog
+          connection={connection}
+          harnessName={harness.name}
+          onConfirm={startConnect}
+          onOpenChange={setConfirmReplace}
+          open={confirmReplace}
+        />
+      ) : null}
     </>
   );
 };

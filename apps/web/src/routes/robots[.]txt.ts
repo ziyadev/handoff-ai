@@ -12,6 +12,9 @@ const EXTRA_DISALLOWED = [
   "/sessions",
   "/integrations",
   "/orchestrator",
+  // Old paths that now redirect into /settings.
+  "/harnesses",
+  "/repositories",
 ] as const;
 
 // `/privacy` and `/terms` are deliberately not disallowed: they carry a

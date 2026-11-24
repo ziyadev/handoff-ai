@@ -120,11 +120,20 @@ export interface HarnessUsage {
   successRate: number;
 }
 
+/** The member who connected a workspace connection. */
+export interface HarnessConnector {
+  name: string;
+  userId: string;
+}
+
+/** The workspace's connection for a harness (one per harness, shared by every run). */
 export interface HarnessConnection {
   account: HarnessAccount;
   authMethod: AuthMethodKind;
   /** epoch ms */
   connectedAt: number;
+  /** Who connected it; null for an older connection with no record of who. */
+  connectedBy: HarnessConnector | null;
   defaultModelId?: string;
   harnessId: string;
   health: HarnessHealth;

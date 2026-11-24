@@ -144,6 +144,8 @@ export const liveLabelFor = (name: string, input: unknown): LiveLabel => {
       return tool("Marking the pull request ready");
     case "request_approval":
       return tool("Asking for approval");
+    case "request_human":
+      return tool("Asking a person");
     case "set_status":
       return tool(
         `Moving the thread to ${statusLabel(field(input, "status"))}`

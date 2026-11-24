@@ -82,7 +82,7 @@ const RunsSkeleton = () => (
   <ul aria-label="Loading runs">
     {SKELETON_ROWS.map((key) => (
       <li
-        className="border-divider flex min-h-[54px] items-center gap-3 border-t px-3.5 first:border-t-0"
+        className="border-divider flex min-h-(--row-h-2) items-center gap-3 border-t px-3.5 first:border-t-0"
         key={key}
       >
         <Skeleton className="rounded-pill h-5 w-[72px]" />

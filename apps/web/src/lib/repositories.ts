@@ -150,7 +150,7 @@ export const errorMessage = (error: unknown, fallback: string): string => {
 /**
  * Starts the GitHub App install: asks the backend for the install URL, then
  * leaves the app for GitHub. GitHub sends the user back to
- * `/repositories?github=…`. `pending` stays true while the page unloads.
+ * `/settings/repositories?github=…`. `pending` stays true while the page unloads.
  */
 export const useStartGithubInstall = () => {
   const startInstall = useAction(api.githubApp.startInstall);

@@ -177,7 +177,7 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
   return (
     <li className="border-divider border-b last:border-b-0">
       <ThreadLink
-        className="group hover:bg-surface-2 flex min-h-[54px] items-center gap-3 px-3.5 py-2 transition-colors"
+        className="group hover:bg-surface-2 flex min-h-(--row-h-2) items-center gap-3 px-3.5 py-2 transition-colors in-data-[density=compact]:py-1"
         threadId={thread.id}
       >
         <span
@@ -254,7 +254,7 @@ export const ThreadListSkeleton = () => (
     <ThreadListHeader />
     {SKELETON_ROWS.map((item) => (
       <div
-        className="border-divider flex min-h-[54px] items-center gap-3 border-b px-3.5 py-2 last:border-b-0"
+        className="border-divider flex min-h-(--row-h-2) items-center gap-3 border-b px-3.5 py-2 last:border-b-0 in-data-[density=compact]:py-1"
         key={item}
       >
         <span className="size-1.5 shrink-0" />

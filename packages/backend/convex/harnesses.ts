@@ -1,9 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { internal } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import {
   action,
+  internalAction,
   internalMutation,
   internalQuery,
   mutation,
@@ -11,7 +12,7 @@ import {
 } from "./_generated/server";
 import { recordAudit } from "./auditLog";
 import { harnessLabel, isHarnessModel } from "./harnessModels";
-import type { Account, AttemptStatus, HarnessId } from "./harnessProtocol";
+import type { AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
   accountValidator,
   attemptErrorValidator,
@@ -24,7 +25,6 @@ import {
   loginModeValidator,
   sanitizeClaudeCode,
   sanitizeToken,
-  sanitizeWorkspaceKey,
   TERMINAL_STATUSES,
   workerAttemptFields,
 } from "./harnessProtocol";
@@ -36,8 +36,6 @@ import {
   connectionTestRequest,
   connectTokenRequest,
   disconnectRequest,
-  remoteControlLoginStatusRequest,
-  remoteControlLogoutRequest,
   startLoginRequest,
   submitCodeRequest,
   workerConfigured,
@@ -49,34 +47,36 @@ import { WORKSPACE_RUN_AS } from "./threadModel";
 import { requirePermission, resolveActive } from "./workspaces";
 
 // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
-// parked), see docs/harness-auth-plan.md "Interfaces". Each harness is connected once
-// with a single static token that the runtime Worker stores encrypted and
-// injects into every task container. Convex keeps metadata only (status,
-// account email/label/plan, health): a pasted token passes through
-// `connectWithToken` on its way to the Worker but is never stored, logged or
-// returned. Claude can also get its token in-app (`startLogin` runs
-// `claude setup-token` in a Worker container; the Worker reports progress to
-// POST /harness/callback (harnessCallback.ts), which lands in `applyAttempt`).
+// parked): ONE connection per workspace and harness, used by every worker
+// run in the workspace (runAs.ts). Convex keeps a metadata row with
+// `userId: "workspace"` (WORKSPACE_RUN_AS), `scope: "workspace"` and
+// `addedByUserId` (who connected it); the credential itself is encrypted in
+// the runtime Worker's vault under the identity `${orgId}:workspace`. A
+// pasted token passes through `connectWithToken` on its way to the Worker
+// but is never stored, logged or returned.
 //
-// One Claude sign-in: `startLogin({ harnessId: "claude-code" })` runs the
-// full `claude auth login --claudeai` in a Worker container (same
-// `loginAttempt` / `submitClaudeCode` / `cancelLogin`). That claude.ai login
-// is the user's Claude credential for worker turns AND Remote Control (the
-// runtime hands turns only access tokens and serializes refreshes, see
-// packages/runtime/src/claude-credential.ts). The row records it as
-// `credentialKind: "full"`; rows from before (setup-tokens, pasted tokens)
-// read as `legacy` and keep working for turns. `claudeConnection` is the
-// one status. `remoteControlLogins` only keeps logins from the earlier
-// separate Remote Control sign-in readable until the user reconnects.
+// Everyone in the workspace sees the status (`connections`,
+// `claudeConnection`); only members with `harness:manage` connect, replace
+// (a second connect simply overwrites), test, disconnect or set the default
+// model, and each change is audit-logged. Claude can also be signed in
+// in-app: `startLogin` runs the full `claude auth login --claudeai` in a
+// Worker container for the workspace identity; the attempt row belongs to
+// the member who started it (`loginAttempt` / `submitClaudeCode` /
+// `cancelLogin`), and the Worker reports progress to POST /harness/callback
+// (harnessCallback.ts) with `userId: "workspace"`, which lands in
+// `applyAttempt`. Subscriptions only: Anthropic API keys are refused.
 
 const MAX_CONNECTIONS = 20;
-const MAX_OPEN_ATTEMPTS = 20;
+const MAX_OPEN_ATTEMPTS = 50;
 /** Provisional deadline until the Worker reports its own `expiresAt`. */
 const ATTEMPT_TTL_MS = 16 * 60_000;
 /** Let the Worker report `expired` itself before Convex gives up. */
 const EXPIRY_GRACE_MS = 60_000;
 /** Keep finished attempts this long (the web may still be watching), then delete. */
 const ATTEMPT_RETENTION_MS = 60 * 60_000;
+
+const HARNESS_MANAGE: PermissionMap = { harness: ["manage"] };
+const CONNECTION_TOOL = "harnesses_connection";
 
 const harnessError = (code: string, message: string) =>
   new ConvexError({ code, message });
@@ -90,192 +90,221 @@ const toConvexError = (error: unknown) => {
 
 const isTerminal = (status: AttemptStatus) => TERMINAL_STATUSES.has(status);
 
-const findConnection = async (
+/** The runtime identity every workspace connection lives under. */
+const workspaceIdentity = (organizationId: string): WorkerIdentity => ({
+  organizationId,
+  userId: WORKSPACE_RUN_AS,
+});
+
+/** The workspace's row for a harness (null when there is none). */
+export const findWorkspaceConnection = async (
   ctx: QueryCtx | MutationCtx,
-  key: { harnessId: HarnessId; organizationId: string; userId: string }
-) =>
+  key: { harnessId: HarnessId; organizationId: string }
+): Promise<Doc<"harnessConnections"> | null> =>
   await ctx.db
     .query("harnessConnections")
     .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
       q
         .eq("organizationId", key.organizationId)
-        .eq("userId", key.userId)
+        .eq("userId", WORKSPACE_RUN_AS)
         .eq("harnessId", key.harnessId)
     )
     .first();
 
-const upsertConnection = async (
-  ctx: MutationCtx,
-  key: { harnessId: HarnessId; organizationId: string; userId: string },
-  fields: Partial<
-    Pick<
-      Doc<"harnessConnections">,
-      | "accountEmail"
-      | "accountLabel"
-      | "connectedAt"
-      | "credentialKind"
-      | "defaultModelId"
-      | "health"
-      | "lastCheckedAt"
-      | "needsReconnect"
-      | "plan"
-      | "status"
-    >
+type ConnectionFields = Partial<
+  Pick<
+    Doc<"harnessConnections">,
+    | "accountEmail"
+    | "accountLabel"
+    | "addedByUserId"
+    | "connectedAt"
+    | "credentialKind"
+    | "defaultModelId"
+    | "health"
+    | "lastCheckedAt"
+    | "needsReconnect"
+    | "plan"
+    | "preferred"
+    | "status"
   >
+>;
+
+/** Creates or patches the workspace row (always `scope: "workspace"`). */
+const upsertWorkspaceConnection = async (
+  ctx: MutationCtx,
+  key: { harnessId: HarnessId; organizationId: string },
+  fields: ConnectionFields
 ) => {
-  const existing = await findConnection(ctx, key);
+  const existing = await findWorkspaceConnection(ctx, key);
   if (existing) {
-    await ctx.db.patch("harnessConnections", existing._id, fields);
+    await ctx.db.patch("harnessConnections", existing._id, {
+      ...fields,
+      scope: "workspace",
+    });
     return;
   }
   const now = Date.now();
   await ctx.db.insert("harnessConnections", {
     ...key,
+    userId: WORKSPACE_RUN_AS,
     status: "connected",
     connectedAt: now,
     lastCheckedAt: now,
     health: "ok",
     ...fields,
+    scope: "workspace",
   });
 };
 
-const findRemoteControlLogin = async (
-  ctx: QueryCtx | MutationCtx,
-  key: { organizationId: string; userId: string }
-) =>
-  await ctx.db
-    .query("remoteControlLogins")
-    .withIndex("by_organizationId_and_userId", (q) =>
-      q.eq("organizationId", key.organizationId).eq("userId", key.userId)
-    )
-    .first();
+const connectionTarget = (harnessId: HarnessId) => ({
+  kind: "harness",
+  ref: harnessId,
+  label: `${harnessLabel(harnessId)} connection`,
+});
 
-/** The one Claude connection, as the UI and Remote Control see it. */
+const accountOfRow = (
+  row: Pick<Doc<"harnessConnections">, "accountEmail" | "accountLabel" | "plan">
+) => ({
+  ...(row.accountEmail ? { accountEmail: row.accountEmail } : {}),
+  ...(row.accountLabel ? { accountLabel: row.accountLabel } : {}),
+  ...(row.plan ? { plan: row.plan } : {}),
+});
+
+/**
+ * A new login or token became the workspace connection (connected, or
+ * replacing another member's): the row now says who connected it, and the
+ * change is audit-logged with the account it replaced.
+ */
+const recordConnected = async (
+  ctx: MutationCtx,
+  input: {
+    actorUserId: string;
+    fields: ConnectionFields;
+    harnessId: HarnessId;
+    organizationId: string;
+    via: "sign-in" | "token";
+  }
+) => {
+  const { actorUserId, fields, harnessId, organizationId } = input;
+  const key = { organizationId, harnessId };
+  const existing = await findWorkspaceConnection(ctx, key);
+  const replaced = existing?.status === "connected";
+  // A new login replaces the old account details entirely.
+  await upsertWorkspaceConnection(ctx, key, {
+    accountEmail: undefined,
+    accountLabel: undefined,
+    plan: undefined,
+    needsReconnect: undefined,
+    preferred: undefined,
+    ...fields,
+    addedByUserId: actorUserId,
+  });
+  await recordAudit(ctx, {
+    organizationId,
+    tool: CONNECTION_TOOL,
+    actor: { kind: "user", userId: actorUserId },
+    target: connectionTarget(harnessId),
+    summary: `${replaced ? "Replaced" : "Connected"} the workspace's ${harnessLabel(harnessId)} connection (${input.via})`,
+    ...(existing && replaced
+      ? {
+          before: {
+            ...accountOfRow(existing),
+            ...(existing.addedByUserId
+              ? { addedByUserId: existing.addedByUserId }
+              : {}),
+          },
+        }
+      : {}),
+    after: {
+      ...(fields.accountEmail ? { accountEmail: fields.accountEmail } : {}),
+      ...(fields.accountLabel ? { accountLabel: fields.accountLabel } : {}),
+      ...(fields.plan ? { plan: fields.plan } : {}),
+      addedByUserId: actorUserId,
+    },
+    outcome: "ok",
+  });
+};
+
+// ---- Claude connection view ----------------------------------------------------------
+
+/** The workspace's Claude connection, as the UI and Remote Control see it. */
 export const claudeConnectionView = v.object({
   connected: v.boolean(),
-  /** `full` = claude.ai login; `legacy` = a setup-token from before. */
+  /** `full` = claude.ai login; `legacy` = a setup-token. */
   kind: v.union(v.literal("full"), v.literal("legacy"), v.null()),
   subscriptionType: v.optional(v.string()),
   /** The login is dead (refresh failed / rotated away): sign in again. */
   needsReconnect: v.boolean(),
-  /** Legacy token: sign in once more to enable Continue in Claude. */
+  /** Setup-token: sign in once more to enable Continue in Claude. */
   needsUpgrade: v.boolean(),
   /** Continue in Claude can start under this login. */
   remoteControlReady: v.boolean(),
+  /**
+   * The viewer is the member who connected it (only they may Continue in
+   * Claude: the session opens in their claude.ai account).
+   */
+  connectedByViewer: v.boolean(),
 });
 export type ClaudeConnection = typeof claudeConnectionView.type;
 
-/**
- * The user's Claude connection: the `claude-code` row (a full claude.ai
- * login, or a legacy setup-token when `credentialKind` is absent), plus a
- * login from the earlier separate Remote Control sign-in, which still
- * enables Remote Control until the user reconnects.
- */
+const NOT_CONNECTED: ClaudeConnection = {
+  connected: false,
+  kind: null,
+  needsReconnect: false,
+  needsUpgrade: false,
+  remoteControlReady: false,
+  connectedByViewer: false,
+};
+
+/** The workspace's `claude-code` row as a status (`viewerId`: connectedByViewer). */
 export const claudeConnectionOf = async (
   ctx: QueryCtx | MutationCtx,
-  key: { organizationId: string; userId: string }
+  key: { organizationId: string; viewerId?: string }
 ): Promise<ClaudeConnection> => {
-  const [row, older] = await Promise.all([
-    findConnection(ctx, { ...key, harnessId: "claude-code" }),
-    findRemoteControlLogin(ctx, key),
-  ]);
-  const connected = row?.status === "connected";
-  const kind = connected ? (row.credentialKind ?? "legacy") : null;
-  const fullReady = kind === "full" && row?.needsReconnect !== true;
-  const olderReady =
-    older?.status === "connected" && older.needsReconnect !== true;
-  const needsReconnect =
-    (kind === "full" && row?.needsReconnect === true) ||
-    (kind !== "full" &&
-      older?.status === "connected" &&
-      older.needsReconnect === true);
-  const subscriptionType =
-    (kind === "full" ? row?.plan : undefined) ??
-    (older?.status === "connected" ? older.subscriptionType : undefined) ??
-    row?.plan;
+  const row = await findWorkspaceConnection(ctx, {
+    organizationId: key.organizationId,
+    harnessId: "claude-code",
+  });
+  if (row?.status !== "connected") {
+    return NOT_CONNECTED;
+  }
+  const kind = row.credentialKind ?? "legacy";
+  const needsReconnect = row.needsReconnect === true;
   return {
-    connected,
+    connected: true,
     kind,
-    ...(subscriptionType ? { subscriptionType } : {}),
+    ...(row.plan ? { subscriptionType: row.plan } : {}),
     needsReconnect,
     needsUpgrade: kind === "legacy",
-    remoteControlReady: fullReady || (kind !== "full" && olderReady),
+    remoteControlReady: kind === "full" && !needsReconnect,
+    connectedByViewer:
+      key.viewerId !== undefined && row.addedByUserId === key.viewerId,
   };
 };
 
 /**
- * Whether the user's Claude login can run Remote Control (sessions.ts): a
- * full login that isn't dead (or an older Remote Control sign-in).
+ * Whether the workspace's Claude login can run Remote Control
+ * (sessions.ts): a full login that isn't dead.
  */
 export const hasRemoteControlLogin = async (
   ctx: QueryCtx | MutationCtx,
-  key: { organizationId: string; userId: string }
+  key: { organizationId: string }
 ): Promise<boolean> => (await claudeConnectionOf(ctx, key)).remoteControlReady;
 
-/** The login may be dead (rotated and lost): ask for a new sign-in. */
+/** The workspace's Claude login may be dead (rotated and lost): ask for a new sign-in. */
 export const markRemoteControlReconnect = async (
   ctx: MutationCtx,
-  key: { organizationId: string; userId: string }
+  key: { organizationId: string }
 ) => {
-  const main = await findConnection(ctx, { ...key, harnessId: "claude-code" });
-  if (main?.status === "connected" && main.credentialKind === "full") {
-    if (main.needsReconnect !== true) {
-      await ctx.db.patch("harnessConnections", main._id, {
-        needsReconnect: true,
-      });
-    }
-    return;
-  }
-  const row = await findRemoteControlLogin(ctx, key);
-  if (row?.status === "connected" && row.needsReconnect !== true) {
-    await ctx.db.patch("remoteControlLogins", row._id, {
-      needsReconnect: true,
-      updatedAt: Date.now(),
-    });
-  }
-};
-
-/** The earlier separate Remote Control sign-in is gone (one login now). */
-const closeOlderRemoteControlLogin = async (
-  ctx: MutationCtx,
-  key: { organizationId: string; userId: string }
-) => {
-  const older = await findRemoteControlLogin(ctx, key);
-  if (older && older.status !== "disconnected") {
-    await ctx.db.patch("remoteControlLogins", older._id, {
-      status: "disconnected",
-      updatedAt: Date.now(),
-    });
-  }
-};
-
-/** A login the Worker stored (or confirmed): metadata only. */
-const recordRemoteControlConnected = async (
-  ctx: MutationCtx,
-  key: { organizationId: string; userId: string },
-  account: Account | undefined
-) => {
-  const now = Date.now();
-  const existing = await findRemoteControlLogin(ctx, key);
-  const fields = {
-    status: "connected" as const,
-    subscriptionType: account?.plan,
-    expiresAt: account?.expiresAt,
-    needsReconnect: undefined,
-    updatedAt: now,
-  };
-  if (existing) {
-    await ctx.db.patch("remoteControlLogins", existing._id, {
-      ...fields,
-      connectedAt: existing.status === "connected" ? existing.connectedAt : now,
-    });
-    return;
-  }
-  await ctx.db.insert("remoteControlLogins", {
-    ...key,
-    ...fields,
-    connectedAt: now,
+  const row = await findWorkspaceConnection(ctx, {
+    organizationId: key.organizationId,
+    harnessId: "claude-code",
   });
+  if (row?.status === "connected" && row.needsReconnect !== true) {
+    await ctx.db.patch("harnessConnections", row._id, {
+      needsReconnect: true,
+    });
+  }
 };
 
 /** Patches an attempt; on reaching a terminal status, schedules its deletion. */
@@ -299,7 +328,7 @@ const patchAttempt = async (
 
 // ---- Action helpers -----------------------------------------------------------
 
-/** The signed-in active member (any role) acting on their own harnesses. */
+/** The signed-in active member (any role). */
 type Viewer = WorkerIdentity;
 
 const requireViewer = async (ctx: ActionCtx): Promise<Viewer> => {
@@ -312,6 +341,10 @@ const requireViewer = async (ctx: ActionCtx): Promise<Viewer> => {
   }
   return viewer;
 };
+
+/** The signed-in member, who must hold `harness:manage` (else throws). */
+const requireManager = async (ctx: ActionCtx): Promise<Viewer> =>
+  await ctx.runMutation(internal.harnesses.requireHarnessManager, {});
 
 const requireWorker = () => {
   if (!workerConfigured()) {
@@ -363,63 +396,107 @@ const requireOwnAttempt = async (
   return attempt;
 };
 
+/** Records a Worker `Attempt` (it always reports the workspace identity). */
 const applyFromWorker = async (
   ctx: ActionCtx,
-  viewer: WorkerIdentity,
+  organizationId: string,
   attempt: Awaited<ReturnType<typeof startLoginRequest>>
 ) => {
   const { attemptId, ...fields } = attempt;
   await ctx.runMutation(internal.harnesses.applyAttempt, {
     attemptId,
-    userId: viewer.userId,
-    organizationId: viewer.organizationId,
+    userId: WORKSPACE_RUN_AS,
+    organizationId,
     ...fields,
   });
 };
 
 // ---- Public -------------------------------------------------------------------
 
-/** The viewer's harness connections in the active workspace. */
+const connectionView = v.object({
+  ...schema.doc("harnessConnections").fields,
+  /** Who connected (or last replaced) it; null when unknown. */
+  connectedBy: v.union(
+    v.null(),
+    v.object({ userId: v.string(), name: v.string() })
+  ),
+});
+
+/**
+ * The active workspace's harness connections (one per harness, shared by
+ * every run), each with who connected it. Any member may read them.
+ */
 export const connections = query({
   args: {},
-  returns: v.array(schema.doc("harnessConnections")),
+  returns: v.array(connectionView),
   handler: async (ctx) => {
     const current = await resolveActive(ctx);
     if (!current?.access) {
       return [];
     }
     const organizationId = current.access.organization.id;
-    return await ctx.db
+    const rows = await ctx.db
       .query("harnessConnections")
       .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-        q.eq("organizationId", organizationId).eq("userId", current.userId)
+        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
       )
       .take(MAX_CONNECTIONS);
+    if (rows.length === 0) {
+      return [];
+    }
+    const members = await ctx.runQuery(
+      components.betterAuth.workspace.listMembers,
+      { organizationId }
+    );
+    const names = new Map(
+      members.map((member) => [member.userId, member.name])
+    );
+    return rows.map((row) => ({
+      ...row,
+      connectedBy: row.addedByUserId
+        ? {
+            userId: row.addedByUserId,
+            name: names.get(row.addedByUserId) ?? "A former member",
+          }
+        : null,
+    }));
   },
 });
 
-/** Sets the viewer's default model on one of their connected harnesses. */
+/** Sets the workspace's default model on a connected harness (`harness:manage`). */
 export const setDefaultModel = mutation({
   args: { harnessId: harnessIdValidator, modelId: v.string() },
   returns: v.null(),
   handler: async (ctx, { harnessId, modelId }) => {
-    const current = await resolveActive(ctx);
-    if (!current?.access) {
-      throw new ConvexError("No active workspace.");
-    }
+    const current = await requirePermission(ctx, HARNESS_MANAGE);
     if (!isHarnessModel(harnessId, modelId)) {
       throw new ConvexError("That model isn't available on this harness.");
     }
-    const row = await findConnection(ctx, {
+    const organizationId = current.access.organization.id;
+    const row = await findWorkspaceConnection(ctx, {
       harnessId,
-      organizationId: current.access.organization.id,
-      userId: current.userId,
+      organizationId,
     });
     if (!row || row.status === "disconnected") {
       throw new ConvexError("Connect this harness first.");
     }
+    if (row.defaultModelId === modelId) {
+      return null;
+    }
     await ctx.db.patch("harnessConnections", row._id, {
       defaultModelId: modelId,
+    });
+    await recordAudit(ctx, {
+      organizationId,
+      tool: CONNECTION_TOOL,
+      actor: { kind: "user", userId: current.userId },
+      target: connectionTarget(harnessId),
+      summary: `Set the ${harnessLabel(harnessId)} default model to ${modelId}`,
+      ...(row.defaultModelId
+        ? { before: { defaultModelId: row.defaultModelId } }
+        : {}),
+      after: { defaultModelId: modelId },
+      outcome: "ok",
     });
     return null;
   },
@@ -440,12 +517,12 @@ export const loginAttempt = query({
 });
 
 /**
- * Starts the in-app Claude sign-in (`claude setup-token` in a Worker
- * container; with `mode: "remote-control"` the full claude.ai login
- * Remote Control needs) and returns its attempt id; watch it with
- * `loginAttempt`, send the code with `submitClaudeCode`. Worker failures
- * (e.g. `busy`) land on the attempt as `status: "error"` rather than being
- * thrown.
+ * Starts the in-app Claude sign-in for the workspace (`harness:manage`):
+ * the full claude.ai login in a Worker container, stored under the
+ * workspace identity. Returns its attempt id; watch it with `loginAttempt`,
+ * send the code with `submitClaudeCode`. Worker failures (e.g. `busy`: an
+ * admin is already signing in) land on the attempt as `status: "error"`
+ * rather than being thrown.
  */
 export const startLogin = action({
   args: {
@@ -457,32 +534,33 @@ export const startLogin = action({
     // One Claude sign-in: always the full claude.ai login (`mode` is kept
     // only so older clients' calls still validate).
     const fullLogin = "remote-control" as const;
-    const viewer = await requireViewer(ctx);
+    const manager = await requireManager(ctx);
     requireWorker();
-    await enforceLimit(ctx, "harnessLoginStart", viewer);
+    await enforceLimit(ctx, "harnessLoginStart", manager);
+    const identity = workspaceIdentity(manager.organizationId);
     const created: {
       attemptId: Id<"harnessLoginAttempts">;
       superseded: Id<"harnessLoginAttempts">[];
     } = await ctx.runMutation(internal.harnesses.createAttempt, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
+      organizationId: manager.organizationId,
+      userId: manager.userId,
       harnessId,
       mode: fullLogin,
     });
-    // Free the Worker's per-user lock held by logins this one replaces.
+    // Free the Worker's per-vault lock held by logins this one replaces.
     await Promise.all(
       created.superseded.map((id) =>
-        cancelLoginRequest(viewer, id).catch(() => null)
+        cancelLoginRequest(identity, id).catch(() => null)
       )
     );
     try {
       const attempt = await startLoginRequest(
-        viewer,
+        identity,
         harnessId,
         created.attemptId,
         fullLogin
       );
-      await applyFromWorker(ctx, viewer, attempt);
+      await applyFromWorker(ctx, manager.organizationId, attempt);
     } catch (error) {
       await ctx.runMutation(internal.harnesses.endAttempt, {
         attemptId: created.attemptId,
@@ -499,8 +577,8 @@ export const submitClaudeCode = action({
   args: { attemptId: v.id("harnessLoginAttempts"), code: v.string() },
   returns: v.null(),
   handler: async (ctx, { attemptId, code }) => {
-    const viewer = await requireViewer(ctx);
-    const attempt = await requireOwnAttempt(ctx, viewer, attemptId);
+    const manager = await requireManager(ctx);
+    const attempt = await requireOwnAttempt(ctx, manager, attemptId);
     if (attempt.harnessId !== "claude-code") {
       throw harnessError(
         "invalid_request",
@@ -518,10 +596,14 @@ export const submitClaudeCode = action({
       throw harnessError(cleaned.error.code, cleaned.error.message);
     }
     requireWorker();
-    await enforceLimit(ctx, "harnessCodeSubmit", viewer);
+    await enforceLimit(ctx, "harnessCodeSubmit", manager);
     try {
-      const updated = await submitCodeRequest(viewer, attemptId, cleaned.code);
-      await applyFromWorker(ctx, viewer, updated);
+      const updated = await submitCodeRequest(
+        workspaceIdentity(manager.organizationId),
+        attemptId,
+        cleaned.code
+      );
+      await applyFromWorker(ctx, manager.organizationId, updated);
     } catch (error) {
       // Keep the status (the user may retry while still awaiting-user).
       await ctx.runMutation(internal.harnesses.setAttemptError, {
@@ -533,6 +615,7 @@ export const submitClaudeCode = action({
   },
 });
 
+/** Cancels the viewer's own sign-in (no permission needed beyond owning it). */
 export const cancelLogin = action({
   args: { attemptId: v.id("harnessLoginAttempts") },
   returns: v.null(),
@@ -546,8 +629,11 @@ export const cancelLogin = action({
       // If the login finished meanwhile, record that instead of cancelling.
       await applyFromWorker(
         ctx,
-        viewer,
-        await cancelLoginRequest(viewer, attemptId)
+        viewer.organizationId,
+        await cancelLoginRequest(
+          workspaceIdentity(viewer.organizationId),
+          attemptId
+        )
       );
     } catch {
       // Best effort: the Worker's own deadline cleans up its side.
@@ -561,10 +647,11 @@ export const cancelLogin = action({
 });
 
 /**
- * Connects a harness with a pasted token (Claude `setup-token` output, a
- * fine-grained GitHub PAT, a Cursor API key). The Worker validates it with a
- * real prompt and stores it encrypted only if that works. A rejected token
- * is a result (`connected: false` + the test's error), not a throw.
+ * Connects (or replaces) the workspace's harness with a pasted token
+ * (`harness:manage`): Claude `setup-token` output, a fine-grained GitHub
+ * PAT, a Cursor API key. The Worker validates it with a real prompt and
+ * stores it encrypted for the workspace only if that works. A rejected
+ * token is a result (`connected: false` + the test's error), not a throw.
  */
 export const connectWithToken = action({
   args: { harnessId: liveHarnessIdValidator, token: v.string() },
@@ -580,23 +667,27 @@ export const connectWithToken = action({
     }),
   }),
   handler: async (ctx, { harnessId, token }) => {
-    const viewer = await requireViewer(ctx);
     const cleaned = sanitizeToken(harnessId, token);
     if (!cleaned.ok) {
       throw harnessError(cleaned.error.code, cleaned.error.message);
     }
+    const manager = await requireManager(ctx);
     requireWorker();
-    await enforceLimit(ctx, "harnessTokenSubmit", viewer);
+    await enforceLimit(ctx, "harnessTokenSubmit", manager);
     let result: Awaited<ReturnType<typeof connectTokenRequest>>;
     try {
-      result = await connectTokenRequest(viewer, harnessId, cleaned.token);
+      result = await connectTokenRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId,
+        cleaned.token
+      );
     } catch (error) {
       throw toConvexError(error);
     }
     if (result.connected) {
       await ctx.runMutation(internal.harnesses.recordTokenConnect, {
-        organizationId: viewer.organizationId,
-        userId: viewer.userId,
+        organizationId: manager.organizationId,
+        actorUserId: manager.userId,
         harnessId,
         health: healthOfTest(result.test).health,
         account: result.account,
@@ -606,46 +697,46 @@ export const connectWithToken = action({
   },
 });
 
-/** Deletes the harness's stored token in the viewer's runtime vault. */
+/**
+ * Disconnects the workspace's harness (`harness:manage`): the runtime
+ * deletes the stored credential and the row reads `disconnected`. Runs then
+ * block until someone connects it again. For Claude, every live Remote
+ * Control in the workspace ends too (it runs under that login).
+ */
 export const disconnect = action({
   args: { harnessId: liveHarnessIdValidator },
   returns: v.null(),
   handler: async (ctx, { harnessId }) => {
-    const viewer = await requireViewer(ctx);
+    const manager = await requireManager(ctx);
     requireWorker();
     if (harnessId === "claude-code") {
-      // One Claude login: Remote Control runs under it, so those end too.
       await ctx.runMutation(internal.sessions.stopRemoteControlsOf, {
-        organizationId: viewer.organizationId,
-        userId: viewer.userId,
+        organizationId: manager.organizationId,
       });
     }
     try {
-      await disconnectRequest(viewer, harnessId);
+      await disconnectRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId
+      );
     } catch (error) {
       throw toConvexError(error);
     }
     await ctx.runMutation(internal.harnesses.recordDisconnect, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
+      organizationId: manager.organizationId,
+      actorUserId: manager.userId,
       harnessId,
     });
-    if (harnessId === "claude-code") {
-      await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
-        organizationId: viewer.organizationId,
-        userId: viewer.userId,
-        connected: false,
-      });
-    }
     return null;
   },
 });
 
 /**
  * Sends a tiny real prompt ("Reply with exactly: HANDOFF_OK") through the
- * viewer's own login in the runtime Worker and records the outcome as the
- * connection's health. A failed prompt is a result (`ok: false` + `error`),
- * not a throw; only an unreachable/misbehaving Worker throws.
+ * workspace's login in the runtime Worker (`harness:manage`) and records the
+ * outcome as the connection's health. A failed prompt is a result
+ * (`ok: false` + `error`), not a throw; only an unreachable/misbehaving
+ * Worker throws.
  */
 export const testConnection = action({
   args: { harnessId: liveHarnessIdValidator },
@@ -657,18 +748,20 @@ export const testConnection = action({
     error: v.optional(attemptErrorValidator),
   }),
   handler: async (ctx, { harnessId }) => {
-    const viewer = await requireViewer(ctx);
+    const manager = await requireManager(ctx);
     requireWorker();
-    await enforceLimit(ctx, "harnessConnectionTest", viewer);
+    await enforceLimit(ctx, "harnessConnectionTest", manager);
     let result: Awaited<ReturnType<typeof connectionTestRequest>>;
     try {
-      result = await connectionTestRequest(viewer, harnessId);
+      result = await connectionTestRequest(
+        workspaceIdentity(manager.organizationId),
+        harnessId
+      );
     } catch (error) {
       throw toConvexError(error);
     }
     await ctx.runMutation(internal.harnesses.recordCheck, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
+      organizationId: manager.organizationId,
       harnessId,
       ...healthOfTest(result),
       account: result.account,
@@ -689,9 +782,9 @@ const remoteControlLoginView = v.object({
 });
 
 /**
- * The viewer's Remote Control login ("Continue in Claude"), metadata only.
- * Sign in with `startLogin({ harnessId: "claude-code", mode:
- * "remote-control" })`.
+ * Whether the workspace's Claude login can run Remote Control ("Continue
+ * in Claude"), metadata only. Kept for older clients; `claudeConnection`
+ * has the same and more.
  */
 export const remoteControlLogin = query({
   args: {},
@@ -703,7 +796,6 @@ export const remoteControlLogin = query({
     }
     const status = await claudeConnectionOf(ctx, {
       organizationId: current.access.organization.id,
-      userId: current.userId,
     });
     const connected = status.remoteControlReady || status.needsReconnect;
     return {
@@ -717,9 +809,10 @@ export const remoteControlLogin = query({
 });
 
 /**
- * The viewer's one Claude connection (Settings > Harnesses and Continue in
- * Claude): `kind`, plan, `needsReconnect`, `needsUpgrade` (a legacy
- * setup-token: sign in once more with `startLogin`), `remoteControlReady`.
+ * The workspace's Claude connection (Settings > Harnesses, the sidebar
+ * badge and Continue in Claude): `kind`, plan, `needsReconnect`,
+ * `needsUpgrade` (a setup-token: sign in once more with `startLogin`),
+ * `remoteControlReady`, and whether the viewer connected it.
  */
 export const claudeConnection = query({
   args: {},
@@ -727,74 +820,12 @@ export const claudeConnection = query({
   handler: async (ctx): Promise<ClaudeConnection> => {
     const current = await resolveActive(ctx);
     if (!current?.access) {
-      return {
-        connected: false,
-        kind: null,
-        needsReconnect: false,
-        needsUpgrade: false,
-        remoteControlReady: false,
-      };
+      return NOT_CONNECTED;
     }
     return await claudeConnectionOf(ctx, {
       organizationId: current.access.organization.id,
-      userId: current.userId,
+      viewerId: current.userId,
     });
-  },
-});
-
-/** Re-reads the Remote Control login from the runtime vault (no container). */
-export const refreshRemoteControlLogin = action({
-  args: {},
-  returns: remoteControlLoginView,
-  handler: async (ctx) => {
-    const viewer = await requireViewer(ctx);
-    requireWorker();
-    let status: Awaited<ReturnType<typeof remoteControlLoginStatusRequest>>;
-    try {
-      status = await remoteControlLoginStatusRequest(viewer);
-    } catch (error) {
-      throw toConvexError(error);
-    }
-    await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
-      connected: status.connected,
-      account: {
-        ...(status.subscriptionType ? { plan: status.subscriptionType } : {}),
-        ...(status.expiresAt === undefined
-          ? {}
-          : { expiresAt: status.expiresAt }),
-      },
-    });
-    return status;
-  },
-});
-
-/**
- * Deletes the viewer's Remote Control login (the worker token stays) and
- * ends any Remote Control running under it.
- */
-export const disconnectRemoteControl = action({
-  args: {},
-  returns: v.null(),
-  handler: async (ctx) => {
-    const viewer = await requireViewer(ctx);
-    requireWorker();
-    await ctx.runMutation(internal.sessions.stopRemoteControlsOf, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
-    });
-    try {
-      await remoteControlLogoutRequest(viewer);
-    } catch (error) {
-      throw toConvexError(error);
-    }
-    await ctx.runMutation(internal.harnesses.recordRemoteControlLogin, {
-      organizationId: viewer.organizationId,
-      userId: viewer.userId,
-      connected: false,
-    });
-    return null;
   },
 });
 
@@ -802,10 +833,11 @@ export const disconnectRemoteControl = action({
 const REFRESH_MIN_AGE_MS = 60_000;
 
 /**
- * Reconciles the viewer's connection rows with the Worker (`/connection/status`),
- * so a login the runtime lost (e.g. a deleted Claude home) shows up as
- * "Authorization expired" instead of "Connected". The web calls this when
- * the harnesses page opens. Unreachable Worker = nothing changes.
+ * Reconciles the workspace's connection rows with the Worker
+ * (`/connection/status`), so a login the runtime lost shows up as
+ * "Authorization expired" instead of "Connected". Any member may trigger it
+ * (the web calls it when the harnesses page opens). Unreachable Worker =
+ * nothing changes.
  */
 export const refreshConnections = action({
   args: {},
@@ -816,417 +848,56 @@ export const refreshConnections = action({
       return null;
     }
     const rows: Doc<"harnessConnections">[] = await ctx.runQuery(
-      internal.harnesses.viewerConnections,
-      { organizationId: viewer.organizationId, userId: viewer.userId }
+      internal.harnesses.workspaceConnections,
+      { organizationId: viewer.organizationId }
     );
     const stale = connectionsToRefresh(rows, Date.now(), REFRESH_MIN_AGE_MS);
     await Promise.all(
-      stale.map(async ({ harnessId }) => {
-        let status: Awaited<ReturnType<typeof connectionStatusRequest>>;
-        try {
-          status = await connectionStatusRequest(viewer, harnessId);
-        } catch {
-          return; // Inconclusive: keep the row as it is.
-        }
-        await ctx.runMutation(internal.harnesses.recordCheck, {
-          organizationId: viewer.organizationId,
-          userId: viewer.userId,
-          harnessId,
-          connected: status.connected,
-          account: status.account,
-          ...(status.kind ? { kind: status.kind } : {}),
-          ...(status.needsReconnect ? { needsReconnect: true } : {}),
-        });
-      })
+      stale.map(({ harnessId }) =>
+        checkStatus(ctx, viewer.organizationId, harnessId)
+      )
     );
     return null;
   },
 });
 
-// ---- Workspace key ----------------------------------------------------------------
-//
-// One shared credential per harness per workspace (docs/plans/team-launch.md
-// 1.3): Claude Code only, an Anthropic Console API key billed to the
-// company. Stored in the runtime vault under the reserved user id
-// `workspace` (WORKSPACE_RUN_AS); Convex keeps a normal metadata row with
-// `userId: "workspace"`, `scope: "workspace"`, `preferred`, `addedByUserId`.
-// Members with `harness:manage` add, replace, test and remove it; every
-// change is audit-logged. Runs use it when the requester has no connection,
-// or always when `preferred` is on (runAs.ts).
-
-const HARNESS_MANAGE: PermissionMap = { harness: ["manage"] };
-/** Test errors that mean the key itself was rejected (not a transient failure). */
-const KEY_AUTH_FAILURES: ReadonlySet<string> = new Set([
-  "invalid_token",
-  "not_logged_in",
-  "unauthorized",
-  "forbidden",
-]);
-const WORKSPACE_KEY_TOOL = "harnesses_workspace_key";
-
-const workspaceIdentity = (organizationId: string): WorkerIdentity => ({
-  organizationId,
-  userId: WORKSPACE_RUN_AS,
-});
-
-const keyTarget = (harnessId: HarnessId) => ({
-  kind: "harness",
-  ref: harnessId,
-  label: `${harnessLabel(harnessId)} workspace key`,
-});
-
-const findWorkspaceKey = async (
-  ctx: QueryCtx | MutationCtx,
+/** One `/connection/status` check of the workspace row (no prompt, no throw). */
+const checkStatus = async (
+  ctx: ActionCtx,
   organizationId: string,
   harnessId: HarnessId
-) =>
-  await findConnection(ctx, {
+) => {
+  let status: Awaited<ReturnType<typeof connectionStatusRequest>>;
+  try {
+    status = await connectionStatusRequest(
+      workspaceIdentity(organizationId),
+      harnessId
+    );
+  } catch {
+    return; // Inconclusive: keep the row as it is.
+  }
+  await ctx.runMutation(internal.harnesses.recordCheck, {
     organizationId,
     harnessId,
-    userId: WORKSPACE_RUN_AS,
+    connected: status.connected,
+    account: status.account,
+    ...(status.kind ? { kind: status.kind } : {}),
+    ...(status.needsReconnect ? { needsReconnect: true } : {}),
   });
-
-const workspaceKeyView = v.object({
-  harnessId: harnessIdValidator,
-  status: v.union(
-    v.literal("connected"),
-    v.literal("disconnected"),
-    v.literal("error")
-  ),
-  health: connectionHealthValidator,
-  /** "Always use the workspace key": personal connections aren't used. */
-  preferred: v.boolean(),
-  addedByUserId: v.optional(v.string()),
-  accountEmail: v.optional(v.string()),
-  accountLabel: v.optional(v.string()),
-  connectedAt: v.number(),
-  lastCheckedAt: v.number(),
-});
+};
 
 /**
- * The active workspace's harness keys (metadata only; any member may see
- * whether runs can fall back to one). Empty when none was added.
+ * A run failed on a rejected login (sessions.failSession, `needs_reconnect`):
+ * asks the runtime for the authoritative status of the workspace connection
+ * (no container, no prompt) so Settings and the sidebar badge show it.
  */
-export const workspaceKeys = query({
-  args: {},
-  returns: v.array(workspaceKeyView),
-  handler: async (ctx) => {
-    const current = await resolveActive(ctx);
-    if (!current?.access) {
-      return [];
-    }
-    const organizationId = current.access.organization.id;
-    const rows = await ctx.db
-      .query("harnessConnections")
-      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
-      )
-      .take(MAX_CONNECTIONS);
-    return rows
-      .filter((row) => row.scope === "workspace")
-      .map((row) => ({
-        harnessId: row.harnessId,
-        status: row.status,
-        health: row.health,
-        preferred: row.preferred === true,
-        addedByUserId: row.addedByUserId,
-        accountEmail: row.accountEmail,
-        accountLabel: row.accountLabel,
-        connectedAt: row.connectedAt,
-        lastCheckedAt: row.lastCheckedAt,
-      }));
-  },
-});
-
-/**
- * Adds or replaces the workspace key (`harness:manage`). Only an Anthropic
- * Console API key (`sk-ant-api…`); subscription tokens are refused. The
- * Worker validates it with a real prompt and stores it only if that works
- * (a rejected key is a result, not a throw). `preferred` sets "Always use
- * the workspace key" (omitted: unchanged, off for a new key).
- */
-export const connectWorkspaceKey = action({
-  args: {
-    harnessId: liveHarnessIdValidator,
-    token: v.string(),
-    preferred: v.optional(v.boolean()),
-  },
-  returns: v.object({
-    connected: v.boolean(),
-    account: v.optional(accountValidator),
-    test: v.object({
-      ok: v.boolean(),
-      account: v.optional(accountValidator),
-      reply: v.optional(v.string()),
-      durationMs: v.optional(v.number()),
-      error: v.optional(attemptErrorValidator),
-    }),
-  }),
-  handler: async (ctx, { harnessId, token, preferred }) => {
-    const cleaned = sanitizeWorkspaceKey(harnessId, token);
-    if (!cleaned.ok) {
-      throw harnessError(cleaned.error.code, cleaned.error.message);
-    }
-    const manager: WorkerIdentity = await ctx.runMutation(
-      internal.harnesses.requireKeyManager,
-      {}
-    );
-    requireWorker();
-    await enforceLimit(ctx, "harnessTokenSubmit", manager);
-    let result: Awaited<ReturnType<typeof connectTokenRequest>>;
-    try {
-      result = await connectTokenRequest(
-        workspaceIdentity(manager.organizationId),
-        harnessId,
-        cleaned.token
-      );
-    } catch (error) {
-      throw toConvexError(error);
-    }
-    if (result.connected) {
-      await ctx.runMutation(internal.harnesses.recordWorkspaceKey, {
-        organizationId: manager.organizationId,
-        actorUserId: manager.userId,
-        harnessId,
-        health: healthOfTest(result.test).health,
-        account: result.account,
-        preferred,
-      });
-    }
-    return result;
-  },
-});
-
-/** Turns "Always use the workspace key" on or off (`harness:manage`). */
-export const setWorkspaceKeyPreferred = mutation({
-  args: { harnessId: liveHarnessIdValidator, preferred: v.boolean() },
+export const checkWorkspaceConnection = internalAction({
+  args: { organizationId: v.string(), harnessId: harnessIdValidator },
   returns: v.null(),
-  handler: async (ctx, { harnessId, preferred }) => {
-    const current = await requirePermission(ctx, HARNESS_MANAGE);
-    const organizationId = current.access.organization.id;
-    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
-    if (row?.scope !== "workspace") {
-      throw harnessError("not_found", "Add a workspace key first.");
+  handler: async (ctx, { organizationId, harnessId }) => {
+    if (workerConfigured()) {
+      await checkStatus(ctx, organizationId, harnessId);
     }
-    if ((row.preferred === true) === preferred) {
-      return null;
-    }
-    await ctx.db.patch("harnessConnections", row._id, { preferred });
-    await recordAudit(ctx, {
-      organizationId,
-      tool: WORKSPACE_KEY_TOOL,
-      actor: { kind: "user", userId: current.userId },
-      target: keyTarget(harnessId),
-      summary: preferred
-        ? `Turned on "Always use the workspace key" for ${harnessLabel(harnessId)}`
-        : `Turned off "Always use the workspace key" for ${harnessLabel(harnessId)}`,
-      before: { preferred: row.preferred === true },
-      after: { preferred },
-      outcome: "ok",
-    });
-    return null;
-  },
-});
-
-/**
- * Sends the test prompt through the workspace key (`harness:manage`) and
- * records the outcome as its health. A failed prompt is a result.
- */
-export const testWorkspaceKey = action({
-  args: { harnessId: liveHarnessIdValidator },
-  returns: v.object({
-    ok: v.boolean(),
-    account: v.optional(accountValidator),
-    reply: v.optional(v.string()),
-    durationMs: v.optional(v.number()),
-    error: v.optional(attemptErrorValidator),
-  }),
-  handler: async (ctx, { harnessId }) => {
-    const manager: WorkerIdentity = await ctx.runMutation(
-      internal.harnesses.requireKeyManager,
-      {}
-    );
-    requireWorker();
-    await enforceLimit(ctx, "harnessConnectionTest", manager);
-    let result: Awaited<ReturnType<typeof connectionTestRequest>>;
-    try {
-      result = await connectionTestRequest(
-        workspaceIdentity(manager.organizationId),
-        harnessId
-      );
-    } catch (error) {
-      throw toConvexError(error);
-    }
-    await ctx.runMutation(internal.harnesses.recordWorkspaceKeyCheck, {
-      organizationId: manager.organizationId,
-      harnessId,
-      ok: result.ok,
-      ...(result.error ? { errorCode: result.error.code } : {}),
-    });
-    return result;
-  },
-});
-
-/**
- * Removes the workspace key (`harness:manage`): the runtime deletes it,
- * then its row goes. Runs then need each requester's own connection.
- */
-export const removeWorkspaceKey = action({
-  args: { harnessId: liveHarnessIdValidator },
-  returns: v.null(),
-  handler: async (ctx, { harnessId }) => {
-    const manager: WorkerIdentity = await ctx.runMutation(
-      internal.harnesses.requireKeyManager,
-      {}
-    );
-    requireWorker();
-    try {
-      await disconnectRequest(
-        workspaceIdentity(manager.organizationId),
-        harnessId
-      );
-    } catch (error) {
-      throw toConvexError(error);
-    }
-    await ctx.runMutation(internal.harnesses.recordWorkspaceKeyRemoved, {
-      organizationId: manager.organizationId,
-      actorUserId: manager.userId,
-      harnessId,
-    });
-    return null;
-  },
-});
-
-/** The caller holds `harness:manage` in the active workspace (else throws). */
-export const requireKeyManager = internalMutation({
-  args: {},
-  returns: v.object({ organizationId: v.string(), userId: v.string() }),
-  handler: async (ctx) => {
-    const current = await requirePermission(ctx, HARNESS_MANAGE);
-    return {
-      organizationId: current.access.organization.id,
-      userId: current.userId,
-    };
-  },
-});
-
-/** A workspace key the Worker validated and stored: the row + audit entry. */
-export const recordWorkspaceKey = internalMutation({
-  args: {
-    organizationId: v.string(),
-    actorUserId: v.string(),
-    harnessId: harnessIdValidator,
-    health: connectionHealthValidator,
-    account: v.optional(accountValidator),
-    preferred: v.optional(v.boolean()),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const { organizationId, harnessId, actorUserId, account } = args;
-    const existing = await findWorkspaceKey(ctx, organizationId, harnessId);
-    const preferred = args.preferred ?? existing?.preferred === true;
-    const now = Date.now();
-    const fields = {
-      status: "connected" as const,
-      accountEmail: account?.email,
-      accountLabel: account?.label,
-      plan: account?.plan,
-      connectedAt: now,
-      lastCheckedAt: now,
-      health: args.health,
-      needsReconnect: undefined,
-      credentialKind: undefined,
-      scope: "workspace" as const,
-      preferred,
-      addedByUserId: actorUserId,
-    };
-    if (existing) {
-      await ctx.db.patch("harnessConnections", existing._id, fields);
-    } else {
-      await ctx.db.insert("harnessConnections", {
-        organizationId,
-        userId: WORKSPACE_RUN_AS,
-        harnessId,
-        ...fields,
-      });
-    }
-    await recordAudit(ctx, {
-      organizationId,
-      tool: WORKSPACE_KEY_TOOL,
-      actor: { kind: "user", userId: actorUserId },
-      target: keyTarget(harnessId),
-      summary: `${existing ? "Replaced" : "Added"} the ${harnessLabel(harnessId)} workspace key`,
-      ...(existing
-        ? { before: { preferred: existing.preferred === true } }
-        : {}),
-      after: { preferred },
-      outcome: "ok",
-    });
-    return null;
-  },
-});
-
-/**
- * The workspace key's test outcome. Only an auth failure (the key was
- * rejected) takes it out of use (`status: "error"`, which blocks runs when
- * it is `preferred`); a timeout, rate limit or runtime hiccup only marks it
- * `degraded` and runs keep using it. A passing test restores it.
- */
-export const recordWorkspaceKeyCheck = internalMutation({
-  args: {
-    organizationId: v.string(),
-    harnessId: harnessIdValidator,
-    ok: v.boolean(),
-    errorCode: v.optional(v.string()),
-  },
-  returns: v.null(),
-  handler: async (ctx, { organizationId, harnessId, ok, errorCode }) => {
-    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
-    if (row?.scope !== "workspace") {
-      return null;
-    }
-    const lastCheckedAt = Date.now();
-    if (ok) {
-      await ctx.db.patch("harnessConnections", row._id, {
-        status: "connected",
-        health: "ok",
-        lastCheckedAt,
-      });
-      return null;
-    }
-    const rejected = KEY_AUTH_FAILURES.has(errorCode ?? "");
-    await ctx.db.patch("harnessConnections", row._id, {
-      ...(rejected ? { status: "error" as const } : {}),
-      health: rejected ? "failing" : "degraded",
-      lastCheckedAt,
-    });
-    return null;
-  },
-});
-
-/** The workspace key was deleted in the runtime: its row goes (audited). */
-export const recordWorkspaceKeyRemoved = internalMutation({
-  args: {
-    organizationId: v.string(),
-    actorUserId: v.string(),
-    harnessId: harnessIdValidator,
-  },
-  returns: v.null(),
-  handler: async (ctx, { organizationId, actorUserId, harnessId }) => {
-    const row = await findWorkspaceKey(ctx, organizationId, harnessId);
-    if (!row) {
-      return null;
-    }
-    await ctx.db.delete("harnessConnections", row._id);
-    await recordAudit(ctx, {
-      organizationId,
-      tool: WORKSPACE_KEY_TOOL,
-      actor: { kind: "user", userId: actorUserId },
-      target: keyTarget(harnessId),
-      summary: `Removed the ${harnessLabel(harnessId)} workspace key`,
-      before: { preferred: row.preferred === true },
-      outcome: "ok",
-    });
     return null;
   },
 });
@@ -1254,14 +925,27 @@ export const viewerAccess = internalQuery({
   },
 });
 
-export const viewerConnections = internalQuery({
-  args: { organizationId: v.string(), userId: v.string() },
+/** The caller holds `harness:manage` in the active workspace (else throws). */
+export const requireHarnessManager = internalMutation({
+  args: {},
+  returns: v.object({ organizationId: v.string(), userId: v.string() }),
+  handler: async (ctx) => {
+    const current = await requirePermission(ctx, HARNESS_MANAGE);
+    return {
+      organizationId: current.access.organization.id,
+      userId: current.userId,
+    };
+  },
+});
+
+export const workspaceConnections = internalQuery({
+  args: { organizationId: v.string() },
   returns: v.array(schema.doc("harnessConnections")),
-  handler: async (ctx, { organizationId, userId }) =>
+  handler: async (ctx, { organizationId }) =>
     await ctx.db
       .query("harnessConnections")
       .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-        q.eq("organizationId", organizationId).eq("userId", userId)
+        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
       )
       .take(MAX_CONNECTIONS),
 });
@@ -1287,9 +971,10 @@ export const ownAttempt = internalQuery({
 });
 
 /**
- * New attempt row (its id is the Worker's attemptId). Any still-open attempt
- * for the same user + harness is cancelled; their ids are returned so the
- * action can release them in the Worker too.
+ * New attempt row (its id is the Worker's attemptId), owned by the member
+ * who started it. Any still-open attempt of the same kind for the workspace
+ * and harness (by anyone: they share one vault) is cancelled; their ids are
+ * returned so the action can release them in the Worker too.
  */
 export const createAttempt = internalMutation({
   args: {
@@ -1306,17 +991,15 @@ export const createAttempt = internalMutation({
     const open = await ctx.db
       .query("harnessLoginAttempts")
       .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
-        q
-          .eq("organizationId", key.organizationId)
-          .eq("userId", key.userId)
-          .eq("harnessId", key.harnessId)
+        q.eq("organizationId", key.organizationId)
       )
       .order("desc")
       .take(MAX_OPEN_ATTEMPTS);
-    // Only the same kind of login is replaced (a worker-token sign-in and
-    // a Remote Control sign-in can run side by side).
     const superseded = open.filter(
-      (row) => !isTerminal(row.status) && row.mode === key.mode
+      (row) =>
+        row.harnessId === key.harnessId &&
+        !isTerminal(row.status) &&
+        row.mode === key.mode
     );
     await Promise.all(
       superseded.map((row) =>
@@ -1349,9 +1032,12 @@ export const createAttempt = internalMutation({
 
 /**
  * Applies a Worker `Attempt` (action response or /harness/callback). The
- * attempt must belong to the given user + workspace. Terminal attempts never
- * change, and a late `starting` never overwrites progress. On `connected` the
- * connection row is upserted.
+ * Worker runs every sign-in for the workspace identity, so `userId` must be
+ * WORKSPACE_RUN_AS and the attempt must belong to that workspace (a callback
+ * for a member identity, e.g. a sign-in started before the workspace
+ * connection, is ignored). Terminal attempts never change, and a late
+ * `starting` never overwrites progress. On `connected` the workspace row is
+ * upserted with the attempt's member as `addedByUserId`.
  */
 export const applyAttempt = internalMutation({
   args: {
@@ -1370,7 +1056,7 @@ export const applyAttempt = internalMutation({
     const row = id ? await ctx.db.get("harnessLoginAttempts", id) : null;
     if (
       !row ||
-      row.userId !== args.userId ||
+      args.userId !== WORKSPACE_RUN_AS ||
       row.organizationId !== args.organizationId ||
       row.harnessId !== args.harnessId
     ) {
@@ -1390,50 +1076,30 @@ export const applyAttempt = internalMutation({
       authorizeUrl: args.authorizeUrl ?? row.authorizeUrl,
       error: args.error,
     });
-    if (args.status === "connected" && row.mode === "remote-control") {
-      // The one Claude credential (replaces a setup-token and the older
-      // separate Remote Control sign-in, which the runtime deleted).
-      const now = Date.now();
-      await upsertConnection(
-        ctx,
-        {
-          organizationId: row.organizationId,
-          userId: row.userId,
-          harnessId: row.harnessId,
-        },
-        {
-          status: "connected",
-          credentialKind: "full",
-          needsReconnect: undefined,
-          accountEmail: undefined,
-          accountLabel: undefined,
-          plan: args.account?.plan,
-          connectedAt: now,
-          lastCheckedAt: now,
-          health: "ok",
-        }
-      );
-      await closeOlderRemoteControlLogin(ctx, row);
+    if (args.status !== "connected") {
       return "ok";
     }
-    if (args.status === "connected") {
-      const now = Date.now();
-      const key = {
-        organizationId: row.organizationId,
-        userId: row.userId,
-        harnessId: row.harnessId,
-      };
-      // A new token replaces the old account details entirely.
-      await upsertConnection(ctx, key, {
+    const now = Date.now();
+    const fullLogin = row.mode === "remote-control";
+    await recordConnected(ctx, {
+      organizationId: row.organizationId,
+      harnessId: row.harnessId,
+      actorUserId: row.userId,
+      via: "sign-in",
+      fields: {
         status: "connected",
-        accountEmail: args.account?.email,
-        accountLabel: args.account?.label,
+        ...(fullLogin
+          ? { credentialKind: "full" as const }
+          : {
+              accountEmail: args.account?.email,
+              accountLabel: args.account?.label,
+            }),
         plan: args.account?.plan,
         connectedAt: now,
         lastCheckedAt: now,
         health: "ok",
-      });
-    }
+      },
+    });
     return "ok";
   },
 });
@@ -1510,84 +1176,96 @@ export const deleteAttempt = internalMutation({
   },
 });
 
-/** A token the Worker validated and stored: (re)connects the row. */
+/** A token the Worker validated and stored: (re)connects the workspace row. */
 export const recordTokenConnect = internalMutation({
   args: {
     organizationId: v.string(),
-    userId: v.string(),
+    actorUserId: v.string(),
     harnessId: harnessIdValidator,
     health: connectionHealthValidator,
     account: v.optional(accountValidator),
   },
   returns: v.null(),
-  handler: async (ctx, { health, account, ...key }) => {
+  handler: async (
+    ctx,
+    { organizationId, actorUserId, harnessId, health, account }
+  ) => {
     const now = Date.now();
-    await upsertConnection(ctx, key, {
-      status: "connected",
-      accountEmail: account?.email,
-      accountLabel: account?.label,
-      plan: account?.plan,
-      connectedAt: now,
-      lastCheckedAt: now,
-      health,
-      // A pasted Claude token is a setup-token: turns only.
-      ...(key.harnessId === "claude-code"
-        ? { credentialKind: "legacy" as const, needsReconnect: undefined }
-        : {}),
+    await recordConnected(ctx, {
+      organizationId,
+      harnessId,
+      actorUserId,
+      via: "token",
+      fields: {
+        status: "connected",
+        accountEmail: account?.email,
+        accountLabel: account?.label,
+        plan: account?.plan,
+        connectedAt: now,
+        lastCheckedAt: now,
+        health,
+        // A pasted Claude token is a setup-token: turns only.
+        ...(harnessId === "claude-code"
+          ? { credentialKind: "legacy" as const }
+          : {}),
+      },
     });
     return null;
   },
 });
 
-/** Stores a Remote Control login check / sign-out (metadata only). */
-export const recordRemoteControlLogin = internalMutation({
-  args: {
-    organizationId: v.string(),
-    userId: v.string(),
-    connected: v.boolean(),
-    account: v.optional(accountValidator),
-  },
-  returns: v.null(),
-  handler: async (ctx, { connected, account, ...key }) => {
-    if (connected) {
-      await recordRemoteControlConnected(ctx, key, account);
-      return null;
-    }
-    const existing = await findRemoteControlLogin(ctx, key);
-    if (existing && existing.status !== "disconnected") {
-      await ctx.db.patch("remoteControlLogins", existing._id, {
-        status: "disconnected",
-        updatedAt: Date.now(),
-      });
-    }
-    return null;
-  },
-});
-
+/**
+ * The workspace connection was deleted in the runtime: the row reads
+ * `disconnected` (audited with the actor when a person did it).
+ */
 export const recordDisconnect = internalMutation({
   args: {
     organizationId: v.string(),
-    userId: v.string(),
     harnessId: harnessIdValidator,
+    actorUserId: v.optional(v.string()),
+    /** Audit summary override (e.g. the connector left the workspace). */
+    reason: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, key) => {
-    const existing = await findConnection(ctx, key);
-    if (existing) {
-      await ctx.db.patch("harnessConnections", existing._id, {
-        status: "disconnected",
-        lastCheckedAt: Date.now(),
+  handler: async (ctx, { organizationId, harnessId, actorUserId, reason }) => {
+    const existing = await findWorkspaceConnection(ctx, {
+      organizationId,
+      harnessId,
+    });
+    if (!existing) {
+      return null;
+    }
+    await ctx.db.patch("harnessConnections", existing._id, {
+      status: "disconnected",
+      needsReconnect: undefined,
+      lastCheckedAt: Date.now(),
+    });
+    if (actorUserId) {
+      await recordAudit(ctx, {
+        organizationId,
+        tool: CONNECTION_TOOL,
+        actor: { kind: "user", userId: actorUserId },
+        target: connectionTarget(harnessId),
+        summary:
+          reason ??
+          `Disconnected the workspace's ${harnessLabel(harnessId)} connection`,
+        before: {
+          ...accountOfRow(existing),
+          ...(existing.addedByUserId
+            ? { addedByUserId: existing.addedByUserId }
+            : {}),
+        },
+        outcome: "ok",
       });
     }
     return null;
   },
 });
 
-/** Stores a `/connection/status` result on the connection row. */
+/** Stores a `/connection/status` or test result on the workspace row. */
 export const recordCheck = internalMutation({
   args: {
     organizationId: v.string(),
-    userId: v.string(),
     harnessId: harnessIdValidator,
     connected: v.boolean(),
     /** With `connected`: "degraded" only records an inconclusive check. */
@@ -1603,7 +1281,7 @@ export const recordCheck = internalMutation({
     ctx,
     { connected, health, account, kind, needsReconnect, ...key }
   ) => {
-    const existing = await findConnection(ctx, key);
+    const existing = await findWorkspaceConnection(ctx, key);
     const write = checkWrite(existing, { connected, health, account });
     const lastCheckedAt = Date.now();
     const claude =
@@ -1611,7 +1289,7 @@ export const recordCheck = internalMutation({
         ? { credentialKind: kind, needsReconnect: needsReconnect || undefined }
         : {};
     if (write.kind === "upsert") {
-      await upsertConnection(ctx, key, {
+      await upsertWorkspaceConnection(ctx, key, {
         ...write.fields,
         ...claude,
         lastCheckedAt,

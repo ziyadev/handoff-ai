@@ -3,6 +3,7 @@ import {
   AtIcon,
   CheckmarkCircle02Icon,
   GitPullRequestIcon,
+  HelpCircleIcon,
   PlugSocketIcon,
   SecurityCheckIcon,
   UserAdd01Icon,
@@ -49,6 +50,12 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
     variant: "brand",
     action: "Decide",
   },
+  request: {
+    label: "Needs input",
+    icon: HelpCircleIcon,
+    variant: "brand",
+    action: "Reply",
+  },
   pr: {
     label: "Review PR",
     icon: GitPullRequestIcon,
@@ -84,6 +91,7 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
 /** Approvals first (they block agents), then PRs, then mentions. */
 const kindOrder: NeedsYouKind[] = [
   "approval",
+  "request",
   "connection",
   "pr",
   "failure",
@@ -167,7 +175,7 @@ const NeedsYouBody = ({
   if (visible.length === 0) {
     return (
       <CompactEmpty
-        description="Approvals, assignments, PRs to review and mentions land here."
+        description="Approvals, questions agents ask you, assignments and mentions land here."
         icon={CheckmarkCircle02Icon}
         iconClassName="text-green"
         title="You're all caught up"

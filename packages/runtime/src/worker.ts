@@ -4,6 +4,8 @@
  * (`docs/threads-runtime-design.md`). Only Convex calls it (bearer
  * `SERVICE_SECRET`).
  */
+import type { AdoptVault } from "./adopt.ts";
+import { adoptConnection, parseAdoptBody } from "./adopt.ts";
 import { connectWithToken, testConnection } from "./connections.ts";
 import type { Env } from "./env.ts";
 import {
@@ -34,13 +36,14 @@ import {
   RUN_CAPABILITIES,
   sessionRunnerName,
 } from "./run-spec.ts";
-import type { HarnessId, LoginMode } from "./types.ts";
+import type { HarnessId, LoginMode, Owner } from "./types.ts";
 import {
   errorMessage,
   isTokenHarnessId,
   ok,
   REMOTE_CONTROL_PROVIDER,
   userKey,
+  WORKSPACE_USER_ID,
 } from "./types.ts";
 
 export { LoginSession } from "./login-session.ts";
@@ -141,6 +144,40 @@ const tokenRoute = async (request: Request, env: Env): Promise<Response> => {
   return respond(await connectWithToken(env, owner, harnessId, token));
 };
 
+/** A `UserVault` stub as the vault `adopt.ts` works with. */
+const adoptVault = (env: Env, owner: Owner): AdoptVault => {
+  const vault = env.VAULT.getByName(userKey(owner));
+  return {
+    claudeLoginBusy: () => vault.claudeLoginBusy(),
+    connection: (provider) => vault.connection(provider),
+    deleteCredential: (provider) => vault.deleteCredential(provider),
+    deleteCredentialIf: (provider, credId) =>
+      vault.deleteCredentialIf(provider, credId),
+    readCredential: (from, provider) => vault.readCredential(from, provider),
+    storeCredential: (to, provider, plaintext, identity) =>
+      vault.storeCredential(to, provider, plaintext, identity),
+  };
+};
+
+/**
+ * POST /connection/adopt: `{ organizationId, userId: "workspace",
+ * fromUserId, harnessId }` moves the member's credential to the workspace
+ * identity (adopt.ts). 200 `{ adopted, account?, kind? }`.
+ */
+const adoptRoute = async (request: Request, env: Env): Promise<Response> => {
+  const body = parseAdoptBody(await readJson(request));
+  if (!body.ok) {
+    return badRequest(body.message);
+  }
+  const { organizationId, fromUserId } = body.value;
+  const source = adoptVault(env, { organizationId, userId: fromUserId });
+  const target = adoptVault(env, {
+    organizationId,
+    userId: WORKSPACE_USER_ID,
+  });
+  return respond(await adoptConnection(source, target, body.value));
+};
+
 /** POST /connection/status | /test | /disconnect */
 const connection = async (
   request: Request,
@@ -149,6 +186,9 @@ const connection = async (
 ): Promise<Response> => {
   if (action === "token") {
     return tokenRoute(request, env);
+  }
+  if (action === "adopt") {
+    return adoptRoute(request, env);
   }
   if (action.startsWith("remote-control/")) {
     return remoteControlLogin(

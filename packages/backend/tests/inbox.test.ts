@@ -260,16 +260,15 @@ describe("recipients", () => {
     expect(items()).toHaveLength(0);
   });
 
-  test("failed threads notify their humans except whoever failed them", async () => {
+  test("a status change never reaches anyone's inbox", async () => {
     const threadId = await createThread();
     viewer = SAM;
     await run(threads.sendMessage, { threadId, body: "Following." });
-    await run(threads.setStatus, { threadId, status: "failed" });
-    expect(items().map((row) => [row.userId, row.kind])).toEqual([
-      [DANA, "failure"],
-    ]);
-    await run(threads.setStatus, { threadId, status: "progress" });
-    expect(items()[0]?.resolvedAt).toBeNumber();
+    for (const status of ["review", "failed", "progress", "done"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: statuses in order.
+      await run(threads.setStatus, { threadId, status });
+    }
+    expect(items()).toHaveLength(0);
   });
 });
 
@@ -409,9 +408,8 @@ describe("viewing a thread", () => {
 });
 
 describe("collapsing", () => {
-  test("a session failure and the thread moving to Failed make one row", async () => {
+  test("a failed run and moving to Failed create no row", async () => {
     const threadId = await createThread();
-    const thread = (await db.get("threads", threadId)) as Row;
     const { notifySessionFailed, notifyThreadStatus } = await import(
       "../convex/inboxNotify"
     );
@@ -429,45 +427,23 @@ describe("collapsing", () => {
     );
     await notifyThreadStatus(
       ctx as never,
-      thread._id as never,
+      threadId as never,
       "failed",
       "handoff"
     );
-    const failures = itemsFor(DANA).filter((row) => row.kind === "failure");
-    expect(failures).toHaveLength(1);
-    expect(failures[0]?.title).toBe("The run crashed");
-    expect(failures[0]?.sessionId).toBe(sessionId);
-    await notifyThreadStatus(
-      ctx as never,
-      thread._id as never,
-      "progress",
-      "handoff"
-    );
-    const [resolved] = itemsFor(DANA);
-    expect(resolved?.resolvedAt).toBeNumber();
-    expect(resolved?.readAt).toBeNumber();
+    expect(items()).toHaveLength(0);
   });
 
-  test("a PR card and its ready-for-review make one review row", async () => {
+  test("a PR card and its ready-for-review create no row", async () => {
     const threadId = await createThread();
-    const { notifyActivity, notifyPrReady } = await import(
-      "../convex/inboxNotify"
-    );
-    const sessionId = await db.insert("sessions", {
-      threadId,
-      organizationId: ORG,
-      agentKey: "claude",
-      prNumber: 7,
-      branch: "fix/checkout",
-    });
+    const { notifyActivity } = await import("../convex/inboxNotify");
     const card = {
       type: "pr",
       authorKey: "claude",
-      sessionId,
       number: 7,
       title: "Fix saved cards",
       branch: "fix/checkout",
-      state: "draft",
+      state: "open",
     };
     const cardId = await db.insert("threadActivities", {
       ...card,
@@ -481,14 +457,7 @@ describe("collapsing", () => {
       cardId as never,
       card as never
     );
-    const [first] = itemsFor(DANA);
-    await run(inbox.markRead, { id: first?._id });
-    const session = (await db.get("sessions", sessionId)) as Row;
-    await notifyPrReady(ctx as never, session as never);
-    const reviews = itemsFor(DANA).filter((row) => row.kind === "review");
-    expect(reviews).toHaveLength(1);
-    expect(reviews[0]?.preview).toStartWith("Ready for review");
-    expect(reviews[0]?.readAt).toBeUndefined();
+    expect(items()).toHaveLength(0);
   });
 });
 
@@ -630,17 +599,36 @@ describe("blocked runs", () => {
   const leadOrchestrator = () =>
     (db.rows("orchestrators") as Row[]).find((row) => row.isLead) as Row;
 
-  test("only the requester hears, once per thread", async () => {
+  test("the requester and the harness managers hear, once per thread", async () => {
     const threadId = await createThread();
     const sessionId = await blockedSession(threadId, 1);
     await connectionNeeded(sessionId, [SAM]);
     await connectionNeeded(await blockedSession(threadId, 2), [SAM]);
     expect(connections(SAM)).toHaveLength(1);
     expect(connections(SAM)[0]?.title).toBe(
-      "Connect Claude Code so @fixer-2 can run"
+      "Connect Claude Agent so @fixer-2 can run"
     );
     expect(connections(SAM)[0]?.preview).toStartWith("Sam hasn't connected");
-    expect(items().filter((row) => row.userId !== SAM)).toHaveLength(0);
+    // Dana (owner) holds harness:manage: she can fix the connection.
+    expect(connections(DANA)).toHaveLength(1);
+    expect(connections(OLA)).toHaveLength(0);
+  });
+
+  test("the title follows why the run is blocked", async () => {
+    const threadId = await createThread();
+    const reconnect = await blockedSession(threadId, 1);
+    await db.patch("sessions", reconnect, { errorCode: "needs_reconnect" });
+    await connectionNeeded(reconnect, [SAM]);
+    expect(connections(SAM)[0]?.title).toBe(
+      "Reconnect Claude Agent so @fixer-1 can run"
+    );
+    const other = await createThread();
+    const limited = await blockedSession(other, 2);
+    await db.patch("sessions", limited, { errorCode: "usage_limit" });
+    await connectionNeeded(limited, [SAM]);
+    expect(connections(SAM).find((row) => row.threadId === other)?.title).toBe(
+      "Claude Agent usage limit reached for @fixer-2"
+    );
   });
 
   test("a blocked session is not a failure and not a repeated failure", async () => {
@@ -670,34 +658,44 @@ describe("blocked runs", () => {
       (await db.get("sessions", crashed)) as never,
       "Crashed"
     );
-    // The blocked run before it doesn't make this a second failure in a row.
+    // The blocked run before it doesn't make this a second failure in a row,
+    // and a single failed run reaches nobody.
     expect(itemsFor(SAM)).toHaveLength(0);
-    expect(itemsFor(DANA).map((row) => row.kind)).toEqual(["failure"]);
+    expect(itemsFor(DANA)).toHaveLength(0);
   });
 
-  test("no requester: assignee, then on-call, then owners", async () => {
+  test("no requester (or one who left): the harness managers", async () => {
     const threadId = await signalThread();
     const sessionId = await blockedSession(threadId);
     await db.patch("threads", threadId, { assigneeUserId: OLA });
     await connectionNeeded(sessionId, []);
-    expect(connections(OLA)).toHaveLength(1);
-    expect(items()).toHaveLength(1);
+    expect(items().map((row) => row.userId)).toEqual([DANA]);
 
     const second = await signalThread();
-    await db.patch("orchestrators", leadOrchestrator()._id, {
-      onCallUserId: SAM,
-    });
     await connectionNeeded(await blockedSession(second), ["user_gone"]);
-    expect(itemsFor(SAM).map((row) => row.threadId)).toEqual([second]);
-
-    const third = await signalThread();
-    await connectionNeeded(await blockedSession(third), []);
-    // Owners only (Dana); nobody else.
     expect(
       items()
-        .filter((row) => row.threadId === third)
+        .filter((row) => row.threadId === second)
         .map((row) => row.userId)
     ).toEqual([DANA]);
+
+    // A custom role with harness:manage counts too.
+    ROLES.push({
+      role: "viewer",
+      permission: JSON.stringify({ harness: ["manage"] }),
+    });
+    try {
+      const third = await signalThread();
+      await connectionNeeded(await blockedSession(third), []);
+      expect(
+        items()
+          .filter((row) => row.threadId === third)
+          .map((row) => row.userId)
+          .sort()
+      ).toEqual([OLA, DANA].sort());
+    } finally {
+      ROLES.pop();
+    }
   });
 
   test("the detail carries the harness; resolving clears it", async () => {
@@ -714,6 +712,7 @@ describe("blocked runs", () => {
       harnessId: "claude-code",
       reason: "Sam hasn't connected Claude Agent.",
       sessionAgentKey: "fixer-1",
+      errorCode: "needs_connection",
     });
     await resolveConnectionRows(ctx as never, threadId as never);
     expect(connections(SAM)[0]?.resolvedAt).toBeNumber();
@@ -758,5 +757,189 @@ describe("connection recipients", () => {
         requesterUserIds: [],
       })
     ).toEqual([]);
+  });
+});
+
+const threadAttention = await import("../convex/threadAttention");
+
+describe("requests for input (request_human)", () => {
+  const ask = async (
+    threadId: string,
+    input: { authorKey?: string; question?: string; user?: string } = {}
+  ) =>
+    await run<{ asked?: string[]; error?: string; ok: boolean }>(
+      threadAttention.requestHuman,
+      { threadId, question: input.question ?? "Keep the old API?", ...input }
+    );
+  const requests = (userId: string) =>
+    itemsFor(userId).filter((row) => row.kind === "request");
+  const attention = async (threadId: string) =>
+    ((await db.get("threads", threadId)) as Row).attention;
+
+  test("In review needs nobody: no row, no needs-you", async () => {
+    const threadId = await createThread();
+    viewer = SAM;
+    await run(threads.sendMessage, { threadId, body: "Following." });
+    viewer = DANA;
+    await run(threads.setStatus, { threadId, status: "review" });
+    expect(items()).toHaveLength(0);
+    expect(await attention(threadId)).toBe("none");
+  });
+
+  test("asking a named member gives only them a standing row", async () => {
+    const threadId = await createThread();
+    const result = await ask(threadId, { user: "@sam" });
+    expect(result).toMatchObject({ ok: true, asked: ["Sam Ortiz"] });
+    expect(itemsFor(DANA)).toHaveLength(0);
+    const [row] = requests(SAM);
+    expect(row).toMatchObject({ title: "Keep the old API?" });
+    expect(row?.readAt).toBeUndefined();
+    expect(await attention(threadId)).toBe("needs-you");
+    // The question is posted with their handle (no separate mention row).
+    const message = (db.rows("threadActivities") as Row[]).find(
+      (item) => item.type === "message" && item._id === row?.activityId
+    );
+    expect(message?.body).toBe("@sam, Keep the old API?");
+    expect(itemsFor(SAM)).toHaveLength(1);
+    viewer = SAM;
+    expect(await run<{ open: number }>(inbox.counts)).toMatchObject({
+      open: 1,
+      byKind: expect.objectContaining({ request: 1 }),
+    });
+    await run(inbox.markRead, { id: row?._id });
+    // Read, but still waiting on Sam: it stays in the To-do view.
+    expect(await run<{ open: number }>(inbox.counts)).toMatchObject({
+      open: 1,
+    });
+  });
+
+  test("no name: the assignee, else the thread's people", async () => {
+    const threadId = await createThread();
+    await ask(threadId);
+    expect(requests(DANA)).toHaveLength(1);
+    const other = await createThread();
+    await db.patch("threads", other, { assigneeUserId: SAM });
+    await ask(other);
+    expect(requests(SAM)).toHaveLength(1);
+    expect(requests(DANA)).toHaveLength(1);
+  });
+
+  test("an unknown member is refused and nothing is written", async () => {
+    const threadId = await createThread();
+    const result = await ask(threadId, { user: "@nobody" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("@sam");
+    expect(items()).toHaveLength(0);
+    expect(await attention(threadId)).toBe("none");
+  });
+
+  test("a person replying answers it and clears needs-you", async () => {
+    const threadId = await createThread();
+    await ask(threadId, { user: "@sam" });
+    viewer = DANA;
+    await run(threads.sendMessage, { threadId, body: "Yes, keep it." });
+    const [row] = requests(SAM);
+    expect(row?.resolvedAt).toBeNumber();
+    expect(row?.readAt).toBeNumber();
+    expect(await attention(threadId)).toBe("none");
+  });
+
+  test("a pending approval keeps the thread needs-you after a reply", async () => {
+    const threadId = await createThread();
+    await requestApproval(threadId);
+    await ask(threadId, { user: "@sam" });
+    await run(threads.sendMessage, { threadId, body: "Looking." });
+    expect(await attention(threadId)).toBe("needs-you");
+  });
+
+  test("Done resolves it, and racing Done leaves nothing stale", async () => {
+    const threadId = await createThread();
+    await ask(threadId, { user: "@sam" });
+    await requestApproval(threadId);
+    await run(threadOps.setStatus, { threadId, status: "done" });
+    const open = items().filter((row) => row.resolvedAt === undefined);
+    expect(open).toEqual([]);
+    expect(await attention(threadId)).toBe("none");
+    viewer = SAM;
+    expect(await run<{ open: number }>(inbox.counts)).toMatchObject({
+      open: 0,
+      unread: 0,
+    });
+    // Asking after the close is refused: nothing new lands.
+    const late = await ask(threadId, { user: "@sam" });
+    expect(late.ok).toBe(false);
+    expect(requests(SAM)).toHaveLength(1);
+  });
+
+  test("Cancelled resolves it too; Failed keeps it", async () => {
+    const cancelled = await createThread();
+    await ask(cancelled, { user: "@sam" });
+    await run(threadOps.setStatus, {
+      threadId: cancelled,
+      status: "cancelled",
+    });
+    expect(requests(SAM)[0]?.resolvedAt).toBeNumber();
+    const failed = await createThread();
+    await ask(failed, { user: "@sam" });
+    await run(threadOps.setStatus, { threadId: failed, status: "failed" });
+    expect(
+      requests(SAM).find((row) => row.threadId === failed)?.resolvedAt
+    ).toBeUndefined();
+  });
+
+  test("asking again collapses into one open row per person", async () => {
+    const threadId = await createThread();
+    await ask(threadId, { user: "@sam" });
+    await ask(threadId, { user: "@sam", question: "Or drop it?" });
+    const rows = requests(SAM);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.title).toBe("Or drop it?");
+    // No stray mention row from either question's @sam.
+    expect(itemsFor(SAM)).toHaveLength(1);
+    expect(rows[0]?.readAt).toBeUndefined();
+  });
+
+  test("a request starts unread even while its recipient views the thread", async () => {
+    const threadId = await createThread();
+    viewer = SAM;
+    await run(threadPresence.viewing, { threadId });
+    viewer = DANA;
+    await ask(threadId, { user: "@sam" });
+    expect(itemsFor(SAM)).toHaveLength(1);
+    expect(requests(SAM)[0]?.readAt).toBeUndefined();
+  });
+
+  test("a reply wakes the specialist that asked", async () => {
+    const threadId = await createThread();
+    const { agentKey } = await run<{ agentKey: string }>(threadOps.handOff, {
+      threadId,
+      orchestratorSlug: "qa",
+      summary: "Review PR #19",
+      task: "Read PR #19 and say if it is safe to merge.",
+      reason: "Needs a QA look",
+    });
+    await ask(threadId, { user: "@sam", authorKey: agentKey });
+    viewer = SAM;
+    await run(threads.sendMessage, { threadId, body: "Ship it." });
+    const wakes = (db.rows("orchestratorEvents") as Row[]).filter(
+      (row) => row.kind === "human-message"
+    );
+    expect(wakes.map((row) => row.agentKey)).toContain(agentKey);
+  });
+
+  test("nothing flags a Done or Cancelled thread as needing someone", async () => {
+    const { addCost } = await import("../convex/threadCore");
+    const done = await createThread();
+    await run(threadOps.setStatus, { threadId: done, status: "done" });
+    expect(await errorText(requestApproval(done))).toContain("closed");
+    await db.patch("threads", done, { costUsd: 0, budgetLimitUsd: 1 });
+    await addCost(
+      ctx as never,
+      (await db.get("threads", done)) as never,
+      5,
+      {}
+    );
+    expect(await attention(done)).toBe("none");
+    expect(items().filter((row) => row.resolvedAt === undefined)).toEqual([]);
   });
 });

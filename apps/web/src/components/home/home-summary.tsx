@@ -38,7 +38,7 @@ const summaryParts = (counts: SummaryCounts): SummaryPart[] =>
     {
       count: counts.brokenHarnesses,
       label: `${counts.brokenHarnesses} ${plural(counts.brokenHarnesses, "harness needs", "harnesses need")} attention`,
-      to: "/harnesses" as const,
+      to: "/settings/harnesses" as const,
     },
   ].filter((part) => part.count > 0);
 

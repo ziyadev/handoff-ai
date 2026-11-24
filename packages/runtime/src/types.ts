@@ -87,6 +87,11 @@ export interface Account {
   /** Claude: the login is dead (refresh failed, token expired). */
   needsReconnect?: boolean;
   plan?: string;
+  /**
+   * Workspace identity only: the member whose credential
+   * `POST /connection/adopt` moved here. Cleared by any new connect.
+   */
+  sourceUserId?: string;
 }
 
 export interface Attempt {
@@ -130,13 +135,31 @@ export interface Owner {
 }
 
 /**
- * Reserved user id of a workspace's shared key (vault `${orgId}:workspace`,
- * docs/plans/team-launch.md 1.3). Takes only a Claude API key.
+ * Reserved user id of the workspace identity (vault `${orgId}:workspace`):
+ * the one connection per harness every run in a workspace uses. It holds
+ * an ordinary subscription login (Claude full login / setup-token, Copilot
+ * PAT, Cursor key); API keys are refused everywhere (tokens.ts).
  */
 export const WORKSPACE_USER_ID = "workspace";
 
 export const isWorkspaceOwner = (owner: Owner): boolean =>
   owner.userId === WORKSPACE_USER_ID;
+
+/** Which kind of credential `POST /connection/adopt` moved. */
+export type AdoptedKind = "full" | "legacy" | "token";
+
+/**
+ * `POST /connection/adopt` response: `adopted: false` = nothing was left
+ * at the source and the workspace already holds the credential (a repeat).
+ */
+export interface Adopted {
+  /** Never carries `sourceUserId` (that is the top-level field). */
+  account?: Account;
+  adopted: boolean;
+  kind?: AdoptedKind;
+  /** `adopted: true`: `fromUserId`; else the member the workspace's credential was adopted from, if it was. */
+  sourceUserId?: string;
+}
 
 /** Durable Object RPC results: errors cross the RPC boundary as data. */
 export type Result<T> =

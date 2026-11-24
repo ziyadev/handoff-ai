@@ -459,8 +459,8 @@ const RoutineForm = ({
           )}
         </ul>
         <p className="text-fg-3 mt-2 text-xs">
-          Runs on your Claude connection. Each run counts toward your
-          subscription.
+          Runs on the workspace's connected Claude account. Each run counts
+          toward that subscription's usage.
         </p>
       </SheetSection>
     </SheetForm>

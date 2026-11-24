@@ -40,8 +40,8 @@ import { membersQuery } from "#/lib/workspace.ts";
 
 // Adapters and hooks behind the Home cards (components/home/): each returns
 // `{ items, isPending, isError }` shaped for its card, built from the same
-// Convex queries /inbox, /threads, /sessions, /signals and /harnesses read, so
-// subscriptions are shared. Nothing here is mocked.
+// Convex queries /inbox, /threads, /sessions, /signals and /settings/harnesses
+// read, so subscriptions are shared. Nothing here is mocked.
 
 export interface CardState<T> {
   isError: boolean;
@@ -78,6 +78,7 @@ export const prefetchHome = (queryClient: QueryClient) =>
 
 export type NeedsYouKind =
   | "approval"
+  | "request"
   | "mention"
   | "pr"
   | "failure"

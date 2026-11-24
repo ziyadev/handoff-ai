@@ -7,8 +7,8 @@ import {
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { LogoTile } from "#/components/brand/logo.tsx";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type {
@@ -282,7 +282,7 @@ const ChatSlide = ({ integration }: { integration: IntegrationDefinition }) => (
         {integration.prompt}
       </div>
       <div className="flex gap-2">
-        <LogoTile className="mt-0.5" size={18} />
+        <LeadAvatar className="mt-0.5" size={18} />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="bg-sunken text-fg-2 inline-flex w-fit items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[9.5px]">
             <IntegrationIcon name={integration.icon} size={10} />

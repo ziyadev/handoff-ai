@@ -82,9 +82,10 @@ const cloudPermissions: readonly HarnessPermission[] = [
   },
 ];
 
-const billing = (who: string): HarnessPermission => ({
-  label: "Use your plan or key",
-  description: `Model usage is billed by ${who}, not by Handoff.`,
+/** Every run uses the workspace's one connected account for the harness. */
+const billing = (plan: string, description: string): HarnessPermission => ({
+  label: `Use the workspace's ${plan}`,
+  description,
 });
 
 const runnerRequirement =
@@ -117,7 +118,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
         label: "Sign in with Claude",
         provider: "Claude",
         description:
-          "Sign in with your claude.ai account (Pro, Max, Team or Enterprise). One sign-in runs your agents and powers Continue in Claude.",
+          "Sign in with the claude.ai account (Pro, Max, Team or Enterprise) this workspace runs on. One sign-in runs every agent in the workspace and powers Continue in Claude.",
         recommended: true,
       },
       {
@@ -138,13 +139,16 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
       },
     ],
     requirements: [
-      "A Claude Pro or Max plan",
+      "A Claude Pro, Max, Team or Enterprise plan",
       "Cloud runs: a GitHub repository",
     ],
     permissions: [
       ...localPermissions,
       ...cloudPermissions,
-      billing("Anthropic"),
+      billing(
+        "Claude subscription",
+        "Runs count toward the connected plan's usage limits. Handoff doesn't charge for model usage."
+      ),
     ],
     // Phase 1 connects the account only; repository access comes later.
     repoAccess: false,
@@ -160,7 +164,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     icon: "cursor",
     description: "Cursor's agent via Cursor CLI, run in a cloud sandbox.",
     overview:
-      "Runs the Cursor CLI agent in a sandbox with your repository checked out. Model access follows your Cursor account settings, so threads can use any model your plan includes.",
+      "Runs the Cursor CLI agent in a sandbox with your repository checked out. Model access follows the connected Cursor account's settings, so threads can use any model its plan includes.",
     runtimes: ["cloud"],
     availability: "available",
     models: getModelsForHarness("cursor"),
@@ -174,7 +178,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
         keyUrl: "https://cursor.com/dashboard/api",
         keyUrlLabel: "Open Cursor API keys",
         description:
-          "A user API key from your Cursor dashboard. Runs use your Cursor plan.",
+          "A user API key from your Cursor dashboard. Runs use that Cursor plan for the whole workspace.",
         steps: [
           "Open API Keys in your Cursor dashboard.",
           "Create a new user API key and copy it.",
@@ -188,7 +192,13 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
       "A Cursor user API key",
       "Cloud runs: a GitHub repository",
     ],
-    permissions: [...cloudPermissions, billing("Cursor")],
+    permissions: [
+      ...cloudPermissions,
+      billing(
+        "Cursor plan",
+        "Model usage is billed to the connected Cursor account, not by Handoff."
+      ),
+    ],
     // Connects the account only; repository access comes later.
     repoAccess: false,
     docsUrl: "https://cursor.com/docs/cli/overview",
@@ -203,7 +213,7 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     icon: "copilot",
     description: "GitHub Copilot CLI, run in a cloud sandbox on your seat.",
     overview:
-      "Runs the GitHub Copilot CLI in a sandbox using your Copilot plan. Connect it with a fine-grained GitHub token that can make Copilot requests; premium requests count against your plan.",
+      "Runs the GitHub Copilot CLI in a sandbox using the connected Copilot plan. Connect it with a fine-grained GitHub token that can make Copilot requests; premium requests count against that plan.",
     runtimes: ["cloud"],
     availability: "available",
     models: [claude[1], openai[0], gemini[0]].filter(
@@ -235,7 +245,13 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
       "A Copilot Free, Pro, Pro+, Business or Enterprise plan",
       "Organisation policy allowing Copilot CLI",
     ],
-    permissions: [...cloudPermissions, billing("GitHub")],
+    permissions: [
+      ...cloudPermissions,
+      billing(
+        "Copilot plan",
+        "Premium requests count against the connected GitHub account's plan, not Handoff."
+      ),
+    ],
     // Connects the account only; repository access comes later.
     repoAccess: false,
     docsUrl: "https://docs.github.com/en/copilot",

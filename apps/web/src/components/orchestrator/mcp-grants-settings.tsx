@@ -117,7 +117,7 @@ const ToolRow = ({
             <Link
               className="text-primary underline-offset-3 hover:underline"
               search={{ mcp: integrationId }}
-              to="/mcps"
+              to="/settings/mcps"
             >
               MCPs page
             </Link>
@@ -572,7 +572,7 @@ export const McpGrantsSettings = ({
         No workspace MCPs yet.{" "}
         <Link
           className="text-primary underline-offset-3 hover:underline"
-          to="/mcps"
+          to="/settings/mcps"
         >
           Connect one
         </Link>{" "}

@@ -26,11 +26,10 @@ import {
   useState,
 } from "react";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
-import { RunAsLabel } from "#/components/sessions/run-as-label.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
-import type { BlockedRun } from "#/components/thread/connection-needed-card.tsx";
-import { ConnectionNeededCard } from "#/components/thread/connection-needed-card.tsx";
+import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
+import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { liveOf } from "#/components/thread/live-activity.tsx";
 import {
   MessageAttachments,
@@ -56,7 +55,6 @@ import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import type { RunAs } from "#/lib/sessions.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -194,6 +192,22 @@ const eventIcon: Record<EventKind, AppIcon> = {
  */
 const LEGACY_ROUTED_TEXT = "was asked a question";
 
+/** Mirrors PREVIOUS_BRIEF_MARKER in convex/threadPlanning.ts. */
+const PREVIOUS_BRIEF_MARKER = ". Previous brief:\n\n";
+
+const splitPreviousBrief = (
+  text: string
+): { previous?: string; text: string } => {
+  const at = text.indexOf(PREVIOUS_BRIEF_MARKER);
+  if (at === -1) {
+    return { text };
+  }
+  return {
+    previous: text.slice(at + PREVIOUS_BRIEF_MARKER.length),
+    text: text.slice(0, at),
+  };
+};
+
 const planFinishedText = (event: EventActivity): string => {
   const { plan } = event;
   if (!plan) {
@@ -245,19 +259,32 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
     <span className="text-foreground font-medium">Handoff</span>
   );
   const routed = legacyRouted;
+  const { previous, text: eventText } = splitPreviousBrief(event.text);
 
   return (
     <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
       <span className="grid w-6 shrink-0 place-items-center">
         <Icon aria-hidden="true" className="text-fg-4 size-3.5" icon={glyph} />
       </span>
-      <p className="min-w-0 flex-1">
-        {routed ? "Routed to " : null}
-        {subject} {routed ? null : <InlineMarkdown text={event.text} />}
-        <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
-          {event.at}
-        </time>
-      </p>
+      <div className="min-w-0 flex-1">
+        <p>
+          {routed ? "Routed to " : null}
+          {subject} {routed ? null : <InlineMarkdown text={eventText} />}
+          <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
+            {event.at}
+          </time>
+        </p>
+        {previous ? (
+          <details className="text-fg-3 mt-1 text-xs">
+            <summary className="cursor-pointer select-none">
+              Show previous brief
+            </summary>
+            <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap">
+              {previous}
+            </p>
+          </details>
+        ) : null}
+      </div>
     </div>
   );
 };
@@ -291,12 +318,10 @@ const Delegation = ({
   item,
   byId,
   onOpenSession,
-  runAs,
 }: {
   byId: ById;
   item: DelegationActivity;
   onOpenSession: OpenSession;
-  runAs: RunAs;
 }) => {
   const target = byId.get(item.toId);
   const source = byId.get(item.fromId);
@@ -313,7 +338,6 @@ const Delegation = ({
           <ParticipantAvatar participant={target} size={16} />
           {target?.name}
         </span>
-        <RunAsLabel runAs={runAs} />
       </p>
       <p className="mt-1 text-base leading-[1.55] [overflow-wrap:anywhere]">
         <InlineMarkdown text={briefSummary(item.summary, item.task)} />
@@ -546,12 +570,7 @@ const TimelineItem = ({
       );
     case "delegation":
       return (
-        <Delegation
-          byId={byId}
-          item={item}
-          onOpenSession={onOpenSession}
-          runAs={runs.runAsOf.get(item.id) ?? null}
-        />
+        <Delegation byId={byId} item={item} onOpenSession={onOpenSession} />
       );
     case "update":
       return <Update byId={byId} item={item} onOpenSession={onOpenSession} />;
@@ -630,7 +649,7 @@ const TimelineItem = ({
           <EventLine byId={byId} event={item} />
           {runs.blockedAfter.has(item.id) ? (
             <div className="py-1.5 pl-[34px]">
-              <ConnectionNeededCard
+              <HarnessBlockedCard
                 run={runs.blockedAfter.get(item.id) as BlockedRun}
               />
             </div>

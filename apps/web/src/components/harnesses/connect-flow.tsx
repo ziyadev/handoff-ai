@@ -5,6 +5,7 @@ import {
   LinkSquare02Icon,
   Tick02Icon,
   TimerOffIcon,
+  UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
@@ -162,7 +163,7 @@ const SuccessStep = ({
     </span>
     <div role="status">
       <p className="text-md font-semibold tracking-[-0.01em]">
-        {harness.name} is connected
+        {harness.name} is connected for this workspace
       </p>
       {connection ? (
         <p className="text-fg-2 mt-1 text-sm">{accountSummary(connection)}</p>
@@ -432,6 +433,15 @@ export const ConnectFlow = ({
           </SheetDescription>
         </div>
       </div>
+      <p className="text-fg-2 mt-3 flex items-start gap-1.5 text-sm">
+        <Icon
+          aria-hidden="true"
+          className="text-fg-3 mt-0.5 size-3.5 shrink-0"
+          icon={UserMultipleIcon}
+        />
+        One account for the whole workspace: everyone's runs on {harness.name}{" "}
+        use the account you connect here, not their own.
+      </p>
       <div className="border-divider mt-4 border-b pb-3">
         <Stepper
           complete={step.name === "success"}

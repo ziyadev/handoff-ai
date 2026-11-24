@@ -32,6 +32,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import { getHarnessDefinitionFromCatalog } from "#/lib/harness-catalog.ts";
+import { harnessConnectionsQuery } from "#/lib/harnesses.ts";
 import type {
   RemoteControlTarget,
   RemoteControlView,
@@ -46,9 +47,11 @@ import {
 } from "#/lib/remote-control.ts";
 import { asSessionId } from "#/lib/sessions.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
+import { useCan } from "#/lib/workspace.ts";
 
 // "Continue in Claude": open a worker's Claude Code conversation in Claude
-// (Remote Control) under the viewer's own claude.ai login. This file holds
+// (Remote Control) under the workspace's claude.ai login, which only the
+// member who connected it can use (it opens in their account). This file holds
 // the start flow (with the sign-in dialog), the header/row button and the
 // session sheet's panel.
 
@@ -66,12 +69,54 @@ const signInReason = (
   connection: { needsReconnect: boolean; needsUpgrade: boolean } | undefined
 ): string => {
   if (connection?.needsReconnect) {
-    return "Your Claude sign-in expired. Sign in again to continue in Claude.";
+    return "The workspace's Claude sign-in expired. Sign in again to continue in Claude; every run in this workspace uses this account.";
   }
   if (connection?.needsUpgrade) {
-    return "Reconnect once with your claude.ai account to enable Continue in Claude.";
+    return "Reconnect once with a claude.ai account to enable Continue in Claude; every run in this workspace uses this account.";
   }
-  return "Continue in Claude needs your claude.ai account (Pro, Max, Team or Enterprise).";
+  return "Continue in Claude needs a claude.ai account (Pro, Max, Team or Enterprise). It becomes the account every run in this workspace uses.";
+};
+
+const FORBIDDEN = "forbidden";
+
+interface ClaudeLogin {
+  connected: boolean;
+  connectedByViewer: boolean;
+}
+
+/**
+ * Why the viewer can't continue in Claude, known up front: the session
+ * opens in the claude.ai account of whoever connected Claude, so only they
+ * can; with nothing connected only an admin can sign in. Null: go ahead
+ * (the backend still has the last word).
+ */
+const blockedReasonOf = (input: {
+  canManage: boolean;
+  connectorName: string | undefined;
+  login: ClaudeLogin | undefined;
+}): string | null => {
+  const { canManage, connectorName, login } = input;
+  if (!login) {
+    return null;
+  }
+  if (login.connected && !login.connectedByViewer) {
+    return connectorName
+      ? `Only ${connectorName}, who connected Claude, can continue this in Claude.`
+      : "Only the person who connected Claude can continue this in Claude.";
+  }
+  if (!(login.connected || canManage)) {
+    return "Claude Agent isn't connected for this workspace. Ask an admin to connect it in Settings > Harnesses.";
+  }
+  return null;
+};
+
+/** The name of whoever connected the workspace's Claude, when known. */
+const useClaudeConnectorName = (): string | undefined => {
+  const { data: rows } = useQuery(harnessConnectionsQuery);
+  return rows?.find(
+    (row) =>
+      row.harnessId === CLAUDE_CODE_HARNESS_ID && row.status !== "disconnected"
+  )?.connectedBy?.name;
 };
 
 // ---- Sign-in dialog ----------------------------------------------------------
@@ -165,6 +210,9 @@ export const RemoteControlLoginDialog = ({
  */
 export const useContinueInClaude = (sessionId: string | undefined) => {
   const { data: login } = useQuery(claudeConnectionQuery);
+  const canManage = useCan("harness:manage");
+  const connectorName = useClaudeConnectorName();
+  const blockedReason = blockedReasonOf({ canManage, connectorName, login });
   const startMutation = useMutation(api.sessions.startRemoteControl);
   const [pending, setPending] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
@@ -177,8 +225,21 @@ export const useContinueInClaude = (sessionId: string | undefined) => {
     try {
       await startMutation({ sessionId: asSessionId(sessionId) });
     } catch (error) {
-      if (convexErrorCode(error) === LOGIN_REQUIRED) {
+      const code = convexErrorCode(error);
+      if (code === LOGIN_REQUIRED && canManage) {
         setSigningIn(true);
+      } else if (code === LOGIN_REQUIRED) {
+        toast.error(
+          "Claude needs to be signed in again. Ask an admin to reconnect it in Settings > Harnesses."
+        );
+      } else if (code === FORBIDDEN) {
+        // "Only <Name>, who connected Claude, can continue this in Claude."
+        toast.error(
+          threadErrorMessage(
+            error,
+            "Only the person who connected Claude can continue this in Claude."
+          )
+        );
       } else {
         toast.error(
           threadErrorMessage(error, "Couldn't continue in Claude. Try again.")
@@ -187,15 +248,19 @@ export const useContinueInClaude = (sessionId: string | undefined) => {
     } finally {
       setPending(false);
     }
-  }, [sessionId, startMutation]);
+  }, [canManage, sessionId, startMutation]);
 
   const start = useCallback(async () => {
+    if (blockedReason) {
+      toast(blockedReason);
+      return;
+    }
     if (login && !login.remoteControlReady) {
       setSigningIn(true);
       return;
     }
     await run();
-  }, [login, run]);
+  }, [blockedReason, login, run]);
 
   const onConnected = useCallback(() => {
     setSigningIn(false);
@@ -211,7 +276,7 @@ export const useContinueInClaude = (sessionId: string | undefined) => {
       reason={signInReason(login)}
     />
   );
-  return { dialog, pending, start };
+  return { blockedReason, dialog, pending, start };
 };
 
 // ---- Button ------------------------------------------------------------------
@@ -229,7 +294,8 @@ export const ContinueInClaudeButton = ({
   sessionId,
   target,
 }: ContinueButtonProps) => {
-  const { dialog, pending, start } = useContinueInClaude(sessionId);
+  const { blockedReason, dialog, pending, start } =
+    useContinueInClaude(sessionId);
   if (
     !(sessionId && canOfferRemoteControl(target)) ||
     isRemoteLive(target.remoteControl)
@@ -237,6 +303,12 @@ export const ContinueInClaudeButton = ({
     return null;
   }
   const busy = target.running;
+  let tip = "Continue in Claude (Remote Control)";
+  if (blockedReason) {
+    tip = blockedReason;
+  } else if (busy) {
+    tip = BUSY_REASON;
+  }
   return (
     <>
       <Tooltip>
@@ -245,7 +317,7 @@ export const ContinueInClaudeButton = ({
           <span className="inline-flex">
             <Button
               aria-label={`Continue ${name} in Claude`}
-              disabled={busy || pending}
+              disabled={busy || pending || blockedReason !== null}
               onClick={start}
               size="icon-xs"
               variant="ghost"
@@ -254,9 +326,7 @@ export const ContinueInClaudeButton = ({
             </Button>
           </span>
         </TooltipTrigger>
-        <TooltipContent>
-          {busy ? BUSY_REASON : "Continue in Claude (Remote Control)"}
-        </TooltipContent>
+        <TooltipContent className="max-w-[260px]">{tip}</TooltipContent>
       </Tooltip>
       {dialog}
     </>

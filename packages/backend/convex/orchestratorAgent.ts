@@ -34,9 +34,19 @@ import {
   QUIET_TOOLS,
   turnShowsAtStart,
 } from "./orchestratorLive";
+import type { McpBridgeOptions } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toOpenRouterSlug, toolChoiceFor } from "./orchestratorModels";
+import {
+  lastRequester,
+  PARKED_IDLE_NUDGE,
+  parkedHandoff,
+  parkedRules,
+  parkedToolset,
+  postParkedReply,
+} from "./orchestratorParked";
+import { buildPlanningTools } from "./orchestratorPlanning";
 import type { TurnEvent } from "./orchestratorPrompt";
 import {
   buildInstructions,
@@ -310,10 +320,31 @@ const loadSetup = async (
     agentKey,
   });
 
+/** Posts one message from the orchestrator taking the turn. */
+type PostReply = (text: string) => Promise<void>;
+
+/**
+ * How the turn posts its own lines (trailing text, action note): a normal
+ * agent message, or in a parked turn a reply that creates no inbox row
+ * (orchestratorParked.ts postReply).
+ */
+const replyPoster =
+  (ctx: ActionCtx, scope: ToolScope, parked: boolean): PostReply =>
+  async (text) => {
+    if (parked) {
+      await postParkedReply(ctx, scope.threadId, text);
+      return;
+    }
+    await ctx.runMutation(internal.threadOps.postMessage, {
+      threadId: scope.threadId,
+      text,
+      authorKey: scope.agentKey,
+    });
+  };
+
 /** Posts the model's final plain text only when it fits the message rules. */
 const handleTrailingText = async (
-  ctx: ActionCtx,
-  threadId: Id<"threads">,
+  post: PostReply,
   text: string,
   scope: ToolScope
 ) => {
@@ -328,11 +359,7 @@ const handleTrailingText = async (
     return;
   }
   try {
-    await ctx.runMutation(internal.threadOps.postMessage, {
-      threadId,
-      text: checkOrchestratorMessage(trimmed),
-      authorKey: scope.agentKey,
-    });
+    await post(checkOrchestratorMessage(trimmed));
     scope.turn.posted += 1;
   } catch {
     // Too long or a report: it stays in the agent thread and the logs only.
@@ -348,11 +375,12 @@ const finishWithText = async (
   ctx: ActionCtx,
   scope: ToolScope,
   text: string,
-  label: string
+  options: { label: string; post: PostReply }
 ) => {
+  const { label, post } = options;
   if (!isIdleTurn(scope.turn)) {
-    await handleTrailingText(ctx, scope.threadId, text, scope);
-    await postActionNote(ctx, scope);
+    await handleTrailingText(post, text, scope);
+    await postActionNote(post, scope);
     return;
   }
   if (scope.agentKey) {
@@ -405,18 +433,14 @@ export const actionNote = (turn: ToolScope["turn"]): string | null => {
  * what it did and what it waits for, so people see the move in the chat,
  * not only as a card.
  */
-const postActionNote = async (ctx: ActionCtx, scope: ToolScope) => {
+const postActionNote = async (post: PostReply, scope: ToolScope) => {
   const { turn } = scope;
   const text = actionNote(turn);
   if (!text) {
     return;
   }
   try {
-    await ctx.runMutation(internal.threadOps.postMessage, {
-      threadId: scope.threadId,
-      text,
-      authorKey: scope.agentKey,
-    });
+    await post(text);
     turn.posted += 1;
   } catch (error) {
     console.warn(
@@ -479,8 +503,17 @@ const recordTurnStats = async (
   return costUsd;
 };
 
-/** The turn's Handoff workspace tools access (grant + permission mode). */
-const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined => {
+/**
+ * The turn's Handoff workspace tools access (grant + permission mode); a
+ * parked turn's is read-only in Plan mode (orchestratorParked.ts).
+ */
+const handoffAccessOf = (
+  setup: TurnSetup,
+  parked: boolean
+): HandoffAccess | undefined =>
+  parked ? parkedHandoff(turnHandoffAccess(setup)) : turnHandoffAccess(setup);
+
+const turnHandoffAccess = (setup: TurnSetup): HandoffAccess | undefined => {
   const policy = permissionGate(
     setup.context.thread.permission,
     "workspace_write"
@@ -494,6 +527,86 @@ const handoffAccessOf = (setup: TurnSetup): HandoffAccess | undefined => {
         threadKey: setup.context.thread.key,
       }
     : undefined;
+};
+
+/**
+ * The turn's toolset. A normal turn: granted MCP tools, the native tools,
+ * the lead's merge and update_thread. A parked turn (Backlog): only the
+ * allowlisted native + planning tools (orchestratorParked.ts), no
+ * integration MCP tools and no merge. Oversized string inputs are refused
+ * either way ([token cost], orchestratorHistory.ts).
+ */
+const buildTurnTools = async (
+  ctx: ActionCtx,
+  input: {
+    bridge: McpBridgeOptions;
+    parked: boolean;
+    requestedBy: string | undefined;
+    scope: ToolScope;
+  }
+): Promise<{ mcp: { instructions: string }; tools: ToolSet }> => {
+  const { bridge, parked, requestedBy, scope } = input;
+  const planning = buildPlanningTools(ctx, {
+    ...bridge,
+    parked,
+    ...(requestedBy ? { requestedBy } : {}),
+  });
+  if (parked) {
+    return {
+      mcp: { instructions: "" },
+      tools: guardToolInputs(
+        parkedToolset(ctx, scope, {
+          ...buildOrchestratorTools(ctx, scope),
+          ...planning,
+        })
+      ),
+    };
+  }
+  const mcp = await buildMcpTools(ctx, bridge);
+  return {
+    mcp,
+    tools: guardToolInputs({
+      ...mcp.tools,
+      ...buildOrchestratorTools(ctx, scope),
+      ...buildMergeTools(ctx, bridge),
+      ...planning,
+    }),
+  };
+};
+
+/** A lead turn on a thread parked in Backlog (status read at turn start). */
+const isParkedTurn = (setup: TurnSetup): boolean =>
+  setup.specialistKey === undefined &&
+  setup.context.thread.status === "backlog";
+
+/** The one re-prompt for a turn that called no tool. */
+const idleNudge = (parked: boolean): string =>
+  parked ? PARKED_IDLE_NUDGE : IDLE_TURN_NUDGE;
+
+/** The thread state in front of the prompt; a parked turn adds its rules. */
+const turnState = (
+  setup: TurnSetup,
+  parked: boolean,
+  requestedBy: string | undefined
+): string => {
+  const state = turnStateMessage(setup.context);
+  if (!parked) {
+    return state;
+  }
+  const person = requestedBy
+    ? setup.context.people.find((entry) => entry.userId === requestedBy)
+    : undefined;
+  const requester = person
+    ? {
+        name: person.name,
+        handle: person.handle,
+        ...(person.timezone ? { timezone: person.timezone } : {}),
+      }
+    : undefined;
+  return `${state}\n\n${parkedRules({
+    now: Date.now(),
+    ...(requester ? { requester } : {}),
+  })}`;
 };
 
 /**
@@ -532,6 +645,10 @@ export const runOrchestratorTurn = async (
     return;
   }
   const agentThreadId = await ensureAgentThread(ctx, threadId, setup);
+  // [parked turn] A lead turn on a thread parked in Backlog is a planning
+  // conversation (orchestratorParked.ts): an allowlisted toolset built here,
+  // on the server, whatever the prompt says.
+  const parked = isParkedTurn(setup);
   // A turn someone expects an answer to is shown from the start (the wake
   // already marked the agent working). Any other turn writes no live row
   // until the model's first visible move (a tool call other than `wait`);
@@ -582,7 +699,7 @@ export const runOrchestratorTurn = async (
     turn: newTurnState(),
     beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
-    handoff: handoffAccessOf(setup),
+    handoff: handoffAccessOf(setup, parked),
     describeState: async () => {
       const fresh = await loadSetup(ctx, threadId, setup.specialistKey);
       return fresh ? buildTurnState(fresh.context) : "The thread is gone.";
@@ -600,17 +717,18 @@ export const runOrchestratorTurn = async (
       return live.report("tool", text);
     },
   };
-  const mcp = await buildMcpTools(ctx, bridge);
-  // [token cost] oversized string inputs are refused (orchestratorHistory.ts).
-  const tools: ToolSet = guardToolInputs({
-    ...mcp.tools,
-    ...buildOrchestratorTools(ctx, scope),
-    ...buildMergeTools(ctx, bridge),
+  const requestedBy = lastRequester(events);
+  const { mcp, tools } = await buildTurnTools(ctx, {
+    scope,
+    bridge,
+    parked,
+    requestedBy,
   });
+  const post = replyPoster(ctx, scope, parked);
   // [token cost] history is sanitized and size-bounded before it is sent;
   // the thread state rides in front of the prompt (never stored), so the
   // system prompt + tools + history prefix stays cacheable across turns.
-  const state = turnStateMessage(setup.context);
+  const state = turnState(setup, parked, requestedBy);
   const history: HistoryStats = {
     historyChars: 0,
     historyMessages: 0,
@@ -726,12 +844,12 @@ export const runOrchestratorTurn = async (
       console.info(
         `orchestrator turn${label}: no tool call, nudging once: ${text.trim().slice(0, LOG_TEXT_MAX)}`
       );
-      const retry = await generate(IDLE_TURN_NUDGE);
+      const retry = await generate(idleNudge(parked));
       steps.push(...retry.steps);
       ({ text } = retry);
     }
     costUsd = stepsCostUsd(steps);
-    await finishWithText(ctx, scope, text, label);
+    await finishWithText(ctx, scope, text, { label, post });
     finished = true;
     console.info(
       `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`

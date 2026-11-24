@@ -66,9 +66,12 @@ const KindChip = ({ item }: { item: InboxView }) => {
     );
   }
   if (item.kind === "connection") {
+    const limited =
+      item.detail?.kind === "connection" &&
+      item.detail.errorCode === "usage_limit";
     return (
       <Icon
-        aria-label="Needs a connection"
+        aria-label={limited ? "Usage limit" : "Needs a connection"}
         className="text-brand size-3 shrink-0"
         icon={PlugSocketIcon}
         role="img"
@@ -112,7 +115,7 @@ export const InboxRow = ({
     <button
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "hover:bg-surface-2 flex w-full items-start gap-3 px-3.5 py-[11px] text-left transition-colors",
+        "hover:bg-surface-2 nav:pr-4 nav:pl-6 flex w-full items-start gap-3 px-3.5 py-[11px] text-left transition-colors",
         unread && "bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]",
         selected && "bg-surface-2 shadow-[inset_2px_0_0_var(--brand)]"
       )}
@@ -178,7 +181,7 @@ export const InboxRowsSkeleton = () => (
     <span className="sr-only">Loading inbox</span>
     {SKELETON_ROWS.map((key) => (
       <div
-        className="border-divider flex items-start gap-3 border-t px-3.5 py-[11px] first:border-t-0"
+        className="border-divider nav:pr-4 nav:pl-6 flex items-start gap-3 border-t px-3.5 py-[11px] first:border-t-0"
         key={key}
       >
         <Skeleton className="size-[22px] shrink-0 rounded-full" />

@@ -210,7 +210,7 @@ export class UserVault extends DurableObject<Env> {
     if (this.currentCredId(provider) !== expectedCredId) {
       return false;
     }
-    this.write(provider, sealed);
+    this.write(provider, this.keepSource(provider, sealed));
     return true;
   }
 
@@ -230,7 +230,7 @@ export class UserVault extends DurableObject<Env> {
     if (this.currentCredId(provider) !== expectedCredId) {
       return;
     }
-    this.write(provider, sealed);
+    this.write(provider, this.keepSource(provider, sealed));
     return sealed.credId;
   }
 
@@ -292,7 +292,7 @@ export class UserVault extends DurableObject<Env> {
     const written =
       sealed !== undefined && this.currentCredId(CLAUDE) === refresh.credId;
     if (written) {
-      this.write(CLAUDE, sealed);
+      this.write(CLAUDE, this.keepSource(CLAUDE, sealed));
     }
     if (holds) {
       this.ctx.storage.sql.exec("DELETE FROM claude_refresh WHERE id = 1");
@@ -400,6 +400,42 @@ export class UserVault extends DurableObject<Env> {
       "DELETE FROM credentials WHERE provider = ?",
       provider
     );
+  }
+
+  /**
+   * Deletes a credential only while it is still record `credId` (a refresh
+   * or a new login meanwhile keeps it). Returns whether it was deleted.
+   * Synchronous, so the check and the delete can't interleave.
+   */
+  deleteCredentialIf(provider: VaultProvider, credId: string): boolean {
+    if (this.currentCredId(provider) !== credId) {
+      return false;
+    }
+    this.deleteCredential(provider);
+    return true;
+  }
+
+  /**
+   * Someone may rotate the Claude login right now: a central refresh holds
+   * the lock, or a Remote Control run (its CLI refreshes) holds the lease.
+   * `POST /connection/adopt` waits for neither; it refuses and is retried.
+   */
+  claudeLoginBusy(): boolean {
+    const now = Date.now();
+    return (
+      this.refreshLockUntil() > now || this.remoteControlLeaseUntil() > now
+    );
+  }
+
+  /**
+   * A rotated copy of the same login keeps who it was adopted from
+   * (`Account.sourceUserId`); only a new connect clears it.
+   */
+  private keepSource(provider: VaultProvider, sealed: Sealed): Sealed {
+    const sourceUserId = this.connection(provider).account?.sourceUserId;
+    return sourceUserId
+      ? { ...sealed, account: { ...sealed.account, sourceUserId } }
+      : sealed;
   }
 
   private currentCredId(provider: VaultProvider): string | undefined {

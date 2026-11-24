@@ -21,6 +21,18 @@ const MAX_COST = 10_000;
 const COMMIT_SHA = /^[0-9a-f]{7,40}$/u;
 const MAX_TURN_COMMITS = 20;
 const MAX_COMMIT_SUBJECT = 200;
+/** A reset time further out than this is ignored (bad clock / bad parse). */
+const MAX_RESET_AHEAD_MS = 32 * 24 * 60 * 60_000;
+/** A reset epoch below this is in seconds, not ms. */
+const EPOCH_MS_FLOOR = 100_000_000_000;
+
+/**
+ * `failed` only: why the harness stopped, when the runtime knows.
+ * `auth`: the harness login was rejected; `usage_limit`: the plan's usage
+ * limit. (`needs_reconnect` is accepted as an alias of `auth`.)
+ */
+export const RUN_FAILURE_CODES = ["auth", "usage_limit"] as const;
+export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number];
 
 export const RUN_EVENTS = [
   "started",
@@ -154,17 +166,23 @@ export const runEventArgs = {
   items: v.optional(v.array(runItemValidator)),
   result: v.optional(runResultValidator),
   error: v.optional(v.string()),
+  /** `failed` only: structured reason (RUN_FAILURE_CODES). */
+  errorCode: v.optional(v.union(v.literal("auth"), v.literal("usage_limit"))),
+  /** `failed` + `usage_limit` only: when the limit resets (ms epoch). */
+  resetsAt: v.optional(v.number()),
 };
 
 export interface RunEvent {
   cliSessionId?: string;
   credentialsLost?: boolean;
   error?: string;
+  errorCode?: RunFailureCode;
   event: RunEventName;
   items?: RunItem[];
   organizationId: string;
   reason?: SuspendReasonName;
   remoteControlReason?: RemoteControlEndReason;
+  resetsAt?: number;
   result?: RunResult;
   sessionId: string;
   snapshotSavedAt?: number;
@@ -307,6 +325,43 @@ export const isRemoteControlUrl = (value: unknown): value is string => {
   }
 };
 
+/** A plausible reset time in ms (seconds are converted), or undefined. */
+export const parseResetsAt = (
+  value: unknown,
+  now: number
+): number | undefined => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return;
+  }
+  const ms = value < EPOCH_MS_FLOOR ? value * 1000 : value;
+  return ms > now - MAX_RESET_AHEAD_MS && ms < now + MAX_RESET_AHEAD_MS
+    ? Math.round(ms)
+    : undefined;
+};
+
+/** `failed` only: `errorCode` (+ `resetsAt` for a usage limit), when valid. */
+const parseFailureCode = (
+  event: RunEventName,
+  value: Record<string, unknown>
+): Pick<RunEvent, "errorCode" | "resetsAt"> => {
+  if (event !== "failed") {
+    return {};
+  }
+  const raw = value.errorCode === "needs_reconnect" ? "auth" : value.errorCode;
+  const errorCode = oneOf(RUN_FAILURE_CODES, raw);
+  if (!errorCode) {
+    return {};
+  }
+  if (errorCode !== "usage_limit") {
+    return { errorCode };
+  }
+  const resetsAt = parseResetsAt(
+    value.resetsAt ?? value.limitResetsAt,
+    Date.now()
+  );
+  return resetsAt === undefined ? { errorCode } : { errorCode, resetsAt };
+};
+
 /** Validates a run callback body; null if malformed. */
 export const parseRunEvent = (value: unknown): RunEvent | null => {
   if (!isRecord(value)) {
@@ -369,5 +424,6 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
   if (event === "remote-control-ended" && value.credentialsLost === true) {
     parsed.credentialsLost = true;
   }
+  Object.assign(parsed, parseFailureCode(event, value));
   return parsed;
 };

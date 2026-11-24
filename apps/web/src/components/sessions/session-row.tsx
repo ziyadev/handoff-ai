@@ -10,7 +10,6 @@ import { useCallback } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { RetentionText } from "#/components/retention-text.tsx";
-import { RunAsLabel } from "#/components/sessions/run-as-label.tsx";
 import {
   DriverLabel,
   SessionStateChip,
@@ -204,7 +203,6 @@ export const SessionRow = ({
             </>
           ) : null}
         </p>
-        <RunAsLabel className="max-w-full" runAs={session.runAs} />
       </div>
     </li>
   );

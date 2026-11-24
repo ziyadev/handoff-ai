@@ -374,7 +374,7 @@ type SetupResult =
   | "failed";
 
 const backToApp = (result: SetupResult) => {
-  const url = new URL("/repositories", env.SITE_URL);
+  const url = new URL("/settings/repositories", env.SITE_URL);
   if (result === "connected") {
     url.searchParams.set("github", "connected");
   } else if (result !== "updated") {

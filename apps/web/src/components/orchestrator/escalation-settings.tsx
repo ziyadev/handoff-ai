@@ -7,8 +7,8 @@ import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
-import { LogoTile } from "#/components/brand/logo.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
+import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -331,7 +331,7 @@ export const EscalationSettings = ({
               value={escalateTo}
             >
               <ToggleGroupItem value="lead">
-                <LogoTile size={14} />
+                <LeadAvatar size={14} />
                 Handoff
               </ToggleGroupItem>
               <ToggleGroupItem value="on-call">On-call person</ToggleGroupItem>

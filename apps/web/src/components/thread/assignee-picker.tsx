@@ -214,15 +214,15 @@ const PickerTrigger = ({ user, readOnly }: TriggerProps) => {
       <button
         aria-label={`${label}. Change assignee`}
         className={cn(
-          "bg-surface-2 hover:bg-surface-3 rounded-pill inline-flex h-5 items-center gap-[5px] border pr-[5px] pl-[3px] text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
-          user ? "text-fg-2" : "text-fg-3 pl-[7px]"
+          "hover:bg-surface-2 data-[state=open]:bg-surface-3 inline-flex h-6.5 items-center gap-[5px] rounded-md border border-transparent bg-transparent pr-2 pl-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+          user ? "text-fg-2" : "text-fg-3"
         )}
         type="button"
       >
         {content}
         <Icon
           aria-hidden="true"
-          className="text-fg-3 size-3"
+          className="text-fg-3 size-3.5"
           icon={ArrowDown01Icon}
         />
       </button>

@@ -173,16 +173,20 @@ describe("backlog is a parking lot", () => {
     ]);
   });
 
-  test("a message on a never-started backlog thread waits for the first wake", async () => {
+  test("a message on a never-started backlog thread holds a parked turn, then the first wake", async () => {
     const { threadId } = await create({ status: "backlog" });
     const sent = await run<{ wokeOrchestrator: boolean }>(threads.sendMessage, {
       threadId,
       body: "Check the EUR path too.",
     });
-    expect(sent.wokeOrchestrator).toBe(false);
+    // The lead answers in a parked turn once the debounce is over.
+    expect(sent.wokeOrchestrator).toBe(true);
     expect(rows("orchestratorEvents").map((row) => row.kind)).toEqual([
       "human-message",
     ]);
+    expect(
+      scheduled.filter((name) => name === "orchestratorWake:releaseHold")
+    ).toHaveLength(1);
     expect(turns()).toBe(0);
     await run(threads.setStatus, { threadId, status: "todo" });
     // Still a new thread: the brief wake, with the message read in the same turn.

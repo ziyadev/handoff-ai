@@ -1,6 +1,6 @@
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import type { RemoteControlTarget } from "#/lib/remote-control.ts";
-import type { RunAs, SessionControl, SuspendedInfo } from "#/lib/sessions.ts";
+import type { SessionControl, SuspendedInfo } from "#/lib/sessions.ts";
 import type {
   Participant,
   ParticipantColor,
@@ -54,8 +54,6 @@ export interface SessionSheetData {
   remote?: RemoteControlTarget;
   repo?: string;
   role: string;
-  /** Whose account the run uses (null/absent: unknown). */
-  runAs?: RunAs;
   /** The worker's runs on this thread, oldest first (shown when there are several). */
   runs?: SessionRunOption[];
   sandbox?: {

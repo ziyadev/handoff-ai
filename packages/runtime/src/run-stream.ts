@@ -12,9 +12,10 @@
  */
 import { withCleanEnv } from "./claude.ts";
 import { AGENT_HOME } from "./repo-prep-spec.ts";
+import type { FailureSignals } from "./run-failure.ts";
 import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
-import { CONFLICTING_ENV, tokenEnvFor } from "./tokens.ts";
+import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
 import type { TokenHarnessId } from "./types.ts";
 
 /** Appended to Claude's system prompt on every turn. */
@@ -141,12 +142,9 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
   return cursorArgs(input, prompt);
 };
 
-/**
- * The exec for one turn: the token under its CLI's variable (a Claude API
- * key as `ANTHROPIC_API_KEY`, tokens.tokenEnvFor), nothing else.
- */
+/** The exec for one turn: the token under its CLI's variable, nothing else. */
 export const turnCommand = (input: TurnInput): TurnCommand => {
-  const tokenVar = tokenEnvFor(input.harnessId, input.token);
+  const tokenVar = TOKEN_ENV[input.harnessId];
   const spec = harnessArgs(input);
   return {
     cmd: withCleanEnv(spec.cmd, tokenVar),
@@ -169,6 +167,8 @@ export interface TurnSummary {
   finalText: string;
   /** A result line was seen (Claude/Cursor). */
   sawResult: boolean;
+  /** Claude: what its structured output said about a failure (run-failure.ts). */
+  signals?: FailureSignals;
 }
 
 export interface TurnParser {
@@ -269,6 +269,7 @@ interface JsonParserState {
   lastMessage: string;
   result?: string;
   sawResult: boolean;
+  signals: FailureSignals;
 }
 
 type LineHandler = (
@@ -352,12 +353,50 @@ const takeResult = (event: Json, state: JsonParserState): void => {
   }
 };
 
+/** `rate_limit_info.resetsAt` (epoch seconds), when it has one. */
+const setReset = (signals: FailureSignals, info: unknown): void => {
+  if (isRecord(info) && typeof info.resetsAt === "number") {
+    signals.resetsAtSeconds = info.resetsAt;
+  }
+};
+
+/**
+ * Failure fields of an assistant line (`error`, and the wrapper-level
+ * `api_error` / `api_error_params.rate_limit_info`) and of a rejecting
+ * `rate_limit_event` (Claude Code 2.1.33x stream-json).
+ */
+const takeSignals = (event: Json, signals: FailureSignals): void => {
+  if (event.type === "rate_limit_event") {
+    const info = event.rate_limit_info;
+    if (isRecord(info) && info.status === "rejected") {
+      signals.limitRejected = true;
+      setReset(signals, info);
+    }
+    return;
+  }
+  if (event.type !== "assistant") {
+    return;
+  }
+  const cliError = asString(event.error);
+  if (cliError) {
+    signals.cliError = cliError;
+  }
+  const apiError = asString(event.api_error);
+  if (apiError) {
+    signals.apiError = apiError;
+  }
+  if (isRecord(event.api_error_params)) {
+    setReset(signals, event.api_error_params.rate_limit_info);
+  }
+};
+
 /** Claude Code `stream-json` events. */
 const claudeLine: LineHandler = (event, state, nextId) => {
   const sessionId = asString(event.session_id);
   if (sessionId) {
     state.cliSessionId = sessionId;
   }
+  takeSignals(event, state.signals);
   const message = isRecord(event.message) ? event.message : undefined;
   if (event.type === "assistant" && message) {
     return claudeAssistant(message, state, nextId);
@@ -480,7 +519,11 @@ const jsonLinesParser = (
   handler: LineHandler,
   nextId: () => string
 ): TurnParser => {
-  const state: JsonParserState = { lastMessage: "", sawResult: false };
+  const state: JsonParserState = {
+    lastMessage: "",
+    sawResult: false,
+    signals: {},
+  };
   const lines = lineSplitter();
   const handle = (line: string): SessionItem[] => {
     const trimmed = line.trim();
@@ -499,6 +542,9 @@ const jsonLinesParser = (
       ...(state.cliSessionId ? { cliSessionId: state.cliSessionId } : {}),
       ...(state.costUsd === undefined ? {} : { costUsd: state.costUsd }),
       ...(state.error ? { error: state.error } : {}),
+      ...(Object.keys(state.signals).length > 0
+        ? { signals: { ...state.signals } }
+        : {}),
     }),
   };
 };

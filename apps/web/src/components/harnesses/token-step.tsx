@@ -7,7 +7,10 @@ import {
 } from "@hugeicons/core-free-icons";
 import type { ChangeEvent, FormEvent } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { toFailure } from "#/components/harnesses/connect-steps.tsx";
+import {
+  CopyButton,
+  toFailure,
+} from "#/components/harnesses/connect-steps.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { StepNumber } from "#/components/harnesses/live-login-steps.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -34,13 +37,16 @@ const StepText = ({ text }: { text: string }) => {
     <>
       {parts.map((part, index) =>
         index % 2 === 1 ? (
-          <code
-            className="bg-surface-2 rounded-xs px-1 py-px font-mono text-[12px]"
+          <span
+            className="inline-flex items-center gap-0.5 align-middle"
             // biome-ignore lint/suspicious/noArrayIndexKey: static text split.
             key={index}
           >
-            {part}
-          </code>
+            <code className="bg-surface-2 rounded-xs px-1 py-px font-mono text-[12px]">
+              {part}
+            </code>
+            <CopyButton compact label="Copy command" text={part} />
+          </span>
         ) : (
           part
         )
@@ -223,7 +229,7 @@ export const TokenStep = ({
         ) : (
           <span className="text-fg-3 flex items-center gap-1.5 text-xs">
             <Icon className="size-3" icon={SecurityCheckIcon} />
-            Stored encrypted. Only your agents' sandboxes ever see it.
+            Stored encrypted. Only this workspace's agent sandboxes ever see it.
           </span>
         )}
       </div>

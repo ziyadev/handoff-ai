@@ -994,14 +994,20 @@ describe("continue in Claude (Remote Control)", () => {
     throw new Error("expected an error");
   };
 
+  /** The workspace's Claude connection: a full login `userId` connected. */
   const connectLogin = async (userId = USER) =>
-    await db.insert("remoteControlLogins", {
+    await db.insert("harnessConnections", {
       organizationId: ORG,
-      userId,
+      userId: "workspace",
+      scope: "workspace",
+      addedByUserId: userId,
+      harnessId: "claude-code",
       status: "connected",
-      subscriptionType: "max",
+      credentialKind: "full",
+      plan: "max",
       connectedAt: 1,
-      updatedAt: 1,
+      lastCheckedAt: 1,
+      health: "ok",
     });
 
   /** An idle Claude Code worker with a CLI conversation to continue. */
@@ -1014,16 +1020,21 @@ describe("continue in Claude (Remote Control)", () => {
     return ids;
   };
 
-  test("starting needs the caller's Remote Control login", async () => {
+  test("starting needs a Claude login, and only its connector may start it", async () => {
     const { sessionId } = await idleWorker();
     expect(
       await errorCode(run(sessions.startRemoteControl, { sessionId }))
     ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
-    // Someone else's login doesn't count.
+    // Sam connected Claude: the session would open in his account.
     await connectLogin("user_sam");
     expect(
       await errorCode(run(sessions.startRemoteControl, { sessionId }))
-    ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
+    ).toBe("forbidden");
+    expect(
+      await errorText(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe(
+      "Only Sam Ortiz, who connected Claude, can continue this in Claude."
+    );
     expect(sessionOf(sessionId).remoteControl).toBeUndefined();
     expect(scheduledNamed("threadRuns:startRemoteControlRun")).toHaveLength(0);
   });
@@ -1281,7 +1292,7 @@ describe("continue in Claude (Remote Control)", () => {
       remoteControlReason: "exited",
       credentialsLost: true,
     });
-    expect(rows("remoteControlLogins")[0]?.needsReconnect).toBe(true);
+    expect(rows("harnessConnections")[0]?.needsReconnect).toBe(true);
     expect(await run(harnesses.remoteControlLogin, {})).toMatchObject({
       connected: true,
       needsReconnect: true,
@@ -1322,8 +1333,8 @@ describe("continue in Claude (Remote Control)", () => {
     });
     expect(session.driver).toEqual({ kind: "agent" });
     expect(fixerAgent().status).toBe("done");
-    // The vault had no login: the row says so too.
-    expect(rows("remoteControlLogins")[0]?.status).toBe("disconnected");
+    // The vault had no login: the workspace row asks for a new sign-in.
+    expect(rows("harnessConnections")[0]?.needsReconnect).toBe(true);
   });
 
   test("a stopped session closes a Remote Control still marked on", async () => {
@@ -1341,7 +1352,8 @@ describe("continue in Claude (Remote Control)", () => {
     // A legacy setup-token from before: turns only, upgrade prompted.
     await db.insert("harnessConnections", {
       organizationId: ORG,
-      userId: USER,
+      userId: "workspace",
+      scope: "workspace",
       harnessId: "claude-code",
       status: "connected",
       connectedAt: 1,
@@ -1354,6 +1366,7 @@ describe("continue in Claude (Remote Control)", () => {
       needsReconnect: false,
       needsUpgrade: true,
       remoteControlReady: false,
+      connectedByViewer: false,
     });
     const attemptId = await db.insert("harnessLoginAttempts", {
       organizationId: ORG,
@@ -1365,20 +1378,27 @@ describe("continue in Claude (Remote Control)", () => {
       createdAt: 1,
       updatedAt: 1,
     });
+    const callback = {
+      attemptId,
+      organizationId: ORG,
+      harnessId: "claude-code",
+      mode: "remote-control",
+      status: "connected",
+      expiresAt: Date.now() + 60_000,
+      account: { plan: "max", expiresAt: 1_900_000_000_000 },
+    };
+    // The runtime signs in for the workspace identity, never a member's.
     expect(
-      await run(harnesses.applyAttempt, {
-        attemptId,
-        userId: USER,
-        organizationId: ORG,
-        harnessId: "claude-code",
-        mode: "remote-control",
-        status: "connected",
-        expiresAt: Date.now() + 60_000,
-        account: { plan: "max", expiresAt: 1_900_000_000_000 },
-      })
+      await run(harnesses.applyAttempt, { ...callback, userId: USER })
+    ).toBe("not_found");
+    expect(
+      await run(harnesses.applyAttempt, { ...callback, userId: "workspace" })
     ).toBe("ok");
     expect(rows("harnessConnections")).toEqual([
       expect.objectContaining({
+        userId: "workspace",
+        scope: "workspace",
+        addedByUserId: USER,
         harnessId: "claude-code",
         status: "connected",
         credentialKind: "full",
@@ -1392,6 +1412,7 @@ describe("continue in Claude (Remote Control)", () => {
       needsReconnect: false,
       needsUpgrade: false,
       remoteControlReady: true,
+      connectedByViewer: true,
     });
     // A lost rotation marks the one login for a reconnect.
     const { sessionId } = await idleWorker();
@@ -1411,7 +1432,9 @@ describe("continue in Claude (Remote Control)", () => {
   test("a full login stays ready across Remote Control runs that keep it", async () => {
     await db.insert("harnessConnections", {
       organizationId: ORG,
-      userId: USER,
+      userId: "workspace",
+      scope: "workspace",
+      addedByUserId: USER,
       harnessId: "claude-code",
       status: "connected",
       credentialKind: "full",
@@ -1427,6 +1450,7 @@ describe("continue in Claude (Remote Control)", () => {
       needsReconnect: false,
       needsUpgrade: false,
       remoteControlReady: true,
+      connectedByViewer: true,
     };
     expect(await run(harnesses.claudeConnection, {})).toEqual(ready);
     const { sessionId } = await idleWorker();
@@ -1447,10 +1471,12 @@ describe("continue in Claude (Remote Control)", () => {
     expect(rows("harnessConnections")[0]?.needsReconnect).toBeUndefined();
   });
 
-  test("an older separate Remote Control sign-in stays usable until reconnect", async () => {
+  test("a setup-token can't Continue in Claude until someone signs in", async () => {
     await db.insert("harnessConnections", {
       organizationId: ORG,
-      userId: USER,
+      userId: "workspace",
+      scope: "workspace",
+      addedByUserId: USER,
       harnessId: "claude-code",
       status: "connected",
       credentialKind: "legacy",
@@ -1458,20 +1484,15 @@ describe("continue in Claude (Remote Control)", () => {
       lastCheckedAt: 1,
       health: "ok",
     });
-    await connectLogin();
-    expect(await run(harnesses.claudeConnection, {})).toEqual({
-      connected: true,
+    expect(await run(harnesses.claudeConnection, {})).toMatchObject({
       kind: "legacy",
-      subscriptionType: "max",
-      needsReconnect: false,
       needsUpgrade: true,
-      remoteControlReady: true,
+      remoteControlReady: false,
     });
     const { sessionId } = await idleWorker();
-    await run(sessions.startRemoteControl, { sessionId });
-    expect(sessionOf(sessionId).remoteControl).toMatchObject({
-      status: "starting",
-    });
+    expect(
+      await errorCode(run(sessions.startRemoteControl, { sessionId }))
+    ).toBe("REMOTE_CONTROL_LOGIN_REQUIRED");
   });
 
   test("the callback parser checks the URL and the end reason", () => {
@@ -1605,12 +1626,17 @@ describe("restarting finished and failed sessions", () => {
       endReason: "failed",
       cliSessionId: undefined,
     });
-    await db.insert("remoteControlLogins", {
+    await db.insert("harnessConnections", {
       organizationId: ORG,
-      userId: USER,
+      userId: "workspace",
+      scope: "workspace",
+      addedByUserId: USER,
+      harnessId: "claude-code",
       status: "connected",
+      credentialKind: "full",
       connectedAt: 1,
-      updatedAt: 1,
+      lastCheckedAt: 1,
+      health: "ok",
     });
     await run(sessions.startRemoteControl, { sessionId });
     expect(sessionOf(sessionId)).toMatchObject({
@@ -2003,7 +2029,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
       expect(thread(threadId).status).toBe("backlog");
     });
 
-    test("reports and messages while parked queue without waking or moving it", async () => {
+    test("reports queue while parked; a message holds a parked turn that reads only it", async () => {
       const { threadId, delegate } = await setup();
       const fixer = await delegate();
       inRuntime(fixer.sessionId);
@@ -2020,15 +2046,17 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
         threads.sendMessage,
         { threadId, body: "Also check refunds when you're back." }
       );
-      expect(sent.wokeOrchestrator).toBe(false);
+      // The lead answers in a parked turn (after the debounce); the worker's
+      // report stays queued until the thread leaves Backlog.
+      expect(sent.wokeOrchestrator).toBe(true);
       expect(pendingKinds()).toEqual(["worker-finished", "human-message"]);
       expect(thread(threadId).orchestrator).toMatchObject({
         running: false,
         pendingWakes: 2,
       });
-      expect(thread(threadId).orchestrator.heldUntil).toBeUndefined();
+      expect(thread(threadId).orchestrator.heldUntil).toBeDefined();
       expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
-      expect(scheduledNamed("orchestratorWake:releaseHold")).toHaveLength(0);
+      expect(scheduledNamed("orchestratorWake:releaseHold")).toHaveLength(1);
       expect(thread(threadId).status).toBe("backlog");
       // The runtime confirms the suspend: still parked, resumable.
       await runEvent(fixer.sessionId, { event: "suspended", reason: "manual" });
@@ -2201,7 +2229,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
         { harnessId: "claude-code" }
       )
     ).toBe(
-      "Claude Code rejected the connected login; reconnect it in Harnesses"
+      "Claude Agent rejected the connected login; reconnect it in Settings > Harnesses"
     );
     expect(
       harnessModels.summarizeRunError(
@@ -2285,7 +2313,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(switched).toMatchObject({
       actorId: "fixer",
       kind: "status",
-      text: "switched from Cursor (Harness default) to Claude Code (Claude Sonnet 5.5)",
+      text: "switched from Cursor (Harness default) to Claude Agent (Claude Sonnet 5.5)",
     });
     // Both runs stay as sessions of @fixer.
     expect(
@@ -2561,7 +2589,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
       )
     ).toMatchObject({
       actorId: "fixer",
-      text: "switched from Claude Sonnet 5.5 to Claude Haiku 5.5 on Claude Code",
+      text: "switched from Claude Sonnet 5.5 to Claude Haiku 5.5 on Claude Agent",
     });
   });
 

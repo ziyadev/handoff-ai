@@ -3,8 +3,8 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { priorityRank } from "#/components/threads/priority.tsx";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
-import type { ThreadSource } from "#/lib/threads.ts";
-import { NO_REPO } from "#/lib/threads.ts";
+import type { ThreadListStatus, ThreadSource } from "#/lib/threads.ts";
+import { NO_REPO, toListStatus } from "#/lib/threads.ts";
 
 // The board view of /threads (docs/plans/multica-learnings.md 1.1): one
 // `api.threadBoard.column` query per status column.
@@ -116,6 +116,10 @@ export type AssigneeScope = "me" | "unassigned";
 export interface BoardFilters {
   /** "me" = assigned to the viewer, "unassigned" = nobody; undefined = anyone. */
   assignee?: AssigneeScope;
+  /** The status tab: keeps cards whose list status it accepts (same predicate as the list). */
+  listStatus?: (status: ThreadListStatus) => boolean;
+  /** Only threads this orchestrator joined (a specialist's page). */
+  orchestratorId?: Id<"orchestrators">;
   /** Repository full name picked in the toolbar (or `NO_REPO`); undefined = all. */
   repo?: string;
   /** Resolved id of `repo`, when it is a connected repository. */
@@ -128,10 +132,26 @@ export interface BoardFilters {
 /** Client-side filters (search, and repo/source when the server can't). */
 export const cardMatchesFilters = (card: BoardCard, filters: BoardFilters) => {
   const repo = card.repoFullName ?? NO_REPO;
+  if (
+    filters.listStatus &&
+    !filters.listStatus(toListStatus(card.status, card.attention))
+  ) {
+    return false;
+  }
   if (filters.repo !== undefined && repo !== filters.repo) {
     return false;
   }
   if (filters.source !== undefined && card.source.kind !== filters.source) {
+    return false;
+  }
+  if (
+    filters.orchestratorId !== undefined &&
+    !card.agents.some(
+      (agent) =>
+        agent.kind === "orchestrator" &&
+        agent.orchestratorId === filters.orchestratorId
+    )
+  ) {
     return false;
   }
   const search = filters.search.trim().toLowerCase();

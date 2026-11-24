@@ -1,6 +1,7 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import {
+  Add01Icon,
   ArrowRight01Icon,
   PencilEdit02Icon,
   Pulse01Icon,
@@ -8,22 +9,19 @@ import {
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
-  configureNav,
   isAppIcon,
   primaryNav,
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
-import {
-  useWorkingNow,
-  workingNowQuery,
-} from "#/components/teammates/teammate-data.ts";
+import { OrchestratorNav } from "#/components/sidebar/orchestrator-nav.tsx";
+import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { WorkingNowList } from "#/components/teammates/working-now-popover.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -62,6 +60,7 @@ import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
 import { badgeText, inboxCountsQuery } from "#/lib/inbox.ts";
 import { isLive } from "#/lib/sessions.ts";
 import { signalStatsQuery } from "#/lib/signals.ts";
+import { useCanManageTeam } from "#/lib/team.ts";
 import { threadListQuery, workspaceSessionsQuery } from "#/lib/threads.ts";
 import { membersQuery } from "#/lib/workspace.ts";
 
@@ -87,7 +86,7 @@ const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
 /**
  * Sidebar counts (all live from Convex): the inbox, open threads you
- * opened, open signals, running sessions, and an alert on Harnesses only
+ * opened, open signals, running sessions, and an alert on Settings only
  * when the Claude login is dead and worker turns need a new sign-in.
  */
 const useBadges = (): Badges => {
@@ -97,7 +96,6 @@ const useBadges = (): Badges => {
   const { data: members } = useQuery(membersQuery);
   const { data: inbox } = useQuery(inboxCountsQuery);
   const { data: claude } = useQuery(claudeConnectionQuery);
-  const { data: working } = useQuery(workingNowQuery);
   const viewerId = members?.members.find((member) => member.isViewer)?.userId;
   const mine = (threads ?? []).filter(
     (thread) =>
@@ -108,12 +106,6 @@ const useBadges = (): Badges => {
   const live = (sessions ?? []).filter(
     (session) => isLive(session.state) && session.state !== "suspended"
   ).length;
-  const workingOf = (kind: "orchestrator" | "worker"): Badge | undefined => {
-    const count = (working?.agents ?? []).filter(
-      (agent) => agent.kind === kind
-    ).length;
-    return count > 0 ? { kind: "live", value: count } : undefined;
-  };
   return {
     "/inbox":
       inbox && inbox.unread > 0
@@ -124,10 +116,9 @@ const useBadges = (): Badges => {
       stats && stats.open > 0
         ? { kind: "count", value: stats.open }
         : undefined,
-    "/sessions": { kind: "live", value: live },
-    "/agents": workingOf("worker"),
-    "/orchestrators": workingOf("orchestrator"),
-    "/harnesses": claude?.needsReconnect
+    "/sessions": live > 0 ? { kind: "live", value: live } : undefined,
+    // Harnesses lives in Settings now, so the alert rides on Settings.
+    "/settings": claude?.needsReconnect
       ? { kind: "alert", label: CLAUDE_ATTENTION }
       : undefined,
   };
@@ -264,7 +255,7 @@ const WorkingNowEntry = () => {
           >
             <Icon icon={Pulse01Icon} />
             <span>{WORKING_LABEL}</span>
-            <NavBadge badge={badge} />
+            {agents.length > 0 ? <NavBadge badge={badge} /> : null}
           </PopoverTrigger>
         </SidebarMenuButton>
         <PopoverContent
@@ -322,7 +313,7 @@ const CollapsibleGroup = ({
             <TooltipTrigger asChild>
               <Button
                 aria-label={action.label}
-                className="text-fg-3 opacity-0 group-hover/sg:opacity-100 group-data-[collapsible=icon]:hidden focus-visible:opacity-100"
+                className="text-fg-3 opacity-0 group-hover/sg:opacity-100 group-data-[collapsible=icon]:hidden focus-visible:opacity-100 in-data-[mobile=true]:opacity-100 [@media(hover:none)]:opacity-100"
                 onClick={action.onClick}
                 size="icon-xs"
                 variant="ghost"
@@ -341,29 +332,67 @@ const CollapsibleGroup = ({
   </Collapsible>
 );
 
+/** Main sidebar "Orchestrators" group: one expandable row per orchestrator. */
+const OrchestratorsGroup = ({ email }: { email: string }) => {
+  const navigate = useNavigate();
+  const canManage = useCanManageTeam();
+  const { byOrchestrator } = useWorkingNow();
+  const actions = useMemo<GroupAction[]>(() => {
+    const manage: GroupAction = {
+      icon: Settings01Icon,
+      label: "Manage orchestrators",
+      onClick: () => {
+        navigate({ to: "/settings/orchestrators" }).catch(() => undefined);
+      },
+    };
+    if (!canManage) {
+      return [manage];
+    }
+    return [
+      {
+        icon: Add01Icon,
+        label: "New orchestrator",
+        onClick: () => {
+          navigate({
+            to: "/settings/orchestrators",
+            search: { new: true },
+          }).catch(() => undefined);
+        },
+      },
+      manage,
+    ];
+  }, [canManage, navigate]);
+  return (
+    <CollapsibleGroup actions={actions} label="Orchestrators">
+      <OrchestratorNav email={email} workingByOrchestrator={byOrchestrator} />
+    </CollapsibleGroup>
+  );
+};
+
 const SettingsEntry = () => {
   const { pathname } = useLocation();
+  const badge = useBadges()["/settings"];
+  // A dead Claude login sends you straight to Harnesses to fix it.
+  const to = badge ? "/settings/harnesses" : "/settings";
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
         isActive={pathname === "/settings" || pathname.startsWith("/settings/")}
-        tooltip={shortcutTooltip(settingsNav)}
+        tooltip={shortcutTooltip(settingsNav, badge)}
       >
-        <Link to="/settings">
+        <Link to={to}>
           <Icon icon={Settings01Icon} />
           <span>Settings</span>
-          <span className="text-fg-4 ml-auto flex items-center gap-1 group-data-[collapsible=icon]:hidden">
-            <Kbd>G</Kbd>
-            <Kbd>S</Kbd>
-          </span>
+          {badge ? <NavBadge badge={badge} /> : null}
         </Link>
       </SidebarMenuButton>
+      <RailDot badge={badge} />
     </SidebarMenuItem>
   );
 };
 
-// DESIGN.md 8.3: header, primary nav, Workspace and Configure groups, footer with Settings
+// DESIGN.md 8.3: header, primary nav, Workspace and Orchestrators groups, footer with Settings
 // and the user menu (8.4).
 export const AppSidebar = ({
   user,
@@ -435,13 +464,7 @@ export const AppSidebar = ({
           </SidebarMenu>
         </CollapsibleGroup>
 
-        <CollapsibleGroup label="Configure">
-          <SidebarMenu>
-            {configureNav.map((item) => (
-              <NavEntry item={item} key={item.to} />
-            ))}
-          </SidebarMenu>
-        </CollapsibleGroup>
+        <OrchestratorsGroup email={user.email} />
       </SidebarContent>
 
       <SidebarFooter className="border-sidebar-border gap-0 border-t px-2 pt-1.5 pb-2">

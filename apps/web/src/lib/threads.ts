@@ -229,7 +229,7 @@ export const THREAD_STATUSES: readonly ThreadStatus[] = [
 
 // ---- Harnesses and models -------------------------------------------------------------------
 
-/** Display name of a harness id (`claude-code` -> "Claude Code"). */
+/** Display name of a harness id (`claude-code` -> "Claude Agent"). */
 export const harnessName = (harnessId: string): string =>
   getHarness(harnessId)?.name ?? harnessId;
 
@@ -710,6 +710,6 @@ export const threadErrorMessage = (error: unknown, fallback: string) => {
   return typeof message === "string" ? message : fallback;
 };
 
-/** Shown when a message lands on a parked thread: nobody wakes until it leaves Backlog. */
+/** Shown when a message on a Backlog thread isn't answered right away (planning chat only; no work starts). */
 export const QUEUED_IN_BACKLOG =
-  "Queued — the orchestrator will read it when the thread leaves Backlog.";
+  "Saved — Handoff will reply when it can. No work starts until you say so.";

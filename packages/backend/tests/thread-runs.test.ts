@@ -78,7 +78,7 @@ const handlerOf = (fn: unknown) => (fn as { _handler: Handler })._handler;
 let db: FakeDb;
 let mutations: string[];
 
-/** Better Auth's member list for `org_1` (runAs.runAsUsable checks it). */
+/** runHandle's ctx (runAs.runAsUsable reads the workspace connection). */
 const memberCtx = () => ({
   db,
   runQuery: () => Promise.resolve([{ userId: "user_1" }]),
@@ -118,7 +118,8 @@ const seed = async (
   const roleId = await db.insert("agentRoles", { permission });
   await db.insert("harnessConnections", {
     organizationId: "org_1",
-    userId: "user_1",
+    userId: "workspace",
+    scope: "workspace",
     harnessId: "claude-code",
     status: "connected",
   });
@@ -173,9 +174,11 @@ describe("messageRun git token", () => {
       "ghs_fresh_1",
       "ghs_fresh_2",
     ]);
+    // Every call uses the workspace identity, even for a session started
+    // under a member's login (the runtime re-homes it).
     expect(sent[0]).toMatchObject({
       organizationId: "org_1",
-      userId: "user_1",
+      userId: "workspace",
       runnerName: "session:s1",
       text: "Add the null test.",
     });

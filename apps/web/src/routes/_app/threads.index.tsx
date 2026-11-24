@@ -43,7 +43,7 @@ function ThreadsPage() {
       actions={<NewThreadButton />}
       subtitle="Every problem gets a thread: signals, agents and the people who need to weigh in."
       title="Threads"
-      wide={view === "board"}
+      wide
     >
       <ThreadsView onViewChange={changeView} view={view} />
     </AppPage>

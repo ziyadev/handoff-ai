@@ -594,7 +594,7 @@ const GithubAppAction = ({ sourceId }: { sourceId: SignalSourceId }) => {
   if (source?.status !== "needs-setup") {
     return (
       <Button asChild className="self-start" size="sm" variant="secondary">
-        <Link to="/repositories">Open Repositories</Link>
+        <Link to="/settings/repositories">Open Repositories</Link>
       </Button>
     );
   }
@@ -610,7 +610,7 @@ const GithubAppAction = ({ sourceId }: { sourceId: SignalSourceId }) => {
         Install the GitHub App
       </Button>
       <Button asChild size="sm" variant="ghost">
-        <Link to="/repositories">Open Repositories</Link>
+        <Link to="/settings/repositories">Open Repositories</Link>
       </Button>
     </div>
   );

@@ -73,7 +73,7 @@ export interface AgentParticipant {
   /** Orchestrator that handed this agent its work, when it was delegated. */
   delegatedById?: string;
   handle: string;
-  /** Harness display name ("Claude Code"); absent for orchestrators. */
+  /** Harness display name ("Claude Agent"); absent for orchestrators. */
   harness?: string;
   /** Orchestrator tile icon (specialists); the lead uses the app logo. */
   icon?: OrchestratorIcon;

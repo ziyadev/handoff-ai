@@ -74,7 +74,7 @@ export const IntegrationCard = ({
               className="outline-none after:absolute after:inset-0 after:rounded-xl"
               resetScroll={false}
               search={{ mcp: integration.id }}
-              to="/mcps"
+              to="/settings/mcps"
             >
               {integration.name}
             </Link>
@@ -110,7 +110,7 @@ export const IntegrationCard = ({
               )}
               resetScroll={false}
               search={{ mcp: integration.id, connect: true }}
-              to="/mcps"
+              to="/settings/mcps"
             >
               <Icon className="size-3.5" icon={Add01Icon} />
             </Link>

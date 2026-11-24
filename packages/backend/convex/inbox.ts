@@ -244,6 +244,10 @@ const connectionDetail = async (
     harnessId: session?.harnessId ?? "",
     reason: session?.error ?? row.preview,
     ...(session ? { sessionAgentKey: session.agentKey } : {}),
+    ...(session?.errorCode ? { errorCode: session.errorCode } : {}),
+    ...(session?.limitResetsAt === undefined
+      ? {}
+      : { resetsAt: session.limitResetsAt }),
   };
 };
 
@@ -354,6 +358,13 @@ const detailOf = async (
   }
   if (row.kind === "connection") {
     return await connectionDetail(ctx, row);
+  }
+  if (row.kind === "request") {
+    return {
+      kind: "request",
+      question: row.title,
+      open: row.resolvedAt === undefined,
+    };
   }
   return await activityDetailOf(ctx, row, members);
 };
@@ -489,6 +500,7 @@ export const counts = query({
       assignment: 0,
       connection: 0,
       routine: 0,
+      request: 0,
     };
     const actor = await threadReader(ctx);
     if (!actor) {

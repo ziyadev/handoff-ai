@@ -90,7 +90,7 @@ export const HARNESS_MODELS: Record<LiveHarnessId, readonly HarnessModel[]> = {
 };
 
 const HARNESS_LABELS: Record<string, string> = {
-  "claude-code": "Claude Code",
+  "claude-code": "Claude Agent",
   "github-copilot": "GitHub Copilot",
   cursor: "Cursor",
   codex: "Codex",
@@ -125,7 +125,7 @@ export const cliModelFor = (
 export const harnessModelLabel = (harnessId: string, modelId: string): string =>
   findModel(harnessId, modelId)?.name ?? modelId;
 
-/** "Claude Code (Claude Sonnet 5.5)". */
+/** "Claude Agent (Claude Sonnet 5.5)". */
 export const runLabel = (harnessId: string, modelId: string): string =>
   `${harnessLabel(harnessId)} (${harnessModelLabel(harnessId, modelId)})`;
 
@@ -169,7 +169,7 @@ export const summarizeRunError = (
     return `${harness} rejected the model ${run.model}`;
   }
   if (exit && AUTH.test(detail)) {
-    return `${harness} rejected the connected login; reconnect it in Harnesses`;
+    return `${harness} rejected the connected login; reconnect it in Settings > Harnesses`;
   }
   if (exit && RATE_LIMIT.test(detail)) {
     return `${harness} hit a rate or usage limit`;
@@ -179,6 +179,16 @@ export const summarizeRunError = (
   }
   return firstSentence(raw) || `The ${harness} run failed`;
 };
+
+/**
+ * Why a run is blocked by its harness connection. Only the runtime decides
+ * this (its `failed` callback's `errorCode`, runProtocol.ts): the backend
+ * never reads it from error text, which git / gh / transient rate limits
+ * would misfire on.
+ */
+export type RunErrorClass =
+  | { code: "needs_reconnect" }
+  | { code: "usage_limit"; resetsAt?: number };
 
 /** The `--model` a run used: its CLI name, or the stored id for old rows. */
 export const runCliModel = (run: {

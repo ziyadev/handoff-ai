@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { turnShowsAtStart } from "./orchestratorLive";
+import { rateLimiter } from "./ratelimits";
 import { findAgent, setAgentStatus, threadAgents } from "./threadCore";
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
@@ -44,11 +45,16 @@ import { lastTypedAt, TYPING_FRESH_MS } from "./threadPresence";
 // a visible move: its first live write (threadOps.setLive `visible`) calls
 // `markTurnVisible`. A turn that only waits shows nothing.
 //
-// A thread parked in Backlog starts no turns: its events (worker reports,
-// human messages, CI...) are queued and read once it leaves Backlog
-// (`startParkedTurns`; the lead also gets the status wake). A turn already
-// running when it was parked finishes, and can't start work again
-// (threadOps refuses delegate / message_worker / hand_off while parked).
+// A thread parked in Backlog starts no work. Its events (worker reports, CI,
+// signals, approvals, specialists' queues) are queued and read once it leaves
+// Backlog (`startParkedTurns`; the lead also gets the status wake). Only a
+// person's message to the lead (PARKED_TURN_KINDS) starts a "parked turn": a
+// planning conversation with a restricted toolset (orchestratorParked.ts,
+// enforced in orchestratorAgent.ts), limited per thread (`parkedTurn` rate
+// limit). That turn reads only the human messages; everything else stays
+// queued. A turn already running when it was parked finishes, and can't
+// start work again (threadOps refuses delegate / message_worker / hand_off
+// while parked).
 
 const TEXT_MAX = 2000;
 const THINKING = "Thinking";
@@ -60,6 +66,10 @@ const HELD_KINDS: ReadonlySet<string> = new Set(["human-message"]);
 export const HUMAN_WAKE_DEBOUNCE_MS = 1500;
 /** Longest hold after the first held message, typing or not. */
 export const HOLD_MAX_MS = 30_000;
+/** Event kinds that start a lead turn on a thread parked in Backlog. */
+export const PARKED_TURN_KINDS: ReadonlySet<string> = new Set([
+  "human-message",
+]);
 
 /** The queue a turn belongs to: the lead (no agent) or a specialist agent. */
 interface TurnOwner {
@@ -112,6 +122,101 @@ const loadOwner = async (
 
 const ownerKey = (owner: TurnOwner) => owner.specialist?.key;
 
+/**
+ * The events that may start a turn: all of them, except on a thread parked
+ * in Backlog, where only a person's message to the lead does (a parked
+ * turn); a specialist's queue waits for the thread to leave Backlog.
+ */
+const startable = <Event extends { kind: string }>(
+  owner: TurnOwner,
+  events: readonly Event[]
+): readonly Event[] => {
+  if (!isParkedThread(owner.thread)) {
+    return events;
+  }
+  if (owner.specialist) {
+    return [];
+  }
+  return events.filter((event) => PARKED_TURN_KINDS.has(event.kind));
+};
+
+/** Fallback wait when the limiter gives no retry time. */
+const PARKED_RETRY_FALLBACK_MS = 60_000;
+
+/**
+ * When a parked turn may start: now (null), or the time to retry (the
+ * `parkedTurn` limit, per thread). `consume` takes the token when allowed;
+ * otherwise it only checks.
+ */
+const parkedTurnRetryAt = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  now: number,
+  consume: boolean
+): Promise<number | null> => {
+  if (!isParkedThread(owner.thread) || owner.specialist) {
+    return null;
+  }
+  const key = { key: owner.thread._id };
+  const status = consume
+    ? await rateLimiter.limit(ctx, "parkedTurn", key)
+    : await rateLimiter.check(ctx, "parkedTurn", key);
+  return status.ok
+    ? null
+    : now + (status.retryAfter ?? PARKED_RETRY_FALLBACK_MS);
+};
+
+/**
+ * A parked thread's lead events that start a turn (PARKED_TURN_KINDS),
+ * oldest first, read by kind so any number of queued worker reports or CI
+ * events can't hide them.
+ */
+export const parkedTurnEventsQuery = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  limit: number
+): Promise<Doc<"orchestratorEvents">[]> => {
+  const byKind = await Promise.all(
+    [...PARKED_TURN_KINDS].map((kind) =>
+      ctx.db
+        .query("orchestratorEvents")
+        .withIndex(
+          "by_threadId_and_agentKey_and_kind_and_consumedAt_and_at",
+          (q) =>
+            q
+              .eq("threadId", threadId)
+              .eq("agentKey", undefined)
+              .eq("kind", kind)
+              .eq("consumedAt", undefined)
+        )
+        .take(limit)
+    )
+  );
+  return byKind
+    .flat()
+    .sort((a, b) => a.at - b.at)
+    .slice(0, limit);
+};
+
+/** `startable` over the whole queue (`pending` = its oldest events). */
+const startableEvents = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  pending: readonly Doc<"orchestratorEvents">[]
+): Promise<readonly Doc<"orchestratorEvents">[]> => {
+  if (!isParkedThread(owner.thread)) {
+    return pending;
+  }
+  if (owner.specialist) {
+    return [];
+  }
+  return await parkedTurnEventsQuery(
+    ctx,
+    owner.thread._id,
+    MAX_PENDING_EVENTS + 1
+  );
+};
+
 const writeState = async (
   ctx: MutationCtx,
   owner: TurnOwner,
@@ -140,16 +245,6 @@ export const pendingEventsQuery = (
         .eq("consumedAt", undefined)
     )
     .take(limit);
-
-const pendingCount = async (ctx: MutationCtx, owner: TurnOwner) =>
-  (
-    await pendingEventsQuery(
-      ctx,
-      owner.thread._id,
-      ownerKey(owner),
-      MAX_PENDING_EVENTS + 1
-    )
-  ).length;
 
 /**
  * A turn made its first visible move (or starts visible): the orchestrator
@@ -371,6 +466,54 @@ const nextHoldCheck = async (
 };
 
 /**
+ * Too many parked turns this hour: the messages stay queued, held until the
+ * limiter's retry time (`releaseHold` then tries again). A retry already
+ * scheduled (the stored hold isn't due yet) is kept instead of stacking
+ * another check.
+ */
+const holdForLimit = async (
+  ctx: MutationCtx,
+  owner: TurnOwner,
+  state: OrchestratorState,
+  input: { now: number; pendingWakes: number; retryAt: number }
+) => {
+  const { now, pendingWakes, retryAt } = input;
+  const { turnStartedAt: _startedAt, ...rest } = state;
+  const stored = owner.state;
+  const scheduled =
+    !stored.running &&
+    stored.heldSeq !== undefined &&
+    stored.heldSince !== undefined &&
+    stored.heldUntil !== undefined &&
+    stored.heldUntil > now;
+  if (scheduled) {
+    await writeState(ctx, owner, {
+      ...rest,
+      running: false,
+      pendingWakes,
+      heldSince: stored.heldSince,
+      heldUntil: stored.heldUntil,
+      heldSeq: stored.heldSeq,
+    });
+    return;
+  }
+  const heldSeq = (state.heldSeq ?? 0) + 1;
+  await writeState(ctx, owner, {
+    ...rest,
+    running: false,
+    pendingWakes,
+    heldSince: state.heldSince ?? now,
+    heldUntil: retryAt,
+    heldSeq,
+  });
+  await ctx.scheduler.runAfter(
+    Math.max(0, retryAt - now),
+    internal.orchestratorWake.releaseHold,
+    { threadId: owner.thread._id, heldSeq }
+  );
+};
+
+/**
  * Starts a turn for the queued events, unless they are all held human
  * messages whose hold isn't over: then the orchestrator stays (or goes) idle
  * and `releaseHold` checks again at `heldUntil`. "idle" = nothing queued
@@ -392,16 +535,39 @@ const startOrHold = async (
   if (pending.length === 0) {
     return "idle";
   }
-  if (isParkedThread(owner.thread)) {
+  const ready = await startableEvents(ctx, owner, pending);
+  if (ready.length === 0) {
     // Parked: the events wait for the thread to leave Backlog.
     await writeState(ctx, owner, parkedState(state, pending.length));
     return "held";
   }
-  const urgent = pending.some((event) => !HELD_KINDS.has(event.kind));
+  // Limited: no debounce either, the messages wait for the retry check
+  // (one per limit window, holdForLimit).
+  const limitedUntil = await parkedTurnRetryAt(ctx, owner, now, false);
+  if (limitedUntil !== null) {
+    await holdForLimit(ctx, owner, state, {
+      now,
+      retryAt: limitedUntil,
+      pendingWakes: pending.length,
+    });
+    return "held";
+  }
+  // On a parked thread only the human messages count: a queued worker
+  // report doesn't skip their debounce.
+  const urgent = ready.some((event) => !HELD_KINDS.has(event.kind));
   const checkAt = urgent
     ? null
     : await nextHoldCheck(ctx, owner.thread._id, state, now);
   if (checkAt === null) {
+    const retryAt = await parkedTurnRetryAt(ctx, owner, now, true);
+    if (retryAt !== null) {
+      await holdForLimit(ctx, owner, state, {
+        now,
+        retryAt,
+        pendingWakes: pending.length,
+      });
+      return "held";
+    }
     await startTurn(ctx, { ...owner, state }, pending.length);
     return "started";
   }
@@ -482,9 +648,18 @@ export const wakeOrchestrator = async (
     await writeState(ctx, owner, state);
     return eventId;
   }
-  if (isParkedThread(owner.thread)) {
-    // Parked in Backlog: queued until the thread leaves it.
-    await writeState(ctx, owner, parkedState(owner.state, pendingWakes));
+  if (startable(owner, [input]).length === 0) {
+    // Parked in Backlog: queued until the thread leaves it. A person's
+    // message already held for a parked turn keeps its hold.
+    const keepHold =
+      owner.state.heldSince !== undefined && !owner.state.running;
+    await writeState(
+      ctx,
+      owner,
+      keepHold
+        ? { ...owner.state, pendingWakes }
+        : parkedState(owner.state, pendingWakes)
+    );
     return eventId;
   }
   if (held && !owner.state.running) {
@@ -575,12 +750,15 @@ export const endTurn = async (
   if (!owner.state.running) {
     return "idle";
   }
-  const next = await startOrHold(
-    ctx,
-    owner,
-    { ...owner.state, lastTurnAt: now },
-    now
-  );
+  // A parked turn (the lead answering in Backlog) isn't the thread's work
+  // starting: `lastTurnAt` stays unset on a thread that never started
+  // (threads.ts neverStarted).
+  const lastTurnAt =
+    isParkedThread(owner.thread) && !owner.specialist
+      ? owner.state.lastTurnAt
+      : now;
+  const ended = lastTurnAt === undefined ? {} : { lastTurnAt };
+  const next = await startOrHold(ctx, owner, { ...owner.state, ...ended }, now);
   if (next === "started") {
     return "rescheduled";
   }
@@ -593,7 +771,7 @@ export const endTurn = async (
   await writeState(ctx, owner, {
     running: false,
     pendingWakes: 0,
-    lastTurnAt: now,
+    ...ended,
     turnSeq,
     // Kept so an older releaseHold check stays a no-op.
     ...(owner.state.heldSeq === undefined
@@ -624,14 +802,20 @@ export const recover = internalMutation({
     console.warn(
       `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} on ${threadId} never finished; recovering`
     );
-    const remaining = await pendingCount(ctx, owner);
-    if (remaining > 0 && !isParkedThread(owner.thread)) {
+    const pending = await pendingEventsQuery(
+      ctx,
+      owner.thread._id,
+      ownerKey(owner),
+      MAX_PENDING_EVENTS + 1
+    );
+    const remaining = pending.length;
+    if ((await startableEvents(ctx, owner, pending)).length > 0) {
       await clearLive(ctx, owner);
       await startTurn(ctx, owner, remaining);
       return null;
     }
-    // Nothing left, or parked: any remaining events wait for the thread to
-    // leave Backlog.
+    // Nothing left, or parked with nothing a parked turn reads: any
+    // remaining events wait for the thread to leave Backlog.
     await writeState(ctx, owner, parkedState(owner.state, remaining));
     await settle(ctx, owner);
     return null;

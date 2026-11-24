@@ -15,6 +15,7 @@ function MyThreadsPage() {
       actions={<NewThreadButton />}
       subtitle="Threads assigned to you, you are involved in, or opened."
       title="My threads"
+      wide
     >
       <MyThreadsView />
     </AppPage>

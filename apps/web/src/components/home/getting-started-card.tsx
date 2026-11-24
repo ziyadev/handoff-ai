@@ -164,7 +164,7 @@ export const GettingStartedCard = ({
       </CardHeader>
       <ul className="flex flex-col">
         <StepRow
-          action={<LinkAction label="Connect" to="/harnesses" />}
+          action={<LinkAction label="Connect" to="/settings/harnesses" />}
           done={steps.harnessConnected}
           hint="Claude, Copilot, Cursor or OpenCode runs your worker agents"
           logos={
@@ -178,7 +178,7 @@ export const GettingStartedCard = ({
           title="Connect a harness"
         />
         <StepRow
-          action={<LinkAction label="Connect" to="/mcps" />}
+          action={<LinkAction label="Connect" to="/settings/mcps" />}
           done={steps.mcpConnected}
           hint="Give agents tools like Sentry, PostHog and Linear"
           logos={

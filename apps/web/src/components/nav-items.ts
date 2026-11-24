@@ -14,7 +14,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import type { ComponentType } from "react";
 import { toast } from "sonner";
-import { LogoMark } from "#/components/brand/logo.tsx";
+import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 
 /** Settings sub-pages (DESIGN.md 10.2). */
@@ -27,7 +27,12 @@ export type SettingsPath =
   | "/settings/members"
   | "/settings/permissions"
   | "/settings/api-tokens"
-  | "/settings/mcp-server";
+  | "/settings/mcp-server"
+  | "/settings/harnesses"
+  | "/settings/repositories"
+  | "/settings/orchestrators"
+  | "/settings/agent-roles"
+  | "/settings/mcps";
 
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
@@ -38,9 +43,7 @@ export type AppPath =
   | "/signals"
   | "/routines"
   | "/sessions"
-  | "/repositories"
   | "/agents"
-  | "/harnesses"
   | "/mcps"
   | "/orchestrators"
   | "/settings"
@@ -79,15 +82,34 @@ export const workspaceNav: NavItem[] = [
   },
 ];
 
-export const configureNav: NavItem[] = [
-  { label: "Agent roles", icon: BotIcon, to: "/agents", goKey: "g" },
-  { label: "Harnesses", icon: ChipIcon, to: "/harnesses", goKey: "h" },
-  { label: "MCPs", icon: Plug01Icon, to: "/mcps", goKey: "n" },
-  { label: "Orchestrators", icon: LogoMark, to: "/orchestrators", goKey: "o" },
+/**
+ * Pages that live in Settings (Agents and Connections groups) but keep their `G` chord
+ * and command-palette entry, since they're visited often during setup.
+ */
+export const settingsShortcutNav: NavItem[] = [
+  {
+    label: "Agent roles",
+    icon: BotIcon,
+    to: "/settings/agent-roles",
+    goKey: "g",
+  },
+  { label: "MCPs", icon: Plug01Icon, to: "/settings/mcps", goKey: "n" },
+  {
+    label: "Orchestrators",
+    icon: LeadMark,
+    to: "/settings/orchestrators",
+    goKey: "o",
+  },
+  {
+    label: "Harnesses",
+    icon: ChipIcon,
+    to: "/settings/harnesses",
+    goKey: "h",
+  },
   {
     label: "Repositories",
     icon: FolderGitIcon,
-    to: "/repositories",
+    to: "/settings/repositories",
     goKey: "r",
   },
 ];
@@ -103,7 +125,7 @@ export const settingsNav: NavItem = {
 export const goTargets: NavItem[] = [
   ...primaryNav,
   ...workspaceNav,
-  ...configureNav,
+  ...settingsShortcutNav,
   settingsNav,
 ];
 
@@ -116,9 +138,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/signals": "Signals",
   "/routines": "Routines",
   "/sessions": "Sessions",
-  "/repositories": "Repositories",
   "/agents": "Agent roles",
-  "/harnesses": "Harnesses",
   "/mcps": "MCPs",
   "/orchestrators": "Orchestrators",
   "/settings": "Settings",
@@ -131,6 +151,11 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/permissions": "Permissions",
   "/settings/api-tokens": "API tokens",
   "/settings/mcp-server": "MCP server",
+  "/settings/harnesses": "Harnesses",
+  "/settings/repositories": "Repositories",
+  "/settings/orchestrators": "Orchestrators",
+  "/settings/agent-roles": "Agent roles",
+  "/settings/mcps": "MCPs",
 };
 
 /** Placeholder action for things that don't exist yet. */

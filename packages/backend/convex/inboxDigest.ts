@@ -35,6 +35,7 @@ const KIND_LABEL: Record<InboxKind, string> = {
   assignment: "Assigned",
   connection: "Connect",
   routine: "Routine",
+  request: "Needs your input",
 };
 
 /** Workspaces the user is currently a member of. */

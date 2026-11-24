@@ -25,13 +25,26 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "var(--popover)",
-          "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
+          "--normal-bg": "var(--foreground)",
+          "--normal-text": "var(--fg-inv)",
+          "--normal-border": "transparent",
+          "--border-radius": "var(--radius-lg)",
         } as React.CSSProperties
       }
       theme={theme}
+      toastOptions={{
+        classNames: {
+          toast: "min-h-10! gap-2! px-3! py-2! text-sm! font-sans! shadow-pop!",
+          title: "text-fg-inv! font-medium!",
+          description: "text-fg-inv/70!",
+          actionButton:
+            "rounded-md! bg-fg-inv/15! text-fg-inv! text-xs! font-medium!",
+          cancelButton:
+            "rounded-md! bg-transparent! text-fg-inv/70! text-xs! font-medium!",
+          closeButton:
+            "bg-foreground! text-fg-inv! border-fg-inv/20! hover:bg-surface-3! hover:text-foreground!",
+        },
+      }}
       {...props}
     />
   );

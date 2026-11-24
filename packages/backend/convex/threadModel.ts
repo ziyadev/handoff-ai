@@ -278,9 +278,10 @@ export const threadFields = {
   closedAt: v.optional(v.number()),
   /**
    * The last member who drove the thread (created it, posted, approved,
-   * moved it out of Backlog, resumed / took over a session, "Run on my
-   * connection"). New sessions run on this person's harness connection
-   * (docs/plans/team-launch.md 1.2). Unset = nobody yet (signal threads).
+   * moved it out of Backlog, resumed / took over a session). New sessions
+   * record them as their requester (attribution and inbox recipients; every
+   * run uses the workspace's harness connection). Unset = nobody yet
+   * (signal threads).
    */
   actingUserId: v.optional(v.string()),
   /** The one person who owns the thread (threadAssign.ts); unset = unassigned. */
@@ -936,22 +937,31 @@ export const sessionDriverValidator = v.union(
 export type SessionDriver = Infer<typeof sessionDriverValidator>;
 
 /**
- * Run-as id of the workspace's own harness key (harnessConnections row with
- * `userId: "workspace"`, vault name `${orgId}:workspace`).
+ * The one identity every worker run uses: the workspace's harness
+ * connection (harnessConnections row with `userId: "workspace"`,
+ * `scope: "workspace"`; runtime vault `${orgId}:workspace`).
  */
 export const WORKSPACE_RUN_AS = "workspace";
 
 /**
- * Structured session failure reasons. `needs_connection`: the requester has
- * no working harness connection and the workspace has no key, so the run
- * never started (not counted as a repeated failure).
+ * Structured session failure reasons (blocked runs; not counted as repeated
+ * failures and no `failure` inbox rows):
+ * - `needs_connection`: the workspace has no usable connection for the
+ *   harness, so the run never started (or stopped mid-way).
+ * - `needs_reconnect`: the harness rejected the workspace login.
+ * - `usage_limit`: the connected plan hit its usage limit
+ *   (`sessions.limitResetsAt` when the reset time is known).
  */
-export const sessionErrorCodeValidator = v.literal("needs_connection");
+export const sessionErrorCodeValidator = v.union(
+  v.literal("needs_connection"),
+  v.literal("needs_reconnect"),
+  v.literal("usage_limit")
+);
 export type SessionErrorCode = Infer<typeof sessionErrorCodeValidator>;
 
-/** The session was blocked for want of a harness connection. */
+/** The session was blocked by its harness connection (any structured code). */
 export const isBlockedSession = (session: { errorCode?: SessionErrorCode }) =>
-  session.errorCode === "needs_connection";
+  session.errorCode !== undefined;
 
 export const sessionFields = {
   organizationId: v.string(),
@@ -969,14 +979,17 @@ export const sessionFields = {
   state: sessionStateValidator,
   driver: sessionDriverValidator,
   /**
-   * Whose harness login (runtime UserVault) the run uses: a member's user
-   * id, or WORKSPACE_RUN_AS for the workspace key. Chosen once per session.
+   * The runtime identity the run was claimed for: WORKSPACE_RUN_AS (older
+   * sessions may hold a member's user id from before the workspace
+   * connection; the migration re-points live ones). Set when the run starts.
    */
   runAsUserId: v.optional(v.string()),
   /** `threads.actingUserId` when the session was created (the requester). */
   requestedByUserId: v.optional(v.string()),
-  /** Why it failed, when the reason is structured (`needs_connection`). */
+  /** Why it failed, when the reason is structured (see SessionErrorCode). */
   errorCode: v.optional(sessionErrorCodeValidator),
+  /** `usage_limit` only: when the plan's limit resets (ms), when known. */
+  limitResetsAt: v.optional(v.number()),
   runnerName: v.optional(v.string()),
   cliSessionId: v.optional(v.string()),
   costUsd: v.number(),

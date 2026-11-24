@@ -105,7 +105,6 @@ const toWorkerRuns = (runs: readonly SessionView[]): WorkerRun[] =>
           ? sessionControl(run.state)
           : undefined,
       remote: { ...remoteTargetOf(run), superseded: !latest },
-      runAs: run.runAs,
     };
   });
 
@@ -176,7 +175,6 @@ const toSessionData = (
       runOption(item, index, item._id === session?._id)
     ),
     driver,
-    runAs: session?.runAs,
   };
 };
 

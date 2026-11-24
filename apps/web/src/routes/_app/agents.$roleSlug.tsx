@@ -35,7 +35,7 @@ import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 // An agent role's teammate page (docs/plans/multica-learnings.md 1.3): what
 // it is working on now, what it finished, and how it does over 7 / 30 days.
-// "Edit role" opens the same role sheet as /agents?role=<slug>.
+// "Edit role" opens the same role sheet as /settings/agent-roles?role=<slug>.
 export const Route = createFileRoute("/_app/agents/$roleSlug")({
   loader: async ({ context, params }) => {
     const [roles] = await Promise.all([
@@ -180,7 +180,7 @@ function RoleTeammatePage() {
         title="Agent role not found"
       >
         <Button asChild size="sm" variant="secondary">
-          <Link to="/agents">Back to agent roles</Link>
+          <Link to="/settings/agent-roles">Back to agent roles</Link>
         </Button>
       </EmptyState>
     );

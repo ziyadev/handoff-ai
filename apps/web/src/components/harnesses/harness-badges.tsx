@@ -98,7 +98,7 @@ export const HarnessStatusBadge = ({
   if (status === "coming-soon") {
     return <Badge variant="violet">Coming soon</Badge>;
   }
-  return <Badge>Available</Badge>;
+  return <Badge>Not connected</Badge>;
 };
 
 const runtimeIcon: Record<HarnessRuntime, AppIcon> = {

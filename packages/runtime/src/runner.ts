@@ -67,7 +67,7 @@ export class TaskRunner extends DurableObject<Env> {
   }
 
   /** `POST /run/suspend`: returns at once; snapshots and frees the container in the background. */
-  runSuspend(input: RunSuspendInput): Result<{ suspended: boolean }> {
+  runSuspend(input: RunSuspendInput): Promise<Result<{ suspended: boolean }>> {
     return this.session.suspend(input);
   }
 

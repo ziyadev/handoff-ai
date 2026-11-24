@@ -52,7 +52,7 @@ export const accentSwatch: Record<
   Exclude<Accent, "theme">,
   { dark: string; light: string }
 > = {
-  indigo: { light: "oklch(0.49 0.17 268)", dark: "oklch(0.7 0.14 272)" },
+  indigo: { light: "oklch(0.53 0.188 273)", dark: "oklch(0.714 0.13 277)" },
   blue: { light: "oklch(0.54 0.15 258)", dark: "oklch(0.73 0.12 256)" },
   violet: { light: "oklch(0.53 0.17 295)", dark: "oklch(0.73 0.14 296)" },
   teal: { light: "oklch(0.5 0.09 190)", dark: "oklch(0.76 0.1 187)" },

@@ -33,6 +33,7 @@ import {
   requireThreadWriter,
   threadReader,
 } from "./threadAccess";
+import { answerHumanRequests, settleAttention } from "./threadAttention";
 import type { MemberInfo } from "./threadCore";
 import {
   addHumanUser,
@@ -786,12 +787,14 @@ interface WakeTarget {
  * the orchestrator that owns each one (the specialist that delegated to it
  * while not recalled, else the lead) wakes with the message and decides
  * (message_worker, delegate, or answer itself). Mentioned specialists wake
- * on their own; the lead also wakes when it's mentioned or nobody is.
+ * on their own; the lead also wakes when it's mentioned or nobody is. Every
+ * orchestrator whose request_human the message answers (`askers`) wakes too.
  */
 const wakeTargets = (
   thread: Doc<"threads">,
   agents: readonly Doc<"threadAgents">[],
-  handles: readonly string[]
+  handles: readonly string[],
+  askers: readonly string[] = []
 ): WakeTarget[] => {
   const mentioned = agents.filter((agent) => handles.includes(agent.key));
   const byKey = new Map(agents.map((agent) => [agent.key, agent]));
@@ -818,6 +821,15 @@ const wakeTargets = (
     } else {
       add(undefined);
     }
+  }
+  // Orchestrators whose request for input this reply answered (request_human).
+  for (const key of askers) {
+    const asker = byKey.get(key);
+    add(
+      isSpecialistAgent(asker, thread) && asker.status !== "paused"
+        ? asker.key
+        : undefined
+    );
   }
   const mentionsOnlyHumans = handles.length > 0 && mentioned.length === 0;
   if (targets.size === 0 && !mentionsOnlyHumans) {
@@ -865,9 +877,11 @@ const noteHumans = async (
  * A human message. It wakes the orchestrators it concerns (wakeTargets):
  * a mentioned worker's owner gets it and decides whether to pass it on
  * (message_worker posts the `routed` event then). On a thread parked in
- * Backlog the message is recorded and queued for them, but nobody wakes
- * until the thread leaves Backlog (`wokeOrchestrator` false). `forwardedTo`
- * stays empty (kept for older clients).
+ * Backlog only the lead wakes, for a parked turn (a planning conversation
+ * with a restricted toolset, orchestratorParked.ts); a specialist's copy is
+ * queued until the thread leaves Backlog (`wokeOrchestrator` false when
+ * only specialists were addressed). `forwardedTo` stays empty (kept for
+ * older clients).
  */
 export const sendMessage = mutation({
   args: {
@@ -908,8 +922,11 @@ export const sendMessage = mutation({
     await clearTyping(ctx, thread._id, actor.userId);
     const handles = parseMentions(text);
     await noteHumans(ctx, thread, actor.userId, handles);
+    // A person replied: the agents' open requests for input are answered,
+    // and each agent that asked wakes with the reply.
+    const askers = await answerHumanRequests(ctx, thread._id);
     const agents = await threadAgents(ctx, thread._id);
-    const targets = wakeTargets(thread, agents, handles);
+    const targets = wakeTargets(thread, agents, handles, askers);
     if (targets.length > 0) {
       const members = await workspaceMembers(
         ctx,
@@ -937,8 +954,12 @@ export const sendMessage = mutation({
       activityId,
       // Workers are no longer messaged directly; their orchestrator decides.
       forwardedTo: [],
-      // Parked: queued, read when the thread leaves Backlog.
-      wokeOrchestrator: targets.length > 0 && !isParkedThread(thread),
+      // Parked: the lead answers in a parked turn; specialists' messages
+      // are queued until the thread leaves Backlog.
+      wokeOrchestrator:
+        targets.length > 0 &&
+        (!isParkedThread(thread) ||
+          targets.some((target) => target.agentKey === undefined)),
     };
   },
 });
@@ -1041,7 +1062,8 @@ const answerApproval = async (
       row.state === "pending"
   );
   if (!stillPending) {
-    await ctx.db.patch("threads", thread._id, { attention: "none" });
+    // Still needs-you while a request for input is open or over budget.
+    await settleAttention(ctx, thread._id);
   }
   const asker = await ctx.db
     .query("threadAgents")
@@ -1109,21 +1131,52 @@ export const devResolveApproval = internalMutation({
   },
 });
 
-/**
- * Whether no orchestrator of the thread ever ran a turn (it was created in
- * backlog and hasn't been started). Wake events are kept until the thread
- * is deleted, so any consumed event means it started; events queued while
- * it was parked (a person's message) are still unconsumed.
- */
-const neverStarted = async (ctx: MutationCtx, thread: Doc<"threads">) =>
-  thread.orchestrator.lastTurnAt === undefined &&
-  !thread.orchestrator.running &&
-  (await ctx.db
+/** The thread's first lead event of `kind` (consumed only, or any). */
+const firstLeadEvent = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  kind: string,
+  consumedOnly: boolean
+) =>
+  await ctx.db
     .query("orchestratorEvents")
-    .withIndex("by_threadId_and_consumedAt_and_at", (q) =>
-      q.eq("threadId", thread._id).gte("consumedAt", 0)
+    .withIndex(
+      "by_threadId_and_agentKey_and_kind_and_consumedAt_and_at",
+      (q) => {
+        const range = q
+          .eq("threadId", threadId)
+          .eq("agentKey", undefined)
+          .eq("kind", kind);
+        return consumedOnly ? range.gte("consumedAt", 0) : range;
+      }
     )
-    .first()) === null;
+    .first();
+
+/**
+ * Whether the thread's work never started (it was created in backlog and
+ * hasn't left it). People may have talked with the lead meanwhile: a parked
+ * turn (orchestratorWake.ts) leaves `lastTurnAt` unset and only reads human
+ * messages. A real start always queues the lead a `thread-created` wake
+ * (kept until the thread is deleted, consumed or not: e.g. backlog -> todo
+ * -> review before the first turn), or a `signal` wake for a thread a
+ * signal opened (it counts once a turn read it, or when the thread isn't
+ * parked, so its turn is about to read it).
+ */
+const neverStarted = async (ctx: MutationCtx, thread: Doc<"threads">) => {
+  if (thread.orchestrator.lastTurnAt !== undefined) {
+    return false;
+  }
+  if (await firstLeadEvent(ctx, thread._id, "thread-created", false)) {
+    return false;
+  }
+  const signal = await firstLeadEvent(
+    ctx,
+    thread._id,
+    "signal",
+    isParkedThread(thread)
+  );
+  return signal === null;
+};
 
 /**
  * The first-turn wake of a thread that was parked from the start: like
@@ -1152,7 +1205,7 @@ const firstWake = async (
   const key = threadKey(thread.number);
   return {
     kind: "thread-created",
-    text: `${authorName} moved ${key} "${thread.title}" out of Backlog to ${label}: pick it up (the brief is in the thread).${attachmentNote(attached)}`,
+    text: `${authorName} moved ${key} "${thread.title}" out of Backlog to ${label}: pick it up (the brief and anything discussed while it was parked are in the thread).${attachmentNote(attached)}`,
     payload: {
       userId,
       ...(brief && attached.length > 0 ? { activityId: brief._id } : {}),
@@ -1343,8 +1396,8 @@ const withdrawApprovalsForBypass = async (
   }
   const stillPending = pending.filter((row) => !withdrawnByBypass(row));
   const overBudget = thread.costUsd >= thread.budgetLimitUsd;
-  if (stillPending.length === 0 && !overBudget) {
-    await ctx.db.patch("threads", thread._id, { attention: "none" });
+  if (stillPending.length === 0) {
+    await settleAttention(ctx, thread._id);
   }
   const noTurn = CLOSED_THREAD_STATUSES.has(thread.status) || overBudget;
   const members = noTurn ? [] : await workspaceMembers(ctx, by.organizationId);

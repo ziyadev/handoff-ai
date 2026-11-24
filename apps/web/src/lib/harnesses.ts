@@ -11,6 +11,7 @@ import type {
   AuthMethodKind,
   HarnessClient,
   HarnessConnection,
+  HarnessConnector,
   HarnessDefinition,
   HarnessErrorCode,
   HarnessHealth,
@@ -31,7 +32,7 @@ import { HarnessError, isLiveHarnessId } from "#/lib/harness-types.ts";
 // Static facts (names, auth methods, models, docs) live in harness-catalog.ts,
 // shared types in harness-types.ts.
 
-/** The viewer's harness connections in the active workspace. */
+/** The active workspace's harness connections (one per harness, shared by everyone). */
 export const harnessConnectionsQuery = convexQuery(
   api.harnesses.connections,
   {}
@@ -197,7 +198,7 @@ const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
 });
 
 /**
- * Reconciles the viewer's connections with the runtime Worker once per mount
+ * Reconciles the workspace's connections with the runtime Worker once per mount
  * (Convex throttles re-checks), so a login the runtime lost shows as
  * "Authorization expired" instead of "Connected". Best effort.
  */
@@ -301,6 +302,7 @@ interface ConnectionRow {
   accountEmail?: string;
   accountLabel?: string;
   connectedAt: number;
+  connectedBy: HarnessConnector | null;
   defaultModelId?: string;
   harnessId: string;
   health: "ok" | "degraded" | "failing";
@@ -337,6 +339,7 @@ const toConnection = (
     plan: row.plan,
   },
   connectedAt: row.connectedAt,
+  connectedBy: row.connectedBy,
   lastCheckedAt: row.lastCheckedAt,
   health: healthOf(row),
   defaultModelId: defaultModelId ?? definition.models[0]?.id,
@@ -357,7 +360,7 @@ const statusOf = (
 
 const EMPTY_ROWS: readonly ConnectionRow[] = [];
 
-/** Every harness in the catalog with the viewer's connection (if any). */
+/** Every harness in the catalog with the workspace's connection (if any). */
 export const useHarnesses = (): HarnessWithConnection[] => {
   const { data } = useQuery(harnessConnectionsQuery);
   const rows: readonly ConnectionRow[] = data ?? EMPTY_ROWS;

@@ -16,7 +16,7 @@ const RoleRow = ({ role }: { role: AgentRoleView }) => (
     <Link
       className="group hover:bg-surface-2 focus-visible:bg-surface-2 flex items-center gap-3 px-3.5 py-2.5 transition-colors outline-none hover:[--pip-ring:var(--surface-2)] focus-visible:[--pip-ring:var(--surface-2)]"
       search={{ role: role.slug }}
-      to="/agents"
+      to="/settings/agent-roles"
     >
       <TeamRoleAvatar role={role} size={28} />
       <div className="min-w-0 flex-1">
@@ -64,7 +64,7 @@ export const TeamSettings = ({
       <Link
         className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
         search={{ role: NEW_ROLE_ID, owner: orchestratorSlug }}
-        to="/agents"
+        to="/settings/agent-roles"
       >
         <Icon aria-hidden="true" className="size-3.5" icon={Add01Icon} />
         Add role

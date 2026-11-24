@@ -5,6 +5,7 @@ import { ROLE_TOOLS } from "./roles";
 import { RULE_TOOLS } from "./rules";
 import { SOURCE_TOOLS } from "./signalSources";
 import { SIGNAL_TOOLS } from "./signals";
+import { THREAD_PLANNING_TOOLS } from "./threadPlanning";
 import { THREAD_TOOLS } from "./threads";
 import type { AnyHandoffTool } from "./types";
 import { WORKER_TOOLS } from "./worker";
@@ -31,6 +32,7 @@ export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
   ...SOURCE_TOOLS,
   ...SIGNAL_TOOLS,
   ...THREAD_TOOLS,
+  ...THREAD_PLANNING_TOOLS,
   ...SESSION_TOOLS,
   ...HARNESS_TOOLS,
   ...MCP_TOOLS,
@@ -94,8 +96,6 @@ const GITHUB_UI = "GitHub App install flow: runs in the GitHub UI.";
 const PER_USER = "Per-user UI state, not workspace configuration.";
 const ROUTINES_UI =
   "Routines run on their owner's Claude subscription: people create and drive them from the Routines page (UI-only in v1).";
-const SCHEDULED_START_UI =
-  "A thread's scheduled start is set by people from the thread or the new-thread dialog (UI-only in v1).";
 
 /**
  * Admin public mutations/actions that deliberately have no tool, with the
@@ -117,20 +117,10 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "harnesses:startLogin": SECRET,
   "harnesses:submitClaudeCode": SECRET,
   "harnesses:cancelLogin": SECRET,
-  "harnesses:connectWorkspaceKey": SECRET,
-  "harnesses:removeWorkspaceKey": CASCADE,
-  "harnesses:setWorkspaceKeyPreferred":
-    "Changes which workspace key runs use (billing); set from Settings > Harnesses.",
-  "harnesses:testWorkspaceKey":
-    "Sends a real prompt on the workspace key (costs money); run it from Settings > Harnesses.",
-  "sessions:runOnMyConnection": HUMAN_LOOP,
   "harnesses:testConnection":
-    "Sends a real prompt on a member's own harness plan; run it from Settings > Harnesses.",
+    "Sends a real prompt on the workspace's harness plan; run it from Settings > Harnesses.",
   "harnesses:refreshConnections":
-    "Re-checks a member's own harness logins (their plan, their tokens); UI-driven.",
-  "harnesses:refreshRemoteControlLogin":
-    "Re-checks a member's own claude.ai login for Remote Control; UI-driven.",
-  "harnesses:disconnectRemoteControl": CASCADE,
+    "Re-checks the workspace's harness logins with the runtime; UI-driven.",
   "integrations:startAuthorization": SECRET,
   "integrations:cancelAuthRequest": SECRET,
   "integrationTools:refreshTools":
@@ -166,7 +156,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "integrations:disconnect": CASCADE,
   "signalSources:remove": CASCADE,
   "harnesses:disconnect": CASCADE,
-  "harnesses:setDefaultModel": PER_USER,
+  "harnesses:setDefaultModel":
+    "Changes the workspace's default harness model (harness:manage); set from Settings > Harnesses.",
   "githubApp:startInstall": GITHUB_UI,
   "githubApp:addRepositories": GITHUB_UI,
   "githubApp:listAvailable": GITHUB_UI,
@@ -186,8 +177,6 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "routines:takeOver": ROUTINES_UI,
   "routines:remove": ROUTINES_UI,
   "routines:runNow": ROUTINES_UI,
-  "threads:scheduleStart": SCHEDULED_START_UI,
-  "threads:clearScheduledStart": SCHEDULED_START_UI,
 };
 
 /** Member and permission writes go through Better Auth's own endpoints (no Convex function). */

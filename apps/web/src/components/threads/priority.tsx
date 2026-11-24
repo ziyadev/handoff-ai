@@ -171,7 +171,7 @@ interface PriorityPickerProps {
 }
 
 const triggerClass: Record<"pill" | "ghost", string> = {
-  pill: "bg-surface-2 text-fg-2 hover:bg-surface-3 rounded-pill h-5 gap-[5px] border px-[7px] text-xs font-medium",
+  pill: "text-fg-2 hover:bg-surface-2 data-[state=open]:bg-surface-3 h-6.5 gap-[5px] rounded-md border border-transparent bg-transparent px-2 text-sm font-medium",
   ghost:
     "hover:bg-surface-2 data-[state=open]:bg-surface-2 h-6.5 gap-1.5 rounded-md px-[7px] text-sm",
 };

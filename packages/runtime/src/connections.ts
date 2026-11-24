@@ -20,7 +20,7 @@ import type {
   TokenConnect,
   TokenHarnessId,
 } from "./types.ts";
-import { errorMessage, fail, isWorkspaceOwner, ok, userKey } from "./types.ts";
+import { errorMessage, fail, ok, userKey } from "./types.ts";
 
 const vaultOf = (env: Env, owner: Owner) => env.VAULT.getByName(userKey(owner));
 
@@ -88,6 +88,18 @@ export const testConnection = async (
     harnessId === "claude-code"
       ? parseStoredClaude(stored.plaintext)
       : undefined;
+  if (harnessId === "claude-code" && !parsed) {
+    // An API key (refused since subscriptions-only) or junk: never sent.
+    return {
+      ok: false,
+      durationMs: 0,
+      account,
+      error: probeError(
+        "invalid_token",
+        "The stored Claude credential isn't a subscription login."
+      ),
+    };
+  }
   const token = parsed?.kind === "full" ? parsed.accessToken : stored.plaintext;
   const { test } = await runProbe(env, harnessId, token, account);
   return test;
@@ -124,10 +136,8 @@ export const connectWithToken = async (
   harnessId: TokenHarnessId,
   rawToken: string
 ): Promise<Result<TokenConnect>> => {
-  // The workspace identity only takes a Claude API key (tokens.ts).
-  const checked = normalizeToken(harnessId, rawToken, {
-    workspace: isWorkspaceOwner(owner),
-  });
+  // Same rules for every identity: subscription tokens only (tokens.ts).
+  const checked = normalizeToken(harnessId, rawToken);
   if (!checked.ok) {
     return fail(400, "invalid_token", checked.message);
   }

@@ -23,7 +23,6 @@ import {
   RemoteControlPanel,
   useContinueInClaude,
 } from "#/components/sessions/remote-control.tsx";
-import { RunAsLabel } from "#/components/sessions/run-as-label.tsx";
 import {
   DriveComposer,
   IdleFooter,
@@ -412,7 +411,6 @@ const SessionHeader = ({
             </span>
           ))}
         </SheetDescription>
-        <RunAsLabel className="mt-px" runAs={session.runAs} />
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {session.sessionId ? (
@@ -476,7 +474,7 @@ export const TranscriptEmpty = ({ session }: { session: SessionSheetData }) => {
   );
 };
 
-/** "Run 1 · Cursor · Failed | Run 2 · Claude Code · Sonnet 5.5 · Running" (DESIGN.md 5.3). */
+/** "Run 1 · Cursor · Failed | Run 2 · Claude Agent · Sonnet 5.5 · Running" (DESIGN.md 5.3). */
 const RunSwitcher = ({
   onSelectRun,
   runs,

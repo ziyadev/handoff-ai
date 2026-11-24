@@ -269,7 +269,7 @@ const ConnectedRow = ({
         )}
         resetScroll={false}
         search={{ mcp: integration.id }}
-        to="/mcps"
+        to="/settings/mcps"
       >
         <span className="flex min-w-0 items-center gap-3">
           <IntegrationTile icon={integration.icon} size={32} />

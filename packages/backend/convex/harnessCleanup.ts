@@ -7,8 +7,11 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
-import { HARNESS_IDS } from "./harnessProtocol";
+import { harnessLabel } from "./harnessModels";
+import type { HarnessId } from "./harnessProtocol";
+import { HARNESS_IDS, harnessIdValidator } from "./harnessProtocol";
 import { disconnectRequest, workerConfigured } from "./harnessWorker";
+import { WORKSPACE_RUN_AS } from "./threadModel";
 
 // Removes a deleted workspace's harness connection metadata and login
 // attempts (separate module so workspaces.ts doesn't import harnesses.ts),
@@ -52,22 +55,30 @@ export const deleteWorkspaceHarnesses = async (
 };
 
 /**
- * A member left the workspace (workspaces.memberRemoved): their harness
- * connection rows and login attempts there go, the runtime deletes their
- * credentials in that workspace's vault, and every open session running on
- * their account is blocked (threadRuns.blockMemberSessions), so nothing
- * runs on their subscription again. Remote Control they hold ends too.
+ * A member left the workspace (workspaces.memberRemoved). Every workspace
+ * connection they connected is disconnected at once (row `disconnected`,
+ * audit-logged; runs block until an admin reconnects) and the runtime
+ * deletes its credential (dropDepartedConnections), so nothing runs on a
+ * departed person's subscription. Their login attempts, any leftover
+ * per-member rows from before the workspace connection, and their live
+ * Remote Control go too.
  */
 export const deleteMemberHarnesses = async (
   ctx: MutationCtx,
   organizationId: string,
   userId: string
 ): Promise<void> => {
-  const [connections, attempts] = await Promise.all([
+  const [own, workspaceRows, attempts] = await Promise.all([
     ctx.db
       .query("harnessConnections")
       .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
         q.eq("organizationId", organizationId).eq("userId", userId)
+      )
+      .take(MAX_ROWS),
+    ctx.db
+      .query("harnessConnections")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
       )
       .take(MAX_ROWS),
     ctx.db
@@ -78,22 +89,164 @@ export const deleteMemberHarnesses = async (
       .take(MAX_ROWS),
   ]);
   await Promise.all([
-    ...connections.map((row) => ctx.db.delete("harnessConnections", row._id)),
+    ...own.map((row) => ctx.db.delete("harnessConnections", row._id)),
     ...attempts.map((row) => ctx.db.delete("harnessLoginAttempts", row._id)),
   ]);
-  await ctx.scheduler.runAfter(0, internal.threadRuns.blockMemberSessions, {
-    organizationId,
-    userId,
-  });
+  const theirs = workspaceRows.filter(
+    (row) => row.addedByUserId === userId && row.status !== "disconnected"
+  );
+  const now = Date.now();
+  for (const row of theirs) {
+    // biome-ignore lint/performance/noAwaitInLoops: one row per harness.
+    await ctx.db.patch("harnessConnections", row._id, {
+      status: "disconnected",
+      needsReconnect: undefined,
+      lastCheckedAt: now,
+    });
+    // auditLog.record (not recordAudit: auditLog imports workspaces, which
+    // imports this module).
+    await ctx.runMutation(internal.auditLog.record, {
+      organizationId,
+      tool: "harnesses_connection",
+      actor: { kind: "user", userId },
+      target: {
+        kind: "harness",
+        ref: row.harnessId,
+        label: `${harnessLabel(row.harnessId)} connection`,
+      },
+      summary: `Disconnected the workspace's ${harnessLabel(row.harnessId)} connection: the member who connected it left`,
+      before: {
+        ...(row.accountEmail ? { accountEmail: row.accountEmail } : {}),
+        ...(row.accountLabel ? { accountLabel: row.accountLabel } : {}),
+        addedByUserId: userId,
+      },
+      outcome: "ok",
+    });
+  }
+  if (theirs.length > 0) {
+    await ctx.scheduler.runAfter(
+      0,
+      internal.harnessCleanup.dropDepartedConnections,
+      {
+        organizationId,
+        userId,
+        harnessIds: theirs.map((row) => row.harnessId),
+      }
+    );
+  }
+  const claudeGone = theirs.some((row) => row.harnessId === "claude-code");
+  // Their own live Remote Control ends; all of them when Claude went away.
   await ctx.scheduler.runAfter(0, internal.sessions.stopRemoteControlsOf, {
     organizationId,
-    userId,
+    ...(claudeGone ? {} : { userId }),
   });
-  await ctx.scheduler.runAfter(0, internal.harnessCleanup.purgeRuntime, {
-    organizationId,
-    userIds: [userId],
-  });
+  if (own.length > 0) {
+    await ctx.scheduler.runAfter(0, internal.harnessCleanup.purgeRuntime, {
+      organizationId,
+      userIds: [userId],
+    });
+  }
 };
+
+/**
+ * Harnesses whose workspace row is still disconnected and still names
+ * `userId` as its connector (a reconnect by an admin in the meantime wins).
+ */
+export const departedHarnesses = internalQuery({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    harnessIds: v.array(harnessIdValidator),
+  },
+  returns: v.array(harnessIdValidator),
+  handler: async (ctx, { organizationId, userId, harnessIds }) => {
+    const rows = await ctx.db
+      .query("harnessConnections")
+      .withIndex("by_organizationId_and_userId_and_harnessId", (q) =>
+        q.eq("organizationId", organizationId).eq("userId", WORKSPACE_RUN_AS)
+      )
+      .take(MAX_ROWS);
+    return harnessIds.filter((harnessId) =>
+      rows.some(
+        (row) =>
+          row.harnessId === harnessId &&
+          row.status === "disconnected" &&
+          row.addedByUserId === userId
+      )
+    );
+  },
+});
+
+/** Retry delays for a runtime delete that failed (then give up, audited). */
+const DROP_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
+
+/**
+ * Deletes the departed connector's workspace credentials in the runtime.
+ * Harnesses whose delete fails are retried with backoff (DROP_RETRY_MS);
+ * after the last attempt the failure is audit-logged (`outcome: "error"`)
+ * so an admin can disconnect again by hand.
+ */
+export const dropDepartedConnections = internalAction({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    harnessIds: v.array(harnessIdValidator),
+    /** 0 on the first run. */
+    attempt: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    if (!workerConfigured()) {
+      return null; // No runtime on this deployment: nothing is stored there.
+    }
+    const { organizationId, userId } = args;
+    const attempt = args.attempt ?? 0;
+    const harnessIds: HarnessId[] = await ctx.runQuery(
+      internal.harnessCleanup.departedHarnesses,
+      { organizationId, userId, harnessIds: args.harnessIds }
+    );
+    const results = await Promise.allSettled(
+      harnessIds.map((harnessId) =>
+        disconnectRequest(
+          { organizationId, userId: WORKSPACE_RUN_AS },
+          harnessId
+        )
+      )
+    );
+    const failed = harnessIds.filter(
+      (_harnessId, index) => results[index]?.status === "rejected"
+    );
+    if (failed.length === 0) {
+      return null;
+    }
+    const delay = DROP_RETRY_MS[attempt];
+    if (delay !== undefined) {
+      await ctx.scheduler.runAfter(
+        delay,
+        internal.harnessCleanup.dropDepartedConnections,
+        { organizationId, userId, harnessIds: failed, attempt: attempt + 1 }
+      );
+      return null;
+    }
+    for (const harnessId of failed) {
+      // biome-ignore lint/performance/noAwaitInLoops: one entry per harness.
+      await ctx.runMutation(internal.auditLog.record, {
+        organizationId,
+        tool: "harnesses_connection",
+        actor: { kind: "user", userId },
+        target: {
+          kind: "harness",
+          ref: harnessId,
+          label: `${harnessLabel(harnessId)} connection`,
+        },
+        summary: `Couldn't delete the departed member's ${harnessLabel(harnessId)} credential in the runtime; disconnect it again in Settings > Harnesses`,
+        outcome: "error",
+        error: `Gave up after ${attempt + 1} attempts.`,
+      });
+    }
+    return null;
+  },
+});
 
 /** Asks the Worker to delete the given members' harness credentials. */
 export const purgeRuntime = internalAction({
