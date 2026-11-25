@@ -42,7 +42,10 @@ const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const threadCi = await import("../convex/threadCi");
 const threadCiPoll = await import("../convex/threadCiPoll");
-const { SETTLE_MS } = await import("../convex/ciRules");
+const { NO_CHECKS_GRACE_MS, SETTLE_MS } = await import("../convex/ciRules");
+const { STATUSES_UNREADABLE_KEY, STATUSES_UNREADABLE_NAME } = await import(
+  "../convex/github"
+);
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 const MODULES: Record<string, Record<string, unknown>> = {
@@ -300,23 +303,28 @@ describe("CI poll verdict", () => {
     expect(wakes("ci")[0]?.text).toContain("(3 checks)");
   });
 
-  test("all skipped never completes as passed", async () => {
+  test("all skipped never completes as passed; it ends as none", async () => {
     const { sessionId, since } = await setup();
     const skipped = [check("test", "skipped"), check("lint", "skipped")];
-    for (const offset of [0, 5 * 60_000, 20 * 60_000]) {
+    for (const offset of [0, 5 * 60_000]) {
       // biome-ignore lint/performance/noAwaitInLoops: polls apply in order.
       expect(await pollAt(sessionId, since + offset, skipped)).toBe("continue");
     }
     expect(ciOf(sessionId).verdict).toBe("pending");
+    expect(await pollAt(sessionId, since + 20 * 60_000, skipped)).toBe("none");
+    expect(ciOf(sessionId)).toMatchObject({ state: "none", verdict: "none" });
     expect(wakes("ci")).toHaveLength(0);
     // Skipped checks aren't stored as session check rows.
     expect(rows("sessionChecks")).toHaveLength(0);
   });
 
-  test("zero checks completes as none only when the repository has no CI", async () => {
+  test("zero checks completes as none after the grace, longer with CI", async () => {
     const withCi = await setup();
     const late = withCi.since + 4 * 60_000;
     expect(await pollAt(withCi.sessionId, late, [])).toBe("continue");
+    expect(
+      await pollAt(withCi.sessionId, withCi.since + NO_CHECKS_GRACE_MS, [])
+    ).toBe("none");
     const noCi = await setup({
       profile: { checkNames: [], required: [], hasCi: false, learnedAt: 1 },
     });
@@ -482,5 +490,150 @@ describe("CI poll windows", () => {
     expect(statusLines()).toEqual([
       "couldn't read CI status for PR #19; stopped watching it",
     ]);
+  });
+});
+
+describe("CI review fixes", () => {
+  const runEvent = (headSha: string, status: string) => ({
+    event: {
+      kind: "run",
+      repo: "acme/shop",
+      branch: "handoff/hnd-1-fixer",
+      runKey: "run:old",
+      headSha,
+      name: "CI",
+      status,
+      installationId: 7,
+      repoId: 42,
+    },
+  });
+
+  test("a failing wake survives an older commit's webhook during the base-read delay", async () => {
+    const { sessionId, since, repositoryId } = await setup();
+    await db.patch("repositories", repositoryId, { baseHealth: undefined });
+    const failing = [check("test", "failed")];
+    await pollAt(sessionId, since + 20_000, failing);
+    expect(wakes("ci")).toHaveLength(0);
+    // Not marked sent until the delayed wake goes out.
+    expect(ciOf(sessionId).notified).toBeUndefined();
+    const [delayed] = scheduledNamed("threadCi:notifyFailing");
+    // A completed run for an older commit restarts the poll on that sha.
+    await run(threadCi.onGithubEvent, runEvent("sha0", "passed"));
+    expect(ciOf(sessionId).headSha).toBe("sha0");
+    await run(threadCi.notifyFailing, delayed?.args);
+    expect(wakes("ci")).toHaveLength(0);
+    // The restarted poll reads the real head and reports the failure.
+    scheduled = [];
+    await pollAt(sessionId, since + 40_000, failing);
+    const [again] = scheduledNamed("threadCi:notifyFailing");
+    await run(threadCi.notifyFailing, again?.args);
+    expect(wakes("ci")).toHaveLength(1);
+    expect(ciOf(sessionId).notified).toBe("sha1:failing");
+    // A second delayed wake for the same head doesn't repeat it.
+    await run(threadCi.notifyFailing, again?.args);
+    expect(wakes("ci")).toHaveLength(1);
+  });
+
+  test("a stale-red base sharing the failed name waits for a forced read", async () => {
+    const { sessionId, since, repositoryId } = await setup();
+    await db.patch("repositories", repositoryId, {
+      baseHealth: {
+        state: "red",
+        failingChecks: ["test"],
+        checkedAt: Date.now(),
+      },
+    });
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    expect(wakes("ci")).toHaveLength(0);
+    expect(scheduledNamed("baseHealth:refresh")[0]?.args).toMatchObject({
+      force: true,
+    });
+    expect(scheduledNamed("threadCi:notifyFailing")).toHaveLength(1);
+  });
+
+  test("a closed thread gets no CI wake and the poll stops", async () => {
+    const { sessionId, since, threadId } = await setup();
+    await db.patch("threads", threadId, { status: "cancelled" });
+    scheduled = [];
+    expect(
+      await pollAt(sessionId, since + 20_000, [check("test", "failed")])
+    ).toBe("complete");
+    expect(ciOf(sessionId).state).toBe("complete");
+    expect(wakes("ci")).toHaveLength(0);
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(0);
+  });
+
+  test("a merged PR stops the poll without a CI wake", async () => {
+    const { sessionId, since } = await setup();
+    const outcome = await pollAt(
+      sessionId,
+      since + 20_000,
+      [check("test", "failed")],
+      {
+        pr: {
+          additions: 1,
+          deletions: 0,
+          files: 1,
+          title: "Fix",
+          state: "merged",
+        },
+      }
+    );
+    expect(outcome).toBe("complete");
+    expect(wakes("ci")).toHaveLength(0);
+    expect(wakes("pr-merged")).toHaveLength(1);
+  });
+
+  test("a delayed failing wake is dropped once the thread closed", async () => {
+    const { sessionId, since, repositoryId, threadId } = await setup();
+    await db.patch("repositories", repositoryId, { baseHealth: undefined });
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    const [delayed] = scheduledNamed("threadCi:notifyFailing");
+    await db.patch("threads", threadId, { status: "done" });
+    await run(threadCi.notifyFailing, delayed?.args);
+    expect(wakes("ci")).toHaveLength(0);
+  });
+
+  test("more than 50 checks don't add rows on every poll", async () => {
+    const { sessionId, since } = await setup();
+    const many = Array.from({ length: 80 }, (_, index) =>
+      check(`job ${index}`, "running")
+    );
+    await pollAt(sessionId, since + 20_000, many);
+    expect(rows("sessionChecks")).toHaveLength(80);
+    await pollAt(sessionId, since + 60_000, many);
+    await pollAt(sessionId, since + 120_000, many);
+    expect(rows("sessionChecks")).toHaveLength(80);
+    const [card] = rows("threadActivities").filter((row) => row.type === "pr");
+    expect(card?.checks).toMatchObject({ total: 80 });
+  });
+
+  test("unreadable statuses keep CI pending and say what to grant, once", async () => {
+    const { sessionId, since } = await setup();
+    const checks: GithubCheck[] = [
+      check("test", "passed"),
+      check("lint", "passed"),
+      {
+        key: STATUSES_UNREADABLE_KEY,
+        name: STATUSES_UNREADABLE_NAME,
+        status: "running",
+      },
+    ];
+    await pollAt(sessionId, since, checks);
+    expect(await pollAt(sessionId, since + SETTLE_MS, checks)).toBe("continue");
+    expect(ciOf(sessionId).verdict).toBe("pending");
+    expect(wakes("ci")).toHaveLength(1);
+    expect(wakes("ci")[0]?.text).toContain('"Commit statuses: read"');
+    expect(await pollAt(sessionId, since + SETTLE_MS + 60_000, checks)).toBe(
+      "continue"
+    );
+    expect(wakes("ci")).toHaveLength(1);
+    // Granted: the statuses are read and CI passes.
+    const granted = [check("test", "passed"), check("lint", "passed")];
+    const t1 = since + SETTLE_MS + 120_000;
+    await pollAt(sessionId, t1, granted);
+    expect(await pollAt(sessionId, t1 + SETTLE_MS, granted)).toBe("complete");
+    expect(wakes("ci")).toHaveLength(2);
+    expect(wakes("ci")[1]?.text).toContain("CI passed");
   });
 });

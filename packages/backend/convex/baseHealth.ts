@@ -58,6 +58,21 @@ export const needsBaseRefresh = (health: BaseHealth, now: number): boolean =>
   health.checkedAt === undefined ||
   now - health.checkedAt >= REFRESH_THROTTLE_MS;
 
+/**
+ * Whether classifying `failed` needs a fresh base read first: the stored
+ * state is old (`needsBaseRefresh`), or it is red with one of these names,
+ * so it would call a failure pre-existing although the base may have gone
+ * green since.
+ */
+export const needsBaseRefreshFor = (
+  health: BaseHealth,
+  failed: readonly string[],
+  now: number
+): boolean =>
+  needsBaseRefresh(health, now) ||
+  (health.state === "red" &&
+    failed.some((name) => health.failingChecks.includes(name)));
+
 export interface BaseObservation {
   failingChecks: string[];
   headSha?: string;
@@ -160,7 +175,8 @@ export const observeBase = (
 /**
  * Re-reads the default branch's CI from GitHub: the newest commit whose
  * checks are all done (up to five back). At most every 10 minutes per
- * repository unless `force`.
+ * repository unless `force` or the stored state is red (a red base that
+ * went green must not keep new failures looking pre-existing).
  */
 export const refresh = internalAction({
   args: { repositoryId: v.id("repositories"), force: v.optional(v.boolean()) },
@@ -174,6 +190,7 @@ export const refresh = internalAction({
     }
     const throttled =
       !force &&
+      target.baseState !== "red" &&
       target.baseCheckedAt !== undefined &&
       Date.now() - target.baseCheckedAt < REFRESH_THROTTLE_MS;
     if (throttled) {
@@ -186,7 +203,7 @@ export const refresh = internalAction({
         target.installationId,
         {
           repositoryIds: [target.githubRepoId],
-          permissions: { checks: "read", contents: "read" },
+          permissions: { checks: "read", contents: "read", statuses: "read" },
         }
       );
       const { settled } = await recentBranchChecks(

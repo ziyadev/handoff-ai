@@ -54,6 +54,7 @@ const CI_READ_PERMISSIONS: Record<string, "read"> = {
   actions: "read",
   checks: "read",
   contents: "read",
+  statuses: "read",
 };
 
 // ---- Pure helpers -------------------------------------------------------------------
@@ -148,6 +149,9 @@ const repoTargetValidator = v.union(
     installationId: v.number(),
     defaultBranch: v.string(),
     baseCheckedAt: v.optional(v.number()),
+    baseState: v.optional(
+      v.union(v.literal("green"), v.literal("red"), v.literal("unknown"))
+    ),
   })
 );
 
@@ -169,6 +173,7 @@ export const repoCiTarget = internalQuery({
       installationId: installation.installationId,
       defaultBranch: repository.defaultBranch,
       baseCheckedAt: repository.baseHealth?.checkedAt,
+      baseState: repository.baseHealth?.state,
     };
   },
 });

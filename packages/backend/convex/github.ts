@@ -377,16 +377,36 @@ const parseRepo = (raw: unknown): GithubRepo | null => {
   };
 };
 
-/** Short-lived (1h) token for one installation, optionally narrowed to some repositories and permissions. */
-export const installationToken = async (
+/**
+ * Permissions a token asks for that an older installation may not have
+ * accepted yet (GitHub then refuses the whole token with 422): asked for
+ * when granted, dropped otherwise. Reads that need them report what they
+ * couldn't see (`listCommitChecksDetailed`).
+ */
+const OPTIONAL_PERMISSIONS = ["statuses"] as const;
+
+/**
+ * `permissions` without the optional ones, or null when it asks for none
+ * (nothing to drop when GitHub refuses the token).
+ */
+export const withoutOptionalPermissions = (
+  permissions: Record<string, "read" | "write">
+): Record<string, "read" | "write"> | null => {
+  const optional: readonly string[] = OPTIONAL_PERMISSIONS;
+  const entries = Object.entries(permissions);
+  const kept = entries.filter(([name]) => !optional.includes(name));
+  return kept.length === entries.length ? null : Object.fromEntries(kept);
+};
+
+const requestToken = async (
   config: GithubAppConfig,
   installationId: number,
   options: {
     permissions?: Record<string, "read" | "write">;
     repositoryIds?: number[];
-  } = {}
-) => {
-  const body = await githubFetch(
+  }
+) =>
+  await githubFetch(
     `/app/installations/${installationId}/access_tokens`,
     await appJwt(config),
     {
@@ -399,6 +419,33 @@ export const installationToken = async (
       },
     }
   );
+
+/** Short-lived (1h) token for one installation, optionally narrowed to some repositories and permissions. */
+export const installationToken = async (
+  config: GithubAppConfig,
+  installationId: number,
+  options: {
+    permissions?: Record<string, "read" | "write">;
+    repositoryIds?: number[];
+  } = {}
+) => {
+  let body: unknown;
+  try {
+    body = await requestToken(config, installationId, options);
+  } catch (error) {
+    const narrowed = options.permissions
+      ? withoutOptionalPermissions(options.permissions)
+      : null;
+    const notGranted = error instanceof GithubApiError && error.status === 422;
+    if (!(notGranted && narrowed)) {
+      throw error;
+    }
+    // The installation hasn't accepted an optional permission yet.
+    body = await requestToken(config, installationId, {
+      ...options,
+      permissions: narrowed,
+    });
+  }
   const token = isRecord(body) ? str(body.token) : undefined;
   if (!token) {
     throw new GithubApiError(502, "GitHub returned no installation token.");
@@ -832,6 +879,26 @@ const parseCommitStatus = (entry: unknown): GithubCheckDetail | null => {
   };
 };
 
+/**
+ * Stands in for the commit statuses when the token can't read them (the
+ * GitHub App lacks "Commit statuses: read", or the installation hasn't
+ * accepted it): a running check, so CI reads as pending rather than as
+ * "no statuses". Its name says what a person has to grant.
+ */
+export const STATUSES_UNREADABLE_KEY = "statuses:unreadable";
+export const STATUSES_UNREADABLE_NAME =
+  'commit statuses (unreadable: the GitHub App needs the "Commit statuses: read" permission)';
+
+const statusesUnreadable = (): GithubCheckDetail => ({
+  key: STATUSES_UNREADABLE_KEY,
+  name: STATUSES_UNREADABLE_NAME,
+  status: "running",
+  description:
+    'GitHub refused to list this commit\'s statuses. Grant the GitHub App "Commit statuses: read" (and accept it on the installation) so status-based CI counts.',
+});
+
+const RATE_LIMITED = /rate limit/iu;
+
 const listOf = (body: unknown, field: string): unknown[] => {
   const value = isRecord(body) ? body[field] : undefined;
   return Array.isArray(value) ? value : [];
@@ -839,8 +906,9 @@ const listOf = (body: unknown, field: string): unknown[] => {
 
 /**
  * CI for one commit with details: its check runs (Checks API, up to five
- * pages of 100) plus commit statuses (legacy Status API; skipped when the
- * token can't read them).
+ * pages of 100) plus commit statuses (legacy Status API). Statuses the
+ * token can't read (403/404) become one running `STATUSES_UNREADABLE_KEY`
+ * check, so a failing status is never mistaken for no status.
  */
 export const listCommitChecksDetailed = async (
   token: string,
@@ -878,13 +946,16 @@ export const listCommitChecksDetailed = async (
       }
     }
   } catch (error) {
-    // Commit statuses need the "Commit statuses" permission; checks still count.
+    // Commit statuses need the "Commit statuses" permission. A rate limit
+    // is transient: the read fails and is retried.
     const unreadable =
       error instanceof GithubApiError &&
-      (error.status === 403 || error.status === 404);
+      (error.status === 403 || error.status === 404) &&
+      !RATE_LIMITED.test(error.message);
     if (!unreadable) {
       throw error;
     }
+    checks.push(statusesUnreadable());
   }
   return checks;
 };
@@ -927,8 +998,13 @@ export const recentBranchChecks = async (
     .slice(0, MAX_BASE_COMMITS);
   const commits: CommitChecks[] = [];
   for (const sha of shas) {
+    // Unreadable statuses would keep every base commit unsettled; the base
+    // is read from its check runs alone then (a missed base failure only
+    // makes a head failure look like the branch's own).
     // biome-ignore lint/performance/noAwaitInLoops: newest first, stops at the first settled commit.
-    const checks = await listCommitChecks(token, fullName, sha);
+    const checks = (await listCommitChecks(token, fullName, sha)).filter(
+      (check) => check.key !== STATUSES_UNREADABLE_KEY
+    );
     const entry = { sha, checks };
     commits.push(entry);
     const done =
@@ -943,11 +1019,12 @@ export const recentBranchChecks = async (
 // ---------------------------------------------------------------------------
 // Merging (threads: `merge_pull_request`, orchestratorMerge.ts)
 
-/** Installation token scope for merging: write contents + PRs, read checks. */
+/** Installation token scope for merging: write contents + PRs, read checks and statuses. */
 export const MERGE_PERMISSIONS: Record<string, "read" | "write"> = {
   checks: "read",
   contents: "write",
   pull_requests: "write",
+  statuses: "read",
 };
 
 export type MergeMethod = "merge" | "rebase" | "squash";

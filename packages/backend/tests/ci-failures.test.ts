@@ -4,7 +4,11 @@ import {
   githubFetch,
   githubRetry,
   listCommitChecks,
+  MERGE_PERMISSIONS,
   parseCheckRun,
+  recentBranchChecks,
+  STATUSES_UNREADABLE_KEY,
+  withoutOptionalPermissions,
 } from "../convex/github";
 import {
   failuresForSession,
@@ -118,6 +122,64 @@ describe("listCommitChecks", () => {
     expect(
       calls.map((call) => new URL(call.url).searchParams.get("page"))
     ).toEqual(["1", "2", "3", null]);
+  });
+});
+
+describe("unreadable commit statuses", () => {
+  const runs = {
+    check_runs: [
+      { id: 1, name: "lint", status: "completed", conclusion: "success" },
+    ],
+  };
+
+  test("a 403 or 404 on statuses is a running check, not an empty list", async () => {
+    for (const status of [403, 404]) {
+      fakeFetch([
+        respond(200, runs),
+        respond(status, { message: "Resource not accessible by integration" }),
+      ]);
+      // biome-ignore lint/performance/noAwaitInLoops: one fake fetch queue at a time.
+      const checks = await listCommitChecks("t", "acme/shop", "sha");
+      expect(checks).toHaveLength(2);
+      expect(checks[1]).toMatchObject({
+        key: STATUSES_UNREADABLE_KEY,
+        status: "running",
+      });
+      expect(checks[1]?.name).toContain("Commit statuses: read");
+    }
+  });
+
+  test("a rate-limited 403 fails the read instead", async () => {
+    fakeFetch([
+      respond(200, runs),
+      respond(403, { message: "API rate limit exceeded for installation" }),
+    ]);
+    await expect(listCommitChecks("t", "acme/shop", "sha")).rejects.toThrow(
+      "rate limit"
+    );
+  });
+
+  test("base commits are read from their check runs alone", async () => {
+    fakeFetch([
+      respond(200, [{ sha: "base1" }]),
+      respond(200, runs),
+      respond(403, { message: "Resource not accessible by integration" }),
+    ]);
+    const { settled } = await recentBranchChecks("t", "acme/shop", "main");
+    expect(settled?.checks.map((check) => check.key)).toEqual(["check:1"]);
+  });
+});
+
+describe("token permissions", () => {
+  test("statuses is optional: dropped when an installation hasn't accepted it", () => {
+    expect(MERGE_PERMISSIONS.statuses).toBe("read");
+    expect(withoutOptionalPermissions(MERGE_PERMISSIONS)).toEqual({
+      checks: "read",
+      contents: "write",
+      pull_requests: "write",
+    });
+    // Nothing optional asked for: nothing to retry without.
+    expect(withoutOptionalPermissions({ contents: "read" })).toBeNull();
   });
 });
 

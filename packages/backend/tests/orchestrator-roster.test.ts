@@ -530,12 +530,12 @@ describe("CI lines", () => {
     ]);
   });
 
-  test("no timeout line for a merged PR or a closed thread", async () => {
+  test("a merged PR or a closed thread ends the poll without a line", async () => {
     const merged = await sessionWithPr("merged");
-    expect(await timeOut(merged.sessionId, "GitHub 502")).toBe("timeout");
+    expect(await timeOut(merged.sessionId, "GitHub 502")).toBe("complete");
     const cancelled = await sessionWithPr();
     await db.patch("threads", cancelled.threadId, { status: "cancelled" });
-    expect(await timeOut(cancelled.sessionId, "GitHub 502")).toBe("timeout");
+    expect(await timeOut(cancelled.sessionId, "GitHub 502")).toBe("complete");
     expect(statusLines()).toEqual([]);
   });
 });

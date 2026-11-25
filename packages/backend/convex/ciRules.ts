@@ -4,14 +4,18 @@
 //
 // - `failing`: any check failed (reported at once).
 // - `passing`: at least one non-skipped check, every non-skipped check done,
-//   every `required` name present and passed, every `checkNames` name
-//   present and done (a name still missing NOT_RUN_AFTER_MS after polling
-//   started is "not run on this PR" and stops blocking; `required` names
-//   never do), and the set unchanged for SETTLE_MS.
-// - `none`: zero non-skipped checks after NONE_GRACE_MS on a repository
-//   known to have no CI (`profile.hasCi === false`).
+//   every `required` name present and passed or skipped, every
+//   `checkNames` name present and done (a name still missing
+//   NOT_RUN_AFTER_MS after polling started is "not run on this PR" and
+//   stops blocking; `required` names never do), and the set unchanged for
+//   SETTLE_MS.
+// - `none`: zero non-skipped checks for this head after the grace:
+//   NONE_GRACE_MS on a repository known to have no CI
+//   (`profile.hasCi === false`), NO_CHECKS_GRACE_MS otherwise (path
+//   filters, push-only workflows or all jobs skipped trigger nothing).
 // - otherwise `pending`.
-// Skipped checks are not evidence: neither passed nor failed.
+// Skipped (or neutral) checks are not evidence of a pass by themselves, but
+// a skipped expected or required check counts as done.
 
 export interface CiCheck {
   name: string;
@@ -53,6 +57,12 @@ export const SETTLE_MS = 90_000;
 export const NOT_RUN_AFTER_MS = 10 * 60_000;
 /** Zero checks this long on a repository without CI is `none`. */
 export const NONE_GRACE_MS = 3 * 60_000;
+/**
+ * Zero checks this long on a repository with CI (or not yet profiled) is
+ * `none`: the PR triggered nothing. Longer, so slow-to-register CI isn't
+ * skipped.
+ */
+export const NO_CHECKS_GRACE_MS = NOT_RUN_AFTER_MS;
 
 const unique = (names: Iterable<string>): string[] => [...new Set(names)];
 
@@ -72,6 +82,9 @@ export const ciVerdict = (input: CiVerdictInput): CiVerdictResult => {
   const present = new Set(checks.map((check) => check.name));
   const passedNames = new Set(
     evidence.filter((check) => check.status === "passed").map((c) => c.name)
+  );
+  const skippedNames = new Set(
+    checks.filter((check) => check.status === "skipped").map((c) => c.name)
   );
   const runningNames = new Set(
     checks.filter((check) => check.status === "running").map((c) => c.name)
@@ -98,12 +111,14 @@ export const ciVerdict = (input: CiVerdictInput): CiVerdictResult => {
     return result("failing");
   }
   if (evidence.length === 0) {
-    const graceOver =
-      firstSeenAt !== undefined && now - firstSeenAt >= NONE_GRACE_MS;
-    return result(graceOver && profile?.hasCi === false ? "none" : "pending");
+    const grace = profile?.hasCi === false ? NONE_GRACE_MS : NO_CHECKS_GRACE_MS;
+    const graceOver = firstSeenAt !== undefined && now - firstSeenAt >= grace;
+    return result(graceOver ? "none" : "pending");
   }
   const allDone = runningNames.size === 0;
-  const requiredPassed = required.every((name) => passedNames.has(name));
+  const requiredPassed = required.every(
+    (name) => passedNames.has(name) || skippedNames.has(name)
+  );
   const expectedDone = expected.every(
     (name) =>
       notRun.includes(name) || (present.has(name) && !runningNames.has(name))

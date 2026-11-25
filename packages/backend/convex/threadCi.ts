@@ -4,7 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import type { BaseHealth } from "./baseHealth";
-import { baseHealthFor, needsBaseRefresh } from "./baseHealth";
+import { baseHealthFor, needsBaseRefreshFor } from "./baseHealth";
 import {
   currentFailures,
   failureHeadline,
@@ -34,7 +34,13 @@ export const FIRST_POLL_MS = 20_000;
 /** How long a failing wake waits for a fresh base-branch read. */
 export const FAILING_NOTIFY_DELAY_MS = 20_000;
 const MAX_NAMES_SHOWN = 8;
-const MAX_CHECK_RUNS = 50;
+/**
+ * Session check rows read for the card summary: the poll stores up to 500
+ * check runs plus 100 commit statuses for one commit.
+ */
+const MAX_CHECK_RUNS = 600;
+/** Rows `replaceRuns` walks to drop stale ones (leftovers included). */
+const MAX_CHECK_ROWS_SCANNED = 2000;
 const MAX_PR_ACTIVITIES = 20;
 const NAME_MAX = 200;
 const MAX_LINKS = 100;
@@ -330,6 +336,36 @@ export const ciNoticeThread = async (
 };
 
 /**
+ * CI no longer matters to anyone: the thread is gone or closed, or the
+ * session's PR was merged or closed. No CI wakes then, and the poll stops.
+ */
+export const ciEnded = async (
+  ctx: QueryCtx | MutationCtx,
+  session: Doc<"sessions">
+): Promise<boolean> => {
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (!thread || CLOSED_THREAD_STATUSES.has(thread.status)) {
+    return true;
+  }
+  if (session.prNumber === undefined) {
+    return false;
+  }
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", session.threadId).eq("type", "pr")
+    )
+    .order("desc")
+    .take(MAX_PR_ACTIVITIES);
+  const card = rows.find(
+    (row) => row.type === "pr" && row.number === session.prNumber
+  );
+  return (
+    card?.type === "pr" && (card.state === "merged" || card.state === "closed")
+  );
+};
+
+/**
  * One timeline line when CI starts running on an open PR's head commit, so
  * people see what the thread is waiting on while nobody posts. Only for the
  * session's current head commit (`sessions.ci.headSha`, set on push; the
@@ -501,13 +537,36 @@ const wakeFailing = async (
   });
 };
 
+/** Records that the `<sha>:<state>` wake was sent (`sessions.ci.notified`). */
+const markNotified = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  headSha: string,
+  key: string
+) => {
+  await ctx.db.patch("sessions", session._id, {
+    ci: {
+      ...(session.ci ?? {
+        seq: 0,
+        since: Date.now(),
+        attempt: 0,
+        state: "complete",
+      }),
+      headSha,
+      notified: key,
+    },
+  });
+};
+
 /**
  * Wakes the session's owning orchestrator once per head commit and CI
  * outcome (`<sha>:<state>` in `sessions.ci.notified`). Called by the CI
- * poll, which alone decides the outcome. A failing outcome also reads the
- * base branch's health and the failure details; when the stored base
- * health is unknown or over 10 minutes old the wake waits up to 20 s for a
- * fresh read (`notifyFailing`).
+ * poll, which alone decides the outcome. Nothing once the thread is
+ * closed or the PR merged or closed (`ciEnded`). A failing outcome also
+ * reads the base branch's health and the failure details; when the stored
+ * base health is unknown, over 10 minutes old, or red with one of the
+ * failed names, the wake waits up to 20 s for a fresh read
+ * (`notifyFailing`, which marks it sent).
  */
 export const notifyCiOutcome = async (
   ctx: MutationCtx,
@@ -521,18 +580,12 @@ export const notifyCiOutcome = async (
     return false;
   }
   const key = `${headSha}:${checks.state}`;
-  if (session.ci?.notified === key) {
+  if (session.ci?.notified === key || (await ciEnded(ctx, session))) {
     return false;
   }
   const now = Date.now();
-  await ctx.db.patch("sessions", session._id, {
-    ci: {
-      ...(session.ci ?? { seq: 0, since: now, attempt: 0, state: "complete" }),
-      headSha,
-      notified: key,
-    },
-  });
   if (checks.state !== "failing") {
+    await markNotified(ctx, session, headSha, key);
     await wakeOwner(ctx, session.threadId, session.agentKey, {
       kind: "ci",
       text:
@@ -562,7 +615,7 @@ export const notifyCiOutcome = async (
   const base = session.repositoryId
     ? await baseHealthFor(ctx, session.repositoryId, now)
     : null;
-  const stale = base !== null && needsBaseRefresh(base, now);
+  const stale = base !== null && needsBaseRefreshFor(base, failed, now);
   if (session.repositoryId) {
     await ctx.scheduler.runAfter(0, internal.baseHealth.refresh, {
       repositoryId: session.repositoryId,
@@ -570,6 +623,8 @@ export const notifyCiOutcome = async (
     });
   }
   if (stale) {
+    // Not marked sent yet: if the poll restarts meanwhile (a webhook for
+    // an older commit), it reports this failure again instead of losing it.
     await ctx.scheduler.runAfter(
       FAILING_NOTIFY_DELAY_MS,
       internal.threadCi.notifyFailing,
@@ -577,6 +632,7 @@ export const notifyCiOutcome = async (
     );
     return true;
   }
+  await markNotified(ctx, session, headSha, key);
   const fresh = await ctx.db.get("sessions", session._id);
   await wakeFailing(ctx, fresh ?? session, headSha, failed);
   return true;
@@ -596,10 +652,48 @@ export const notifyFailing = internalMutation({
     if (!session || session.ci?.headSha !== headSha) {
       return null;
     }
-    await wakeFailing(ctx, session, headSha, failed);
+    const key = `${headSha}:failing`;
+    if (session.ci.notified === key || (await ciEnded(ctx, session))) {
+      return null;
+    }
+    await markNotified(ctx, session, headSha, key);
+    const fresh = await ctx.db.get("sessions", session._id);
+    await wakeFailing(ctx, fresh ?? session, headSha, failed);
     return null;
   },
 });
+
+/**
+ * Once per head commit: every readable check passed, but GitHub refused
+ * to list the commit's statuses (the App lacks "Commit statuses: read"),
+ * so CI stays pending. Tells the owner so a person can grant it.
+ */
+export const notifyStatusesUnreadable = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  headSha: string
+): Promise<boolean> => {
+  const session = await ctx.db.get("sessions", sessionId);
+  if (!session) {
+    return false;
+  }
+  const key = `${headSha}:statuses-unreadable`;
+  if (session.ci?.notified === key || (await ciEnded(ctx, session))) {
+    return false;
+  }
+  await markNotified(ctx, session, headSha, key);
+  await wakeOwner(ctx, session.threadId, session.agentKey, {
+    kind: "ci",
+    text: `CI on ${session.branch ?? "its branch"} can't be confirmed ${whose(session)}: its check runs passed, but GitHub refused to list the commit's statuses, so status-based CI (CircleCI, Jenkins, Buildkite, Vercel, ...) can't be read and CI stays pending. Ask a person with request_human to grant the GitHub App the "Commit statuses: read" permission and accept it on the installation, or to check CI on GitHub themselves.`,
+    payload: {
+      sessionId: session._id,
+      agentKey: session.agentKey,
+      state: "statuses-unreadable",
+      headSha,
+    },
+  });
+  return true;
+};
 
 /**
  * Starts (or restarts) the CI poll for a session's branch: a new `seq`
@@ -685,9 +779,24 @@ const markReady = async (ctx: MutationCtx, sessionId: Id<"sessions">) => {
   await scheduleCiPoll(ctx, { ...session, ci });
 };
 
+/** The session's check row for one run, if any. */
+const runRow = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  runKey: string
+) =>
+  await ctx.db
+    .query("sessionChecks")
+    .withIndex("by_sessionId_and_runKey", (q) =>
+      q.eq("sessionId", sessionId).eq("runKey", runKey)
+    )
+    .first();
+
 /**
  * Replaces the session's CI runs with `runs` for `headSha` (the poll's
- * complete view: check runs + statuses); returns the new summary.
+ * complete view: check runs + statuses); returns the new summary. Walks
+ * every row of the session, so rows for another commit, runs that are
+ * gone and duplicate rows for one run are all dropped.
  */
 export const replaceRuns = async (
   ctx: MutationCtx,
@@ -695,18 +804,28 @@ export const replaceRuns = async (
   headSha: string,
   runs: readonly { key: string; name: string; status: SessionCheckStatus }[]
 ): Promise<Checks> => {
-  const existing = await sessionRuns(ctx, session._id);
   const now = Date.now();
   const wanted = new Map(runs.map((run) => [run.key, run]));
-  await Promise.all(
-    existing
-      .filter((row) => row.headSha !== headSha || !wanted.has(row.runKey))
-      .map((row) => ctx.db.delete("sessionChecks", row._id))
-  );
+  const existing = await ctx.db
+    .query("sessionChecks")
+    .withIndex("by_sessionId_and_runKey", (q) => q.eq("sessionId", session._id))
+    .take(MAX_CHECK_ROWS_SCANNED);
+  const kept = new Map<string, Doc<"sessionChecks">>();
+  const dropped: Id<"sessionChecks">[] = [];
+  for (const row of existing) {
+    const keep =
+      row.headSha === headSha &&
+      wanted.has(row.runKey) &&
+      !kept.has(row.runKey);
+    if (keep) {
+      kept.set(row.runKey, row);
+    } else {
+      dropped.push(row._id);
+    }
+  }
+  await Promise.all(dropped.map((id) => ctx.db.delete("sessionChecks", id)));
   for (const run of wanted.values()) {
-    const row = existing.find(
-      (item) => item.runKey === run.key && item.headSha === headSha
-    );
+    const row = kept.get(run.key);
     const name = run.name.slice(0, NAME_MAX);
     if (row) {
       if (row.status !== run.status || row.name !== name) {
@@ -745,7 +864,7 @@ const recordRun = async (
       .filter((run) => run.headSha !== event.headSha)
       .map((run) => ctx.db.delete("sessionChecks", run._id))
   );
-  const existing = runs.find((run) => run.runKey === event.runKey);
+  const existing = await runRow(ctx, session._id, event.runKey);
   if (existing) {
     await ctx.db.patch("sessionChecks", existing._id, {
       headSha: event.headSha,

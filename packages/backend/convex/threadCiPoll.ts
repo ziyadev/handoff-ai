@@ -16,14 +16,17 @@ import {
   installationToken,
   listCommitChecks,
   requireGithubAppConfig,
+  STATUSES_UNREADABLE_KEY,
 } from "./github";
 import { wakeOwner } from "./orchestratorWake";
 import type { PrSnapshot } from "./threadCi";
 import {
   announceCiRunning,
   applyPrSnapshot,
+  ciEnded,
   ciNoticeThread,
   notifyCiOutcome,
+  notifyStatusesUnreadable,
   patchPrActivity,
   replaceRuns,
 } from "./threadCi";
@@ -40,7 +43,8 @@ import { CLOSED_THREAD_STATUSES } from "./threadModel";
 // gate (`ci.checksHash`, `ci.settledAt`), and ciRules.ciVerdict decides:
 // passing wakes the owning orchestrator once and ends the poll, failing
 // wakes it at once and keeps the card current until every check is done,
-// none (a repository without CI) ends quietly, pending polls again. Every
+// none (no check ran for the head) ends quietly, pending polls again. A
+// closed thread or a merged or closed PR ends the poll. Every
 // 30-60 s for 30 minutes, then every 5 minutes up to 6 hours with one line
 // on the thread; at the end, or after 15 minutes without a successful read,
 // the owner is woken (`ci-timeout`) to decide.
@@ -56,6 +60,14 @@ export const POLL_MAX_MS = 30 * 60_000;
 export const SLOW_POLL_MAX_MS = 6 * 60 * 60_000;
 /** No successful read of the branch for this long ends the poll. */
 export const UNREADABLE_MAX_MS = 15 * 60_000;
+
+/** What the poll reads: the branch, its check runs and statuses, the PR. */
+const CI_POLL_PERMISSIONS: Record<string, "read"> = {
+  checks: "read",
+  contents: "read",
+  pull_requests: "read",
+  statuses: "read",
+};
 
 /** Delay before poll `attempt` (0-based): 30 s, 45 s, then 60 s. */
 export const pollDelay = (attempt: number) =>
@@ -299,8 +311,7 @@ const applyChecks = async (
     ? await ctx.db.get("repositories", session.repositoryId)
     : null;
   const profile = repository?.ciProfile;
-  const result = ciVerdict({
-    checks,
+  const verdictInput = {
     now,
     lastChangeAt: settledAt,
     profile: profile
@@ -311,7 +322,22 @@ const applyChecks = async (
         }
       : undefined,
     firstSeenAt: Math.max(input.committedAt ?? 0, ci.since),
-  });
+  };
+  const result = ciVerdict({ checks, ...verdictInput });
+  // Statuses GitHub won't list keep CI pending; once everything readable
+  // passed, say why so a person can grant the permission.
+  const statusesUnreadable = input.checks.some(
+    (check) => check.key === STATUSES_UNREADABLE_KEY
+  );
+  const readablePassed =
+    statusesUnreadable &&
+    result.verdict === "pending" &&
+    ciVerdict({
+      checks: input.checks
+        .filter((check) => check.key !== STATUSES_UNREADABLE_KEY)
+        .map(({ name, status }) => ({ name, status })),
+      ...verdictInput,
+    }).verdict === "passing";
   // Re-read: announceCiRunning may have marked the commit announced.
   const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
   await ctx.db.patch("sessions", session._id, {
@@ -349,6 +375,9 @@ const applyChecks = async (
     case "none":
       return "none";
     default:
+      if (readablePassed) {
+        await notifyStatusesUnreadable(ctx, session._id, headSha);
+      }
       return "pending";
   }
 };
@@ -428,6 +457,8 @@ export const applyPollResult = async (
   if (!(session && ci && isCurrent(session))) {
     return "stale";
   }
+  // The thread closed or the PR was merged or closed: stop watching.
+  const ended = await ciEnded(ctx, session);
   const finish = async (state: SessionCi["state"]) => {
     const fresh = await ctx.db.get("sessions", session._id);
     if (fresh?.ci?.seq === input.seq) {
@@ -441,6 +472,10 @@ export const applyPollResult = async (
       });
     }
   };
+  if (ended) {
+    await finish("complete");
+    return "complete";
+  }
   const read = input.headSha !== undefined && !input.error;
   let failingRunning = false;
   if (input.headSha !== undefined && read) {
@@ -520,11 +555,7 @@ export const poll = internalAction({
         target.installationId,
         {
           repositoryIds: [target.githubRepoId],
-          permissions: {
-            checks: "read",
-            contents: "read",
-            pull_requests: "read",
-          },
+          permissions: CI_POLL_PERMISSIONS,
         }
       );
       const [head, pr] = await Promise.all([
@@ -593,11 +624,7 @@ export const peek = internalAction({
       repo.installationId,
       {
         repositoryIds: [repo.githubRepoId],
-        permissions: {
-          checks: "read",
-          contents: "read",
-          pull_requests: "read",
-        },
+        permissions: CI_POLL_PERMISSIONS,
       }
     );
     const head = await getBranchHead(token, repo.fullName, branch);

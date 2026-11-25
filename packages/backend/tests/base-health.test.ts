@@ -4,8 +4,10 @@ import type { Id } from "../convex/_generated/dataModel";
 import {
   BASE_HEALTH_STALE_MS,
   baseHealthFor,
+  needsBaseRefreshFor,
   observeBase,
   recordBaseHealth,
+  refresh,
 } from "../convex/baseHealth";
 import { failingCiText, onGithubEvent } from "../convex/threadCi";
 import { FakeDb } from "./fake-db";
@@ -252,5 +254,54 @@ describe("default-branch runs", () => {
     await handler(ctx, runEvent("main", "running"));
     await handler(ctx, runEvent("feature", "passed"));
     expect(scheduled).toEqual([]);
+  });
+});
+
+describe("fresh base reads for classifying failures", () => {
+  test("a red base sharing a failed name needs a fresh read, even if recent", () => {
+    const recent = { checkedAt: NOW - 60_000, failingChecks: ["test"] };
+    expect(
+      needsBaseRefreshFor({ ...recent, state: "red" }, ["test"], NOW)
+    ).toBe(true);
+    // Red on other names, or green, and recent: the stored state will do.
+    expect(
+      needsBaseRefreshFor({ ...recent, state: "red" }, ["lint"], NOW)
+    ).toBe(false);
+    expect(
+      needsBaseRefreshFor(
+        { state: "green", failingChecks: [], checkedAt: NOW - 60_000 },
+        ["test"],
+        NOW
+      )
+    ).toBe(false);
+    expect(
+      needsBaseRefreshFor({ state: "unknown", failingChecks: [] }, [], NOW)
+    ).toBe(true);
+  });
+
+  test("refresh skips the 10-minute throttle while the stored base is red", async () => {
+    const handler = (refresh as unknown as { _handler: Handler })._handler;
+    const recorded: unknown[] = [];
+    const target = (baseState: string) => ({
+      fullName: "acme/shop",
+      githubRepoId: 42,
+      installationId: 7,
+      defaultBranch: "main",
+      baseCheckedAt: Date.now() - 60_000,
+      baseState,
+    });
+    const actionCtx = (baseState: string) => ({
+      runQuery: () => Promise.resolve(target(baseState)),
+      runMutation: (_ref: unknown, args: unknown) => {
+        recorded.push(args);
+        return Promise.resolve(null);
+      },
+    });
+    const repositoryId = "repositories:1";
+    await handler(actionCtx("green"), { repositoryId });
+    expect(recorded).toHaveLength(0);
+    // Red: read again (here GitHub isn't configured, so the read is unknown).
+    await handler(actionCtx("red"), { repositoryId });
+    expect(recorded).toHaveLength(1);
   });
 });

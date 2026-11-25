@@ -3,6 +3,7 @@ import type { CiCheck, CiProfile } from "../convex/ciRules";
 import {
   checksHash,
   ciVerdict,
+  NO_CHECKS_GRACE_MS,
   NONE_GRACE_MS,
   NOT_RUN_AFTER_MS,
   SETTLE_MS,
@@ -53,18 +54,18 @@ describe("ciVerdict", () => {
     });
   });
 
-  test("all skipped is pending; none only without CI after the grace", () => {
+  test("all skipped is pending until the grace, then none", () => {
     const skipped = [check("deploy", "skipped")];
     expect(
       ciVerdict({ checks: skipped, now: NOW, lastChangeAt: SETTLED }).verdict
     ).toBe("pending");
-    // A repository with CI: never none.
+    // A repository with CI: still inside its longer grace.
     expect(
       ciVerdict({
         checks: skipped,
         now: NOW,
         lastChangeAt: SETTLED,
-        firstSeenAt: NOW - NONE_GRACE_MS,
+        firstSeenAt: NOW - NO_CHECKS_GRACE_MS + 1,
         profile: profile(),
       }).verdict
     ).toBe("pending");
@@ -85,23 +86,77 @@ describe("ciVerdict", () => {
         profile: profile({ hasCi: false }),
       }).verdict
     ).toBe("none");
-    // No profile learned yet: unknown, so pending.
-    expect(ciVerdict({ checks: [], now: NOW, firstSeenAt: 0 }).verdict).toBe(
-      "pending"
-    );
   });
 
-  test("skipped checks are not evidence", () => {
+  test("a head that triggers no check is none after the grace, even with a CI profile", () => {
+    // Path filters or push-only workflows: nothing ran for this head.
+    const ciRepo = profile({ checkNames: ["lint", "e2e"], required: ["e2e"] });
+    expect(
+      ciVerdict({
+        checks: [],
+        now: NOW,
+        firstSeenAt: NOW - NO_CHECKS_GRACE_MS,
+        profile: ciRepo,
+      }).verdict
+    ).toBe("none");
+    // Only skipped checks: no evidence either way.
+    expect(
+      ciVerdict({
+        checks: [check("lint", "skipped"), check("e2e", "skipped")],
+        now: NOW,
+        lastChangeAt: SETTLED,
+        firstSeenAt: NOW - NO_CHECKS_GRACE_MS,
+        profile: ciRepo,
+      }).verdict
+    ).toBe("none");
+    // No profile learned yet: same grace.
+    expect(
+      ciVerdict({
+        checks: [],
+        now: NOW,
+        firstSeenAt: NOW - NO_CHECKS_GRACE_MS + 1,
+      }).verdict
+    ).toBe("pending");
+    expect(
+      ciVerdict({ checks: [], now: NOW, firstSeenAt: NOW - NO_CHECKS_GRACE_MS })
+        .verdict
+    ).toBe("none");
+  });
+
+  test("skipped checks are not evidence but satisfy expected and required names", () => {
     const result = ciVerdict({
       checks: [check("lint", "passed"), check("e2e", "skipped")],
       now: NOW,
       lastChangeAt: SETTLED,
     });
     expect(result.verdict).toBe("passing");
-    // A required check that was skipped hasn't passed.
+    // A required (or expected) check that concluded skipped/neutral is done.
     expect(
       ciVerdict({
         checks: [check("lint", "passed"), check("e2e", "skipped")],
+        now: NOW,
+        lastChangeAt: SETTLED,
+        firstSeenAt: NOW - 30_000,
+        profile: profile({ checkNames: ["lint", "docs"], required: ["e2e"] }),
+      }).verdict
+    ).toBe("pending");
+    expect(
+      ciVerdict({
+        checks: [
+          check("lint", "passed"),
+          check("docs", "skipped"),
+          check("e2e", "skipped"),
+        ],
+        now: NOW,
+        lastChangeAt: SETTLED,
+        firstSeenAt: NOW - 30_000,
+        profile: profile({ checkNames: ["lint", "docs"], required: ["e2e"] }),
+      })
+    ).toEqual({ verdict: "passing", missing: [], notRun: [], failed: [] });
+    // A required check still running blocks.
+    expect(
+      ciVerdict({
+        checks: [check("lint", "passed"), check("e2e", "running")],
         now: NOW,
         lastChangeAt: SETTLED,
         profile: profile({ required: ["e2e"] }),

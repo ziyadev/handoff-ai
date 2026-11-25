@@ -51,6 +51,18 @@ const REQUIRED_EVENTS = [
   "issue_comment",
 ] as const;
 
+/** Repository permissions the App needs; `--check` compares them to the App's. */
+const REQUIRED_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  metadata: "read",
+  issues: "write",
+  checks: "read",
+  // Commit statuses: status-based CI (CircleCI, Jenkins, Vercel, ...).
+  statuses: "read",
+  actions: "read",
+} as const;
+
 const HELP = `Create a GitHub App via the App Manifest flow and store its credentials
 as Convex env vars (GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID,
 GITHUB_APP_CLIENT_SECRET, GITHUB_APP_PRIVATE_KEY).
@@ -71,8 +83,9 @@ Options:
                     (GITHUB_APP_ID / _PRIVATE_KEY on Convex) at --public-url
                     and set GITHUB_APP_WEBHOOK_SECRET if missing
   --check           Don't create an app: read the existing App's event
-                    subscriptions (GITHUB_APP_ID / _PRIVATE_KEY on Convex)
-                    and say which of the needed events are missing
+                    subscriptions and permissions (GITHUB_APP_ID /
+                    _PRIVATE_KEY on Convex) and say which of the needed
+                    events and permissions (e.g. statuses: read) are missing
   --name <name>     App name (globally unique). Default "Handoff AI (dev xxxx)"
   --print           Print "bunx convex env set" commands instead of setting
                     the vars (for production). WARNING: prints secrets
@@ -196,16 +209,10 @@ export const buildManifest = (
   hook_attributes: options.publicUrl
     ? { url: webhookUrl(options.publicUrl), active: true }
     : { url: PLACEHOLDER_WEBHOOK_URL, active: false },
-  default_permissions: {
-    contents: "write",
-    pull_requests: "write",
-    metadata: "read",
-    issues: "write",
-    checks: "read",
-    // `workflow_run` needs Actions read, `issues` needs Issues read,
-    // `check_suite` needs Checks read, `pull_request` needs Pull requests.
-    actions: "read",
-  },
+  // `workflow_run` needs Actions read, `issues` needs Issues read,
+  // `check_suite` needs Checks read, `pull_request` needs Pull requests;
+  // CI verdicts also read commit statuses.
+  default_permissions: { ...REQUIRED_PERMISSIONS },
   // check_suite + pull_request route CI and PR state back to threads
   // (docs/threads-runtime-design.md, "GitHub").
   // The review events carry human feedback on a worker's PR into the thread
@@ -511,7 +518,18 @@ const updateWebhook = async (publicUrl: string): Promise<void> => {
   );
 };
 
-/** --check: which of the events Handoff needs the existing App isn't subscribed to. */
+const PERMISSION_RANK: Record<string, number> = { read: 1, write: 2 };
+
+/** Required permissions the App lacks (or has at a lower level). */
+const missingPermissions = (granted: Record<string, unknown>): string[] =>
+  Object.entries(REQUIRED_PERMISSIONS)
+    .filter(
+      ([name, level]) =>
+        (PERMISSION_RANK[String(granted[name])] ?? 0) < PERMISSION_RANK[level]
+    )
+    .map(([name, level]) => `${name}: ${level}`);
+
+/** --check: which of the events and permissions Handoff needs the existing App lacks. */
 const checkEvents = async (): Promise<void> => {
   const [appId, privateKey] = await Promise.all([
     runConvexEnvGet("GITHUB_APP_ID"),
@@ -541,6 +559,27 @@ const checkEvents = async (): Promise<void> => {
     Array.isArray(body.events)
       ? body.events.map(String)
       : [];
+  const granted =
+    typeof body === "object" &&
+    body !== null &&
+    "permissions" in body &&
+    typeof body.permissions === "object" &&
+    body.permissions !== null
+      ? (body.permissions as Record<string, unknown>)
+      : {};
+  const missingPerms = missingPermissions(granted);
+  if (missingPerms.length === 0) {
+    console.log("The App has every permission Handoff needs.");
+  } else {
+    console.log(
+      `The App is missing these permissions: ${missingPerms.join(", ")}`
+    );
+    console.log(
+      "Grant them in GitHub: Settings > Developer settings > GitHub Apps > your app > Permissions & events > Repository permissions, " +
+        "then accept the new permissions on each installation (Settings > Applications > Installed GitHub Apps). " +
+        'Without "statuses: read", status-based CI (CircleCI, Jenkins, Vercel, ...) reads as pending and CI never passes.'
+    );
+  }
   const missing = REQUIRED_EVENTS.filter((event) => !events.includes(event));
   if (missing.length === 0) {
     console.log("The App is subscribed to every event Handoff needs.");
