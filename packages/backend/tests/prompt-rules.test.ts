@@ -291,3 +291,30 @@ describe("seeded roles", () => {
     }
   });
 });
+
+describe("read-only worker prompt", () => {
+  const input = {
+    branch: "handoff/hnd-7-reviewer",
+    instructions: "Review the change.",
+    key: "reviewer",
+    repoFullName: "acme/shop",
+    task: "Review the cart fix.",
+    threadKey: "HND-7",
+    threadTitle: "Checkout crash",
+  };
+
+  test("a read-only role is told it cannot commit or push and to report instead", () => {
+    const prompt = buildHarnessPrompt({ ...input, permission: "read-only" });
+    expect(prompt).toContain("cannot commit or push");
+    expect(prompt).toContain("report_result");
+    expect(prompt).toContain("submit_review");
+    expect(prompt).not.toContain("commit your work on the work branch");
+  });
+
+  test("a writing role keeps the commit rules and never makes empty commits", () => {
+    const prompt = buildHarnessPrompt({ ...input, permission: "edit-code" });
+    expect(prompt).toContain("commit your work on the work branch");
+    expect(prompt).toContain("never create empty commits");
+    expect(prompt).not.toContain("cannot commit or push");
+  });
+});

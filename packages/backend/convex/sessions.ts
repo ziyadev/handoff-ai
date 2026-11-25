@@ -1218,6 +1218,39 @@ const activityLine = (items: readonly RunItem[]): string | undefined => {
   }
 };
 
+const MERGE_SUBJECT =
+  /^Merge (?:remote-tracking )?(?:branch )?'?(?:origin\/)?(?<base>[^\s',]+)/u;
+
+/**
+ * "Merged main into the branch" when every commit of the turn is a merge
+ * (`Merge branch 'main' into ...`) and the turn's diff is empty; undefined
+ * otherwise. An empty "+0 -0, 0 files" card says nothing.
+ */
+export const mergeOnlyFact = (
+  result: RunResult,
+  commits: readonly TurnCommit[]
+): Fact | undefined => {
+  const emptyDiff =
+    (result.turnFilesChanged ?? 0) === 0 &&
+    (result.turnAdditions ?? 0) === 0 &&
+    (result.turnDeletions ?? 0) === 0;
+  if (!emptyDiff || commits.length === 0) {
+    return;
+  }
+  const bases: string[] = [];
+  for (const commit of commits) {
+    const base = MERGE_SUBJECT.exec(commit.subject)?.groups?.base;
+    if (!base) {
+      return;
+    }
+    bases.push(base);
+  }
+  return {
+    label: "Merge",
+    value: `Merged ${bases[0] ?? "the base branch"} into the branch`,
+  };
+};
+
 /** Facts for a turn the runtime reported its own commits for. */
 const turnFacts = (
   result: RunResult,
@@ -1233,15 +1266,18 @@ const turnFacts = (
   if (resultBranch) {
     facts.push({ label: "Branch", value: resultBranch, mono: true });
   }
-  if (result.turnFilesChanged !== undefined) {
+  const merged = mergeOnlyFact(result, commits);
+  if (merged) {
+    facts.push(merged);
+  } else if (result.turnFilesChanged !== undefined) {
     facts.push({
       label: "Files changed",
       value: String(result.turnFilesChanged),
     });
   }
   if (
-    result.turnAdditions !== undefined ||
-    result.turnDeletions !== undefined
+    !merged &&
+    (result.turnAdditions !== undefined || result.turnDeletions !== undefined)
   ) {
     facts.push({
       label: "Diff",
@@ -1624,7 +1660,7 @@ const pushRetryNote = (
   if (code !== undefined && PUSH_ACCESS_CODES.has(code)) {
     return "A person has to fix repository access: use request_human.";
   }
-  return "Message the worker once to retry by making any new commit; if it fails again, use request_human.";
+  return "Message the worker once to end a turn with no changes: Handoff pushes any unpushed commits at the end of every turn, so no new commit is needed (never an empty one). If it fails again, use request_human.";
 };
 
 /**

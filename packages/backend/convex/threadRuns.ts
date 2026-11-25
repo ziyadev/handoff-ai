@@ -234,6 +234,7 @@ const loadTarget = async (
   const harnessPrompt = buildHarnessPrompt({
     instructions: role.instructions,
     key: session.agentKey,
+    permission: role.permission,
     threadKey: threadKey(thread.number),
     threadTitle: thread.title,
     repoFullName: repository.fullName,

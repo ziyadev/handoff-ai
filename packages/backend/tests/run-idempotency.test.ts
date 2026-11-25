@@ -360,7 +360,7 @@ describe("a push that failed is reported", () => {
     const texts = wakes("worker-push-failed").map((row) => String(row.text));
     expect(texts[0]).toContain("The push failed. Do not tell anyone");
     expect(texts[0]).toContain("fix repository access: use request_human");
-    expect(texts[1]).toContain("retry by making any new commit");
+    expect(texts[1]).toContain("end a turn with no changes");
   });
 
   test("a rewritten history that was pushed is noted without a wake", async () => {

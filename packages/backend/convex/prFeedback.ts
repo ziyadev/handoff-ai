@@ -29,7 +29,7 @@ import { fenceUntrusted } from "./untrusted";
 // reach the thread before anyone merges.
 // - `watchPr` starts watching a session's PR once it is recorded.
 // - `routeFeedback` takes the review and comment webhooks; `sweep` (cron,
-//   every 5 minutes) polls watched PRs for deployments GitHub can't reach;
+//   every minute, and once after a watch starts) polls watched PRs for deployments GitHub can't reach;
 //   `refreshNow` polls one session's PR on demand. Both end in `record`.
 // - `record` filters (trusted author association, not the App itself, not
 //   empty), dedupes and stores items, then schedules `flush` after a short
@@ -347,6 +347,9 @@ export const watchPr = async (
       ...fields,
       lastSeenAt: now,
     });
+    // The sweep is bounded (SWEEP_BATCH), so an extra run is cheap; it makes
+    // the first poll land at nextPollAt instead of up to a cron period later.
+    await ctx.scheduler.runAfter(FIRST_POLL_MS, internal.prFeedback.sweep, {});
     return;
   }
   await ctx.db.patch("prWatches", existing._id, {

@@ -59,7 +59,7 @@ crons.interval(
 // Watched PRs polled for review feedback (prFeedback.ts).
 crons.interval(
   "pr feedback sweep",
-  { minutes: 5 },
+  { minutes: 1 },
   internal.prFeedback.sweep,
   {}
 );

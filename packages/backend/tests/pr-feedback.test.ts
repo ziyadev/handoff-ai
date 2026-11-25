@@ -606,6 +606,9 @@ describe("watchPr", () => {
     await feedback.watchPr(ctx as never, session as never);
     expect(rows("prWatches")).toHaveLength(1);
     expect(rows("prWatches")[0]).toMatchObject({ state: "open", prNumber: PR });
-    expect(state.jobs).toHaveLength(0);
+    // One sweep at the first poll time, only when the watch is created.
+    const sweeps = pending("prFeedback:sweep");
+    expect(sweeps).toHaveLength(1);
+    expect(state.jobs).toHaveLength(1);
   });
 });

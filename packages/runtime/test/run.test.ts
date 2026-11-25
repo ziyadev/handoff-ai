@@ -807,6 +807,27 @@ describe("turn-end instructions", () => {
   });
 });
 
+describe("push retries", () => {
+  test("the commit script only commits staged changes, never an empty commit", () => {
+    const cmd = commitCommand(
+      {
+        fullName: "acme/shop",
+        cloneUrl: "https://github.com/acme/shop.git",
+        branch: "main",
+        workBranch: "handoff/hnd-1-fixer",
+      },
+      "msg"
+    );
+    expect(cmd[2]).toContain("if ! git diff --cached --quiet; then");
+    expect(cmd[2]).not.toContain("--allow-empty");
+  });
+
+  test("the system prompt forbids empty commits and says retries need none", () => {
+    expect(RUN_SYSTEM_PROMPT).toContain("never create empty commits");
+    expect(RUN_SYSTEM_PROMPT).toContain("re-pushes unpushed commits");
+  });
+});
+
 describe("suspend and resume", () => {
   const ref = {
     organizationId: "org_1",

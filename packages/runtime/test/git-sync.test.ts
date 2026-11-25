@@ -875,4 +875,36 @@ describe.skipIf(!gitAvailable)("git sync against real repositories", () => {
       rmSync(box.dir, { recursive: true, force: true });
     }
   });
+
+  test("a retry with nothing new commits nothing and only re-pushes", async () => {
+    const box = makeSandbox();
+    try {
+      seed(box);
+      await cloneSandbox(box, local);
+      const unpushed = commitIn(box, box.clone, "work\n", "fixer change");
+      const commit = async () =>
+        parseCommitOutput(
+          (
+            await box.run(commitCommand(local, "Turn 2"), {
+              env: {},
+              timeoutMs: 60_000,
+            })
+          ).stdout
+        );
+      // Push failed earlier (nothing on the remote yet): the next turn's
+      // commit step keeps HEAD and asks for a push.
+      const first = await commit();
+      expect(first.head).toBe(unpushed);
+      expect(first.needsPush).toBe(true);
+      expect(await pushWithRecovery(box.run, local, "")).toMatchObject({
+        pushState: "pushed",
+      });
+      const second = await commit();
+      expect(second.head).toBe(unpushed);
+      expect(second.needsPush).toBe(false);
+      expect(box.git(box.clone, "rev-parse", "HEAD")).toBe(unpushed);
+    } finally {
+      rmSync(box.dir, { recursive: true, force: true });
+    }
+  });
 });
