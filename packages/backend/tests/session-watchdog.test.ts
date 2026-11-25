@@ -521,13 +521,66 @@ describe("reconcile of a silent running session", () => {
     expect(since.unreachableSince).toBeGreaterThan(0);
     expect(sessionRow(sessionId).state).toBe("running");
     await db.patch("sessions", sessionId, {
-      watchdog: { checkedAt: 1, unreachableSince: Date.now() - 21 * MINUTE },
+      watchdog: {
+        checkedAt: Date.now(),
+        unreachableSince: Date.now() - 21 * MINUTE,
+      },
     });
     await reconcile(sessionId, { kind: "unreachable", error: "down" });
     expect(sessionRow(sessionId)).toMatchObject({
       state: "failed",
       error: "The harness runtime has been unreachable for 20 minutes.",
     });
+  });
+
+  test("8: an unreachable mark from before the session moved is not counted", async () => {
+    const { sessionId } = await silentSession();
+    // One timed-out check long ago; callbacks moved the session since.
+    await db.patch("sessions", sessionId, {
+      watchdog: {
+        checkedAt: Date.now() - 5 * 60 * MINUTE,
+        unreachableSince: Date.now() - 5 * 60 * MINUTE,
+      },
+    });
+    await reconcile(sessionId, { kind: "unreachable", error: "down" });
+    const row = sessionRow(sessionId);
+    expect(row.state).toBe("running");
+    const { unreachableSince } = row.watchdog as { unreachableSince: number };
+    expect(unreachableSince).toBeGreaterThan(Date.now() - MINUTE);
+  });
+
+  test("7: a missing note from before the session moved is a first sighting", async () => {
+    const { sessionId } = await silentSession();
+    await db.patch("sessions", sessionId, {
+      watchdog: { checkedAt: Date.now() - 60 * MINUTE, note: "missing" },
+    });
+    await reconcile(sessionId, { kind: "missing" });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "running",
+      watchdog: { note: "missing" },
+    });
+  });
+
+  test("3: a terminal is not replayed while callbacks are still pending", async () => {
+    const { sessionId } = await silentSession();
+    const pending = runtimeState({
+      active: false,
+      status: "idle",
+      outbox: { pending: 2, lastSeq: 9 },
+      lastTerminal: {
+        organizationId: ORG,
+        userId: sessionRow(sessionId).runAsUserId,
+        sessionId,
+        event: "turn-finished",
+        seq: 9,
+        result: { text: "All done.", pushed: false },
+      },
+    });
+    await reconcile(sessionId, pending, { flushRound: 3 });
+    const row = sessionRow(sessionId);
+    expect(row.state).toBe("running");
+    expect(row.lastRunSeq ?? 0).toBeLessThan(9);
+    expect(row.watchdog).not.toHaveProperty("note");
   });
 
   test("a session that moved since the sweep is left alone", async () => {
@@ -538,6 +591,20 @@ describe("reconcile of a silent running session", () => {
       status: { kind: "missing" },
     });
     expect(sessionRow(sessionId).watchdog).toBeUndefined();
+  });
+
+  test("a session that moved has its old marks cleared", async () => {
+    const { sessionId } = await silentSession();
+    await db.patch("sessions", sessionId, {
+      watchdog: { checkedAt: 1, unreachableSince: 1, note: "missing" },
+    });
+    await run(sessionWatchdog.reconcile, {
+      sessionId,
+      seenUpdatedAt: sessionRow(sessionId).updatedAt - 1,
+      status: { kind: "unreachable", error: "down" },
+    });
+    expect(sessionRow(sessionId).watchdog).toBeUndefined();
+    expect(sessionRow(sessionId).state).toBe("running");
   });
 
   test("a starting session the runtime knows gets its runner name", async () => {

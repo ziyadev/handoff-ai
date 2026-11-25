@@ -235,9 +235,22 @@ export const check = internalAction({
   },
 });
 
+/**
+ * The watchdog's marks, unless the session moved since they were written
+ * (a callback or a follow-up bumped `updatedAt`): a run that came back to
+ * life starts over, so an old `unreachableSince` or note isn't counted
+ * against it later.
+ */
+const liveWatchdog = (session: Doc<"sessions">) => {
+  const { watchdog } = session;
+  return watchdog && watchdog.checkedAt >= session.updatedAt
+    ? watchdog
+    : undefined;
+};
+
 /** Marks the first sighting of `note`; true when it was already marked. */
 const secondSighting = (session: Doc<"sessions">, note: string) =>
-  session.watchdog?.note === note;
+  liveWatchdog(session)?.note === note;
 
 const idleMismatchText = (agentKey: string) =>
   `@${agentKey} never received the last message (the runtime has no turn running or queued). Its session is idle. Send the message again with message_worker.`;
@@ -302,7 +315,7 @@ const reconcileRunning = async (
   flushRound: number,
   now: number
 ) => {
-  const { watchdog } = session;
+  const watchdog = liveWatchdog(session);
   const checked = (extra: { note?: string; unreachableSince?: number } = {}) =>
     ctx.db.patch("sessions", session._id, {
       watchdog: { checkedAt: now, ...extra },
@@ -340,18 +353,23 @@ const reconcileRunning = async (
     await checked();
     return;
   }
-  if (status.outbox.pending > 0 && flushRound < MAX_FLUSH_ROUNDS) {
+  if (status.outbox.pending > 0) {
+    // Callbacks are still queued in the runtime: replaying the terminal
+    // event now would mark the lower-seq ones as replays and drop them. Ask
+    // it to flush; after MAX_FLUSH_ROUNDS the next sweep checks again.
     await checked();
-    await ctx.scheduler.runAfter(
-      FLUSH_DELAY_MS,
-      internal.sessionWatchdog.check,
-      {
-        sessionId: session._id,
-        seenUpdatedAt: session.updatedAt,
-        flush: true,
-        flushRound: flushRound + 1,
-      }
-    );
+    if (flushRound < MAX_FLUSH_ROUNDS) {
+      await ctx.scheduler.runAfter(
+        FLUSH_DELAY_MS,
+        internal.sessionWatchdog.check,
+        {
+          sessionId: session._id,
+          seenUpdatedAt: session.updatedAt,
+          flush: true,
+          flushRound: flushRound + 1,
+        }
+      );
+    }
     return;
   }
   if (await applyLostTerminal(ctx, session, status)) {
@@ -395,7 +413,11 @@ export const reconcile = internalMutation({
       args.seenUpdatedAt !== undefined &&
       session.updatedAt !== args.seenUpdatedAt;
     if (moved) {
-      return null; // It is alive.
+      // It is alive: drop marks from before it moved.
+      if (session.watchdog !== undefined) {
+        await ctx.db.patch("sessions", session._id, { watchdog: undefined });
+      }
+      return null;
     }
     const now = Date.now();
     if (session.state === "starting" && session.runnerName === undefined) {

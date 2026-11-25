@@ -852,10 +852,45 @@ const freshGitToken = async (
   }
 };
 
+/** Session items searched for the follow-up being delivered. */
+const FOLLOW_UP_SCAN = 50;
+
+/**
+ * The `/run/message` id of a follow-up: its transcript `message` item (the
+ * newest one with this text; forwardToSession stores it before scheduling
+ * messageRun), so a retried delivery of the same message is queued once by
+ * the runtime. Null when the item isn't found (sent without an id).
+ */
+export const followUpMessageId = internalQuery({
+  args: { sessionId: v.id("sessions"), text: v.string() },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { sessionId, text }) => {
+    const items = await ctx.db
+      .query("sessionItems")
+      .withIndex("by_sessionId_and_seq", (q) => q.eq("sessionId", sessionId))
+      .order("desc")
+      .take(FOLLOW_UP_SCAN);
+    const item = items.find(
+      (candidate) => candidate.type === "message" && candidate.text === text
+    );
+    return item ? `message:${item._id}` : null;
+  },
+});
+
+/**
+ * Whether a failed /run/message is worth one more try (same messageId): no
+ * answer (timeout, network) or a 5xx, where the runtime may have queued it.
+ */
+const isRetryableDelivery = (error: unknown) =>
+  error instanceof WorkerError &&
+  (error.code === "unreachable" || error.status >= 500);
+
 /**
  * POST /run/message for a session's follow-up turn, with a fresh git token
  * (same scoping as the first turn) so a worker resumed after the first
- * token expired can still push.
+ * token expired can still push. Carries the follow-up's stable messageId
+ * and is retried once when the runtime didn't answer: a message it queued
+ * anyway is not queued twice.
  */
 export const messageRun = internalAction({
   args: { sessionId: v.id("sessions"), text: v.string() },
@@ -895,16 +930,29 @@ export const messageRun = internalAction({
         internal.threadRuns.historySeedFor,
         { sessionId }
       );
-      await messageRunRequest(identity, {
+      const messageId: string | null = await ctx.runQuery(
+        internal.threadRuns.followUpMessageId,
+        { sessionId, text }
+      );
+      const request = {
         runnerName: handle.runnerName,
         sessionId,
         text,
         mcpServers,
         permissionMode: handle.workerPermissionMode,
+        ...(messageId ? { messageId } : {}),
         ...(gitToken ? { gitToken } : {}),
         ...(historySeed ? { historySeed } : {}),
         ...(handle.fetchRefs ? { fetchRefs: handle.fetchRefs } : {}),
-      });
+      };
+      try {
+        await messageRunRequest(identity, request);
+      } catch (error) {
+        if (!(messageId && isRetryableDelivery(error))) {
+          throw error;
+        }
+        await messageRunRequest(identity, request);
+      }
     } catch (error) {
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,

@@ -31,7 +31,11 @@ const STATE_SCAN = 50;
 const QUEUE_SCAN = 200;
 /** `starting` sessions read by the cron. */
 const DRAIN_SCAN = 200;
-/** A queued session is failed after waiting this long. */
+/**
+ * A queued session is failed after waiting this long for a run slot. One
+ * queued for the usage limit is never failed while the limit lasts: its
+ * wait counts from when the limit lifted (resumeAfterLimit).
+ */
 export const QUEUE_MAX_WAIT_MS = 6 * 60 * 60_000;
 const QUEUE_GAVE_UP = "Waited 6 hours in the queue and never started.";
 /** Back-off when the limit's reset time is unknown, per probe attempt. */
@@ -358,8 +362,56 @@ const giveUpQueued = async (
 };
 
 /**
+ * Whether a queued session waited too long. A `usage_limit` one waits out
+ * the limit, then QUEUE_MAX_WAIT_MS from when it lifted (resumeAfterLimit
+ * bumps `updatedAt` then); a concurrency one QUEUE_MAX_WAIT_MS from
+ * `queuedAt`.
+ */
+const waitedTooLong = (
+  session: Doc<"sessions">,
+  row: Doc<"harnessCapacity"> | null,
+  now: number
+) => {
+  const queuedAt = session.queuedAt ?? now;
+  if (session.queueReason !== "usage_limit") {
+    return now - queuedAt > QUEUE_MAX_WAIT_MS;
+  }
+  if (isLimited(row, now)) {
+    return false;
+  }
+  return now - Math.max(queuedAt, session.updatedAt) > QUEUE_MAX_WAIT_MS;
+};
+
+/** Queued sessions past their wait (waitedTooLong), capacity rows read once. */
+const expiredQueued = async (
+  ctx: MutationCtx,
+  queued: Doc<"sessions">[],
+  now: number
+): Promise<Doc<"sessions">[]> => {
+  const overdue = queued.filter(
+    (session) => now - (session.queuedAt ?? now) > QUEUE_MAX_WAIT_MS
+  );
+  const rows = new Map<string, Promise<Doc<"harnessCapacity"> | null>>();
+  const rowOf = (session: Doc<"sessions">) => {
+    const key = `${session.organizationId}:${session.harnessId}`;
+    let row = rows.get(key);
+    if (!row) {
+      row = capacityRow(ctx, session.organizationId, session.harnessId);
+      rows.set(key, row);
+    }
+    return row;
+  };
+  const expired = await Promise.all(
+    overdue.map(async (session) =>
+      waitedTooLong(session, await rowOf(session), now) ? session : null
+    )
+  );
+  return expired.filter((session) => session !== null);
+};
+
+/**
  * Cron (every minute): drains every workspace with queued sessions and
- * fails sessions queued longer than QUEUE_MAX_WAIT_MS.
+ * fails sessions that waited too long (waitedTooLong).
  */
 export const drain = internalMutation({
   args: {},
@@ -371,9 +423,7 @@ export const drain = internalMutation({
       .withIndex("by_state_and_updatedAt", (q) => q.eq("state", "starting"))
       .take(DRAIN_SCAN);
     const queued = starting.filter((session) => session.queuedAt !== undefined);
-    const expired = queued.filter(
-      (session) => now - (session.queuedAt ?? now) > QUEUE_MAX_WAIT_MS
-    );
+    const expired = await expiredQueued(ctx, queued, now);
     await Promise.all(
       expired.map((session) => giveUpQueued(ctx, session, now))
     );
@@ -471,6 +521,35 @@ const announceResumes = async (
 };
 
 /**
+ * The limit lifted: sessions queued for it start their QUEUE_MAX_WAIT_MS
+ * wait now (`updatedAt`), keeping their `queuedAt` (queue order).
+ */
+const restartQueueClocks = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId
+) => {
+  const now = Date.now();
+  const starting = await sessionsIn(
+    ctx,
+    organizationId,
+    "starting",
+    QUEUE_SCAN
+  );
+  const waiting = starting.filter(
+    (session) =>
+      session.harnessId === harnessId &&
+      isQueued(session) &&
+      session.queueReason === "usage_limit"
+  );
+  await Promise.all(
+    waiting.map((session) =>
+      ctx.db.patch("sessions", session._id, { updatedAt: now })
+    )
+  );
+};
+
+/**
  * The usage limit should have reset (scheduled by onUsageLimit): restarts
  * the newest stopped session at once as a canary
  * (sessions.restartAfterUsageLimit), the others RESUME_STAGGER_MS apart
@@ -492,6 +571,7 @@ export const resumeAfterLimit = internalMutation({
     await ctx.db.patch("harnessCapacity", row._id, {
       limitedUntil: undefined,
     });
+    await restartQueueClocks(ctx, organizationId, harnessId);
     const [canary, ...rest] = await sessionsToResume(ctx, row);
     if (canary) {
       await announceResumes(ctx, [canary, ...rest]);

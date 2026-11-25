@@ -39,6 +39,8 @@ mock.module("../convex/github", () => ({
 }));
 
 const sent: Record<string, unknown>[] = [];
+/** Every /run/message attempt, failed ones included. */
+const attempts: Record<string, unknown>[] = [];
 /** Stop requests the (fake) runtime got. */
 const stops: Record<string, unknown>[] = [];
 /** Whether the (fake) runtime reports plan-mode support. */
@@ -50,6 +52,7 @@ const realWorker = await import("../convex/harnessWorker");
 mock.module("../convex/harnessWorker", () => ({
   ...realWorker,
   messageRunRequest: (identity: object, run: object) => {
+    attempts.push({ ...identity, ...run });
     if (messageError) {
       return Promise.reject(messageError);
     }
@@ -107,6 +110,9 @@ const actionCtx = () => ({
     const name = getFunctionName(ref);
     if (name === "threadRuns:historySeedFor") {
       return handlerOf(threadRuns.historySeedFor)({ db }, args);
+    }
+    if (name === "threadRuns:followUpMessageId") {
+      return handlerOf(threadRuns.followUpMessageId)({ db }, args);
     }
     if (name !== "threadRuns:runHandle") {
       throw new Error(`unexpected query ${name}`);
@@ -167,6 +173,7 @@ beforeEach(() => {
   stopError = null;
   minted.length = 0;
   sent.length = 0;
+  attempts.length = 0;
   mintFails = false;
   runtimeHasPlan = true;
   mcpPlanFlags.length = 0;
@@ -380,6 +387,69 @@ describe("messageRun delivery failures", () => {
     expect(
       await failWith(new WorkerError("timeout", { code: "unreachable" }))
     ).toMatchObject({ reason: "unreachable" });
+  });
+});
+
+describe("messageRun messageId", () => {
+  /** A session whose transcript holds the follow-up, as forwardToSession stores it. */
+  const seedFollowUp = async () => {
+    const sessionId = await seed("edit-code");
+    await db.insert("sessionItems", {
+      sessionId,
+      seq: 0,
+      type: "message",
+      authorId: "lead",
+      text: "Add the null test.",
+    });
+    await db.insert("sessionItems", {
+      sessionId,
+      seq: 1,
+      type: "thought",
+      text: "On it.",
+    });
+    const itemId = await db.insert("sessionItems", {
+      sessionId,
+      seq: 2,
+      type: "message",
+      authorId: "lead",
+      text: "Add the null test.",
+    });
+    return { sessionId, itemId };
+  };
+
+  test("carries the stored message's id", async () => {
+    const { sessionId, itemId } = await seedFollowUp();
+    await message(sessionId);
+    expect(sent[0]?.messageId).toBe(`message:${itemId}`);
+  });
+
+  test("a timed-out delivery is retried once with the same id", async () => {
+    const { sessionId, itemId } = await seedFollowUp();
+    messageError = new realWorker.WorkerError("timeout", {
+      code: "unreachable",
+    });
+    await message(sessionId);
+    expect(attempts.map((attempt) => attempt.messageId)).toEqual([
+      `message:${itemId}`,
+      `message:${itemId}`,
+    ]);
+    expect(mutations).toEqual(["threadRuns:noteDeliveryFailure"]);
+  });
+
+  test("an ended session is not retried", async () => {
+    const { sessionId } = await seedFollowUp();
+    messageError = new realWorker.WorkerError("gone", {
+      code: "not_found",
+      status: 404,
+    });
+    await message(sessionId);
+    expect(attempts).toHaveLength(1);
+  });
+
+  test("without a stored message it goes out once, without an id", async () => {
+    const sessionId = await seed("edit-code");
+    await message(sessionId);
+    expect(sent[0]).not.toHaveProperty("messageId");
   });
 });
 

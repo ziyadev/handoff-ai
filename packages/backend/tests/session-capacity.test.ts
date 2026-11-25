@@ -305,6 +305,56 @@ describe("drain (cron)", () => {
       { organizationId: ORG, harnessId: HARNESS },
     ]);
   });
+
+  test("a usage-limit session waits out a multi-day limit, then 6 hours from its reset", async () => {
+    const now = Date.now();
+    const limitedUntil = now + 3 * 24 * 60 * MINUTE;
+    await seedCapacity({
+      limitedUntil,
+      limitHitAt: now - 2 * 24 * 60 * MINUTE,
+    });
+    const waiting = await seedSession({
+      queuedAt: now - 2 * 24 * 60 * MINUTE,
+      queueReason: "usage_limit",
+      updatedAt: now - 2 * 24 * 60 * MINUTE,
+    });
+    const crowded = await seedSession({
+      queuedAt: now - QUEUE_MAX_WAIT_MS - MINUTE,
+      queueReason: "concurrency",
+    });
+    await run(drain);
+    expect(
+      named("threadRuns:recordStartFailure").map((job) => job.args.sessionId)
+    ).toEqual([crowded.id]);
+    expect(row("sessions", waiting.id).queuedAt).toBeNumber();
+
+    // The limit lifts: the queued session's wait starts over, order kept.
+    scheduled = [];
+    await run(resumeAfterLimit, {
+      organizationId: ORG,
+      harnessId: HARNESS,
+      limitedUntil,
+    });
+    expect(row("sessions", waiting.id)).toMatchObject({
+      queuedAt: now - 2 * 24 * 60 * MINUTE,
+    });
+    expect(
+      row("sessions", waiting.id).updatedAt as number
+    ).toBeGreaterThanOrEqual(now);
+    scheduled = [];
+    await run(drain);
+    expect(named("threadRuns:recordStartFailure")).toEqual([]);
+
+    // Six hours after the reset it gives up like any queued run.
+    await db.patch("sessions", waiting.id, {
+      updatedAt: Date.now() - QUEUE_MAX_WAIT_MS - MINUTE,
+    });
+    scheduled = [];
+    await run(drain);
+    expect(
+      named("threadRuns:recordStartFailure").map((job) => job.args.sessionId)
+    ).toEqual([waiting.id]);
+  });
 });
 
 describe("usage limit", () => {
