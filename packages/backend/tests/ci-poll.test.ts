@@ -42,6 +42,7 @@ const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const threadCi = await import("../convex/threadCi");
 const threadCiPoll = await import("../convex/threadCiPoll");
+const threadRuns = await import("../convex/threadRuns");
 const { NO_CHECKS_GRACE_MS, SETTLE_MS } = await import("../convex/ciRules");
 const { STATUSES_UNREADABLE_KEY, STATUSES_UNREADABLE_NAME } = await import(
   "../convex/github"
@@ -399,9 +400,98 @@ describe("CI poll restarts", () => {
     expect(scheduledNamed("threadCiPoll:poll")[0]?.args).toMatchObject({
       seq: 2,
     });
-    // The ready PR's failure is reported again.
-    await pollAt(sessionId, ci.since + 1000, failing);
+    // The ready PR's failure is reported again, once the settle window
+    // after "ready" is over (the merge gate refuses until then).
+    const readyAt = ci.readyAt ?? 0;
+    expect(await pollAt(sessionId, readyAt + 1000, failing)).toBe("continue");
+    expect(ciOf(sessionId).verdict).toBe("pending");
+    expect(wakes("ci")).toHaveLength(1);
+    await pollAt(sessionId, readyAt + SETTLE_MS, failing);
     expect(wakes("ci")).toHaveLength(2);
+  });
+
+  test("mark_pr_ready on a draft whose checks already finished wakes after the settle window (HND-91)", async () => {
+    const { sessionId, since, threadId } = await setup({ cardState: "draft" });
+    // The draft's only check failed and finished: woken once, poll over.
+    const done = [check("main", "failed")];
+    expect(await pollAt(sessionId, since + 20_000, done)).toBe("complete");
+    expect(wakes("ci")).toHaveLength(1);
+    // A person approved merging this head anyway.
+    const approvalId = await db.insert("threadActivities", {
+      threadId,
+      organizationId: ORG,
+      type: "approval",
+      at: since + 30_000,
+      authorId: "handoff",
+      question: "Merge anyway?",
+      detail: "",
+      state: "approved",
+      resolvedAt: since + 40_000,
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+    await db.insert("approvalHeads", {
+      threadId,
+      activityId: approvalId,
+      headSha: "sha1",
+    });
+    scheduled = [];
+    // mark_pr_ready flips the card itself: the webhook and the poll then see
+    // no draft -> open change, so it must restart CI watching here.
+    await run(threadRuns.recordPullRequestReady, { sessionId, wasDraft: true });
+    const ci = ciOf(sessionId);
+    expect(ci).toMatchObject({ seq: 2, state: "polling" });
+    expect(ci.readyAt).toBeDefined();
+    expect(ci.verdict).toBeUndefined();
+    expect(ci.notified).toBeUndefined();
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
+    const card = rows("threadActivities").find((row) => row.type === "pr");
+    expect(card?.state).toBe("open");
+    // No new run starts on "ready" (CI triggers on push only): the same
+    // complete set is held as pending during the settle window...
+    const readyAt = ci.readyAt ?? 0;
+    expect(await pollAt(sessionId, readyAt + 20_000, done)).toBe("continue");
+    expect(ciOf(sessionId)).toMatchObject({
+      state: "polling",
+      verdict: "pending",
+    });
+    expect(wakes("ci")).toHaveLength(1);
+    // ...then re-used: the lead is woken once and told to merge.
+    expect(await pollAt(sessionId, readyAt + SETTLE_MS, done)).toBe("complete");
+    expect(ciOf(sessionId).verdict).toBe("failing");
+    expect(wakes("ci")).toHaveLength(2);
+    const text = String(wakes("ci")[1]?.text);
+    expect(text).toContain("already approved merging this PR at this commit");
+    expect(text).toContain("Call merge_pull_request now.");
+    // Nothing more for the same head.
+    await pollAt(sessionId, readyAt + SETTLE_MS + 60_000, done);
+    expect(wakes("ci")).toHaveLength(2);
+  });
+
+  test("mark_pr_ready on a PR that was already ready leaves CI alone", async () => {
+    const { sessionId, since } = await setup();
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    scheduled = [];
+    await run(threadRuns.recordPullRequestReady, {
+      sessionId,
+      wasDraft: false,
+    });
+    expect(ciOf(sessionId).readyAt).toBeUndefined();
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(0);
+  });
+
+  test("a ready PR with no checks at all wakes the lead once with none", async () => {
+    const { sessionId } = await setup({ cardState: "draft" });
+    await run(threadRuns.recordPullRequestReady, { sessionId, wasDraft: true });
+    const { readyAt = 0 } = ciOf(sessionId);
+    expect(await pollAt(sessionId, readyAt + SETTLE_MS, [])).toBe("continue");
+    expect(wakes("ci")).toHaveLength(0);
+    expect(
+      await pollAt(sessionId, readyAt + NO_CHECKS_GRACE_MS + 1000, [])
+    ).toBe("none");
+    expect(wakes("ci")).toHaveLength(1);
+    expect(wakes("ci")[0]?.text).toContain(
+      "No CI ran on handoff/hnd-1-fixer for @fixer, PR #19 after the PR was marked ready"
+    );
   });
 
   test("a completed webhook run schedules a poll and doesn't wake by itself", async () => {
@@ -663,14 +753,24 @@ describe("CI poll and the merge gate", () => {
     );
     expect(ciOf(sessionId)).toMatchObject({ seq: 2, state: "polling" });
     expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
+    // Restarted for the lead's wait: the unchanged outcome is reported again.
+    expect(ciOf(sessionId).notified).toBeUndefined();
+    expect(wakes("ci")).toHaveLength(1);
+    expect(await pollAt(sessionId, ciOf(sessionId).since + 20_000, both)).toBe(
+      "complete"
+    );
+    expect(wakes("ci")).toHaveLength(2);
+    scheduled = [];
+    await threadCi.ensureCiPoll(ctx as never, session(), "sha1");
+    expect(ciOf(sessionId).seq).toBe(3);
     // Already polling this head: left alone.
     await threadCi.ensureCiPoll(ctx as never, session(), "sha1");
-    expect(ciOf(sessionId).seq).toBe(2);
+    expect(ciOf(sessionId).seq).toBe(3);
     expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
     // A newer head than the poll's: restarted for it.
     await threadCi.ensureCiPoll(ctx as never, session(), "sha2");
     expect(ciOf(sessionId)).toMatchObject({
-      seq: 3,
+      seq: 4,
       state: "polling",
       headSha: "sha2",
     });

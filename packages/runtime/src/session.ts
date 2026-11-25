@@ -155,6 +155,7 @@ import {
   commitCommand,
   commitMessage,
   createItemBatcher,
+  discardCommand,
   fitRunCallback,
   headCommand,
   isTerminalRunEvent,
@@ -162,6 +163,7 @@ import {
   MAX_RUN_ERROR,
   MAX_TURN_RECOVERIES,
   parseCommitOutput,
+  parseDiscardOutput,
   parseHead,
   parseTranscriptPaths,
   pushGitToken,
@@ -339,6 +341,8 @@ interface SessionState {
   permissionMode?: WorkerPermissionMode;
   /** Prompts waiting for their turn (the running one is not in here). */
   queue: string[];
+  /** The role is read-only: turns never commit or push (changes are discarded). */
+  readOnly?: boolean;
   /** The running container has the repo checked out. */
   ready: boolean;
   /**
@@ -856,6 +860,7 @@ export class RunSession {
       lastActivityAt: Date.now(),
       ...(input.model ? { model: input.model } : {}),
       ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
+      ...(input.readOnly ? { readOnly: true } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
     });
     this.secrets = secrets;
@@ -879,6 +884,13 @@ export class RunSession {
     if (input.permissionMode) {
       const { permissionMode } = input;
       this.update((current) => ({ ...current, permissionMode }));
+    }
+    if (input.readOnly !== undefined) {
+      const { readOnly } = input;
+      this.update((current) => {
+        const { readOnly: _old, ...rest } = current;
+        return readOnly ? { ...rest, readOnly: true } : rest;
+      });
     }
     if (input.fetchRefs) {
       // Replaces the refs every later turn fetches first.
@@ -2454,7 +2466,7 @@ export class RunSession {
           gitAuthHeader(gitToken),
         ]);
       }
-      const git = await this.commitAndPush(
+      const git = await this.turnEndGit(
         { prompt, turn, turnStart },
         { ...secrets, gitToken },
         secretList
@@ -3202,6 +3214,53 @@ export class RunSession {
           : {}),
         pushState: "pushed",
         historyRewritten: outcome.historyRewritten,
+      },
+    };
+  }
+
+  /** After an agent turn: commit + push, or discard for a read-only role. */
+  private async turnEndGit(
+    input: { prompt: string; turn: number; turnStart?: string },
+    secrets: RunSecrets,
+    secretList: string[]
+  ): Promise<{ result: Omit<RunResult, "text">; error?: string }> {
+    if (this.load()?.readOnly) {
+      return await this.discardReadOnly(input.turnStart, secretList);
+    }
+    return await this.commitAndPush(input, secrets, secretList);
+  }
+
+  /**
+   * A read-only role's turn end: no commit and no push (its git token can't
+   * push anyway). Whatever the turn left in the work tree, and any commit
+   * it added, is discarded and reported as `discardedChanges`, not as a
+   * push error.
+   */
+  private async discardReadOnly(
+    turnStart: string | undefined,
+    secretList: string[]
+  ): Promise<{ result: Omit<RunResult, "text">; error?: string }> {
+    const container = getContainer(this.ctx);
+    this.setGitNotice(undefined);
+    if (!container.running) {
+      return { result: { pushed: false } };
+    }
+    const discard = await runWithTimeout(container, discardCommand(turnStart), {
+      env: { HOME: AGENT_HOME },
+      timeoutMs: COMMIT_TIMEOUT_MS,
+    });
+    if (discard.timedOut || discard.exitCode !== 0) {
+      logWarning(
+        `read-only discard failed (exit ${discard.exitCode}):`,
+        cleanLog(discard.stderr, secretList, LOG_TAIL)
+      );
+    }
+    const { commits, dirty } = parseDiscardOutput(discard.stdout);
+    return {
+      result: {
+        pushed: false,
+        pushState: "nothing",
+        ...(dirty || commits > 0 ? { discardedChanges: true } : {}),
       },
     };
   }

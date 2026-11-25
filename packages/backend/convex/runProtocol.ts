@@ -128,6 +128,8 @@ export const runResultValidator = v.object({
   skippedFiles: v.optional(v.number()),
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten: v.optional(v.boolean()),
+  /** A read-only role's turn left changes; the runtime discarded them. */
+  discardedChanges: v.optional(v.boolean()),
 });
 
 export interface RunResult {
@@ -141,6 +143,8 @@ export interface RunResult {
   /** The turn was cut short (time limit or interruption). */
   cutOff?: RunCutOff;
   deletions?: number;
+  /** A read-only role's turn left changes; the runtime discarded them. */
+  discardedChanges?: boolean;
   filesChanged?: number;
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten?: boolean;
@@ -345,6 +349,7 @@ const parseResult = (raw: unknown): RunResult | undefined => {
       typeof raw.historyRewritten === "boolean"
         ? raw.historyRewritten
         : undefined,
+    discardedChanges: raw.discardedChanges === true ? true : undefined,
   };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined) {

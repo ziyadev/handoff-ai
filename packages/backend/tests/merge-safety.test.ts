@@ -305,6 +305,33 @@ describe("CI completeness", () => {
     ).toBeNull();
   });
 
+  test("an approved merge goes through once the ready settle window passed, on the draft's finished checks (HND-91)", async () => {
+    // The draft's only check failed and finished before "ready"; no new
+    // run started after it (CI triggers on push only).
+    const checks: CiCheck[] = [{ name: "main", status: "failed" }];
+    const readyAt = NOW - SETTLE_MS;
+    const state = stateWith({
+      checks: checks.map((check) => ({
+        key: `check:${check.name}`,
+        name: check.name,
+        status: check.status,
+      })),
+      ci: { ...settled(checks), settledAt: readyAt - 120_000, readyAt },
+      bypass: false,
+      mergeWhenBaseRed: "ask",
+      baseFailing: () => Promise.resolve(["main"]),
+      approval: approvalAt(readyAt - 5000),
+    });
+    expect(await merge.githubMergeRefusal(state)).toBeNull();
+    // Inside the window it still says wait on ci (which is now watched).
+    expect(
+      await merge.githubMergeRefusal({
+        ...state,
+        ci: { ...state.ci, readyAt: NOW - 1000 },
+      })
+    ).toContain("Call wait with on ci.");
+  });
+
   test("runMergeTool refuses mark_pr_ready then merge in one turn without calling GitHub", async () => {
     const actions: string[] = [];
     const ctx = {

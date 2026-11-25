@@ -11,6 +11,7 @@ import {
   commitCommand,
   commitMessage,
   createItemBatcher,
+  discardCommand,
   fitRunCallback,
   isTerminalRunEvent,
   jsonBytes,
@@ -18,6 +19,7 @@ import {
   MAX_TOOL_OUTPUT,
   MAX_TURN_RECOVERIES,
   parseCommitOutput,
+  parseDiscardOutput,
   parseHead,
   parseRunMessage,
   parseRunResume,
@@ -154,6 +156,19 @@ describe("run request validation", () => {
     ).toBe(false);
     expect(parseRunStop({ ...ref, runnerName: "run:x" }).ok).toBe(false);
     expect(parseRunMessage({ ...ref, text: "" }).ok).toBe(false);
+  });
+
+  test("start and message carry the role's read-only flag", () => {
+    const start = parseRunStart(withField("readOnly", true));
+    expect(start.ok && start.value.readOnly).toBe(true);
+    const plain = parseRunStart(startBody());
+    expect(plain.ok && "readOnly" in plain.value).toBe(false);
+    expect(parseRunStart(withField("readOnly", "yes")).ok).toBe(false);
+    const message = parseRunMessage({ ...ref, text: "x", readOnly: false });
+    expect(message.ok && message.value.readOnly).toBe(false);
+    const kept = parseRunMessage({ ...ref, text: "x" });
+    expect(kept.ok && "readOnly" in kept.value).toBe(false);
+    expect(parseRunMessage({ ...ref, text: "x", readOnly: 1 }).ok).toBe(false);
   });
 
   test("message takes an optional fresh git token", () => {
@@ -762,6 +777,26 @@ describe("git after a turn", () => {
         `remote=yes\nhead=${"a".repeat(40)}\npush=yes\nskipped=3\nstat=\n`
       ).skippedFiles
     ).toBe(3);
+  });
+
+  test("a read-only turn's discard script never commits or pushes", () => {
+    const cmd = discardCommand("d".repeat(40));
+    expect(cmd.slice(-2)).toEqual(["discard", "d".repeat(40)]);
+    expect(cmd[2]).toContain("git reset -q --hard HEAD");
+    expect(cmd[2]).toContain("git clean -q -f -d");
+    expect(cmd[2]).not.toContain("git commit");
+    expect(cmd[2]).not.toContain("git push");
+    expect(cmd[2]).not.toContain("git add");
+    expect(discardCommand().at(-1)).toBe("");
+    expect(parseDiscardOutput("dirty=yes\ncommits=0\n")).toEqual({
+      dirty: true,
+      commits: 0,
+    });
+    expect(parseDiscardOutput("dirty=no\ncommits=2\n")).toEqual({
+      dirty: false,
+      commits: 2,
+    });
+    expect(parseDiscardOutput("")).toEqual({ dirty: false, commits: 0 });
   });
 
   test("commit message from the prompt", () => {
@@ -1568,5 +1603,86 @@ describe("turns lost to a runtime restart", () => {
     } finally {
       capture.restore();
     }
+  });
+});
+
+describe("read-only role turn end", () => {
+  const encoder = new TextEncoder();
+
+  /** A container that answers every exec with `stdout` and records commands. */
+  const fakeContainer = (stdout: string) => {
+    const commands: string[][] = [];
+    const container = {
+      running: true,
+      exec: (cmd: string[]) => {
+        commands.push(cmd);
+        return Promise.resolve({
+          output: () =>
+            Promise.resolve({
+              exitCode: 0,
+              stdout: encoder.encode(stdout),
+              stderr: encoder.encode(""),
+            }),
+          kill: () => undefined,
+        });
+      },
+    };
+    return { commands, container };
+  };
+
+  interface GitTurnEnd {
+    discardReadOnly: (
+      turnStart: string | undefined,
+      secretList: string[]
+    ) => Promise<{ error?: string; result: Record<string, unknown> }>;
+    turnEndGit: (
+      input: { prompt: string; turn: number; turnStart?: string },
+      secrets: { env: Record<string, string>; gitToken: string },
+      secretList: string[]
+    ) => Promise<{ error?: string; result: Record<string, unknown> }>;
+  }
+
+  const TURN = { prompt: "Review it", turn: 1, turnStart: "e".repeat(40) };
+  const SECRETS = { env: {}, gitToken: GIT_TOKEN };
+
+  test("changes are discarded and reported, never committed or pushed", async () => {
+    const object = fakeObject();
+    seedSession(object, { readOnly: true });
+    const { commands, container } = fakeContainer("dirty=yes\ncommits=1\n");
+    Object.assign(object.ctx, { container });
+    const session = new RunSession(object.ctx, ENV) as unknown as GitTurnEnd;
+    const git = await session.turnEndGit(TURN, SECRETS, []);
+    expect(git.error).toBeUndefined();
+    expect(git.result).toEqual({
+      pushed: false,
+      pushState: "nothing",
+      discardedChanges: true,
+    });
+    expect(commands.map((cmd) => cmd.at(-2))).toEqual(["discard"]);
+    expect(commands.flat().join(" ")).not.toContain("git push");
+  });
+
+  test("an edit role's turn still commits (and pushes when needed)", async () => {
+    const object = fakeObject();
+    seedSession(object);
+    const { commands, container } = fakeContainer(
+      `remote=yes\nhead=${"a".repeat(40)}\npush=no\nstat=\n`
+    );
+    Object.assign(object.ctx, { container });
+    const session = new RunSession(object.ctx, ENV) as unknown as GitTurnEnd;
+    const git = await session.turnEndGit(TURN, SECRETS, []);
+    expect(commands.map((cmd) => cmd.at(-5))).toEqual(["commit"]);
+    expect(git.result.pushState).toBe("nothing");
+    expect("discardedChanges" in git.result).toBe(false);
+  });
+
+  test("a clean read-only turn reports nothing", async () => {
+    const object = fakeObject();
+    seedSession(object, { readOnly: true });
+    const { container } = fakeContainer("dirty=no\ncommits=0\n");
+    Object.assign(object.ctx, { container });
+    const session = new RunSession(object.ctx, ENV) as unknown as GitTurnEnd;
+    const git = await session.discardReadOnly(undefined, []);
+    expect(git).toEqual({ result: { pushed: false, pushState: "nothing" } });
   });
 });

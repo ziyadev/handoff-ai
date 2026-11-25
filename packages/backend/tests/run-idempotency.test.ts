@@ -363,6 +363,21 @@ describe("a push that failed is reported", () => {
     expect(texts[1]).toContain("end a turn with no changes");
   });
 
+  test("a read-only role's discarded changes are a note, not a push failure", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(
+      sessionId,
+      {},
+      { pushed: false, pushState: "nothing", discardedChanges: true }
+    );
+    expect(
+      statusEvents("uncommitted changes discarded (read-only role)")
+    ).toHaveLength(1);
+    expect(statusEvents("couldn't push to")).toEqual([]);
+    expect(wakes("worker-push-failed")).toEqual([]);
+    expect(sessionRow(sessionId).pushError).toBeUndefined();
+  });
+
   test("a rewritten history that was pushed is noted without a wake", async () => {
     const { sessionId } = await runningWorker();
     await turnFinished(

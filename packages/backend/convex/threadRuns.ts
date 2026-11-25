@@ -63,6 +63,7 @@ import { admit } from "./sessionCapacity";
 import { runRepoFor } from "./sessionGit";
 import { endRemoteControl, failSession } from "./sessions";
 import {
+  markReady,
   patchPrActivity,
   patchPrLinkState,
   sessionChecksSummary,
@@ -567,6 +568,8 @@ export const startSessionRun = internalAction({
         prompt, // workerMcp: target.prompt + MCP line
         mcpServers: mcp.servers, // workerMcp
         permissionMode: target.workerPermissionMode,
+        // A read-only role's turns are never committed or pushed.
+        readOnly: target.permission === "read-only",
         instance: target.instance,
       });
       await ctx.runMutation(internal.threadRuns.markStarted, {
@@ -943,6 +946,9 @@ export const messageRun = internalAction({
         text,
         mcpServers,
         permissionMode: handle.workerPermissionMode,
+        ...(handle.git
+          ? { readOnly: handle.git.permission === "read-only" }
+          : {}),
         ...(messageId ? { messageId } : {}),
         ...(gitToken ? { gitToken } : {}),
         ...(historySeed ? { historySeed } : {}),
@@ -1672,6 +1678,9 @@ export const openPullRequest = internalAction({
 
 // ---- mark_pr_ready -----------------------------------------------------------------------------
 
+/** PR cards read to tell whether mark_pr_ready took the PR out of draft. */
+const MAX_READY_CARDS = 20;
+
 /** mark_pr_ready: flip the PR, and read the base's and head's CI to judge a failure. */
 const READY_PERMISSIONS: Record<string, "read" | "write"> = {
   checks: "read",
@@ -1770,12 +1779,16 @@ export const loadReadyTarget = internalQuery({
 
 /**
  * The PR is ready for review: card + link state and a `status` event. No
- * inbox row: In review needs nobody by itself (request_human does).
+ * inbox row: In review needs nobody by itself (request_human does). When
+ * it left draft here (`wasDraft`, or a draft card), CI is watched again
+ * for the ready PR (threadCi.markReady): flipping the card here means the
+ * webhook and the poll no longer see a draft -> open change, so this is
+ * the only place that restarts it.
  */
 export const recordPullRequestReady = internalMutation({
-  args: { sessionId: v.id("sessions") },
+  args: { sessionId: v.id("sessions"), wasDraft: v.optional(v.boolean()) },
   returns: v.null(),
-  handler: async (ctx, { sessionId }) => {
+  handler: async (ctx, { sessionId, wasDraft }) => {
     const session = await ctx.db.get("sessions", sessionId);
     const thread = session
       ? await ctx.db.get("threads", session.threadId)
@@ -1783,12 +1796,28 @@ export const recordPullRequestReady = internalMutation({
     if (!(session && thread) || session.prNumber === undefined) {
       return null;
     }
+    const cards = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", thread._id).eq("type", "pr")
+      )
+      .order("desc")
+      .take(MAX_READY_CARDS);
+    const draftCard = cards.some(
+      (row) =>
+        row.type === "pr" &&
+        row.number === session.prNumber &&
+        row.state === "draft"
+    );
     await patchPrActivity(ctx, session, { state: "open" });
     await patchPrLinkState(ctx, thread._id, session.prNumber, "open");
     await postEvent(ctx, thread, {
       kind: "status",
       text: `marked PR #${session.prNumber} ready for review`,
     });
+    if (wasDraft === true || draftCard) {
+      await markReady(ctx, session._id);
+    }
     return null;
   },
 });
@@ -1915,6 +1944,7 @@ export const markPullRequestReady = internalAction({
     }
     await ctx.runMutation(internal.threadRuns.recordPullRequestReady, {
       sessionId,
+      wasDraft: pr.draft,
     });
     return { number: target.number };
   },

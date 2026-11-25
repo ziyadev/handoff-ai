@@ -5,11 +5,13 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import type { BaseHealth } from "./baseHealth";
 import { baseHealthFor, needsBaseRefreshFor } from "./baseHealth";
+import { SETTLE_MS } from "./ciRules";
 import {
   currentFailures,
   failureHeadline,
   scheduleProfileRefresh,
 } from "./githubChecks";
+import { mergeApprovalsFor } from "./mergeSafety";
 import { wakeOwner } from "./orchestratorWake";
 import { postEvent } from "./threadCore";
 import type { Checks, SessionCi } from "./threadModel";
@@ -455,6 +457,8 @@ const FAILURE_TOOLS_LINE =
  */
 export const failingCiText = (input: {
   agentKey: string;
+  /** A person's unused merge approval was given for this head commit. */
+  approved?: boolean;
   base: BaseHealth;
   baseBranch?: string;
   branch?: string;
@@ -466,6 +470,9 @@ export const failingCiText = (input: {
   const baseName = input.baseBranch ?? "the default branch";
   const pr = input.prNumber === undefined ? "" : `, PR #${input.prNumber}`;
   const head = `CI failed on ${branch} for @${input.agentKey}${pr}.`;
+  if (input.approved) {
+    return `${head} Failing: ${quoted(input.failed)}. A person already approved merging this PR at this commit, and that approval covers these failures: don't ask again and don't have a worker fix them. Call merge_pull_request now.`;
+  }
   const onBase = new Set(
     input.base.state === "red" ? input.base.failingChecks : []
   );
@@ -497,6 +504,31 @@ export const failingCiText = (input: {
   return lines.join("\n");
 };
 
+/**
+ * Whether a person's unused merge approval for the session's worker was
+ * asked for at `headSha` (approvalHeads): it covers that head's failing CI,
+ * so the failing wake says to merge instead of asking again.
+ */
+const mergeApprovedAtHead = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  headSha: string
+): Promise<boolean> => {
+  const { approved } = await mergeApprovalsFor(
+    ctx,
+    session.threadId,
+    session.agentKey
+  );
+  if (!approved) {
+    return false;
+  }
+  const head = await ctx.db
+    .query("approvalHeads")
+    .withIndex("by_activityId", (q) => q.eq("activityId", approved.id))
+    .first();
+  return head?.headSha === headSha;
+};
+
 /** Wakes the owner about failing CI with the stored base health. */
 const wakeFailing = async (
   ctx: MutationCtx,
@@ -517,10 +549,12 @@ const wakeFailing = async (
       .map((row) => [row.checkName, failureHeadline(row)] as const)
       .filter(([, line]) => line.length > 0)
   );
+  const approved = await mergeApprovedAtHead(ctx, session, headSha);
   await wakeOwner(ctx, session.threadId, session.agentKey, {
     kind: "ci",
     text: failingCiText({
       agentKey: session.agentKey,
+      approved,
       base,
       baseBranch: repository?.defaultBranch,
       branch: session.branch,
@@ -696,6 +730,48 @@ export const notifyStatusesUnreadable = async (
 };
 
 /**
+ * Once per head commit: the PR left draft and no check reported for its
+ * head (the `none` verdict), so CI will never run on the ready PR. Tells
+ * the owner, who may be waiting on CI, that nothing is left to wait for.
+ */
+export const notifyNoCiAfterReady = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">,
+  headSha: string
+): Promise<boolean> => {
+  const session = await ctx.db.get("sessions", sessionId);
+  if (!session) {
+    return false;
+  }
+  const key = `${headSha}:none`;
+  if (session.ci?.notified === key || (await ciEnded(ctx, session))) {
+    return false;
+  }
+  await markNotified(ctx, session, headSha, key);
+  await wakeOwner(ctx, session.threadId, session.agentKey, {
+    kind: "ci",
+    text: `No CI ran on ${session.branch ?? "its branch"} ${whose(session)} after the PR was marked ready: no check reported for its head commit, so there is no CI to wait for. Merge if nothing else blocks it, or ask a person with request_human.`,
+    payload: {
+      sessionId: session._id,
+      agentKey: session.agentKey,
+      state: "none",
+      headSha,
+    },
+  });
+  return true;
+};
+
+/**
+ * Whether the PR left draft less than SETTLE_MS ago: the CI poll holds
+ * its verdict (and wake) until then, matching the merge gate's wait after
+ * "ready", so the lead isn't woken into a merge the gate still refuses.
+ */
+export const settlingAfterReady = (
+  ci: Pick<SessionCi, "readyAt"> | undefined,
+  now: number
+): boolean => ci?.readyAt !== undefined && now - ci.readyAt < SETTLE_MS;
+
+/**
  * Starts (or restarts) the CI poll for a session's branch: a new `seq`
  * retires any running poll chain. A new head commit drops the stored
  * verdict and check-set fingerprint; the same head keeps them (a settled
@@ -768,6 +844,18 @@ export const ensureCiPoll = async (
   if (ci?.state === "polling" && sameHead) {
     return true;
   }
+  // The lead now waits on this head's CI: drop the head's wake mark so the
+  // restarted poll reports its outcome again, even when it didn't change.
+  const head = headSha ?? ci?.headSha;
+  const rewake =
+    ci?.notified !== undefined &&
+    head !== undefined &&
+    ci.notified.startsWith(`${head}:`);
+  if (ci && rewake) {
+    const { notified: _sent, ...rest } = ci;
+    await scheduleCiPoll(ctx, { ...session, ci: rest }, headSha);
+    return true;
+  }
   await scheduleCiPoll(ctx, session, headSha);
   return true;
 };
@@ -775,9 +863,17 @@ export const ensureCiPoll = async (
 /**
  * The PR left draft: CI has to run on the ready PR (repositories that skip
  * CI on drafts only now produce a real verdict). Marks `readyAt`, drops
- * the verdict and the current head's wake mark, and restarts the poll.
+ * the verdict and the current head's wake mark, and restarts the poll,
+ * which holds its verdict for SETTLE_MS after `readyAt` (a new run may
+ * start) and then reports the head's checks, re-using results that were
+ * already complete when no new run started. Called by the webhook and
+ * the poll (a draft card seen open on GitHub) and by mark_pr_ready, which
+ * flips the card itself.
  */
-const markReady = async (ctx: MutationCtx, sessionId: Id<"sessions">) => {
+export const markReady = async (
+  ctx: MutationCtx,
+  sessionId: Id<"sessions">
+) => {
   const session = await ctx.db.get("sessions", sessionId);
   if (!session) {
     return;

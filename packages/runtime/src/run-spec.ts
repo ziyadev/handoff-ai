@@ -94,6 +94,11 @@ export interface RunStartInput extends Owner {
   /** Absent = bypassPermissions. */
   permissionMode?: WorkerPermissionMode;
   prompt: string;
+  /**
+   * The role may not change the repository (read-only): nothing is
+   * committed or pushed after a turn, and changes are discarded.
+   */
+  readOnly?: boolean;
   repo: RunRepo;
   sessionId: string;
   snapshotKey?: string;
@@ -112,6 +117,8 @@ export interface RunMessageInput extends Owner {
   messageId?: string;
   /** Replaces the stored mode before this turn; absent keeps it. */
   permissionMode?: WorkerPermissionMode;
+  /** Replaces the stored read-only flag (`RunStartInput.readOnly`); absent keeps it. */
+  readOnly?: boolean;
   runnerName: string;
   sessionId: string;
   text: string;
@@ -212,6 +219,11 @@ export interface RunResult {
   /** The turn was cut short (time limit or interruption). */
   cutOff?: "timeout" | "interrupted";
   deletions?: number;
+  /**
+   * A read-only role's turn left changes (or commits); they were discarded
+   * instead of committed and pushed (`pushState: "nothing"`).
+   */
+  discardedChanges?: boolean;
   filesChanged?: number;
   /** The work branch was rewritten (force-pushed) by this turn. */
   historyRewritten?: boolean;
@@ -429,6 +441,19 @@ const parseModel = (value: unknown): Parsed<string | undefined> => {
   return { ok: true, value };
 };
 
+/** An optional boolean field (absent or null = unset). */
+const parseOptionalFlag = (
+  value: unknown,
+  field: string
+): Parsed<boolean | undefined> => {
+  if (value === undefined || value === null) {
+    return { ok: true, value: undefined };
+  }
+  return typeof value === "boolean"
+    ? { ok: true, value }
+    : fail(`${field} must be a boolean.`);
+};
+
 const parsePermissionMode = (
   value: unknown
 ): Parsed<WorkerPermissionMode | undefined> => {
@@ -491,6 +516,10 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   if (!permissionMode.ok) {
     return permissionMode;
   }
+  const readOnly = parseOptionalFlag(record.readOnly, "readOnly");
+  if (!readOnly.ok) {
+    return readOnly;
+  }
   const repo = parseRepo(record.repo);
   if (!repo.ok) {
     return repo;
@@ -533,6 +562,7 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
       mcpServers: mcpServers.value,
       ...(model.value ? { model: model.value } : {}),
       ...(permissionMode.value ? { permissionMode: permissionMode.value } : {}),
+      ...(readOnly.value ? { readOnly: true } : {}),
       ...(snapshotKey.value ? { snapshotKey: snapshotKey.value } : {}),
     },
   };
@@ -566,11 +596,16 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
     permissionMode,
     messageId,
     fetchRefs,
+    readOnly,
   } = body as Record<string, unknown>;
   const seed = parseHistorySeed(historySeed);
   const mode = parsePermissionMode(permissionMode);
   if (!mode.ok) {
     return mode;
+  }
+  const readOnlyFlag = parseOptionalFlag(readOnly, "readOnly");
+  if (!readOnlyFlag.ok) {
+    return readOnlyFlag;
   }
   if (!isPromptText(text)) {
     return fail(`text must be 1-${MAX_PROMPT_LENGTH} characters.`);
@@ -604,6 +639,9 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
       ...(servers ? { mcpServers: servers.value } : {}),
       ...(seed ? { historySeed: seed } : {}),
       ...(mode.value ? { permissionMode: mode.value } : {}),
+      ...(readOnlyFlag.value === undefined
+        ? {}
+        : { readOnly: readOnlyFlag.value }),
       ...(typeof messageId === "string" ? { messageId } : {}),
       ...(refs.value ? { fetchRefs: refs.value } : {}),
     },
@@ -1127,6 +1165,48 @@ export const commitCommand = (
   message,
   turnStart ?? "",
 ];
+
+/**
+ * After a read-only role's turn (instead of `commitCommand`): nothing is
+ * committed or pushed. Drops uncommitted changes (tracked edits and
+ * untracked files; ignored files stay) and, with the turn's starting HEAD
+ * (`$1`), commits the turn added. Prints `dirty=yes|no` and
+ * `commits=<n>`. No token needed.
+ */
+export const discardCommand = (turnStart?: string): string[] => [
+  "sh",
+  "-c",
+  [
+    `cd ${WORKDIR} || exit 90`,
+    'if [ -n "$(git status --porcelain)" ]; then echo "dirty=yes"; else echo "dirty=no"; fi',
+    "git reset -q --hard HEAD || exit 91",
+    "git clean -q -f -d || exit 92",
+    "commits=0",
+    'if [ -n "$1" ] && git cat-file -e "$1^{commit}" 2>/dev/null; then commits=$(git rev-list --count "$1..HEAD" 2>/dev/null || echo 0); fi',
+    'if [ "$commits" -gt 0 ]; then git reset -q --hard "$1" || exit 93; fi',
+    'echo "commits=$commits"',
+    "exit 0",
+  ].join("\n"),
+  "discard",
+  turnStart ?? "",
+];
+
+/** Parses `discardCommand` output: whether anything was discarded. */
+export const parseDiscardOutput = (
+  stdout: string
+): { commits: number; dirty: boolean } => {
+  let dirty = false;
+  let commits = 0;
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "dirty=yes") {
+      dirty = true;
+    } else if (trimmed.startsWith("commits=")) {
+      commits = Number(trimmed.slice("commits=".length)) || 0;
+    }
+  }
+  return { commits, dirty };
+};
 
 /**
  * The git token a turn pushes with: the latest one Convex sent (a follow-up's

@@ -220,6 +220,12 @@ describe("messageRun git token", () => {
     expect(minted[0]?.options.permissions).toEqual({ contents: "read" });
   });
 
+  test("the runtime is told whether the role is read-only (no turn-end push)", async () => {
+    await message(await seed("read-only"));
+    await message(await seed("edit-code"));
+    expect(sent.map((body) => body.readOnly)).toEqual([true, false]);
+  });
+
   test("no repository or a GitHub failure: sent without a token", async () => {
     await message(await seed("edit-code", false));
     expect(minted).toEqual([]);

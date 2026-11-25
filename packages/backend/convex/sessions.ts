@@ -1511,6 +1511,9 @@ const postAgentTurnUpdate = async (
 };
 
 const BUDGET_ACTIVITY = "Paused at its session budget";
+/** A read-only role's turn left changes: the runtime dropped them, nothing was pushed. */
+export const READ_ONLY_DISCARD_TEXT =
+  "uncommitted changes discarded (read-only role)";
 const PUSH_FAILED_ACTIVITY = "Couldn't push its work";
 const PUSH_STATUS_MAX = 200;
 /** The branch on GitHub moved on: merge it in, then commit. */
@@ -1823,6 +1826,13 @@ const finishTurn = async (
       : {}),
   });
   await release(ctx, session);
+  if (result.discardedChanges) {
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "status",
+      text: READ_ONLY_DISCARD_TEXT,
+    });
+  }
   const deltaUsd = result.costUsd ?? 0;
   const costs = { thread: thread.costUsd, session: session.costUsd };
   await addCost(ctx, thread, deltaUsd, { agent, session });

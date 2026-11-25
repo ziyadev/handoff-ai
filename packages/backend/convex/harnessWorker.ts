@@ -429,6 +429,8 @@ export interface RunStart {
   /** The worker CLI's permission mode (threadPermissions.workerPermissionMode). */
   permissionMode: WorkerPermissionMode;
   prompt: string;
+  /** The role is read-only: the runtime never commits or pushes its turns. */
+  readOnly?: boolean;
   repo: {
     branch: string;
     cloneUrl: string;
@@ -510,6 +512,8 @@ export const messageRunRequest = async (
     messageId?: string;
     /** The thread's current mode for this turn (and the ones after it). */
     permissionMode: WorkerPermissionMode;
+    /** The role is read-only (replaces the stored flag). */
+    readOnly?: boolean;
     runnerName: string;
     sessionId: string;
     text: string;

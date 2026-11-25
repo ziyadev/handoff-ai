@@ -26,9 +26,11 @@ import {
   ciEnded,
   ciNoticeThread,
   notifyCiOutcome,
+  notifyNoCiAfterReady,
   notifyStatusesUnreadable,
   patchPrActivity,
   replaceRuns,
+  settlingAfterReady,
 } from "./threadCi";
 import { postEvent } from "./threadCore";
 import type { SessionCi } from "./threadModel";
@@ -43,7 +45,11 @@ import { CLOSED_THREAD_STATUSES } from "./threadModel";
 // gate (`ci.checksHash`, `ci.settledAt`), and ciRules.ciVerdict decides:
 // passing wakes the owning orchestrator once and ends the poll, failing
 // wakes it at once and keeps the card current until every check is done,
-// none (no check ran for the head) ends quietly, pending polls again. A
+// none (no check ran for the head) ends quietly (with one wake when the PR
+// left draft: the lead may be waiting on CI), pending polls again. For
+// SETTLE_MS after the PR leaves draft (`ci.readyAt`) every verdict reads
+// as pending, so the lead is woken only once the merge gate's wait after
+// "ready" is over. A
 // closed thread or a merged or closed PR ends the poll. Every
 // 30-60 s for 30 minutes, then every 5 minutes up to 6 hours with one line
 // on the thread; at the end, or after 15 minutes without a successful read,
@@ -340,18 +346,22 @@ const applyChecks = async (
     }).verdict === "passing";
   // Re-read: announceCiRunning may have marked the commit announced.
   const latest = (await ctx.db.get("sessions", session._id))?.ci ?? ci;
+  // Just left draft: hold the verdict until the settle window passes (a new
+  // run may start); then the head's checks count as they are, even when
+  // they were already complete before "ready" and no new run starts.
+  const verdict = settlingAfterReady(latest, now) ? "pending" : result.verdict;
   await ctx.db.patch("sessions", session._id, {
     ci: {
       ...latest,
       headSha,
       checksHash: hash,
       settledAt,
-      verdict: result.verdict,
+      verdict,
       readAt: now,
       polledAt: now,
     },
   });
-  switch (result.verdict) {
+  switch (verdict) {
     case "passing":
       await notifyCiOutcome(
         ctx,
@@ -373,6 +383,9 @@ const applyChecks = async (
       return done ? "complete" : "failing";
     }
     case "none":
+      if (latest.readyAt !== undefined) {
+        await notifyNoCiAfterReady(ctx, session._id, headSha);
+      }
       return "none";
     default:
       if (readablePassed) {
