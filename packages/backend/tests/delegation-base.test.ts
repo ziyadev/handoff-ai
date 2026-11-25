@@ -196,7 +196,7 @@ describe("delegate continue_branch", () => {
     const row = session(next.sessionId);
     expect(next.branch).toBe(fixer.branch);
     expect(row?.branch).toBe(fixer.branch);
-    expect(row?.sharedBranchOf).toBe("fixer");
+    expect(row?.sharedBranchOf).toBe(fixer.branch);
     expect(row?.prNumber).toBe(84);
     expect(next.agentKey).not.toBe("fixer");
     expect(next.note).toContain("PR #84");

@@ -442,7 +442,7 @@ export const githubMergeRefusal = async (
   const fresh = stale ? null : state.approval;
   const review = await reviewRefusal({
     number: state.number,
-    approval: state.approval,
+    approval: fresh,
     undeliveredFeedback: state.undeliveredFeedback === true,
     readReviews: state.readReviews,
   });

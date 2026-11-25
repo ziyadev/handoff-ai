@@ -426,6 +426,58 @@ describe("webhook parser", () => {
   });
 });
 
+describe("webhook routing by ids", () => {
+  const send = (repository: Record<string, unknown>, installation?: number) =>
+    feedback.routeFeedback(
+      {
+        runMutation: ((_ref: unknown, args: unknown) =>
+          run(feedback.record, args)) as never,
+      },
+      "pull_request_review_comment",
+      {
+        action: "created",
+        repository,
+        ...(installation === undefined
+          ? {}
+          : { installation: { id: installation } }),
+        pull_request: { number: PR },
+        comment: {
+          id: 1,
+          user: { login: "dana" },
+          body: "x",
+          path: "a.ts",
+          line: 1,
+          author_association: "OWNER",
+        },
+      }
+    );
+
+  const link = async (installationId: number, githubRepoId: number) => {
+    const world = await setup();
+    const installation = await db.insert("githubInstallations", {
+      organizationId: ORG,
+      installationId,
+    });
+    await db.patch("repositories", world.repositoryId, {
+      installationId: installation,
+      githubRepoId,
+    });
+    return world;
+  };
+
+  test("matches by installation and repo id even when the stored name is stale", async () => {
+    await link(9, 1);
+    await send({ full_name: "Acme/Renamed", id: 1 }, 9);
+    expect(rows("prFeedbackItems")).toHaveLength(1);
+  });
+
+  test("another installation's repo with the same name is not matched", async () => {
+    await link(9, 1);
+    await send({ full_name: "Acme/Web", id: 1 }, 10);
+    expect(rows("prFeedbackItems")).toHaveLength(0);
+  });
+});
+
 describe("digest", () => {
   test("stays within 1,900 characters and keeps the fence intact", () => {
     const items: Item[] = [

@@ -804,7 +804,7 @@ export const delegateWork = async (
     repositoryId: repository._id,
     branch,
     ...(baseRef ? { baseRef } : {}),
-    ...(target && continueBranch ? { sharedBranchOf: target.agentKey } : {}),
+    ...(target && continueBranch ? { sharedBranchOf: target.branch } : {}),
     ...carriedPr({
       continueBranch,
       ownBranch,

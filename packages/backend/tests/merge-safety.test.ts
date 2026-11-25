@@ -369,6 +369,23 @@ describe("reviews", () => {
     ).toBeNull();
   });
 
+  test("in Bypass an approval from before the latest push doesn't clear changes requested", async () => {
+    const readReviews = () =>
+      Promise.resolve([review("alice", "CHANGES_REQUESTED", HEAD_AT - 500)]);
+    // After the review but before the push: stale, so the review still blocks.
+    expect(
+      await merge.githubMergeRefusal(
+        stateWith({ readReviews, approval: approvalAt(HEAD_AT - 100) })
+      )
+    ).toContain("@alice requested changes");
+    // After both the review and the push: fresh, so it clears.
+    expect(
+      await merge.githubMergeRefusal(
+        stateWith({ readReviews, approval: approvalAt(HEAD_AT + 100) })
+      )
+    ).toBeNull();
+  });
+
   test("an outsider's and a bot's review are ignored", async () => {
     const reviews = [
       review("drive-by", "CHANGES_REQUESTED", 100, {

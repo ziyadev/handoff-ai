@@ -59,6 +59,7 @@ export const ITEM_BODY_MAX = 4000;
 const FLUSH_BATCH = 50;
 const UNDELIVERED_SCAN = 100;
 const WATCH_SCAN_MAX = 500;
+const MAX_INSTALLATION_ROWS = 20;
 const FEEDBACK_PER_SESSION = 30;
 const FEEDBACK_CHARS_MAX = 20_000;
 const SESSIONS_PER_BRANCH = 10;
@@ -211,9 +212,13 @@ export const issueCommentItem = (raw: unknown): FeedbackItem | null => {
 };
 
 export interface ParsedFeedback {
+  /** Installation that delivered the event (absent when the payload has none). */
+  installationId?: number;
   items: FeedbackItem[];
   prNumber: number;
   repoFullName: string;
+  /** GitHub repository id (absent when the payload has none). */
+  repoId?: number;
 }
 
 const parsed = (
@@ -227,7 +232,17 @@ const parsed = (
   if (!repoFullName || prNumber === undefined || kept.length === 0) {
     return null;
   }
-  return { repoFullName, prNumber, items: kept };
+  const installationId = isRecord(payload.installation)
+    ? num(payload.installation.id)
+    : undefined;
+  const repoId = num(repository.id);
+  return {
+    repoFullName,
+    prNumber,
+    items: kept,
+    ...(installationId === undefined ? {} : { installationId }),
+    ...(repoId === undefined ? {} : { repoId }),
+  };
 };
 
 /**
@@ -354,6 +369,45 @@ const watchesForRepository = async (
   return rows.filter((row) => row.state === "open");
 };
 
+/**
+ * Open watches on a PR in the repositories the delivering installation and
+ * GitHub repo id resolve to (one per workspace that added the repository).
+ */
+const watchesForIds = async (
+  ctx: MutationCtx,
+  installationId: number,
+  repoId: number,
+  prNumber: number
+): Promise<Doc<"prWatches">[]> => {
+  const installations = await ctx.db
+    .query("githubInstallations")
+    .withIndex("by_installationId", (q) =>
+      q.eq("installationId", installationId)
+    )
+    .take(MAX_INSTALLATION_ROWS);
+  const organizations = [
+    ...new Set(installations.map((row) => row.organizationId)),
+  ];
+  const repositories = await Promise.all(
+    organizations.map((organizationId) =>
+      ctx.db
+        .query("repositories")
+        .withIndex("by_organizationId_and_githubRepoId", (q) =>
+          q.eq("organizationId", organizationId).eq("githubRepoId", repoId)
+        )
+        .first()
+    )
+  );
+  const found = await Promise.all(
+    repositories.map((repository) =>
+      repository
+        ? watchesForRepository(ctx, repository._id, prNumber)
+        : Promise.resolve([])
+    )
+  );
+  return found.flat();
+};
+
 /** Open watches on a PR found by repository name (case-insensitive). */
 const watchesForName = async (
   ctx: MutationCtx,
@@ -404,6 +458,9 @@ export const record = internalMutation({
   args: {
     repositoryId: v.optional(v.id("repositories")),
     repoFullName: v.optional(v.string()),
+    /** Webhook ids: resolve by these, and by name only when absent. */
+    installationId: v.optional(v.number()),
+    repoId: v.optional(v.number()),
     prNumber: v.number(),
     items: v.array(feedbackItemValidator),
     /** Set by the webhook path: the watch then polls less often. */
@@ -416,6 +473,13 @@ export const record = internalMutation({
       watches = await watchesForRepository(
         ctx,
         args.repositoryId,
+        args.prNumber
+      );
+    } else if (args.installationId !== undefined && args.repoId !== undefined) {
+      watches = await watchesForIds(
+        ctx,
+        args.installationId,
+        args.repoId,
         args.prNumber
       );
     } else if (args.repoFullName) {
@@ -473,6 +537,10 @@ export const routeFeedback = async (
     }
     await ctx.runMutation(internal.prFeedback.record, {
       repoFullName: feedback.repoFullName,
+      ...(feedback.installationId === undefined
+        ? {}
+        : { installationId: feedback.installationId }),
+      ...(feedback.repoId === undefined ? {} : { repoId: feedback.repoId }),
       prNumber: feedback.prNumber,
       items: feedback.items,
       viaWebhook: true,
