@@ -1209,9 +1209,23 @@ const SETTLED_CI_VERDICTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Sessions (of `agent`, when given) whose PR is open and whose CI hasn't
- * settled: never polled, no verdict yet, still pending, or the poll timed
- * out. `wait` on ci starts their poll (threadCi.ensureCiPoll).
+ * Whether the session's head failed CI and its failing wake hasn't gone out
+ * yet (threadCi.notifyFailing waits for the failure details): that wake
+ * will end a `wait` on ci, with no poll needed.
+ */
+const failingWakePending = (session: Doc<"sessions">): boolean => {
+  const { ci } = session;
+  return (
+    ci?.verdict === "failing" &&
+    ci.headSha !== undefined &&
+    ci.notified !== `${ci.headSha}:failing`
+  );
+};
+
+/**
+ * Sessions (of `agent`, when given) whose PR is open, draft or not, and
+ * whose CI hasn't settled: never polled, no verdict yet, still pending, or
+ * the poll timed out. `wait` on ci starts their poll (threadCi.ensureCiPoll).
  */
 const unsettledCiSessions = (
   sessions: readonly Doc<"sessions">[],
@@ -1287,14 +1301,19 @@ const waitBlockers = async (
     thread.attention === "needs-you" ||
     (await hasOpenRequest(ctx, thread._id));
   const named = agent ? `@${agent} is not running` : "no worker is running";
-  const polling = sessions.some((session) => session.ci?.state === "polling");
-  const unwatchedCi = polling
+  const ofAgent = sessions.filter(
+    (session) => agent === undefined || session.agentKey === agent
+  );
+  const watched = ofAgent.some(
+    (session) => session.ci?.state === "polling" || failingWakePending(session)
+  );
+  const unwatchedCi = watched
     ? []
     : unsettledCiSessions(sessions, openPrs, agent);
   const blockers: Record<WaitOn, string | null> = {
     worker: running.length > 0 ? null : named,
     ci:
-      polling || unwatchedCi.length > 0
+      watched || unwatchedCi.length > 0
         ? null
         : "no CI is being watched and no open pull request has CI still to finish",
     person: person

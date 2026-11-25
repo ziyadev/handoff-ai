@@ -292,6 +292,7 @@ describe("wait validation", () => {
         attempt: 2,
         headSha: "abc",
         verdict: "failing",
+        notified: "abc:failing",
       },
     });
     await db.insert("threadActivities", {
@@ -304,6 +305,85 @@ describe("wait validation", () => {
     });
     expect((await wait(threadId, "ci")).ok).toBe(false);
     expect(named("threadCiPoll:poll")).toHaveLength(0);
+  });
+
+  test("ci: valid on a draft PR whose new head's CI hasn't settled, and starts its poll", async () => {
+    const threadId = await idleThread();
+    // The previous head failed and was reported; a push moved the head and
+    // its CI hasn't been read yet (no verdict), the poll isn't running.
+    const sessionId = await addSession(threadId, {
+      prNumber: 7,
+      branch: "handoff/hnd-1-fixer",
+      repositoryId: "repositories:1",
+      ci: {
+        seq: 3,
+        state: "complete",
+        since: 0,
+        attempt: 2,
+        headSha: "def",
+        notified: "abc:failing",
+      },
+    });
+    await db.insert("threadActivities", {
+      threadId,
+      organizationId: ORG,
+      type: "pr",
+      at: T0,
+      number: 7,
+      state: "draft",
+    });
+    expect(await wait(threadId, "ci")).toMatchObject({ ok: true, kind: "ci" });
+    const session = rows("sessions").find(
+      (row) => row._id === sessionId
+    ) as Row & {
+      ci: { seq: number; state: string; headSha?: string };
+    };
+    expect(session.ci).toMatchObject({
+      seq: 4,
+      state: "polling",
+      headSha: "def",
+    });
+    expect(named("threadCiPoll:poll")).toHaveLength(1);
+  });
+
+  test("ci: valid while a failing head's wake still waits for its failure details (HND-92)", async () => {
+    const threadId = await idleThread();
+    await addSession(threadId, {
+      prNumber: 7,
+      branch: "handoff/hnd-1-fixer",
+      repositoryId: "repositories:1",
+      ci: {
+        seq: 3,
+        state: "complete",
+        since: 0,
+        attempt: 2,
+        headSha: "def",
+        verdict: "failing",
+        notified: "abc:failing",
+      },
+    });
+    await db.insert("threadActivities", {
+      threadId,
+      organizationId: ORG,
+      type: "pr",
+      at: T0,
+      number: 7,
+      state: "draft",
+    });
+    expect(await wait(threadId, "ci")).toMatchObject({ ok: true, kind: "ci" });
+    // The pending failing wake ends the wait: no poll restart needed.
+    expect(named("threadCiPoll:poll")).toHaveLength(0);
+  });
+
+  test("ci: another worker's running poll doesn't make @agent's wait valid", async () => {
+    const threadId = await idleThread();
+    addSession(threadId, {
+      agentKey: "other",
+      ci: { seq: 1, state: "polling", since: 0, attempt: 0 },
+    });
+    expect((await wait(threadId, "ci", { agent: "fixer" })).ok).toBe(false);
+    expect((await wait(threadId, "ci", { agent: "other" })).ok).toBe(true);
+    expect((await wait(threadId, "ci")).ok).toBe(true);
   });
 
   test("person: after posting, or while the thread needs a person", async () => {

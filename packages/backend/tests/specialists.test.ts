@@ -1019,6 +1019,46 @@ describe("update summaries", () => {
     const [poll] = scheduledNamed("threadCiPoll:poll");
     expect(poll?.args).toMatchObject({ sessionId, seq: 2 });
   });
+
+  test("a new head pushed to a draft PR whose CI already failed is watched again (HND-92)", async () => {
+    const { sessionId } = await sessionWithPr();
+    // The first head failed, was reported, and its poll finished.
+    await db.patch("sessions", sessionId, {
+      ci: {
+        seq: 1,
+        state: "complete",
+        since: 1,
+        attempt: 2,
+        headSha: "sha1",
+        checksHash: "main:failed",
+        settledAt: 2,
+        verdict: "failing",
+        notified: "sha1:failing",
+      },
+    });
+    scheduled = [];
+    await run(sessions.applyRunEvent, {
+      organizationId: ORG,
+      userId: USER,
+      sessionId,
+      event: "turn-finished",
+      result: {
+        text: "Added the Unicode specs.",
+        pushed: true,
+        branch: "handoff/hnd-1-fixer",
+        commitSha: "sha2",
+        filesChanged: 1,
+      },
+    });
+    const ci = sessionRow(sessionId).ci as Record<string, unknown>;
+    expect(ci).toMatchObject({ seq: 2, state: "polling", headSha: "sha2" });
+    expect(ci.verdict).toBeUndefined();
+    expect(ci.checksHash).toBeUndefined();
+    expect(scheduledNamed("threadCiPoll:poll")[0]?.args).toMatchObject({
+      sessionId,
+      seq: 2,
+    });
+  });
 });
 
 describe("session end reasons", () => {

@@ -501,12 +501,19 @@ const failureDetail = async (
 /**
  * Reads why up to five checks failed on the session's head commit and
  * caches it in `ciFailures` (replacing that head's rows). Scheduled when
- * the CI verdict turns failing; a moved head makes it a no-op.
+ * the CI verdict turns failing; a moved head makes it a no-op. With
+ * `wakeFailed` (the base health was fresh), it then sends the failing
+ * wake (threadCi.notifyFailing), so the woken lead's read_ci_failures has
+ * the details; also when the read failed, since waiting adds nothing.
  */
 export const collectFailures = internalAction({
-  args: { sessionId: v.id("sessions"), headSha: v.string() },
+  args: {
+    sessionId: v.id("sessions"),
+    headSha: v.string(),
+    wakeFailed: v.optional(v.array(v.string())),
+  },
   returns: v.null(),
-  handler: async (ctx, { sessionId, headSha }) => {
+  handler: async (ctx, { sessionId, headSha, wakeFailed }) => {
     const target = await ctx.runQuery(internal.githubChecks.failureTarget, {
       sessionId,
     });
@@ -541,6 +548,13 @@ export const collectFailures = internalAction({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn("CI failures: couldn't read", sessionId, message);
+    }
+    if (wakeFailed) {
+      await ctx.runMutation(internal.threadCi.notifyFailing, {
+        sessionId,
+        headSha,
+        failed: wakeFailed,
+      });
     }
     return null;
   },
@@ -638,6 +652,8 @@ export const leadFailures = internalQuery({
       branch: v.optional(v.string()),
       headSha: v.optional(v.string()),
       failures: v.array(agentFailureValidator),
+      failing: v.boolean(),
+      detailsPending: v.boolean(),
     })
   ),
   handler: async (ctx, { threadId, agentKey, check }) => {
@@ -657,6 +673,11 @@ export const leadFailures = internalQuery({
       branch: session.branch,
       headSha: session.ci?.headSha,
       failures: rows.map(failureForAgent),
+      failing: session.ci?.verdict === "failing",
+      // The failing wake waits for the details (threadCi.notifyFailing).
+      detailsPending:
+        session.ci?.verdict === "failing" &&
+        session.ci.notified !== `${session.ci.headSha}:failing`,
     };
   },
 });

@@ -43,6 +43,7 @@ const orchestratorWake = await import("../convex/orchestratorWake");
 const threadCi = await import("../convex/threadCi");
 const threadCiPoll = await import("../convex/threadCiPoll");
 const threadRuns = await import("../convex/threadRuns");
+const githubChecks = await import("../convex/githubChecks");
 const { NO_CHECKS_GRACE_MS, SETTLE_MS } = await import("../convex/ciRules");
 const { STATUSES_UNREADABLE_KEY, STATUSES_UNREADABLE_NAME } = await import(
   "../convex/github"
@@ -55,6 +56,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
   orchestratorWake,
   threadCi,
   threadCiPoll,
+  githubChecks,
 };
 
 type Row = Record<string, unknown> & { _id: string };
@@ -237,6 +239,45 @@ const setup = async (
   return { threadId, sessionId, repositoryId, since };
 };
 
+/**
+ * What githubChecks.collectFailures does once GitHub answered: stores each
+ * scheduled read's failure rows, then (with `wakeFailed`) sends the failing
+ * wake. Returns how many reads ran.
+ */
+const readFailureDetails = async (
+  details: { checkName: string; message: string }[] = []
+) => {
+  const jobs = scheduledNamed("githubChecks:collectFailures");
+  scheduled = scheduled.filter((job) => !jobs.includes(job));
+  for (const job of jobs) {
+    const { sessionId, headSha, wakeFailed } = job.args as {
+      headSha: string;
+      sessionId: string;
+      wakeFailed?: string[];
+    };
+    // biome-ignore lint/performance/noAwaitInLoops: in order, like the action.
+    await run(githubChecks.storeFailures, {
+      sessionId,
+      headSha,
+      rows: details.map(({ checkName, message }) => ({
+        checkKey: `check:${checkName}`,
+        checkName,
+        summary: "",
+        annotations: [{ path: "src/a.ts", line: 3, message }],
+        logTail: "",
+      })),
+    });
+    if (wakeFailed) {
+      await run(threadCi.notifyFailing, {
+        sessionId,
+        headSha,
+        failed: wakeFailed,
+      });
+    }
+  }
+  return jobs.length;
+};
+
 const check = (name: string, status: GithubCheck["status"]): GithubCheck => ({
   key: `check:${name}`,
   name,
@@ -338,16 +379,54 @@ describe("CI poll verdict", () => {
     expect(scheduledNamed("githubChecks:learnProfile")).toHaveLength(1);
   });
 
-  test("a failed check wakes at once, once, and polling continues slowly", async () => {
-    const { sessionId, since } = await setup();
+  test("a failed check wakes once its failure details are read, once, and polling continues slowly (HND-92)", async () => {
+    const { sessionId, since, threadId } = await setup();
+    await db.insert("threadAgents", {
+      threadId,
+      organizationId: ORG,
+      key: "fixer",
+      kind: "worker",
+      sessionId,
+    });
+    const leadRead = async () =>
+      await run<{ detailsPending: boolean; failures: unknown[] }>(
+        githubChecks.leadFailures,
+        { threadId, agentKey: "@fixer" }
+      );
     const failing = [check("test", "failed"), check("lint", "running")];
     expect(await pollAt(sessionId, since + 20_000, failing)).toBe("continue");
+    // Not before the details are in: the woken lead reads them first thing.
+    expect(wakes("ci")).toHaveLength(0);
+    expect(ciOf(sessionId).notified).toBeUndefined();
+    expect(await leadRead()).toMatchObject({
+      detailsPending: true,
+      failing: true,
+      failures: [],
+    });
+    expect(scheduledNamed("githubChecks:collectFailures")[0]?.args).toEqual({
+      sessionId,
+      headSha: "sha1",
+      wakeFailed: ["test"],
+    });
+    const [fallback] = scheduledNamed("threadCi:notifyFailing");
+    expect(fallback?.ms).toBe(threadCi.FAILING_NOTIFY_DELAY_MS);
+    expect(
+      await readFailureDetails([
+        { checkName: "test", message: "expected 2 to be 3" },
+      ])
+    ).toBe(1);
+    expect(wakes("ci")).toHaveLength(1);
+    expect(wakes("ci")[0]?.text).toContain("- test: expected 2 to be 3");
+    const lead = await leadRead();
+    expect(lead).toMatchObject({ detailsPending: false, failing: true });
+    expect(lead.failures).toHaveLength(1);
+    // The 20 s fallback finds the wake sent and adds nothing.
+    await run(threadCi.notifyFailing, fallback?.args);
     expect(wakes("ci")).toHaveLength(1);
     expect(wakes("ci")[0]?.text).toContain(
       "CI failed on handoff/hnd-1-fixer for @fixer, PR #19. Failing because of this branch: `test`."
     );
     expect(wakes("ci")[0]?.text).toContain("read_ci_failures");
-    expect(scheduledNamed("githubChecks:collectFailures")).toHaveLength(1);
     expect(scheduledNamed("threadCiPoll:poll").at(-1)?.ms).toBe(
       threadCiPoll.SLOW_INTERVAL_MS
     );
@@ -359,6 +438,33 @@ describe("CI poll verdict", () => {
     expect(ciOf(sessionId).verdict).toBe("failing");
   });
 
+  test("a failing wake whose details can't be read still goes out at once", async () => {
+    const { sessionId, since } = await setup();
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    const [job] = scheduledNamed("githubChecks:collectFailures");
+    // No GitHub App configured here: the read throws and is logged.
+    const { warn } = console;
+    console.warn = () => undefined;
+    try {
+      await run(githubChecks.collectFailures, job?.args);
+    } finally {
+      console.warn = warn;
+    }
+    expect(wakes("ci")).toHaveLength(1);
+    expect(ciOf(sessionId).notified).toBe("sha1:failing");
+  });
+
+  test("a failing wake is dropped when the head moved before its details came", async () => {
+    const { sessionId, since } = await setup();
+    await pollAt(sessionId, since + 20_000, [check("test", "failed")]);
+    const [fallback] = scheduledNamed("threadCi:notifyFailing");
+    const session = rows("sessions").find((row) => row._id === sessionId);
+    await threadCiPoll.scheduleCiPoll(ctx as never, session as never, "sha2");
+    await readFailureDetails();
+    await run(threadCi.notifyFailing, fallback?.args);
+    expect(wakes("ci")).toHaveLength(0);
+  });
+
   test("a failing verdict with stale base health waits for a fresh read", async () => {
     const { sessionId, since, repositoryId } = await setup();
     await db.patch("repositories", repositoryId, { baseHealth: undefined });
@@ -368,6 +474,12 @@ describe("CI poll verdict", () => {
       repositoryId,
       force: true,
     });
+    // The details alone don't send it: the base read is still due.
+    expect(
+      scheduledNamed("githubChecks:collectFailures")[0]?.args.wakeFailed
+    ).toBeUndefined();
+    await readFailureDetails();
+    expect(wakes("ci")).toHaveLength(0);
     const [delayed] = scheduledNamed("threadCi:notifyFailing");
     expect(delayed?.ms).toBe(threadCi.FAILING_NOTIFY_DELAY_MS);
     await run(threadCi.notifyFailing, delayed?.args);
@@ -380,6 +492,7 @@ describe("CI poll restarts", () => {
     const { sessionId, since } = await setup({ cardState: "draft" });
     const failing = [check("test", "failed"), check("lint", "running")];
     await pollAt(sessionId, since, failing);
+    await readFailureDetails();
     expect(ciOf(sessionId).notified).toBe("sha1:failing");
     scheduled = [];
     const outcome = await pollAt(sessionId, since + 1000, failing, {
@@ -407,6 +520,7 @@ describe("CI poll restarts", () => {
     expect(ciOf(sessionId).verdict).toBe("pending");
     expect(wakes("ci")).toHaveLength(1);
     await pollAt(sessionId, readyAt + SETTLE_MS, failing);
+    await readFailureDetails();
     expect(wakes("ci")).toHaveLength(2);
   });
 
@@ -415,6 +529,7 @@ describe("CI poll restarts", () => {
     // The draft's only check failed and finished: woken once, poll over.
     const done = [check("main", "failed")];
     expect(await pollAt(sessionId, since + 20_000, done)).toBe("complete");
+    await readFailureDetails();
     expect(wakes("ci")).toHaveLength(1);
     // A person approved merging this head anyway.
     const approvalId = await db.insert("threadActivities", {
@@ -458,6 +573,7 @@ describe("CI poll restarts", () => {
     // ...then re-used: the lead is woken once and told to merge.
     expect(await pollAt(sessionId, readyAt + SETTLE_MS, done)).toBe("complete");
     expect(ciOf(sessionId).verdict).toBe("failing");
+    await readFailureDetails();
     expect(wakes("ci")).toHaveLength(2);
     const text = String(wakes("ci")[1]?.text);
     expect(text).toContain("already approved merging this PR at this commit");
@@ -744,6 +860,7 @@ describe("CI poll and the merge gate", () => {
     const { sessionId, since } = await setup();
     const both = [check("test", "passed"), check("lint", "failed")];
     expect(await pollAt(sessionId, since + 20_000, both)).toBe("complete");
+    await readFailureDetails();
     const session = () =>
       rows("sessions").find((row) => row._id === sessionId) as never;
     scheduled = [];
@@ -759,6 +876,7 @@ describe("CI poll and the merge gate", () => {
     expect(await pollAt(sessionId, ciOf(sessionId).since + 20_000, both)).toBe(
       "complete"
     );
+    await readFailureDetails();
     expect(wakes("ci")).toHaveLength(2);
     scheduled = [];
     await threadCi.ensureCiPoll(ctx as never, session(), "sha1");

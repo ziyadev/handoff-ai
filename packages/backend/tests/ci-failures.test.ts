@@ -339,4 +339,16 @@ describe("failure details for agents", () => {
       ciFailuresText({ branch: "b", headSha: "new1234567", failures: result })
     ).toContain("Failed checks on b at new1234:");
   });
+
+  test("no rows: says whether details are coming, missing, or CI didn't fail", () => {
+    expect(
+      ciFailuresText({ failures: [], failing: true, detailsPending: true })
+    ).toContain("still being read. Wait with on ci");
+    expect(ciFailuresText({ failures: [], failing: true })).toContain(
+      "GitHub gave no details for the failed checks"
+    );
+    const none = ciFailuresText({ failures: [] });
+    expect(none).toContain("CI hasn't failed on it");
+    expect(none).not.toContain("Try again in a minute");
+  });
 });

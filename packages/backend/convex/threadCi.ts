@@ -597,10 +597,14 @@ const markNotified = async (
  * outcome (`<sha>:<state>` in `sessions.ci.notified`). Called by the CI
  * poll, which alone decides the outcome. Nothing once the thread is
  * closed or the PR merged or closed (`ciEnded`). A failing outcome also
- * reads the base branch's health and the failure details; when the stored
- * base health is unknown, over 10 minutes old, or red with one of the
- * failed names, the wake waits up to 20 s for a fresh read
- * (`notifyFailing`, which marks it sent).
+ * reads the base branch's health and the failure details, and its wake
+ * (`notifyFailing`, which marks it sent) waits for both: it goes out once
+ * githubChecks.collectFailures stored the details, so the lead's
+ * read_ci_failures has them (HND-92: woken first, it found none, its `wait`
+ * on ci was refused and it sat on a 5 minute timer), or after 20 s when
+ * that read is slow or fails. When the stored base health is unknown, over
+ * 10 minutes old, or red with one of the failed names, only the 20 s wake
+ * goes out, after a fresh read of the base.
  */
 export const notifyCiOutcome = async (
   ctx: MutationCtx,
@@ -641,38 +645,39 @@ export const notifyCiOutcome = async (
     });
     return true;
   }
-  const failed = detail.failed ?? [];
-  await ctx.scheduler.runAfter(0, internal.githubChecks.collectFailures, {
-    sessionId: session._id,
-    headSha,
-  });
+  const failed = [...(detail.failed ?? [])];
   const base = session.repositoryId
     ? await baseHealthFor(ctx, session.repositoryId, now)
     : null;
   const stale = base !== null && needsBaseRefreshFor(base, failed, now);
+  // A fresh base: the wake goes out as soon as the failure details are in.
+  await ctx.scheduler.runAfter(0, internal.githubChecks.collectFailures, {
+    sessionId: session._id,
+    headSha,
+    ...(stale ? {} : { wakeFailed: failed }),
+  });
   if (session.repositoryId) {
     await ctx.scheduler.runAfter(0, internal.baseHealth.refresh, {
       repositoryId: session.repositoryId,
       ...(stale ? { force: true } : {}),
     });
   }
-  if (stale) {
-    // Not marked sent yet: if the poll restarts meanwhile (a webhook for
-    // an older commit), it reports this failure again instead of losing it.
-    await ctx.scheduler.runAfter(
-      FAILING_NOTIFY_DELAY_MS,
-      internal.threadCi.notifyFailing,
-      { sessionId: session._id, headSha, failed: [...failed] }
-    );
-    return true;
-  }
-  await markNotified(ctx, session, headSha, key);
-  const fresh = await ctx.db.get("sessions", session._id);
-  await wakeFailing(ctx, fresh ?? session, headSha, failed);
+  // Not marked sent yet: if the poll restarts meanwhile (a webhook for an
+  // older commit), it reports this failure again instead of losing it. Also
+  // the fallback when reading the failure details is slow or fails.
+  await ctx.scheduler.runAfter(
+    FAILING_NOTIFY_DELAY_MS,
+    internal.threadCi.notifyFailing,
+    { sessionId: session._id, headSha, failed }
+  );
   return true;
 };
 
-/** The delayed failing wake, after a fresh read of the base branch. */
+/**
+ * The failing wake, once: right after githubChecks.collectFailures stored
+ * the failure details, or 20 s after the verdict (a fresh base-branch
+ * read, or details that were slow or failed to come).
+ */
 export const notifyFailing = internalMutation({
   args: {
     sessionId: v.id("sessions"),
@@ -682,8 +687,13 @@ export const notifyFailing = internalMutation({
   returns: v.null(),
   handler: async (ctx, { sessionId, headSha, failed }) => {
     const session = await ctx.db.get("sessions", sessionId);
-    // A push since then: the poll reports the new head instead.
-    if (!session || session.ci?.headSha !== headSha) {
+    // A push since then: the poll reports the new head instead. A dropped
+    // verdict (the PR left draft): the restarted poll reports it again.
+    if (
+      !session ||
+      session.ci?.headSha !== headSha ||
+      session.ci.verdict !== "failing"
+    ) {
       return null;
     }
     const key = `${headSha}:failing`;
