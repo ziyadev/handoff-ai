@@ -9,6 +9,10 @@
 // Plus the GitHub reads they need. A read that fails refuses the merge; it
 // never allows it.
 
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import type { BaseHealth } from "./baseHealth";
+import { needsBaseRefresh } from "./baseHealth";
 import type { GithubCheck } from "./github";
 import { githubFetch, listCommitChecks, repoPath } from "./github";
 
@@ -16,6 +20,69 @@ import { githubFetch, listCommitChecks, repoPath } from "./github";
 export interface ApprovalTime {
   resolvedAt: number;
 }
+
+// ---- Merge approvals -------------------------------------------------------------------
+
+const LEADING_AT = /^@+/u;
+/** Approval rows read per thread when looking for a merge approval. */
+const MAX_APPROVALS = 20;
+
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
+
+const handleOf = (value: string) => value.trim().replace(LEADING_AT, "");
+
+/** Whether an approval purpose is a merge approval for this worker. */
+export const isMergeApproval = (purpose: unknown, agentKey: string) => {
+  if (typeof purpose !== "object" || purpose === null) {
+    return false;
+  }
+  const { kind, agent } = purpose as { agent?: unknown; kind?: unknown };
+  return (
+    kind === "merge" &&
+    typeof agent === "string" &&
+    handleOf(agent) === handleOf(agentKey)
+  );
+};
+
+export interface MergeApprovals {
+  /** The newest approved, unused merge approval for the worker. */
+  approved: { id: Id<"threadActivities">; resolvedAt: number } | null;
+  /** A merge approval for the worker is still waiting for an answer. */
+  pending: boolean;
+}
+
+/**
+ * A person's merge approvals for a worker on a thread (any permission
+ * mode): the merge gate and mark_pr_ready both honour the approved one
+ * when it came after the PR's latest push.
+ */
+export const mergeApprovalsFor = async (
+  ctx: Pick<QueryCtx, "db">,
+  threadId: Id<"threads">,
+  agentKey: string
+): Promise<MergeApprovals> => {
+  const rows = (
+    await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_APPROVALS)
+  ).filter(
+    (row): row is ApprovalRow =>
+      row.type === "approval" && isMergeApproval(row.purpose, agentKey)
+  );
+  const approved = rows.find(
+    (row) => row.state === "approved" && row.consumedAt === undefined
+  );
+  return {
+    approved: approved
+      ? { id: approved._id, resolvedAt: approved.resolvedAt ?? approved.at }
+      : null,
+    pending: rows.some((row) => row.state === "pending"),
+  };
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -391,6 +458,42 @@ export const settledBaseChecks = async (
   } catch {
     return [];
   }
+};
+
+/**
+ * Names failing on the base branch, to tell pre-existing failures from the
+ * ones a branch caused (merge gate, mark_pr_ready): the stored base health
+ * (baseHealth.ts) while it is fresh, else a live read of the newest settled
+ * base commit, falling back to the stored state when that read finds
+ * nothing.
+ */
+export const baseFailingNames = async (input: {
+  branch?: string;
+  fullName: string;
+  health?: Pick<BaseHealth, "checkedAt" | "failingChecks" | "state">;
+  now: number;
+  token: string;
+}): Promise<string[]> => {
+  const { health } = input;
+  const stored = health?.state === "red" ? health.failingChecks : [];
+  const fresh =
+    health !== undefined &&
+    health.state !== "unknown" &&
+    !needsBaseRefresh(health, input.now);
+  if (fresh || !input.branch) {
+    return stored;
+  }
+  const checks = await settledBaseChecks(
+    input.token,
+    input.fullName,
+    input.branch
+  );
+  if (checks.length === 0) {
+    return stored;
+  }
+  return checks
+    .filter((check) => check.status === "failed")
+    .map((check) => check.name);
 };
 
 /** The PR's mergeable state and base branch, read after GitHub refused a merge. */

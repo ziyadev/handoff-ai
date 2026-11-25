@@ -8,6 +8,8 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import type { ProfileCheck } from "./ciRules";
+import { expectedPrCheckNames } from "./ciRules";
 import type { GithubCheckDetail } from "./github";
 import {
   GithubApiError,
@@ -18,6 +20,7 @@ import {
   recentBranchChecks,
   repoPath,
   requireGithubAppConfig,
+  STATUSES_UNREADABLE_KEY,
 } from "./github";
 import { findAgent } from "./threadCore";
 import { fenceUntrusted } from "./untrusted";
@@ -55,6 +58,11 @@ const CI_READ_PERMISSIONS: Record<string, "read"> = {
   checks: "read",
   contents: "read",
   statuses: "read",
+};
+/** Profile learning also lists recent pull requests. */
+const PROFILE_READ_PERMISSIONS: Record<string, "read"> = {
+  ...CI_READ_PERMISSIONS,
+  pull_requests: "read",
 };
 
 // ---- Pure helpers -------------------------------------------------------------------
@@ -230,11 +238,55 @@ const requiredChecks = async (
   }
 };
 
+/** Recent PRs whose head checks teach the profile which checks run on PRs. */
+const PROFILE_PR_HEADS = 3;
+/** PRs listed to find them (some may have no head sha). */
+const PROFILE_PRS_LISTED = 10;
+
+/** Head shas of the repository's most recently updated PRs (any state). */
+const recentPrHeadShas = async (
+  token: string,
+  fullName: string
+): Promise<string[]> => {
+  const body = await githubFetch(
+    `/repos/${repoPath(fullName)}/pulls?state=all&sort=updated&direction=desc&per_page=${PROFILE_PRS_LISTED}`,
+    token
+  );
+  const shas: string[] = [];
+  for (const raw of Array.isArray(body) ? body : []) {
+    const head = (raw as { head?: { sha?: unknown } } | null)?.head;
+    if (typeof head?.sha === "string" && !shas.includes(head.sha)) {
+      shas.push(head.sha);
+    }
+  }
+  return shas.slice(0, PROFILE_PR_HEADS);
+};
+
+/** The checks of recent PR heads, as profile learning reads them. */
+const recentPrHeadChecks = async (
+  token: string,
+  fullName: string
+): Promise<ProfileCheck[][]> => {
+  const shas = await recentPrHeadShas(token, fullName);
+  return await Promise.all(
+    shas.map(async (sha) =>
+      (await listCommitChecksDetailed(token, fullName, sha))
+        .filter((check) => check.key !== STATUSES_UNREADABLE_KEY)
+        .map(({ app, name, status }) => ({
+          name,
+          status,
+          ...(app ? { app } : {}),
+        }))
+    )
+  );
+};
+
 /**
- * Learns the repository's CI profile from its default branch: check names
- * of the newest commit whose checks are all done (up to five back), the
- * branch's required checks, and whether it has CI at all (a check on any
- * of those commits, or a `.github/workflows` directory).
+ * Learns the repository's CI profile: the check names recent PR heads ran
+ * (`expectedPrCheckNames`; checks seen only on default-branch pushes, like
+ * Dependabot's, are never expected on a PR), the default branch's required
+ * checks, and whether it has CI at all (a check on one of the newest
+ * default-branch commits, or a `.github/workflows` directory).
  */
 export const learnProfile = internalAction({
   args: { repositoryId: v.id("repositories") },
@@ -252,27 +304,28 @@ export const learnProfile = internalAction({
         target.installationId,
         {
           repositoryIds: [target.githubRepoId],
-          permissions: CI_READ_PERMISSIONS,
+          permissions: PROFILE_READ_PERMISSIONS,
         }
       );
       const { fullName, defaultBranch } = target;
-      const { commits, settled } = await recentBranchChecks(
-        token,
-        fullName,
-        defaultBranch
-      );
-      const names = (checks: (typeof commits)[number]["checks"]) =>
-        checks
-          .filter((check) => check.status !== "skipped")
-          .map((check) => check.name);
-      const seen = commits.some((commit) => names(commit.checks).length > 0);
+      const [{ commits }, prHeads] = await Promise.all([
+        recentBranchChecks(token, fullName, defaultBranch),
+        recentPrHeadChecks(token, fullName),
+      ]);
+      const seen =
+        commits.some((commit) =>
+          commit.checks.some((check) => check.status !== "skipped")
+        ) ||
+        prHeads.some((checks) =>
+          checks.some((check) => check.status !== "skipped")
+        );
       const [required, workflows] = await Promise.all([
         requiredChecks(token, fullName, defaultBranch),
         seen ? true : hasWorkflows(token, fullName, defaultBranch),
       ]);
       await ctx.runMutation(internal.githubChecks.storeProfile, {
         repositoryId,
-        checkNames: [...new Set(settled ? names(settled.checks) : [])],
+        checkNames: expectedPrCheckNames(prHeads),
         required,
         hasCi: seen || workflows || required.length > 0,
       });

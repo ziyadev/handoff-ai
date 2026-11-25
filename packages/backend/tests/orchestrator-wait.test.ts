@@ -236,6 +236,76 @@ describe("wait validation", () => {
     expect(await wait(threadId, "ci")).toMatchObject({ ok: true, minutes: 45 });
   });
 
+  test("ci: valid for an open PR whose CI hasn't settled, and starts its poll", async () => {
+    const threadId = await idleThread();
+    const sessionId = await addSession(threadId, {
+      prNumber: 7,
+      branch: "handoff/hnd-1-fixer",
+      repositoryId: "repositories:1",
+      ci: {
+        seq: 3,
+        state: "complete",
+        since: 0,
+        attempt: 2,
+        headSha: "abc",
+        verdict: "pending",
+      },
+    });
+    const card = await db.insert("threadActivities", {
+      threadId,
+      organizationId: ORG,
+      type: "pr",
+      at: T0,
+      number: 7,
+      state: "merged",
+    });
+    // The PR isn't open: nothing to wait for.
+    expect((await wait(threadId, "ci")).error).toContain(
+      "no CI is being watched"
+    );
+    expect(named("threadCiPoll:poll")).toHaveLength(0);
+    db.patch("threadActivities", card, { state: "open" });
+    expect(await wait(threadId, "ci")).toMatchObject({ ok: true, kind: "ci" });
+    const session = rows("sessions").find(
+      (row) => row._id === sessionId
+    ) as Row & {
+      ci: { seq: number; state: string; headSha?: string };
+    };
+    expect(session.ci).toMatchObject({
+      seq: 4,
+      state: "polling",
+      headSha: "abc",
+    });
+    expect(named("threadCiPoll:poll")).toHaveLength(1);
+  });
+
+  test("ci: a settled verdict on the open PR is not something to wait on", async () => {
+    const threadId = await idleThread();
+    await addSession(threadId, {
+      prNumber: 7,
+      branch: "handoff/hnd-1-fixer",
+      repositoryId: "repositories:1",
+      ci: {
+        seq: 3,
+        state: "complete",
+        since: 0,
+        attempt: 2,
+        headSha: "abc",
+        verdict: "failing",
+      },
+    });
+    await db.insert("threadActivities", {
+      threadId,
+      organizationId: ORG,
+      type: "pr",
+      at: T0,
+      number: 7,
+      state: "open",
+    });
+    expect((await wait(threadId, "ci")).ok).toBe(false);
+    expect(named("threadCiPoll:poll")).toHaveLength(0);
+  });
+
   test("person: after posting, or while the thread needs a person", async () => {
     const threadId = await idleThread();
     expect((await wait(threadId, "person")).ok).toBe(false);

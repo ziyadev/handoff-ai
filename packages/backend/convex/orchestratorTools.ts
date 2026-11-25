@@ -197,7 +197,7 @@ export const orchestratorToolSchemas = {
           .boolean()
           .optional()
           .describe(
-            "merge: true only when people explicitly agreed to merge despite failing or running CI."
+            "merge: optional; true when people explicitly agreed to merge despite failing or running CI. Any merge approval given after the PR's latest push already covers CI, risk and a red base."
           ),
       })
       .optional()
@@ -1093,7 +1093,7 @@ export const orchestratorToolHandlers: {
         "You already asked for an approval this turn. Call wait for the answer."
       );
     }
-    const { superseded } = await ctx.runMutation(
+    const { superseded, existing } = await ctx.runMutation(
       internal.threadOps.requestApproval,
       {
         threadId: scope.threadId,
@@ -1104,6 +1104,14 @@ export const orchestratorToolHandlers: {
       }
     );
     scope.turn.approvalRequested = true;
+    if (existing) {
+      return {
+        requested: false,
+        pending: true,
+        note: "The same approval is already pending for this PR head; people see that card. Not asking again.",
+        next: "Call wait with on approval.",
+      };
+    }
     scope.turn.actions.push("Asked for an approval.");
     return superseded > 0
       ? {

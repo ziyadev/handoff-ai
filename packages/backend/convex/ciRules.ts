@@ -16,6 +16,9 @@
 // - otherwise `pending`.
 // Skipped (or neutral) checks are not evidence of a pass by themselves, but
 // a skipped expected or required check counts as done.
+// `checkNames` are learned from recent PR heads only (`expectedPrCheckNames`):
+// a check that only runs on default-branch pushes (Dependabot, deploys) is
+// never expected on a PR.
 
 export interface CiCheck {
   name: string;
@@ -66,6 +69,18 @@ export const NO_CHECKS_GRACE_MS = NOT_RUN_AFTER_MS;
 
 const unique = (names: Iterable<string>): string[] => [...new Set(names)];
 
+/**
+ * Apps whose checks run on default-branch pushes or schedules, never on a
+ * PR head (Dependabot's update runs), so they are never expected there.
+ */
+const NON_PR_APPS: ReadonlySet<string> = new Set(["dependabot"]);
+const NON_PR_NAME = /^dependabot\b/iu;
+
+/** A check from an app (or named after one) that never runs on PR heads. */
+export const isNonPrCheck = (check: { app?: string; name: string }) =>
+  (check.app !== undefined && NON_PR_APPS.has(check.app.toLowerCase())) ||
+  NON_PR_NAME.test(check.name);
+
 /** A stable fingerprint of the check set (sorted `name:status` pairs). */
 export const checksHash = (checks: readonly CiCheck[]): string =>
   checks
@@ -90,8 +105,10 @@ export const ciVerdict = (input: CiVerdictInput): CiVerdictResult => {
     checks.filter((check) => check.status === "running").map((c) => c.name)
   );
   const required = unique(profile?.required ?? []);
+  // A non-PR app's name in an older profile (learned from default-branch
+  // pushes) is never expected on a PR head.
   const expected = unique(profile?.checkNames ?? []).filter(
-    (name) => !required.includes(name)
+    (name) => !(required.includes(name) || isNonPrCheck({ name }))
   );
   const dropMissing =
     firstSeenAt !== undefined && now - firstSeenAt >= NOT_RUN_AFTER_MS;
@@ -127,4 +144,40 @@ export const ciVerdict = (input: CiVerdictInput): CiVerdictResult => {
   return result(
     allDone && requiredPassed && expectedDone && settled ? "passing" : "pending"
   );
+};
+
+// ---- Profile learning ---------------------------------------------------------------
+
+/** A check as profile learning reads it (`app`: the check run's app slug). */
+export interface ProfileCheck {
+  app?: string;
+  name: string;
+  status: CiCheck["status"];
+}
+
+/**
+ * The check names to expect on a PR head, learned from recent PR heads
+ * (never from default-branch pushes): a name counts when it ran (not
+ * skipped) on at least half of the heads read, so a path-filtered job seen
+ * once doesn't hold every PR. Non-PR apps (`isNonPrCheck`) never count.
+ */
+export const expectedPrCheckNames = (
+  prHeads: readonly (readonly ProfileCheck[])[]
+): string[] => {
+  const counts = new Map<string, number>();
+  for (const checks of prHeads) {
+    const names = new Set(
+      checks
+        .filter((check) => check.status !== "skipped" && !isNonPrCheck(check))
+        .map((check) => check.name)
+    );
+    for (const name of names) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  const needed = Math.max(1, Math.ceil(prHeads.length / 2));
+  return [...counts]
+    .filter(([, count]) => count >= needed)
+    .map(([name]) => name)
+    .sort();
 };

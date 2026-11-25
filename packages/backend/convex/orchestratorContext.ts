@@ -37,7 +37,7 @@ import {
   teamMembers,
   workloadOf,
 } from "./teamWorkload";
-import { sessionChecksSummary } from "./threadCi";
+import { ensureCiPoll, sessionChecksSummary } from "./threadCi";
 import {
   agentSessions,
   findAgent,
@@ -1201,12 +1201,50 @@ const LIVE_SESSION_STATES: ReadonlySet<string> = new Set([
 ]);
 const OPEN_PR_STATES: ReadonlySet<string> = new Set(["open", "draft"]);
 
+/** CI verdicts after which nothing more is coming for that head. */
+const SETTLED_CI_VERDICTS: ReadonlySet<string> = new Set([
+  "passing",
+  "failing",
+  "none",
+]);
+
+/**
+ * Sessions (of `agent`, when given) whose PR is open and whose CI hasn't
+ * settled: never polled, no verdict yet, still pending, or the poll timed
+ * out. `wait` on ci starts their poll (threadCi.ensureCiPoll).
+ */
+const unsettledCiSessions = (
+  sessions: readonly Doc<"sessions">[],
+  openPrs: ReadonlySet<number>,
+  agent: string | undefined
+): Doc<"sessions">[] =>
+  sessions.filter((session) => {
+    const ofAgent = agent === undefined || session.agentKey === agent;
+    const openPr =
+      session.prNumber !== undefined && openPrs.has(session.prNumber);
+    const { ci } = session;
+    const unsettled =
+      ci === undefined ||
+      ci.state === "timeout" ||
+      ci.verdict === undefined ||
+      !SETTLED_CI_VERDICTS.has(ci.verdict);
+    const pollable =
+      session.branch !== undefined && session.repositoryId !== undefined;
+    return ofAgent && openPr && pollable && unsettled;
+  });
+
+interface WaitContext {
+  blockers: Record<WaitOn, string | null>;
+  /** Open PRs whose CI hasn't settled and isn't being polled. */
+  unwatchedCi: Doc<"sessions">[];
+}
+
 /** For each kind: null when something can end that wait now, else why not. */
 const waitBlockers = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
   input: { agent?: string; postedThisTurn: boolean }
-): Promise<Record<WaitOn, string | null>> => {
+): Promise<WaitContext> => {
   const { agent } = input;
   const sessions = await ctx.db
     .query("sessions")
@@ -1249,11 +1287,16 @@ const waitBlockers = async (
     thread.attention === "needs-you" ||
     (await hasOpenRequest(ctx, thread._id));
   const named = agent ? `@${agent} is not running` : "no worker is running";
-  return {
+  const polling = sessions.some((session) => session.ci?.state === "polling");
+  const unwatchedCi = polling
+    ? []
+    : unsettledCiSessions(sessions, openPrs, agent);
+  const blockers: Record<WaitOn, string | null> = {
     worker: running.length > 0 ? null : named,
-    ci: sessions.some((session) => session.ci?.state === "polling")
-      ? null
-      : "no CI is being watched",
+    ci:
+      polling || unwatchedCi.length > 0
+        ? null
+        : "no CI is being watched and no open pull request has CI still to finish",
     person: person
       ? null
       : "nobody was asked: you haven't posted or used request_human, and the thread isn't waiting on a person",
@@ -1274,6 +1317,7 @@ const waitBlockers = async (
         : `${agent ? `@${agent} is not a working specialist` : "no specialist is working"}`,
     timer: null,
   };
+  return { blockers, unwatchedCi };
 };
 
 /** "worker, person (after you post or request_human), timer" */
@@ -1358,7 +1402,7 @@ export const registerWait = internalMutation({
       }
       return await record("timer", minutes);
     }
-    const blockers = await waitBlockers(ctx, thread, {
+    const { blockers, unwatchedCi } = await waitBlockers(ctx, thread, {
       ...(args.agent ? { agent: args.agent } : {}),
       postedThisTurn: args.postedThisTurn,
     });
@@ -1368,6 +1412,13 @@ export const registerWait = internalMutation({
         ok: false,
         error: `Nothing will wake this thread for that: ${blocker}. Valid now: ${validWaitsText(blockers)}. If you are blocked, say so with post_message or request_human first.`,
       };
+    }
+    if (args.on === "ci") {
+      // An open PR whose CI hasn't settled: watch it so the wait can end.
+      for (const session of unwatchedCi) {
+        // biome-ignore lint/performance/noAwaitInLoops: few sessions per thread.
+        await ensureCiPoll(ctx, session);
+      }
     }
     return await record(args.on, minutes ?? WAIT_DEFAULT_MINUTES[args.on]);
   },

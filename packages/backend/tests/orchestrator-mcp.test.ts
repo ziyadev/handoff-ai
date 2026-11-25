@@ -552,7 +552,7 @@ describe("merge gate", () => {
       resolvedAt: 50,
     });
     gate = await run<merge.MergeGate>(merge.mergeGate, args);
-    expect(gate.approval).toEqual({ id, resolvedAt: 50, overrideCi: true });
+    expect(gate.approval).toEqual({ id, resolvedAt: 50 });
     expect(merge.preMergeRefusal(gate)).toBeNull();
   });
 
@@ -592,7 +592,6 @@ describe("merge gate", () => {
     const approved = {
       id: "a" as Id<"threadActivities">,
       resolvedAt: 200,
-      overrideCi: false,
     };
     const base = ghState({ approval: approved });
     expect(await merge.githubMergeRefusal(base)).toBeNull();
@@ -618,16 +617,11 @@ describe("merge gate", () => {
       approval: approved,
       checks: [{ key: "check:2", name: "lint", status: "failed" }],
     });
-    expect(await merge.githubMergeRefusal(failing)).toContain("CI is failing");
+    // A person's fresh merge approval covers failing CI; without it, it blocks.
+    expect(await merge.githubMergeRefusal(failing)).toBeNull();
     expect(
       await merge.githubMergeRefusal({ ...failing, approval: null })
     ).toContain("CI is failing");
-    expect(
-      await merge.githubMergeRefusal({
-        ...failing,
-        approval: { ...approved, overrideCi: true },
-      })
-    ).toBeNull();
     expect(
       await merge.githubMergeRefusal(
         ghState({
@@ -731,26 +725,22 @@ describe("merge gate", () => {
       bypass: gate.policy === "allow",
     });
     expect(await merge.githubMergeRefusal(pushedAfter)).toBeNull();
-    // The stale approval's CI override doesn't carry over the push: CI gates.
+    // The stale approval doesn't carry over the push: CI gates.
     const failing = ghState({
       headCommittedAt: 300,
       bypass: true,
-      approval: gate.approval ? { ...gate.approval, overrideCi: true } : null,
+      approval: gate.approval,
       checks: [{ key: "check:2", name: "lint", status: "failed" }],
     });
     const refusal = (await merge.githubMergeRefusal(failing)) ?? "";
     expect(refusal).toContain("CI is failing");
     expect(refusal).not.toContain("before the latest push");
     expect(refusal).not.toContain("overrideCi");
-    // A fresh (after the push) override from a person still counts.
+    // A fresh (after the push) merge approval from a person still counts.
     expect(
       await merge.githubMergeRefusal({
         ...failing,
-        approval: {
-          id: id as Id<"threadActivities">,
-          resolvedAt: 400,
-          overrideCi: true,
-        },
+        approval: { id: id as Id<"threadActivities">, resolvedAt: 400 },
       })
     ).toBeNull();
   });

@@ -60,10 +60,9 @@ const stateWith = (overrides: Partial<State> = {}): State => {
   };
 };
 
-const approvalAt = (resolvedAt: number, overrideCi = false) => ({
+const approvalAt = (resolvedAt: number) => ({
   id: "a" as Id<"threadActivities">,
   resolvedAt,
-  overrideCi,
 });
 
 const review = (
@@ -169,16 +168,21 @@ describe("CI waivers", () => {
     );
     expect(refusal).toContain("CI is failing on PR #30 (web:build)");
     expect(refusal).toContain("delegate a fix");
-    // Outside Bypass it points at a CI override instead.
+    // Outside Bypass, without an approval, it points at a person's merge
+    // approval; a fresh one covers the failure.
+    const outside = stateWith({
+      checks: [{ name: "lint", status: "failed" }],
+      bypass: false,
+    });
+    const refusal2 = await merge.githubMergeRefusal(outside);
+    expect(refusal2).toContain("ask a person to approve merging anyway");
+    expect(refusal2).not.toContain("overrideCi");
     expect(
-      await merge.githubMergeRefusal(
-        stateWith({
-          checks: [{ name: "lint", status: "failed" }],
-          bypass: false,
-          approval: approvalAt(NOW - 1000),
-        })
-      )
-    ).toContain("overrideCi: true");
+      await merge.githubMergeRefusal({
+        ...outside,
+        approval: approvalAt(NOW - 1000),
+      })
+    ).toBeNull();
   });
 
   test("zero remaining evidence refuses", async () => {
@@ -198,12 +202,12 @@ describe("CI waivers", () => {
     );
   });
 
-  test("an approval that overrides CI merges over red CI", async () => {
+  test("a person's fresh merge approval merges over red CI", async () => {
     expect(
       await merge.githubMergeRefusal(
         stateWith({
           checks: [{ name: "lint", status: "failed" }],
-          approval: approvalAt(NOW - 1000, true),
+          approval: approvalAt(NOW - 1000),
         })
       )
     ).toBeNull();
@@ -505,5 +509,166 @@ describe("risk", () => {
         stateWith({ readFiles: () => Promise.reject(new Error("GitHub 500")) })
       )
     ).toBe("Couldn't read the files changed in PR #30; try again.");
+  });
+});
+
+describe("one approval per merge", () => {
+  const FRESH = approvalAt(NOW - 1000);
+  const lockfile = () =>
+    Promise.resolve([file("src/app.ts"), file("bun.lock")]);
+
+  test("a person's fresh approval covers failing CI, no passing checks and risk at once", async () => {
+    const state = stateWith({
+      bypass: false,
+      checks: [
+        { name: "lint", status: "failed" },
+        { name: "test", status: "failed" },
+      ],
+      readFiles: lockfile,
+    });
+    // Without it: the risk flag asks first.
+    expect(await merge.githubMergeRefusal(state)).toContain("touches lockfile");
+    // One approval: nothing else to ask for.
+    expect(
+      await merge.githubMergeRefusal({ ...state, approval: FRESH })
+    ).toBeNull();
+  });
+
+  test("it covers a red base without a ci_scope decision; a repository that blocks still blocks", async () => {
+    const base = stateWith({
+      checks: [
+        { name: "web:build", status: "failed" },
+        { name: "test", status: "passed" },
+      ],
+      baseFailing: () => Promise.resolve(["web:build"]),
+    });
+    expect(await merge.githubMergeRefusal(base)).toContain("Record them");
+    expect(
+      await merge.githubMergeRefusal({ ...base, approval: FRESH })
+    ).toBeNull();
+    expect(
+      await merge.githubMergeRefusal({
+        ...base,
+        approval: FRESH,
+        mergeWhenBaseRed: "block",
+      })
+    ).toContain("blocks merges while main is red");
+  });
+
+  test("it covers an expected check that never reports; running checks block until stuck", async () => {
+    const missing = stateWith({
+      ci: { ...settled([{ name: "test", status: "passed" }]), since: NOW },
+      ciProfile: { checkNames: ["test", "e2e"], required: [], hasCi: true },
+    });
+    expect(await merge.githubMergeRefusal(missing)).toContain(
+      "(waiting on: e2e)"
+    );
+    expect(
+      await merge.githubMergeRefusal({ ...missing, approval: FRESH })
+    ).toBeNull();
+    const runningChecks = [
+      { name: "test", status: "passed" },
+      { name: "e2e", status: "running" },
+    ];
+    const running = stateWith({
+      checks: runningChecks,
+      ci: { since: NOW - 60_000 },
+      approval: FRESH,
+    });
+    expect(await merge.githubMergeRefusal(running)).toContain(
+      "(waiting on: e2e)"
+    );
+    expect(
+      await merge.githubMergeRefusal({
+        ...running,
+        ci: { since: NOW - merge.STUCK_RUNNING_MS },
+      })
+    ).toBeNull();
+    // Failing with checks still running: also waits, then the approval covers it.
+    const failingRunning = stateWith({
+      checks: [
+        { name: "lint", status: "failed" },
+        { name: "e2e", status: "running" },
+      ],
+      ci: { since: NOW - 60_000 },
+      approval: FRESH,
+    });
+    expect(await merge.githubMergeRefusal(failingRunning)).toContain(
+      "(waiting on: e2e)"
+    );
+  });
+
+  test("a changes-requested review after the approval still blocks", async () => {
+    const readReviews = () =>
+      Promise.resolve([review("bob", "CHANGES_REQUESTED", NOW - 500)]);
+    const state = stateWith({
+      checks: [{ name: "lint", status: "failed" }],
+      readReviews,
+      readFiles: lockfile,
+    });
+    expect(
+      await merge.githubMergeRefusal({ ...state, approval: FRESH })
+    ).toContain("@bob requested changes");
+    // Re-approved after the review (or the review dismissed): merges.
+    expect(
+      await merge.githubMergeRefusal({
+        ...state,
+        approval: approvalAt(NOW - 100),
+      })
+    ).toBeNull();
+    expect(
+      await merge.githubMergeRefusal({
+        ...state,
+        approval: FRESH,
+        readReviews: () =>
+          Promise.resolve([
+            review("bob", "CHANGES_REQUESTED", NOW - 500),
+            review("bob", "DISMISSED", NOW - 400),
+          ]),
+      })
+    ).toBeNull();
+  });
+
+  test("refusals never ask for an overrideCi approval", async () => {
+    const refusal = await merge.githubMergeRefusal(
+      stateWith({
+        bypass: false,
+        checks: [{ name: "lint", status: "failed" }],
+      })
+    );
+    expect(refusal).not.toContain("overrideCi");
+    expect(refusal).toContain('request_approval with purpose {kind: "merge"');
+  });
+
+  test("only refusals that ask to wait on CI want the poll running", async () => {
+    const pending = await merge.githubMergeRefusal(
+      stateWith({ ci: { since: HEAD_AT } })
+    );
+    expect(merge.wantsCiWait(pending)).toBe(true);
+    expect(
+      merge.wantsCiWait(
+        await merge.githubMergeRefusal(stateWith({ readyThisTurn: true }))
+      )
+    ).toBe(true);
+    const failing = await merge.githubMergeRefusal(
+      stateWith({ checks: [{ name: "lint", status: "failed" }] })
+    );
+    expect(merge.wantsCiWait(failing)).toBe(false);
+    expect(merge.wantsCiWait(null)).toBe(false);
+  });
+
+  test("failures that also fail on the base are called pre-existing, not the branch's", async () => {
+    const refusal = await merge.githubMergeRefusal(
+      stateWith({
+        checks: [
+          { name: "unit", status: "failed" },
+          { name: "lint", status: "failed" },
+        ],
+        baseFailing: () => Promise.resolve(["lint"]),
+      })
+    );
+    expect(refusal).toContain(
+      "(lint also fails on main, pre-existing; the others are this branch's.)"
+    );
   });
 });

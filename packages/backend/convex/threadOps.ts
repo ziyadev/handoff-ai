@@ -1411,6 +1411,64 @@ const MAX_PENDING_APPROVALS_READ = 20;
  * always from an earlier turn. Refused in Bypass permissions (approvals are
  * off) unless it's a `workspace_change`, which always asks a person.
  */
+/** The worker a PR-scoped purpose (open_pr, mark_ready, merge) is about. */
+const prScopedAgent = (purpose: ApprovalPurpose | undefined) => {
+  if (
+    purpose?.kind === "open_pr" ||
+    purpose?.kind === "mark_ready" ||
+    purpose?.kind === "merge"
+  ) {
+    return purpose.agent.trim().replace(LEADING_AT_SIGN, "");
+  }
+  return null;
+};
+
+/** The worker's latest known PR head ("" when not known yet). */
+const workerHeadSha = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string
+): Promise<string> => {
+  const agent = await findAgent(ctx, threadId, agentKey);
+  const session = agent?.sessionId
+    ? await ctx.db.get("sessions", agent.sessionId)
+    : null;
+  return session?.ci?.headSha ?? "";
+};
+
+/**
+ * A pending request with the same PR-scoped purpose (kind and worker,
+ * whoever asked) filed for the same PR head, if any: asking again returns
+ * it instead of a second card.
+ */
+const pendingForHead = async (
+  ctx: MutationCtx,
+  rows: readonly Doc<"threadActivities">[],
+  purpose: ApprovalPurpose,
+  agentKey: string,
+  headSha: string
+): Promise<Id<"threadActivities"> | null> => {
+  for (const row of rows) {
+    const same =
+      row.type === "approval" &&
+      row.state === "pending" &&
+      row.purpose?.kind === purpose.kind &&
+      prScopedAgent(row.purpose) === agentKey;
+    if (!same) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a few pending rows, newest first.
+    const head = await ctx.db
+      .query("approvalHeads")
+      .withIndex("by_activityId", (q) => q.eq("activityId", row._id))
+      .first();
+    if (head?.headSha === headSha) {
+      return row._id;
+    }
+  }
+  return null;
+};
+
 export const requestApproval = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -1425,6 +1483,8 @@ export const requestApproval = internalMutation({
     activityId: v.id("threadActivities"),
     /** Older pending requests of this asker it replaced. */
     superseded: v.number(),
+    /** A pending request for the same purpose and PR head already existed. */
+    existing: v.optional(v.boolean()),
   }),
   handler: async (
     ctx,
@@ -1457,15 +1517,31 @@ export const requestApproval = internalMutation({
     }
     const author = await actorKeyOf(ctx, thread, authorKey);
     const normalized = purpose ? normalizePurpose(purpose) : undefined;
-    const pending = (
-      await ctx.db
-        .query("threadActivities")
-        .withIndex("by_threadId_and_type_and_at", (q) =>
-          q.eq("threadId", thread._id).eq("type", "approval")
-        )
-        .order("desc")
-        .take(MAX_PENDING_APPROVALS_READ)
-    ).filter(
+    const recent = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", thread._id).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_PENDING_APPROVALS_READ);
+    const prAgent = prScopedAgent(normalized);
+    const headSha =
+      normalized && prAgent
+        ? await workerHeadSha(ctx, thread._id, prAgent)
+        : null;
+    if (normalized && prAgent && headSha !== null) {
+      const existing = await pendingForHead(
+        ctx,
+        recent,
+        normalized,
+        prAgent,
+        headSha
+      );
+      if (existing) {
+        return { activityId: existing, superseded: 0, existing: true };
+      }
+    }
+    const pending = recent.filter(
       (row) =>
         row.type === "approval" &&
         row.state === "pending" &&
@@ -1481,6 +1557,13 @@ export const requestApproval = internalMutation({
       ...(normalized ? { purpose: normalized } : {}),
       ...(change ? { change } : {}),
     });
+    if (headSha !== null) {
+      await ctx.db.insert("approvalHeads", {
+        threadId: thread._id,
+        activityId: id,
+        headSha,
+      });
+    }
     const now = Date.now();
     for (const row of pending) {
       // biome-ignore lint/performance/noAwaitInLoops: few pending asks per asker.

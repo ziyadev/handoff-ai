@@ -746,6 +746,33 @@ export const scheduleCiPoll = async (
 };
 
 /**
+ * Makes sure CI is watched for the session's head: starts the poll unless
+ * one is already running for `headSha` (or for the stored head when
+ * `headSha` is unknown). Used when the merge gate says "wait with on ci"
+ * and when `wait` on ci finds a PR whose CI hasn't settled. Returns whether
+ * a poll is now running (false without a branch or repository).
+ */
+export const ensureCiPoll = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  headSha?: string
+): Promise<boolean> => {
+  if (!(session.branch && session.repositoryId)) {
+    return false;
+  }
+  const { ci } = session;
+  const sameHead =
+    headSha === undefined ||
+    ci?.headSha === undefined ||
+    ci.headSha === headSha;
+  if (ci?.state === "polling" && sameHead) {
+    return true;
+  }
+  await scheduleCiPoll(ctx, session, headSha);
+  return true;
+};
+
+/**
  * The PR left draft: CI has to run on the ready PR (repositories that skip
  * CI on drafts only now produce a real verdict). Marks `readyAt`, drops
  * the verdict and the current head's wake mark, and restarts the poll.

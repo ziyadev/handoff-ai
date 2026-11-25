@@ -64,6 +64,10 @@ let scheduled: { args: Record<string, unknown>; name: string }[];
 let deleteStatus: number;
 /** Responses for POST /pulls, in order. */
 let createPulls: Response[];
+/** The PR branch head GitHub reports (null = 404). */
+let branchHead: { committedAt: number; sha: string } | null;
+/** Check runs of the newest base commit (`base1`); null = no base commits. */
+let baseRuns: { conclusion: string; name: string }[] | null;
 const realFetch = globalThis.fetch;
 
 const json = (status: number, body: unknown) =>
@@ -102,11 +106,34 @@ const route = (request: Request): Response => {
   if (method === "GET" && detail) {
     return json(200, prBody(Number(detail.groups?.number), false));
   }
+  if (method === "GET" && path.includes("/commits?sha=")) {
+    return json(200, baseRuns ? [{ sha: "base1" }] : []);
+  }
+  if (method === "GET" && path.includes("/commits/base1/check-runs")) {
+    const runs = (baseRuns ?? []).map((run, index) => ({
+      id: index + 1,
+      name: run.name,
+      status: "completed",
+      conclusion: run.conclusion,
+    }));
+    return json(200, { check_runs: runs, total_count: runs.length });
+  }
   if (method === "GET" && path.includes("/commits/")) {
     return json(200, { check_runs: [], statuses: [], total_count: 0 });
   }
   if (method === "GET" && path.includes("/branches/")) {
-    return json(404, { message: "Not Found" });
+    return branchHead
+      ? json(200, {
+          commit: {
+            sha: branchHead.sha,
+            commit: {
+              committer: {
+                date: new Date(branchHead.committedAt).toISOString(),
+              },
+            },
+          },
+        })
+      : json(404, { message: "Not Found" });
   }
   if (method === "GET") {
     return json(200, []);
@@ -158,6 +185,9 @@ const makeCtx = () => ({
     if (name === "orchestratorMerge:recordMerge") {
       return Promise.resolve(null);
     }
+    if (name === "orchestratorMerge:watchCi") {
+      return handlerOf(merge.watchCi)(makeCtx(), args);
+    }
     return Promise.resolve(
       (args as { config?: unknown }).config ? { ok: true } : MEMBERS
     );
@@ -176,6 +206,8 @@ beforeEach(() => {
   scheduled = [];
   deleteStatus = 204;
   createPulls = [];
+  branchHead = null;
+  baseRuns = null;
   globalThis.fetch = stubFetch as unknown as typeof fetch;
 });
 
@@ -200,7 +232,6 @@ const seedRepo = async () => {
 const MERGE_ARGS = {
   approvalId: "threadActivities:99",
   approvalResolvedAt: Date.now(),
-  overrideCi: true,
   bypass: true,
   method: "squash",
 };
@@ -427,7 +458,8 @@ describe("draft fallback", () => {
 const readySession = async (
   verdict: string,
   failing: string[],
-  baseFailing: string[]
+  baseFailing: string[],
+  options: { baseUnknown?: boolean; threadId?: string } = {}
 ) => {
   const repositoryId = await db.insert("repositories", {
     installationId: await db.insert("githubInstallations", {
@@ -436,15 +468,22 @@ const readySession = async (
     githubRepoId: 777,
     fullName: "acme/shop",
     defaultBranch: "main",
-    baseHealth: {
-      state: baseFailing.length > 0 ? "red" : "green",
-      failingChecks: baseFailing,
-      checkedAt: Date.now(),
-    },
+    ...(options.baseUnknown
+      ? {}
+      : {
+          baseHealth: {
+            state: baseFailing.length > 0 ? "red" : "green",
+            failingChecks: baseFailing,
+            checkedAt: Date.now(),
+          },
+        }),
   });
   const sessionId = await db.insert("sessions", {
     prNumber: 30,
     repositoryId,
+    threadId: options.threadId ?? "threads:1",
+    agentKey: "fixer",
+    branch: "handoff/hnd-1-fixer",
     ci: {
       seq: 1,
       state: "complete",
@@ -491,5 +530,118 @@ describe("mark_pr_ready gate", () => {
       const sessionId = await readySession(verdict, [], []);
       await expect(markReady(sessionId)).resolves.toEqual({ number: 30 });
     }
+  });
+});
+
+describe("mark_pr_ready honours a person's merge approval", () => {
+  const approve = async (
+    resolvedAt: number,
+    state = "approved",
+    threadId = "threads:1"
+  ) =>
+    await db.insert("threadActivities", {
+      threadId,
+      type: "approval",
+      at: resolvedAt - 10,
+      authorId: "lead",
+      question: "Merge despite failing CI?",
+      detail: "",
+      state,
+      resolvedAt,
+      purpose: { kind: "merge", agent: "fixer" },
+    });
+
+  test("a merge approval after the latest push lets a failing PR be marked ready", async () => {
+    const sessionId = await readySession("failing", ["unit"], []);
+    branchHead = { sha: "abc123", committedAt: Date.now() - 60_000 };
+    await approve(Date.now() - 1000);
+    await expect(markReady(sessionId)).resolves.toEqual({ number: 30 });
+  });
+
+  test("an approval from before the latest push, or a pending one, doesn't", async () => {
+    const sessionId = await readySession("failing", ["unit"], []);
+    branchHead = { sha: "abc123", committedAt: Date.now() - 1000 };
+    await approve(Date.now() - 60_000);
+    await expect(markReady(sessionId)).rejects.toThrow(
+      "because of this branch (unit)"
+    );
+    // Another thread: only a pending ask and a used approval.
+    branchHead = null;
+    const other = await readySession("failing", ["unit"], [], {
+      threadId: "threads:2",
+    });
+    await approve(Date.now(), "pending", "threads:2");
+    const used = await approve(Date.now(), "approved", "threads:2");
+    db.patch("threadActivities", used as never, { consumedAt: Date.now() });
+    await expect(markReady(other)).rejects.toThrow(
+      "because of this branch (unit)"
+    );
+  });
+});
+
+describe("mark_pr_ready blames only the branch's own failures", () => {
+  test("failures also red on main are named pre-existing", async () => {
+    const sessionId = await readySession("failing", ["unit", "lint"], ["lint"]);
+    const error = await markReady(sessionId).catch((caught: Error) => caught);
+    const text = String((error as Error).message);
+    expect(text).toContain("because of this branch (unit).");
+    expect(text).toContain("lint also fails on main (pre-existing");
+    expect(text).not.toContain("this branch (unit, lint)");
+    expect(text).not.toContain("overrideCi");
+  });
+
+  test("an unknown base health reads main live before blaming the branch", async () => {
+    baseRuns = [
+      { name: "lint", conclusion: "failure" },
+      { name: "unit", conclusion: "success" },
+    ];
+    const allOnMain = await readySession("failing", ["lint"], [], {
+      baseUnknown: true,
+    });
+    await expect(markReady(allOnMain)).resolves.toEqual({ number: 30 });
+    const mixed = await readySession("failing", ["unit", "lint"], [], {
+      baseUnknown: true,
+    });
+    const error = await markReady(mixed).catch((caught: Error) => caught);
+    expect(String((error as Error).message)).toContain(
+      "because of this branch (unit). lint also fails on main"
+    );
+  });
+});
+
+describe("merge gate keeps CI watched", () => {
+  test("a pending-CI refusal starts the CI poll for the PR head", async () => {
+    const repositoryId = await seedRepo();
+    const sessionId = await db.insert("sessions", {
+      prNumber: 30,
+      repositoryId,
+      branch: "handoff/hnd-1-fixer",
+      ci: {
+        seq: 2,
+        state: "complete",
+        since: 1,
+        attempt: 1,
+        headSha: "old",
+        verdict: "failing",
+      },
+    });
+    const error = await handlerOf(merge.mergePullRequest)(makeCtx(), {
+      sessionId,
+      branch: "handoff/hnd-1-fixer",
+      bypass: true,
+      method: "squash",
+    }).catch((caught: Error) => caught);
+    expect(String((error as Error).message)).toContain("Call wait with on ci.");
+    const session = rows("sessions").find(
+      (row) => row._id === sessionId
+    ) as Row & {
+      ci: { headSha?: string; seq: number; state: string };
+    };
+    expect(session.ci).toMatchObject({
+      seq: 3,
+      state: "polling",
+      headSha: "abc123",
+    });
+    expect(scheduled.map((job) => job.name)).toContain("threadCiPoll:poll");
   });
 });

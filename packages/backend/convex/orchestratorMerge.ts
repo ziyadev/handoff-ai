@@ -3,7 +3,7 @@ import { tool as aiTool } from "ai";
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import {
   internalAction,
@@ -27,19 +27,20 @@ import {
 } from "./github";
 import type { PrFile, PrReview } from "./mergeSafety";
 import {
+  baseFailingNames,
   fetchMergeableState,
   fetchPrFiles,
   fetchPrReviews,
+  mergeApprovalsFor,
   reviewRefusal,
   riskRefusal,
-  settledBaseChecks,
   waivedCheckNames,
   waiverAllowed,
 } from "./mergeSafety";
 import { deleteBranch } from "./orchestratorGitTools";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
-import { patchPrActivity, patchPrLinkState } from "./threadCi";
+import { ensureCiPoll, patchPrActivity, patchPrLinkState } from "./threadCi";
 import {
   findAgent,
   leadKey,
@@ -63,16 +64,22 @@ import { permissionGate, planModeRefusal } from "./threadPermissions";
 // 3. risk: lockfiles, manifests, migrations, CI or root config, or a large
 //    diff need a person's merge approval given after the latest push
 //    (mergeSafety.riskRefusal);
-// 4. CI (ciRules.ciVerdict): passing, or `none` (no CI), or an approval
-//    that overrides CI; never within SETTLE_MS of the PR leaving draft. A
+// 4. CI (ciRules.ciVerdict): passing, or `none` (no CI); never within
+//    SETTLE_MS of the PR leaving draft. Without a person's approval a
 //    failing check stops blocking only when it also fails on the base branch
 //    AND decision ci_scope names it exactly, under the repository's
-//    `mergeWhenBaseRed` policy ("ask" = a person's merge approval too), and
-//    never when nothing passing would be left.
+//    `mergeWhenBaseRed` policy, and never when nothing passing would be
+//    left.
+// One merge approval from a person, given after the latest push, covers
+// every reason a person may override: failing CI (the branch's own or the
+// base's, unless the repository blocks merges on a red base), no passing
+// checks, expected checks that never report (running ones still block
+// until STUCK_RUNNING_MS), risk flags, and a changes-requested review it
+// came after. Whenever the gate says "wait with on ci" it makes sure the CI
+// poll is running for the PR head (`watchCi`).
 // On success the PR card and link show merged, a `status` event says
 // "merged PR #n" and the worker's session stops.
 
-const MAX_APPROVALS = 20;
 const MAX_PR_CARDS = 20;
 /** Unread review feedback rows checked by the gate. */
 const MAX_FEEDBACK_ROWS = 20;
@@ -84,6 +91,15 @@ const UNPROFILED_NONE_AFTER_MS = 10 * 60_000;
 const CI_SCOPE_DECISION = "ci_scope";
 /** mergeable_state values that mean the branch must be updated first. */
 const OUT_OF_DATE = new Set(["behind", "dirty"]);
+/**
+ * With a person's merge approval, a check still running this long after
+ * CI started on the head stops blocking (stuck); before that it blocks.
+ */
+export const STUCK_RUNNING_MS = 30 * 60_000;
+/** How every refusal that wants the lead to wait on CI ends. */
+const WAIT_ON_CI = "Call wait with on ci.";
+const MERGE_APPROVAL_ASK =
+  'request_approval with purpose {kind: "merge", agent}';
 
 export const mergeToolSchema = z.object({
   agent: z
@@ -97,15 +113,13 @@ export const mergeToolSchema = z.object({
 });
 
 export const MERGE_TOOL_DESCRIPTION =
-  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval needed for a clean PR); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push. In every mode the PR must be ready for review (mark_pr_ready first, then wait for CI on the ready PR), with CI finished and passing, no maintainer requesting changes, and no unread review comments. Lockfile, dependency, migration, CI-config or root-config changes and large diffs need a person's merge approval even in Bypass. A failing check stops blocking only when it also fails on the default branch and decision ci_scope names it exactly. Stops the worker's session afterwards.";
+  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval needed for a clean PR); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push. In every mode the PR must be ready for review (mark_pr_ready first, then wait for CI on the ready PR), with CI finished and passing, no maintainer requesting changes, and no unread review comments. Lockfile, dependency, migration, CI-config or root-config changes and large diffs need a person's merge approval even in Bypass. Without one, a failing check stops blocking only when it also fails on the default branch and decision ci_scope names it exactly. One person's merge approval given after the latest push covers every override (failing or never-reporting CI, no passing checks, risk, a red base, a changes-requested review before it): don't ask twice. Stops the worker's session afterwards.";
 
-type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
 type PrCardState = "closed" | "draft" | "merged" | "open";
 export type MergeWhenBaseRed = "allow_unrelated" | "ask" | "block";
 
 export interface MergeApproval {
   id: Id<"threadActivities">;
-  overrideCi: boolean;
   resolvedAt: number;
 }
 
@@ -140,19 +154,6 @@ export interface MergeGate {
 
 const handleOf = (value: string) => value.trim().replace(LEADING_AT, "");
 
-/** Whether an approval purpose is a merge approval for this worker. */
-export const isMergeApproval = (purpose: unknown, agentKey: string) => {
-  if (typeof purpose !== "object" || purpose === null) {
-    return false;
-  }
-  const { kind, agent } = purpose as { agent?: unknown; kind?: unknown };
-  return (
-    kind === "merge" &&
-    typeof agent === "string" &&
-    handleOf(agent) === handleOf(agentKey)
-  );
-};
-
 /** Refusals that need no GitHub call (null = go on). */
 export const preMergeRefusal = (gate: MergeGate): string | null => {
   if (gate.policy === "refuse") {
@@ -174,8 +175,8 @@ export const preMergeRefusal = (gate: MergeGate): string | null => {
   }
   if (!gate.approval && gate.policy === "approval") {
     return gate.pending
-      ? "The merge approval is still pending (people see it above the composer). Call wait until someone answers, or call request_approval again to re-ask with fresh context."
-      : `Merging needs its own approval: call request_approval with purpose {kind: "merge", agent: "${handle}"}, then wait. Approvals for other things don't count.`;
+      ? "The merge approval is still pending (people see it above the composer). Call wait with on approval until someone answers; asking again for the same PR head returns the same card."
+      : `Merging needs its own approval: call request_approval with purpose {kind: "merge", agent: "${handle}"}, then wait. Approvals for other things don't count. One merge approval covers failing CI, risk and a red base too.`;
   }
   return null;
 };
@@ -238,7 +239,11 @@ const someNames = (names: readonly string[]) => {
 };
 
 const readyRefusal = (pr: string) =>
-  `${pr} was just marked ready; CI needs to run on the ready PR first. Call wait with on ci.`;
+  `${pr} was just marked ready; CI needs to run on the ready PR first. ${WAIT_ON_CI}`;
+
+/** Whether a refusal tells the lead to wait on CI (so CI must be watched). */
+export const wantsCiWait = (refusal: string | null): boolean =>
+  refusal?.endsWith(WAIT_ON_CI) === true;
 
 const pendingRefusal = (
   pr: string,
@@ -251,7 +256,28 @@ const pendingRefusal = (
   const waitingOn = [...new Set([...result.missing, ...running])];
   const what =
     waitingOn.length > 0 ? someNames(waitingOn) : "the checks to settle";
-  return `CI has not finished reporting on ${pr} (waiting on: ${what}). Call wait with on ci.`;
+  return `CI has not finished reporting on ${pr} (waiting on: ${what}). ${WAIT_ON_CI}`;
+};
+
+/** When CI started on this head, as the verdict's clock reads it. */
+const ciStartOf = (state: GithubMergeState) =>
+  state.ci?.since ?? state.headCommittedAt;
+
+/**
+ * With a person's approval, pending CI stops blocking when nothing is
+ * actually running (only expected checks that never reported, or a set not
+ * yet timed as settled), or when checks have run past STUCK_RUNNING_MS.
+ */
+const approvalCoversPending = (
+  state: GithubMergeState,
+  checks: readonly CiCheck[]
+): boolean => {
+  const running = checks.some((check) => check.status === "running");
+  if (!running) {
+    return true;
+  }
+  const start = ciStartOf(state);
+  return start !== undefined && state.now - start >= STUCK_RUNNING_MS;
 };
 
 /** The verdict on the live checks, with what the CI poll stored about them. */
@@ -265,7 +291,7 @@ const liveVerdict = (
     now: state.now,
     lastChangeAt,
     profile: state.ciProfile,
-    firstSeenAt: state.ci?.since ?? state.headCommittedAt,
+    firstSeenAt: ciStartOf(state),
   });
   // No profile learned yet: zero checks counts as "no CI" only on a commit
   // old enough that any CI would have reported by now.
@@ -301,7 +327,7 @@ const redBaseRefusal = (
     return lines.join(" ");
   }
   lines.push(
-    'Ask a person: request_human, or request_approval with purpose {kind: "merge", agent} if they should approve merging anyway.'
+    `Ask a person: request_human, or ${MERGE_APPROVAL_ASK} if they should approve merging anyway (one approval covers it).`
   );
   if (unnamed.length > 0) {
     lines.push(
@@ -320,17 +346,48 @@ const failingRefusal = (
   const base = state.baseBranch ?? "the default branch";
   const preExisting =
     onBase.length > 0
-      ? ` (${someNames(onBase)} also fail on ${base}; the others don't.)`
+      ? ` (${someNames(onBase)} also ${onBase.length === 1 ? "fails" : "fail"} on ${base}, pre-existing; the others are this branch's.)`
       : "";
   return state.bypass
     ? `CI is failing on ${pr} (${someNames(failed)}).${preExisting} If this thread's change caused it, delegate a fix and merge once it's green. A failure stops blocking only when it also fails on ${base} and decision ci_scope names it exactly (checks: [...], or in backticks). Otherwise say why it can't merge in one message.`
-    : `CI is failing on ${pr} (${someNames(failed)}).${preExisting} Fix it first, or ask for a merge approval that explicitly overrides CI (overrideCi: true).`;
+    : `CI is failing on ${pr} (${someNames(failed)}).${preExisting} Fix it first, or ask a person to approve merging anyway (${MERGE_APPROVAL_ASK}).`;
 };
 
 /**
- * A failing verdict: merge only when every failure is pre-existing on the
- * base branch, named exactly by ci_scope and allowed by the repository's
- * policy, with something still passing and nothing else pending.
+ * A failing verdict with a person's fresh merge approval: it covers every
+ * failure (the branch's own and pre-existing ones) unless the repository
+ * blocks merges while the base is red and a failure is on the base; checks
+ * still running block until stuck.
+ */
+const approvedFailingRefusal = (
+  state: GithubMergeState,
+  checks: readonly CiCheck[],
+  failed: readonly string[],
+  onBase: readonly string[]
+): string | null => {
+  if (state.mergeWhenBaseRed === "block" && onBase.length > 0) {
+    return redBaseRefusal(state, onBase, []);
+  }
+  if (approvalCoversPending(state, checks)) {
+    return null;
+  }
+  const rest = checks.map(
+    (check): CiCheck =>
+      failed.includes(check.name) ? { ...check, status: "passed" } : check
+  );
+  return pendingRefusal(
+    `PR #${state.number}`,
+    rest,
+    liveVerdict(state, rest, state.now)
+  );
+};
+
+/**
+ * A failing verdict. With a person's fresh merge approval see
+ * `approvedFailingRefusal`. Without one, merge only when every failure is
+ * pre-existing on the base branch, named exactly by ci_scope and allowed by
+ * the repository's policy, with something still passing and nothing else
+ * pending.
  */
 const failingCiRefusal = async (
   state: GithubMergeState,
@@ -345,6 +402,9 @@ const failingCiRefusal = async (
     state.baseFailing ? await state.baseFailing() : []
   );
   const onBase = failed.filter((name) => baseFailing.has(name));
+  if (approval) {
+    return approvedFailingRefusal(state, checks, failed, onBase);
+  }
   if (onBase.length < failed.length) {
     return failingRefusal(state, failed, onBase);
   }
@@ -354,11 +414,7 @@ const failingCiRefusal = async (
   );
   const policy = state.mergeWhenBaseRed ?? "ask";
   const selfWaive = policy === "allow_unrelated" && state.bypass === true;
-  const allowed =
-    policy !== "block" &&
-    unnamed.length === 0 &&
-    (approval !== null || selfWaive);
-  if (!allowed) {
+  if (!(policy !== "block" && unnamed.length === 0 && selfWaive)) {
     return redBaseRefusal(state, failed, unnamed);
   }
   const rest = checks.map(
@@ -371,7 +427,7 @@ const failingCiRefusal = async (
   }
   const verified = checks.some((check) => check.status === "passed");
   if (!verified) {
-    return `Every check on ${pr} is failing or waived, so nothing verifies this change. A person has to approve this merge (request_approval with purpose {kind: "merge", agent, overrideCi: true}).`;
+    return `Every check on ${pr} is failing or waived, so nothing verifies this change. A person has to approve this merge (${MERGE_APPROVAL_ASK}).`;
   }
   return null;
 };
@@ -388,9 +444,6 @@ const ciRefusal = async (
   if (justReady) {
     return readyRefusal(pr);
   }
-  if (approval?.overrideCi) {
-    return null;
-  }
   const checks = toCiChecks(state.checks);
   // Settled only when the CI poll saw this exact set and timed it.
   const lastChangeAt =
@@ -403,7 +456,9 @@ const ciRefusal = async (
     case "none":
       return null;
     case "pending":
-      return pendingRefusal(pr, checks, result);
+      return approval && approvalCoversPending(state, checks)
+        ? null
+        : pendingRefusal(pr, checks, result);
     default:
       return await failingCiRefusal(
         state,
@@ -460,7 +515,7 @@ export const githubMergeRefusal = async (
   return await ciRefusal(state, fresh);
 };
 
-/** Names failing on the base branch: stored health, else a live read. */
+/** Names failing on the base branch (mergeSafety.baseFailingNames). */
 const baseFailingOf =
   (
     token: string,
@@ -468,18 +523,14 @@ const baseFailingOf =
     health: BaseHealth | undefined,
     branch: string | undefined
   ) =>
-  async (): Promise<string[]> => {
-    if (health && health.state !== "unknown") {
-      return health.state === "red" ? health.failingChecks : [];
-    }
-    if (!branch) {
-      return [];
-    }
-    const checks = await settledBaseChecks(token, fullName, branch);
-    return checks
-      .filter((check) => check.status === "failed")
-      .map((check) => check.name);
-  };
+  async (): Promise<string[]> =>
+    await baseFailingNames({
+      token,
+      fullName,
+      branch,
+      health,
+      now: Date.now(),
+    });
 
 // ---- Reads / writes -----------------------------------------------------------------
 
@@ -520,22 +571,7 @@ export const mergeGate = internalQuery({
     );
     // Every permission mode, Bypass included: a person's approval waives
     // what Bypass alone can't (risk, a red base, a review).
-    const approvals = (
-      await ctx.db
-        .query("threadActivities")
-        .withIndex("by_threadId_and_type_and_at", (q) =>
-          q.eq("threadId", threadId).eq("type", "approval")
-        )
-        .order("desc")
-        .take(MAX_APPROVALS)
-    ).filter(
-      (row): row is ApprovalRow =>
-        row.type === "approval" && isMergeApproval(row.purpose, key)
-    );
-    const approved = approvals.find(
-      (row) => row.state === "approved" && row.consumedAt === undefined
-    );
-    const purpose = approved?.purpose as { overrideCi?: boolean } | undefined;
+    const approvals = await mergeApprovalsFor(ctx, threadId, key);
     const feedback = await ctx.db
       .query("prFeedbackItems")
       .withIndex("by_sessionId_and_at", (q) => q.eq("sessionId", session._id))
@@ -560,14 +596,8 @@ export const mergeGate = internalQuery({
       prNumber: session.prNumber,
       branch: session.branch,
       cardState: card?.type === "pr" ? card.state : undefined,
-      approval: approved
-        ? {
-            id: approved._id,
-            resolvedAt: approved.resolvedAt ?? approved.at,
-            overrideCi: purpose?.overrideCi === true,
-          }
-        : null,
-      pending: approvals.some((row) => row.state === "pending"),
+      approval: approvals.approved,
+      pending: approvals.pending,
       policy,
       ci: ci
         ? {
@@ -590,6 +620,22 @@ export const mergeGate = internalQuery({
         (row) => row.deliveredAt === undefined
       ),
     };
+  },
+});
+
+/**
+ * The merge gate said "wait with on ci": make sure the CI poll is running
+ * for the PR head it read (threadCi.ensureCiPoll), so that wait is valid.
+ */
+export const watchCi = internalMutation({
+  args: { sessionId: v.id("sessions"), headSha: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, headSha }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    if (session) {
+      await ensureCiPoll(ctx, session, headSha);
+    }
+    return null;
   },
 });
 
@@ -685,6 +731,31 @@ const deleteMergedBranch = async (
   }
 };
 
+/** Merges with the head sha pinned; GitHub's refusals become tool errors. */
+const mergeHeadOnGithub = async (
+  token: string,
+  target: { defaultBranch?: string; fullName: string; number: number },
+  options: { method: MergeMethod; sha?: string }
+) => {
+  try {
+    await mergeOnGithub(token, target.fullName, target.number, options);
+  } catch (error) {
+    if (
+      error instanceof GithubApiError &&
+      (error.status === 405 || error.status === 409)
+    ) {
+      throw mergeFailed(
+        await githubRefusalMessage(token, target, error),
+        error
+      );
+    }
+    throw mergeFailed(
+      error instanceof Error ? error.message : "GitHub refused the merge.",
+      error
+    );
+  }
+};
+
 /**
  * Checks the PR on GitHub (state, head time vs approval, reviews, risk, CI)
  * and merges it with the head sha pinned; records the merge.
@@ -696,7 +767,6 @@ export const mergePullRequest = internalAction({
     /** A person's unused merge approval, in any permission mode. */
     approvalId: v.optional(v.id("threadActivities")),
     approvalResolvedAt: v.optional(v.number()),
-    overrideCi: v.boolean(),
     /** Bypass permissions (no approval needed for a clean PR). */
     bypass: v.optional(v.boolean()),
     /** Exact check names the thread's `ci_scope` decision waives. */
@@ -724,6 +794,7 @@ export const mergePullRequest = internalAction({
           v.literal("unknown")
         ),
         failingChecks: v.array(v.string()),
+        checkedAt: v.optional(v.number()),
       })
     ),
     undeliveredFeedback: v.optional(v.boolean()),
@@ -786,36 +857,22 @@ export const mergePullRequest = internalAction({
           : undefined,
       approval:
         args.approvalId && args.approvalResolvedAt !== undefined
-          ? {
-              id: args.approvalId,
-              resolvedAt: args.approvalResolvedAt,
-              overrideCi: args.overrideCi,
-            }
+          ? { id: args.approvalId, resolvedAt: args.approvalResolvedAt }
           : null,
     });
     if (refusal) {
+      if (wantsCiWait(refusal)) {
+        await ctx.runMutation(internal.orchestratorMerge.watchCi, {
+          sessionId: args.sessionId,
+          ...(pr.headSha ? { headSha: pr.headSha } : {}),
+        });
+      }
       throw mergeFailed(refusal);
     }
-    try {
-      await mergeOnGithub(token, target.fullName, target.number, {
-        method: args.method as MergeMethod,
-        sha: pr.headSha,
-      });
-    } catch (error) {
-      if (
-        error instanceof GithubApiError &&
-        (error.status === 405 || error.status === 409)
-      ) {
-        throw mergeFailed(
-          await githubRefusalMessage(token, target, error),
-          error
-        );
-      }
-      throw mergeFailed(
-        error instanceof Error ? error.message : "GitHub refused the merge.",
-        error
-      );
-    }
+    await mergeHeadOnGithub(token, target, {
+      method: args.method as MergeMethod,
+      sha: pr.headSha,
+    });
     await ctx.runMutation(internal.orchestratorMerge.recordMerge, {
       sessionId: args.sessionId,
       approvalId: args.approvalId,
@@ -867,7 +924,6 @@ export const runMergeTool = async (
         branch: gate.branch,
         approvalId: gate.approval?.id,
         approvalResolvedAt: gate.approval?.resolvedAt,
-        overrideCi: gate.approval?.overrideCi ?? false,
         bypass: gate.policy === "allow",
         waived: gate.waived,
         ci: gate.ci,
@@ -876,6 +932,9 @@ export const runMergeTool = async (
         baseHealth: {
           state: gate.baseHealth.state,
           failingChecks: gate.baseHealth.failingChecks,
+          ...(gate.baseHealth.checkedAt === undefined
+            ? {}
+            : { checkedAt: gate.baseHealth.checkedAt }),
         },
         undeliveredFeedback: gate.undeliveredFeedback,
         readyThisTurn,

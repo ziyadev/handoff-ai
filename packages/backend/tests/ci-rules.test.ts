@@ -3,6 +3,8 @@ import type { CiCheck, CiProfile } from "../convex/ciRules";
 import {
   checksHash,
   ciVerdict,
+  expectedPrCheckNames,
+  isNonPrCheck,
   NO_CHECKS_GRACE_MS,
   NONE_GRACE_MS,
   NOT_RUN_AFTER_MS,
@@ -241,5 +243,73 @@ describe("checksHash", () => {
       checksHash([check("lint", "passed"), check("e2e", "passed")])
     );
     expect(checksHash(a)).not.toBe(checksHash([check("lint", "passed")]));
+  });
+});
+
+describe("profile learning (expected checks come from PR heads)", () => {
+  test("a check only seen on default-branch pushes is never expected", () => {
+    // The base ran `Dependabot` and `deploy`; PR heads ran only test and lint.
+    const prHeads = [
+      [check("test", "passed"), check("lint", "passed")],
+      [check("test", "failed"), check("lint", "passed")],
+    ];
+    expect(expectedPrCheckNames(prHeads)).toEqual(["lint", "test"]);
+  });
+
+  test("Dependabot (by app or by name) is never expected, even on a PR head", () => {
+    expect(isNonPrCheck({ name: "Dependabot" })).toBe(true);
+    expect(isNonPrCheck({ name: "Dependabot Updates" })).toBe(true);
+    expect(isNonPrCheck({ name: "update", app: "dependabot" })).toBe(true);
+    expect(isNonPrCheck({ name: "test", app: "github-actions" })).toBe(false);
+    expect(
+      expectedPrCheckNames([
+        [
+          check("test", "passed"),
+          check("Dependabot", "passed"),
+          { name: "npm", status: "passed", app: "dependabot" },
+        ],
+      ])
+    ).toEqual(["test"]);
+  });
+
+  test("a name counts when it ran on at least half the PR heads; skipped doesn't count", () => {
+    const prHeads = [
+      [check("test", "passed"), check("docs", "passed")],
+      [check("test", "passed"), check("docs", "skipped")],
+      [check("test", "passed")],
+    ];
+    expect(expectedPrCheckNames(prHeads)).toEqual(["test"]);
+    expect(expectedPrCheckNames([])).toEqual([]);
+  });
+
+  test("an older profile's Dependabot entry doesn't hold a PR head", () => {
+    const result = ciVerdict({
+      checks: [check("test", "passed")],
+      now: NOW,
+      lastChangeAt: SETTLED,
+      firstSeenAt: NOW - 60_000,
+      profile: profile({ checkNames: ["test", "Dependabot"] }),
+    });
+    expect(result).toEqual({
+      verdict: "passing",
+      missing: [],
+      notRun: [],
+      failed: [],
+    });
+  });
+
+  test("an expected check that never appears stops blocking after its timeout", () => {
+    const input = {
+      checks: [check("test", "passed")],
+      now: NOW,
+      lastChangeAt: SETTLED,
+      profile: profile({ checkNames: ["test", "e2e"] }),
+    };
+    expect(
+      ciVerdict({ ...input, firstSeenAt: NOW - NOT_RUN_AFTER_MS + 1 }).verdict
+    ).toBe("pending");
+    expect(
+      ciVerdict({ ...input, firstSeenAt: NOW - NOT_RUN_AFTER_MS })
+    ).toMatchObject({ verdict: "passing", notRun: ["e2e"] });
   });
 });

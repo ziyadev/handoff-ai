@@ -2836,9 +2836,9 @@ describe("approval requests", () => {
       (
         await run<{ activityId: string }>(threadOps.requestApproval, {
           threadId,
-          question: "Merge?",
+          question: "Delegate the fix?",
           detail: "",
-          purpose: { kind: "merge", agent: "fixer" },
+          purpose: { kind: "delegate" },
         })
       ).activityId;
     const old = await ask();
@@ -2851,6 +2851,74 @@ describe("approval requests", () => {
     await run(threads.resolveApproval, { activityId: fresh, approve: true });
     const row = rows("threadActivities").find((item) => item._id === fresh);
     expect(row?.state).toBe("approved");
+  });
+
+  test("a PR-scoped ask is deduped per purpose and PR head", async () => {
+    const { threadId } = await createThread();
+    const sessionId = await db.insert("sessions", {
+      threadId,
+      agentKey: "fixer",
+      ci: { seq: 1, state: "polling", since: 1, attempt: 0, headSha: "sha1" },
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      key: "fixer",
+      kind: "worker",
+      status: "working",
+      sessionId,
+    });
+    await db.insert("threadAgents", {
+      threadId,
+      key: "security",
+      kind: "orchestrator",
+      status: "working",
+    });
+    const ask = async (purpose: Record<string, unknown>, authorKey?: string) =>
+      await run<{ activityId: string; existing?: boolean; superseded: number }>(
+        threadOps.requestApproval,
+        {
+          threadId,
+          question: "Merge despite failing CI?",
+          detail: "",
+          purpose,
+          ...(authorKey ? { authorKey } : {}),
+        }
+      );
+    const first = await ask({ kind: "merge", agent: "fixer" });
+    expect(first.existing).toBeUndefined();
+    // Same purpose and head (another wording, overrideCi, another asker): the same card.
+    const again = await ask({
+      kind: "merge",
+      agent: "@fixer",
+      overrideCi: true,
+    });
+    expect(again).toEqual({
+      activityId: first.activityId,
+      superseded: 0,
+      existing: true,
+    });
+    expect(
+      (await ask({ kind: "merge", agent: "fixer" }, "security")).activityId
+    ).toBe(first.activityId);
+    // Another purpose for the same worker is its own card.
+    const ready = await ask({ kind: "mark_ready", agent: "fixer" }, "security");
+    expect(ready.activityId).not.toBe(first.activityId);
+    expect(
+      rows("threadActivities").find((row) => row._id === first.activityId)
+        ?.state
+    ).toBe("pending");
+    const approvals = () =>
+      rows("threadActivities").filter((row) => row.type === "approval");
+    expect(approvals()).toHaveLength(2);
+    // A new push: asking again replaces the card with one for the new head.
+    db.patch("sessions", sessionId as never, {
+      ci: { seq: 2, state: "polling", since: 2, attempt: 0, headSha: "sha2" },
+    });
+    const fresh = await ask({ kind: "merge", agent: "fixer" });
+    expect(fresh.activityId).not.toBe(first.activityId);
+    expect(approvals().find((row) => row._id === first.activityId)?.state).toBe(
+      "superseded"
+    );
   });
 
   test("only the asker's own pending asks are superseded", async () => {

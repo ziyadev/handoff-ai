@@ -637,3 +637,42 @@ describe("CI review fixes", () => {
     expect(wakes("ci")[1]?.text).toContain("CI passed");
   });
 });
+
+describe("CI poll and the merge gate", () => {
+  test("an older profile's Dependabot (main-push only) doesn't hold the PR's verdict", async () => {
+    const { sessionId, since } = await setup({
+      profile: { ...PROFILE, checkNames: ["test", "lint", "Dependabot"] },
+    });
+    const both = [check("test", "passed"), check("lint", "passed")];
+    const t1 = since + 20_000;
+    expect(await pollAt(sessionId, t1, both)).toBe("continue");
+    expect(await pollAt(sessionId, t1 + SETTLE_MS, both)).toBe("complete");
+    expect(ciOf(sessionId).verdict).toBe("passing");
+  });
+
+  test("ensureCiPoll starts a poll when none runs, keeps a running one, restarts for a new head", async () => {
+    const { sessionId, since } = await setup();
+    const both = [check("test", "passed"), check("lint", "failed")];
+    expect(await pollAt(sessionId, since + 20_000, both)).toBe("complete");
+    const session = () =>
+      rows("sessions").find((row) => row._id === sessionId) as never;
+    scheduled = [];
+    // Finished (failing): a gate refusal for pending CI starts a new chain.
+    expect(await threadCi.ensureCiPoll(ctx as never, session(), "sha1")).toBe(
+      true
+    );
+    expect(ciOf(sessionId)).toMatchObject({ seq: 2, state: "polling" });
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
+    // Already polling this head: left alone.
+    await threadCi.ensureCiPoll(ctx as never, session(), "sha1");
+    expect(ciOf(sessionId).seq).toBe(2);
+    expect(scheduledNamed("threadCiPoll:poll")).toHaveLength(1);
+    // A newer head than the poll's: restarted for it.
+    await threadCi.ensureCiPoll(ctx as never, session(), "sha2");
+    expect(ciOf(sessionId)).toMatchObject({
+      seq: 3,
+      state: "polling",
+      headSha: "sha2",
+    });
+  });
+});

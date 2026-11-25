@@ -65,6 +65,7 @@ const deleteThreadChildren = async (
     liveRows,
     attachments,
     todos,
+    approvalHeads,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -110,6 +111,10 @@ const deleteThreadChildren = async (
       .query("threadTodos")
       .withIndex("by_threadId_and_position", (q) => q.eq("threadId", threadId))
       .take(budget),
+    ctx.db
+      .query("approvalHeads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -128,6 +133,9 @@ const deleteThreadChildren = async (
     ),
     ...liveRows.map((row) => () => ctx.db.delete("agentLive", row._id)),
     ...todos.map((row) => () => ctx.db.delete("threadTodos", row._id)),
+    ...approvalHeads.map(
+      (row) => () => ctx.db.delete("approvalHeads", row._id)
+    ),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {
       await ctx.storage.delete(row.storageId);

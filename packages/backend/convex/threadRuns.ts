@@ -15,6 +15,7 @@ import {
 } from "./containerSizes";
 import {
   createPullRequest,
+  getBranchHead,
   getPullRequest,
   installationToken,
   markPullRequestReady as markReadyOnGithub,
@@ -43,6 +44,7 @@ import type { SeedItem } from "./historySeed";
 import { buildHistorySeed } from "./historySeed";
 import { resolveConnectionRows } from "./inboxNotify";
 import { decryptSecret } from "./integrationCrypto";
+import { baseFailingNames, mergeApprovalsFor } from "./mergeSafety";
 import { wakeOwner } from "./orchestratorWake";
 import { watchPr } from "./prFeedback";
 import {
@@ -1670,6 +1672,14 @@ export const openPullRequest = internalAction({
 
 // ---- mark_pr_ready -----------------------------------------------------------------------------
 
+/** mark_pr_ready: flip the PR, and read the base's and head's CI to judge a failure. */
+const READY_PERMISSIONS: Record<string, "read" | "write"> = {
+  checks: "read",
+  contents: "read",
+  pull_requests: "write",
+  statuses: "read",
+};
+
 export const loadReadyTarget = internalQuery({
   args: { sessionId: v.id("sessions") },
   returns: v.union(
@@ -1687,6 +1697,16 @@ export const loadReadyTarget = internalQuery({
       failingChecks: v.array(v.string()),
       /** Checks failing on the default branch itself (pre-existing). */
       baseFailingChecks: v.array(v.string()),
+      /** The stored base health those came from (baseHealth.ts). */
+      baseState: v.union(
+        v.literal("green"),
+        v.literal("red"),
+        v.literal("unknown")
+      ),
+      baseCheckedAt: v.optional(v.number()),
+      branch: v.optional(v.string()),
+      /** A person's unused merge approval for this worker (resolved at). */
+      mergeApprovedAt: v.optional(v.number()),
     })
   ),
   handler: async (ctx, { sessionId }) => {
@@ -1723,6 +1743,11 @@ export const loadReadyTarget = internalQuery({
       ),
     ];
     const baseHealth = await baseHealthFor(ctx, repository._id);
+    const { approved } = await mergeApprovalsFor(
+      ctx,
+      session.threadId,
+      session.agentKey
+    );
     return {
       ok: true as const,
       number: session.prNumber,
@@ -1733,6 +1758,12 @@ export const loadReadyTarget = internalQuery({
       verdict: session.ci?.verdict,
       failingChecks,
       baseFailingChecks: baseHealth.failingChecks,
+      baseState: baseHealth.state,
+      ...(baseHealth.checkedAt === undefined
+        ? {}
+        : { baseCheckedAt: baseHealth.checkedAt }),
+      ...(session.branch ? { branch: session.branch } : {}),
+      ...(approved ? { mergeApprovedAt: approved.resolvedAt } : {}),
     };
   },
 });
@@ -1762,26 +1793,55 @@ export const recordPullRequestReady = internalMutation({
   },
 });
 
-/**
- * The failing check names a branch caused (empty string: none). A failing
- * verdict whose every failing check also fails on the default branch is
- * pre-existing and allowed; pending, passing and none always are.
- */
-const branchCausedFailure = (target: {
-  baseFailingChecks: string[];
+/** What mark_pr_ready's CI check reads (loadReadyTarget). */
+interface ReadyTarget {
+  defaultBranch?: string;
   failingChecks: string[];
+  /** A person's unused merge approval for this worker (resolved at). */
+  mergeApprovedAt?: number;
+  number: number;
   verdict?: string;
-}): string => {
-  if (target.verdict !== "failing") {
-    return "";
+}
+
+/**
+ * Why mark_pr_ready refuses a failing PR (null = go on). Pending, passing
+ * and none always go on. A failing verdict goes on when every failing check
+ * also fails on the default branch (pre-existing, by the base health or a
+ * live read of the base), or when a person approved merging after the
+ * latest push (as the merge gate honours it). Otherwise it names only the
+ * failures this branch caused and calls the rest pre-existing.
+ */
+const readyCiRefusal = async (
+  target: ReadyTarget,
+  github: {
+    baseFailing: () => Promise<readonly string[]>;
+    headCommittedAt: () => Promise<number | undefined>;
   }
-  const caused = target.failingChecks.filter(
-    (name) => !target.baseFailingChecks.includes(name)
+): Promise<string | null> => {
+  if (target.verdict !== "failing") {
+    return null;
+  }
+  const baseFailing = new Set(await github.baseFailing());
+  const caused = target.failingChecks.filter((name) => !baseFailing.has(name));
+  const preExisting = target.failingChecks.filter((name) =>
+    baseFailing.has(name)
   );
   if (target.failingChecks.length > 0 && caused.length === 0) {
-    return "";
+    return null;
   }
-  return (caused.length > 0 ? caused : ["unknown check"]).join(", ");
+  if (target.mergeApprovedAt !== undefined) {
+    const headAt = await github.headCommittedAt();
+    if (headAt === undefined || target.mergeApprovedAt >= headAt) {
+      return null;
+    }
+  }
+  const base = target.defaultBranch ?? "the default branch";
+  const own = (caused.length > 0 ? caused : ["unknown check"]).join(", ");
+  const also =
+    preExisting.length > 0
+      ? ` ${preExisting.join(", ")} also ${preExisting.length === 1 ? "fails" : "fail"} on ${base} (pre-existing, not this branch's).`
+      : "";
+  return `mark_pr_ready: CI is failing on PR #${target.number} because of this branch (${own}).${also} Have the worker fix it first, or ask a person to approve merging anyway (request_approval with purpose {kind: "merge", agent}); one approval covers this and the merge.`;
 };
 
 /**
@@ -1798,20 +1858,36 @@ export const markPullRequestReady = internalAction({
     if (!target.ok) {
       throw new ConvexError(`mark_pr_ready: ${target.error}`);
     }
-    const redness = branchCausedFailure(target);
-    if (redness) {
-      throw new ConvexError(
-        `mark_pr_ready: CI is failing on PR #${target.number} because of this branch (${redness}). Have the worker fix it first.`
-      );
-    }
     const token = await installationToken(
       requireGithubAppConfig(),
       target.installationId,
       {
         repositoryIds: [target.githubRepoId],
-        permissions: { contents: "read", pull_requests: "write" },
+        permissions: READY_PERMISSIONS,
       }
     );
+    const refusal = await readyCiRefusal(target, {
+      baseFailing: async () =>
+        await baseFailingNames({
+          token,
+          fullName: target.fullName,
+          branch: target.defaultBranch,
+          health: {
+            state: target.baseState,
+            failingChecks: target.baseFailingChecks,
+            checkedAt: target.baseCheckedAt,
+          },
+          now: Date.now(),
+        }),
+      headCommittedAt: async () =>
+        target.branch
+          ? (await getBranchHead(token, target.fullName, target.branch))
+              ?.committedAt
+          : undefined,
+    });
+    if (refusal) {
+      throw new ConvexError(refusal);
+    }
     const pr = await getPullRequest(token, target.fullName, target.number);
     if (!pr) {
       throw new ConvexError(

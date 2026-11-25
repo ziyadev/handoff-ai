@@ -160,6 +160,16 @@ export default defineSchema({
   threadActivities: defineTable(threadActivityValidator)
     .index("by_threadId_and_at", ["threadId", "at"])
     .index("by_threadId_and_type_and_at", ["threadId", "type", "at"]),
+  // The PR head a PR-scoped approval request (open_pr, mark_ready, merge)
+  // was filed for: threadOps.requestApproval keeps one pending card per
+  // thread, purpose and head.
+  approvalHeads: defineTable({
+    threadId: v.id("threads"),
+    activityId: v.id("threadActivities"),
+    headSha: v.string(),
+  })
+    .index("by_activityId", ["activityId"])
+    .index("by_threadId", ["threadId"]),
   threadLinks: defineTable(threadLinkFields).index("by_threadId_and_at", [
     "threadId",
     "at",
