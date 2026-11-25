@@ -78,6 +78,8 @@ interface State {
 type Row = Record<string, unknown> & { _id: string };
 
 const T0 = 1_800_000_000_000;
+/** More events than MAX_TURN_RETRIES, all during one backoff. */
+const MAX_EVENTS_IN_BACKOFF = 6;
 
 let db: FakeDb;
 let ctx: Record<string, unknown>;
@@ -263,19 +265,88 @@ describe("a failed turn keeps its events and retries", () => {
     );
   });
 
-  test("a wake during the backoff starts a turn at once; the old retry is a no-op", async () => {
+  test("a wake during the backoff is queued for the retry; no attempt is used", async () => {
     const threadId = await newThread();
     await finishWith(threadId, failed("network"));
     const retry = retries().at(-1);
-    at(5000);
-    await run(orchestratorWake.wake, { threadId, reason: "worker-finished" });
-    expect(turns()).toHaveLength(2);
-    expect(stateOf(threadId).running).toBe(true);
-    // The backoff position is kept, the scheduled retry time is not.
-    expect(stateOf(threadId).retryAttempt).toBe(1);
-    expect(stateOf(threadId).retryAt).toBeUndefined();
+    for (let index = 1; index <= MAX_EVENTS_IN_BACKOFF; index += 1) {
+      at(index * 1000);
+      // biome-ignore lint/performance/noAwaitInLoops: one event after another.
+      await run(orchestratorWake.wake, { threadId, reason: "worker-finished" });
+    }
+    expect(turns()).toHaveLength(1);
+    expect(stateOf(threadId)).toMatchObject({
+      running: false,
+      retryAttempt: 1,
+      retryAt: T0 + 20_000,
+      pendingWakes: MAX_EVENTS_IN_BACKOFF + 1,
+    });
     await runRetry(retry);
     expect(turns()).toHaveLength(2);
+    expect(stateOf(threadId).retryAt).toBeUndefined();
+    expect(await pendingKinds(threadId)).toHaveLength(
+      MAX_EVENTS_IN_BACKOFF + 1
+    );
+    // The retry's own failure is the next attempt.
+    expect(await finishWith(threadId, failed("network"))).toBe("retry");
+    expect(stateOf(threadId).retryAttempt).toBe(2);
+  });
+
+  test("a person's message during the backoff starts a turn that uses no attempt", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, failed("server"));
+    const retry = retries().at(-1);
+    at(2000);
+    await run(orchestratorWake.wake, {
+      threadId,
+      reason: "human-message",
+      text: "Dana: still there?",
+    });
+    const hold = named("orchestratorWake:releaseHold").at(-1);
+    setSystemTime(new Date(hold?.at ?? 0));
+    await run(orchestratorWake.releaseHold, hold?.args);
+    expect(turns()).toHaveLength(2);
+    expect(stateOf(threadId)).toMatchObject({
+      running: true,
+      retryAttempt: 1,
+      retryAt: T0 + 20_000,
+    });
+    // It fails before the retry is due: the scheduled retry stays.
+    at(10_000);
+    expect(await finishWith(threadId, failed("server"))).toBe("retry");
+    expect(retries()).toHaveLength(1);
+    expect(stateOf(threadId)).toMatchObject({
+      retryAttempt: 1,
+      retryAt: T0 + 20_000,
+    });
+    await runRetry(retry);
+    expect(turns()).toHaveLength(3);
+    expect(await finishWith(threadId, failed("server"))).toBe("retry");
+    expect(stateOf(threadId).retryAttempt).toBe(2);
+  });
+
+  test("a person's turn still running when the retry is due reschedules that attempt", async () => {
+    const threadId = await newThread();
+    await finishWith(threadId, failed("server"));
+    const retry = retries().at(-1);
+    at(2000);
+    await run(orchestratorWake.wake, {
+      threadId,
+      reason: "human-message",
+      text: "Dana: still there?",
+    });
+    const hold = named("orchestratorWake:releaseHold").at(-1);
+    setSystemTime(new Date(hold?.at ?? 0));
+    await run(orchestratorWake.releaseHold, hold?.args);
+    await runRetry(retry);
+    expect(turns()).toHaveLength(2);
+    at(30_000);
+    expect(await finishWith(threadId, failed("server"))).toBe("retry");
+    const again = retries().at(-1);
+    expect(retries()).toHaveLength(2);
+    expect(again?.args).toMatchObject({ threadId, attempt: 1 });
+    expect(again?.at).toBe(T0 + 30_000 + 20_000);
+    expect(stateOf(threadId).retryAttempt).toBe(1);
   });
 
   test("the sixth failure escalates once and leaves the events queued", async () => {

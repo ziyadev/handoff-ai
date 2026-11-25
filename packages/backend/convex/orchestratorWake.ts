@@ -80,11 +80,13 @@ export const PARKED_TURN_KINDS: ReadonlySet<string> = new Set([
 // Failed turns (orchestratorRuntime.turn): a turn that failed before acting
 // keeps its events and is retried after RETRY_DELAYS_MS[attempt - 1]
 // (`retryTurn`); one that acted consumes them and queues a
-// `turn-interrupted` event so the retry doesn't repeat its actions. A new
-// event during the backoff starts a turn at once (the attempt count is
-// kept). Past MAX_TURN_RETRIES, or when a retry can't help (`blocked`: no
-// key, no credits), the thread is escalated to a person and the events
-// stay queued until someone replies.
+// `turn-interrupted` event so the retry doesn't repeat its actions. An
+// event during the backoff is queued for that retry; only a person's message
+// starts a turn before it, and that turn uses no attempt: `retryAt` stays
+// set while it runs, and if it fails the backoff goes on where it was. Past
+// MAX_TURN_RETRIES, or when a retry can't help (`blocked`: no key, no
+// credits), the thread is escalated to a person and the events stay queued
+// until someone replies.
 //
 // `wait` (orchestratorContext.registerWait) records what the orchestrator
 // waits on (`waitingOn`) and schedules `waitTimeout`; any turn start clears
@@ -142,6 +144,10 @@ const withoutRetry = (state: OrchestratorState): OrchestratorState => {
   } = state;
   return rest;
 };
+
+/** Whether a failed turn's retry is still ahead (`retryTurn` not due yet). */
+const inBackoff = (state: OrchestratorState, now: number): boolean =>
+  state.retryAt !== undefined && state.retryAt > now;
 
 /** The state without what the orchestrator waited on. */
 const withoutWait = (state: OrchestratorState): OrchestratorState => {
@@ -485,10 +491,19 @@ const parkedState = (
   return { ...rest, running: false, pendingWakes };
 };
 
+/** A turn starts: the thread is moving, so the stall detector starts over. */
+const clearStall = async (ctx: MutationCtx, thread: Doc<"threads">) => {
+  if (thread.stall !== undefined) {
+    await ctx.db.patch("threads", thread._id, { stall: undefined });
+  }
+};
+
 /**
  * Marks the orchestrator running with a new turn and schedules it (+ its
- * watchdog). Clears what it waited on and a scheduled retry; the retry
- * attempt count stays (the backoff position isn't lost).
+ * watchdog). Clears what it waited on and the thread's stall state. A retry
+ * still ahead (`retryAt` in the future) stays: this turn (a person's
+ * message) isn't the retry and uses no attempt (failTurn). A past one is
+ * cleared; the attempt count stays (the backoff position isn't lost).
  */
 const startTurn = async (
   ctx: MutationCtx,
@@ -497,14 +512,16 @@ const startTurn = async (
 ) => {
   const now = Date.now();
   const turnSeq = (owner.state.turnSeq ?? 0) + 1;
-  const { retryAt: _retryAt, ...state } = withoutWait(unheld(owner.state));
+  const { retryAt, ...state } = withoutWait(unheld(owner.state));
   await writeState(ctx, owner, {
     ...state,
+    ...(retryAt !== undefined && retryAt > now ? { retryAt } : {}),
     running: true,
     pendingWakes,
     turnStartedAt: now,
     turnSeq,
   });
+  await clearStall(ctx, owner.thread);
   await markTurnStart(ctx, owner);
   const agentKey = ownerKey(owner);
   const args = {
@@ -717,6 +734,11 @@ export const wakeOrchestrator = async (
   });
   const pendingWakes = owner.state.pendingWakes + 1;
   const held = HELD_KINDS.has(input.kind);
+  if (held) {
+    // A person replied: the stall detector starts over (a level-2 stall
+    // would otherwise never be looked at again).
+    await clearStall(ctx, owner.thread);
+  }
   // A held message (re)starts the debounce; other events don't touch it.
   const state: OrchestratorState = held
     ? {
@@ -743,6 +765,12 @@ export const wakeOrchestrator = async (
         ? { ...owner.state, pendingWakes }
         : parkedState(owner.state, pendingWakes)
     );
+    return eventId;
+  }
+  if (!(held || owner.state.running) && inBackoff(owner.state, now)) {
+    // A failed turn's retry is scheduled: the event waits for it, so it
+    // doesn't start a turn that would use up an attempt.
+    await writeState(ctx, owner, state);
     return eventId;
   }
   if (held && !owner.state.running) {
@@ -889,7 +917,10 @@ const escalateTurnFailure = async (
 /**
  * A failed turn: schedules `retryTurn` after the backoff (the remaining
  * events stay queued) with one note per attempt, or escalates when the
- * failure is `blocked` or the retries are used up.
+ * failure is `blocked` or the retries are used up. A turn a person started
+ * during a backoff (`retryAt` still set) uses no attempt: the scheduled
+ * retry stays, or is scheduled again at the same attempt if it came due
+ * while this turn ran.
  */
 const failTurn = async (
   ctx: MutationCtx,
@@ -908,7 +939,10 @@ const failTurn = async (
     agentKey,
     MAX_PENDING_EVENTS + 1
   );
-  const attempt = (owner.state.retryAttempt ?? 0) + 1;
+  const duringBackoff = owner.state.retryAt !== undefined;
+  const attempt = duringBackoff
+    ? (owner.state.retryAttempt ?? 1)
+    : (owner.state.retryAttempt ?? 0) + 1;
   if (input.blocked || attempt > MAX_TURN_RETRIES) {
     await escalateTurnFailure(ctx, owner, {
       ended: input.ended,
@@ -931,26 +965,33 @@ const failTurn = async (
     await settle(ctx, owner);
     return "idle";
   }
+  // Still scheduled: the retry this turn ran ahead of.
+  const scheduledAt = inBackoff(owner.state, input.now)
+    ? owner.state.retryAt
+    : undefined;
   const delay =
     RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS.at(-1) ?? MINUTE_MS;
+  const retryAt = scheduledAt ?? input.now + delay;
   await writeState(ctx, owner, {
     ...state,
     ...input.ended,
     running: false,
     pendingWakes: pending.length,
     retryAttempt: attempt,
-    retryAt: input.now + delay,
+    retryAt,
     retryKind: input.kind,
   });
-  await ctx.scheduler.runAfter(delay, internal.orchestratorWake.retryTurn, {
-    threadId: owner.thread._id,
-    attempt,
-    ...(agentKey ? { agentKey } : {}),
-  });
+  if (scheduledAt === undefined) {
+    await ctx.scheduler.runAfter(delay, internal.orchestratorWake.retryTurn, {
+      threadId: owner.thread._id,
+      attempt,
+      ...(agentKey ? { agentKey } : {}),
+    });
+  }
   await noteOnceEvent(
     ctx,
     owner.thread,
-    `${turnFailureText(input.kind)}; retrying in ${delayText(delay)}.`
+    `${turnFailureText(input.kind)}; retrying in ${delayText(retryAt - input.now)}.`
   );
   await settle(ctx, owner);
   return "retry";
@@ -1150,9 +1191,10 @@ export const recover = internalMutation({
 });
 
 /**
- * A failed turn's backoff is over (failTurn): starts the turn when it is
- * still that attempt, nothing is running and events wait. A wake during the
- * backoff already started a turn, so an older attempt does nothing.
+ * A failed turn's backoff is over (failTurn): starts the turn, with the
+ * events queued during the backoff, when it is still that attempt, nothing
+ * is running and events wait. A person's turn running now goes on; if it
+ * fails, failTurn schedules this attempt again.
  */
 export const retryTurn = internalMutation({
   args: {
@@ -1172,13 +1214,14 @@ export const retryTurn = internalMutation({
       ownerKey(owner),
       MAX_PENDING_EVENTS + 1
     );
+    const { retryAt: _retryAt, ...state } = owner.state;
     if ((await startableEvents(ctx, owner, pending)).length === 0) {
       // Nothing to retry now (dropped, or parked in Backlog).
-      const { retryAt: _retryAt, ...state } = owner.state;
       await writeState(ctx, owner, { ...state, pendingWakes: pending.length });
       return null;
     }
-    await startTurn(ctx, owner, pending.length);
+    // This turn is the retry: its failure uses the next attempt.
+    await startTurn(ctx, { ...owner, state }, pending.length);
     return null;
   },
 });

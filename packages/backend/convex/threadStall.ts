@@ -19,12 +19,23 @@ import { isParkedThread } from "./threadModel";
 // and nothing it waits on is "stalled": the lead is woken once or twice with
 // a `stall-check` event (`threads.stall`, level 1), then the thread is flagged
 // `needs-you` and a person is notified (level 2). A thread that gets moving
-// again (or waits on CI or a timer) has its `stall` state cleared.
+// again (or waits on CI or a timer) has its `stall` state cleared; so does
+// any turn start or a person's message (orchestratorWake.ts).
+//
+// One sweep is a chain of small scheduled mutations: a step either scans a
+// page of one status's idle threads (thread documents only) or classifies a
+// batch of STALL_BATCH of the queued ones. Turns the sweep starts (level-1
+// wakes and lost-wake kicks) are capped at STALL_TURNS_PER_SWEEP per run;
+// the rest wait for the next run, so the first sweep over many old open
+// threads doesn't start them all at once.
 
 export const IDLE_MS = 30 * 60_000;
-/** Threads read per status per sweep, and per mutation overall. */
+/** Idle threads read per scan step (one status). */
 export const STALL_PAGE = 50;
-export const STALL_SWEEP_MAX = 150;
+/** Threads classified per mutation (each reads up to ~180 documents). */
+export const STALL_BATCH = 5;
+/** Turns one sweep run may start (stall-check wakes and lost-wake kicks). */
+export const STALL_TURNS_PER_SWEEP = 10;
 /** Level-1 wakes before the thread escalates. */
 export const STALL_WAKES = 2;
 /** Level-1 wakes older than this no longer count. */
@@ -167,12 +178,17 @@ export const classify = async (
   ) {
     return { kind: "working" };
   }
+  // Flagged for a person (e.g. a turn failure escalated "reply here to
+  // retry"): its queued events wait for that reply. Kicking them would fail
+  // and escalate again on every sweep.
+  if (thread.attention === "needs-you") {
+    return { kind: "waiting-human" };
+  }
   const agentKeys = await queuesWithEvents(ctx, thread._id, specialists);
   if (agentKeys.length > 0) {
     return { kind: "lost-wake", agentKeys };
   }
   if (
-    thread.attention === "needs-you" ||
     (await hasPendingApproval(ctx, thread._id)) ||
     (await hasOpenRequest(ctx, thread._id))
   ) {
@@ -253,33 +269,42 @@ const wakeForStall = async (
     1,
     Math.floor((now - thread.updatedAt) / MS_PER_MINUTE)
   );
+  // Counted before the wake: its turn start clears `stall`.
+  const count = wakesUsed(thread, now) + 1;
   await wakeOrchestrator(ctx, thread._id, {
     kind: "stall-check",
     text: `Nothing is running and nothing is pending on this thread for ${minutes} minutes. Read the thread state. Then do one of: continue the work, ask a person with request_human, or close the thread with set_status. Do not just wait again.`,
   });
   await ctx.db.patch("threads", thread._id, {
-    stall: { level: 1, at: now, count: wakesUsed(thread, now) + 1 },
+    stall: { level: 1, at: now, count },
   });
 };
 
+/** Returns the turns started (0 or 1); none once `turnsLeft` is used up. */
 const handleStalled = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  now: number
-): Promise<void> => {
+  now: number,
+  turnsLeft: number
+): Promise<number> => {
+  // Escalated already: a person's message or a turn start clears it.
   if (thread.stall?.level === 2) {
-    return;
+    return 0;
   }
   if (shouldEscalate(thread, now)) {
     if (STALL_ESCALATION_ENABLED) {
       await escalate(ctx, thread, now);
     }
-    return;
+    return 0;
   }
   if (thread.stall && now - thread.stall.at < STALL_RECHECK_MS) {
-    return;
+    return 0;
+  }
+  if (turnsLeft <= 0) {
+    return 0;
   }
   await wakeForStall(ctx, thread, now);
+  return 1;
 };
 
 const RESETTING: ReadonlySet<StallClass["kind"]> = new Set([
@@ -288,22 +313,30 @@ const RESETTING: ReadonlySet<StallClass["kind"]> = new Set([
   "waiting-valid",
 ]);
 
+/** Returns the turns started (at most `turnsLeft`). */
 const handleThread = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  now: number
-): Promise<void> => {
+  now: number,
+  turnsLeft: number
+): Promise<number> => {
   const result = await classify(ctx, thread, now);
   if (thread.stall && RESETTING.has(result.kind)) {
     await ctx.db.patch("threads", thread._id, { stall: undefined });
-    return;
+    return 0;
   }
   if (result.kind === "lost-wake") {
+    let started = 0;
     for (const agentKey of result.agentKeys) {
+      if (started >= turnsLeft) {
+        break;
+      }
       // biome-ignore lint/performance/noAwaitInLoops: a few queues per thread.
-      await kickPendingTurn(ctx, thread._id, agentKey);
+      if (await kickPendingTurn(ctx, thread._id, agentKey)) {
+        started += 1;
+      }
     }
-    return;
+    return started;
   }
   if (result.kind === "waiting-review") {
     if (result.sessionId) {
@@ -311,11 +344,12 @@ const handleThread = async (
         sessionId: result.sessionId,
       });
     }
-    return;
+    return 0;
   }
   if (result.kind === "stalled") {
-    await handleStalled(ctx, thread, now);
+    return await handleStalled(ctx, thread, now, turnsLeft);
   }
+  return 0;
 };
 
 /** Whether the lead of the thread is recalled (paused): nothing to wake. */
@@ -335,13 +369,38 @@ const leadPaused = async (
   );
 };
 
-const sweepStatus = async (
+const isScannedStatus = (status: string): status is ScannedStatus =>
+  (SCANNED_STATUSES as readonly string[]).includes(status);
+
+/**
+ * Classifies one queued thread, checked again now (it may have moved since
+ * the scan). Returns the turns started.
+ */
+const checkThread = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  now: number,
+  turnsLeft: number
+): Promise<number> => {
+  const thread = await ctx.db.get("threads", threadId);
+  if (
+    !(thread && isScannedStatus(thread.status)) ||
+    thread.updatedAt >= now - IDLE_MS ||
+    isParkedThread(thread) ||
+    (await leadPaused(ctx, thread))
+  ) {
+    return 0;
+  }
+  return await handleThread(ctx, thread, now, turnsLeft);
+};
+
+/** Idle open threads of `status` after the `after` cursor: one page of ids. */
+const scanPage = async (
   ctx: MutationCtx,
   status: ScannedStatus,
   after: number | undefined,
-  now: number,
-  limit: number
-): Promise<{ full: boolean; last: number | undefined; read: number }> => {
+  now: number
+): Promise<{ ids: Id<"threads">[]; last: number | undefined }> => {
   const idleBefore = now - IDLE_MS;
   const page = await ctx.db
     .query("threads")
@@ -353,51 +412,86 @@ const sweepStatus = async (
             .gt("updatedAt", after)
             .lt("updatedAt", idleBefore)
     )
-    .take(limit);
-  for (const thread of page) {
-    if (isParkedThread(thread)) {
-      continue;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: bounded classification per thread.
-    if (await leadPaused(ctx, thread)) {
-      continue;
-    }
-    await handleThread(ctx, thread, now);
-  }
+    .take(STALL_PAGE);
+  // Threads not woken yet go first: a capped run doesn't spend its turns
+  // re-waking the same oldest threads while newer ones wait.
+  const open = page.filter((thread) => !isParkedThread(thread));
   return {
-    full: page.length === limit,
-    last: page.at(-1)?.updatedAt,
-    read: page.length,
+    ids: [
+      ...open.filter((thread) => thread.stall === undefined),
+      ...open.filter((thread) => thread.stall !== undefined),
+    ].map((thread) => thread._id),
+    last: page.length === STALL_PAGE ? page.at(-1)?.updatedAt : undefined,
   };
 };
 
+interface SweepStep {
+  after: number | undefined;
+  queue: Id<"threads">[];
+  statuses: ScannedStatus[];
+  turnsLeft: number;
+}
+
+/** Schedules the run's next step, unless nothing is left to scan or check. */
+const continueSweep = async (
+  ctx: MutationCtx,
+  step: SweepStep
+): Promise<void> => {
+  if (step.queue.length === 0 && step.statuses.length === 0) {
+    return;
+  }
+  await ctx.scheduler.runAfter(0, internal.threadStall.sweep, {
+    statuses: step.statuses,
+    ...(step.after === undefined ? {} : { after: step.after }),
+    queue: step.queue,
+    turnsLeft: step.turnsLeft,
+  });
+};
+
+/**
+ * One step of a sweep run (cron: `{}` starts a run). With threads queued it
+ * classifies the next STALL_BATCH of them; otherwise it scans the next page
+ * of the first status in `statuses` (absent: all; empty: scanning is done).
+ * Then it schedules the next step, carrying the run's `turnsLeft`.
+ */
 export const sweep = internalMutation({
   args: {
-    status: v.optional(scannedStatusValidator),
+    statuses: v.optional(v.array(scannedStatusValidator)),
     after: v.optional(v.number()),
+    queue: v.optional(v.array(v.id("threads"))),
+    turnsLeft: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { status, after }) => {
+  handler: async (ctx, args) => {
     const now = Date.now();
-    const statuses = status ? [status] : SCANNED_STATUSES;
-    let budget = STALL_SWEEP_MAX;
-    for (const current of statuses) {
-      // biome-ignore lint/performance/noAwaitInLoops: three statuses, bounded pages.
-      const result = await sweepStatus(
-        ctx,
-        current,
-        after,
-        now,
-        Math.min(STALL_PAGE, budget)
-      );
-      budget -= result.read;
-      if (result.full && result.last !== undefined) {
-        await ctx.scheduler.runAfter(0, internal.threadStall.sweep, {
-          status: current,
-          after: result.last,
-        });
+    const statuses = args.statuses ?? [...SCANNED_STATUSES];
+    const queue = args.queue ?? [];
+    let turnsLeft = args.turnsLeft ?? STALL_TURNS_PER_SWEEP;
+    if (queue.length > 0) {
+      for (const threadId of queue.slice(0, STALL_BATCH)) {
+        // biome-ignore lint/performance/noAwaitInLoops: a small batch, one transaction.
+        turnsLeft -= await checkThread(ctx, threadId, now, turnsLeft);
       }
+      await continueSweep(ctx, {
+        statuses,
+        after: args.after,
+        queue: queue.slice(STALL_BATCH),
+        turnsLeft,
+      });
+      return null;
     }
+    const [status, ...rest] = statuses;
+    if (status === undefined) {
+      return null;
+    }
+    const { ids, last } = await scanPage(ctx, status, args.after, now);
+    // A full page continues this status after its last thread; else the next.
+    await continueSweep(ctx, {
+      statuses: last === undefined ? rest : statuses,
+      after: last,
+      queue: ids,
+      turnsLeft,
+    });
     return null;
   },
 });
