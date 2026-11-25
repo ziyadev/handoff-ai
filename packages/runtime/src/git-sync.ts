@@ -12,7 +12,11 @@
 
 import { AGENT_HOME, gitAuthEnv, WORKDIR } from "./repo-prep-spec.ts";
 import type { RunRepo } from "./run-spec.ts";
-import { pushCommand, trackingRefspec } from "./run-spec.ts";
+import {
+  LAST_PUSHED_REF_PREFIX,
+  pushCommand,
+  trackingRefspec,
+} from "./run-spec.ts";
 
 /** Whole sync (fetches, deepen, unshallow). */
 export const SYNC_TIMEOUT_MS = 4 * 60 * 1000;
@@ -24,7 +28,6 @@ const FETCH_DEPTH = 200;
 const DEEPEN = 500;
 const MAX_CONFLICTS = 10;
 const MAX_LISTED_REFS = 10;
-const MAX_REFLOG = 200;
 
 export interface GitRunResult {
   exitCode: number;
@@ -182,8 +185,9 @@ export interface ReconcileState {
   conflicts: string[];
   head?: string;
   /**
-   * `merged` only: the sandbox had the remote head before and rewrote it
-   * (rebase, amend); the merge kept the local tree.
+   * `merged` only: the remote head is what this sandbox last pushed (or an
+   * ancestor of it) and the sandbox rewrote it (rebase, amend); the merge
+   * kept the local tree.
    */
   rewritten: boolean;
   state: ReconcileStateName;
@@ -194,11 +198,15 @@ export interface ReconcileState {
  * run after a fetch). `$1` = work branch, `$2` = commit message for
  * uncommitted tracked changes. Remote absent, equal or behind HEAD:
  * nothing. HEAD behind: fast-forward. Diverged: commit a dirty tree, then
- * merge. When the remote head was once on the local branch (its reflog),
- * the sandbox rewrote those commits (rebase, amend): `merge -s ours`
- * records them as merged and keeps the local tree, which is what a force
- * push would publish, without losing history. Otherwise a normal merge; a
- * conflict is aborted (`state=diverged` plus `conflict=<path>` lines).
+ * merge. When the remote head is the commit this sandbox last pushed
+ * (`LAST_PUSHED_REF_PREFIX`, set only by a successful push) or an ancestor
+ * of it, every remote commit came through this sandbox and was since
+ * rewritten (rebase, amend): `merge -s ours` records them as merged and
+ * keeps the local tree, which is what a force push would publish, without
+ * losing history. Anything else (a person's or another worker's commit on
+ * top, even one the sandbox fetched or checked out before) gets a normal
+ * merge; a conflict is aborted (`state=diverged` plus `conflict=<path>`
+ * lines).
  * Local commits stay in every case. Prints `state=`, `rewritten=`, `head=`.
  */
 export const reconcileCommand = (repo: RunRepo, message: string): string[] => [
@@ -217,11 +225,7 @@ export const reconcileCommand = (repo: RunRepo, message: string): string[] => [
     'if git merge-base --is-ancestor HEAD "$r" && git merge -q --ff-only "$r" >/dev/null 2>&1; then done_with fast-forwarded no; fi',
     'if ! git diff --quiet HEAD -- 2>/dev/null; then git add -u && git -c core.hooksPath=/dev/null commit -q --no-verify -m "$2" || exit 92; fi',
     'if git merge-base --is-ancestor HEAD "$r" && git merge -q --ff-only "$r" >/dev/null 2>&1; then done_with fast-forwarded no; fi',
-    "rewritten=no",
-    `for c in $( { git reflog show -n ${MAX_REFLOG} --format=%H "refs/heads/$1" 2>/dev/null; git reflog show -n ${MAX_REFLOG} --format=%H HEAD 2>/dev/null; } | sort -u); do`,
-    '  if git merge-base --is-ancestor "$r" "$c" 2>/dev/null; then rewritten=yes; break; fi',
-    "done",
-    'if [ "$rewritten" = yes ]; then',
+    `if p=$(git rev-parse -q --verify "${LAST_PUSHED_REF_PREFIX}$1^{commit}") && git merge-base --is-ancestor "$r" "$p" 2>/dev/null; then`,
     '  git -c core.hooksPath=/dev/null merge -q --no-verify -s ours -m "Merge origin/$1, keeping the rewritten history of this branch" "$r" >/dev/null || exit 94',
     "  done_with merged yes",
     "fi",

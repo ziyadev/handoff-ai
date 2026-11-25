@@ -9,9 +9,13 @@
  *
  * Bounds: at most `MAX_PENDING` entries (the oldest non-terminal ones are
  * dropped first; terminal events never for space), a non-terminal entry is
- * dropped after `MAX_ATTEMPTS` failed sends, a terminal one
- * `TERMINAL_TTL_MS` after it was queued. Dropping leaves a gap in `seq`
- * (Convex accepts gaps); reordering never happens.
+ * dropped after `MAX_ATTEMPTS` failed sends, a terminal one is dead-lettered
+ * after `TERMINAL_MAX_ATTEMPTS` failed sends (over an hour of backoff) or
+ * `TERMINAL_TTL_MS` after it was queued, whichever comes first, so one event
+ * the backend always rejects cannot hold everything behind it. A
+ * dead-lettered terminal is logged, stays readable as `lastTerminal` and is
+ * named in `status().deadLetter`. Dropping leaves a gap in `seq` (Convex
+ * accepts gaps); reordering never happens.
  */
 import { logWarning } from "./redact.ts";
 
@@ -35,7 +39,17 @@ export interface OutboxEntry<P> {
   turn?: number;
 }
 
+/** The last terminal entry given up on (see `TERMINAL_MAX_ATTEMPTS`). */
+export interface DeadLetter {
+  /** When it was given up on. */
+  at: number;
+  attempts: number;
+  seq: number;
+}
+
 export interface OutboxStatus {
+  /** The last terminal entry given up on, if any. */
+  deadLetter?: DeadLetter;
   /** The last `seq` handed out (0 = none yet). */
   lastSeq: number;
   /** `firstAt` of the oldest pending entry. */
@@ -74,11 +88,17 @@ export const OUTBOX_PREFIX = "outbox:";
 const NEXT_KEY = "outbox:next";
 const RETRY_KEY = "outbox:retry";
 const LAST_TERMINAL_KEY = "outbox:lastTerminal";
+const DEAD_LETTER_KEY = "outbox:deadLetter";
 const ENTRY_KEY = /^outbox:\d{10}$/u;
 const SEQ_DIGITS = 10;
 
 export const MAX_PENDING = 500;
 export const MAX_ATTEMPTS = 10;
+/**
+ * Failed sends after which a terminal entry is dead-lettered: with
+ * `RETRY_BACKOFF_MS` that is over an hour of retries.
+ */
+export const TERMINAL_MAX_ATTEMPTS = 20;
 export const TERMINAL_TTL_MS = 24 * 60 * 60 * 1000;
 /** Wait after the 1st, 2nd, ... failed send; the last one repeats. */
 export const RETRY_BACKOFF_MS = [2000, 5000, 15_000, 60_000, 5 * 60_000];
@@ -160,10 +180,19 @@ export const createOutbox = <P extends object>({
       storage.delete(key);
       return "continue";
     }
-    if (entry.terminal && at - entry.firstAt >= TERMINAL_TTL_MS) {
+    if (
+      entry.terminal &&
+      (attempts >= TERMINAL_MAX_ATTEMPTS ||
+        at - entry.firstAt >= TERMINAL_TTL_MS)
+    ) {
       logWarning(
-        `run callback seq ${entry.seq} dropped after ${Math.round(TERMINAL_TTL_MS / 3_600_000)} h of failed deliveries`
+        `run callback seq ${entry.seq} (terminal) dead-lettered after ${attempts} failed deliveries over ${Math.round((at - entry.firstAt) / 60_000)} min`
       );
+      storage.put<DeadLetter>(DEAD_LETTER_KEY, {
+        seq: entry.seq,
+        attempts,
+        at,
+      });
       storage.delete(key);
       return "continue";
     }
@@ -279,10 +308,12 @@ export const createOutbox = <P extends object>({
     status: () => {
       const pending = entries();
       const oldestAt = pending[0]?.[1].firstAt;
+      const deadLetter = storage.get<DeadLetter>(DEAD_LETTER_KEY);
       return {
         pending: pending.length,
         lastSeq: (storage.get<number>(NEXT_KEY) ?? 1) - 1,
         ...(oldestAt === undefined ? {} : { oldestAt }),
+        ...(deadLetter ? { deadLetter } : {}),
       };
     },
   };

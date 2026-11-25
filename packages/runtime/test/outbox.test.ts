@@ -5,6 +5,7 @@ import {
   MAX_ATTEMPTS,
   MAX_PENDING,
   RETRY_BACKOFF_MS,
+  TERMINAL_MAX_ATTEMPTS,
   TERMINAL_TTL_MS,
 } from "../src/outbox.ts";
 
@@ -257,26 +258,57 @@ describe("run callback outbox", () => {
     expect(h.outbox.status().pending).toBe(0);
   });
 
-  test("a terminal entry is dropped only after 24 hours", async () => {
+  test("a terminal entry is dead-lettered after 20 failed sends; later entries go out", async () => {
     const h = harness();
     const start = h.clock.now;
-    // 21 failures within the day: still kept.
-    for (let n = 0; n < 21; n += 1) {
+    for (let n = 0; n < TERMINAL_MAX_ATTEMPTS; n += 1) {
       h.script.push("retry");
     }
     h.outbox.enqueue({ event: "turn-finished" }, { terminal: true });
+    h.outbox.enqueue({ event: "items" }, { terminal: false });
     await settle(h.outbox);
-    for (let n = 0; n < 20; n += 1) {
-      h.clock.now = Math.min(h.arms.at(-1) ?? 0, start + TERMINAL_TTL_MS - 1);
+    for (let n = 1; n < TERMINAL_MAX_ATTEMPTS - 1; n += 1) {
+      h.clock.now = Math.max(h.clock.now, h.arms.at(-1) ?? 0);
       // biome-ignore lint/performance/noAwaitInLoops: one retry at a time
       await settle(h.outbox);
     }
+    // One send short: still held, nothing behind it went out.
+    expect(h.outbox.status().pending).toBe(2);
+    expect(h.sent.every((p) => p.event === "turn-finished")).toBe(true);
+    // More than an hour of retries so far.
+    expect(h.clock.now - start).toBeGreaterThan(60 * 60 * 1000);
+    h.clock.now = Math.max(h.clock.now, h.arms.at(-1) ?? 0);
+    await settle(h.outbox);
+    expect(h.sent.filter((p) => p.event === "turn-finished")).toHaveLength(
+      TERMINAL_MAX_ATTEMPTS
+    );
+    expect(h.sent.at(-1)).toEqual({ event: "items", seq: 2 });
+    expect(h.outbox.lastTerminal()).toEqual({ event: "turn-finished", seq: 1 });
+    expect(h.outbox.status()).toEqual({
+      pending: 0,
+      lastSeq: 2,
+      deadLetter: {
+        seq: 1,
+        attempts: TERMINAL_MAX_ATTEMPTS,
+        at: h.clock.now,
+      },
+    });
+    expect(h.outbox.wakeAt()).toBeUndefined();
+  });
+
+  test("a terminal entry is also given up on 24 hours after it was queued", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    h.script.push("retry", "retry");
+    h.outbox.enqueue({ event: "failed" }, { terminal: true });
+    await settle(h.outbox);
     expect(h.outbox.status().pending).toBe(1);
     h.clock.now = start + TERMINAL_TTL_MS;
-    h.script.length = 0;
-    h.script.push("retry");
     await h.outbox.drain({ force: true });
-    expect(h.outbox.status().pending).toBe(0);
+    expect(h.outbox.status()).toMatchObject({
+      pending: 0,
+      deadLetter: { seq: 1, attempts: 2 },
+    });
     expect(h.outbox.wakeAt()).toBeUndefined();
   });
 

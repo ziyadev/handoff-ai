@@ -222,7 +222,7 @@ export interface RunResult {
   pushed: boolean;
   /** Outcome of the end-of-turn push. */
   pushState?: "pushed" | "nothing" | "failed";
-  /** Files left out of the commit (too large, ignored, ...). */
+  /** New files left out of the commit (over 5 MB). */
   skippedFiles?: number;
   /** Final assistant text of the turn (<= 4 KB). */
   text: string;
@@ -1077,13 +1077,15 @@ export const headCommand = (): string[] => [
 /** Commits listed per turn (newest first). */
 export const MAX_TURN_COMMITS = 20;
 
-/** Newly added files over this size are left out of the turn's commit. */
+/**
+ * Newly added files over this size are left out of the turn's commit (the
+ * only reason a file is left out).
+ */
 export const MAX_COMMIT_FILE_BYTES = 5 * 1024 * 1024;
 
 /**
  * After a turn: commits any change (hooks off), leaving out newly added
- * files over 5 MB and junk (`*.log`, `core`, `*.dump`, `npm-debug.log*`;
- * printed as `skipped=<n>`), then prints
+ * files over 5 MB (printed as `skipped=<n>`), then prints
  * `head=<sha>`, `push=yes|no` (HEAD differs from what the remote work
  * branch, or else the base, points at), `remote=yes|no` (the work branch
  * exists on the remote) and `stat=<git diff --shortstat base...HEAD>`.
@@ -1106,10 +1108,7 @@ export const commitCommand = (
     'added="$(git rev-parse --git-dir)/handoff-added"',
     'git -c core.quotePath=false diff --cached --name-only --diff-filter=A > "$added" 2>/dev/null',
     "while IFS= read -r f; do",
-    "  skip=no",
-    '  case "$f" in *.log|core|*/core|*.dump|npm-debug.log*|*/npm-debug.log*) skip=yes ;; esac',
-    `  if [ "$skip" = no ] && [ -f "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -gt ${MAX_COMMIT_FILE_BYTES} ]; then skip=yes; fi`,
-    '  if [ "$skip" = yes ] && git rm -q --cached -- "$f" >/dev/null 2>&1; then skipped=$((skipped + 1)); fi',
+    `  if [ -f "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -gt ${MAX_COMMIT_FILE_BYTES} ] && git rm -q --cached -- "$f" >/dev/null 2>&1; then skipped=$((skipped + 1)); fi`,
     'done < "$added"',
     'rm -f "$added"',
     'echo "skipped=$skipped"',
@@ -1140,8 +1139,16 @@ export const pushGitToken = (
 ): string => latestToken || turnToken;
 
 /**
+ * Runtime-owned ref (plus the work branch) recording the last commit this
+ * sandbox pushed to the work branch. Updated only after a successful push;
+ * `reconcileCommand` trusts a rewrite only up to it.
+ */
+export const LAST_PUSHED_REF_PREFIX = "refs/handoff/last-pushed/";
+
+/**
  * Pushes HEAD to the work branch, never forced (needs `gitAuthEnv`; git's
- * stderr says why it failed). `$1` = work branch. Use `pushWithRecovery`.
+ * stderr says why it failed), then records HEAD as the last pushed commit
+ * (`LAST_PUSHED_REF_PREFIX`). `$1` = work branch. Use `pushWithRecovery`.
  */
 export const pushCommand = (repo: RunRepo): string[] => [
   "sh",
@@ -1150,6 +1157,7 @@ export const pushCommand = (repo: RunRepo): string[] => [
     `cd ${WORKDIR} || exit 90`,
     'git push -q --no-verify origin "HEAD:refs/heads/$1" || exit 91',
     'git update-ref "refs/remotes/origin/$1" HEAD',
+    `git update-ref "${LAST_PUSHED_REF_PREFIX}$1" HEAD`,
     'git branch -q --set-upstream-to="origin/$1" >/dev/null 2>&1',
     "exit 0",
   ].join("\n"),
@@ -1164,7 +1172,7 @@ export interface CommitState {
   head?: string;
   needsPush: boolean;
   remoteExists: boolean;
-  /** Files left out of the commit (too large, junk). */
+  /** New files left out of the commit (over 5 MB). */
   skippedFiles: number;
   /** Set when the turn's starting HEAD was known. */
   turn?: {

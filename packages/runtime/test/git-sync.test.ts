@@ -686,6 +686,88 @@ describe.skipIf(!gitAvailable)("git sync against real repositories", () => {
     }
   });
 
+  test("a person's commit the sandbox once had survives a later rebase (H1)", async () => {
+    const box = makeSandbox();
+    try {
+      const other = seed(box);
+      await cloneSandbox(box, local);
+      const mine = commitIn(
+        box,
+        box.clone,
+        "one (fixer)\ntwo\nthree\n",
+        "fixer change"
+      );
+      await pushWithRecovery(box.run, local, "");
+      expect(
+        box.git(
+          box.clone,
+          "rev-parse",
+          "refs/handoff/last-pushed/handoff/hnd-1-fixer"
+        )
+      ).toBe(mine);
+      // A person pushes a commit on top of the work branch.
+      box.git(other, "fetch", "-q", "origin");
+      box.git(
+        other,
+        "checkout",
+        "-q",
+        "-b",
+        "fix",
+        "origin/handoff/hnd-1-fixer"
+      );
+      writeFileSync(join(other, "human.txt"), "from a person\n");
+      box.git(other, "add", "-A");
+      box.git(other, "commit", "-q", "-m", "human change");
+      const human = box.git(other, "rev-parse", "HEAD");
+      box.git(
+        other,
+        "push",
+        "-q",
+        "origin",
+        "HEAD:refs/heads/handoff/hnd-1-fixer"
+      );
+      // The pre-turn sync takes it in: the person's commit is now in the
+      // sandbox's reflog.
+      await box.run(syncCommand(local), { env: {}, timeoutMs: 60_000 });
+      expect((await reconcileIn(box)).state).toBe("fast-forwarded");
+      expect(box.git(box.clone, "rev-parse", "HEAD")).toBe(human);
+      // Main moves; the worker rebases its own commit onto it, dropping the
+      // person's, and commits again.
+      box.git(other, "checkout", "-q", "main");
+      writeFileSync(join(other, "main.txt"), "main\n");
+      box.git(other, "add", "-A");
+      box.git(other, "commit", "-q", "-m", "main change");
+      box.git(other, "push", "-q", "origin", "HEAD:refs/heads/main");
+      await box.run(syncCommand(local), { env: {}, timeoutMs: 60_000 });
+      box.git(box.clone, "reset", "-q", "--hard", mine);
+      box.git(box.clone, "rebase", "-q", "origin/main");
+      commitIn(
+        box,
+        box.clone,
+        "one (fixer)\ntwo\nthree (fixer)\n",
+        "fixer again"
+      );
+
+      const outcome = await pushWithRecovery(box.run, local, "");
+      expect(outcome).toMatchObject({
+        pushState: "pushed",
+        historyRewritten: false,
+        tookRemote: true,
+      });
+      box.git(other, "fetch", "-q", "origin");
+      const remote = box.git(other, "rev-parse", "origin/handoff/hnd-1-fixer");
+      expect(isAncestor(box, other, human, remote)).toBe(true);
+      expect(box.git(other, "show", `${remote}:human.txt`)).toBe(
+        "from a person"
+      );
+      expect(box.git(other, "show", `${remote}:f.txt`)).toBe(
+        "one (fixer)\ntwo\nthree (fixer)"
+      );
+    } finally {
+      rmSync(box.dir, { recursive: true, force: true });
+    }
+  });
+
   test("checkout keeps unpushed local commits and honours startRef", async () => {
     const box = makeSandbox();
     try {
@@ -723,7 +805,7 @@ describe.skipIf(!gitAvailable)("git sync against real repositories", () => {
     }
   });
 
-  test("the turn's commit leaves out large and junk files", async () => {
+  test("the turn's commit leaves out large files only", async () => {
     const box = makeSandbox();
     try {
       seed(box);
@@ -732,7 +814,9 @@ describe.skipIf(!gitAvailable)("git sync against real repositories", () => {
         join(box.clone, "big file.bin"),
         "x".repeat(5 * 1024 * 1024 + 1)
       );
-      writeFileSync(join(box.clone, "debug.log"), "noise\n");
+      writeFileSync(join(box.clone, "debug.log"), "fixture\n");
+      writeFileSync(join(box.clone, "core"), "fixture\n");
+      writeFileSync(join(box.clone, "state.dump"), "fixture\n");
       writeFileSync(join(box.clone, "notes.md"), "kept\n");
       const result = await box.run(commitCommand(local, "turn work"), {
         env: {},
@@ -740,11 +824,14 @@ describe.skipIf(!gitAvailable)("git sync against real repositories", () => {
       });
       expect(result.exitCode).toBe(0);
       const parsed = parseCommitOutput(result.stdout);
-      expect(parsed.skippedFiles).toBe(2);
+      expect(parsed.skippedFiles).toBe(1);
       expect(parsed.needsPush).toBe(true);
       expect(
-        box.git(box.clone, "show", "--name-only", "--format=", "HEAD")
-      ).toBe("notes.md");
+        box
+          .git(box.clone, "show", "--name-only", "--format=", "HEAD")
+          .split("\n")
+          .sort()
+      ).toEqual(["core", "debug.log", "notes.md", "state.dump"]);
     } finally {
       rmSync(box.dir, { recursive: true, force: true });
     }

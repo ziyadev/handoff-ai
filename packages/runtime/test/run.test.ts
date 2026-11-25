@@ -743,7 +743,7 @@ describe("git after a turn", () => {
     );
   });
 
-  test("the commit leaves out large and junk files and counts them", () => {
+  test("the commit leaves out large files only and counts them", () => {
     const cmd = commitCommand(
       {
         fullName: "acme/shop",
@@ -754,7 +754,8 @@ describe("git after a turn", () => {
       "msg"
     );
     expect(cmd[2]).toContain("-gt 5242880");
-    expect(cmd[2]).toContain("*.log|core|*/core|*.dump|npm-debug.log*");
+    expect(cmd[2]).not.toContain("*.log");
+    expect(cmd[2]).not.toContain("*.dump");
     expect(cmd[2]).toContain('echo "skipped=$skipped"');
     expect(
       parseCommitOutput(
