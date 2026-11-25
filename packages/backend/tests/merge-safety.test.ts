@@ -247,12 +247,20 @@ describe("CI completeness", () => {
     ).toContain("(waiting on: e2e)");
   });
 
-  test("zero checks: pending on a repository with CI or a fresh commit; none otherwise", async () => {
+  test("zero checks: pending inside the 10-minute grace; none after it, with or without a CI profile", async () => {
     const empty = stateWith({ checks: [], ci: undefined });
     expect(
       await merge.githubMergeRefusal({
         ...empty,
         ciProfile: { checkNames: ["test"], required: [], hasCi: true },
+      })
+    ).toBeNull();
+    expect(
+      await merge.githubMergeRefusal({
+        ...empty,
+        ciProfile: { checkNames: ["test"], required: [], hasCi: true },
+        headCommittedAt: NOW - 60_000,
+        approval: null,
       })
     ).toContain("CI has not finished reporting");
     expect(
