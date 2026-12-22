@@ -85,7 +85,12 @@ const MockSidebar = () => (
     </div>
     <div className="flex min-h-0 flex-1 flex-col gap-px overflow-hidden px-2 pt-1">
       {primaryNav.map((item) => (
-        <NavRow icon={item.icon} key={item.to} label={item.label}>
+        <NavRow
+          active={item.to === "/threads"}
+          icon={item.icon}
+          key={item.to}
+          label={item.label}
+        >
           {item.to === "/inbox" ? (
             <span className="bg-primary text-2xs text-primary-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
               2
@@ -101,12 +106,7 @@ const MockSidebar = () => (
       </NavRow>
       <span className={GROUP_LABEL}>Workspace</span>
       {workspaceNav.map((item) => (
-        <NavRow
-          active={item.to === "/threads"}
-          icon={item.icon}
-          key={item.to}
-          label={item.label}
-        />
+        <NavRow icon={item.icon} key={item.to} label={item.label} />
       ))}
       <span className={GROUP_LABEL}>Configure</span>
       {shownConfigure.map((item) => (

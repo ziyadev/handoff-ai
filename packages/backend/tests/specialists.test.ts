@@ -137,14 +137,14 @@ const idleThread = async () => {
     brief: "Saved cards fail at checkout.",
   });
   const [job] = scheduledNamed("orchestratorRuntime:turn");
-  const pending = await run<{ _id: string }[]>(
+  const { events } = await run<{ events: { _id: string }[] }>(
     orchestratorRuntime.pendingEvents,
     { threadId }
   );
   await run(orchestratorRuntime.finishTurn, {
     threadId,
     turnSeq: job?.args.turnSeq,
-    consumedIds: pending.map((event) => event._id),
+    consumedIds: events.map((event) => event._id),
   });
   scheduled = [];
   return threadId;
@@ -169,14 +169,16 @@ describe("specialist orchestrators", () => {
     expect(turns[0]?.args).toMatchObject({ agentKey: "qa", turnSeq: 1 });
     expect(threadRow(threadId).orchestrator.running).toBe(false);
     expect(agentRow("qa").turn?.running).toBe(true);
-    const leadEvents = await run<unknown[]>(orchestratorRuntime.pendingEvents, {
-      threadId,
-    });
-    expect(leadEvents).toHaveLength(0);
-    const qaEvents = await run<{ kind: string; text: string }[]>(
+    const { events: leadEvents } = await run<{ events: unknown[] }>(
       orchestratorRuntime.pendingEvents,
-      { threadId, agentKey: "qa" }
+      {
+        threadId,
+      }
     );
+    expect(leadEvents).toHaveLength(0);
+    const { events: qaEvents } = await run<{
+      events: { kind: string; text: string }[];
+    }>(orchestratorRuntime.pendingEvents, { threadId, agentKey: "qa" });
     expect(qaEvents.map((event) => event.kind)).toEqual(["handoff"]);
     expect(qaEvents[0]?.text).toContain("Read PR #19");
   });
@@ -204,7 +206,7 @@ describe("specialist orchestrators", () => {
     const qaJob = scheduledNamed("orchestratorRuntime:turn").find(
       (job) => job.args.agentKey === "qa"
     );
-    const qaEvents = await run<{ _id: string }[]>(
+    const { events: qaEvents } = await run<{ events: { _id: string }[] }>(
       orchestratorRuntime.pendingEvents,
       { threadId, agentKey: "qa" }
     );
@@ -267,10 +269,9 @@ describe("specialist orchestrators", () => {
     const turns = scheduledNamed("orchestratorRuntime:turn");
     expect(turns).toHaveLength(1);
     expect(turns[0]?.args.agentKey).toBeUndefined();
-    const leadEvents = await run<{ kind: string; text: string }[]>(
-      orchestratorRuntime.pendingEvents,
-      { threadId }
-    );
+    const { events: leadEvents } = await run<{
+      events: { kind: string; text: string }[];
+    }>(orchestratorRuntime.pendingEvents, { threadId });
     expect(leadEvents.map((event) => event.kind)).toEqual([
       "specialist-report",
     ]);
@@ -295,7 +296,7 @@ describe("specialist orchestrators", () => {
       activity: "Thinking",
     });
     const [job] = scheduledNamed("orchestratorRuntime:turn");
-    const events = await run<{ _id: string }[]>(
+    const { events } = await run<{ events: { _id: string }[] }>(
       orchestratorRuntime.pendingEvents,
       { threadId, agentKey: "qa" }
     );
@@ -352,11 +353,11 @@ describe("specialist orchestrators", () => {
     const session = rows("sessions").find((row) => row._id === sessionId);
     expect(session).toMatchObject({ state: "finished", endReason: "stopped" });
     expect(
-      await run<unknown[]>(orchestratorRuntime.pendingEvents, {
+      await run(orchestratorRuntime.pendingEvents, {
         threadId,
         agentKey: "qa",
       })
-    ).toHaveLength(0);
+    ).toMatchObject({ events: [] });
     expect(
       rows("threadActivities").some(
         (row) => row.kind === "recalled" && row.text === "recalled @qa"

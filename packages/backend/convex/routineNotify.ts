@@ -102,7 +102,7 @@ const textOf = (
       return {
         title: `Routine ${name} paused: you can no longer run it`,
         preview:
-          "You lost permission to start threads (or to run it in Bypass permissions). Ask an admin, or have someone with agent access take it over.",
+          "You lost permission to start threads (or to run it in Never ask mode). Ask an admin, or have someone with agent access take it over.",
       };
     case "owner_removed":
       return {

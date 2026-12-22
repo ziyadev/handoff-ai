@@ -36,7 +36,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 import type {
   AgentParticipant,
   ApprovalActivity,
-  ApprovalAnswer,
   ApprovalChange,
   ChecksState,
   FindingSeverity,
@@ -103,7 +102,7 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
 );
 
 const resolvedCopy: Record<
-  ApprovalAnswer,
+  "approved" | "denied",
   { label: string; variant: "green" | "red" }
 > = {
   approved: { label: "Approved", variant: "green" },
@@ -182,8 +181,6 @@ export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
 interface ApprovalCardProps {
   approval: ApprovalActivity;
   author: Participant | undefined;
-  /** Unused: the card answers for itself (ApprovalActions). */
-  onResolve?: (id: string, state: ApprovalAnswer) => void;
   resolver: Participant | undefined;
 }
 

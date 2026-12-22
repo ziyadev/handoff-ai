@@ -147,10 +147,11 @@ const stateOf = (threadId: string) =>
 
 const pendingKinds = async (threadId: string) =>
   (
-    await run<{ kind: string }[]>(orchestratorRuntime.pendingEvents, {
-      threadId,
-    })
-  ).map((event) => event.kind);
+    await run<{ events: { kind: string }[] }>(
+      orchestratorRuntime.pendingEvents,
+      { threadId }
+    )
+  ).events.map((event) => event.kind);
 
 /** Runs a scheduled releaseHold at its due time. */
 const release = async (job: Job | undefined) => {
@@ -164,14 +165,14 @@ const release = async (job: Job | undefined) => {
 /** Finishes the latest scheduled turn, consuming what it would have read. */
 const finishLatestTurn = async (threadId: string) => {
   const job = turns().at(-1);
-  const pending = await run<{ _id: string }[]>(
+  const { events } = await run<{ events: { _id: string }[] }>(
     orchestratorRuntime.pendingEvents,
     { threadId }
   );
   return await run<string>(orchestratorRuntime.finishTurn, {
     threadId,
     turnSeq: job?.args.turnSeq,
-    consumedIds: pending.map((event) => event._id),
+    consumedIds: events.map((event) => event._id),
   });
 };
 
@@ -297,7 +298,9 @@ describe("no double turns", () => {
 
     // The turn only read the signal; the message waits for its hold.
     const [job] = turns();
-    const [signal] = await run<{ _id: string }[]>(
+    const {
+      events: [signal],
+    } = await run<{ events: { _id: string }[] }>(
       orchestratorRuntime.pendingEvents,
       { threadId }
     );

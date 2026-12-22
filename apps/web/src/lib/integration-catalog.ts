@@ -1,6 +1,5 @@
 import { integrationToolSummary } from "#/lib/integration-tool-summary.ts";
 import type {
-  IntegrationCollection,
   IntegrationDefinition,
   IntegrationToolSummary,
 } from "#/lib/integration-types.ts";
@@ -193,50 +192,6 @@ export const integrationDefinitions: readonly IntegrationDefinition[] = [
       "Run read-only SQL queries",
     ],
   }),
-];
-
-// Hero palettes are deep, desaturated-rich washes keyed to each collection's
-// lead brands. They are data so the hero stays free of per-slide classNames.
-export const integrationCollections: readonly IntegrationCollection[] = [
-  {
-    id: "observability",
-    eyebrow: "Observability",
-    title: "Ship with fewer bugs",
-    subtitle:
-      "Give agents your errors, traces and analytics so every fix starts from evidence.",
-    theme: {
-      base: ["#1F1530", "#3A2150"],
-      blobs: ["#7A4FB0", "#B0507E", "#4A3C96"],
-      glow: "#C7A6FF",
-    },
-    integrationIds: ["sentry", "posthog", "github"],
-  },
-  {
-    id: "plan",
-    eyebrow: "Plan & track",
-    title: "Keep the plan and the work in sync",
-    subtitle:
-      "Agents pick up context from the ticket and update it as the thread moves.",
-    theme: {
-      base: ["#161A3C", "#28306A"],
-      blobs: ["#6672D6", "#9187E0", "#3550A8"],
-      glow: "#B4BCFF",
-    },
-    integrationIds: ["linear", "notion", "github"],
-  },
-  {
-    id: "data",
-    eyebrow: "Data",
-    title: "Ask your data in plain English",
-    subtitle:
-      "Query warehouses and analytics safely, with read-only access by default.",
-    theme: {
-      base: ["#0C231E", "#123A30"],
-      blobs: ["#2C8C6A", "#3BA585", "#1C5A5C"],
-      glow: "#8EF0C8",
-    },
-    integrationIds: ["clickhouse", "posthog", "sentry"],
-  },
 ];
 
 export const getIntegrationDefinition = (id: string) =>

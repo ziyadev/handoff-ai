@@ -123,7 +123,7 @@ const MACHINE_KEYS: ReadonlySet<string> = new Set(
 
 /** How an escalation reaches a person on this thread. */
 export interface EscalationRoute {
-  /** Bypass permissions: approvals are off, so escalating is an FYI. */
+  /** Never ask mode: approvals are off, so escalating is an FYI. */
   bypass?: boolean;
   /** The person to @mention (the on-call's handle, no `@`), when known. */
   targetHandle?: string;
@@ -131,7 +131,7 @@ export interface EscalationRoute {
 
 /**
  * The enabled conditions the orchestrator judges (for its system prompt),
- * or undefined when there are none. Outside Bypass permissions it asks a
+ * or undefined when there are none. Outside Never ask mode it asks a
  * person first (request_approval); in Bypass, where request_approval is
  * refused, it @mentions the escalation target in a message and keeps going.
  */
@@ -149,7 +149,7 @@ export const escalationPrompt = (
     ? `@${route.targetHandle}`
     : "the people on the thread";
   const intro = route.bypass
-    ? `Flag it to a person when any of these hold: approvals are off (Bypass permissions), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps (call request_human only if you can't go on without them):`
+    ? `Flag it to a person when any of these hold: approvals are off (Never ask mode), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps (call request_human only if you can't go on without them):`
     : "Pull in a person (request_approval, before acting; request_human when it isn't a yes/no on an action) when any of these hold:";
   return [
     intro,

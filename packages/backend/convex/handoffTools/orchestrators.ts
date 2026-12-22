@@ -212,7 +212,7 @@ const orchestratorPatchFor = (input: z.output<typeof updateInput>) => {
 const clip = (value: unknown) =>
   typeof value === "string" ? value.slice(0, CHARTER_PREVIEW) : value;
 
-/** Raising the default mode or a budget needs a person even under Bypass permissions. */
+/** Raising the default mode or a budget needs a person even under Never ask mode. */
 const escalates = (preview: ChangePreview): ApprovalPolicy => {
   const { before, after } = preview;
   const modeUp =

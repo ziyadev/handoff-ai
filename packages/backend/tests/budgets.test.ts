@@ -207,7 +207,7 @@ describe("budget rules", () => {
     expect(prompt).not.toContain("Budget");
     expect(prompt).not.toContain("Risky");
     expect(prompt).toContain("request_approval, before acting");
-    // Bypass permissions: approvals are off, so it @mentions the target.
+    // Never ask mode: approvals are off, so it @mentions the target.
     const bypass =
       escalationPrompt(conditions, { bypass: true, targetHandle: "sam" }) ?? "";
     expect(bypass).toContain("@mention @sam in your message as an FYI");

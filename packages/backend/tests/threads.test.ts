@@ -357,7 +357,7 @@ describe("threads and the orchestrator wake-up", () => {
     // The turn reads its events; another arrives mid-turn.
     const [job] = scheduledNamed("orchestratorRuntime:turn");
     scheduled = scheduled.filter((item) => item !== job);
-    const pending = await run<{ _id: string }[]>(
+    const { events: pending } = await run<{ events: { _id: string }[] }>(
       orchestratorRuntime.pendingEvents,
       { threadId }
     );
@@ -415,7 +415,7 @@ describe("threads and the orchestrator wake-up", () => {
     expect(lead()).toMatchObject({ status: "working", activity: "Thinking" });
     const [job] = scheduledNamed("orchestratorRuntime:turn");
     scheduled = [];
-    const pending = await run<{ _id: string }[]>(
+    const { events: pending } = await run<{ events: { _id: string }[] }>(
       orchestratorRuntime.pendingEvents,
       { threadId }
     );
@@ -514,12 +514,45 @@ const runEvent = async (sessionId: string, fields: Record<string, unknown>) => {
 };
 
 describe("thread permission mode", () => {
+  test("create: null means no repository, leaving it out picks the default", async () => {
+    const shop = await db.insert("repositories", {
+      allowedRoleIds: [],
+      defaultBranch: "main",
+      fullName: "acme/shop",
+      name: "shop",
+      organizationId: ORG,
+      owner: "acme",
+    });
+    const make = async (args: object) => {
+      const { threadId } = await run<{ threadId: string }>(threads.create, {
+        title: "Fix the login page",
+        brief: "",
+        ...args,
+      });
+      return thread(threadId);
+    };
+    expect((await make({})).repositoryId).toBe(shop);
+    const without = await make({ repositoryId: null });
+    expect(without.repositoryId).toBeUndefined();
+    expect(without.repoFullName).toBeUndefined();
+    // Nothing falls back to the default later: the lead has to name one.
+    const refused = await run(threadOps.delegate, {
+      threadId: without._id,
+      roleSlug: "fixer",
+      task: "Fix the login page.",
+    }).then(
+      () => "",
+      (error: { data?: { message?: string } }) => error.data?.message ?? ""
+    );
+    expect(refused).toContain("this thread has no repository yet");
+  });
+
   test("setPermissionMode stores the mode, posts one event and doesn't wake", async () => {
     const { threadId } = await createThread();
     const before = await run<{ permissionMode: string }>(threads.get, {
       id: threadId,
     });
-    // The seeded lead's default (Auto-accept edits) decides until a mode is set.
+    // The seeded lead's default (Edit freely) decides until a mode is set.
     expect(
       rows("orchestrators").find((row) => row.isLead)?.defaultPermissionMode
     ).toBe("acceptEdits");
@@ -534,7 +567,7 @@ describe("thread permission mode", () => {
     const events = rows("threadActivities").filter(
       (row) => row.type === "event" && row.kind === "status"
     );
-    expect(events.map((row) => row.text)).toEqual(["switched to Plan mode"]);
+    expect(events.map((row) => row.text)).toEqual(["switched to Plan only"]);
     expect(events[0]?.actorId).toBe(`user:${USER}`);
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
     // Same mode again: nothing new.
@@ -583,7 +616,7 @@ describe("thread permission mode", () => {
       rows("threadActivities")
         .filter((row) => row.kind === "status")
         .map((row) => row.text)
-    ).toEqual(["switched back to the default, Ask before acting"]);
+    ).toEqual(["switched back to the default, Ask first"]);
   });
 
   test("create takes the composer's mode", async () => {
@@ -613,7 +646,7 @@ describe("thread permission mode", () => {
     expect(thread(threadId).permissionMode).toBeUndefined();
   });
 
-  test("Bypass permissions also needs agent:manage, like autonomous autonomy", async () => {
+  test("Never ask mode also needs agent:manage, like autonomous autonomy", async () => {
     const { threadId } = await createThread();
     denyAgentManage = true;
     expect(
@@ -2953,7 +2986,7 @@ describe("approval requests", () => {
   });
 });
 
-describe("Bypass permissions turns approvals off", () => {
+describe("Never ask mode turns approvals off", () => {
   const workspaceChange = {
     kind: "workspace_change" as const,
     tool: "update_budget",
@@ -2974,9 +3007,9 @@ describe("Bypass permissions turns approvals off", () => {
   const approvals = () =>
     rows("threadActivities").filter((row) => row.type === "approval");
 
-  test("request_approval is refused in Bypass, allowed in Auto-accept; workspace changes still ask", async () => {
+  test("request_approval is refused in Bypass, allowed in Edit freely; workspace changes still ask", async () => {
     const { threadId } = await idleThread();
-    // The seeded lead's default is Auto-accept edits: asking works.
+    // The seeded lead's default is Edit freely: asking works.
     await run(threadOps.requestApproval, {
       threadId,
       question: "Merge PR #20?",
@@ -3002,7 +3035,7 @@ describe("Bypass permissions turns approvals off", () => {
           ...(purpose ? { purpose } : {}),
         })
       );
-      expect(error).toContain("Bypass permissions: approvals are off");
+      expect(error).toContain("Never ask mode: approvals are off");
     }
     const { activityId } = await run<{ activityId: string }>(
       threadOps.requestApproval,
@@ -3077,7 +3110,7 @@ describe("Bypass permissions turns approvals off", () => {
     expect(lead?.status).toBe("working");
     const wake = rows("orchestratorEvents").at(-1);
     expect(wake).toMatchObject({ kind: "approval" });
-    expect(wake?.text).toContain("Bypass permissions");
+    expect(wake?.text).toContain("Never ask mode");
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
     // Picking Bypass again changes nothing and wakes nobody.
     scheduled = [];
@@ -3208,7 +3241,7 @@ describe("Bypass permissions turns approvals off", () => {
       await errorText(
         run(threads.resolveApproval, { activityId, approve: true })
       )
-    ).toContain("withdrawn: approvals are off in Bypass permissions");
+    ).toContain("withdrawn: approvals are off in Never ask mode");
   });
 
   test("a lead whose default becomes Bypass withdraws asks on threads that follow it", async () => {

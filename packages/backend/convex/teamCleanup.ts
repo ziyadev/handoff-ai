@@ -4,7 +4,7 @@ import { resolveAssignmentRows } from "./inboxNotify";
 import { MAX_PROFILES, profileRow } from "./teamWorkload";
 
 // Removes a deleted workspace's team: orchestrators, agent roles and rules,
-// archived rows included, and member profiles (separate module so
+// archived rows included, team notes and member profiles (separate module so
 // workspaces.ts doesn't import orchestrators.ts). Also a departed member's
 // team data (docs/plans/team-launch.md 2.2): their profile, others' backup
 // pointing at them, and their assignments.
@@ -45,6 +45,13 @@ export const deleteWorkspaceTeam = async (
     )) {
     await ctx.db.delete("memberProfiles", profile._id);
   }
+  for await (const note of ctx.db
+    .query("orchestratorNotes")
+    .withIndex("by_organizationId_and_archivedAt", (q) =>
+      q.eq("organizationId", organizationId)
+    )) {
+    await ctx.db.delete("orchestratorNotes", note._id);
+  }
 };
 
 /**
@@ -52,7 +59,9 @@ export const deleteWorkspaceTeam = async (
  * deleted, other profiles stop naming them as backup, and their assigned
  * threads (any status) become unassigned with their open `assignment` inbox
  * rows resolved. More than UNASSIGN_BATCH threads continue in a scheduled
- * mutation. The thread's timeline keeps who was assigned.
+ * mutation. The thread's timeline keeps who was assigned. What they always
+ * allowed on threads asks again (threads.clearAutoApprove; the gates already
+ * ignore it, this keeps it from coming back if they rejoin).
  */
 export const deleteMemberTeamData = async (
   ctx: MutationCtx,
@@ -78,6 +87,11 @@ export const deleteMemberTeamData = async (
     }
   }
   await unassignMember(ctx, organizationId, userId);
+  await ctx.scheduler.runAfter(0, internal.threads.clearAutoApprove, {
+    organizationId,
+    before: Date.now(),
+    target: { kind: "grantedBy", userId },
+  });
 };
 
 /** Unassigns up to UNASSIGN_BATCH of the member's threads; schedules the rest. */

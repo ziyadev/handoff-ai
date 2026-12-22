@@ -148,10 +148,11 @@ const threadRow = (threadId: string) =>
   };
 const pendingKinds = async (threadId: string) =>
   (
-    await run<{ kind: string }[]>(orchestratorRuntime.pendingEvents, {
-      threadId,
-    })
-  ).map((event) => event.kind);
+    await run<{ events: { kind: string }[] }>(
+      orchestratorRuntime.pendingEvents,
+      { threadId }
+    )
+  ).events.map((event) => event.kind);
 
 /** A thread whose creation turn finished (lead idle). */
 const idleThread = async (brief = "Fix the checkout crash.") => {
@@ -160,7 +161,7 @@ const idleThread = async (brief = "Fix the checkout crash.") => {
     brief,
   });
   const job = named("orchestratorRuntime:turn").at(-1);
-  const events = await run<{ _id: string }[]>(
+  const { events } = await run<{ events: { _id: string }[] }>(
     orchestratorRuntime.pendingEvents,
     { threadId }
   );
@@ -546,9 +547,11 @@ describe("the original request reaches workers whole", () => {
       title: "Long",
       brief: longBrief,
     });
-    const [event] = await run<
-      { payload?: { activityId?: string }; text: string }[]
-    >(orchestratorRuntime.pendingEvents, { threadId });
+    const {
+      events: [event],
+    } = await run<{
+      events: { payload?: { activityId?: string }; text: string }[];
+    }>(orchestratorRuntime.pendingEvents, { threadId });
     expect(event?.text).not.toContain(LAST);
     const activityId = event?.payload?.activityId ?? "";
     const bodies = await run<{ activityId: string; body: string }[]>(

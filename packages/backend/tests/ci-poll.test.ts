@@ -151,14 +151,14 @@ const idleThread = async () => {
     brief: "Saved cards fail at checkout.",
   });
   const [job] = scheduledNamed("orchestratorRuntime:turn");
-  const pending = await run<{ _id: string }[]>(
+  const { events } = await run<{ events: { _id: string }[] }>(
     orchestratorRuntime.pendingEvents,
     { threadId }
   );
   await run(orchestratorRuntime.finishTurn, {
     threadId,
     turnSeq: job?.args.turnSeq,
-    consumedIds: pending.map((event) => event._id),
+    consumedIds: events.map((event) => event._id),
   });
   scheduled = [];
   return threadId;

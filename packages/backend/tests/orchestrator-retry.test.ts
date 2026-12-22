@@ -155,10 +155,12 @@ const threadRow = (threadId: string) =>
   };
 const stateOf = (threadId: string) => threadRow(threadId).orchestrator;
 const pending = async (threadId: string) =>
-  await run<{ _id: string; kind: string; text: string }[]>(
-    orchestratorRuntime.pendingEvents,
-    { threadId }
-  );
+  (
+    await run<{ events: { _id: string; kind: string; text: string }[] }>(
+      orchestratorRuntime.pendingEvents,
+      { threadId }
+    )
+  ).events;
 const pendingKinds = async (threadId: string) =>
   (await pending(threadId)).map((event) => event.kind);
 const eventTexts = () =>

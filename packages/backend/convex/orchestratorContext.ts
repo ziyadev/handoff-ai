@@ -38,6 +38,7 @@ import {
   teamMembers,
   workloadOf,
 } from "./teamWorkload";
+import { activeAutoApprove } from "./threadAutoApprove";
 import { ensureCiPoll, sessionChecksSummary } from "./threadCi";
 import {
   agentSessions,
@@ -61,7 +62,7 @@ import type { GateDecision } from "./threadPermissions";
 import {
   approvalsOff,
   autoApproved,
-  autoApproveLabels,
+  autoApproveLabel,
   permissionGate,
   planModeRefusal,
   roleGateApplies,
@@ -266,7 +267,7 @@ const toContextAgent = async (
  * The grant, the workspace tools catalog and the thread's decisions. The
  * orchestrator's enabled escalation conditions that only it can judge
  * (budgetModel.escalationPrompt) ride along with the catalog: both are
- * static per orchestrator (and the thread's Bypass permissions, which turns
+ * static per orchestrator (and the thread's Never ask mode, which turns
  * an escalation into an @mention), so they stay in the cached system prompt.
  */
 const handoffContext = (
@@ -539,6 +540,32 @@ const originalAskOf = async (
     : undefined;
 };
 
+const isPausedTurn = (
+  self: Doc<"orchestrators"> | null,
+  agent: Doc<"threadAgents"> | null
+): boolean => self?.status === "paused" || agent?.status === "paused";
+
+/** `TurnSetup.orchestratorPaused`, read on its own (orchestratorRuntime). */
+export const turnPaused = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  agentKey: string | undefined
+): Promise<boolean> => {
+  const agent = agentKey
+    ? await ctx.db
+        .query("threadAgents")
+        .withIndex("by_threadId_and_key", (q) =>
+          q.eq("threadId", thread._id).eq("key", agentKey)
+        )
+        .unique()
+    : null;
+  const self = await ctx.db.get(
+    "orchestrators",
+    agent?.orchestratorId ?? thread.leadOrchestratorId
+  );
+  return isPausedTurn(self, agent);
+};
+
 /**
  * Everything one turn needs (null when the thread or the orchestrator is
  * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
@@ -637,7 +664,9 @@ export const load = internalQuery({
         budgetLimitUsd: thread.budgetLimitUsd,
         costUsd: thread.costUsd,
         permission,
-        alwaysAllowed: autoApproveLabels(thread),
+        alwaysAllowed: (await activeAutoApprove(ctx, thread)).map(
+          autoApproveLabel
+        ),
         priority: thread.priority ?? "none",
         assignee: assigneeOf(thread, members),
       },
@@ -714,8 +743,7 @@ export const load = internalQuery({
       organizationId: thread.organizationId,
       modelId,
       reasoningEffort,
-      orchestratorPaused:
-        self.status === "paused" || selfAgent?.status === "paused",
+      orchestratorPaused: isPausedTurn(self, selfAgent),
       overBudget,
       specialistKey: selfAgent?.key,
       threadTitle: `${threadKey(thread.number)} ${thread.title}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
@@ -835,7 +863,10 @@ export const delegateGate = internalQuery({
       approvalId: match.approvalId,
       approved:
         match.approvalId !== null ||
-        (policy === "approval" && autoApproved(thread, { kind: "delegate" })),
+        (policy === "approval" &&
+          autoApproved(await activeAutoApprove(ctx, thread), {
+            kind: "delegate",
+          })),
       pendingApproval: match.pending,
       repositoryId,
     };
@@ -863,8 +894,8 @@ export interface PullRequestGate {
 /**
  * Resolves `agentKey` to its session for `open_pull_request` and says
  * whether an approval is required first: as the thread's permission mode
- * says (Plan mode refuses), and when the role has the `pr-ready` gate
- * outside Bypass permissions.
+ * says (Plan only mode refuses), and when the role has the `pr-ready` gate
+ * outside Never ask mode.
  */
 export const pullRequestGate = internalQuery({
   args: {
@@ -939,7 +970,11 @@ export const pullRequestGate = internalQuery({
       approvalId: match.approvalId,
       approved:
         match.approvalId !== null ||
-        (!roleGate && autoApproved(thread, { kind, agent: key })),
+        (!roleGate &&
+          autoApproved(await activeAutoApprove(ctx, thread), {
+            kind,
+            agent: key,
+          })),
       pendingApproval: match.pending,
     };
   },
@@ -947,7 +982,7 @@ export const pullRequestGate = internalQuery({
 
 /**
  * Whether `message_worker` may reach `workerKey` under the thread's
- * permission mode: Plan mode only lets read-only workers take messages
+ * permission mode: Plan only mode only lets read-only workers take messages
  * (anything else could start edits). Null = go ahead, else the refusal.
  */
 export const workerMessageGate = internalQuery({

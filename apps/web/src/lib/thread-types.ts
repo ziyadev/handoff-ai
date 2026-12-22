@@ -200,7 +200,7 @@ export interface UpdateActivity extends ActivityBase {
 
 /**
  * `superseded`: the asker filed a newer request before anyone answered, or
- * (`supersededReason: "bypass"`) the thread switched to Bypass permissions.
+ * (`supersededReason: "bypass"`) the thread switched to Never ask mode.
  * `suggested`: a team note nobody answered yet; nothing waits for it.
  */
 export type ApprovalState =
@@ -211,7 +211,6 @@ export type ApprovalState =
   | "suggested";
 
 /** A person's answer to a pending approval. */
-export type ApprovalAnswer = "approved" | "denied";
 
 export interface ApprovalChange {
   /** The permission an approver must hold (e.g. "integration:manage"). */
@@ -247,7 +246,7 @@ export interface ApprovalActivity extends ActivityBase {
   question: string;
   resolvedBy?: string;
   state: ApprovalState;
-  /** Why it was superseded without a newer request (Bypass permissions). */
+  /** Why it was superseded without a newer request (Never ask mode). */
   supersededReason?: "bypass";
   type: "approval";
   /** A gated action already used this approval (one yes, one action). */

@@ -13,15 +13,19 @@ import {
   loadSetup,
   runOrchestratorTurn,
 } from "./orchestratorAgent";
+import type { TurnSetup } from "./orchestratorContext";
+import { turnPaused } from "./orchestratorContext";
 import type { TurnEnd } from "./orchestratorWake";
 import {
   endTurn,
   parkedTurnEventsQuery,
   pendingEventsQuery,
 } from "./orchestratorWake";
+import type { ThreadStatus } from "./threadModel";
 import {
   isParkedThread,
   MAX_PENDING_EVENTS,
+  threadStatusValidator,
   wakePayloadValidator,
 } from "./threadModel";
 
@@ -48,7 +52,14 @@ const pendingEventValidator = v.object({
  */
 export const pendingEvents = internalQuery({
   args: { threadId: v.id("threads"), agentKey: v.optional(v.string()) },
-  returns: v.array(pendingEventValidator),
+  returns: v.object({
+    events: v.array(pendingEventValidator),
+    /** What the turn's context must agree on (null = thread gone). */
+    thread: v.union(
+      v.object({ paused: v.boolean(), status: threadStatusValidator }),
+      v.null()
+    ),
+  }),
   handler: async (ctx, { threadId, agentKey }) => {
     const thread = await ctx.db.get("threads", threadId);
     const parked =
@@ -57,13 +68,19 @@ export const pendingEvents = internalQuery({
     const rows = parked
       ? await parkedTurnEventsQuery(ctx, threadId, MAX_PENDING_EVENTS)
       : await pendingEventsQuery(ctx, threadId, agentKey, MAX_PENDING_EVENTS);
-    return rows.map(({ _id, at, kind, text, payload }) => ({
-      _id,
-      at,
-      kind,
-      text,
-      payload,
-    }));
+    return {
+      events: rows.map(({ _id, at, kind, text, payload }) => ({
+        _id,
+        at,
+        kind,
+        text,
+        payload,
+      })),
+      thread: thread && {
+        status: thread.status,
+        paused: await turnPaused(ctx, thread, agentKey),
+      },
+    };
   },
 });
 
@@ -128,6 +145,29 @@ export const turnEndFor = (
   return { consumedIds: [...eventIds] };
 };
 
+interface PendingEvents {
+  events: Infer<typeof pendingEventValidator>[];
+  thread: { paused: boolean; status: ThreadStatus } | null;
+}
+
+/**
+ * The turn's context, loaded again when the thread moved between its read
+ * and the events' (parked, started, paused): the two run in parallel, and
+ * the events, the parked toolset and the pause must come from one state.
+ */
+const currentSetup = async (
+  loading: Promise<TurnSetup | null>,
+  thread: PendingEvents["thread"],
+  reload: () => Promise<TurnSetup | null>
+): Promise<TurnSetup | null> => {
+  const setup = await loading;
+  const agrees =
+    setup === null ||
+    (setup.context.thread.status === thread?.status &&
+      setup.orchestratorPaused === thread.paused);
+  return agrees ? setup : await reload();
+};
+
 /**
  * One orchestrator turn: runs the lead's (or the specialist's) model on the
  * pending events (orchestratorAgent.ts) and always finishes the turn, also
@@ -147,7 +187,7 @@ export const turn = internalAction({
     // A failed load is handled where the turn awaits it (or not at all, when
     // there is nothing to do).
     setup.catch(() => undefined);
-    const events: Infer<typeof pendingEventValidator>[] = await ctx.runQuery(
+    const { events, thread }: PendingEvents = await ctx.runQuery(
       internal.orchestratorRuntime.pendingEvents,
       { threadId, agentKey }
     );
@@ -160,7 +200,9 @@ export const turn = internalAction({
       if (events.length > 0) {
         result = await runOrchestratorTurn(ctx, threadId, events, {
           agentKey,
-          setup,
+          setup: currentSetup(setup, thread, () =>
+            loadSetup(ctx, threadId, agentKey)
+          ),
         });
       }
     } catch (error) {

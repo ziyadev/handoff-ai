@@ -677,7 +677,7 @@ const recordTurnStats = async (
 
 /**
  * The turn's Handoff workspace tools access (grant + permission mode); a
- * parked turn's is read-only in Plan mode (orchestratorParked.ts).
+ * parked turn's is read-only in Plan only mode (orchestratorParked.ts).
  */
 const handoffAccessOf = (
   setup: TurnSetup,

@@ -473,7 +473,7 @@ export const startRunRequest = async (
 /**
  * Fails closed unless the runtime says it runs workers in plan mode
  * (POST /run/capabilities). An older runtime ignores `permissionMode` and
- * would run the turn unattended, so a Plan-mode turn must not reach it.
+ * would run the turn unattended, so a Plan only turn must not reach it.
  */
 export const requirePlanModeSupport = async (
   identity: WorkerIdentity
@@ -490,7 +490,7 @@ export const requirePlanModeSupport = async (
       : null;
   if (!(Array.isArray(modes) && modes.includes("plan"))) {
     throw new WorkerError(
-      "The harness runtime can't run workers in Plan mode yet (update it first), so this Plan-mode turn didn't start.",
+      "The harness runtime can't run workers in Plan only mode yet (update it first), so this Plan only turn didn't start.",
       { code: "internal" }
     );
   }

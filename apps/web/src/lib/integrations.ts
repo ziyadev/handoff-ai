@@ -372,18 +372,3 @@ export const fetchIntegrationTools = async (
   queryClient: QueryClient,
   id: string
 ) => (await queryClient.fetchQuery(toolCatalogQuery))[id] ?? null;
-
-const toSearchIndex = (catalog: ToolCatalog) =>
-  Object.fromEntries(
-    Object.entries(catalog).map(([id, list]) => [
-      id,
-      list.tools
-        .map((tool) => tool.name)
-        .join(" ")
-        .toLowerCase(),
-    ])
-  ) as Readonly<Record<string, string>>;
-
-/** Lowercased tool names per integration, loaded only once someone searches. */
-export const useToolSearchIndex = (enabled: boolean) =>
-  useQuery({ ...toolCatalogQuery, enabled, select: toSearchIndex }).data;

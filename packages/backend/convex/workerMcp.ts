@@ -361,7 +361,7 @@ export const handoffServerForSession = async (
  * server first, then the role's workspace connections. Skipped connections
  * are noted in the transcript on the session's first run only (follow-up
  * turns would repeat the same notes). Never throws: MCP trouble must not
- * stop a run. `plan`: a Plan-mode turn gets only read-only integration
+ * stop a run. `plan`: a Plan only turn gets only read-only integration
  * tools, whatever the role may do (the runtime pre-approves exactly the
  * listed tools; the Handoff worker tools stay available).
  */

@@ -1,16 +1,14 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
 
-const searchSchema = searchParams({
-  mcp: textParam,
-  connect: flagParam,
-});
-
-// MCPs moved into Settings. Forward `?mcp` / `?connect` so the detail sheet
-// deep links keep working.
+// MCP servers are part of Connections now. Every search param goes along, so old
+// links that open an item or carry a sign-in result keep working.
 export const Route = createFileRoute("/_app/mcps")({
-  validateSearch: searchSchema,
   beforeLoad: ({ search }) => {
-    throw redirect({ to: "/settings/mcps", search, replace: true });
+    throw redirect({
+      hash: "tools",
+      replace: true,
+      search,
+      to: "/settings/connections",
+    });
   },
 });

@@ -87,7 +87,7 @@ export type UpdateBranchTarget =
       githubRepoId: number;
       installationId: number;
       ok: true;
-      /** Plan mode: no PR writes. */
+      /** Plan only mode: no PR writes. */
       planMode: boolean;
       prNumber?: number;
       /** The last push was refused (`rejected` / `diverged`). */

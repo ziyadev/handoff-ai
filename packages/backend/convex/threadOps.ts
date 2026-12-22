@@ -47,6 +47,7 @@ import {
   wakeOrchestrator,
   wakeOwner,
 } from "./orchestratorWake";
+import { activeAutoApprove } from "./threadAutoApprove";
 import type { ForwardResult } from "./threadCore";
 import {
   addCost,
@@ -111,6 +112,7 @@ import {
   workBranch,
 } from "./threadModel";
 import {
+  alwaysAllowableTool,
   approvalsOff,
   autoApproved,
   autoApproveLabel,
@@ -1428,7 +1430,7 @@ const MAX_PENDING_APPROVALS_READ = 20;
  * timeline never blocks the asker, and the only open ask is the newest one
  * where people are (asking the same thing again re-surfaces it there).
  * Askers file at most one approval per turn, so older pending ones are
- * always from an earlier turn. Refused in Bypass permissions (approvals are
+ * always from an earlier turn. Refused in Never ask mode (approvals are
  * off) unless it's a `workspace_change`, which always asks a person.
  */
 /** The worker a PR-scoped purpose (open_pr, mark_ready, merge) is about. */
@@ -1516,7 +1518,9 @@ const refuseAlwaysAllowed = async (
   thread: Doc<"threads">,
   purpose: ApprovalPurpose | undefined
 ) => {
-  if (!(purpose && autoApproved(thread, purpose))) {
+  if (
+    !(purpose && autoApproved(await activeAutoApprove(ctx, thread), purpose))
+  ) {
     return;
   }
   const prAgent = prScopedAgent(purpose);
@@ -1525,7 +1529,10 @@ const refuseAlwaysAllowed = async (
   }
   const what =
     purpose.kind === "mcp_write"
-      ? autoApproveLabel({ kind: "mcp_write", tool: purpose.tool })
+      ? autoApproveLabel({
+          kind: "mcp_write",
+          tool: alwaysAllowableTool(purpose.tool),
+        })
       : purpose.kind;
   throw threadError(
     "invalid",
@@ -1569,7 +1576,7 @@ export const requestApproval = internalMutation({
         `request_approval: the question must be 1-${NOTE_MAX} characters.`
       );
     }
-    // Bypass permissions sits on top of every approval rule: only workspace
+    // Never ask mode sits on top of every approval rule: only workspace
     // changes and merges (the merge gate asks a person for risky or red-base
     // merges in every mode, orchestratorMerge.ts) still file one.
     if (

@@ -263,7 +263,7 @@ describe("team roster", () => {
     expect(roster).not.toContain("Orchestrators:");
   });
 
-  test("caps the role list and lifts approval gates in Bypass permissions", async () => {
+  test("caps the role list and lifts approval gates in Never ask mode", async () => {
     const { context } = await setupOf(await seededThread());
     const many: ContextRole[] = Array.from({ length: 30 }, (_, index) => ({
       slug: `role-${index}`,

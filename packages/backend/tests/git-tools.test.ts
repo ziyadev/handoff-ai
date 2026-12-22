@@ -167,11 +167,11 @@ describe("update_branch", () => {
     expect(String(sent[0]?.args.text)).not.toMatch(RUN_REBASE);
   });
 
-  test("Plan mode is refused", async () => {
+  test("Plan only mode is refused", async () => {
     target = { ...baseTarget, planMode: true };
     const result = await update();
     expect(result.ok).toBe(false);
-    expect(JSON.stringify(result)).toContain("Plan mode");
+    expect(JSON.stringify(result)).toContain("Plan only mode");
     expect(updates).toEqual([]);
   });
 

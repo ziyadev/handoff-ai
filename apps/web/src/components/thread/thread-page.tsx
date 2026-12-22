@@ -601,7 +601,6 @@ export const ThreadPage = ({
                   agents={state.agents}
                   byId={state.byId}
                   onOpenSession={onOpenSession}
-                  onResolveApproval={state.resolveApproval}
                   plan={{ anchorId: planAnchorId, card: planCard }}
                   runsFor={state.runsFor}
                   threadId={state.threadId}
@@ -639,7 +638,6 @@ export const ThreadPage = ({
             <PendingApprovalBar
               approvals={state.pendingApprovals}
               byId={state.byId}
-              onResolve={state.resolveApproval}
             />
             <ThreadComposer
               agents={state.agents}

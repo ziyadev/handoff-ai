@@ -1,10 +1,6 @@
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
-import type {
-  ApprovalActivity,
-  ApprovalAnswer,
-  Participant,
-} from "#/lib/thread-types.ts";
+import type { ApprovalActivity, Participant } from "#/lib/thread-types.ts";
 
 // The approvals an agent is waiting on, pinned above the thread composer so
 // an ask is always where people are, however far up the timeline its card
@@ -51,8 +47,6 @@ const PendingApprovalRow = ({ approval, author }: PendingApprovalRowProps) => {
 interface PendingApprovalBarProps {
   approvals: readonly ApprovalActivity[];
   byId: ReadonlyMap<string, Participant>;
-  /** Unused: each row answers for itself (ApprovalActions). */
-  onResolve?: (id: string, state: ApprovalAnswer) => void;
 }
 
 /** Every pending approval of the thread, newest last, above the composer. */

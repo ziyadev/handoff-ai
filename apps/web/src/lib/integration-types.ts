@@ -133,17 +133,6 @@ export interface ShowcaseTheme {
   glow: string;
 }
 
-export interface IntegrationCollection {
-  /** Short eyebrow, e.g. "Observability". */
-  eyebrow: string;
-  id: string;
-  /** Catalog ids, in display order. */
-  integrationIds: readonly string[];
-  subtitle: string;
-  theme: ShowcaseTheme;
-  title: string;
-}
-
 /** Who can use the connection: every member's agents, or only yours. */
 export type IntegrationScope = "workspace" | "personal";
 

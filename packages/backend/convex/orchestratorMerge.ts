@@ -52,8 +52,8 @@ import type { GateDecision } from "./threadPermissions";
 import { permissionGate, planModeRefusal } from "./threadPermissions";
 
 // `merge_pull_request` (lead only): merges a worker's PR through the GitHub
-// App. Gate: the thread's permission mode (threadPermissions.ts). Plan mode
-// refuses; Bypass permissions merges without an approval; otherwise an
+// App. Gate: the thread's permission mode (threadPermissions.ts). Plan only mode
+// refuses; Never ask mode merges without an approval; otherwise an
 // approved, unused approval with purpose {kind: "merge", agent} given after
 // the PR's latest push (in Bypass a stale one is ignored, never asked for
 // again). Then, in every mode, in this order (githubMergeRefusal):
@@ -113,7 +113,7 @@ export const mergeToolSchema = z.object({
 });
 
 export const MERGE_TOOL_DESCRIPTION =
-  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan mode; in Bypass permissions call it directly (no approval needed for a clean PR); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push. In every mode the PR must be ready for review (mark_pr_ready first, then wait for CI on the ready PR), with CI finished and passing, no maintainer requesting changes, and no unread review comments. Lockfile, dependency, migration, CI-config or root-config changes and large diffs need a person's merge approval even in Bypass. Without one, a failing check stops blocking only when it also fails on the default branch and decision ci_scope names it exactly. One person's merge approval given after the latest push covers every override (failing or never-reporting CI, no passing checks, risk, a red base, a changes-requested review before it): don't ask twice. Stops the worker's session afterwards.";
+  "Merge a worker's pull request on GitHub (squash by default). Refused in Plan only mode; in Never ask mode call it directly (no approval needed for a clean PR); otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the PR's latest push. In every mode the PR must be ready for review (mark_pr_ready first, then wait for CI on the ready PR), with CI finished and passing, no maintainer requesting changes, and no unread review comments. Lockfile, dependency, migration, CI-config or root-config changes and large diffs need a person's merge approval even in Never ask mode. Without one, a failing check stops blocking only when it also fails on the default branch and decision ci_scope names it exactly. One person's merge approval given after the latest push covers every override (failing or never-reporting CI, no passing checks, risk, a red base, a changes-requested review before it): don't ask twice. Stops the worker's session afterwards.";
 
 type PrCardState = "closed" | "draft" | "merged" | "open";
 export type MergeWhenBaseRed = "allow_unrelated" | "ask" | "block";
@@ -195,7 +195,7 @@ export interface GithubMergeState {
   baseBranch?: string;
   /** Names failing on the base branch (pre-existing); read only when needed. */
   baseFailing?: () => Promise<readonly string[]>;
-  /** Bypass permissions: no approval is required to merge a clean PR. */
+  /** Never ask mode: no approval is required to merge a clean PR. */
   bypass?: boolean;
   checks: readonly LiveCheck[];
   ci?: GateCi;
@@ -488,7 +488,7 @@ export const githubMergeRefusal = async (
     state.approval !== null &&
     state.headCommittedAt !== undefined &&
     state.approval.resolvedAt < state.headCommittedAt;
-  // Bypass permissions needs no approval, so one left over from before a
+  // Never ask mode needs no approval, so one left over from before a
   // push (or from before the switch to Bypass) is ignored, not a blocker.
   if (stale && !state.bypass) {
     return `The merge approval came before the latest push to ${pr}. Request a new one (purpose {kind: "merge", agent}).`;
@@ -767,7 +767,7 @@ export const mergePullRequest = internalAction({
     /** A person's unused merge approval, in any permission mode. */
     approvalId: v.optional(v.id("threadActivities")),
     approvalResolvedAt: v.optional(v.number()),
-    /** Bypass permissions (no approval needed for a clean PR). */
+    /** Never ask mode (no approval needed for a clean PR). */
     bypass: v.optional(v.boolean()),
     /** Exact check names the thread's `ci_scope` decision waives. */
     waived: v.optional(v.array(v.string())),

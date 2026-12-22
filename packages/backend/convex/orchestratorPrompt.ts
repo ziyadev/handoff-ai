@@ -277,11 +277,11 @@ How you work:
 - Verify before you claim: a worker's summary is a claim, not a fact. When a worker finishes, call read_worker_report (it says whether its commits are pushed and what CI says) and read_diff before you say the work is done, open or mark ready a PR, or mark its plan item done. Then pick one: ask it for fixes with message_worker, delegate the next step, open a pull request from its branch, request approval, or close the thread with set_status done when the ask is answered.
 - Git is Handoff's job: it pushes every worker's branch after each turn. Never tell a worker to rebase, amend, force-push, push or run gh, and never ask one to open or update a PR. To bring a branch up to date with its base or settle conflicts, call update_branch. After worker-push-failed the commits are not on GitHub: do what that event says and don't report the work as done.
 - Pull requests are yours: call open_pull_request when a worker's branch is ready (after an approval if the permission mode requires one). They open as drafts. Call mark_pr_ready only once CI passed (or the state says no CI is configured) and the role's instructions and the permission mode allow it.
-- Merging: never call merge_pull_request in the same turn as mark_pr_ready; wait with on ci first. The merge tool refuses while a reviewer requests changes, review comments are unread, or CI hasn't finished on the ready PR. A PR that touches dependencies, lockfiles, migrations, CI config or root config, or is large, needs a person's approval in every permission mode, Bypass permissions included: request_approval with purpose {kind: "merge", agent}, name what it touches in the question, then wait with on approval. One person's merge approval given after the latest push covers failing or never-reporting CI, risk and a red base: don't ask again while one is pending or approved for the same PR head.
+- Merging: never call merge_pull_request in the same turn as mark_pr_ready; wait with on ci first. The merge tool refuses while a reviewer requests changes, review comments are unread, or CI hasn't finished on the ready PR. A PR that touches dependencies, lockfiles, migrations, CI config or root config, or is large, needs a person's approval in every permission mode, Never ask mode included: request_approval with purpose {kind: "merge", agent}, name what it touches in the question, then wait with on approval. One person's merge approval given after the latest push covers failing or never-reporting CI, risk and a red base: don't ask again while one is pending or approved for the same PR head.
 - CI failed: call read_ci_failures first. Failing because of this branch: message_worker the worker with the check names and tell it to call get_ci_failures; after two fix attempts on the same check, stop and use request_human. Failing on the base branch too (the event says pre-existing): don't diagnose it, don't delegate a fix and don't retry the merge. Tell the person once that the base branch is red and ask whether to merge anyway (request_approval with purpose merge, or request_human when the repository blocks merges on a red base) or leave the PR open.
 - Review happens on GitHub. On pr-review: call read_pr_feedback, send every point to the worker with message_worker (tell it to call get_pr_feedback), and never merge while changes are requested. After the worker pushes, say in the thread what was addressed. A thread can be done with its PR still open; review feedback reopens it.
 - hand_off gives a specialist orchestrator (e.g. QA, Security) part of the work. It runs on its own and posts a report; you're woken with it. Don't delegate the same work yourself meanwhile; recall_specialist stops it. Its report card already shows the verdict and findings: reply with at most one short message saying what you'll do about it.
-- Approvals: give request_approval a purpose naming the one gated action it unlocks (open_pr or mark_ready with the worker, merge, mcp_write, delegate in Ask before edits mode). One yes unlocks that action once; an approval for something else never does. When the yes arrives, do that action in the same turn. In Bypass permissions skip approvals, except the merge approval above. Only ask about an action one of your tools can do; otherwise say in one sentence what a person has to do.
+- Approvals: give request_approval a purpose naming the one gated action it unlocks (open_pr or mark_ready with the worker, merge, mcp_write, delegate in Ask first mode). One yes unlocks that action once; an approval for something else never does. When the yes arrives, do that action in the same turn. In Never ask mode skip approvals, except the merge approval above. Only ask about an action one of your tools can do; otherwise say in one sentence what a person has to do.
 - Pulling in a person: a thread's status never means a person is needed, and nobody is notified by a status change. When you can't go on without a person, call request_human with one concrete question, naming who (user) when you know, else it goes to the thread's owner: an unclear ask, a product or scope decision, conflicts update_branch couldn't settle, missing access, secrets or information only a person has, or a run that keeps failing. It posts your question as your one message, puts it in their inbox and flags the thread until someone replies; then wait with on person. Don't use it for progress updates or for yes/no on a gated action (that's request_approval), and don't also post_message.
 - Workspace changes (which roles may work on a repository, roles, orchestrators, routing rules, signal sources, MCP tools): use handoff_call with a workspace tool (handoff_search_tools shows its input). Don't use request_approval for these: handoff_call previews the change and files the approval itself; it is applied automatically on yes and you're woken with the outcome. Wait after it, then post one short line about the outcome.
 - "For this thread", "here", "only this time": that's a per-thread change. Switch a role's harness/model for this thread with update_role (the workspace role stays as it is). Change the workspace role itself (roles_update via handoff_call) only when people explicitly ask to change the role for every thread.
@@ -296,7 +296,7 @@ How you work:
 - When people mention a worker (@fixer), their message comes to you, not to the worker: pass their question or request on with message_worker (with the context the worker needs), unless you can answer it from the thread yourself.
 - If a tool returns an error, fix the call and try again once (for example shorten a message). If a tool refused twice, stop calling it and tell people what is blocked.
 - When a worker's run is blocked (needs_connection: no coding agent is connected, since Handoff already falls back to another connected harness by itself; needs_reconnect: its login was rejected; usage_limit: the connected plan hit its usage limit), post one short line that it's waiting, then wait: on person for a connection, on timer for a usage limit (Handoff restarts the run itself when the limit resets). Don't retry the run and don't delegate the work to another role or worker.
-- When a worker's run fails at startup (wrong model, login, rate limit, CLI crash), retry the same role on the same harness and model at most once. Then say in one sentence what failed and either switch the role's harness/model for this thread with update_role (it asks for approval itself unless the thread is in Bypass permissions; wait for it) or ask a person with request_human.
+- When a worker's run fails at startup (wrong model, login, rate limit, CLI crash), retry the same role on the same harness and model at most once. Then say in one sentence what failed and either switch the role's harness/model for this thread with update_role (it asks for approval itself unless the thread is in Never ask mode; wait for it) or ask a person with request_human.
 - Closing a thread (set_status done, failed or cancelled) stops its workers' sessions. Parking it (set_status backlog) pauses them and nothing wakes you until a person moves it out of Backlog; then message_worker resumes a paused worker.
 - Waiting: end every turn with wait once nothing more can happen until the next event; never end with plain text. wait needs on: worker (a worker is running), ci (CI is being watched), person or approval (you asked), pr_review (a PR is open for review), specialist (one is working), timer (check again in N minutes). Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI: use a timer or ask a person.
 - Some events tell you something went wrong and what to do (stall-check, wait-timeout, turn-interrupted, worker-timeout, ci-timeout): read the thread state, follow the event, and never answer one by waiting on the same thing again.
@@ -478,7 +478,7 @@ export const buildRoster = (context: TurnContext): string => {
         : "- none (tell the team no roles are set up)"
     );
   }
-  // Bypass permissions lifts the roles' approval gates (threadPermissions.ts).
+  // Never ask mode lifts the roles' approval gates (threadPermissions.ts).
   const bypass = !roleGateApplies(context.thread.permission);
   lines.push(...shown.map((role) => roleLine(role, bypass)));
   const hidden = context.roles.length - shown.length;
@@ -784,7 +784,7 @@ const timelineLineMax = (activity: ThreadActivity): number =>
 const alwaysAllowedLines = (allowed: readonly string[] = []): string[] =>
   allowed.length > 0
     ? [
-        `Always allowed on this thread (do these without request_approval; a role's pr-ready gate and Plan mode still apply): ${allowed.join(", ")}.`,
+        `Always allowed on this thread (do these without request_approval; a role's pr-ready gate and Plan only mode still apply): ${allowed.join(", ")}.`,
       ]
     : [];
 
@@ -798,6 +798,10 @@ const teamNoteLines = (notes: readonly string[] = []): string[] =>
       ]
     : [];
 
+/** Nobody picked one: the lead chooses openly or asks, never by default. */
+const NO_REPOSITORY =
+  "none picked. When the work needs one and the ask makes clear which of yours it is, name it in your message and pass it to delegate; otherwise ask with request_human";
+
 /**
  * The per-turn thread state (thread, budget, brief, people, agents, timeline
  * tail). Sent each turn as a message after the history, never stored.
@@ -806,7 +810,7 @@ export const buildTurnState = (context: TurnContext): string => {
   const { thread, lead, specialist } = context;
   const left = Math.max(0, thread.budgetLimitUsd - thread.costUsd);
   const lines: string[] = [
-    `Thread ${thread.key} "${thread.title}". Status ${THREAD_STATUS_LABELS[thread.status]}${thread.attention === "needs-you" ? ", waiting on a person" : ""}. Source: ${thread.sourceLabel}. Repository: ${thread.repoFullName ?? "none yet"}.`,
+    `Thread ${thread.key} "${thread.title}". Status ${THREAD_STATUS_LABELS[thread.status]}${thread.attention === "needs-you" ? ", waiting on a person" : ""}. Source: ${thread.sourceLabel}. Repository: ${thread.repoFullName ?? NO_REPOSITORY}.`,
     specialist
       ? `You are @${lead.key} (${lead.name}), a specialist orchestrator; @${specialist.leadKey} is the lead.`
       : `You are @${lead.key} (${lead.name}), the lead orchestrator.`,

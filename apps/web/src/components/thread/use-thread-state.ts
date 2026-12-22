@@ -14,7 +14,6 @@ import type {
   Activity,
   AgentParticipant,
   ApprovalActivity,
-  ApprovalAnswer,
   HumanParticipant,
   Participant,
   PullRequestActivity,
@@ -142,7 +141,6 @@ const useThreadWrites = (
   parked: boolean
 ) => {
   const send = useMutation(api.threads.sendMessage);
-  const resolve = useMutation(api.threads.resolveApproval);
   const setThreadStatus = useMutation(api.threads.setStatus);
   const addLinkMutation = useMutation(api.threads.addLink);
   const removeLink = useMutation(api.threads.removeLink);
@@ -186,17 +184,6 @@ const useThreadWrites = (
       }
     },
     [parked, send, threadId]
-  );
-  const resolveApproval = useCallback(
-    (id: string, state: ApprovalAnswer) => {
-      resolve({
-        activityId: id as Id<"threadActivities">,
-        approve: state === "approved",
-      }).catch((error: unknown) =>
-        reportError(error, "Couldn't answer the approval. Try again.")
-      );
-    },
-    [resolve]
   );
   const setStatus = useCallback(
     (status: ThreadStatus) => {
@@ -338,7 +325,6 @@ const useThreadWrites = (
     handBack,
     linkToThread,
     postMessage,
-    resolveApproval,
     restoreThreadLink,
     resumeSession,
     setPermissionMode,

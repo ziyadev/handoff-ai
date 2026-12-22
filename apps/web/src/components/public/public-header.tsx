@@ -32,7 +32,7 @@ const HeaderActions = () => {
 };
 
 interface PublicHeaderProps {
-  /** Logo and theme toggle only: no router context is assumed. */
+  /** Logo only: the error page renders outside the Convex provider. */
   minimal?: boolean;
 }
 
@@ -52,7 +52,7 @@ export const PublicHeader = ({ minimal = false }: PublicHeaderProps) => (
         </nav>
       )}
       <div className="ml-auto flex items-center gap-1.5">
-        {minimal ? <ThemeToggle /> : <HeaderActions />}
+        {minimal ? null : <HeaderActions />}
       </div>
     </div>
   </header>

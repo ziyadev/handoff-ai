@@ -4,7 +4,7 @@ import { PublicHeader } from "#/components/public/public-header.tsx";
 
 interface PublicShellProps {
   children: ReactNode;
-  /** Logo-only header and no auth buttons (error page: no router context guaranteed). */
+  /** Logo-only header (the error page renders outside the Convex provider). */
   minimal?: boolean;
 }
 

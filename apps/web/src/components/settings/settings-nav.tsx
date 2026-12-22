@@ -89,22 +89,11 @@ export const settingsTitle = (pathname: string) =>
 /** Same alert the main sidebar's Settings row shows: a dead Claude login. */
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
-/** Connections' own detail pages: opening one keeps Connections selected. */
-const CONNECTION_PAGES = new Set<string>([
-  CONNECTIONS_PATH,
-  "/settings/harnesses",
-  "/settings/mcps",
-  "/settings/repositories",
-]);
-
-const isActive = (to: SettingsPath, pathname: string) =>
-  to === CONNECTIONS_PATH ? CONNECTION_PAGES.has(pathname) : pathname === to;
-
 // Same row recipe as the main sidebar (ui/sidebar.tsx `SidebarMenuButton`):
 // 30px tall, 16px icon, 9px gap, 13.5px/450 label, raised chip when active.
 const NavEntry = ({ item }: { item: SettingsNavItem }) => {
   const { pathname } = useLocation();
-  const active = isActive(item.to, pathname);
+  const active = pathname === item.to;
   const counts = useNavCounts();
   const isConnections = item.to === CONNECTIONS_PATH;
   const alert = isConnections && counts?.needsReconnect === true;

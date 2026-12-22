@@ -31,6 +31,7 @@ const ROLES: Record<string, string> = {
     permissionsFromCapabilities(["thread:create", "thread:handoff"])
   ),
 };
+let members: Record<string, string | undefined> = {}; // reset in beforeEach
 const MEMBERS: Record<string, string | undefined> = {
   [ADMIN]: "admin",
   [MEMBER]: "member",
@@ -42,7 +43,7 @@ const dynamicRoles = (role: string) => [
 /** The signed-in member and their active workspace. */
 let viewer = { organizationId: ORG, userId: ADMIN };
 const active = () => {
-  const role = MEMBERS[viewer.userId] ?? "member";
+  const role = members[viewer.userId] ?? "member";
   return {
     userId: viewer.userId,
     access: { organization: { id: viewer.organizationId } },
@@ -78,8 +79,15 @@ const merge = await import("../convex/orchestratorMerge");
 const { secretsWithheld } = await import("../convex/repoSecretScope");
 const { runTool, newTurnState } = await import("../convex/orchestratorTools");
 const { buildTurnState } = await import("../convex/orchestratorPrompt");
-const { autoApproved, autoApproveEligible, mcpWriteAutoApproved } =
-  await import("../convex/threadPermissions");
+const {
+  alwaysAllowableTool,
+  autoApproved,
+  autoApproveEligible,
+  mcpWriteAutoApproved,
+} = await import("../convex/threadPermissions");
+const { mcpToolName } = await import("../convex/mcpGrants");
+const { deleteMemberTeamData } = await import("../convex/teamCleanup");
+const { updateOrchestrator } = await import("../convex/orchestrators");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -91,6 +99,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 
 let db: FakeDb;
 let ctx: Record<string, unknown>;
+let jobs: { args: unknown; name: string }[];
 let threadId: string;
 let leadId: string;
 let repoId: string;
@@ -116,7 +125,7 @@ const route = (ref: unknown, args: Record<string, unknown>) => {
     return Promise.resolve({ ok: true, retryAfter: 0 });
   }
   if (typeof args.userId === "string") {
-    const role = MEMBERS[args.userId];
+    const role = members[args.userId];
     return Promise.resolve(
       role && args.organizationId === ORG
         ? { role, dynamicRoles: dynamicRoles(role) }
@@ -124,15 +133,17 @@ const route = (ref: unknown, args: Record<string, unknown>) => {
     );
   }
   return Promise.resolve(
-    Object.entries(MEMBERS).map(([userId, role], index) => ({
-      memberId: `m_${userId}`,
-      userId,
-      role,
-      createdAt: index,
-      name: userId === ADMIN ? "Ada" : "Max",
-      email: `${userId}@acme.test`,
-      image: null,
-    }))
+    Object.entries(members)
+      .filter(([, role]) => role !== undefined)
+      .map(([userId, role], index) => ({
+        memberId: `m_${userId}`,
+        userId,
+        role,
+        createdAt: index,
+        name: userId === ADMIN ? "Ada" : "Max",
+        email: `${userId}@acme.test`,
+        image: null,
+      }))
   );
 };
 
@@ -204,12 +215,17 @@ const INELIGIBLE: [string, ApprovalPurpose | undefined][] = [
 beforeEach(async () => {
   db = new FakeDb();
   viewer = { organizationId: ORG, userId: ADMIN };
+  members = { ...MEMBERS };
+  jobs = [];
   ctx = {
     db,
     runQuery: route,
     runMutation: route,
     scheduler: {
-      runAfter: () => Promise.resolve("job"),
+      runAfter: (_delay: number, ref: unknown, args: unknown) => {
+        jobs.push({ name: nameOfRef(ref), args });
+        return Promise.resolve("job");
+      },
       runAt: () => Promise.resolve("job"),
       cancel: () => Promise.resolve(),
     },
@@ -299,21 +315,47 @@ describe("eligibility", () => {
     }
     for (const [name, purpose] of INELIGIBLE) {
       expect([name, autoApproveEligible(purpose)]).toEqual([name, false]);
-      expect(autoApproved({ autoApprove: EVERY_KIND }, purpose)).toBe(false);
+      expect(autoApproved(EVERY_KIND, purpose)).toBe(false);
     }
   });
 
   test("MCP writes match one exact server and tool", () => {
-    const allowed = { autoApprove: EVERY_KIND };
-    expect(mcpWriteAutoApproved(allowed, LINEAR)).toBe(true);
+    expect(mcpWriteAutoApproved(EVERY_KIND, LINEAR)).toBe(true);
     for (const target of [
-      { ...LINEAR, bridgedName: "mcp__sentry__create_issue" },
-      { ...LINEAR, bridgedName: "mcp__linear__create_issue_label" },
-      // A clipped bridged name can't hide what the tool does.
+      { ...LINEAR, integrationId: "sentry" },
+      { ...LINEAR, name: "update_issue" },
       { ...LINEAR, name: "create_issue_and_merge" },
       MERGE_TOOL,
     ]) {
-      expect(mcpWriteAutoApproved(allowed, target)).toBe(false);
+      expect(mcpWriteAutoApproved(EVERY_KIND, target)).toBe(false);
+    }
+  });
+
+  test("only listed ticket, comment and page writes, never GitHub or unknown servers", () => {
+    for (const [server, name] of [
+      ["linear", "save_issue"],
+      ["linear", "create_comment"],
+      ["notion", "notion-create-pages"],
+      ["notion", "notion-update-page"],
+    ] as const) {
+      const bridged = mcpToolName(server, name);
+      expect(alwaysAllowableTool(bridged)).toBe(bridged);
+      expect(alwaysAllowableTool(`${server}/${name}`)).toBe(bridged);
+    }
+    for (const [server, name] of [
+      ["github", "push_files"],
+      ["github", "create_or_update_file"],
+      ["github", "delete_file"],
+      ["github", "actions_run_trigger"],
+      ["github", "pull_request_review_write"],
+      ["github", "create_issue"],
+      ["sentry", "update_issue"],
+      ["custom", "create_issue"],
+      ["vercel", "setenv"],
+      ["linear", "delete_issue"],
+      ["linear", "constructor"],
+    ] as const) {
+      expect(alwaysAllowableTool(mcpToolName(server, name))).toBeUndefined();
     }
   });
 });
@@ -393,21 +435,40 @@ describe("resolveApproval with always", () => {
     );
   });
 
-  test("the same rule is kept once and the list is capped", async () => {
+  test("the same rule is kept once", async () => {
     await always(await ask({ kind: "delegate" }));
     await always(await ask({ kind: "delegate" }));
     expect(rules()).toHaveLength(1);
+  });
+
+  test("a long clipped or differently named tool can still be asked for", async () => {
+    const long = `create_${"very_".repeat(14)}long_issue`;
+    const args = {
+      threadId,
+      bridgedName: mcpToolName("linear", long),
+      integrationId: "linear",
+      name: long,
+    };
     await db.patch("threads", threadId, {
-      autoApprove: Array.from({ length: 20 }, (_, index) => ({
-        kind: "mcp_write",
-        tool: `mcp__linear__tool_${index}`,
-        byUserId: ADMIN,
-        at: 1,
-      })),
+      autoApprove: [
+        { kind: "mcp_write", tool: args.bridgedName, byUserId: ADMIN, at: 1 },
+      ],
     });
-    await expect(always(await ask({ kind: "delegate" }))).rejects.toThrow(
-      "At most 20"
-    );
+    // The gate asks, so the ask must be accepted, not refused as allowed.
+    expect(await run(mcp.writeGate, args)).not.toHaveProperty("alwaysAllowed");
+    await run(threadOps.requestApproval, {
+      threadId,
+      question: "Create it?",
+      detail: "",
+      purpose: { kind: "mcp_write", tool: args.bridgedName },
+    });
+    const [card] = activities("approval");
+    await expect(always(card?._id ?? "")).rejects.toThrow("every time");
+  });
+
+  test("an ask naming the tool as server/tool is stored under its one name", async () => {
+    await always(await ask({ kind: "mcp_write", tool: "linear/create_issue" }));
+    expect(rules()).toMatchObject([{ tool: LINEAR.bridgedName }]);
   });
 
   test("a role's pr-ready gate still asks, so it can't be allowed for good", async () => {
@@ -458,7 +519,7 @@ describe("gates with every kind allowed", () => {
     });
   });
 
-  test("Plan mode still refuses", async () => {
+  test("Plan only mode still refuses", async () => {
     await setMode("plan");
     expect(
       await run(context.delegateGate, { threadId, role: "fixer" })
@@ -504,6 +565,117 @@ describe("gates with every kind allowed", () => {
       "thread_revoke_always_allow",
       "thread_revoke_always_allow",
     ]);
+  });
+});
+
+describe("rules that stop counting", () => {
+  /** Runs the scheduled clear jobs, follow-up pages included. */
+  const clear = async () => {
+    for (let job = jobs.shift(); job; job = jobs.shift()) {
+      if (job.name === "threads:clearAutoApprove") {
+        // biome-ignore lint/performance/noAwaitInLoops: pages in order.
+        await run(threads.clearAutoApprove, job.args);
+      }
+    }
+  };
+  const later = Date.now() + 60_000;
+  const newThread = (extra: Record<string, unknown>) => {
+    const { _id, _creationTime, ...base } = thread();
+    return db.insert("threads", { ...base, autoApprove: EVERY_KIND, ...extra });
+  };
+  const rulesOf = async (id: string) =>
+    ((await db.get("threads", id))?.autoApprove ?? []) as AutoApproveRule[];
+
+  beforeEach(() => db.patch("threads", threadId, { autoApprove: EVERY_KIND }));
+
+  test.each([["member"], ["removed"]])(
+    "every gate asks again once the giver is %s",
+    async (role) => {
+      members[ADMIN] = role === "removed" ? undefined : role;
+      expect(
+        await run(context.delegateGate, { threadId, role: "fixer" })
+      ).toMatchObject({ approved: false });
+      for (const forReady of [false, true]) {
+        expect(
+          // biome-ignore lint/performance/noAwaitInLoops: two gates.
+          await run(context.pullRequestGate, {
+            threadId,
+            agentKey: "fixer",
+            forReady,
+          })
+        ).toMatchObject({ approved: false });
+      }
+      expect(
+        await run(mcp.writeGate, { threadId, ...LINEAR })
+      ).not.toHaveProperty("alwaysAllowed");
+      expect(
+        await run(context.load, { threadId, now: Date.now() })
+      ).toMatchObject({ context: { thread: { alwaysAllowed: [] } } });
+      // So the ask goes through.
+      await run(threadOps.requestApproval, {
+        threadId,
+        question: "Start?",
+        detail: "",
+        purpose: { kind: "delegate" },
+      });
+      expect(activities("approval")).toHaveLength(1);
+    }
+  );
+
+  test("another manager's yes replaces rules no longer in force", async () => {
+    members[ADMIN] = "member";
+    members[MEMBER] = "admin";
+    viewer.userId = MEMBER;
+    await always(await ask({ kind: "delegate" }));
+    expect(rules()).toMatchObject([{ kind: "delegate", byUserId: MEMBER }]);
+  });
+
+  test("removing a member purges what they allowed, page by page", async () => {
+    const others: string[] = [];
+    for (let index = 0; index < 120; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: in order.
+      others.push(await newThread({ number: 100 + index, status: "done" }));
+    }
+    const mixed = await newThread({
+      number: 300,
+      autoApprove: [
+        { kind: "delegate", byUserId: ADMIN, at: 1 },
+        { kind: "open_pr", byUserId: MEMBER, at: 1 },
+        { kind: "mark_ready", byUserId: ADMIN, at: later },
+      ],
+    });
+    const foreign = await newThread({ organizationId: "org_2" });
+    await deleteMemberTeamData(ctx as never, ORG, ADMIN);
+    await clear();
+    expect(rules()).toEqual([]);
+    expect(await rulesOf(others.at(-1) ?? "")).toEqual([]);
+    // Someone else's, and one given after they rejoined, stay.
+    expect((await rulesOf(mixed)).map((rule) => rule.kind)).toEqual([
+      "open_pr",
+      "mark_ready",
+    ]);
+    expect(await rulesOf(foreign)).toHaveLength(EVERY_KIND.length);
+  });
+
+  test("a stricter lead default clears its followers; a looser one doesn't", async () => {
+    const setDefault = async (defaultPermissionMode: PermissionMode) => {
+      await updateOrchestrator(
+        ctx as never,
+        { organizationId: ORG, userId: ADMIN } as never,
+        (await db.get("orchestrators", leadId)) as never,
+        null,
+        { defaultPermissionMode }
+      );
+      await clear();
+    };
+    const pinned = await newThread({ number: 13, permissionMode: "default" });
+    await db.patch("orchestrators", leadId, { revision: 1 });
+    await setDefault("acceptEdits");
+    expect(rules()).toHaveLength(EVERY_KIND.length);
+    await setDefault("default");
+    expect(thread().autoApprove).toBeUndefined();
+    expect(activities("event").at(-1)?.text).toContain("asks again");
+    expect(await rulesOf(pinned)).toHaveLength(EVERY_KIND.length);
   });
 });
 
@@ -604,6 +776,16 @@ describe("team notes", () => {
     await expect(run(memory.add, { text: "x".repeat(301) })).rejects.toThrow(
       "1-300"
     );
+  });
+
+  test("invisible characters are dropped, and a note of only those is refused", async () => {
+    await run(memory.add, {
+      text: "Ship\u200B it\u202E on\u0007 Tue\u2028sday\u{E0041}\uFE0F\u3164",
+    });
+    expect(db.rows("orchestratorNotes")[0]?.text).toBe("Ship it on Tue sday");
+    await expect(
+      run(memory.add, { text: "\u200B\u{E0041} \u2060" })
+    ).rejects.toThrow("1-300");
   });
 
   test("scoped by orchestrator and repository, newest 20, archived ones gone", async () => {

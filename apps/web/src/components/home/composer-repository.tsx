@@ -1,6 +1,7 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import { useQuery } from "@tanstack/react-query";
+import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { useConnectGithub } from "#/components/connections/use-connect-github.tsx";
@@ -16,6 +17,8 @@ import { useCan } from "#/lib/workspace.ts";
 
 /** Picker value for "let Handoff pick a repository". */
 export const AUTO_REPO = "";
+/** Matches no option, so the chip shows its empty label. */
+const NOTHING_PICKED = "__none__";
 /** Picker glyph size (matches the orchestrator avatars). */
 const ICON_SIZE = 16;
 
@@ -49,6 +52,8 @@ interface RepositoryChipProps {
   repositories: readonly Repository[] | undefined;
   /** The composer's text, kept while the user is at GitHub. */
   text: string;
+  /** The link's repository isn't connected: nothing is picked for them. */
+  unset: boolean;
   value: string;
 }
 
@@ -57,6 +62,7 @@ export const RepositoryChip = ({
   onChange,
   repositories,
   text,
+  unset,
   value,
 }: RepositoryChipProps) => {
   const canConnect = useCan("integration:manage");
@@ -74,12 +80,12 @@ export const RepositoryChip = ({
   if (repositories.length > 0) {
     return (
       <EntityPicker
-        emptyLabel="Let Handoff pick"
+        emptyLabel="No repo yet"
         groups={groups}
         label="Repository"
         onChange={onChange}
         searchPlaceholder="Search repositories…"
-        value={value}
+        value={unset ? NOTHING_PICKED : value}
       />
     );
   }
@@ -103,26 +109,43 @@ export const RepositoryChip = ({
   );
 };
 
+type LinkedRepository = FunctionReturnType<typeof api.repositories.resolveUrl>;
+
 /** What a pasted GitHub URL points at in this workspace. */
-export const useLinkedRepository = (url: string | undefined) => {
-  const { data } = useQuery(
+export const useLinkedRepository = (
+  url: string | undefined
+): { checking: boolean; linked: LinkedRepository | undefined } => {
+  const { data, isPending } = useQuery(
     convexQuery(api.repositories.resolveUrl, url ? { url } : "skip")
   );
-  return url ? data : undefined;
+  return {
+    checking: url !== undefined && isPending,
+    linked: url ? data : undefined,
+  };
 };
 
 interface ConnectRepositoryNoteProps {
+  /** Sending stopped here: ask what to do about the repository. */
+  asking: "backlog" | "todo" | undefined;
   /** `owner/name` from the pasted URL. */
   fullName: string;
   /** The GitHub App is on that account: the repository only needs picking. */
   installed: boolean;
+  onSendWithout: () => void;
+  sending: boolean;
   text: string;
 }
 
-/** Under the text when a pasted URL's repository isn't connected yet. */
+/**
+ * Under the text when a pasted URL's repository isn't connected yet. Sending
+ * then asks: connect it, or go on without a repository.
+ */
 export const ConnectRepositoryNote = ({
+  asking,
   fullName,
   installed,
+  onSendWithout,
+  sending,
   text,
 }: ConnectRepositoryNoteProps) => {
   const canConnect = useCan("integration:manage");
@@ -131,24 +154,38 @@ export const ConnectRepositoryNote = ({
     beforeLeave: keepText,
     installed,
   });
+  const next = canConnect
+    ? "Connect it, or send without a repo?"
+    : "Ask an admin to connect it, or send without a repo.";
   return (
-    <div className="animate-rise-in flex min-w-0 items-center gap-2 px-3.5 pb-1.5 text-sm">
+    <div className="animate-rise-in flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3.5 pb-1.5 text-sm">
+      <p
+        className="text-fg-2 w-full [overflow-wrap:anywhere]"
+        role={asking ? "alert" : undefined}
+      >
+        {fullName} isn't connected.{asking ? ` ${next}` : null}
+      </p>
       {canConnect ? (
         <Button
-          className="max-w-full min-w-0"
-          disabled={pending}
+          disabled={pending || sending}
           onClick={connect}
+          size="sm"
+          variant={asking ? "default" : "secondary"}
+        >
+          <IntegrationIcon name="github" size={14} />
+          Connect it
+        </Button>
+      ) : null}
+      {asking ? (
+        <Button
+          disabled={sending}
+          onClick={onSendWithout}
           size="sm"
           variant="secondary"
         >
-          <IntegrationIcon name="github" size={14} />
-          <span className="truncate">Connect {fullName}</span>
+          {asking === "backlog" ? "Save without a repo" : "Send without a repo"}
         </Button>
-      ) : (
-        <p className="text-fg-3 [overflow-wrap:anywhere]">
-          {fullName} isn't connected. Ask an admin to connect it.
-        </p>
-      )}
+      ) : null}
       {dialog}
     </div>
   );

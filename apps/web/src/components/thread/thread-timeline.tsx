@@ -57,7 +57,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 import type {
   Activity,
   AgentParticipant,
-  ApprovalAnswer,
   DelegationActivity,
   EventActivity,
   EventKind,
@@ -527,7 +526,6 @@ interface TimelineActions {
    * when recalling a hand-off isn't available.
    */
   onRecall?: (orchestratorId: string) => void;
-  onResolveApproval: (id: string, state: ApprovalAnswer) => void;
 }
 
 interface TimelineItemProps extends TimelineActions {
@@ -556,7 +554,6 @@ const TimelineItem = memo(
     item,
     onOpenSession,
     onRecall,
-    onResolveApproval,
     planCard,
     reportedAt,
     reviewed = false,
@@ -597,7 +594,6 @@ const TimelineItem = memo(
               <ApprovalCard
                 approval={item}
                 author={byId.get(item.authorId)}
-                onResolve={onResolveApproval}
                 resolver={
                   item.resolvedBy ? byId.get(item.resolvedBy) : undefined
                 }

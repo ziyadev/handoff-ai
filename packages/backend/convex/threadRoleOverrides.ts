@@ -141,9 +141,27 @@ export const resolveRoleRun = (
 };
 
 /**
- * Sets (or, when it equals the role's own harness and model, removes) the
- * thread's override for a role. Returns what the role now runs in the
- * thread. Callers post any timeline event and check access.
+ * What a role runs in the thread after a change: `current` is what it runs
+ * there now (roleRunFor). Going back to the role's own harness from another
+ * one brings the role's own model with it.
+ */
+export const nextRoleRun = (
+  role: Pick<Doc<"agentRoles">, "harnessId" | "modelId">,
+  current: { harnessId: string; modelId: string },
+  wanted: { harnessId?: string; modelId?: string }
+): { harnessId: string; modelId: string } => {
+  const backToOwn =
+    wanted.harnessId?.trim() === role.harnessId &&
+    current.harnessId !== role.harnessId;
+  return resolveRoleRun(backToOwn ? role : current, wanted);
+};
+
+/**
+ * Sets the thread's override for a role. Returns what the role now runs in
+ * the thread. A harness asked for by name is always stored, also the role's
+ * own: it pins the role to that vendor, so no fallback moves it. Only
+ * `clearThreadRoleOverride` takes an override away. Callers post any
+ * timeline event and check access.
  */
 export const setThreadRoleOverride = async (
   ctx: MutationCtx,
@@ -157,17 +175,17 @@ export const setThreadRoleOverride = async (
 ): Promise<RoleRun & { changed: boolean }> => {
   const { role, thread } = input;
   const existing = await threadRoleOverride(ctx, thread._id, role._id);
-  const current = existing ?? role;
   // Resolved against what runs now, so a model alone fits a stand-in harness.
-  const next = resolveRoleRun(await roleRunFor(ctx, thread._id, role), input);
+  const current = await roleRunFor(ctx, thread._id, role);
+  const next = nextRoleRun(role, current, input);
+  const pins = Boolean(input.harnessId?.trim());
   const changed =
-    next.harnessId !== current.harnessId || next.modelId !== current.modelId;
+    next.harnessId !== current.harnessId ||
+    next.modelId !== current.modelId ||
+    (pins && !existing);
   const matchesRole =
     next.harnessId === role.harnessId && next.modelId === role.modelId;
-  if (matchesRole) {
-    if (existing) {
-      await ctx.db.delete("threadRoleOverrides", existing._id);
-    }
+  if (matchesRole && !(pins || existing)) {
     return { ...next, overridden: false, changed };
   }
   if (!isLiveHarnessId(next.harnessId)) {

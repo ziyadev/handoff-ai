@@ -135,7 +135,7 @@ describe("lead prompt rules", () => {
         "never merge while changes are requested",
         "never call merge_pull_request in the same turn as mark_pr_ready",
         'request_approval with purpose {kind: "merge", agent}',
-        "Bypass permissions included",
+        "Never ask mode included",
         "If a tool refused twice, stop calling it",
         "Handoff restarts the run itself when the limit resets",
         "Nothing wakes you for a sandbox rebuild, another thread or the base branch's CI",

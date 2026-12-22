@@ -177,6 +177,29 @@ describe("roleRunFor", () => {
     });
     expect((await resolve()).fallbackFrom).toBeUndefined();
   });
+
+  test("a role pinned to its own harness doesn't fall back either", async () => {
+    await connect("cursor");
+    const set = (wanted: { harnessId?: string; modelId?: string }) =>
+      setThreadRoleOverride({ db } as never, {
+        thread: { _id: THREAD, organizationId: ORG } as never,
+        role: role as never,
+        setByKey: `user:${DANA}`,
+        ...wanted,
+      });
+    // It runs on Cursor now; its own harness brings its own model back.
+    expect(await set({ harnessId: "claude-code" })).toEqual({
+      ...own,
+      overridden: true,
+      changed: true,
+    });
+    expect(await resolve()).toEqual({ ...own, overridden: true });
+    // Changing the model back and forth keeps the pin.
+    await set({ modelId: "claude-opus-5-5" });
+    await set({ modelId: own.modelId });
+    expect(await resolve()).toEqual({ ...own, overridden: true });
+    expect(db.rows("threadRoleOverrides")).toHaveLength(1);
+  });
 });
 
 interface Status {

@@ -289,7 +289,7 @@ export const inboxDetailValidator = v.union(
       v.literal("denied"),
       v.literal("superseded")
     ),
-    /** `bypass`: withdrawn because approvals were turned off (Bypass permissions). */
+    /** `bypass`: withdrawn because approvals were turned off (Never ask mode). */
     supersededReason: v.optional(v.literal("bypass")),
     resolvedByName: v.optional(v.string()),
     resolvedAt: v.optional(v.number()),

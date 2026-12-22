@@ -93,6 +93,9 @@ const PLACEHOLDER =
   "What should get done? Paste a GitHub link to pick the repo";
 const EMPTY_ORCHESTRATORS: OrchestratorView[] = [];
 
+const fullNameOf = (repo: { name: string; owner: string }): string =>
+  `${repo.owner}/${repo.name}`;
+
 /** The orchestrators that take new threads: the lead and open specialists. */
 const useTargets = () => {
   const { orchestrators, isPending } = useOrchestrators();
@@ -134,22 +137,27 @@ const usePreset = (
 
 /**
  * The repository a new thread runs on: the one picked by hand, else the one a
- * pasted GitHub link names, else the workspace's default.
+ * pasted GitHub link names, else the workspace's default. While a link names
+ * one that isn't connected (`missing`) there is none: sending asks first.
  */
 const useRepositoryChoice = (text: string) => {
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const defaultId = useSetupStatus()?.defaultRepositoryId;
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState<string | undefined>();
   const [pastedUrl, setPastedUrl] = useState<string>();
   const url = pastedUrl && text.includes(pastedUrl) ? pastedUrl : undefined;
-  const linked = useLinkedRepository(url);
+  const { checking, linked } = useLinkedRepository(url);
   const linkedId =
     linked?.status === "connected" ? linked.repositoryId : undefined;
   // `null`: this viewer has no workspace, so there is nothing to pick from.
   const repositories: readonly Repository[] | undefined =
     overview === null ? [] : overview?.repositories;
   // An explicit "Let Handoff pick" (AUTO_REPO) counts as a pick too.
-  const wanted = [picked, linkedId, defaultId].find(
+  const missing =
+    picked === undefined && linked?.status === "not_connected"
+      ? linked
+      : undefined;
+  const wanted = [picked, linkedId, missing ? undefined : defaultId].find(
     (id) => typeof id === "string"
   );
   const known = repositories?.find((repo) => repo._id === wanted);
@@ -167,7 +175,9 @@ const useRepositoryChoice = (text: string) => {
     setPastedUrl(undefined);
   }, []);
   return {
-    missing: linked?.status === "not_connected" ? linked : undefined,
+    /** The link is still being looked up: too early to send. */
+    checking: checking && picked === undefined,
+    missing,
     pick: setPicked,
     readPaste,
     repositories,
@@ -176,7 +186,17 @@ const useRepositoryChoice = (text: string) => {
   };
 };
 
+type HandOffStatus = "backlog" | "todo";
+
+/** Sending stopped because this repository (`owner/name`) isn't connected. */
+interface AskedAbout {
+  about: string;
+  status: HandOffStatus;
+}
+
 interface ComposerState {
+  /** Set after trying to send while the link's repository isn't connected. */
+  asking: HandOffStatus | undefined;
   /** Files uploading / uploaded for the new thread's brief. */
   attachments: AttachmentsState;
   /** The lead's default mode (what the thread gets unless one is picked). */
@@ -184,6 +204,7 @@ interface ComposerState {
   extras: ComposerExtras;
   onHandOff: () => void;
   onSaveToBacklog: () => void;
+  onSendWithoutRepository: () => void;
   onWarm: () => void;
   orchestrator: OrchestratorView | undefined;
   orchestrators: readonly OrchestratorView[];
@@ -207,6 +228,7 @@ interface ComposerFormProps extends ComposerState {
 // The hero composer (DESIGN.md 12 Composer): one card with the text and one
 // row: attach, repository, what agents may do, More, send.
 const ComposerForm = ({
+  asking,
   attachments,
   autoFocus,
   className,
@@ -214,6 +236,7 @@ const ComposerForm = ({
   extras,
   onHandOff,
   onSaveToBacklog,
+  onSendWithoutRepository,
   onWarm,
   orchestrator,
   orchestrators,
@@ -230,6 +253,7 @@ const ComposerForm = ({
   const blocked =
     text.trim().length === 0 ||
     sending ||
+    repository.checking ||
     attachments.uploading ||
     attachments.failed;
 
@@ -303,8 +327,11 @@ const ComposerForm = ({
       />
       {repository.missing ? (
         <ConnectRepositoryNote
-          fullName={`${repository.missing.owner}/${repository.missing.name}`}
+          asking={asking}
+          fullName={fullNameOf(repository.missing)}
           installed={repository.missing.installed}
+          onSendWithout={onSendWithoutRepository}
+          sending={sending}
           text={text}
         />
       ) : null}
@@ -314,6 +341,7 @@ const ComposerForm = ({
           onChange={repository.pick}
           repositories={repository.repositories}
           text={text}
+          unset={repository.missing !== undefined}
           value={repository.repositoryId ?? AUTO_REPO}
         />
         <PermissionModePicker
@@ -411,6 +439,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const [ask, setAsk] = useState<AskedAbout | undefined>();
   const [pickedMode, setPickedMode] = useState<PermissionMode>();
   const [extras, setExtras] = useState<ComposerExtras>(NO_EXTRAS);
   // For this thread only: the next one starts with the lead again.
@@ -427,13 +456,16 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
     []
   );
 
-  // Back from connecting GitHub: the text that was here when they left.
+  // Back from connecting GitHub: the text that was here when they left, and
+  // the link in it picks its repository again.
+  const { missing, readPaste } = repository;
   useEffect(() => {
     const draft = takeComposerDraft();
     if (draft) {
       setText((current) => current || draft);
+      readPaste(draft);
     }
-  }, []);
+  }, [readPaste]);
 
   const focus = useCallback(() => {
     if (window.matchMedia(PHONE_QUERY).matches) {
@@ -453,13 +485,21 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   }, [router]);
 
   // On failure everything stays, so nothing is lost.
-  const handOff = async (status: "backlog" | "todo") => {
+  const handOff = async (
+    status: HandOffStatus,
+    { withoutRepository = false } = {}
+  ) => {
     if (
       !text.trim() ||
       sendingRef.current ||
+      repository.checking ||
       attachments.uploading ||
       attachments.failed
     ) {
+      return;
+    }
+    if (missing && !withoutRepository) {
+      setAsk({ about: fullNameOf(missing), status });
       return;
     }
     sendingRef.current = true;
@@ -472,7 +512,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
           extras,
           orchestratorId: orchestrator?._id,
           permissionMode: pickedMode,
-          repositoryId: repository.repositoryId,
+          repositoryId: withoutRepository ? null : repository.repositoryId,
           status,
         })
       );
@@ -503,6 +543,7 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
     setExtras(NO_EXTRAS);
     setPickedMode(undefined);
     setOrchestratorId(undefined);
+    setAsk(undefined);
     repository.reset();
     attachments.clear();
     setSheetOpen(false);
@@ -513,6 +554,17 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   };
   const onSaveToBacklog = () => {
     handOff("backlog").catch(() => undefined);
+  };
+
+  const askedAboutThis =
+    ask !== undefined &&
+    missing !== undefined &&
+    ask.about === fullNameOf(missing);
+  const asking = askedAboutThis ? ask.status : undefined;
+  const onSendWithoutRepository = () => {
+    handOff(asking ?? "todo", { withoutRepository: true }).catch(
+      () => undefined
+    );
   };
 
   // Permissions arrive with the workspace; don't flash the role notice.
@@ -532,11 +584,13 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   }
 
   const state: ComposerState = {
+    asking,
     attachments,
     defaultMode: orchestratorDefaultMode(lead ?? null),
     extras,
     onHandOff,
     onSaveToBacklog,
+    onSendWithoutRepository,
     onWarm,
     orchestrator,
     orchestrators: targets,

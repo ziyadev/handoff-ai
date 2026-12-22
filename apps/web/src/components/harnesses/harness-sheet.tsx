@@ -310,9 +310,11 @@ const canStartConnect = (harness: HarnessWithConnection): boolean => {
 const SheetBody = ({
   connecting: startConnecting,
   harness,
+  onConnected,
 }: {
   connecting: boolean;
   harness: HarnessWithConnection;
+  onConnected: (() => void) | undefined;
 }) => {
   const canManage = useCan("harness:manage");
   const { connection } = harness;
@@ -392,6 +394,7 @@ const SheetBody = ({
           <ConnectFlow
             harness={harness}
             isReconnect={view === "reconnect"}
+            onConnected={onConnected}
             onExit={exit}
           />
         ) : (
@@ -421,6 +424,8 @@ interface HarnessSheetProps {
   /** From `?harness=`; undefined closes the sheet. */
   harnessId: string | undefined;
   onClose: () => void;
+  /** Called once the connect steps connected the agent. */
+  onConnected?: () => void;
 }
 
 /** Right-side detail drawer (DESIGN.md 5.16), full-screen below 640px. */
@@ -428,6 +433,7 @@ export const HarnessSheet = ({
   connecting = false,
   harnessId,
   onClose,
+  onConnected,
 }: HarnessSheetProps) => {
   // Keep rendering the last harness while the sheet animates closed.
   const [shownId, setShownId] = useState(harnessId);
@@ -457,6 +463,7 @@ export const HarnessSheet = ({
             connecting={connecting}
             harness={harness}
             key={harness.id}
+            onConnected={onConnected}
           />
         ) : null}
       </SheetContent>

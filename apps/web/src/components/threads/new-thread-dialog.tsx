@@ -234,7 +234,8 @@ const NewThreadForm = ({
             No repositories yet.{" "}
             <Link
               className="text-brand hover:underline"
-              to="/settings/repositories"
+              hash="github"
+              to="/settings/connections"
             >
               Connect one
             </Link>{" "}

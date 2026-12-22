@@ -181,7 +181,7 @@ export const orchestratorToolSchemas = {
             "merge",
           ])
           .describe(
-            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, delegate = delegating in Ask before edits mode. Workspace changes and update_role ask for their own approval."
+            "The gated action a yes unlocks: open_pr = open_pull_request, mark_ready = mark_pr_ready, merge = merge_pull_request, mcp_write = one MCP write call, delegate = delegating in Ask first mode. Workspace changes and update_role ask for their own approval."
           ),
         agent: z
           .string()
@@ -469,16 +469,16 @@ export const orchestratorToolDescriptions: Record<
   delegate:
     "Give a role work on a repository. If the role's worker is idle it takes the task on its same branch (as a follow-up in its open session, or a new run when the harness or model changed); a new numbered worker only starts while it is busy. Set base to another worker's handle so a reviewer or tester starts from that worker's change. Add continue_branch: true for an editing role that should commit on that worker's branch (same pull request; only while that worker is idle). Reports back when done (you'll be woken). Pass todoIds to tie the task to plan items.",
   update_role:
-    "Run a role on another harness and/or model in THIS thread only (e.g. after a worker failed because its harness rejected the model, or people asked for it here). The workspace role is unchanged. Refused in Plan mode; unless the mode is Bypass permissions it files its own approval with the before/after; call wait, it's applied on yes.",
+    "Run a role on another harness and/or model in THIS thread only (e.g. after a worker failed because its harness rejected the model, or people asked for it here). The workspace role is unchanged. Refused in Plan only mode; unless the mode is Never ask mode it files its own approval with the before/after; call wait, it's applied on yes.",
   message_worker:
     "Send follow-up instructions to a worker's open session (fixes, more detail). Never ask it to push, rebase, amend or touch a PR: Handoff pushes its branch after every turn, and update_branch brings it up to date.",
   stop_worker: "Stop a worker's session.",
   open_pull_request:
-    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan mode; in Bypass permissions it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
+    "Open a GitHub PR (a draft by default) from a worker's already-pushed branch into the default branch. Refused in Plan only mode; in Never ask mode it runs directly with no approval; otherwise it needs an approved request_approval (purpose {kind: open_pr, agent}).",
   mark_pr_ready:
-    "Mark a worker's draft PR ready for review, once CI passed (or the state says no CI is configured) and the role's instructions allow. Don't merge in the same turn: CI runs again on the ready PR, so wait with on ci. Refused in Plan mode; in Bypass permissions it runs directly with no approval and the role's pr-ready gate is lifted; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
+    "Mark a worker's draft PR ready for review, once CI passed (or the state says no CI is configured) and the role's instructions allow. Don't merge in the same turn: CI runs again on the ready PR, so wait with on ci. Refused in Plan only mode; in Never ask mode it runs directly with no approval and the role's pr-ready gate is lifted; otherwise it needs an approved request_approval (purpose {kind: mark_ready, agent}) given after the PR opened.",
   request_approval:
-    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Bypass permissions approvals are off, so act directly, except a merge that needs a person in every mode (the PR touches dependencies, lockfiles, migrations, CI or root config, is large, or the base branch is red): ask with purpose merge.",
+    "Ask the people on the thread a yes/no question and flag the thread as needing them. Set purpose to the gated action it unlocks (open_pr, mark_ready, delegate, mcp_write, merge): each yes unlocks that one action once. Only ask for actions a tool of yours can do. Call wait afterwards. In Never ask mode approvals are off, so act directly, except a merge that needs a person in every mode (the PR touches dependencies, lockfiles, migrations, CI or root config, is large, or the base branch is red): ask with purpose merge.",
   set_status:
     "Change the thread status (done when the ask is answered or merged, failed/cancelled when it can't go on, backlog to park it: its workers are paused and nobody is woken until a person moves it out). A note counts as your one message this turn.",
   hand_off:
@@ -833,7 +833,7 @@ const consume = async (
 /** Says the role's pr-ready gate (team policy) is why it asks. */
 const roleGateNote = (gate: PullRequestGate): string =>
   gate.roleGate
-    ? " (the role's pr-ready gate is team policy outside Bypass permissions)"
+    ? " (the role's pr-ready gate is team policy outside Never ask mode)"
     : "";
 
 const requireHandoff = (scope: ToolScope): HandoffAccess =>
@@ -953,8 +953,8 @@ export const orchestratorToolHandlers: {
     if (needsApproval && !gate.approved) {
       return refuse(
         gate.pendingApproval
-          ? "The thread is in Ask before edits mode and the approval is still pending (people see it above the composer). Call wait, or call request_approval again to re-ask with fresh context."
-          : 'The thread is in Ask before edits mode: call request_approval with your plan first (purpose {kind: "delegate"}), then wait for a yes.'
+          ? "The thread is in Ask first mode and the approval is still pending (people see it above the composer). Call wait, or call request_approval again to re-ask with fresh context."
+          : 'The thread is in Ask first mode: call request_approval with your plan first (purpose {kind: "delegate"}), then wait for a yes.'
       );
     }
     const result = await ctx.runMutation(internal.threadOps.delegate, {

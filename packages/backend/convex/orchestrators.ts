@@ -47,7 +47,10 @@ import {
   ensureTeam,
   SPECIALIST_DEFAULTS,
 } from "./teamSeed";
-import { orchestratorDefaultMode } from "./threadPermissions";
+import {
+  orchestratorDefaultMode,
+  permissionModeRank,
+} from "./threadPermissions";
 
 // Orchestrators of the active workspace: one lead ("Handoff", never archived)
 // plus specialists the lead hands work to. Reads: any member. Writes:
@@ -500,15 +503,33 @@ export const updateOrchestrator = async (
     await reconcileRules(ctx, actor, doc, rules);
   }
   const revision = doc.revision + 1;
+  const oldMode = orchestratorDefaultMode(doc);
+  const tightened =
+    doc.isLead &&
+    fields.defaultPermissionMode !== undefined &&
+    permissionModeRank(fields.defaultPermissionMode) <
+      permissionModeRank(oldMode);
   const turnsBypassOn =
     fields.defaultPermissionMode === "bypassPermissions" &&
-    orchestratorDefaultMode(doc) !== "bypassPermissions";
+    oldMode !== "bypassPermissions";
   await ctx.db.patch("orchestrators", doc._id, {
     ...fields,
     revision,
     updatedBy: actor.userId,
     updatedAt: Date.now(),
   });
+  if (tightened) {
+    // "Always allow" was given under the looser default: ask again.
+    await ctx.scheduler.runAfter(0, internal.threads.clearAutoApprove, {
+      organizationId: actor.organizationId,
+      before: Date.now(),
+      target: {
+        kind: "leadDefault",
+        orchestratorId: doc._id,
+        changedBy: actor.userId,
+      },
+    });
+  }
   if (turnsBypassOn) {
     // Approvals are off on every thread following this default: withdraw
     // their pending asks in batches (threads.withdrawApprovalsForLeadDefault).

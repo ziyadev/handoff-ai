@@ -278,7 +278,7 @@ describe("messageRun worker permission mode", () => {
     expect(mcpPlanFlags).toEqual([true, true, false, false, false]);
   });
 
-  test("a runtime without plan mode never gets a Plan-mode turn (fail closed)", async () => {
+  test("a runtime without plan mode never gets a Plan only turn (fail closed)", async () => {
     runtimeHasPlan = false;
     await message(await seedThread("plan", "acceptEdits"));
     expect(sent).toEqual([]);

@@ -518,7 +518,7 @@ describe("orchestrators and rules", () => {
       throw new Error("expected a preview");
     }
     expect(effectiveApproval(tool, up.preview)).toBe("always-ask");
-    // Seeded lead: Auto-accept edits. Down to Plan mode is a plain approval.
+    // Seeded lead: Edit freely. Down to Plan only mode is a plain approval.
     expect(up.preview.before.defaultPermissionMode).toBe("acceptEdits");
     const down = await call(
       user(ADMIN),

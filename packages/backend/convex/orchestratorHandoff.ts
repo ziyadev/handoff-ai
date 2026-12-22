@@ -32,7 +32,7 @@ import { planModeRefusal } from "./threadPermissions";
 // - handoff_call({ tool, input }) runs one tool through callHandoffTool with
 //   an orchestrator actor. Reads run at once. Writes are previewed on the
 //   server; unless the policy lets them run (none, or `approval` while the
-//   thread's permission mode is Bypass permissions with a `write` grant)
+//   thread's permission mode is Never ask mode with a `write` grant)
 //   they file a
 //   `workspace_change` approval carrying the tool, input and diff. When a
 //   member who holds the tool's capability approves, `applyApproved` applies
@@ -87,7 +87,7 @@ export const handoffCatalog = (grant: HandoffGrant): string => {
     "Workspace tools (call them with handoff_call; handoff_search_tools shows a tool's input schema):",
     ...lines,
     writes
-      ? "Reads run at once. A change is previewed on the server and, unless the thread's permission mode (Bypass permissions) and your grant let it run, files an approval with a before/after diff; it is applied automatically when someone approves and you're woken with the outcome."
+      ? "Reads run at once. A change is previewed on the server and, unless the thread's permission mode (Never ask mode) and your grant let it run, files an approval with a before/after diff; it is applied automatically when someone approves and you're woken with the outcome."
       : "Your Handoff grant is read-only: you can look things up but not change the workspace.",
   ].join("\n");
 };
@@ -198,7 +198,7 @@ export interface HandoffAccess {
   autonomous: boolean;
   grant: HandoffGrant;
   organizationId: string;
-  /** Plan mode: every workspace write is refused. */
+  /** Plan only mode: every workspace write is refused. */
   planMode?: boolean;
   /** The current thread's key ("HND-12"), for thread-scoped tools. */
   threadKey: string;

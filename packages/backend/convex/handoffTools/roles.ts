@@ -18,6 +18,7 @@ import { activeOrchestrators, activeRoles } from "../teamModel";
 import { postEvent } from "../threadCore";
 import {
   clearThreadRoleOverride,
+  nextRoleRun,
   resolveRoleRun,
   roleRunFor,
   setThreadRoleOverride,
@@ -275,7 +276,7 @@ const updateInput = z.object({
     ),
 });
 
-/** Raising a role's per-session budget needs a person even under Bypass permissions. */
+/** Raising a role's per-session budget needs a person even under Never ask mode. */
 const budgetRaised = (preview: ChangePreview): boolean => {
   const { before, after } = preview;
   return (
@@ -449,7 +450,7 @@ const overrideChange = async (
   }
   const next = input.clear
     ? { harnessId: role.harnessId, modelId: role.modelId }
-    : resolveRoleRun(current, {
+    : nextRoleRun(role, current, {
         harnessId: input.harness,
         modelId: input.model,
       });

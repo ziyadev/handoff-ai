@@ -1,4 +1,3 @@
-import { commandToolFor } from "./mcpCommandTools";
 import type { Autonomy } from "./teamModel";
 import type {
   ApprovalPurpose,
@@ -17,34 +16,27 @@ import type {
 // and worker turns get `workerPermissionMode`; nothing else compares modes.
 // Pure module, safe to import from the web app.
 
-/** Labels and descriptions shared by the composer and the orchestrator settings. */
+/** The names and one-line meanings people see, everywhere a mode is shown. */
 export const PERMISSION_MODE_INFO: Record<
   PermissionMode,
-  { description: string; label: string; short: string }
+  { description: string; label: string }
 > = {
   plan: {
-    label: "Plan mode",
-    short: "Plan",
-    description:
-      "Read-only: delegates only to read-only roles, workers run in plan mode. Proposes a plan; no edits, PRs, merges or tool changes.",
+    label: "Plan only",
+    description: "Looks around and writes a plan. Changes nothing.",
   },
   default: {
-    label: "Ask before acting",
-    short: "Ask",
-    description:
-      "Asks a person before delegating any work, opening or merging PRs and changing tools or the workspace.",
+    label: "Ask first",
+    description: "Checks with you before every step that changes something.",
   },
   acceptEdits: {
-    label: "Auto-accept edits",
-    short: "Auto-edit",
+    label: "Edit freely",
     description:
-      "Delegates and lets workers edit on their own; still asks before PRs, merges and tool or workspace changes.",
+      "Edits code on its own. Asks before pull requests, merges and other tools.",
   },
   bypassPermissions: {
-    label: "Bypass permissions",
-    short: "Bypass",
-    description:
-      "Never asks. Delegates, opens and merges PRs (CI must pass) and changes tools without approval, role gates included.",
+    label: "Never ask",
+    description: "Does everything on its own. Merges too, once checks pass.",
   },
 };
 
@@ -191,7 +183,7 @@ const POLICY: Record<PermissionMode, Record<GatedAction, GateDecision>> = {
 /**
  * What the thread's permission says about `action`. The effective mode
  * decides, overridden or the lead's default alike: the composer shows that
- * mode, so Bypass permissions never asks a person.
+ * mode, so Never ask mode never asks a person.
  */
 export const permissionGate = (
   { mode }: ThreadPermission,
@@ -207,7 +199,7 @@ export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
   mode !== "bypassPermissions";
 
 /**
- * Whether people turned approvals off on the thread (Bypass permissions sits
+ * Whether people turned approvals off on the thread (Never ask mode sits
  * on top of every approval rule): request_approval is refused and pending
  * asks are withdrawn, except workspace changes that always ask a person
  * (they file their own approval, purpose `workspace_change`) and the merge
@@ -218,13 +210,34 @@ export const approvalsOff = ({ mode }: ThreadPermission): boolean =>
 
 // ---- Always allow -------------------------------------------------------------------
 
-const BRIDGED_MCP_TOOL =
-  /^mcp__(?<server>[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)__(?<name>[A-Za-z0-9_-]+)$/u;
+/**
+ * The only MCP writes people may allow for good: creating and editing
+ * tickets, comments and pages. Everything else asks every time: other
+ * providers and custom servers, every GitHub write (files, branches,
+ * reviews, workflow runs), and tools added to a server later. These names
+ * are all short enough to be bridged unclipped (mcpGrants.mcpToolName).
+ */
+const LOW_RISK_MCP_WRITES: Readonly<Record<string, readonly string[]>> = {
+  linear: [
+    "create_comment",
+    "create_document",
+    "create_issue",
+    "save_comment",
+    "save_issue",
+    "update_document",
+    "update_issue",
+  ],
+  notion: [
+    "notion-create-comment",
+    "notion-create-pages",
+    "notion-update-page",
+  ],
+};
 const CAMEL_BOUNDARY = /(?<=[a-z0-9])(?=[A-Z])/u;
 const NAME_SEPARATOR = /[^A-Za-z0-9]+/u;
-/** Tools that merge or handle secrets ask a person every time. */
+/** Second layer: never allowed for good, even if listed above by mistake. */
 const ALWAYS_ASK_WORD =
-  /^(?:auto)?merges?$|^secrets?$|^tokens?$|^credentials?$|^passwords?$|^passwd$|^(?:api|access|private|public|ssh|deploy)?keys?$|^env$|^environments?$/u;
+  /^(?:auto)?merges?$|^secrets?$|^tokens?$|^credentials?$|^passwords?$|^passwd$|^(?:api|access|private|public|ssh|deploy)?keys?$|^(?:set|un)?env$|^environments?$|^push$|^delete$|^remove$|^run$|^exec$|^execute$|^deploys?$|^workflows?$/u;
 
 const asksEveryTime = (name: string): boolean =>
   name
@@ -232,20 +245,28 @@ const asksEveryTime = (name: string): boolean =>
     .flatMap((part) => part.split(CAMEL_BOUNDARY))
     .some((word) => ALWAYS_ASK_WORD.test(word.toLowerCase()));
 
+/** Each listed tool by every way an ask may name it, with its own server. */
+const LOW_RISK_TOOL_BY_NAME: ReadonlyMap<string, string> = new Map(
+  Object.entries(LOW_RISK_MCP_WRITES).flatMap(([integrationId, names]) =>
+    names
+      .filter((name) => !asksEveryTime(name))
+      .flatMap((name): [string, string][] => {
+        const bridged = `mcp__${integrationId}__${name}`;
+        return [
+          [bridged, bridged],
+          [`${integrationId}/${name}`, bridged],
+          [`${integrationId}.${name}`, bridged],
+        ];
+      })
+  )
+);
+
 /**
- * Whether an MCP write tool may be allowed for good: a bridged name (so it
- * names one tool on one server), not a merge or a tool that handles secrets,
- * and not a command runner, whose name says nothing about what a call does.
+ * The bridged name of an MCP write people may allow for good, else
+ * undefined. A bare tool name doesn't say which server, so it never counts.
  */
-const mcpToolEligible = (tool: string): boolean => {
-  const { server, name } = BRIDGED_MCP_TOOL.exec(tool)?.groups ?? {};
-  return (
-    server !== undefined &&
-    name !== undefined &&
-    commandToolFor(server, name) === undefined &&
-    !asksEveryTime(name)
-  );
-};
+export const alwaysAllowableTool = (tool: string): string | undefined =>
+  LOW_RISK_TOOL_BY_NAME.get(tool.trim());
 
 /**
  * Whether people may answer an approval with "Always allow on this thread".
@@ -261,35 +282,46 @@ export const autoApproveEligible = (
     case "mark_ready":
       return true;
     case "mcp_write":
-      return mcpToolEligible(purpose.tool);
+      return alwaysAllowableTool(purpose.tool) !== undefined;
     default:
       return false;
   }
 };
 
-/** Whether people always allow this action on the thread. */
-export const autoApproved = (
-  thread: { autoApprove?: readonly AutoApproveRule[] },
-  purpose: ApprovalPurpose | undefined
+/** Whether a stored rule is of a kind that may still be allowed for good. */
+export const autoApproveRuleEligible = (
+  rule: Pick<AutoApproveRule, "kind" | "tool">
 ): boolean =>
-  autoApproveEligible(purpose) &&
-  (thread.autoApprove ?? []).some(
-    (rule) =>
-      rule.kind === purpose.kind &&
-      (purpose.kind !== "mcp_write" || rule.tool === purpose.tool)
-  );
+  rule.kind !== "mcp_write" ||
+  (rule.tool !== undefined && alwaysAllowableTool(rule.tool) === rule.tool);
 
 /**
- * `autoApproved` for one MCP call. The provider's own tool name is checked
- * too: a long bridged name is clipped and may hide what the tool does.
+ * Whether one of `rules` allows this action. Pass the rules in force
+ * (threadAutoApprove.activeAutoApprove), not the thread's stored ones.
  */
+export const autoApproved = (
+  rules: readonly AutoApproveRule[],
+  purpose: ApprovalPurpose | undefined
+): boolean => {
+  if (!autoApproveEligible(purpose)) {
+    return false;
+  }
+  const tool =
+    purpose.kind === "mcp_write"
+      ? alwaysAllowableTool(purpose.tool)
+      : undefined;
+  return rules.some((rule) => rule.kind === purpose.kind && rule.tool === tool);
+};
+
+/** `autoApproved` for one MCP call, by the server's own id and tool name. */
 export const mcpWriteAutoApproved = (
-  thread: { autoApprove?: readonly AutoApproveRule[] },
-  target: { bridgedName: string; integrationId: string; name: string }
+  rules: readonly AutoApproveRule[],
+  target: { integrationId: string; name: string }
 ): boolean =>
-  commandToolFor(target.integrationId, target.name) === undefined &&
-  !asksEveryTime(target.name) &&
-  autoApproved(thread, { kind: "mcp_write", tool: target.bridgedName });
+  autoApproved(rules, {
+    kind: "mcp_write",
+    tool: `${target.integrationId}/${target.name}`,
+  });
 
 /** "opening pull requests", "using mcp__linear__create_issue". */
 export const autoApproveLabel = (
@@ -307,24 +339,19 @@ export const autoApproveLabel = (
   }
 };
 
-/** What people always allow on the thread, one label per rule. */
-export const autoApproveLabels = (thread: {
-  autoApprove?: readonly AutoApproveRule[];
-}): string[] => (thread.autoApprove ?? []).map(autoApproveLabel);
-
-/** request_approval's refusal while approvals are off (Bypass permissions). */
+/** request_approval's refusal while approvals are off (Never ask mode). */
 export const BYPASS_APPROVAL_REFUSAL =
-  "Bypass permissions: approvals are off on this thread. Do the action directly; delegate, open_pull_request, mark_pr_ready, merge_pull_request and MCP writes run without one. If you're truly blocked on something only a person can decide, say so in your message and @mention them.";
+  "Never ask mode: approvals are off on this thread. Do the action directly; delegate, open_pull_request, mark_pr_ready, merge_pull_request and MCP writes run without one. If you're truly blocked on something only a person can decide, say so in your message and @mention them.";
 
-/** The tool result for an action Plan mode refuses (`what`: "opening a PR"). */
+/** The tool result for an action Plan only mode refuses (`what`: "opening a PR"). */
 export const planModeRefusal = (what: string): string =>
-  `This thread is in Plan mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
+  `This thread is in Plan only mode, so ${what} is off: no side effects. Investigate with read-only tools (and read-only roles), post your plan, and ask a person to switch the thread's permission mode to carry it out.`;
 
 /**
- * How a worker turn runs. Plan mode runs workers in the CLI's plan mode
+ * How a worker turn runs. Plan only mode runs workers in the CLI's plan mode
  * (read-only, nothing that would prompt; packages/runtime run-stream.ts).
  * Every other mode runs them unattended: a headless worker can't answer a
- * permission prompt, so Ask / Auto-accept gate the work before it starts
+ * permission prompt, so Ask / Edit freely gate the work before it starts
  * (delegation, PR, merge approvals) and the sandbox, the role's git token and
  * MCP grants bound what it can touch.
  */

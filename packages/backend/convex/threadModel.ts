@@ -263,7 +263,6 @@ export const autoApproveRuleValidator = v.object({
   at: v.number(),
 });
 export type AutoApproveRule = Infer<typeof autoApproveRuleValidator>;
-export const MAX_AUTO_APPROVE = 20;
 
 /** How a worker CLI turn runs (threadPermissions.workerPermissionMode). */
 export const workerPermissionModeValidator = v.union(
@@ -310,7 +309,7 @@ export const threadFields = {
   /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
   /**
-   * Actions people always allow on this thread (max MAX_AUTO_APPROVE);
+   * Actions people always allow on this thread (one rule per action);
    * cleared whenever `permissionMode` changes.
    */
   autoApprove: v.optional(v.array(autoApproveRuleValidator)),
@@ -746,7 +745,7 @@ export const approvalActivityValidator = v.object({
   supersededBy: v.optional(v.id("threadActivities")),
   /**
    * `superseded` without a newer request: `bypass` = withdrawn because the
-   * thread switched to Bypass permissions (approvals off; threads.ts).
+   * thread switched to Never ask mode (approvals off; threads.ts).
    */
   supersededReason: v.optional(v.literal("bypass")),
   /** `workspace_change`: target and before/after (the card's diff). */
@@ -849,10 +848,20 @@ export const orchestratorNoteFields = {
 };
 
 const NOTE_WHITESPACE = /\s+/gu;
+/**
+ * Text people can't see on the card they approve: control and format
+ * characters, bidi marks, tag characters, fillers, variation selectors.
+ */
+const INVISIBLE_CHARACTERS =
+  /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
-/** A note's text on one line, or an error naming the limit. */
+/** A note's visible text on one line, or an error naming the limit. */
 export const checkNoteText = (text: string): string => {
-  const line = text.replace(NOTE_WHITESPACE, " ").trim();
+  const line = text
+    .replace(NOTE_WHITESPACE, " ")
+    .replace(INVISIBLE_CHARACTERS, "")
+    .replace(NOTE_WHITESPACE, " ")
+    .trim();
   if (line.length === 0 || line.length > NOTE_TEXT_MAX) {
     throw threadError(
       "invalid",

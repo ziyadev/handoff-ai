@@ -115,10 +115,11 @@ const releaseHolds = async () => {
   }
 };
 const leadEvents = async (threadId: string) =>
-  await run<{ _id: string; kind: string; payload?: { userId?: string } }[]>(
-    orchestratorRuntime.pendingEvents,
-    { threadId }
-  );
+  (
+    await run<{
+      events: { _id: string; kind: string; payload?: { userId?: string } }[];
+    }>(orchestratorRuntime.pendingEvents, { threadId })
+  ).events;
 const finishTurn = async (threadId: string, consumedIds: string[]) =>
   await run(orchestratorRuntime.finishTurn, {
     threadId,

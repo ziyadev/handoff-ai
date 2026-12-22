@@ -1,7 +1,7 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { PlugSocketIcon, ReloadIcon } from "@hugeicons/core-free-icons";
-import { Link } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
 import { useCallback, useState } from "react";
@@ -67,21 +67,35 @@ const couldRunNow = (run: BlockedRun, connected: readonly string[]): boolean =>
   // A run that never started moves to another connected agent.
   (run.code === "needs_connection" && connected.length > 0);
 
+/**
+ * Opens the agent's connect steps. With `continues`, the run goes along: it
+ * continues once the agent is connected (use-continue-run.ts).
+ */
 const ConnectButton = ({
-  code,
-  harnessId,
-}: Pick<BlockedRun, "code" | "harnessId">) => (
-  <Button asChild size="sm">
-    <Link
-      search={{ connect: true, harness: harnessId }}
-      to="/settings/connections"
-    >
-      <Icon icon={PlugSocketIcon} />
-      {code === "needs_reconnect" ? "Reconnect" : "Connect"}{" "}
-      {harnessName(harnessId)}
-    </Link>
-  </Button>
-);
+  continues,
+  run,
+}: {
+  continues: boolean;
+  run: BlockedRun;
+}) => {
+  const { threadId } = useParams({ strict: false });
+  return (
+    <Button asChild size="sm">
+      <Link
+        search={{
+          connect: true,
+          harness: run.harnessId,
+          ...(continues ? { run: run.sessionId, thread: threadId } : {}),
+        }}
+        to="/settings/connections"
+      >
+        <Icon icon={PlugSocketIcon} />
+        {run.code === "needs_reconnect" ? "Reconnect" : "Connect"}{" "}
+        {harnessName(run.harnessId)}
+      </Link>
+    </Button>
+  );
+};
 
 /**
  * Timeline card for a run its coding agent's connection stopped: not
@@ -150,7 +164,7 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
             </Button>
           ) : null}
           {showConnect ? (
-            <ConnectButton code={run.code} harnessId={run.harnessId} />
+            <ConnectButton continues={canRetry} run={run} />
           ) : null}
           {waiting && showContinue ? (
             <span

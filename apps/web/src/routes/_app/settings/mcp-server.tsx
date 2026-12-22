@@ -80,8 +80,8 @@ function McpServerPage() {
           <>
             This is the server clients connect to. For the servers your
             orchestrators call as tools, go to{" "}
-            <Link className={LINK} to="/settings/mcps">
-              MCPs
+            <Link className={LINK} hash="tools" to="/settings/connections">
+              Connections
             </Link>
             .
           </>

@@ -36,6 +36,7 @@ import {
   threadReader,
 } from "./threadAccess";
 import { answerHumanRequests, settleAttention } from "./threadAttention";
+import { activeAutoApprove, dropAutoApprove } from "./threadAutoApprove";
 import type { MemberInfo } from "./threadCore";
 import {
   addHumanUser,
@@ -80,7 +81,6 @@ import {
   isParkedThread,
   lastUpdateValidator,
   liveValidator,
-  MAX_AUTO_APPROVE,
   MAX_LIST_THREADS,
   MAX_TIMELINE,
   messageActivityValidator,
@@ -113,10 +113,10 @@ import {
   workerHasPrGate,
 } from "./threadOps";
 import {
+  alwaysAllowableTool,
   approvalsOff,
   autoApproveEligible,
   autoApproveLabel,
-  autoApproveLabels,
   effectivePermissionMode,
   orchestratorDefaultMode,
   PERMISSION_MODE_LABELS,
@@ -703,6 +703,20 @@ const repositoryForNewThread = async (
   );
 };
 
+/** The picked repository, none (`null`), or the default when left out. */
+const newThreadRepository = async (
+  ctx: MutationCtx,
+  actor: { organizationId: string; userId: string },
+  picked: Id<"repositories"> | null | undefined
+): Promise<Doc<"repositories"> | null> => {
+  if (picked === null) {
+    return null;
+  }
+  return picked
+    ? await requireRepository(ctx, picked, actor.organizationId)
+    : await repositoryForNewThread(ctx, actor);
+};
+
 /**
  * Starts a thread by hand: opening event, the brief as the creator's first
  * message, then the lead wakes, or the picked specialist gets it as a
@@ -714,7 +728,8 @@ export const createManualThread = async (
   actor: ThreadActor,
   args: {
     brief: string;
-    repositoryId?: Id<"repositories">;
+    /** `null` = none on purpose; omitted = the creator's default. */
+    repositoryId?: Id<"repositories"> | null;
     title: string;
     /** The composer's permission mode; omitted = from the lead's autonomy. */
     permissionMode?: PermissionMode;
@@ -748,9 +763,7 @@ export const createManualThread = async (
       "A backlog thread starts with the lead. Pick the lead, or start it now to hand it to a specialist."
     );
   }
-  const repository = args.repositoryId
-    ? await requireRepository(ctx, args.repositoryId, actor.organizationId)
-    : await repositoryForNewThread(ctx, actor);
+  const repository = await newThreadRepository(ctx, actor, args.repositoryId);
   const thread = await createThread(ctx, {
     organizationId: actor.organizationId,
     title,
@@ -837,7 +850,8 @@ export const create = mutation({
   args: {
     title: v.string(),
     brief: v.string(),
-    repositoryId: v.optional(v.id("repositories")),
+    /** `null` = no repository on purpose (the lead asks when it needs one). */
+    repositoryId: v.optional(v.union(v.id("repositories"), v.null())),
     orchestratorId: v.optional(v.id("orchestrators")),
     modelId: v.optional(v.string()),
     effort: v.optional(reasoningEffortValidator),
@@ -1126,7 +1140,7 @@ const auditThread = async (
 
 /**
  * "Always allow on this thread": the approver, who must also hold
- * `agent:manage` (it lifts an approval gate, like Bypass permissions does),
+ * `agent:manage` (it lifts an approval gate, like Never ask mode does),
  * allows the purpose's action from now on. Refused for anything
  * autoApproveEligible leaves out, whatever the client shows.
  */
@@ -1154,21 +1168,18 @@ const alwaysAllow = async (
     userId,
     "agent:manage"
   );
-  const rules = thread.autoApprove ?? [];
+  // Rules no longer in force go; the giver of a new one is this approver.
+  const rules = await activeAutoApprove(ctx, thread);
   const rule: AutoApproveRule = {
     kind: purpose.kind,
-    ...(purpose.kind === "mcp_write" ? { tool: purpose.tool } : {}),
+    ...(purpose.kind === "mcp_write"
+      ? { tool: alwaysAllowableTool(purpose.tool) }
+      : {}),
     byUserId: userId,
     at: Date.now(),
   };
   if (rules.some((row) => row.kind === rule.kind && row.tool === rule.tool)) {
     return;
-  }
-  if (rules.length >= MAX_AUTO_APPROVE) {
-    throw threadError(
-      "limit",
-      `At most ${MAX_AUTO_APPROVE} always-allowed actions per thread. Remove one first.`
-    );
   }
   await ctx.db.patch("threads", thread._id, { autoApprove: [...rules, rule] });
   const label = autoApproveLabel(rule);
@@ -1238,7 +1249,7 @@ const requirePending = (activity: ApprovalRow) => {
     throw threadError(
       "conflict",
       activity.supersededReason === "bypass"
-        ? "This request was withdrawn: approvals are off in Bypass permissions."
+        ? "This request was withdrawn: approvals are off in Never ask mode."
         : "This request was replaced by a newer one. Answer that one instead."
     );
   }
@@ -1422,20 +1433,8 @@ export const revokeAutoApprove = mutation({
       }
       throw threadError("not_found", "That action is no longer allowed.");
     }
-    const kept = rules.filter((rule) => !removed.includes(rule));
-    await ctx.db.patch("threads", thread._id, {
-      autoApprove: kept.length > 0 ? kept : undefined,
-    });
-    const label = removed.map(autoApproveLabel).join(", ");
-    await postEvent(ctx, thread, {
-      actorId: userKey(actor.userId),
-      kind: "status",
-      text: `stopped always allowing ${label}`,
-    });
-    await auditThread(ctx, thread, {
-      tool: "thread_revoke_always_allow",
-      summary: `Stop always allowing ${label} on ${threadKey(thread.number)}`,
-      before: { rules: removed },
+    await dropAutoApprove(ctx, thread, removed, {
+      event: (label) => `stopped always allowing ${label}`,
       userId: actor.userId,
     });
     return null;
@@ -1655,7 +1654,7 @@ interface BypassSwitch {
 }
 
 /**
- * Whether Bypass permissions withdraws this pending ask: any ask for a
+ * Whether Never ask mode withdraws this pending ask: any ask for a
  * gated action, except workspace changes and merges, which always ask a person. A
  * plain yes/no question (no purpose) stays open: withdrawing it would read
  * as a yes.
@@ -1684,7 +1683,7 @@ const settleAsker = async (
 };
 
 /**
- * Turning approvals off (Bypass permissions sits on top of every approval
+ * Turning approvals off (Never ask mode sits on top of every approval
  * rule) withdraws the thread's pending asks for gated actions (`superseded`,
  * reason `bypass`; their inbox rows resolved). Workspace changes and plain
  * questions stay pending. The needs-you flag clears when nothing else holds
@@ -1771,7 +1770,7 @@ const OPEN_THREAD_STATUSES: readonly ThreadStatus[] = THREAD_STATUSES.filter(
 );
 
 /**
- * The lead's default became Bypass permissions: withdraws pending asks on
+ * The lead's default became Never ask mode: withdraws pending asks on
  * the workspace's open threads that follow that default (no override of
  * their own), one page of one status per run, rescheduling itself for the
  * next page (orchestrators.updateOrchestrator schedules the first run).
@@ -1811,7 +1810,7 @@ export const withdrawApprovalsForLeadDefault = internalMutation({
         continue;
       }
       await withdrawApprovalsForBypass(ctx, thread, {
-        how: "made Bypass permissions the lead's default",
+        how: "made Never ask mode the lead's default",
         organizationId: args.organizationId,
         userId: args.userId,
       });
@@ -1830,13 +1829,82 @@ export const withdrawApprovalsForLeadDefault = internalMutation({
   },
 });
 
+const AUTO_APPROVE_BATCH = 100;
+
+/**
+ * Takes "Always allow" rules given up to `before` off the workspace's
+ * threads, closed ones included (they can be reopened), a page per run:
+ * those a removed member gave (`grantedBy`), or all of them on the threads
+ * following a lead whose default mode got stricter (`leadDefault`).
+ */
+export const clearAutoApprove = internalMutation({
+  args: {
+    organizationId: v.string(),
+    before: v.number(),
+    cursor: v.optional(v.string()),
+    target: v.union(
+      v.object({ kind: v.literal("grantedBy"), userId: v.string() }),
+      v.object({
+        kind: v.literal("leadDefault"),
+        orchestratorId: v.id("orchestrators"),
+        changedBy: v.string(),
+      })
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { before, cursor, organizationId, target } = args;
+    const page = await ctx.db
+      .query("threads")
+      .withIndex("by_organizationId_and_number", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .paginate({ numItems: AUTO_APPROVE_BATCH, cursor: cursor ?? null });
+    for (const thread of page.page) {
+      const rules = (thread.autoApprove ?? []).filter(
+        (rule) => rule.at <= before
+      );
+      if (target.kind === "grantedBy") {
+        // biome-ignore lint/performance/noAwaitInLoops: one thread at a time.
+        await dropAutoApprove(
+          ctx,
+          thread,
+          rules.filter((rule) => rule.byUserId === target.userId),
+          {
+            event: (label) =>
+              `${label} asks again: whoever always allowed it left the workspace`,
+            why: "the member who allowed it left",
+          }
+        );
+      } else if (
+        thread.leadOrchestratorId === target.orchestratorId &&
+        thread.permissionMode === undefined
+      ) {
+        await dropAutoApprove(ctx, thread, rules, {
+          event: (label) =>
+            `made the default permission mode stricter, so ${label} asks again`,
+          userId: target.changedBy,
+          why: "default permission mode changed",
+        });
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.threads.clearAutoApprove, {
+        ...args,
+        cursor: page.continueCursor,
+      });
+    }
+    return null;
+  },
+});
+
 /**
  * Sets the thread's permission mode (the composer's picker): a mode always
  * persists as the thread's override, even one equal to the lead's default;
  * `null` drops the override so the thread follows the lead's default again.
  * The next orchestrator turn, every tool gate and every later worker turn
  * read it; a change of the effective mode posts a small status event. No
- * wake, except that switching to Bypass permissions withdraws pending asks
+ * wake, except that switching to Never ask mode withdraws pending asks
  * and wakes whoever asked (withdrawApprovalsForBypass). Actions people always
  * allowed under the old mode ask again.
  */
@@ -1856,25 +1924,14 @@ export const setPermissionMode = mutation({
     const before = effectivePermissionMode(thread, lead);
     const after = mode ?? orchestratorDefaultMode(lead);
     await requirePermissionModeSetter(ctx, after);
-    const cleared = thread.autoApprove ?? [];
     await ctx.db.patch("threads", thread._id, {
       permissionMode: mode ?? undefined,
-      autoApprove: undefined,
     });
-    if (cleared.length > 0) {
-      const label = autoApproveLabels(thread).join(", ");
-      await postEvent(ctx, thread, {
-        actorId: userKey(actor.userId),
-        kind: "status",
-        text: `changed the permission mode, so ${label} asks again`,
-      });
-      await auditThread(ctx, thread, {
-        tool: "thread_revoke_always_allow",
-        summary: `Stop always allowing ${label} on ${threadKey(thread.number)} (permission mode changed)`,
-        before: { rules: cleared },
-        userId: actor.userId,
-      });
-    }
+    await dropAutoApprove(ctx, thread, thread.autoApprove ?? [], {
+      event: (label) => `changed the permission mode, so ${label} asks again`,
+      userId: actor.userId,
+      why: "permission mode changed",
+    });
     if (before !== after) {
       await postEvent(ctx, thread, {
         actorId: userKey(actor.userId),
@@ -1887,7 +1944,7 @@ export const setPermissionMode = mutation({
     }
     if (after === "bypassPermissions" && before !== after) {
       await withdrawApprovalsForBypass(ctx, thread, {
-        how: "switched the thread to Bypass permissions",
+        how: "switched the thread to Never ask mode",
         organizationId: actor.organizationId,
         userId: actor.userId,
       });

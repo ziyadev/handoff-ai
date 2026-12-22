@@ -33,7 +33,8 @@ const PAGE_QUERIES = [
 
 export const Route = createFileRoute("/_app/settings/connections")({
   // `repo`, `harness` or `mcp` opens that item's sheet (`connect` jumps to
-  // its connect steps), `add` the repository picker. GitHub's install screen
+  // its connect steps), `add` the repository picker. `run` and `thread` name
+  // the stopped run to continue once that agent is connected. GitHub's install screen
   // comes back with `github` and `reason`.
   validateSearch: searchParams({
     add: flagParam,
@@ -43,6 +44,8 @@ export const Route = createFileRoute("/_app/settings/connections")({
     mcp: textParam,
     reason: textParam,
     repo: textParam,
+    run: textParam,
+    thread: textParam,
   }),
   head: () => ({ meta: seo({ title: "Connections" }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
@@ -58,7 +61,7 @@ function ConnectionsRoute() {
 }
 
 function ConnectionsPage() {
-  const { add, connect, github, harness, mcp, reason, repo } =
+  const { add, connect, github, harness, mcp, reason, repo, run, thread } =
     Route.useSearch();
   const navigate = Route.useNavigate();
   const { data: overview } = useQuery(repositoriesOverviewQuery);
@@ -78,7 +81,12 @@ function ConnectionsPage() {
   }, [navigate]);
   const onHandled = useCallback(() => {
     navigate({
-      search: (prev) => ({ repo: prev.repo }),
+      search: (prev) => ({
+        ...prev,
+        add: undefined,
+        github: undefined,
+        reason: undefined,
+      }),
       replace: true,
       resetScroll: false,
     });
@@ -110,6 +118,7 @@ function ConnectionsPage() {
         connecting={connect === true}
         harnessId={harness}
         onClose={close}
+        stoppedRun={{ sessionId: run, thread }}
       />
       <ToolsSection
         connecting={connect === true}

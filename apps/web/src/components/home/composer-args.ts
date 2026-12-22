@@ -52,7 +52,8 @@ interface HandOffPick {
   orchestratorId: Id<"orchestrators"> | undefined;
   /** Picked in the composer; undefined = the lead's default mode. */
   permissionMode: PermissionMode | undefined;
-  repositoryId: Id<"repositories"> | undefined;
+  /** `null` = none on purpose; undefined = Handoff picks. */
+  repositoryId: Id<"repositories"> | null | undefined;
   /** `backlog` parks the thread: nobody is woken until it moves out. */
   status: "backlog" | "todo";
 }

@@ -73,7 +73,7 @@ export const requireThreadWriter = async (
 };
 
 /**
- * Setting a thread's permission mode: Bypass permissions lifts every
+ * Setting a thread's permission mode: Never ask mode lifts every
  * approval gate, so it takes the same `agent:manage` that setting an
  * orchestrator's default mode does. Other modes need nothing more.
  */

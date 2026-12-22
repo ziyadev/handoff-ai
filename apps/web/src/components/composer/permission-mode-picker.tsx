@@ -1,5 +1,8 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
-import { PERMISSION_MODES } from "@handoff/backend/convex/threadPermissions";
+import {
+  PERMISSION_MODE_INFO,
+  PERMISSION_MODES,
+} from "@handoff/backend/convex/threadPermissions";
 import {
   ArrowDown01Icon,
   CheckListIcon,
@@ -25,11 +28,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
-import { MODE_COPY } from "#/lib/permission-modes.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Composer permission-mode picker (DESIGN.md 12 Composer): how much agents may
-// do without asking, in plain words (lib/permission-modes.ts). The value is
+// do without asking, in plain words (PERMISSION_MODE_INFO). The value is
 // the thread's effective mode. With `defaultMode`, a mode picked here is a
 // per-thread choice, and "Follow the default" clears it again.
 
@@ -89,7 +91,7 @@ export const PermissionModePicker = ({
   value: mode,
 }: PermissionModePickerProps) => {
   const canNeverAsk = useCan("agent:manage");
-  const info = MODE_COPY[mode];
+  const info = PERMISSION_MODE_INFO[mode];
   const style = modeStyle[mode];
   const glyph = style.icon;
 
@@ -173,7 +175,7 @@ export const PermissionModePicker = ({
         <DropdownMenuLabel>What agents may do</DropdownMenuLabel>
         <DropdownMenuRadioGroup onValueChange={change} value={mode}>
           {PERMISSION_MODES.map((id) => {
-            const option = MODE_COPY[id];
+            const option = PERMISSION_MODE_INFO[id];
             const optionStyle = modeStyle[id];
             const OptionIcon = optionStyle.icon;
             return (
@@ -218,7 +220,7 @@ export const PermissionModePicker = ({
             <>
               <DropdownMenuSeparator />
               <DropdownMenuRadioItem value={USE_DEFAULT}>
-                Follow the default ({MODE_COPY[defaultMode].label})
+                Follow the default ({PERMISSION_MODE_INFO[defaultMode].label})
               </DropdownMenuRadioItem>
             </>
           ) : null}

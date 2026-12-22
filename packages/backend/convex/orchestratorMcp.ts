@@ -44,6 +44,7 @@ import type { TurnState } from "./orchestratorTools";
 import { toolErrorMessage } from "./orchestratorTools";
 import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
+import { activeAutoApprove } from "./threadAutoApprove";
 import { findAgent, threadPermissionOf } from "./threadCore";
 import {
   mcpWriteAutoApproved,
@@ -61,7 +62,7 @@ import {
 // - Reads run right away and stay out of the timeline (the live label shows
 //   "Using <Provider> · <tool>").
 // - Writes (no readOnlyHint) need the thread's permission mode to allow them
-//   (Bypass permissions; Plan mode refuses them) or an approved, unused
+//   (Never ask mode; Plan only mode refuses them) or an approved, unused
 //   approval with purpose {kind: "mcp_write", tool}; each one posts a
 //   compact `status` event ("used GitHub · create_issue").
 // - Results are text only, clipped, with the bearer token scrubbed.
@@ -207,7 +208,7 @@ export const mcpInstructions = (
       );
     }
     lines.push(
-      'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless the thread is in Bypass permissions each call needs (Plan mode refuses them) its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
+      'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless the thread is in Never ask mode each call needs (Plan only mode refuses them) its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
     );
   }
   if (ungranted.names.length > 0) {
@@ -221,7 +222,7 @@ export const mcpInstructions = (
   }
   if (isLead) {
     lines.push(
-      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. In Bypass permissions call it directly: no approval (not even after a new push), no confirmation, no waiting; never ask people to leave Bypass permissions to merge. In other modes (Plan mode refuses) it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the latest push; never say you can't merge, ask for that approval instead."
+      "Merging: merge_pull_request(agent, method?) merges a worker's ready (non-draft) PR with green CI. In Never ask mode call it directly: no approval (not even after a new push), no confirmation, no waiting; never ask people to leave Never ask mode to merge. In other modes (Plan only mode refuses) it needs an approved request_approval with purpose {kind: \"merge\", agent} given after the latest push; never say you can't merge, ask for that approval instead."
     );
   }
   return lines.length > 0 ? `\n\n---\n${lines.join("\n")}` : "";
@@ -486,7 +487,7 @@ export interface McpWriteGate {
   /** The permission mode runs writes without approval. */
   autonomous: boolean;
   pending: boolean;
-  /** Plan mode: writes are refused. */
+  /** Plan only mode: writes are refused. */
   planMode?: boolean;
 }
 
@@ -529,7 +530,8 @@ export const writeGate = internalQuery({
     return {
       autonomous: policy === "allow",
       planMode: policy === "refuse",
-      ...(policy === "approval" && mcpWriteAutoApproved(thread, args)
+      ...(policy === "approval" &&
+      mcpWriteAutoApproved(await activeAutoApprove(ctx, thread), args)
         ? { alwaysAllowed: true }
         : {}),
       approvalId: match.approvalId,

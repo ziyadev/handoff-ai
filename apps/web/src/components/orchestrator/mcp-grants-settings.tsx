@@ -47,7 +47,7 @@ import {
 // connection, how far this orchestrator may use it (Off / Read only /
 // Read & write / Custom tool list). Edits go into the page draft
 // (use-orchestrator-draft.ts) and save with everything else. Tools turned off
-// on the MCPs page stay off here (the workspace is the ceiling).
+// on the Connections page stay off here (the workspace is the ceiling).
 
 const SKELETON_ROWS = ["a", "b"];
 const SEARCH_MIN_TOOLS = 8;
@@ -117,9 +117,9 @@ const ToolRow = ({
             <Link
               className="text-primary underline-offset-3 hover:underline"
               search={{ mcp: integrationId }}
-              to="/settings/mcps"
+              to="/settings/connections"
             >
-              MCPs page
+              Connections page
             </Link>
           </p>
         ) : (
@@ -470,7 +470,7 @@ const HandoffRow = ({
       <p className="text-fg-3 mt-2 text-xs">
         {HANDOFF_AREAS_TEXT} Changes always show a before/after and wait for
         someone with the right permission to approve, unless the thread runs in
-        Bypass permissions (deletions and privilege changes always ask).
+        Never ask mode (deletions and privilege changes always ask).
       </p>
       {access === "custom" ? (
         <HandoffTools
@@ -494,7 +494,7 @@ const MergeNote = () => (
     <p className="text-fg-2 text-sm">
       Handoff can also merge a worker's pull request once it's ready for review
       and CI passes. Every merge needs someone to approve it on the thread
-      first, unless the thread runs in Bypass permissions.
+      first, unless the thread runs in Never ask mode.
     </p>
   </div>
 );
@@ -502,8 +502,7 @@ const MergeNote = () => (
 const WriteHint = () => (
   <p className="text-fg-3 text-xs">
     Read tools run right away. Write tools ask for approval on the thread unless
-    the thread runs in Bypass permissions, and each write shows up in the
-    timeline.
+    the thread runs in Never ask mode, and each write shows up in the timeline.
   </p>
 );
 
@@ -572,7 +571,8 @@ export const McpGrantsSettings = ({
         No workspace MCPs yet.{" "}
         <Link
           className="text-primary underline-offset-3 hover:underline"
-          to="/settings/mcps"
+          hash="tools"
+          to="/settings/connections"
         >
           Connect one
         </Link>{" "}

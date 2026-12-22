@@ -53,7 +53,7 @@ const decisions = (mode: PermissionMode, explicit = true) =>
   );
 
 describe("permissionGate", () => {
-  test("Ask before edits: delegating and every change need an approval", () => {
+  test("Ask first: delegating and every change need an approval", () => {
     expect(decisions("default")).toEqual({
       delegate: "approval",
       delegate_read_only: "approval",
@@ -66,7 +66,7 @@ describe("permissionGate", () => {
     });
   });
 
-  test("Auto-accept edits: delegate freely, changes need an approval", () => {
+  test("Edit freely: delegate freely, changes need an approval", () => {
     expect(decisions("acceptEdits")).toEqual({
       delegate: "allow",
       delegate_read_only: "allow",
@@ -79,7 +79,7 @@ describe("permissionGate", () => {
     });
   });
 
-  test("Plan mode: only read-only research runs", () => {
+  test("Plan only mode: only read-only research runs", () => {
     expect(decisions("plan")).toEqual({
       delegate: "refuse",
       delegate_read_only: "allow",
@@ -93,7 +93,7 @@ describe("permissionGate", () => {
     expect(planModeRefusal("merging")).toContain("switch the thread's");
   });
 
-  test("Bypass permissions set on the thread: nothing needs an approval", () => {
+  test("Never ask mode set on the thread: nothing needs an approval", () => {
     for (const action of ACTIONS) {
       expect(
         permissionGate({ mode: "bypassPermissions", explicit: true }, action)
@@ -117,7 +117,7 @@ describe("permissionGate", () => {
   });
 });
 
-describe("Bypass permissions sits on top of approval rules", () => {
+describe("Never ask mode sits on top of approval rules", () => {
   test("approvals are off only in Bypass, derived or explicit", () => {
     for (const explicit of [false, true]) {
       expect(approvalsOff({ mode: "bypassPermissions", explicit })).toBe(true);
@@ -202,7 +202,7 @@ describe("mode resolution", () => {
     ).toBe("plan");
   });
 
-  test("workers run in the CLI's plan mode only in Plan mode", () => {
+  test("workers run in the CLI's plan mode only in Plan only mode", () => {
     expect(workerPermissionMode({ mode: "plan", explicit: false })).toBe(
       "plan"
     );
@@ -289,14 +289,14 @@ beforeEach(() => {
 });
 
 describe("gates read the thread's mode", () => {
-  test("delegate: Plan mode allows only read-only roles", async () => {
+  test("delegate: Plan only mode allows only read-only roles", async () => {
     const { threadId } = await seed("bypassPermissions", "plan");
     const fixer = await run<{ policy: string; refusal?: string }>(
       context.delegateGate,
       { threadId, role: "fixer" }
     );
     expect(fixer.policy).toBe("refuse");
-    expect(fixer.refusal).toContain("Plan mode");
+    expect(fixer.refusal).toContain("Plan only mode");
     const research = await run<{ policy: string }>(context.delegateGate, {
       threadId,
       role: "investigator",
@@ -325,14 +325,14 @@ describe("gates read the thread's mode", () => {
     ).toBe("allow");
   });
 
-  test("message_worker: Plan mode refuses workers that can edit", async () => {
+  test("message_worker: Plan only mode refuses workers that can edit", async () => {
     const { threadId } = await seed("acceptEdits", "plan");
     expect(
       await run<string | null>(context.workerMessageGate, {
         threadId,
         workerKey: "@fixer",
       })
-    ).toContain("Plan mode");
+    ).toContain("Plan only mode");
     expect(
       await run<string | null>(context.workerMessageGate, {
         threadId,
@@ -348,7 +348,7 @@ describe("gates read the thread's mode", () => {
         threadId: plan,
         agentKey: "fixer",
       })
-    ).toMatchObject({ error: expect.stringContaining("Plan mode") });
+    ).toMatchObject({ error: expect.stringContaining("Plan only mode") });
     const { threadId: bypass, fixer } = await seed(
       "suggest",
       "bypassPermissions"
@@ -453,7 +453,7 @@ describe("gates resolve against the lead, whoever acts", () => {
     expect(await policyOf("plan", "bypassPermissions")).toBe("allow");
   });
 
-  test("MCP writes: Plan refuses, Auto-accept asks, Bypass runs", async () => {
+  test("MCP writes: Plan refuses, Edit freely asks, Bypass runs", async () => {
     const mcp = await import("../convex/orchestratorMcp");
     const gateOf = async (mode: PermissionMode) => {
       const { threadId } = await seed(mode);

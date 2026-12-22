@@ -3,6 +3,8 @@ import {
   ConnectionRows,
   ConnectionSection,
 } from "#/components/connections/connection-list.tsx";
+import type { StoppedRun } from "#/components/connections/use-continue-run.ts";
+import { useContinueRun } from "#/components/connections/use-continue-run.ts";
 import {
   HarnessStatusBadge,
   HarnessTile,
@@ -72,13 +74,17 @@ interface AgentsSectionProps {
   connecting: boolean;
   harnessId: string | undefined;
   onClose: () => void;
+  /** The stopped run to continue once the agent is connected. */
+  stoppedRun: StoppedRun;
 }
 
 export const AgentsSection = ({
   connecting,
   harnessId,
   onClose,
+  stoppedRun,
 }: AgentsSectionProps) => {
+  const continueRun = useContinueRun(stoppedRun);
   useReconcileConnections();
   const canManage = useCan("harness:manage");
   const harnesses = useHarnesses();
@@ -113,6 +119,7 @@ export const AgentsSection = ({
         connecting={connecting}
         harnessId={harnessId}
         onClose={onClose}
+        onConnected={continueRun}
       />
     </ConnectionSection>
   );

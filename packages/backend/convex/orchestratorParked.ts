@@ -27,7 +27,7 @@ import { checkOrchestratorMessage, threadError } from "./threadModel";
 //   no delegate, worker, PR, merge, hand-off or integration MCP tools;
 // - handoff_call only runs registry READ tools (a write is refused before it
 //   is previewed), and the turn's Handoff access is narrowed to a read-only
-//   grant in Plan mode (parkedHandoff), so a write is refused again inside
+//   grant in Plan only mode (parkedHandoff), so a write is refused again inside
 //   runHandoffCall whatever the thread's permission mode;
 // - the lead's replies (post_message, a set_status note, the trailing text,
 //   the action note) go through `postReply`: a plain message that creates no
@@ -157,7 +157,7 @@ export const readOnlyGrant = (grant: HandoffGrant): HandoffGrant => {
 };
 
 /**
- * The turn's Handoff access while parked: read-only grant, Plan mode (every
+ * The turn's Handoff access while parked: read-only grant, Plan only mode (every
  * workspace write refused), never autonomous.
  */
 export const parkedHandoff = (

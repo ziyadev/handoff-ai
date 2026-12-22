@@ -10,6 +10,7 @@ const EVENT = { _id: "e1", at: 1, kind: "human-message", text: "Hi" };
 const start = (reads: {
   events: () => Promise<unknown>;
   setup: () => Promise<unknown>;
+  thread?: { paused: boolean; status: string };
 }) => {
   const asked: string[] = [];
   const finished: Record<string, unknown>[] = [];
@@ -19,7 +20,9 @@ const start = (reads: {
       asked.push(name);
       return name === "orchestratorContext:load"
         ? reads.setup()
-        : reads.events();
+        : reads
+            .events()
+            .then((events) => ({ events, thread: reads.thread ?? null }));
     },
     runMutation: (_ref: unknown, args: Record<string, unknown>) => {
       finished.push(args);
@@ -58,6 +61,27 @@ describe("turn start", () => {
     expect(finished).toMatchObject([
       { turnSeq: 3, consumedIds: [], retry: { kind: "backend" } },
     ]);
+  });
+
+  test("a context read before the thread moved is read again", async () => {
+    const setup = (status: string, orchestratorPaused: boolean) => ({
+      context: { thread: { status } },
+      orchestratorPaused,
+    });
+    // Each second read is paused, so the turn ends right after it.
+    const reads = async (first: unknown, status = "progress") => {
+      const queue = [first, setup(status, true)];
+      const { done } = start({
+        events: () => Promise.resolve([EVENT]),
+        setup: () => Promise.resolve(queue.shift()),
+        thread: { paused: true, status },
+      });
+      await done;
+      return 2 - queue.length;
+    };
+    expect(await reads(setup("backlog", true))).toBe(2);
+    expect(await reads(setup("progress", false))).toBe(2);
+    expect(await reads(setup("progress", true))).toBe(1);
   });
 
   test("with no events, a failed context read doesn't matter", async () => {

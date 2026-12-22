@@ -309,9 +309,11 @@ const AuthBody = ({
 
 interface ConnectFlowProps {
   harness: HarnessWithConnection;
-  /** Back to the detail view (also after success). */
   /** Fixed when the flow opens (connecting flips the harness to connected). */
   isReconnect: boolean;
+  /** The agent is connected (the backend stored it). */
+  onConnected?: () => void;
+  /** Back to the detail view (also after success). */
   onExit: () => void;
 }
 
@@ -319,6 +321,7 @@ interface ConnectFlowProps {
 export const ConnectFlow = ({
   harness,
   isReconnect,
+  onConnected,
   onExit,
 }: ConnectFlowProps) => {
   const methods = harness.authMethods;
@@ -344,11 +347,13 @@ export const ConnectFlow = ({
     []
   );
   const liveConnected = useCallback(
-    (test?: ConnectionTestResult) =>
+    (test?: ConnectionTestResult) => {
       setStep((current) =>
         current.name === "auth" ? { name: "success", test } : current
-      ),
-    []
+      );
+      onConnected?.();
+    },
+    [onConnected]
   );
   const retry = useCallback(() => {
     setAttempt((value) => value + 1);

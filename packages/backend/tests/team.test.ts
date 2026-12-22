@@ -88,6 +88,7 @@ let ctx: unknown;
 
 const makeCtx = (fakeDb: FakeDb) => ({
   db: fakeDb,
+  scheduler: { runAfter: () => Promise.resolve("job") },
   // betterAuth memberAccess (on-call checks).
   runQuery: (_ref: unknown, args: { organizationId: string; userId: string }) =>
     Promise.resolve(
@@ -609,11 +610,24 @@ describe("cleanup", () => {
         updatedBy: "user_member",
       });
     }
+    for (const organizationId of [ORG, OTHER_ORG]) {
+      for (const archivedAt of [undefined, 5]) {
+        // biome-ignore lint/performance/noAwaitInLoops: four rows.
+        await db.insert("orchestratorNotes", {
+          organizationId,
+          text: "Note",
+          createdBy: "u",
+          at: 1,
+          archivedAt,
+        });
+      }
+    }
     await deleteWorkspaceTeam(ctx as never, ORG);
     for (const table of [
       "orchestrators",
       "agentRoles",
       "orchestratorRules",
+      "orchestratorNotes",
       "memberProfiles",
     ]) {
       expect(rowsOf(table)).toHaveLength(0);

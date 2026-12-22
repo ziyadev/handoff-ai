@@ -27,11 +27,8 @@ export type SettingsPath =
   | "/settings/permissions"
   | "/settings/api-tokens"
   | "/settings/mcp-server"
-  | "/settings/harnesses"
-  | "/settings/repositories"
   | "/settings/orchestrators"
-  | "/settings/agent-roles"
-  | "/settings/mcps";
+  | "/settings/agent-roles";
 
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
@@ -43,7 +40,6 @@ export type AppPath =
   | "/routines"
   | "/sessions"
   | "/agents"
-  | "/mcps"
   | "/orchestrators"
   | "/settings"
   | SettingsPath;
@@ -135,7 +131,6 @@ export const pageTitle: Record<AppPath, string> = {
   "/routines": "Routines",
   "/sessions": "Sessions",
   "/agents": "Agent roles",
-  "/mcps": "MCPs",
   "/orchestrators": "Orchestrators",
   "/settings": "Settings",
   "/settings/profile": "Profile",
@@ -148,11 +143,8 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/api-tokens": "API tokens",
   "/settings/mcp-server": "MCP server",
   "/settings/connections": "Connections",
-  "/settings/harnesses": "Harnesses",
-  "/settings/repositories": "Repositories",
   "/settings/orchestrators": "Orchestrators",
   "/settings/agent-roles": "Agent roles",
-  "/settings/mcps": "MCPs",
 };
 
 /** Placeholder action for things that don't exist yet. */

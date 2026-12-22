@@ -490,7 +490,7 @@ describe("merge gate", () => {
     expect(merge.preMergeRefusal(gate)).toContain("mark_pr_ready first");
   });
 
-  test("an explicit Bypass permissions merges without an approval; Plan mode refuses", async () => {
+  test("an explicit Never ask mode merges without an approval; Plan only mode refuses", async () => {
     const bypass = await seedPr("open", "ask", "bypassPermissions");
     const bypassGate = await run<merge.MergeGate>(merge.mergeGate, {
       threadId: bypass.threadId,
@@ -504,7 +504,7 @@ describe("merge gate", () => {
       threadId: plan.threadId,
       agentKey: "fixer",
     });
-    expect(merge.preMergeRefusal(planGate)).toContain("Plan mode");
+    expect(merge.preMergeRefusal(planGate)).toContain("Plan only mode");
   });
 
   test("Bypass derived from an autonomous lead merges without an approval", async () => {
@@ -525,7 +525,7 @@ describe("merge gate", () => {
     expect(merge.preMergeRefusal(draftGate)).toContain("mark_pr_ready first");
   });
 
-  test("Ask before edits (default) still asks for a merge approval", async () => {
+  test("Ask first (default) still asks for a merge approval", async () => {
     const { threadId } = await seedPr("open", "autonomous", "default");
     const gate = await run<merge.MergeGate>(merge.mergeGate, {
       threadId,
@@ -595,7 +595,7 @@ describe("merge gate", () => {
     };
     const base = ghState({ approval: approved });
     expect(await merge.githubMergeRefusal(base)).toBeNull();
-    // No approval (Bypass permissions): no push check, CI still gates.
+    // No approval (Never ask mode): no push check, CI still gates.
     expect(
       await merge.githubMergeRefusal({
         ...base,
@@ -704,7 +704,7 @@ describe("merge gate", () => {
   });
 
   test("Bypass: an approval from before the latest push never blocks the merge", async () => {
-    // The approval was given before the thread went to Bypass permissions
+    // The approval was given before the thread went to Never ask mode
     // (approved, unused); then the worker pushed again. Bypass needs none,
     // so the merge goes through.
     const { threadId } = await seedPr("open", "ask", "bypassPermissions");

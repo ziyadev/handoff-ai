@@ -1,9 +1,14 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// Harnesses moved into Settings. Keep old links (and `?harness=<id>` deep
-// links to the connect sheet) working by forwarding the search params.
+// Coding agents are part of Connections now. Every search param goes along, so old
+// links that open an item or carry a sign-in result keep working.
 export const Route = createFileRoute("/_app/harnesses")({
   beforeLoad: ({ search }) => {
-    throw redirect({ to: "/settings/harnesses", search, replace: true });
+    throw redirect({
+      hash: "agents",
+      replace: true,
+      search,
+      to: "/settings/connections",
+    });
   },
 });

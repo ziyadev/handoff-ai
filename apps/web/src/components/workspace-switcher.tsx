@@ -152,16 +152,6 @@ export const WorkspaceSwitcher = ({
                 Members
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to={CONNECTIONS_PATH}>
-                <Icon icon={Plug01Icon} />
-                Connections
-              </Link>
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
             {canInvite ? (
               <DropdownMenuItem asChild>
                 <Link search={{ invite: true }} to="/settings/members">
@@ -170,6 +160,12 @@ export const WorkspaceSwitcher = ({
                 </Link>
               </DropdownMenuItem>
             ) : null}
+            <DropdownMenuItem asChild>
+              <Link to={CONNECTIONS_PATH}>
+                <Icon icon={Plug01Icon} />
+                Connections
+              </Link>
+            </DropdownMenuItem>
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator />
