@@ -45,6 +45,7 @@ type Env = {
   readonly INTEGRATIONS_ENC_KEY: string | undefined;
   readonly MCP_PUBLIC_URL: string | undefined;
   readonly OPENROUTER_API_KEY: string | undefined;
+  readonly OPENROUTER_BASE_URL: string | undefined;
   readonly REQUIRE_EMAIL_VERIFICATION: "true" | "false" | undefined;
   readonly RESEND_API_KEY: string | undefined;
   readonly RESEND_TEST_MODE: "true" | "false" | undefined;
