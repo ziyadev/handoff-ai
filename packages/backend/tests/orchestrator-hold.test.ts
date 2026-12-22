@@ -236,6 +236,13 @@ describe("human-message debounce", () => {
   });
 });
 
+describe("hold times", () => {
+  test("a reply starts in well under a second, and typing can't stall it", () => {
+    expect(orchestratorWake.HUMAN_WAKE_DEBOUNCE_MS).toBe(400);
+    expect(orchestratorWake.HOLD_MAX_MS).toBe(5000);
+  });
+});
+
 describe("typing hold", () => {
   test("someone typing holds the turn; it starts once they stop", async () => {
     const threadId = await idleThread();
@@ -246,12 +253,12 @@ describe("typing hold", () => {
     // Sending clears the sender's typing state.
     expect(db.rows("threadPresence")).toHaveLength(0);
 
-    at(2500);
+    at(1500);
     await run(threadPresence.typing, { threadId });
     await release(lastHold());
     expect(turns()).toHaveLength(0);
     // Re-checked when the typing report goes stale.
-    expect(lastHold()?.at).toBe(T0 + 2500 + threadPresence.TYPING_FRESH_MS);
+    expect(lastHold()?.at).toBe(T0 + 1500 + orchestratorWake.HOLD_TYPING_MS);
 
     await release(lastHold());
     expect(turns()).toHaveLength(1);
@@ -294,7 +301,7 @@ describe("no double turns", () => {
       orchestratorRuntime.pendingEvents,
       { threadId }
     );
-    at(2000);
+    at(1200);
     const result = await run(orchestratorRuntime.finishTurn, {
       threadId,
       turnSeq: job?.args.turnSeq,

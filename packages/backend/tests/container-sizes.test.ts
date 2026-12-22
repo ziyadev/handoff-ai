@@ -34,6 +34,6 @@ describe("container sizes", () => {
     );
     expect(sizes.investigator).toBe("basic");
     expect(sizes.fixer).toBe("standard-1");
-    expect(sizes["smoke-tester"]).toBe("standard-3");
+    expect(sizes.reviewer).toBe("standard-2");
   });
 });

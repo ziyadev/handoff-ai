@@ -1,9 +1,13 @@
 import { cn } from "cn";
-import { useSyncExternalStore } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import type { OrbState } from "thinking-orbs";
-import { ThinkingOrb } from "thinking-orbs";
 import { useTheme } from "#/lib/theme.ts";
 import type { LiveState } from "#/lib/thread-types.ts";
+
+// Only drawn while an agent works; the slot below holds its place meanwhile.
+const ThinkingOrb = lazy(() =>
+  import("thinking-orbs").then((module) => ({ default: module.ThinkingOrb }))
+);
 
 /** The orb's hand-tuned inline size (CSS px). */
 const ORB_SIZE = 20;
@@ -91,14 +95,16 @@ export const AgentOrb = ({
       className={cn("inline-grid shrink-0 place-items-center", className)}
       style={{ height: SLOT_SIZE, width: SLOT_SIZE }}
     >
-      <ThinkingOrb
-        aria-label={`${name}: ${ORB_MODE_LABELS[mode].toLowerCase()}`}
-        paused={paused || reduce}
-        size={ORB_SIZE}
-        state={paused ? "working" : mode}
-        style={ORB_STYLE}
-        theme={theme}
-      />
+      <Suspense>
+        <ThinkingOrb
+          aria-label={`${name}: ${ORB_MODE_LABELS[mode].toLowerCase()}`}
+          paused={paused || reduce}
+          size={ORB_SIZE}
+          state={paused ? "working" : mode}
+          style={ORB_STYLE}
+          theme={theme}
+        />
+      </Suspense>
     </span>
   );
 };

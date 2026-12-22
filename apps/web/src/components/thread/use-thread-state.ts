@@ -6,7 +6,7 @@ import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { memberHandles } from "@handoff/backend/convex/threadModel";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
@@ -29,7 +29,6 @@ import {
   colorFor,
   formatClock,
   formatOpened,
-  liveIndex,
   NO_REPO,
   orchestratorKeys,
   orchestratorModelsQuery,
@@ -42,7 +41,6 @@ import {
   toHuman,
   toSessionItem,
   toThreadLink,
-  withLive,
 } from "#/lib/threads.ts";
 import { membersQuery } from "#/lib/workspace.ts";
 
@@ -440,6 +438,45 @@ const useThreadSessions = (threadId: Id<"threads"> | undefined) => {
   }, [data]);
 };
 
+const startOfDay = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+const DAY_CHECK_MS = 60_000;
+
+/**
+ * Midnight of the current day. Timeline times read "2:05 PM" today and "Nov
+ * 20, 2:05 PM" after, so they change once a day, not on every minute's tick.
+ */
+const useToday = (): number => {
+  const [today, setToday] = useState(() => startOfDay(Date.now()));
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => setToday(startOfDay(Date.now())),
+      DAY_CHECK_MS
+    );
+    return () => window.clearInterval(timer);
+  }, []);
+  return today;
+};
+
+type TimelineRow = Parameters<typeof toActivity>[0];
+
+/**
+ * `toActivity` that returns the same object for the same row. Convex sends the
+ * whole timeline on every change and unchanged rows keep their identity, so
+ * only the new or edited entries re-render.
+ */
+const activityMapper = (mapId: (key: string) => string, today: number) => {
+  const seen = new WeakMap<TimelineRow, Activity>();
+  return (row: TimelineRow): Activity => {
+    const known = seen.get(row);
+    if (known) {
+      return known;
+    }
+    const activity = toActivity(row, mapId, today);
+    seen.set(row, activity);
+    return activity;
+  };
+};
+
 /** Who drives a session: the agent, the viewer, or another member. */
 export const useDriverInfo = () => {
   const { data: members } = useQuery(membersQuery);
@@ -478,10 +515,6 @@ export const useThreadState = (key: string) => {
   const { data: linkRows } = useQuery(
     convexQuery(api.threads.links, threadId ? { threadId } : "skip")
   );
-  // Orchestrators' live steps come from their own light query (agentLive).
-  const { data: liveRows } = useQuery(
-    convexQuery(api.threads.liveFor, threadId ? { threadId } : "skip")
-  );
   const { data: todoRows } = useQuery(
     convexQuery(api.threadTodos.list, threadId ? { threadId } : "skip")
   );
@@ -507,12 +540,8 @@ export const useThreadState = (key: string) => {
       orchestrators: orchestrators ?? EMPTY_ROWS,
       ownerKeys: orchestratorKeys(bundle.agents),
     };
-    return withLive(
-      bundle.agents.map((agent) => toAgent(agent, context)),
-      bundle.thread._id,
-      liveIndex(liveRows)
-    );
-  }, [bundle, liveRows, models, now, orchestrators]);
+    return bundle.agents.map((agent) => toAgent(agent, context));
+  }, [bundle, models, now, orchestrators]);
 
   const humans = useMemo<HumanParticipant[]>(
     () => bundle?.humans.map(toHuman) ?? [],
@@ -553,10 +582,12 @@ export const useThreadState = (key: string) => {
     [participants]
   );
 
+  const today = useToday();
+  const toItem = useMemo(() => activityMapper(mapId, today), [mapId, today]);
   const activities = useMemo(
     () =>
       (timeline ?? EMPTY_ROWS).map((row) => {
-        const activity = toActivity(row, mapId, now);
+        const activity = toItem(row);
         if (activity.type !== "pr" || !activity.sessionId) {
           return activity;
         }
@@ -564,7 +595,7 @@ export const useThreadState = (key: string) => {
           threadSessions.byId.get(activity.sessionId)?.ci?.state === "none";
         return ciNone ? { ...activity, ciNone } : activity;
       }),
-    [mapId, now, threadSessions, timeline]
+    [threadSessions, timeline, toItem]
   );
   const prs = useMemo(
     () =>
@@ -585,9 +616,9 @@ export const useThreadState = (key: string) => {
   const links = useMemo(() => {
     const visible = (linkRows ?? EMPTY_ROWS)
       .filter((row) => row.removedAt === undefined)
-      .map((row) => toThreadLink(row, mapId, now));
+      .map((row) => toThreadLink(row, mapId, today));
     return resolveLinks(visible, prs, byId);
-  }, [byId, linkRows, mapId, now, prs]);
+  }, [byId, linkRows, mapId, prs, today]);
 
   const sessionOf = useCallback(
     (agentId: string) => {
@@ -656,9 +687,9 @@ export const useThreadState = (key: string) => {
         activities,
         pending.filter((item) => item.threadId === threadId),
         viewerId,
-        now
+        today
       ),
-    [activities, now, pending, threadId, viewerId]
+    [activities, pending, threadId, today, viewerId]
   );
 
   /** An agent's runs (sessions), oldest first. */

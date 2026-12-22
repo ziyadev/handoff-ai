@@ -1,9 +1,7 @@
-import type { Capability } from "@handoff/backend/convex/permissions";
 import {
   ArrowRight01Icon,
   ArrowRight02Icon,
   ArrowTurnBackwardIcon,
-  Cancel01Icon,
   CheckmarkCircle02Icon,
   FileDiffIcon,
   FileSearchIcon,
@@ -19,6 +17,8 @@ import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
+import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
+import { RememberCard } from "#/components/thread/remember-card.tsx";
 import {
   AgentStateChip,
   formatUsd,
@@ -46,7 +46,6 @@ import type {
   ReportActivity,
   SignalActivity,
 } from "#/lib/thread-types.ts";
-import { useCan } from "#/lib/workspace.ts";
 
 const SignalStat = ({
   label,
@@ -123,12 +122,12 @@ const ResolvedApproval = ({
     return (
       <span className="text-fg-3 text-xs">
         {approval.supersededReason === "bypass"
-          ? "Withdrawn: thread switched to Bypass permissions"
+          ? "No longer needed: this thread stopped asking"
           : "Replaced by a newer request below"}
       </span>
     );
   }
-  if (approval.state === "pending") {
+  if (approval.state === "pending" || approval.state === "suggested") {
     return null;
   }
   const resolved = resolvedCopy[approval.state];
@@ -180,16 +179,11 @@ export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
   </div>
 );
 
-/** Whether the viewer may approve (a workspace change needs its capability). */
-export const useCanApprove = (change: ApprovalChange | undefined): boolean => {
-  const allowed = useCan((change?.capability ?? "thread:create") as Capability);
-  return change ? allowed : true;
-};
-
 interface ApprovalCardProps {
   approval: ApprovalActivity;
   author: Participant | undefined;
-  onResolve: (id: string, state: ApprovalAnswer) => void;
+  /** Unused: the card answers for itself (ApprovalActions). */
+  onResolve?: (id: string, state: ApprovalAnswer) => void;
   resolver: Participant | undefined;
 }
 
@@ -198,19 +192,12 @@ export const ApprovalCard = ({
   approval,
   author,
   resolver,
-  onResolve,
 }: ApprovalCardProps) => {
-  const approve = useCallback(
-    () => onResolve(approval.id, "approved"),
-    [approval.id, onResolve]
-  );
-  const deny = useCallback(
-    () => onResolve(approval.id, "denied"),
-    [approval.id, onResolve]
-  );
+  if (approval.note !== undefined) {
+    return <RememberCard approval={approval} note={approval.note} />;
+  }
   const pending = approval.state === "pending";
   const questionId = `${approval.id}-question`;
-  const canApprove = useCanApprove(approval.change);
 
   return (
     <section
@@ -240,23 +227,16 @@ export const ApprovalCard = ({
       {approval.change ? <ChangeDiff change={approval.change} /> : null}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         {pending ? (
-          <>
-            {canApprove ? (
-              <Button onClick={approve} size="sm">
-                <Icon icon={Tick02Icon} />
-                Approve
-              </Button>
-            ) : null}
-            <Button onClick={deny} size="sm" variant="secondary">
-              <Icon icon={Cancel01Icon} />
-              Deny
-            </Button>
-            <span className="text-fg-3 ml-1 text-xs">
-              {canApprove
-                ? `${author?.name ?? "The agent"} is waiting on you`
-                : `Needs someone with ${approval.change?.capability ?? "access"} to approve`}
-            </span>
-          </>
+          <ApprovalActions
+            approvalId={approval.id}
+            canAlways={approval.canAlways}
+            change={approval.change}
+            note={
+              <span className="text-fg-3 ml-1 text-xs">
+                {author?.name ?? "The agent"} is waiting on you
+              </span>
+            }
+          />
         ) : (
           <ResolvedApproval approval={approval} resolver={resolver} />
         )}

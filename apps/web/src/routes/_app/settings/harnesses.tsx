@@ -3,10 +3,10 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessCard } from "#/components/harnesses/harness-card.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { SettingsPage } from "#/components/settings/settings-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -22,21 +22,21 @@ import {
   useHarnesses,
   useReconcileConnections,
 } from "#/lib/harnesses.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [activeWorkspaceQuery, harnessConnectionsQuery];
+
 export const Route = createFileRoute("/_app/settings/harnesses")({
   // `?harness=<id>` opens the detail sheet, so it deep-links and Back closes it.
-  validateSearch: z.object({ harness: z.string().optional() }),
+  validateSearch: searchParams({ harness: textParam }),
   head: () => ({ meta: seo({ title: "Harnesses" }) }),
   // Preload the role and the connections so the page paints without a flash
   // of "Available" before the live query arrives.
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-      context.queryClient.ensureQueryData(harnessConnectionsQuery),
-    ]),
-  component: HarnessesPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: HarnessesPageRoute,
 });
 
 type StatusFilter = "all" | "connected" | "available";
@@ -78,6 +78,14 @@ const GroupHeading = ({ title, count }: { count: number; title: string }) => (
     <span className="tabular-nums">{count}</span>
   </h2>
 );
+
+function HarnessesPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <HarnessesPage />
+    </PageData>
+  );
+}
 
 function HarnessesPage() {
   const { harness: selectedId } = Route.useSearch();

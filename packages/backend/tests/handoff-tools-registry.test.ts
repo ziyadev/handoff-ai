@@ -33,6 +33,7 @@ const DOC = fileURLToPath(
 const ADMIN_MODULES = [
   "agentRoles",
   "orchestrators",
+  "orchestratorMemory",
   "repositories",
   "repoPrep",
   "signalSources",

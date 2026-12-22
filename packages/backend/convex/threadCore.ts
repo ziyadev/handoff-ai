@@ -651,6 +651,50 @@ export const pickRepository = (
   );
 };
 
+/** Newest threads read to find the viewer's last one with a repository. */
+const RECENT_THREAD_SCAN = 50;
+
+/**
+ * The repository a new thread by `userId` gets when none was picked: the
+ * one their latest thread uses, else the workspace's only one, else null
+ * (ask; callers that can't ask use `pickRepository`).
+ */
+export const defaultRepositoryFor = async (
+  ctx: QueryCtx | MutationCtx,
+  input: {
+    organizationId: string;
+    repositories: readonly Doc<"repositories">[];
+    userId: string;
+  }
+): Promise<Doc<"repositories"> | null> => {
+  const { organizationId, repositories, userId } = input;
+  if (repositories.length <= 1) {
+    return repositories[0] ?? null;
+  }
+  let scanned = 0;
+  // Iterated, not `take`n: stops at the viewer's own latest thread, so a
+  // subscribed query depends on as few threads as possible.
+  for await (const thread of ctx.db
+    .query("threads")
+    .withIndex("by_organizationId_and_number", (q) =>
+      q.eq("organizationId", organizationId)
+    )
+    .order("desc")) {
+    const last =
+      thread.createdBy === userId
+        ? repositories.find((repo) => repo._id === thread.repositoryId)
+        : undefined;
+    if (last) {
+      return last;
+    }
+    scanned += 1;
+    if (scanned >= RECENT_THREAD_SCAN) {
+      break;
+    }
+  }
+  return null;
+};
+
 // ---- Sessions -----------------------------------------------------------------------------
 
 /** Appends transcript items with consecutive `seq` numbers. */

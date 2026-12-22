@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { z } from "zod";
+import { PageData } from "#/components/page-data.tsx";
 import {
   McpClientSetup,
   McpEndpointCard,
@@ -18,31 +18,39 @@ import {
   mcpToolsQuery,
 } from "#/lib/api-tokens.ts";
 import type { McpClientId } from "#/lib/mcp-clients.ts";
-import { MCP_CLIENT_IDS } from "#/lib/mcp-clients.ts";
+import { isMcpClientId } from "#/lib/mcp-clients.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 const DEFAULT_CLIENT: McpClientId = "claude-code";
 const LINK = "text-primary underline-offset-3 hover:underline";
 
+const PAGE_QUERIES = [apiTokensQuery, mcpEndpointQuery, mcpToolsQuery];
+
 export const Route = createFileRoute("/_app/settings/mcp-server")({
   // `?client=<id>` picks the setup guide, so a guide can be linked to.
-  validateSearch: z.object({
-    client: z.enum(MCP_CLIENT_IDS).optional().catch(undefined),
+  validateSearch: searchParams({
+    client: textParam,
   }),
   head: () => ({ meta: seo({ title: "MCP server" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(apiTokensQuery),
-      context.queryClient.ensureQueryData(mcpEndpointQuery),
-      context.queryClient.ensureQueryData(mcpToolsQuery),
-    ]),
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   // A just-created token's secret only stays in the snippets on this page.
   onLeave: clearRevealedToken,
-  component: McpServerPage,
+  component: McpServerPageRoute,
 });
 
+function McpServerPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <McpServerPage />
+    </PageData>
+  );
+}
+
 function McpServerPage() {
-  const { client = DEFAULT_CLIENT } = Route.useSearch();
+  const { client: linked } = Route.useSearch();
+  const client = linked && isMcpClientId(linked) ? linked : DEFAULT_CLIENT;
   const navigate = useNavigate({ from: Route.fullPath });
   const onClientChange = useCallback(
     (next: McpClientId) =>

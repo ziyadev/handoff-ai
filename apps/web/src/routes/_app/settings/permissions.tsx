@@ -15,6 +15,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import {
   SettingsNote,
   SettingsPage,
@@ -35,6 +36,7 @@ import {
 } from "#/components/ui/table.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { prefetch } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
 import {
   activeWorkspaceQuery,
@@ -42,14 +44,12 @@ import {
   useActiveWorkspace,
 } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [activeWorkspaceQuery, rolesQuery];
+
 export const Route = createFileRoute("/_app/settings/permissions")({
   head: () => ({ meta: seo({ title: "Permissions" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-      context.queryClient.ensureQueryData(rolesQuery),
-    ]),
-  component: PermissionsPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: PermissionsPageRoute,
 });
 
 type RolesData = NonNullable<FunctionReturnType<typeof api.workspaces.roles>>;
@@ -266,6 +266,14 @@ const Matrix = ({
     </>
   );
 };
+
+function PermissionsPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <PermissionsPage />
+    </PageData>
+  );
+}
 
 function PermissionsPage() {
   const { workspace } = useActiveWorkspace();

@@ -1,8 +1,5 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
-import {
-  PERMISSION_MODE_INFO,
-  PERMISSION_MODES,
-} from "@handoff/backend/convex/threadPermissions";
+import { PERMISSION_MODES } from "@handoff/backend/convex/threadPermissions";
 import {
   ArrowDown01Icon,
   CheckListIcon,
@@ -28,12 +25,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { MODE_COPY } from "#/lib/permission-modes.ts";
+import { useCan } from "#/lib/workspace.ts";
 
-// Composer permission-mode picker (DESIGN.md 12 Composer). Modes follow Claude
-// Code's permission modes (default / acceptEdits / plan / bypassPermissions,
-// https://code.claude.com/docs/en/permission-modes). The value is the thread's
-// effective mode. With `defaultMode`, a mode picked here is a per-thread
-// override and "Use default" clears it (threads.setPermissionMode).
+// Composer permission-mode picker (DESIGN.md 12 Composer): how much agents may
+// do without asking, in plain words (lib/permission-modes.ts). The value is
+// the thread's effective mode. With `defaultMode`, a mode picked here is a
+// per-thread choice, and "Follow the default" clears it again.
 
 interface ModeStyle {
   /** Destructive styling and a warning (bypass). */
@@ -41,9 +39,6 @@ interface ModeStyle {
   icon: AppIcon;
 }
 
-// Labels, short labels and descriptions come from the backend's shared copy
-// (PERMISSION_MODE_INFO) so this picker and the orchestrator's default-mode
-// setting can never disagree; only icons and danger styling live here.
 const modeStyle: Record<PermissionMode, ModeStyle> = {
   default: { icon: SecurityCheckIcon },
   acceptEdits: { icon: FileEditIcon },
@@ -51,7 +46,7 @@ const modeStyle: Record<PermissionMode, ModeStyle> = {
   bypassPermissions: { icon: SecurityWarningIcon, danger: true },
 };
 
-/** Radio value of the "follow the orchestrator's default" item. */
+/** Radio value of the "Follow the default" item. */
 const USE_DEFAULT = "__default__";
 
 const isPermissionMode = (value: unknown): value is PermissionMode =>
@@ -60,15 +55,11 @@ const isPermissionMode = (value: unknown): value is PermissionMode =>
 
 export type PermissionModePickerSize = "default" | "strip";
 
-// "default" sits in a card toolbar and drops its label below md; "strip" sits
-// in the composer's docked footer strip: smaller, and always labelled.
+// "default" sits in a card toolbar; "strip" sits in the composer's docked
+// footer strip and is smaller.
 const triggerSize: Record<PermissionModePickerSize, string> = {
   default: "h-6.5 gap-1.5 px-[7px] text-sm",
   strip: "h-6 gap-1 px-1.5 text-xs",
-};
-const labelSize: Record<PermissionModePickerSize, string> = {
-  default: "max-md:hidden",
-  strip: "",
 };
 const neutralHover: Record<PermissionModePickerSize, string> = {
   default: "hover:bg-surface-3 data-[state=open]:bg-surface-3",
@@ -76,7 +67,7 @@ const neutralHover: Record<PermissionModePickerSize, string> = {
 };
 
 interface PermissionModePickerProps {
-  /** The lead's default mode; enables the "Use default" item. */
+  /** The lead's default mode; an overridden mode can go back to it. */
   defaultMode?: PermissionMode;
   /** Shows the picker disabled with this tooltip (the mode isn't applied there). */
   disabledReason?: string;
@@ -97,23 +88,10 @@ export const PermissionModePicker = ({
   size = "default",
   value: mode,
 }: PermissionModePickerProps) => {
-  const info = PERMISSION_MODE_INFO[mode];
+  const canNeverAsk = useCan("agent:manage");
+  const info = MODE_COPY[mode];
   const style = modeStyle[mode];
   const glyph = style.icon;
-  const followsDefault = defaultMode !== undefined && !overridden;
-  const tooltipText = followsDefault
-    ? `${info.label} (orchestrator default)`
-    : info.label;
-  let ariaState = "";
-  if (defaultMode !== undefined) {
-    ariaState = overridden
-      ? " (overridden on this thread)"
-      : " (orchestrator default)";
-  }
-  let radioValue: string = mode;
-  if (defaultMode !== undefined && !overridden) {
-    radioValue = USE_DEFAULT;
-  }
 
   const change = useCallback(
     (next: string) => {
@@ -135,7 +113,7 @@ export const PermissionModePicker = ({
         <TooltipTrigger asChild>
           <button
             aria-disabled="true"
-            aria-label={`Permission mode (${disabledReason.toLowerCase()})`}
+            aria-label={`What agents may do (${disabledReason.toLowerCase()})`}
             className={cn(
               "text-fg-2 inline-flex min-w-0 cursor-default items-center rounded-md opacity-50 outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
               triggerSize[size]
@@ -144,9 +122,7 @@ export const PermissionModePicker = ({
             type="button"
           >
             <Icon className="size-3.5 shrink-0" icon={glyph} />
-            <span className={cn("truncate", labelSize[size])}>
-              {info.short}
-            </span>
+            <span className="truncate">{info.label}</span>
             <Icon
               className="text-fg-4 size-3 shrink-0"
               icon={ArrowDown01Icon}
@@ -164,7 +140,7 @@ export const PermissionModePicker = ({
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <button
-              aria-label={`Permission mode: ${info.label}${ariaState}`}
+              aria-label={`What agents may do: ${info.label}`}
               className={cn(
                 "inline-flex min-w-0 items-center rounded-md outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
                 triggerSize[size],
@@ -176,19 +152,7 @@ export const PermissionModePicker = ({
               type="button"
             >
               <Icon className="size-3.5 shrink-0" icon={glyph} />
-              <span className={cn("truncate", labelSize[size])}>
-                {info.short}
-              </span>
-              {followsDefault ? (
-                <span
-                  className={cn(
-                    "text-fg-4 text-xs font-normal",
-                    labelSize[size]
-                  )}
-                >
-                  (default)
-                </span>
-              ) : null}
+              <span className="truncate">{info.label}</span>
               <Icon
                 className={cn(
                   "size-3 shrink-0",
@@ -199,26 +163,17 @@ export const PermissionModePicker = ({
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>{tooltipText}</TooltipContent>
+        <TooltipContent>{info.description}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
-        align={size === "strip" ? "start" : "end"}
-        className="w-[300px] max-w-[300px]"
+        align="start"
+        className="w-[300px] max-w-[calc(100vw-16px)]"
+        collisionPadding={8}
       >
-        <DropdownMenuLabel>Permission mode</DropdownMenuLabel>
-        <DropdownMenuRadioGroup onValueChange={change} value={radioValue}>
-          {defaultMode === undefined ? null : (
-            <>
-              <DropdownMenuRadioItem className="py-1.5" value={USE_DEFAULT}>
-                <span className="font-medium">
-                  {`Use default · ${PERMISSION_MODE_INFO[defaultMode].label}`}
-                </span>
-              </DropdownMenuRadioItem>
-              <DropdownMenuSeparator />
-            </>
-          )}
+        <DropdownMenuLabel>What agents may do</DropdownMenuLabel>
+        <DropdownMenuRadioGroup onValueChange={change} value={mode}>
           {PERMISSION_MODES.map((id) => {
-            const option = PERMISSION_MODE_INFO[id];
+            const option = MODE_COPY[id];
             const optionStyle = modeStyle[id];
             const OptionIcon = optionStyle.icon;
             return (
@@ -226,6 +181,7 @@ export const PermissionModePicker = ({
                 {optionStyle.danger ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuRadioItem
                   className="items-start py-1.5"
+                  disabled={optionStyle.danger === true && !canNeverAsk}
                   value={id}
                 >
                   <Icon
@@ -243,6 +199,12 @@ export const PermissionModePicker = ({
                       )}
                     >
                       {option.label}
+                      {id === defaultMode ? (
+                        <span className="text-fg-3 font-normal">
+                          {" "}
+                          · Default
+                        </span>
+                      ) : null}
                     </span>
                     <span className="text-fg-3 text-xs leading-snug">
                       {option.description}
@@ -252,6 +214,14 @@ export const PermissionModePicker = ({
               </Fragment>
             );
           })}
+          {defaultMode !== undefined && overridden ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuRadioItem value={USE_DEFAULT}>
+                Follow the default ({MODE_COPY[defaultMode].label})
+              </DropdownMenuRadioItem>
+            </>
+          ) : null}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

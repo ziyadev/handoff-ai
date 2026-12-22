@@ -499,6 +499,72 @@ describe("every run uses the workspace connection", () => {
     expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
   });
 
+  test("Retry moves a run that never started to a connected harness", async () => {
+    const { delegate } = await setup();
+    const { sessionId } = await delegate();
+    await start(sessionId);
+    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
+    await connectWorkspace({ harnessId: "cursor" });
+    await run(sessions.resume, { sessionId });
+    expect(sessionRow(sessionId)).toMatchObject({
+      state: "starting",
+      harnessId: "cursor",
+      modelId: "default",
+    });
+    expect(
+      rows("threadActivities").some((row) =>
+        String(row.text).includes("on Cursor")
+      )
+    ).toBe(true);
+    await start(sessionId);
+    expect(started).toEqual([{ organizationId: ORG, userId: WORKSPACE }]);
+  });
+
+  test("Retry keeps a harness the thread pinned, and blocks again", async () => {
+    const { threadId, delegate } = await setup();
+    const fixer = rows("agentRoles").find((row) => row.slug === "fixer");
+    await db.insert("threadRoleOverrides", {
+      organizationId: ORG,
+      threadId,
+      roleId: fixer?._id,
+      harnessId: "claude-code",
+      modelId: "claude-opus-5-5",
+      setByKey: `user:${DANA}`,
+      updatedAt: 1,
+    });
+    await connectWorkspace({ harnessId: "cursor" });
+    const { sessionId } = await delegate();
+    expect(sessionRow(sessionId).harnessId).toBe("claude-code");
+    await start(sessionId);
+    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
+    expect(String(workerEvents("worker-blocked")[0]?.text)).toContain(
+      "Don't retry"
+    );
+    await run(sessions.resume, { sessionId });
+    expect(sessionRow(sessionId).harnessId).toBe("claude-code");
+    await start(sessionId);
+    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
+  });
+
+  test("a delegation runs on the connected harness; losing it says where else to go", async () => {
+    await connectWorkspace({ harnessId: "github-copilot" });
+    const { delegate } = await setup();
+    const { sessionId } = await delegate();
+    expect(sessionRow(sessionId)).toMatchObject({
+      harnessId: "github-copilot",
+      modelId: "default",
+    });
+    db.patch("harnessConnections", String(workspaceRow()?._id), {
+      status: "disconnected",
+    });
+    await connectWorkspace({ harnessId: "cursor" });
+    await start(sessionId);
+    expect(sessionRow(sessionId).errorCode).toBe("needs_connection");
+    expect(String(workerEvents("worker-blocked")[0]?.text)).toContain(
+      "delegate the task to the same role again"
+    );
+  });
+
   test("anyone may drive a session (no per-member account any more)", async () => {
     await connectWorkspace();
     const { delegate } = await setup();

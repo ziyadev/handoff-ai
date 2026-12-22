@@ -1,9 +1,7 @@
 import {
   BotIcon,
   CellularNetworkIcon,
-  ChipIcon,
   ComputerTerminal01Icon,
-  FolderGitIcon,
   Home03Icon,
   InboxIcon,
   MessageMultiple01Icon,
@@ -24,6 +22,7 @@ export type SettingsPath =
   | "/settings/appearance"
   | "/settings/security"
   | "/settings/workspace"
+  | "/settings/connections"
   | "/settings/members"
   | "/settings/permissions"
   | "/settings/api-tokens"
@@ -49,6 +48,9 @@ export type AppPath =
   | "/settings"
   | SettingsPath;
 
+/** The page where coding agents, GitHub and MCP servers are connected. */
+export const CONNECTIONS_PATH = "/settings/connections";
+
 export type NavIcon = AppIcon | ComponentType<{ className?: string }>;
 
 export const isAppIcon = (icon: NavIcon): icon is AppIcon =>
@@ -63,15 +65,15 @@ export interface NavItem {
   to: AppPath;
 }
 
-/** Top of the sidebar, no group header. */
+/** Always visible: the sidebar's rows and the mobile tab bar. */
 export const primaryNav: NavItem[] = [
   { label: "Home", icon: Home03Icon, to: "/dashboard", goKey: "d" },
   { label: "Inbox", icon: InboxIcon, to: "/inbox", goKey: "i" },
-  { label: "My threads", icon: UserCircleIcon, to: "/my-threads", goKey: "m" },
+  { label: "Threads", icon: MessageMultiple01Icon, to: "/threads", goKey: "t" },
 ];
 
+/** Behind "More": what the agents do on their own, for when you go looking. */
 export const workspaceNav: NavItem[] = [
-  { label: "Threads", icon: MessageMultiple01Icon, to: "/threads", goKey: "t" },
   { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "a" },
   { label: "Routines", icon: RepeatIcon, to: "/routines", goKey: "u" },
   {
@@ -80,44 +82,38 @@ export const workspaceNav: NavItem[] = [
     to: "/sessions",
     goKey: "e",
   },
-];
-
-/**
- * Pages that live in Settings (Agents and Connections groups) but keep their `G` chord
- * and command-palette entry, since they're visited often during setup.
- */
-export const settingsShortcutNav: NavItem[] = [
-  {
-    label: "Agent roles",
-    icon: BotIcon,
-    to: "/settings/agent-roles",
-    goKey: "g",
-  },
-  { label: "MCPs", icon: Plug01Icon, to: "/settings/mcps", goKey: "n" },
   {
     label: "Orchestrators",
     icon: LeadMark,
     to: "/settings/orchestrators",
     goKey: "o",
   },
+];
+
+/**
+ * Not in the sidebar, but with a `G` chord and a command-palette entry: your
+ * own threads (a tab of Threads) and the settings pages visited most.
+ */
+export const shortcutNav: NavItem[] = [
+  { label: "My threads", icon: UserCircleIcon, to: "/my-threads", goKey: "m" },
   {
-    label: "Harnesses",
-    icon: ChipIcon,
-    to: "/settings/harnesses",
-    goKey: "h",
+    label: "Connections",
+    icon: Plug01Icon,
+    to: CONNECTIONS_PATH,
+    goKey: "n",
   },
   {
-    label: "Repositories",
-    icon: FolderGitIcon,
-    to: "/settings/repositories",
-    goKey: "r",
+    label: "Agent roles",
+    icon: BotIcon,
+    to: "/settings/agent-roles",
+    goKey: "g",
   },
 ];
 
 export const settingsNav: NavItem = {
   label: "Settings",
   icon: Settings01Icon,
-  to: "/settings/workspace",
+  to: "/settings",
   goKey: "s",
 };
 
@@ -125,7 +121,7 @@ export const settingsNav: NavItem = {
 export const goTargets: NavItem[] = [
   ...primaryNav,
   ...workspaceNav,
-  ...settingsShortcutNav,
+  ...shortcutNav,
   settingsNav,
 ];
 
@@ -151,6 +147,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/permissions": "Permissions",
   "/settings/api-tokens": "API tokens",
   "/settings/mcp-server": "MCP server",
+  "/settings/connections": "Connections",
   "/settings/harnesses": "Harnesses",
   "/settings/repositories": "Repositories",
   "/settings/orchestrators": "Orchestrators",

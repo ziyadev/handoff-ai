@@ -87,7 +87,7 @@ const signalCleanup = await import("../convex/signalCleanup");
 const { decideWithRules, matchesClause, checkMatch } = await import(
   "../convex/signalMatch"
 );
-const { ensureTeam } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { encryptSecret } = await import("../convex/integrationCrypto");
 const { signWebhookBody, verifyWebhookSignature, normalizeWebhook } =
   await import("../convex/signalVendors/webhook");
@@ -673,7 +673,7 @@ describe("matcher", () => {
 
 describe("decisions on the seeded team", () => {
   beforeEach(async () => {
-    await ensureTeam(ctx as never, ORG, ADMIN.userId);
+    await seedFullTeam(ctx as never, ORG, ADMIN.userId);
   });
 
   const leadRule = (condition: string) =>

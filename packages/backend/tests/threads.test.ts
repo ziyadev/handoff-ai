@@ -1809,6 +1809,7 @@ describe("signal dispatch", () => {
 const harnessModels = await import("../convex/harnessModels");
 const { agentDisplayName } = await import("../convex/threadModel");
 const orchestratorContext = await import("../convex/orchestratorContext");
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 describe("worker runs: reuse, harness switch, models, errors", () => {
   const setup = async () => {
@@ -3561,8 +3562,9 @@ describe("threads.create hand-off picks (orchestrator, model, effort)", () => {
     specialistKey?: string;
   } | null;
 
-  /** Seeds the default team (the first create does) and returns it by slug. */
+  /** Seeds the lead, the specialists and their roles; returns them by slug. */
   const seedTeam = async () => {
+    await seedFullTeam(ctx as never, ORG);
     await createThread();
     scheduled = [];
     return (slug: string) => {

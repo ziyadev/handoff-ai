@@ -31,7 +31,7 @@ const signalSources = await import("../convex/signalSources");
 const { callHandoffTool } = await import("../convex/handoffTools/call");
 const { requireTool } = await import("../convex/handoffTools/index");
 const { effectiveApproval } = await import("../convex/handoffTools/define");
-const { ensureTeam } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { roleRunFor } = await import("../convex/threadRoleOverrides");
 const { decryptSecret } = await import("../convex/integrationCrypto");
 const { permissionsFromCapabilities, CAPABILITY_IDS } = await import(
@@ -201,7 +201,7 @@ beforeEach(async () => {
       },
     },
   };
-  await ensureTeam(inner as never, ORG, ADMIN);
+  await seedFullTeam(inner as never, ORG, ADMIN);
 });
 
 describe("capabilities", () => {

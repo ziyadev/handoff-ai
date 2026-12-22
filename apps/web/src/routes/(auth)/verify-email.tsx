@@ -2,7 +2,6 @@ import { MailValidation01Icon } from "@hugeicons/core-free-icons";
 import { useForm, useStore } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { z } from "zod";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { AuthForm, selectIsSubmitting } from "#/components/auth/auth-form.tsx";
 import { AuthLayout } from "#/components/auth/auth-layout.tsx";
@@ -13,6 +12,7 @@ import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { DEFAULT_AUTHED_PATH } from "#/lib/auth-guard.ts";
 import { forgotPasswordSchema } from "#/lib/auth-schemas.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 const RESEND_COOLDOWN_SECONDS = 30;
@@ -21,20 +21,18 @@ const VERIFY_CALLBACK_URL = "/verify-email?verified=true";
 // `?verified=true` (Better Auth callback) and `?verified=1` both count; the
 // router JSON-parses search values, so these arrive as boolean/number/string.
 const TRUTHY_FLAGS = new Set<unknown>([true, 1, "1", "true"]);
-const verifiedFlag = z
-  .unknown()
-  .optional()
-  .transform((value) => TRUTHY_FLAGS.has(value));
+const verifiedFlag = (value: unknown) =>
+  TRUTHY_FLAGS.has(value) ? true : undefined;
 
 // One page for the whole verification flow:
 // - pending ("check your inbox") after sign-up / unverified sign-in, with resend
 // - callback: the emailed link verifies, signs in, and lands on ?verified=true
 // - error: an invalid/expired link lands on ?error=...
 export const Route = createFileRoute("/(auth)/verify-email")({
-  validateSearch: z.object({
-    email: z.string().optional(),
+  validateSearch: searchParams({
+    email: textParam,
     verified: verifiedFlag,
-    error: z.string().optional(),
+    error: textParam,
   }),
   head: () => pageHead(PUBLIC_PAGES.verifyEmail),
   component: VerifyEmailPage,

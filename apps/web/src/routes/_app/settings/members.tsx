@@ -18,8 +18,8 @@ import { cn } from "cn";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import {
   SettingsPage,
   SettingsPanel,
@@ -46,6 +46,8 @@ import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { useFormatDate } from "#/lib/format-date.ts";
 import { availabilityLabel } from "#/lib/ownership.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import { flagParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import type { ActiveWorkspace } from "#/lib/workspace.ts";
 import {
@@ -54,15 +56,13 @@ import {
   useActiveWorkspace,
 } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [activeWorkspaceQuery, membersQuery];
+
 export const Route = createFileRoute("/_app/settings/members")({
-  validateSearch: z.object({ invite: z.boolean().optional() }),
+  validateSearch: searchParams({ invite: flagParam }),
   head: () => ({ meta: seo({ title: "Members" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-      context.queryClient.ensureQueryData(membersQuery),
-    ]),
-  component: MembersPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: MembersPageRoute,
 });
 
 type MembersData = NonNullable<
@@ -406,6 +406,14 @@ const InviteRow = ({
     </li>
   );
 };
+
+function MembersPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <MembersPage />
+    </PageData>
+  );
+}
 
 function MembersPage() {
   const search = Route.useSearch();

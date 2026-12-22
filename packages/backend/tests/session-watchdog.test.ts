@@ -446,10 +446,8 @@ describe("reconcile of a silent running session", () => {
       lastTerminal,
     });
     await reconcile(sessionId, status);
-    expect(sessionRow(sessionId)).toMatchObject({
-      state: "waiting",
-      lastRunSeq: 7,
-    });
+    expect(sessionRow(sessionId).state).toBe("waiting");
+    expect(rows("sessionRunSeqs")).toMatchObject([{ sessionId, seq: 7 }]);
     const wakeCount = rows("orchestratorEvents").length;
     const items = rows("sessionItems").length;
     await db.patch("sessions", sessionId, { state: "running" });
@@ -579,7 +577,7 @@ describe("reconcile of a silent running session", () => {
     await reconcile(sessionId, pending, { flushRound: 3 });
     const row = sessionRow(sessionId);
     expect(row.state).toBe("running");
-    expect(row.lastRunSeq ?? 0).toBeLessThan(9);
+    expect(rows("sessionRunSeqs").map((item) => item.seq)).not.toContain(9);
     expect(row.watchdog).not.toHaveProperty("note");
   });
 

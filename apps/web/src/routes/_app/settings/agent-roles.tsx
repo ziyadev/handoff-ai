@@ -1,7 +1,6 @@
 import { Add01Icon, ArrowUpRight01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
-import { z } from "zod";
 import type { RoleLastRun } from "#/components/agent-roles/role-card.tsx";
 import {
   RoleCard,
@@ -9,12 +8,15 @@ import {
 } from "#/components/agent-roles/role-card.tsx";
 import { TeamAvatar } from "#/components/agent-roles/role-parts.tsx";
 import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { SettingsPage } from "#/components/settings/settings-page.tsx";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { prefetch } from "#/lib/route-data.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
 import { useWorkspaceSessions } from "#/lib/sessions.ts";
@@ -31,22 +33,23 @@ import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { formatAgoAt } from "#/lib/threads.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [
+  orchestratorsQuery,
+  agentRolesQuery,
+  activeWorkspaceQuery,
+];
+
 export const Route = createFileRoute("/_app/settings/agent-roles")({
   // `?role=<slug>` opens the role sheet (deep-linkable); `?role=new` creates
   // one, and `&owner=<orchestrator slug>` puts it on that orchestrator's team.
-  validateSearch: z.object({
-    role: z.string().optional(),
-    owner: z.string().optional(),
+  validateSearch: searchParams({
+    role: textParam,
+    owner: textParam,
   }),
   // Preload so the page (and its edit controls) paint without a flash.
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(orchestratorsQuery),
-      context.queryClient.ensureQueryData(agentRolesQuery),
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-    ]),
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   head: () => ({ meta: seo({ title: "Agent roles" }) }),
-  component: AgentRolesPage,
+  component: AgentRolesPageRoute,
 });
 
 const SKELETON_GROUPS = [3, 2] as const;
@@ -219,6 +222,14 @@ const groupByTeam = (
     return group;
   });
 };
+
+function AgentRolesPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <AgentRolesPage />
+    </PageData>
+  );
+}
 
 function AgentRolesPage() {
   const { role: roleParam, owner } = Route.useSearch();

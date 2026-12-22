@@ -17,7 +17,6 @@ import { Link } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import type { Presence } from "#/components/entity-avatars.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
-import { KeyboardShortcutsDialog } from "#/components/keyboard-shortcuts-dialog.tsx";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
 import {
   DropdownMenu,
@@ -55,6 +54,11 @@ export interface UserMenuProps {
   onSignOut: () => void;
   user: UserMenuUser;
 }
+
+/** The app shell owns the shortcuts dialog (app-shell.tsx) and listens for this. */
+const openShortcuts = () => {
+  window.dispatchEvent(new Event("handoff:open-shortcuts"));
+};
 
 const presenceLabel: Record<Presence, string> = {
   online: "Online",
@@ -110,9 +114,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
   const { data: workspaces } = useQuery(workspacesQuery);
   const canInvite = useCan("member:invite");
   const [presence, setPresence] = useState<Presence>("online");
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const handleTheme = useCallback(
     (value: string) => setPreference(value as ThemePreference),
     [setPreference]
@@ -123,169 +125,160 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
   );
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label="Open user menu"
-          className="hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent flex h-10 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-        >
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Open user menu"
+        className="hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent flex h-10 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+      >
+        <UserAvatar
+          image={user.image}
+          name={user.name}
+          presence={presence}
+          ringClassName="ring-sidebar"
+          size={26}
+        />
+        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+          <span className="text-foreground truncate text-base font-[450]">
+            {user.name}
+          </span>
+          <span className="text-2xs text-fg-3 truncate">{user.email}</span>
+        </span>
+        <Icon
+          className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden"
+          icon={UnfoldMoreIcon}
+        />
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent align="start" className="w-[260px]" side="top">
+        <div className="flex items-center gap-2.5 px-2 pt-2 pb-2">
           <UserAvatar
             image={user.image}
             name={user.name}
             presence={presence}
-            ringClassName="ring-sidebar"
-            size={26}
+            size={36}
           />
-          <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-            <span className="text-foreground truncate text-base font-[450]">
-              {user.name}
-            </span>
-            <span className="text-2xs text-fg-3 truncate">{user.email}</span>
-          </span>
-          <Icon
-            className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden"
-            icon={UnfoldMoreIcon}
-          />
-        </DropdownMenuTrigger>
-
-        <DropdownMenuContent align="start" className="w-[260px]" side="top">
-          <div className="flex items-center gap-2.5 px-2 pt-2 pb-2">
-            <UserAvatar
-              image={user.image}
-              name={user.name}
-              presence={presence}
-              size={36}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-base font-semibold">
-                {user.name}
-              </div>
-              <div className="text-fg-3 truncate text-xs">{user.email}</div>
-            </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-base font-semibold">{user.name}</div>
+            <div className="text-fg-3 truncate text-xs">{user.email}</div>
           </div>
-          <div className="flex items-center gap-1.5 px-2 pb-1.5">
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger className="bg-background h-6.5 min-h-0 gap-1.5 rounded-md border px-2 text-xs">
-                <span
-                  className={`size-1.5 rounded-full ${presenceDot[presence]}`}
-                />
-                {presenceLabel[presence]}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup
-                  onValueChange={handlePresence}
-                  value={presence}
-                >
-                  {presenceOptions.map((option) => (
-                    <DropdownMenuRadioItem key={option} value={option}>
-                      <span
-                        className={`size-1.5 rounded-full ${presenceDot[option]}`}
-                      />
-                      {presenceLabel[option]}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          </div>
-
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/profile">
-                <Icon icon={UserIcon} />
-                Profile
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/preferences">
-                <Icon icon={FilterHorizontalIcon} />
-                Preferences
-                <DropdownMenuShortcut>
-                  <Kbd>⌘</Kbd>
-                  <Kbd>,</Kbd>
-                </DropdownMenuShortcut>
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/preferences">
-                <Icon icon={Notification01Icon} />
-                Notifications
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Icon icon={SunMoonIcon} />
-                Mode
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup
-                  onValueChange={handleTheme}
-                  value={preference}
-                >
-                  {themeOptions.map((option) => (
-                    <DropdownMenuRadioItem
-                      key={option.value}
-                      value={option.value}
-                    >
-                      <Icon icon={option.icon} />
-                      {option.label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem onSelect={openShortcuts}>
-              <Icon icon={KeyboardIcon} />
-              Keyboard shortcuts
-              <DropdownMenuShortcut>
-                <Kbd>?</Kbd>
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <Icon icon={ArrowLeftRightIcon} />
-                Switch workspace
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-[220px]">
-                {(workspaces ?? []).map((workspace) => (
-                  <WorkspaceItem key={workspace.id} workspace={workspace} />
+        </div>
+        <div className="flex items-center gap-1.5 px-2 pb-1.5">
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger className="bg-background h-6.5 min-h-0 gap-1.5 rounded-md border px-2 text-xs">
+              <span
+                className={`size-1.5 rounded-full ${presenceDot[presence]}`}
+              />
+              {presenceLabel[presence]}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                onValueChange={handlePresence}
+                value={presence}
+              >
+                {presenceOptions.map((option) => (
+                  <DropdownMenuRadioItem key={option} value={option}>
+                    <span
+                      className={`size-1.5 rounded-full ${presenceDot[option]}`}
+                    />
+                    {presenceLabel[option]}
+                  </DropdownMenuRadioItem>
                 ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            {canInvite ? (
-              <DropdownMenuItem asChild>
-                <Link search={{ invite: true }} to="/settings/members">
-                  <Icon icon={UserAdd01Icon} />
-                  Invite people
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuGroup>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </div>
 
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={onSignOut}>
-              <Icon icon={Logout01Icon} />
-              Log out
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem asChild>
+            <Link to="/settings/profile">
+              <Icon icon={UserIcon} />
+              Profile
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link to="/settings/preferences">
+              <Icon icon={FilterHorizontalIcon} />
+              Preferences
               <DropdownMenuShortcut>
-                <Kbd>⌥</Kbd>
-                <Kbd>⇧</Kbd>
-                <Kbd>Q</Kbd>
+                <Kbd>⌘</Kbd>
+                <Kbd>,</Kbd>
               </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link to="/settings/preferences">
+              <Icon icon={Notification01Icon} />
+              Notifications
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Icon icon={SunMoonIcon} />
+              Mode
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup
+                onValueChange={handleTheme}
+                value={preference}
+              >
+                {themeOptions.map((option) => (
+                  <DropdownMenuRadioItem
+                    key={option.value}
+                    value={option.value}
+                  >
+                    <Icon icon={option.icon} />
+                    {option.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          <DropdownMenuItem onSelect={openShortcuts}>
+            <Icon icon={KeyboardIcon} />
+            Keyboard shortcuts
+            <DropdownMenuShortcut>
+              <Kbd>?</Kbd>
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
 
-      <KeyboardShortcutsDialog
-        onOpenChange={setShortcutsOpen}
-        open={shortcutsOpen}
-      />
-    </>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Icon icon={ArrowLeftRightIcon} />
+              Switch workspace
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-[220px]">
+              {(workspaces ?? []).map((workspace) => (
+                <WorkspaceItem key={workspace.id} workspace={workspace} />
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {canInvite ? (
+            <DropdownMenuItem asChild>
+              <Link search={{ invite: true }} to="/settings/members">
+                <Icon icon={UserAdd01Icon} />
+                Invite people
+              </Link>
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onSelect={onSignOut}>
+            <Icon icon={Logout01Icon} />
+            Log out
+            <DropdownMenuShortcut>
+              <Kbd>⌥</Kbd>
+              <Kbd>⇧</Kbd>
+              <Kbd>Q</Kbd>
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };

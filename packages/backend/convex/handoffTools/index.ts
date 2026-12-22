@@ -132,6 +132,11 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "orchestrators:ensureDefaults":
     "Seeds the default team on first visit; no agent use case.",
   "threads:resolveApproval": HUMAN_LOOP,
+  "threads:revokeAutoApprove": HUMAN_LOOP,
+  "orchestratorMemory:add":
+    "Team notes reach every later thread, so a person writes or approves them; orchestrators only suggest one (suggest_memory).",
+  "orchestratorMemory:archive":
+    "Which team notes orchestrators read is decided by people, not by an agent.",
   "threads:sendMessage": HUMAN_LOOP,
   "threads:setPermissionMode":
     "A thread's permission mode is what people allow its orchestrators; an agent must never change its own.",

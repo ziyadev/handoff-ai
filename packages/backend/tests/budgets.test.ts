@@ -55,6 +55,7 @@ const {
   seededRoleBudgetPatch,
 } = await import("../convex/budgetModel");
 const orchestrators = await import("../convex/orchestrators");
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -149,7 +150,7 @@ const handOffToSecurity = async (threadId: string) =>
     reason: "Touches payments",
   });
 
-beforeEach(() => {
+beforeEach(async () => {
   db = new FakeDb();
   Object.assign(db, {
     normalizeId: (table: string, id: string) =>
@@ -167,6 +168,7 @@ beforeEach(() => {
       },
     },
   };
+  await seedFullTeam(ctx as never, ORG);
 });
 
 describe("budget rules", () => {

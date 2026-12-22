@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import {
   clearAgentDraft,
@@ -68,6 +68,7 @@ import {
   threadAgents,
   threadPermissionOf,
   uniqueAgentKey,
+  workspaceRepositories,
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
@@ -81,6 +82,7 @@ import {
   approvalChangeValidator,
   approvalPurposeValidator,
   CLOSED_THREAD_STATUSES,
+  checkNoteText,
   checkOrchestratorMessage,
   clipLine,
   DECISION_KEY_MAX,
@@ -99,6 +101,7 @@ import {
   liveValidator,
   MAX_DECISIONS,
   MAX_FINDINGS,
+  MAX_NOTE_SUGGESTIONS,
   REPORT_SUMMARY_MAX,
   TASK_MAX,
   THREAD_STATUS_LABELS,
@@ -107,7 +110,13 @@ import {
   threadStatusValidator,
   workBranch,
 } from "./threadModel";
-import { approvalsOff, BYPASS_APPROVAL_REFUSAL } from "./threadPermissions";
+import {
+  approvalsOff,
+  autoApproved,
+  autoApproveLabel,
+  BYPASS_APPROVAL_REFUSAL,
+} from "./threadPermissions";
+import type { RoleRun } from "./threadRoleOverrides";
 import { roleRunFor } from "./threadRoleOverrides";
 import { clearScheduleOnLeavingBacklog } from "./threadSchedule";
 import { linkTodos, openTodoIds, settleTodosOnClose } from "./threadTodos";
@@ -735,6 +744,12 @@ const baseNote = (target: BaseTarget, continueBranch: boolean): string => {
     : `Commits on ${owner}'s branch \`${target.branch}\`; its PR #${target.prNumber} will include this work.`;
 };
 
+/** Why the worker runs on another harness than its role's, if it does. */
+const fallbackNote = (run: RoleRun): string | null =>
+  run.fallbackFrom
+    ? `runs on ${harnessLabel(run.harnessId)} because ${harnessLabel(run.fallbackFrom)} isn't connected`
+    : null;
+
 export const delegateWork = async (
   ctx: MutationCtx,
   input: {
@@ -862,9 +877,9 @@ export const delegateWork = async (
     summary,
     task,
   });
-  const switched = reused?.last
-    ? switchNote(reused.last, { harnessId, modelId })
-    : null;
+  const switched =
+    fallbackNote(run) ??
+    (reused?.last ? switchNote(reused.last, { harnessId, modelId }) : null);
   if (switched) {
     await postEvent(ctx, thread, {
       actorId: key,
@@ -1394,6 +1409,11 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
     // [handoff tools] filed by handoff_call with a server-computed preview.
     case "workspace_change":
       return purpose;
+    case "remember":
+      throw threadError(
+        "invalid",
+        "request_approval: use suggest_memory to propose a team note."
+      );
     default:
       return { kind: "delegate" };
   }
@@ -1469,6 +1489,50 @@ const pendingForHead = async (
   return null;
 };
 
+/**
+ * Whether the worker's role has the `pr-ready` gate: team policy that asks
+ * a person for each PR, which "Always allow" doesn't lift.
+ */
+export const workerHasPrGate = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string
+): Promise<boolean> => {
+  const agent = await findAgent(
+    ctx,
+    threadId,
+    agentKey.trim().replace(LEADING_AT_SIGN, "")
+  );
+  const session = agent?.sessionId
+    ? await ctx.db.get("sessions", agent.sessionId)
+    : null;
+  const role = session ? await ctx.db.get("agentRoles", session.roleId) : null;
+  return role?.approvals.includes("pr-ready") ?? false;
+};
+
+/** Refuses an ask for something people already always allow on the thread. */
+const refuseAlwaysAllowed = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  purpose: ApprovalPurpose | undefined
+) => {
+  if (!(purpose && autoApproved(thread, purpose))) {
+    return;
+  }
+  const prAgent = prScopedAgent(purpose);
+  if (prAgent && (await workerHasPrGate(ctx, thread._id, prAgent))) {
+    return;
+  }
+  const what =
+    purpose.kind === "mcp_write"
+      ? autoApproveLabel({ kind: "mcp_write", tool: purpose.tool })
+      : purpose.kind;
+  throw threadError(
+    "invalid",
+    `request_approval: people always allow this on the thread (${what}). Do it directly without asking.`
+  );
+};
+
 export const requestApproval = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -1517,6 +1581,7 @@ export const requestApproval = internalMutation({
     }
     const author = await actorKeyOf(ctx, thread, authorKey);
     const normalized = purpose ? normalizePurpose(purpose) : undefined;
+    await refuseAlwaysAllowed(ctx, thread, normalized);
     const recent = await ctx.db
       .query("threadActivities")
       .withIndex("by_threadId_and_type_and_at", (q) =>
@@ -1596,6 +1661,74 @@ export const consumeApproval = internalMutation({
       });
     }
     return null;
+  },
+});
+
+// ---- suggest_memory -----------------------------------------------------------------
+
+const MAX_APPROVALS_FOR_SUGGESTIONS = 200;
+
+/**
+ * Suggests a team note: a card people may accept (threads.resolveApproval
+ * saves it, `agent:manage` needed) or dismiss. It blocks nothing: its state
+ * is `suggested`, so the thread doesn't wait for it, nobody's inbox gets it
+ * and the asker isn't woken. At most MAX_NOTE_SUGGESTIONS per thread.
+ */
+export const suggestMemory = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    text: v.string(),
+    /** Full name; the note then only applies to threads on it. */
+    repository: v.optional(v.string()),
+    authorKey: v.optional(v.string()),
+  },
+  returns: v.object({ activityId: v.id("threadActivities") }),
+  handler: async (ctx, { threadId, text, repository, authorKey }) => {
+    const thread = await requireThreadDoc(ctx, threadId);
+    const note = checkNoteText(text);
+    const approvals = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", thread._id).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_APPROVALS_FOR_SUGGESTIONS);
+    const suggested = approvals.filter(
+      (row) => row.type === "approval" && row.purpose?.kind === "remember"
+    ).length;
+    if (suggested >= MAX_NOTE_SUGGESTIONS) {
+      throw threadError(
+        "limit",
+        `suggest_memory: at most ${MAX_NOTE_SUGGESTIONS} suggestions per thread, and this one has them. Go on without it.`
+      );
+    }
+    const wanted = repository?.trim().toLowerCase();
+    const repo = wanted
+      ? (await workspaceRepositories(ctx, thread.organizationId)).find(
+          (row) => row.fullName.toLowerCase() === wanted
+        )
+      : undefined;
+    if (wanted && !repo) {
+      throw threadError(
+        "invalid",
+        `suggest_memory: no repository "${clipLine(repository ?? "", 80)}" in this workspace.`
+      );
+    }
+    const author = await actorKeyOf(ctx, thread, authorKey);
+    const activityId = await insertActivity(ctx, thread, {
+      type: "approval",
+      authorKey: author,
+      authorId: author,
+      question: "Remember this for later threads?",
+      detail: note,
+      state: "suggested",
+      purpose: {
+        kind: "remember",
+        text: note,
+        ...(repo ? { repositoryId: repo._id } : {}),
+      },
+    });
+    return { activityId };
   },
 });
 

@@ -21,7 +21,7 @@ import {
   STALE_TURN_MS,
   wakePayloadValidator,
 } from "./threadModel";
-import { lastTypedAt, TYPING_FRESH_MS } from "./threadPresence";
+import { lastTypedAt } from "./threadPresence";
 
 // Orchestrator wake-ups (docs/threads-runtime-design.md, "Runtime choice").
 // Every event for one of a thread's orchestrators (signal, human message,
@@ -69,9 +69,15 @@ const IDLE_STATE: OrchestratorState = { running: false, pendingWakes: 0 };
 /** Event kinds that wait for a pause in the conversation. */
 const HELD_KINDS: ReadonlySet<string> = new Set(["human-message"]);
 /** Quiet time after the latest human message before the turn starts. */
-export const HUMAN_WAKE_DEBOUNCE_MS = 1500;
+export const HUMAN_WAKE_DEBOUNCE_MS = 400;
+/**
+ * A typing report holds the turn for this long. Composers report every 2 s
+ * while keys are pressed (shorter than the 5 s others see "typing" for, so
+ * one stray key doesn't use up the whole hold).
+ */
+export const HOLD_TYPING_MS = 3000;
 /** Longest hold after the first held message, typing or not. */
-export const HOLD_MAX_MS = 30_000;
+export const HOLD_MAX_MS = 5000;
 /** Event kinds that start a lead turn on a thread parked in Backlog. */
 export const PARKED_TURN_KINDS: ReadonlySet<string> = new Set([
   "human-message",
@@ -539,7 +545,7 @@ const startTurn = async (
 
 /**
  * When to check a hold again, or null when the turn should start now: the
- * debounce is over, nobody typed in the last TYPING_FRESH_MS, or the hold
+ * debounce is over, nobody typed in the last HOLD_TYPING_MS, or the hold
  * reached HOLD_MAX_MS.
  */
 const nextHoldCheck = async (
@@ -559,10 +565,10 @@ const nextHoldCheck = async (
     return Math.min(state.heldUntil, capAt);
   }
   const typedAt = await lastTypedAt(ctx, threadId);
-  if (typedAt === null || now - typedAt >= TYPING_FRESH_MS) {
+  if (typedAt === null || now - typedAt >= HOLD_TYPING_MS) {
     return null;
   }
-  return Math.min(typedAt + TYPING_FRESH_MS, capAt);
+  return Math.min(typedAt + HOLD_TYPING_MS, capAt);
 };
 
 /**

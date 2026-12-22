@@ -13,7 +13,6 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
-import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { SignalFilters } from "#/components/signals/signal-filters.tsx";
@@ -28,6 +27,8 @@ import type { Stat } from "#/components/signals/stat-strip.tsx";
 import { StatStrip } from "#/components/signals/stat-strip.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { prefetchOnClient } from "#/lib/route-data.ts";
+import { choiceParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import type {
   SignalFilters as Filters,
@@ -35,6 +36,7 @@ import type {
   SignalStats,
 } from "#/lib/signals.ts";
 import {
+  signalSourcesQuery,
   signalStatsQuery,
   signalStatuses,
   sourceKinds,
@@ -49,13 +51,20 @@ type SignalsTab = "feed" | "sources";
 export const Route = createFileRoute("/_app/signals")({
   // `?signal=<id>` opens the detail sheet, so it deep-links and Back closes it.
   // `?tab=sources` shows the sources; filters live in the URL too.
-  validateSearch: z.object({
-    tab: z.enum(["feed", "sources"]).optional().catch(undefined),
-    signal: z.string().optional(),
-    status: z.enum(signalStatuses).optional().catch(undefined),
-    source: z.enum(SIGNAL_SOURCE_KINDS).optional().catch(undefined),
-    severity: z.enum(SEVERITIES).optional().catch(undefined),
+  validateSearch: searchParams({
+    tab: choiceParam(["feed", "sources"]),
+    signal: textParam,
+    status: choiceParam(signalStatuses),
+    source: choiceParam(SIGNAL_SOURCE_KINDS),
+    severity: choiceParam(SEVERITIES),
   }),
+  loader: ({ context }) =>
+    prefetchOnClient(
+      context.queryClient,
+      signalStatsQuery,
+      signalSourcesQuery,
+      orchestratorsQuery
+    ),
   head: () => ({ meta: seo({ title: "Signals" }) }),
   component: SignalsPage,
 });

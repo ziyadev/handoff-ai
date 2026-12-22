@@ -1,12 +1,8 @@
-import { convexQuery } from "@convex-dev/react-query";
-import { api } from "@handoff/backend/convex/_generated/api";
 import {
   BotIcon,
   Building06Icon,
   CableIcon,
-  ChipIcon,
   FilterHorizontalIcon,
-  FolderGitIcon,
   Key01Icon,
   PaintBoardIcon,
   Plug01Icon,
@@ -16,10 +12,10 @@ import {
   UserMultipleIcon,
   WorkflowCircle03Icon,
 } from "@hugeicons/core-free-icons";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { SettingsPath } from "#/components/nav-items.ts";
+import { CONNECTIONS_PATH } from "#/components/nav-items.ts";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import {
@@ -29,6 +25,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "#/components/ui/sidebar.tsx";
+import { useNavCounts } from "#/lib/nav-counts.ts";
 
 export interface SettingsNavItem {
   icon: AppIcon;
@@ -41,8 +38,8 @@ export interface SettingsNavGroup {
   label: string;
 }
 
-// DESIGN.md 10.2: Account + Workspace groups (Billing intentionally omitted),
-// plus Connections: the coding agents and repositories threads run on.
+// DESIGN.md 10.2. Account and Workspace hold what everyone needs; Advanced is
+// optional tuning, so it sits last.
 export const settingsNavGroups: SettingsNavGroup[] = [
   {
     label: "Account",
@@ -61,14 +58,13 @@ export const settingsNavGroups: SettingsNavGroup[] = [
     label: "Workspace",
     items: [
       { label: "General", icon: Building06Icon, to: "/settings/workspace" },
+      { label: "Connections", icon: Plug01Icon, to: CONNECTIONS_PATH },
       { label: "Members", icon: UserMultipleIcon, to: "/settings/members" },
       { label: "Permissions", icon: Shield01Icon, to: "/settings/permissions" },
-      { label: "API tokens", icon: Key01Icon, to: "/settings/api-tokens" },
-      { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
   },
   {
-    label: "Agents",
+    label: "Advanced",
     items: [
       {
         label: "Orchestrators",
@@ -76,18 +72,8 @@ export const settingsNavGroups: SettingsNavGroup[] = [
         to: "/settings/orchestrators",
       },
       { label: "Agent roles", icon: BotIcon, to: "/settings/agent-roles" },
-      { label: "MCPs", icon: Plug01Icon, to: "/settings/mcps" },
-    ],
-  },
-  {
-    label: "Connections",
-    items: [
-      { label: "Harnesses", icon: ChipIcon, to: "/settings/harnesses" },
-      {
-        label: "Repositories",
-        icon: FolderGitIcon,
-        to: "/settings/repositories",
-      },
+      { label: "API tokens", icon: Key01Icon, to: "/settings/api-tokens" },
+      { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
   },
 ];
@@ -100,22 +86,28 @@ export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(
 export const settingsTitle = (pathname: string) =>
   settingsNavItems.find((item) => item.to === pathname)?.label;
 
-const claudeConnectionQuery = convexQuery(api.harnesses.claudeConnection, {});
-
 /** Same alert the main sidebar's Settings row shows: a dead Claude login. */
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
-const useNeedsAttention = (to: SettingsPath) => {
-  const { data: claude } = useQuery(claudeConnectionQuery);
-  return to === "/settings/harnesses" && claude?.needsReconnect === true;
-};
+/** Connections' own detail pages: opening one keeps Connections selected. */
+const CONNECTION_PAGES = new Set<string>([
+  CONNECTIONS_PATH,
+  "/settings/harnesses",
+  "/settings/mcps",
+  "/settings/repositories",
+]);
+
+const isActive = (to: SettingsPath, pathname: string) =>
+  to === CONNECTIONS_PATH ? CONNECTION_PAGES.has(pathname) : pathname === to;
 
 // Same row recipe as the main sidebar (ui/sidebar.tsx `SidebarMenuButton`):
 // 30px tall, 16px icon, 9px gap, 13.5px/450 label, raised chip when active.
 const NavEntry = ({ item }: { item: SettingsNavItem }) => {
   const { pathname } = useLocation();
-  const active = pathname === item.to;
-  const alert = useNeedsAttention(item.to);
+  const active = isActive(item.to, pathname);
+  const counts = useNavCounts();
+  const isConnections = item.to === CONNECTIONS_PATH;
+  const alert = isConnections && counts?.needsReconnect === true;
   const linkRef = useRef<HTMLAnchorElement>(null);
   // In the mobile strip the active tab can sit off-screen; bring it in view.
   useEffect(() => {

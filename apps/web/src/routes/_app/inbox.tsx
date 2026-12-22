@@ -1,11 +1,11 @@
 import { InboxIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { InboxView } from "#/components/inbox/inbox-view.tsx";
 import type { InboxFilter } from "#/lib/inbox.ts";
+import { choiceParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 const SUBTITLE =
@@ -15,20 +15,17 @@ const DEFAULT_FILTER = "open";
 
 export const Route = createFileRoute("/_app/inbox")({
   // `?filter=` picks a view; the default (open items) leaves the URL clean.
-  validateSearch: z.object({
-    filter: z
-      .enum([
-        "approvals",
-        "requests",
-        "mentions",
-        "reviews",
-        "failures",
-        "read",
-        "archived",
-        "all",
-      ])
-      .optional()
-      .catch(undefined),
+  validateSearch: searchParams({
+    filter: choiceParam([
+      "approvals",
+      "requests",
+      "mentions",
+      "reviews",
+      "failures",
+      "read",
+      "archived",
+      "all",
+    ]),
   }),
   head: () => ({ meta: seo({ title: "Inbox" }) }),
   component: InboxPage,

@@ -14,7 +14,6 @@ import {
   PanelLeftIcon,
   PauseIcon,
   PencilEdit02Icon,
-  Plug01Icon,
   Sun03Icon,
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
@@ -23,20 +22,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import type { NavIcon } from "#/components/nav-items.ts";
-import { goTargets, isAppIcon } from "#/components/nav-items.ts";
+import {
+  CONNECTIONS_PATH,
+  goTargets,
+  isAppIcon,
+} from "#/components/nav-items.ts";
 import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandFooter,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandShortcut,
-} from "#/components/ui/command.tsx";
+import { CommandShortcut } from "#/components/ui/command.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
@@ -232,16 +226,11 @@ export const usePaletteGroups = ({
               }),
           },
           {
-            id: "connect-harness",
-            label: "Connect harness…",
+            id: "connect",
+            label: "Connect a coding agent, GitHub or MCP server…",
             icon: ConnectIcon,
-            run: () => navigate({ to: "/settings/harnesses" }),
-          },
-          {
-            id: "connect-mcp",
-            label: "Connect MCP server…",
-            icon: Plug01Icon,
-            run: () => navigate({ to: "/settings/mcps" }),
+            search: "harness repository integration claude cursor copilot",
+            run: () => navigate({ to: CONNECTIONS_PATH }),
           },
         ],
       },
@@ -419,58 +408,4 @@ export const PaletteItemHint = ({ item }: { item: PaletteItem }) => {
     );
   }
   return null;
-};
-
-interface CommandPaletteProps {
-  onNewThread: () => void;
-  onOpenChange: (open: boolean) => void;
-  onOpenShortcuts: () => void;
-  open: boolean;
-}
-
-// DESIGN.md 5.14 + 8.7. Opened from the top bar trigger, `/` or Cmd/Ctrl+K.
-export const CommandPalette = ({
-  open,
-  onOpenChange,
-  onOpenShortcuts,
-  onNewThread,
-}: CommandPaletteProps) => {
-  const groups = usePaletteGroups({ onNewThread, onOpenShortcuts });
-
-  const select = useCallback(
-    (item: PaletteItem) => () => {
-      onOpenChange(false);
-      item.run();
-    },
-    [onOpenChange]
-  );
-
-  return (
-    <CommandDialog onOpenChange={onOpenChange} open={open}>
-      <CommandInput placeholder="Type a command or search…" />
-      <CommandList>
-        <CommandEmpty>No results.</CommandEmpty>
-        {groups.map((group) => (
-          <CommandGroup heading={group.heading} key={group.id}>
-            {group.items.map((item) => (
-              <CommandItem
-                key={item.id}
-                onSelect={select(item)}
-                value={`${item.label} ${item.search ?? ""}`}
-              >
-                <PaletteItemIcon item={item} />
-                <span className="truncate">{item.label}</span>
-                <PaletteItemHint item={item} />
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        ))}
-      </CommandList>
-      <CommandFooter>
-        <span>↑↓ navigate</span>
-        <span>↵ select</span>
-        <span>Esc close</span>
-      </CommandFooter>
-    </CommandDialog>
-  );
 };

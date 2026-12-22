@@ -8,7 +8,11 @@ import {
   internalQuery,
 } from "./_generated/server";
 import type { TurnResult } from "./orchestratorAgent";
-import { causeOfThrown, runOrchestratorTurn } from "./orchestratorAgent";
+import {
+  causeOfThrown,
+  loadSetup,
+  runOrchestratorTurn,
+} from "./orchestratorAgent";
 import type { TurnEnd } from "./orchestratorWake";
 import {
   endTurn,
@@ -138,6 +142,11 @@ export const turn = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, { threadId, turnSeq, agentKey }) => {
+    // Loaded while the events are read: people wait for the turn to start.
+    const setup = loadSetup(ctx, threadId, agentKey);
+    // A failed load is handled where the turn awaits it (or not at all, when
+    // there is nothing to do).
+    setup.catch(() => undefined);
     const events: Infer<typeof pendingEventValidator>[] = await ctx.runQuery(
       internal.orchestratorRuntime.pendingEvents,
       { threadId, agentKey }
@@ -149,7 +158,10 @@ export const turn = internalAction({
     };
     try {
       if (events.length > 0) {
-        result = await runOrchestratorTurn(ctx, threadId, events, agentKey);
+        result = await runOrchestratorTurn(ctx, threadId, events, {
+          agentKey,
+          setup,
+        });
       }
     } catch (error) {
       console.error(

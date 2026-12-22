@@ -25,6 +25,7 @@ mock.module("../convex/workspaces", () => ({
 const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
 const { runRepoFor } = await import("../convex/sessionGit");
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 type Row = Record<string, unknown> & { _id: string };
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
@@ -122,10 +123,11 @@ const settle = (sessionId: string, fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-beforeEach(() => {
+beforeEach(async () => {
   db = new FakeDb();
   ctx = makeCtx(db);
   scheduled = [];
+  await seedFullTeam(ctx as never, ORG);
 });
 
 describe("delegate base", () => {

@@ -68,6 +68,7 @@ const sessions = await import("../convex/sessions");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const threadSummaries = await import("../convex/threadSummaries");
+const sessionWatchdog = await import("../convex/sessionWatchdog");
 const workerReports = await import("../convex/workerReports");
 const harnesses = await import("../convex/harnesses");
 
@@ -269,10 +270,8 @@ describe("run callbacks are applied once (seq)", () => {
     expect(await turnFinished(sessionId, event, result)).toBe("ok");
     expect(await turnFinished(sessionId, event, result)).toBe("ok");
     await postCards();
-    expect(sessionRow(sessionId)).toMatchObject({
-      costUsd: 0.25,
-      lastRunSeq: 7,
-    });
+    expect(sessionRow(sessionId)).toMatchObject({ costUsd: 0.25 });
+    expect(rows("sessionRunSeqs")).toMatchObject([{ sessionId, seq: 7 }]);
     expect(updateCards()).toHaveLength(1);
     expect(wakes("worker-finished")).toHaveLength(1);
   });
@@ -281,18 +280,77 @@ describe("run callbacks are applied once (seq)", () => {
     const { sessionId } = await runningWorker();
     await turnFinished(sessionId, { seq: 7 }, { costUsd: 0.25 });
     await turnFinished(sessionId, { seq: 5 }, { costUsd: 1 });
-    expect(sessionRow(sessionId)).toMatchObject({
-      costUsd: 0.25,
-      lastRunSeq: 7,
-    });
+    expect(sessionRow(sessionId)).toMatchObject({ costUsd: 0.25 });
+    expect(rows("sessionRunSeqs")).toMatchObject([{ sessionId, seq: 7 }]);
     await turnFinished(sessionId, {}, { costUsd: 1 });
     await postCards();
-    expect(sessionRow(sessionId)).toMatchObject({
-      costUsd: 1.25,
-      lastRunSeq: 7,
-    });
+    expect(sessionRow(sessionId)).toMatchObject({ costUsd: 1.25 });
+    expect(rows("sessionRunSeqs")).toMatchObject([{ sessionId, seq: 7 }]);
     expect(updateCards()).toHaveLength(2);
     expect(wakes("worker-finished")).toHaveLength(2);
+  });
+});
+
+describe("streaming progress leaves the session row alone", () => {
+  const items = (sessionId: string, seq: number, text: string) =>
+    callback(sessionId, {
+      event: "items",
+      seq,
+      items: [{ type: "message", text }],
+    });
+
+  test("flushes inside the window store items and seq, not the session", async () => {
+    const { sessionId } = await runningWorker();
+    const before = structuredClone(sessionRow(sessionId));
+    await items(sessionId, 2, "Reading the code.");
+    await items(sessionId, 3, "Running the tests.");
+    expect(sessionRow(sessionId)).toEqual(before);
+    expect(rows("sessionRunSeqs")).toMatchObject([{ sessionId, seq: 3 }]);
+    const stored = rows("sessionItems").length;
+    // A replayed flush is still dropped.
+    await items(sessionId, 3, "Running the tests.");
+    expect(rows("sessionItems")).toHaveLength(stored);
+  });
+
+  test("an older session's own lastRunSeq still guards against replays", async () => {
+    const { sessionId } = await runningWorker();
+    await db.patch("sessions", sessionId, { lastRunSeq: 6 });
+    const stored = rows("sessionItems").length;
+    await items(sessionId, 6, "Old news.");
+    expect(rows("sessionItems")).toHaveLength(stored);
+    await items(sessionId, 7, "New.");
+    expect(rows("sessionItems")).toHaveLength(stored + 1);
+  });
+
+  test("the heartbeat moves once the window is over", async () => {
+    const { sessionId } = await runningWorker();
+    const old = Date.now() - sessions.PROGRESS_TOUCH_MS;
+    await db.patch("sessions", sessionId, { updatedAt: old });
+    await items(sessionId, 2, "Still here.");
+    expect(sessionRow(sessionId).updatedAt as number).toBeGreaterThan(old);
+  });
+
+  test("a new state or CLI conversation is written at once", async () => {
+    const { sessionId } = await runningWorker();
+    await db.patch("sessions", sessionId, { state: "waiting" });
+    await items(sessionId, 2, "Back at it.");
+    expect(sessionRow(sessionId).state).toBe("running");
+    await callback(sessionId, {
+      event: "items",
+      seq: 3,
+      items: [],
+      cliSessionId: "cli_2",
+    });
+    expect(sessionRow(sessionId).cliSessionId).toBe("cli_2");
+  });
+
+  test("the watchdog looks minutes later than the throttle", () => {
+    expect(sessions.PROGRESS_TOUCH_MS * 10).toBeLessThan(
+      Math.min(
+        sessionWatchdog.STARTING_STALE_MS,
+        sessionWatchdog.RUNNING_SILENT_MS
+      )
+    );
   });
 });
 

@@ -105,7 +105,7 @@ const LiveThreadsBody = ({
   if (visible.length === 0) {
     return (
       <CompactEmpty
-        description="Hand off a problem above, or let a signal open one."
+        description="Hand off a problem above, and it shows up here."
         icon={MessageMultiple01Icon}
         title="No threads in progress"
       >

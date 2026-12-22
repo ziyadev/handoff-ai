@@ -9,7 +9,6 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { NextRunsList } from "#/components/routines/next-runs.tsx";
 import {
@@ -40,6 +39,7 @@ import {
   formatDateValue,
   useFormatDate,
 } from "#/lib/format-date.ts";
+import { preload, usePageTitle } from "#/lib/route-data.ts";
 import type { RoutineId, RoutineRow } from "#/lib/routines.ts";
 import {
   formatIn,
@@ -47,6 +47,7 @@ import {
   pauseReasonText,
   routineQuery,
 } from "#/lib/routines.ts";
+import { flagParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { useNow } from "#/lib/signals.ts";
 import { useOrchestrators } from "#/lib/team.ts";
@@ -55,16 +56,21 @@ import { useOrchestrators } from "#/lib/team.ts";
 // (argument validation), which reads as "not found" like a missing routine.
 const routineIdOf = (param: string) => param as RoutineId;
 
+const searchSchema = searchParams({
+  edit: flagParam,
+});
+
 export const Route = createFileRoute("/_app/routines/$routineId")({
   // `?edit=true` opens the edit sheet (deep-linkable, Back closes it).
-  validateSearch: z.object({
-    edit: z.boolean().optional().catch(undefined),
-  }),
-  loader: async ({ context, params }) => {
-    const routine = await context.queryClient
-      .ensureQueryData(routineQuery(routineIdOf(params.routineId)))
-      .catch(() => null);
-    return { name: routine?.name ?? null };
+  validateSearch: searchSchema,
+  loader: async ({ context: { queryClient }, params }) => {
+    const query = routineQuery(routineIdOf(params.routineId));
+    await preload(queryClient, query);
+    return {
+      name:
+        queryClient.getQueryData<{ name: string } | null>(query.queryKey)
+          ?.name ?? null,
+    };
   },
   head: ({ loaderData }) => ({
     meta: seo({ title: loaderData?.name ?? "Routine" }),
@@ -349,6 +355,7 @@ function RoutineDetailPage() {
   const { data: routine, isError } = useQuery(
     routineQuery(routineIdOf(routineId))
   );
+  usePageTitle(routine?.name);
 
   const openEdit = useCallback(
     () => navigate({ search: { edit: true }, resetScroll: false }),

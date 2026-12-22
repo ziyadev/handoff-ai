@@ -1929,25 +1929,45 @@ interface RunContext {
   thread: Doc<"threads">;
 }
 
+/**
+ * While a run streams its transcript, `updatedAt` moves at most this often:
+ * each write to the session re-runs every list that shows it. The readers of
+ * `updatedAt` work in minutes (sessionWatchdog.ts: 3 and 12), and any real
+ * change (state, CLI conversation, a new start) is still written at once.
+ */
+export const PROGRESS_TOUCH_MS = 15_000;
+
 const applyProgress = async (ctx: MutationCtx, run: RunContext) => {
   const { agent, session, event } = run;
+  const now = Date.now();
   // A suspended session's killed turn may still flush its last items.
   const suspended = session.state === "suspended";
-  await ctx.db.patch("sessions", session._id, {
-    ...run.cli,
-    ...(suspended ? {} : { state: "running" as const }),
-    updatedAt: Date.now(),
-  });
+  const { cliSessionId } = run.cli;
+  const changed =
+    event.event === "started" ||
+    !(suspended || session.state === "running") ||
+    (cliSessionId !== undefined && cliSessionId !== session.cliSessionId);
+  if (changed || now - session.updatedAt >= PROGRESS_TOUCH_MS) {
+    await ctx.db.patch("sessions", session._id, {
+      ...run.cli,
+      ...(suspended ? {} : { state: "running" as const }),
+      updatedAt: now,
+    });
+  }
   if (!agent || session.driver.kind !== "agent" || suspended) {
     return;
   }
   const fallback = event.event === "started" ? "Working" : agent.activity;
-  await setAgentStatus(
-    ctx,
-    agent,
-    "working",
-    activityLine(run.items) ?? fallback
-  );
+  const activity = activityLine(run.items) ?? fallback;
+  // The same line again: the agent row (part of the same lists) can wait too.
+  const shown =
+    !changed &&
+    agent.status === "working" &&
+    agent.activity === activity &&
+    now - (agent.lastActiveAt ?? 0) < PROGRESS_TOUCH_MS;
+  if (!shown) {
+    await setAgentStatus(ctx, agent, "working", activity);
+  }
 };
 
 const applyStopped = async (ctx: MutationCtx, run: RunContext) => {
@@ -2313,6 +2333,29 @@ const markTranscriptSaved = async (
   }
 };
 
+const runSeqRow = async (
+  ctx: QueryCtx | MutationCtx,
+  sessionId: Doc<"sessions">["_id"]
+) =>
+  await ctx.db
+    .query("sessionRunSeqs")
+    .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+    .first();
+
+/**
+ * The newest callback `seq` applied to a session (0 = none). It lives in its
+ * own row because every callback moves it and a write to the session re-runs
+ * every session list; `sessions.lastRunSeq` is where older sessions kept it.
+ */
+export const lastRunSeqOf = async (
+  ctx: QueryCtx | MutationCtx,
+  session: Doc<"sessions">
+): Promise<number> =>
+  Math.max(
+    (await runSeqRow(ctx, session._id))?.seq ?? 0,
+    session.lastRunSeq ?? 0
+  );
+
 /**
  * A callback with a `seq` at or below the last one applied was applied
  * already (a retried delivery) or is stale; a newer one is recorded. Events
@@ -2327,10 +2370,18 @@ const isReplayedEvent = async (
   if (event.seq === undefined) {
     return false;
   }
-  if (event.seq <= (session.lastRunSeq ?? 0)) {
+  const row = await runSeqRow(ctx, session._id);
+  if (event.seq <= Math.max(row?.seq ?? 0, session.lastRunSeq ?? 0)) {
     return true;
   }
-  await ctx.db.patch("sessions", session._id, { lastRunSeq: event.seq });
+  if (row) {
+    await ctx.db.patch("sessionRunSeqs", row._id, { seq: event.seq });
+  } else {
+    await ctx.db.insert("sessionRunSeqs", {
+      sessionId: session._id,
+      seq: event.seq,
+    });
+  }
   return false;
 };
 

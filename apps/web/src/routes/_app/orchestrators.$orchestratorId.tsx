@@ -15,7 +15,6 @@ import {
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { DecisionLog } from "#/components/orchestrator/decision-log.tsx";
 import {
@@ -37,6 +36,7 @@ import {
   useOpenThreadCount,
 } from "#/components/orchestrator/page/orchestrator-threads.tsx";
 import { useOrchestratorDraft } from "#/components/orchestrator/use-orchestrator-draft.ts";
+import { PageData } from "#/components/page-data.tsx";
 import { OrchestratorActivity } from "#/components/teammates/orchestrator-activity.tsx";
 import type { ThreadsViewMode } from "#/components/threads/board/view-preference.ts";
 import { useThreadsViewPreference } from "#/components/threads/board/view-preference.ts";
@@ -48,6 +48,8 @@ import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import { recentDecisionsQuery } from "#/lib/orchestrator-decisions.ts";
 import { orchestratorThreadIdsQuery } from "#/lib/orchestrator-threads.ts";
+import { prefetch, usePageTitle } from "#/lib/route-data.ts";
+import { choiceParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { useNow } from "#/lib/signals.ts";
 import {
@@ -63,6 +65,17 @@ import {
 import type { OrchestratorDetail, OrchestratorId } from "#/lib/team-types.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
+const pageQueries = (slug: string) => [
+  orchestratorBySlugQuery(slug),
+  orchestratorsQuery,
+  agentRolesQuery,
+  activeWorkspaceQuery,
+];
+
+const searchSchema = searchParams({
+  tab: choiceParam(["board", "list", "activity", "team", "settings"]),
+});
+
 // An orchestrator's page, laid out like a project: a header (avatar, badges,
 // team, actions) over view tabs, Board and List (the workspace threads view
 // scoped to it), Activity (what it is working on and decided) and Team (its
@@ -73,32 +86,29 @@ export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
   // `?tab=` picks the view; without it, the viewer's last threads view.
   // `?tab=settings` (the old Settings tab) and `#<section>` (e.g. `#autonomy`)
   // open the editor; both are dropped from the URL once it is open.
-  validateSearch: z.object({
-    tab: z
-      .enum(["board", "list", "activity", "team", "settings"])
-      .optional()
-      .catch(undefined),
-  }),
-  loader: async ({ context, params }) => {
-    const [orchestrator] = await Promise.all([
-      context.queryClient.ensureQueryData(
-        orchestratorBySlugQuery(params.orchestratorId)
-      ),
-      context.queryClient.ensureQueryData(orchestratorsQuery),
-      context.queryClient.ensureQueryData(agentRolesQuery),
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-    ]);
-    if (orchestrator && !orchestrator.isLead) {
-      await context.queryClient.ensureQueryData(
-        orchestratorThreadIdsQuery(orchestrator._id)
-      );
-    }
-    return { name: orchestrator?.name ?? null };
+  validateSearch: searchSchema,
+  loader: ({ context: { queryClient }, params }) => {
+    const bySlug = orchestratorBySlugQuery(params.orchestratorId);
+    prefetch(queryClient, ...pageQueries(params.orchestratorId));
+    // A specialist's Board and List are scoped to the threads it joined.
+    queryClient
+      .query(bySlug)
+      .then((orchestrator) => {
+        if (orchestrator && !orchestrator.isLead) {
+          prefetch(queryClient, orchestratorThreadIdsQuery(orchestrator._id));
+        }
+      })
+      .catch(() => undefined);
+    return {
+      name:
+        queryClient.getQueryData<{ name: string } | null>(bySlug.queryKey)
+          ?.name ?? null,
+    };
   },
   head: ({ loaderData }) => ({
     meta: seo({ title: loaderData?.name ?? "Orchestrator" }),
   }),
-  component: OrchestratorDetailPage,
+  component: OrchestratorDetailRoute,
 });
 
 /** A flush page (no max width): the header, then the tab body. */
@@ -414,9 +424,22 @@ const DetailSkeleton = () => (
   </FlushPage>
 );
 
+function OrchestratorDetailRoute() {
+  const { orchestratorId } = Route.useParams();
+  return (
+    <PageData
+      fallback={<DetailSkeleton />}
+      queries={pageQueries(orchestratorId)}
+    >
+      <OrchestratorDetailPage />
+    </PageData>
+  );
+}
+
 function OrchestratorDetailPage() {
   const { orchestratorId } = Route.useParams();
   const { orchestrator } = useOrchestratorBySlug(orchestratorId);
+  usePageTitle(orchestrator?.name);
   // Seeds an empty workspace, so /orchestrators/handoff works on day one.
   const { isPending: teamPending } = useOrchestrators();
 

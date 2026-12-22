@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback } from "react";
+import { PageData } from "#/components/page-data.tsx";
 import {
   SettingsNote,
   SettingsPage,
@@ -24,13 +25,15 @@ import {
   TIME_FORMATS,
   usePreferences,
 } from "#/lib/preferences.ts";
+import { prefetch } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
+
+const PAGE_QUERIES = [storedPreferencesQuery];
 
 export const Route = createFileRoute("/_app/settings/preferences")({
   head: () => ({ meta: seo({ title: "Preferences" }) }),
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(storedPreferencesQuery),
-  component: PreferencesPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: PreferencesPageRoute,
 });
 
 type SelectKey = {
@@ -119,6 +122,14 @@ const timeLabels: Record<Preferences["timeFormat"], string> = {
   "12": "12-hour (2:30 PM)",
   "24": "24-hour (14:30)",
 };
+
+function PreferencesPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <PreferencesPage />
+    </PageData>
+  );
+}
 
 function PreferencesPage() {
   return (

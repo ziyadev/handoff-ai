@@ -28,7 +28,7 @@ const threads = await import("../convex/threads");
 const orchestratorContext = await import("../convex/orchestratorContext");
 const orchestratorHandoff = await import("../convex/orchestratorHandoff");
 const { runTool, newTurnState } = await import("../convex/orchestratorTools");
-const { ensureTeam } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { checkMcpGrants, handoffGrantFor } = await import("../convex/mcpGrants");
 const { classifyModelError, modelErrorText, MODEL_ERROR_TEXT } = await import(
   "../convex/orchestratorAgent"
@@ -236,7 +236,7 @@ beforeEach(async () => {
       },
     },
   };
-  await ensureTeam(inner as never, ORG, ADMIN);
+  await seedFullTeam(inner as never, ORG, ADMIN);
 });
 
 describe("handoff_search_tools / handoff_call", () => {

@@ -11,6 +11,7 @@ import { profileBodyOf } from "./memberProfileModel";
 import { handoffCatalog } from "./orchestratorHandoff";
 import type { WaitOn } from "./orchestratorLive";
 import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
+import { notesForTurn } from "./orchestratorMemory";
 import type {
   ContextAgent,
   ContextAssignee,
@@ -59,6 +60,8 @@ import {
 import type { GateDecision } from "./threadPermissions";
 import {
   approvalsOff,
+  autoApproved,
+  autoApproveLabels,
   permissionGate,
   planModeRefusal,
   roleGateApplies,
@@ -634,6 +637,7 @@ export const load = internalQuery({
         budgetLimitUsd: thread.budgetLimitUsd,
         costUsd: thread.costUsd,
         permission,
+        alwaysAllowed: autoApproveLabels(thread),
         priority: thread.priority ?? "none",
         assignee: assigneeOf(thread, members),
       },
@@ -674,6 +678,13 @@ export const load = internalQuery({
         )
       ),
       people: await teamPeople(ctx, thread.organizationId, members, now),
+      teamNotes: (
+        await notesForTurn(ctx, {
+          organizationId: thread.organizationId,
+          orchestratorId: self._id,
+          repositoryId: thread.repositoryId,
+        })
+      ).map((note) => note.text),
       timeline: await loadTimelineTail(ctx, threadId),
       originalAsk: await originalAskOf(ctx, thread),
       todos: selfAgent
@@ -738,6 +749,7 @@ const actingOrchestrator = async (
 export interface DelegateGate {
   /** An unused `delegate` approval (or a free-form one given after the last delegation). */
   approvalId: Id<"threadActivities"> | null;
+  /** By `approvalId`, or because people always allow it on this thread. */
   approved: boolean;
   pendingApproval: boolean;
   /** What the thread's permission mode says about this delegation. */
@@ -821,7 +833,9 @@ export const delegateGate = internalQuery({
           }
         : {}),
       approvalId: match.approvalId,
-      approved: match.approvalId !== null,
+      approved:
+        match.approvalId !== null ||
+        (policy === "approval" && autoApproved(thread, { kind: "delegate" })),
       pendingApproval: match.pending,
       repositoryId,
     };
@@ -834,7 +848,8 @@ export interface PullRequestGate {
   /**
    * An `open_pr` / `mark_ready` approval for this worker, or a free-form one
    * given after the worker's session started (mark_pr_ready: after the PR
-   * opened), not used yet.
+   * opened), not used yet. Or people always allow it on this thread
+   * (`approvalId` null) and no role gate asks for each PR.
    */
   approved: boolean;
   needsApproval: boolean;
@@ -922,7 +937,9 @@ export const pullRequestGate = internalQuery({
       needsApproval: policy === "approval" || roleGate,
       roleGate,
       approvalId: match.approvalId,
-      approved: match.approvalId !== null,
+      approved:
+        match.approvalId !== null ||
+        (!roleGate && autoApproved(thread, { kind, agent: key })),
       pendingApproval: match.pending,
     };
   },

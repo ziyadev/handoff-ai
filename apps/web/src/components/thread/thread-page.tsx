@@ -1,8 +1,15 @@
 import { runErrorSummary } from "@handoff/backend/convex/harnessModels";
 import { cn } from "cn";
-import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SessionSheet } from "#/components/sessions/session-sheet.tsx";
+import type { ComponentProps, ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   SessionRunOption,
   SessionSheetData,
@@ -32,6 +39,7 @@ import {
   useTypers,
   useTypingReporter,
 } from "#/components/thread/typing-presence.ts";
+import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
 import type {
   SessionDriverInfo,
@@ -62,6 +70,13 @@ import type {
 } from "#/lib/thread-types.ts";
 import type { SessionView } from "#/lib/threads.ts";
 import { harnessName, modelLabel } from "#/lib/threads.ts";
+
+// The transcript sheet opens from a click; its code follows the thread's.
+const SessionSheet = lazy(() =>
+  import("#/components/sessions/session-sheet.tsx").then((module) => ({
+    default: module.SessionSheet,
+  }))
+);
 
 const WIDE_QUERY = "(min-width: 1100px)";
 const FLASH_MS = 1400;
@@ -215,6 +230,37 @@ export const ThreadPageSkeleton = () => (
       ))}
     </div>
   </div>
+);
+
+interface LiveAgentsProps {
+  agents: AgentParticipant[];
+  threadId: ThreadState["threadId"];
+}
+
+// Each subscribes to the live row itself, so a streaming reply re-renders
+// these and not the page (use-live-agents.ts).
+const LiveTypingRows = ({
+  agents,
+  threadId,
+  typers,
+}: LiveAgentsProps & {
+  typers: ComponentProps<typeof TypingRows>["typers"];
+}) => <TypingRows agents={useLiveAgents(agents, threadId)} typers={typers} />;
+
+const LiveAgentsPanel = ({
+  agents,
+  threadId,
+  ...props
+}: ComponentProps<typeof AgentsPanel> & LiveAgentsProps) => (
+  <AgentsPanel agents={useLiveAgents(agents, threadId)} {...props} />
+);
+
+const LiveAgentsRail = ({
+  agents,
+  threadId,
+  ...props
+}: ComponentProps<typeof AgentsRail> & LiveAgentsProps) => (
+  <AgentsRail agents={useLiveAgents(agents, threadId)} {...props} />
 );
 
 type ReadyState = ThreadState & {
@@ -484,6 +530,11 @@ export const ThreadPage = ({
       transcript.items,
     ]
   );
+  // Stays mounted once opened, so closing can animate out.
+  const [sheetOpened, setSheetOpened] = useState(false);
+  if (sessionData && !sheetOpened) {
+    setSheetOpened(true);
+  }
   const selectRun = useCallback(
     (runSessionId: string) => {
       if (sessionAgent) {
@@ -521,6 +572,7 @@ export const ThreadPage = ({
     people: humans,
     runsFor: workerRuns,
     selectedId: sessionAgent?.id,
+    threadId: state.threadId,
   };
 
   return (
@@ -546,6 +598,7 @@ export const ThreadPage = ({
               >
                 <ThreadTimeline
                   activities={state.activities}
+                  agents={state.agents}
                   byId={state.byId}
                   onOpenSession={onOpenSession}
                   onResolveApproval={state.resolveApproval}
@@ -558,7 +611,11 @@ export const ThreadPage = ({
                     Loading activity…
                   </p>
                 ) : (
-                  <TypingRows agents={state.agents} typers={typers} />
+                  <LiveTypingRows
+                    agents={state.agents}
+                    threadId={state.threadId}
+                    typers={typers}
+                  />
                 )}
               </div>
             </div>
@@ -613,9 +670,9 @@ export const ThreadPage = ({
           <PanelResizeHandle handleProps={panel.handleProps} />
           <div className="min-h-0 flex-1 overflow-hidden">
             {panel.collapsed ? (
-              <AgentsRail {...panelProps} onExpand={expandPanel} />
+              <LiveAgentsRail {...panelProps} onExpand={expandPanel} />
             ) : (
-              <AgentsPanel
+              <LiveAgentsPanel
                 {...panelProps}
                 onCollapse={collapsePanel}
                 variant="aside"
@@ -632,21 +689,25 @@ export const ThreadPage = ({
           overlayClassName="bg-transparent"
           showCloseButton={false}
         >
-          <AgentsPanel {...panelProps} variant="sheet" />
+          <LiveAgentsPanel {...panelProps} variant="sheet" />
         </SheetContent>
       </Sheet>
 
-      <SessionSheet
-        onClose={onCloseSession}
-        onHandBack={state.handBack}
-        onResume={state.resumeSession}
-        onSelectRun={selectRun}
-        onSend={state.driveSession}
-        onStop={state.stopSession}
-        onSuspend={state.suspendSession}
-        onTakeOver={state.takeOver}
-        session={sessionData}
-      />
+      <Suspense>
+        {sheetOpened ? (
+          <SessionSheet
+            onClose={onCloseSession}
+            onHandBack={state.handBack}
+            onResume={state.resumeSession}
+            onSelectRun={selectRun}
+            onSend={state.driveSession}
+            onStop={state.stopSession}
+            onSuspend={state.suspendSession}
+            onTakeOver={state.takeOver}
+            session={sessionData}
+          />
+        ) : null}
+      </Suspense>
     </div>
   );
 };

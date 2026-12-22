@@ -75,7 +75,8 @@ mock.module("../convex/workspaces", () => ({
 
 const orchestrators = await import("../convex/orchestrators");
 const agentRoles = await import("../convex/agentRoles");
-const { ensureTeam } = await import("../convex/teamSeed");
+const { ensureTeam, seedMatchFor } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { deleteWorkspaceTeam } = await import("../convex/teamCleanup");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
@@ -145,20 +146,51 @@ beforeEach(async () => {
   db = new FakeDb();
   ctx = makeCtx(db);
   viewer = ADMIN;
-  await ensureTeam(ctx as never, ORG, ADMIN.userId);
+  await seedFullTeam(ctx as never, ORG, ADMIN.userId);
 });
 
 describe("seed", () => {
-  test("seeds the default team once", async () => {
-    expect(rowsOf("orchestrators")).toHaveLength(4);
-    expect(rowsOf("agentRoles")).toHaveLength(9);
-    expect(rowsOf("orchestratorRules")).toHaveLength(17);
+  test("a new workspace gets the lead, three Claude Agent roles and no rules", async () => {
+    expect(await ensureTeam(ctx as never, OTHER_ORG, OUTSIDER.userId)).toBe(
+      true
+    );
+    const orchestratorRows = rowsOf("orchestrators", OTHER_ORG);
+    expect(orchestratorRows.map((row) => row.slug)).toEqual(["handoff"]);
+    expect(orchestratorRows[0]?.isLead).toBe(true);
+    const roles = rowsOf("agentRoles", OTHER_ORG);
+    expect(roles.map((row) => row.slug)).toEqual([
+      "investigator",
+      "fixer",
+      "reviewer",
+    ]);
+    for (const role of roles) {
+      expect(role.harnessId).toBe("claude-code");
+      expect(role.orchestratorId).toBe(orchestratorRows[0]?._id);
+    }
+    expect(rowsOf("orchestratorRules", OTHER_ORG)).toHaveLength(0);
+    // Seeding again changes nothing.
+    expect(await ensureTeam(ctx as never, OTHER_ORG)).toBe(false);
+    expect(rowsOf("agentRoles", OTHER_ORG)).toHaveLength(3);
+  });
+
+  test("an existing workspace keeps its team exactly as it is", async () => {
+    const tables = ["orchestrators", "agentRoles", "orchestratorRules"];
+    const before = structuredClone(tables.map((table) => rowsOf(table)));
+    expect(before.map((rows) => rows.length)).toEqual([4, 9, 17]);
     expect(await ensureTeam(ctx as never, ORG, ADMIN.userId)).toBe(false);
     viewer = MEMBER;
     await run(orchestrators.ensureDefaults);
-    expect(rowsOf("orchestrators")).toHaveLength(4);
-    expect(rowsOf("agentRoles")).toHaveLength(9);
-    expect(rowsOf("orchestratorRules")).toHaveLength(17);
+    expect(tables.map((table) => rowsOf(table))).toEqual(before);
+  });
+
+  test("formerly seeded rules still get their match (migration)", () => {
+    const matches = rowsOf("orchestratorRules").filter((row) => row.match);
+    expect(matches).toHaveLength(3);
+    for (const row of matches) {
+      expect(
+        seedMatchFor(row as unknown as { condition: string; source: string })
+      ).toEqual(row.match as never);
+    }
   });
 
   test("the lead is first, slugged handoff, with resolved rule targets", async () => {
@@ -560,7 +592,7 @@ describe("access", () => {
 
 describe("cleanup", () => {
   test("deleting a workspace removes its whole team, archived rows included", async () => {
-    await ensureTeam(ctx as never, OTHER_ORG, OUTSIDER.userId);
+    await seedFullTeam(ctx as never, OTHER_ORG, OUTSIDER.userId);
     const qa = await bySlug("qa");
     await run(orchestrators.archive, { id: qa?._id });
     for (const organizationId of [ORG, OTHER_ORG]) {

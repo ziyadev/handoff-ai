@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useMemo } from "react";
 import type { RoleLastRun } from "#/components/agent-roles/role-card.tsx";
 import { RoleCard } from "#/components/agent-roles/role-card.tsx";
+import { TeamNotes } from "#/components/orchestrator/page/team-notes.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -129,6 +130,7 @@ export const OrchestratorTeam = ({
         </Button>
       </div>
       {body}
+      {canManage ? <TeamNotes orchestrator={orchestrator} /> : null}
     </section>
   );
 };

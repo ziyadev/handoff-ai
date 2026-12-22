@@ -1,25 +1,24 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { SignalView } from "@handoff/backend/convex/signalModel";
-import type { QueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useMemo } from "react";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
-import { harnessConnectionsQuery, useHarnesses } from "#/lib/harnesses.ts";
 import type { InboxView, ThreadInboxView } from "#/lib/inbox.ts";
 import {
   actorParticipant,
-  inboxCountsQuery,
   isPendingApproval,
   isThreadItem,
   recentInboxQuery,
 } from "#/lib/inbox.ts";
-import { integrationConnectionsQuery } from "#/lib/integrations.ts";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import type { PageQuery } from "#/lib/route-data.ts";
 import type { SessionState } from "#/lib/sessions.ts";
 import { sessionDisplay, toSessionSummary } from "#/lib/sessions.ts";
+import { setupStatusQuery } from "#/lib/setup.ts";
 import { sourceLabel as signalSourceLabel, useNow } from "#/lib/signals.ts";
-import { orchestratorsQuery, useOrchestrators } from "#/lib/team.ts";
+import { orchestratorsQuery } from "#/lib/team.ts";
 import type {
   AgentParticipant,
   Participant,
@@ -36,11 +35,11 @@ import {
   sourceLabel as threadSourceLabel,
   toListItem,
 } from "#/lib/threads.ts";
-import { membersQuery } from "#/lib/workspace.ts";
+import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
 // Adapters and hooks behind the Home cards (components/home/): each returns
 // `{ items, isPending, isError }` shaped for its card, built from the same
-// Convex queries /inbox, /threads, /sessions, /signals and /settings/harnesses
+// Convex queries /inbox, /threads, /sessions and /signals
 // read, so subscriptions are shared. Nothing here is mocked.
 
 export interface CardState<T> {
@@ -61,18 +60,16 @@ export const signalsTodayQuery = convexQuery(api.signals.list, {
   paginationOpts: { numItems: SIGNALS_TODAY_LIMIT, cursor: null },
 });
 
-/** Preloads the cards' queries (never throws; each card shows its own error). */
-export const prefetchHome = (queryClient: QueryClient) =>
-  Promise.all([
-    queryClient.prefetchQuery(inboxCountsQuery),
-    queryClient.prefetchQuery(recentInboxQuery),
-    queryClient.prefetchQuery(threadListQuery),
-    queryClient.prefetchQuery(workspaceSessionsListQuery),
-    queryClient.prefetchQuery(signalsTodayQuery),
-    queryClient.prefetchQuery(harnessConnectionsQuery),
-    queryClient.prefetchQuery(integrationConnectionsQuery),
-    queryClient.prefetchQuery(orchestratorsQuery),
-  ]);
+/** What Home shows before anything is opened (composer, setup, cards). */
+export const HOME_QUERIES: readonly PageQuery[] = [
+  setupStatusQuery,
+  recentInboxQuery,
+  threadListQuery,
+  orchestratorsQuery,
+  repositoriesOverviewQuery,
+  activeWorkspaceQuery,
+  membersQuery,
+];
 
 // ---- Needs you ---------------------------------------------------------------------
 
@@ -147,12 +144,9 @@ const toNeedsYou = (item: ThreadInboxView, now: number): NeedsYouItem => {
   };
 };
 
-export const useNeedsYou = (): CardState<NeedsYouItem> & {
-  approvalsPending: number;
-} => {
+export const useNeedsYou = (): CardState<NeedsYouItem> => {
   const now = useNow();
   const { data, isError } = useQuery(recentInboxQuery);
-  const { data: counts } = useQuery(inboxCountsQuery);
   const items = useMemo(
     () =>
       // Routine rows have no thread; they live in the inbox only.
@@ -166,7 +160,6 @@ export const useNeedsYou = (): CardState<NeedsYouItem> & {
     items,
     isPending: data === undefined && !isError,
     isError,
-    approvalsPending: counts?.approvalsPending ?? 0,
   };
 };
 
@@ -457,71 +450,4 @@ export const useSignalsToday = (): CardState<HomeSignal> => {
       });
   }, [data, threads, now]);
   return { items, isPending: data === undefined && !isError, isError };
-};
-
-// ---- Harness health ----------------------------------------------------------------
-
-export interface BrokenHarness {
-  /** Catalog id (`claude-code`), also the logo key. */
-  id: string;
-  name: string;
-  state: "auth-expired" | "error";
-}
-
-export const useHarnessHealth = (): CardState<BrokenHarness> & {
-  connected: boolean;
-} => {
-  const harnesses = useHarnesses();
-  const { data, isError } = useQuery(harnessConnectionsQuery);
-  const items = useMemo(
-    () =>
-      harnesses.flatMap((harness): BrokenHarness[] => {
-        const health = harness.connection?.health;
-        return health === "auth-expired" || health === "error"
-          ? [{ id: harness.id, name: harness.name, state: health }]
-          : [];
-      }),
-    [harnesses]
-  );
-  return {
-    items,
-    isPending: data === undefined && !isError,
-    isError,
-    connected: harnesses.some((harness) => harness.status === "connected"),
-  };
-};
-
-// ---- Getting started ---------------------------------------------------------------
-
-export interface SetupSteps {
-  defaultModeSet: boolean;
-  harnessConnected: boolean;
-  mcpConnected: boolean;
-}
-
-/**
- * Setup progress from real data. The default permission mode always has a value, so it counts as
- * set once the lead has been edited at all (its revision moves past the seed).
- */
-export const useSetupSteps = (): {
-  isPending: boolean;
-  steps: SetupSteps;
-} => {
-  const harness = useHarnessHealth();
-  const { data: connections, isError: connectionsError } = useQuery(
-    integrationConnectionsQuery
-  );
-  const { orchestrators, isPending: orchestratorsPending } = useOrchestrators();
-  const lead = orchestrators.find((item) => item.isLead) ?? orchestrators[0];
-  return {
-    isPending:
-      harness.isPending ||
-      (connections === undefined && !connectionsError) ||
-      orchestratorsPending,
-    steps: {
-      harnessConnected: harness.connected,
-      mcpConnected: (connections?.length ?? 0) > 0,
-      defaultModeSet: lead !== undefined && lead.revision > 1,
-    },
-  };
 };

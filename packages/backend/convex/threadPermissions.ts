@@ -1,5 +1,12 @@
+import { commandToolFor } from "./mcpCommandTools";
 import type { Autonomy } from "./teamModel";
-import type { PermissionMode, WorkerPermissionMode } from "./threadModel";
+import type {
+  ApprovalPurpose,
+  AutoApproveKind,
+  AutoApproveRule,
+  PermissionMode,
+  WorkerPermissionMode,
+} from "./threadModel";
 
 // Permission modes: ONE vocabulary for both controls. An orchestrator's
 // `defaultPermissionMode` (its settings) is the default for threads it
@@ -208,6 +215,102 @@ export const roleGateApplies = ({ mode }: ThreadPermission): boolean =>
  */
 export const approvalsOff = ({ mode }: ThreadPermission): boolean =>
   mode === "bypassPermissions";
+
+// ---- Always allow -------------------------------------------------------------------
+
+const BRIDGED_MCP_TOOL =
+  /^mcp__(?<server>[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*)__(?<name>[A-Za-z0-9_-]+)$/u;
+const CAMEL_BOUNDARY = /(?<=[a-z0-9])(?=[A-Z])/u;
+const NAME_SEPARATOR = /[^A-Za-z0-9]+/u;
+/** Tools that merge or handle secrets ask a person every time. */
+const ALWAYS_ASK_WORD =
+  /^(?:auto)?merges?$|^secrets?$|^tokens?$|^credentials?$|^passwords?$|^passwd$|^(?:api|access|private|public|ssh|deploy)?keys?$|^env$|^environments?$/u;
+
+const asksEveryTime = (name: string): boolean =>
+  name
+    .split(NAME_SEPARATOR)
+    .flatMap((part) => part.split(CAMEL_BOUNDARY))
+    .some((word) => ALWAYS_ASK_WORD.test(word.toLowerCase()));
+
+/**
+ * Whether an MCP write tool may be allowed for good: a bridged name (so it
+ * names one tool on one server), not a merge or a tool that handles secrets,
+ * and not a command runner, whose name says nothing about what a call does.
+ */
+const mcpToolEligible = (tool: string): boolean => {
+  const { server, name } = BRIDGED_MCP_TOOL.exec(tool)?.groups ?? {};
+  return (
+    server !== undefined &&
+    name !== undefined &&
+    commandToolFor(server, name) === undefined &&
+    !asksEveryTime(name)
+  );
+};
+
+/**
+ * Whether people may answer an approval with "Always allow on this thread".
+ * An allow-list: merges, workspace changes, role changes, memory
+ * suggestions and requests without a purpose always ask.
+ */
+export const autoApproveEligible = (
+  purpose: ApprovalPurpose | undefined
+): purpose is Extract<ApprovalPurpose, { kind: AutoApproveKind }> => {
+  switch (purpose?.kind) {
+    case "delegate":
+    case "open_pr":
+    case "mark_ready":
+      return true;
+    case "mcp_write":
+      return mcpToolEligible(purpose.tool);
+    default:
+      return false;
+  }
+};
+
+/** Whether people always allow this action on the thread. */
+export const autoApproved = (
+  thread: { autoApprove?: readonly AutoApproveRule[] },
+  purpose: ApprovalPurpose | undefined
+): boolean =>
+  autoApproveEligible(purpose) &&
+  (thread.autoApprove ?? []).some(
+    (rule) =>
+      rule.kind === purpose.kind &&
+      (purpose.kind !== "mcp_write" || rule.tool === purpose.tool)
+  );
+
+/**
+ * `autoApproved` for one MCP call. The provider's own tool name is checked
+ * too: a long bridged name is clipped and may hide what the tool does.
+ */
+export const mcpWriteAutoApproved = (
+  thread: { autoApprove?: readonly AutoApproveRule[] },
+  target: { bridgedName: string; integrationId: string; name: string }
+): boolean =>
+  commandToolFor(target.integrationId, target.name) === undefined &&
+  !asksEveryTime(target.name) &&
+  autoApproved(thread, { kind: "mcp_write", tool: target.bridgedName });
+
+/** "opening pull requests", "using mcp__linear__create_issue". */
+export const autoApproveLabel = (
+  rule: Pick<AutoApproveRule, "kind" | "tool">
+): string => {
+  switch (rule.kind) {
+    case "delegate":
+      return "delegating work";
+    case "open_pr":
+      return "opening pull requests";
+    case "mark_ready":
+      return "marking pull requests ready";
+    default:
+      return `using ${rule.tool}`;
+  }
+};
+
+/** What people always allow on the thread, one label per rule. */
+export const autoApproveLabels = (thread: {
+  autoApprove?: readonly AutoApproveRule[];
+}): string[] => (thread.autoApprove ?? []).map(autoApproveLabel);
 
 /** request_approval's refusal while approvals are off (Bypass permissions). */
 export const BYPASS_APPROVAL_REFUSAL =

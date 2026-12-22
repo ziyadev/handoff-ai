@@ -761,6 +761,7 @@ describe("connection recipients", () => {
 });
 
 const threadAttention = await import("../convex/threadAttention");
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 describe("requests for input (request_human)", () => {
   const ask = async (
@@ -910,6 +911,7 @@ describe("requests for input (request_human)", () => {
   });
 
   test("a reply wakes the specialist that asked", async () => {
+    await seedFullTeam(ctx as never, ORG);
     const threadId = await createThread();
     const { agentKey } = await run<{ agentKey: string }>(threadOps.handOff, {
       threadId,

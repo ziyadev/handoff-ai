@@ -1,7 +1,6 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { AuthForm, selectIsSubmitting } from "#/components/auth/auth-form.tsx";
 import { AuthLayout } from "#/components/auth/auth-layout.tsx";
@@ -14,10 +13,11 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { MIN_PASSWORD_LENGTH, signUpSchema } from "#/lib/auth-schemas.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/(auth)/sign-up")({
-  validateSearch: z.object({ redirect: z.string().optional() }),
+  validateSearch: searchParams({ redirect: textParam }),
   beforeLoad: redirectIfAuthenticated,
   head: () => pageHead(PUBLIC_PAGES.signUp),
   component: SignUpPage,

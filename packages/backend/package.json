@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "convex dev",
     "setup": "convex dev --until-success",
-    "test": "bun test tests",
+    "test": "bun test --isolate tests",
     "tools:list": "bun scripts/handoff-tools.ts",
     "typecheck": "tsc --noEmit -p convex"
   },

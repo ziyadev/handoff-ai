@@ -1,0 +1,122 @@
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, useLocation } from "@tanstack/react-router";
+import { useCallback, useEffect } from "react";
+import { AgentsSection } from "#/components/connections/agents-section.tsx";
+import { GithubSection } from "#/components/connections/github-section.tsx";
+import { ToolsSection } from "#/components/connections/tools-section.tsx";
+import { PageData } from "#/components/page-data.tsx";
+import { SettingsPage } from "#/components/settings/settings-page.tsx";
+import { harnessConnectionsQuery } from "#/lib/harnesses.ts";
+import { integrationConnectionsQuery } from "#/lib/integrations.ts";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import {
+  choiceParam,
+  flagParam,
+  searchParams,
+  textParam,
+} from "#/lib/search-params.ts";
+import { seo } from "#/lib/seo.ts";
+import { agentRolesQuery } from "#/lib/team.ts";
+import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
+
+const PAGE_QUERIES = [
+  activeWorkspaceQuery,
+  repositoriesOverviewQuery,
+  harnessConnectionsQuery,
+  integrationConnectionsQuery,
+  // Who connected an agent: reconnecting someone else's login asks first.
+  membersQuery,
+  // Labels "Allowed roles" in the repository sheet.
+  agentRolesQuery,
+];
+
+export const Route = createFileRoute("/_app/settings/connections")({
+  // `repo`, `harness` or `mcp` opens that item's sheet (`connect` jumps to
+  // its connect steps), `add` the repository picker. GitHub's install screen
+  // comes back with `github` and `reason`.
+  validateSearch: searchParams({
+    add: flagParam,
+    connect: flagParam,
+    github: choiceParam(["connected", "error"]),
+    harness: textParam,
+    mcp: textParam,
+    reason: textParam,
+    repo: textParam,
+  }),
+  head: () => ({ meta: seo({ title: "Connections" }) }),
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: ConnectionsRoute,
+});
+
+function ConnectionsRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <ConnectionsPage />
+    </PageData>
+  );
+}
+
+function ConnectionsPage() {
+  const { add, connect, github, harness, mcp, reason, repo } =
+    Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  const hash = useLocation({ select: (location) => location.hash });
+
+  // The sections render after the router looked for the anchor.
+  useEffect(() => {
+    if (hash) {
+      document
+        .querySelector(`#${CSS.escape(hash)}`)
+        ?.scrollIntoView({ block: "start" });
+    }
+  }, [hash]);
+
+  const close = useCallback(() => {
+    navigate({ search: {}, resetScroll: false });
+  }, [navigate]);
+  const onHandled = useCallback(() => {
+    navigate({
+      search: (prev) => ({ repo: prev.repo }),
+      replace: true,
+      resetScroll: false,
+    });
+  }, [navigate]);
+  const onConnectChange = useCallback(
+    (next: boolean) => {
+      navigate({
+        search: (prev) => ({ mcp: prev.mcp, connect: next || undefined }),
+        resetScroll: false,
+      });
+    },
+    [navigate]
+  );
+
+  return (
+    <SettingsPage
+      description="What Handoff can work with. Connect once; everyone in this workspace uses it."
+      title="Connections"
+    >
+      <GithubSection
+        add={add === true}
+        githubReturn={github ? { reason, result: github } : undefined}
+        onClose={close}
+        onHandled={onHandled}
+        overview={overview ?? null}
+        repoId={repo}
+      />
+      <AgentsSection
+        connecting={connect === true}
+        harnessId={harness}
+        onClose={close}
+      />
+      <ToolsSection
+        connecting={connect === true}
+        integrationId={mcp}
+        onClose={close}
+        onConnectChange={onConnectChange}
+      />
+    </SettingsPage>
+  );
+}

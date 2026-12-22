@@ -7,10 +7,10 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { AddRepositoriesDialog } from "#/components/repositories/add-repositories-dialog.tsx";
 import {
   GithubAccounts,
@@ -32,27 +32,32 @@ import {
   useRefreshRepositories,
   useStartGithubInstall,
 } from "#/lib/repositories.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import {
+  choiceParam,
+  flagParam,
+  searchParams,
+  textParam,
+} from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { agentRolesQuery } from "#/lib/team.ts";
+
+const PAGE_QUERIES = [repositoriesOverviewQuery, agentRolesQuery];
 
 export const Route = createFileRoute("/_app/settings/repositories")({
   // `?repo=<id>` opens the repository sheet (deep-linkable). GitHub's install
   // flow comes back with `?github=connected` or `?github=error&reason=…`.
   // `?add=true` opens "Add repositories" (the top bar's + New menu).
-  validateSearch: z.object({
-    repo: z.string().optional(),
-    add: z.boolean().optional().catch(undefined),
-    github: z.enum(["connected", "error"]).optional().catch(undefined),
-    reason: z.string().optional(),
+  validateSearch: searchParams({
+    repo: textParam,
+    add: flagParam,
+    github: choiceParam(["connected", "error"]),
+    reason: textParam,
   }),
   head: () => ({ meta: seo({ title: "Repositories" }) }),
   // The role list labels "Allowed roles" in the sheet and the card counts.
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(repositoriesOverviewQuery),
-      context.queryClient.ensureQueryData(agentRolesQuery),
-    ]),
-  component: RepositoriesPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: RepositoriesPageRoute,
 });
 
 const SUBTITLE =
@@ -203,6 +208,14 @@ const Body = ({
     </>
   );
 };
+
+function RepositoriesPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <RepositoriesPage />
+    </PageData>
+  );
+}
 
 function RepositoriesPage() {
   const { repo: repoId, github, reason, add } = Route.useSearch();

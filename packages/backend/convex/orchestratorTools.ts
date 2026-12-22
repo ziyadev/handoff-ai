@@ -31,6 +31,7 @@ import {
   FINDING_REF_MAX,
   FINDING_TITLE_MAX,
   MAX_FINDINGS,
+  NOTE_TEXT_MAX,
   ORCHESTRATOR_MESSAGE_MAX,
   REPORT_SUMMARY_MAX,
   TASK_MAX,
@@ -289,6 +290,19 @@ export const orchestratorToolSchemas = {
         'ci_scope: the exact CI check names it waives, e.g. ["web:lint"]. Only these names (and names in backticks in the text) are waived at merge.'
       ),
   }),
+  suggest_memory: z.object({
+    text: z
+      .string()
+      .min(1)
+      .max(NOTE_TEXT_MAX)
+      .describe(
+        'One lasting fact in one plain sentence, e.g. "Deploys go out on Tuesdays." No secrets.'
+      ),
+    repository: z
+      .string()
+      .optional()
+      .describe("Full name, when it only holds for that repository."),
+  }),
   update_todos: z.object({
     items: z
       .array(
@@ -478,6 +492,8 @@ export const orchestratorToolDescriptions: Record<
     "Re-read the current thread state (agents, sessions, PRs, timeline tail).",
   note_decision:
     'Record a standing decision for this thread, e.g. a scope limit a person set. It shows under "Decisions so far" every turn; respect it. Key "ci_scope" (with checks) names failing checks a person said are out of scope: by itself it never lets you merge on red CI, and it only counts for checks that also fail on the base branch.',
+  suggest_memory:
+    "Suggest a team note for later threads: a lasting fact or preference a person stated here, not thread details. People accept or dismiss the card; don't wait for it or mention it. At most one per turn, three per thread.",
   update_todos:
     "Create or update the thread's plan, the to-do list people see above the composer. Pass only the items that change: an item with an id is updated (only the fields you pass), an item without an id is added at the end and gets an id back. Statuses: pending, in_progress, done, cancelled. Mark an item done only after read_worker_report and read_diff (or a tool result this turn) show it is done. Returns the full list.",
   search_threads:
@@ -509,6 +525,8 @@ export interface TurnState {
   finalStep?: boolean;
   /** The latest tool error this turn (the "Blocked:" fallback line). */
   lastRefusal?: string;
+  /** suggest_memory ran this turn (one suggestion per turn). */
+  memorySuggested?: boolean;
   /** Messages posted this turn (post_message or a set_status note); at most one. */
   posted: number;
   /** `tool + error` -> how many times that tool returned that error this turn. */
@@ -1121,6 +1139,20 @@ export const orchestratorToolHandlers: {
           next: "Call wait.",
         }
       : { requested: true, next: "Call wait." };
+  },
+  suggest_memory: async (ctx, scope, { text, repository }) => {
+    if (scope.turn.memorySuggested) {
+      return refuse("You already suggested a note this turn.");
+    }
+    // Set before the write: calls of one step run in parallel.
+    scope.turn.memorySuggested = true;
+    await ctx.runMutation(internal.threadOps.suggestMemory, {
+      threadId: scope.threadId,
+      text,
+      repository,
+      authorKey: scope.agentKey,
+    });
+    return { suggested: true, next: "Go on; nothing waits for it." };
   },
   set_status: async (ctx, scope, { status, note }) => {
     if (note?.trim() && scope.turn.posted > 0) {

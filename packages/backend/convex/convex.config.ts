@@ -82,6 +82,10 @@ const app = defineApp({
     // OpenRouter key for the thread orchestrator (docs/threads-runtime-design.md).
     // Unset = the orchestrator posts that it isn't configured and stops.
     OPENROUTER_API_KEY: v.optional(v.string()),
+    // OpenRouter-compatible API base, e.g. a gateway, or the scripted model in
+    // scripts/fake-openrouter.ts for local dev without a key. The API key is
+    // sent there. Unset = https://openrouter.ai/api/v1.
+    OPENROUTER_BASE_URL: v.optional(v.string()),
   },
 });
 

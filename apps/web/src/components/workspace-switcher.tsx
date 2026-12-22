@@ -1,7 +1,6 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
-  ChipIcon,
   Logout01Icon,
   Plug01Icon,
   Settings01Icon,
@@ -11,8 +10,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
-import { CreateWorkspaceDialog } from "#/components/settings/workspace/create-workspace-dialog.tsx";
+import { lazy, Suspense, useCallback, useState } from "react";
+import { CONNECTIONS_PATH } from "#/components/nav-items.ts";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import {
@@ -39,6 +38,12 @@ import {
 
 // Hooks for the rest of the shell (sidebar, breadcrumbs, menus).
 export { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
+
+const CreateWorkspaceDialog = lazy(() =>
+  import("#/components/settings/workspace/create-workspace-dialog.tsx").then(
+    (module) => ({ default: module.CreateWorkspaceDialog })
+  )
+);
 
 interface WorkspaceSwitcherProps {
   email: string;
@@ -83,7 +88,12 @@ export const WorkspaceSwitcher = ({
   const { data: workspaces } = useQuery(workspacesQuery);
   const canInvite = useCan("member:invite");
   const [createOpen, setCreateOpen] = useState(false);
-  const openCreate = useCallback(() => setCreateOpen(true), []);
+  // Stays mounted once opened, so closing can animate out.
+  const [createLoaded, setCreateLoaded] = useState(false);
+  const openCreate = useCallback(() => {
+    setCreateLoaded(true);
+    setCreateOpen(true);
+  }, []);
 
   return (
     <>
@@ -143,15 +153,9 @@ export const WorkspaceSwitcher = ({
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
-              <Link to="/settings/harnesses">
-                <Icon icon={ChipIcon} />
-                Harnesses & runners
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/mcps">
+              <Link to={CONNECTIONS_PATH}>
                 <Icon icon={Plug01Icon} />
-                MCPs
+                Connections
               </Link>
             </DropdownMenuItem>
           </DropdownMenuGroup>
@@ -177,7 +181,14 @@ export const WorkspaceSwitcher = ({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <CreateWorkspaceDialog onOpenChange={setCreateOpen} open={createOpen} />
+      <Suspense>
+        {createLoaded ? (
+          <CreateWorkspaceDialog
+            onOpenChange={setCreateOpen}
+            open={createOpen}
+          />
+        ) : null}
+      </Suspense>
     </>
   );
 };

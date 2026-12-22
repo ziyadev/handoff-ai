@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
-import { authComponent, createAuth, ensureDefaultWorkspace } from "./auth";
+import { authComponent, ensureDefaultWorkspace } from "./auth";
 import { deleteWorkspaceGithub } from "./githubCleanup";
 import {
   deleteMemberHarnesses,
@@ -21,6 +21,7 @@ import {
   OWNER_ROLE,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
+  roleAuthorizes,
 } from "./permissions";
 import {
   ALLOWED_AVATAR_TYPES,
@@ -50,8 +51,7 @@ import { deleteWorkspaceThreads } from "./threadCleanup";
 // that Better Auth owns (create, rename, invite, change role, leave, edit
 // roles, ...) go through Better Auth's endpoints from the client, which
 // enforce the same access control (permissions.ts). The workspace icon lives
-// in Convex storage and is written here, checked with Better Auth's
-// hasPermission.
+// in Convex storage and is written here, behind `requirePermission`.
 
 const MAX_ICON_ROWS = 10;
 
@@ -148,21 +148,32 @@ export const requireActive = async (ctx: QueryCtx | MutationCtx) => {
   return current;
 };
 
-/** Mutation guard: Better Auth's own hasPermission for the active workspace. */
+/**
+ * Mutation guard for the active workspace. Decides from the membership and
+ * role rows `resolveActive` just read (same rules as Better Auth's
+ * hasPermission, see permissions.roleAuthorizes) instead of building a Better
+ * Auth instance per call.
+ *
+ * The Convex token outlives its session by up to its own lifetime, and
+ * `resolveActive` only checks that the session row exists, so expiry is
+ * enforced here: `safeGetAuthUser` returns a user only while that row's
+ * `expiresAt` is in the future and the account still exists. Everything is
+ * read in the calling mutation's transaction, so a revoked session, a removed
+ * member or an edited role is refused by the very next call.
+ */
 export const requirePermission = async (
   ctx: MutationCtx,
   permissions: PermissionMap
 ) => {
-  const current = await requireActive(ctx);
-  const { auth, headers } = await authComponent.getAuth(createAuth, ctx);
-  const result = await auth.api.hasPermission({
-    headers,
-    body: {
-      organizationId: current.access.organization.id,
-      permissions: permissions as Record<string, string[]> as never,
-    },
-  });
-  if (!result.success) {
+  const [current, user] = await Promise.all([
+    requireActive(ctx),
+    authComponent.safeGetAuthUser(ctx),
+  ]);
+  if (user?._id !== current.userId) {
+    throw new ConvexError("Your session has expired. Sign in again.");
+  }
+  const { role, dynamicRoles } = current.access;
+  if (!roleAuthorizes(role, dynamicRoles, permissions)) {
     throw new ConvexError("You don't have permission to do that.");
   }
   return current;

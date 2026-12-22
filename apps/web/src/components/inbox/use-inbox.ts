@@ -1,5 +1,4 @@
 import { api } from "@handoff/backend/convex/_generated/api";
-import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,7 +24,6 @@ export const useInbox = (
   const markAllReadMutation = useMutation(api.inbox.markAllRead);
   const archiveMutation = useMutation(api.inbox.archive);
   const unarchiveMutation = useMutation(api.inbox.unarchive);
-  const resolveApproval = useMutation(api.threads.resolveApproval);
   const sendMessage = useMutation(api.threads.sendMessage);
 
   const items = feed.results;
@@ -114,19 +112,6 @@ export const useInbox = (
     [archiveMutation, unarchive]
   );
 
-  const answer = useCallback(
-    async (activityId: Id<"threadActivities">, approve: boolean) => {
-      try {
-        await resolveApproval({ activityId, approve });
-        return true;
-      } catch (error) {
-        toast.error(threadErrorMessage(error, "Couldn't answer the approval."));
-        return false;
-      }
-    },
-    [resolveApproval]
-  );
-
   const reply = useCallback(
     async (item: InboxView, body: string) => {
       const { thread } = item;
@@ -158,7 +143,6 @@ export const useInbox = (
     markAllRead,
     archive,
     unarchive,
-    answer,
     reply,
   };
 };

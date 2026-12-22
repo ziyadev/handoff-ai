@@ -4,6 +4,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { AtIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type { KeyboardEvent, MouseEvent, Ref } from "react";
@@ -31,6 +32,7 @@ import {
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
+import { AutoAllowedChip } from "#/components/thread/auto-allowed-chip.tsx";
 import {
   AvatarWithPip,
   agentDisplay,
@@ -44,7 +46,11 @@ import type {
   Participant,
 } from "#/lib/thread-types.ts";
 import { mentionedAgents } from "#/lib/thread-types.ts";
-import { QUEUED_IN_BACKLOG, threadErrorMessage } from "#/lib/threads.ts";
+import {
+  keyFromParam,
+  QUEUED_IN_BACKLOG,
+  threadErrorMessage,
+} from "#/lib/threads.ts";
 
 // The partial `@handle` right before the caret, if any.
 const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
@@ -317,6 +323,8 @@ export const ThreadComposer = ({
   const files = useAttachments();
   const postWithFiles = useMutation(api.threads.sendMessage);
   const leadUsage = useLeadContextUsage(threadId);
+  const { threadId: threadParam } = useParams({ strict: false });
+  const threadKey = threadParam ? keyFromParam(threadParam) : null;
   const usage = contextUsage ?? leadUsage;
   const [sendingFiles, setSendingFiles] = useState(false);
   const [mention, setMention] = useState<MentionQuery | null>(null);
@@ -538,7 +546,11 @@ export const ThreadComposer = ({
           permissionMode={permissionMode}
           permissionModeDefault={permissionModeDefault}
           permissionModeOverridden={permissionModeOverridden}
-        />
+        >
+          {threadId && threadKey ? (
+            <AutoAllowedChip threadId={threadId} threadKey={threadKey} />
+          ) : null}
+        </ComposerStrip>
       }
       header={
         hasFiles

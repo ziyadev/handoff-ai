@@ -1,98 +1,70 @@
 import { BotIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import type { ReactNode } from "react";
-import type { BrandGlyph } from "#/components/brand-icons/glyphs.tsx";
+import { lazy, Suspense } from "react";
+import type { BrandIconBaseProps } from "#/components/brand-icons/glyph.tsx";
 import {
-  clientGlyphs,
+  DEFAULT_SIZE,
+  Fallback,
+  Glyph,
+  lookup,
+} from "#/components/brand-icons/glyph.tsx";
+import {
   harnessGlyphs,
   integrationGlyphs,
   providerGlyphs,
 } from "#/components/brand-icons/glyphs.tsx";
+import type {
+  clientGlyphs,
+  moreHarnessGlyphs,
+  moreIntegrationGlyphs,
+  moreProviderGlyphs,
+} from "#/components/brand-icons/glyphs-more.tsx";
+import type { MoreIconProps } from "#/components/brand-icons/more-icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 
-export type ProviderId = keyof typeof providerGlyphs;
-export type HarnessId = keyof typeof harnessGlyphs | "custom";
-export type IntegrationId = keyof typeof integrationGlyphs;
+type HarnessGlyphId =
+  | keyof typeof harnessGlyphs
+  | keyof typeof moreHarnessGlyphs;
+
+export type ProviderId =
+  | keyof typeof providerGlyphs
+  | keyof typeof moreProviderGlyphs;
+export type HarnessId = HarnessGlyphId | "custom";
+export type IntegrationId =
+  | keyof typeof integrationGlyphs
+  | keyof typeof moreIntegrationGlyphs;
 /** An MCP client's logo: its own mark, else a harness or integration one. */
 export type ClientIconId =
   | keyof typeof clientGlyphs
-  | keyof typeof harnessGlyphs
-  | keyof typeof integrationGlyphs;
+  | HarnessGlyphId
+  | IntegrationId;
 
-const DEFAULT_SIZE = 16;
-const FALLBACK_FONT_RATIO = 0.55;
-
-interface BrandIconBaseProps {
-  className?: string;
-  /** Accessible name. Omit when the icon is decorative (it is then aria-hidden). */
-  label?: string;
-  size?: number;
-}
-
-const a11y = (label?: string) =>
-  label
-    ? ({ role: "img", "aria-label": label } as const)
-    : ({ "aria-hidden": true } as const);
-
-interface GlyphProps extends BrandIconBaseProps {
-  glyph: BrandGlyph;
-}
-
-const Glyph = ({
-  glyph,
-  size = DEFAULT_SIZE,
-  className,
-  label,
-}: GlyphProps) => (
-  // biome-ignore lint/a11y/noSvgWithoutTitle: aria-label or aria-hidden is set through a11y(label)
-  <svg
-    {...a11y(label)}
-    className={cn("shrink-0", className)}
-    fill={glyph.mono ? "currentColor" : "none"}
-    height={size}
-    viewBox={glyph.viewBox}
-    width={size}
-    xmlns="http://www.w3.org/2000/svg"
-  >
-    {label ? <title>{label}</title> : null}
-    {glyph.paths}
-  </svg>
+const MoreIcon = lazy(() =>
+  import("#/components/brand-icons/more-icon.tsx").then((module) => ({
+    default: module.MoreIcon,
+  }))
 );
 
-interface FallbackProps extends BrandIconBaseProps {
-  children?: ReactNode;
-  name: string;
-}
-
-/** Initial-letter tile for ids without a vendored logo. */
-const Fallback = ({
-  name,
-  size = DEFAULT_SIZE,
-  className,
-  label,
-  children,
-}: FallbackProps) => (
-  <span
-    {...a11y(label)}
-    className={cn(
-      "bg-muted text-fg-3 grid shrink-0 place-items-center rounded-sm font-semibold",
-      className
-    )}
-    style={{
-      width: size,
-      height: size,
-      fontSize: Math.round(size * FALLBACK_FONT_RATIO),
-    }}
-  >
-    {children ?? name[0]?.toUpperCase()}
-  </span>
-);
-
-const lookup = (
-  glyphs: Record<string, BrandGlyph>,
-  id: string
-): BrandGlyph | undefined =>
-  Object.hasOwn(glyphs, id) ? glyphs[id] : undefined;
+/**
+ * A mark outside the bundled set. The server renders it in place; on the
+ * client an empty box of the same size holds its spot until it loads.
+ */
+const LazyIcon = (props: MoreIconProps) => {
+  const size = props.size ?? DEFAULT_SIZE;
+  return (
+    <Suspense
+      fallback={
+        <span
+          aria-hidden
+          className={cn("inline-block shrink-0", props.className)}
+          style={{ width: size, height: size }}
+        />
+      }
+    >
+      <MoreIcon {...props} />
+    </Suspense>
+  );
+};
 
 interface ProviderIconProps extends BrandIconBaseProps {
   /** models.dev provider id, e.g. "anthropic", "openai", "google". */
@@ -104,7 +76,7 @@ export const ProviderIcon = ({ provider, ...rest }: ProviderIconProps) => {
   return glyph ? (
     <Glyph glyph={glyph} {...rest} />
   ) : (
-    <Fallback name={provider} {...rest} />
+    <LazyIcon id={provider} set="provider" {...rest} />
   );
 };
 
@@ -129,7 +101,7 @@ export const HarnessIcon = ({ harness, ...rest }: HarnessIconProps) => {
       </Fallback>
     );
   }
-  return <Fallback name={harness} {...rest} />;
+  return <LazyIcon id={harness} set="harness" {...rest} />;
 };
 
 interface IntegrationIconProps extends BrandIconBaseProps {
@@ -142,7 +114,7 @@ export const IntegrationIcon = ({ name, ...rest }: IntegrationIconProps) => {
   return glyph ? (
     <Glyph glyph={glyph} {...rest} />
   ) : (
-    <Fallback name={name} {...rest} />
+    <LazyIcon id={name} set="integration" {...rest} />
   );
 };
 
@@ -153,12 +125,10 @@ interface ClientIconProps extends BrandIconBaseProps {
 
 export const ClientIcon = ({ client, ...rest }: ClientIconProps) => {
   const glyph =
-    lookup(clientGlyphs, client) ??
-    lookup(harnessGlyphs, client) ??
-    lookup(integrationGlyphs, client);
+    lookup(harnessGlyphs, client) ?? lookup(integrationGlyphs, client);
   return glyph ? (
     <Glyph glyph={glyph} {...rest} />
   ) : (
-    <Fallback name={client} {...rest} />
+    <LazyIcon id={client} set="client" {...rest} />
   );
 };

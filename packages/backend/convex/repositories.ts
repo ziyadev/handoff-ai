@@ -24,6 +24,8 @@ import {
 import { workerConfigured } from "./harnessWorker";
 import { encryptSecret, INTEGRATION_KEY_VERSION } from "./integrationCrypto";
 import { hasCapability } from "./permissions";
+import { workspaceRepositories } from "./threadCore";
+import { parseRepoUrl } from "./threadLinkParse";
 import { requirePermission, resolveActive } from "./workspaces";
 
 // Workspace repositories (GitHub). Reads are open to every member; connecting
@@ -269,6 +271,63 @@ export const overview = query({
       repositories: repositories
         .sort((a, b) => a.fullName.localeCompare(b.fullName))
         .map((row) => toRepositoryView(row, secretsByRepo.get(row._id) ?? [])),
+    };
+  },
+});
+
+/**
+ * What a pasted GitHub repository URL (or `owner/name`) is to this
+ * workspace. `not_connected` with `installed`: the App is on that account,
+ * so the repository can be added from the picker (githubApp.listAvailable),
+ * and `installUrl` is GitHub's page to give the App access to it. Without
+ * `installed` there is no URL to hand out here (null): installing needs a
+ * one-shot state, which githubApp.startInstall creates. Never says whether
+ * a repository exists on GitHub.
+ */
+export const resolveUrl = query({
+  args: { url: v.string() },
+  returns: v.union(
+    v.object({
+      status: v.literal("connected"),
+      repositoryId: v.id("repositories"),
+    }),
+    v.object({
+      status: v.literal("not_connected"),
+      owner: v.string(),
+      name: v.string(),
+      installed: v.boolean(),
+      installUrl: v.union(v.string(), v.null()),
+    }),
+    v.object({ status: v.literal("invalid") })
+  ),
+  handler: async (ctx, { url }) => {
+    const current = await resolveActive(ctx);
+    const parsed = parseRepoUrl(url);
+    if (!(current?.access && parsed)) {
+      return { status: "invalid" as const };
+    }
+    const organizationId = current.access.organization.id;
+    const fullName = `${parsed.owner}/${parsed.name}`.toLowerCase();
+    const repository = (await workspaceRepositories(ctx, organizationId)).find(
+      (row) => row.fullName.toLowerCase() === fullName
+    );
+    if (repository) {
+      return { status: "connected" as const, repositoryId: repository._id };
+    }
+    const installations = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q.eq("organizationId", organizationId)
+      )
+      .take(MAX_INSTALLATIONS);
+    const installation = installations.find(
+      (row) => row.accountLogin.toLowerCase() === parsed.owner.toLowerCase()
+    );
+    return {
+      status: "not_connected" as const,
+      ...parsed,
+      installed: installation !== undefined,
+      installUrl: installation ? installationManageUrl(installation) : null,
     };
   },
 });

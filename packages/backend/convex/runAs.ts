@@ -1,7 +1,10 @@
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { harnessLabel } from "./harnessModels";
+import type { ConnectionLike } from "./harnessFallback";
+import { isUsableConnection, usableHarnesses } from "./harnessFallback";
+import { harnessLabel, runModelId } from "./harnessModels";
+import { isLiveHarnessId } from "./harnessProtocol";
 import { notifyConnectionNeeded, resolveConnectionRows } from "./inboxNotify";
 import { monthlyCapRefusal, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
@@ -16,6 +19,7 @@ import {
   userKey,
   WORKSPACE_RUN_AS,
 } from "./threadModel";
+import { roleRunFor, threadRoleOverride } from "./threadRoleOverrides";
 
 // Which harness connection a worker session runs on: always the
 // workspace's one connection for the session's harness (`harnessConnections`
@@ -23,14 +27,11 @@ import {
 // `${orgId}:workspace`), whoever asked for the run. Without a usable one the
 // run is blocked (`needs_connection`): the session fails, a `connection`
 // inbox item goes out and the orchestrator is told to wait. There is no
-// fallback to any member's own login.
+// fallback to any member's own login; a role whose harness isn't connected
+// runs on another connected harness instead (harnessFallback.ts), unless
+// the thread pins one, so runs only block when nothing usable is left.
 
 type HarnessId = Doc<"sessions">["harnessId"];
-
-type ConnectionLike = Pick<
-  Doc<"harnessConnections">,
-  "needsReconnect" | "scope" | "status"
->;
 
 /** Why a run can't use the workspace connection. */
 export type BlockReason =
@@ -40,11 +41,6 @@ export type BlockReason =
   | "needs_reconnect";
 
 export type RunAsResolution = { ok: true } | { ok: false; reason: BlockReason };
-
-/** A connection a run may use: connected and not waiting for a reconnect. */
-export const isUsableConnection = (
-  row: ConnectionLike | null | undefined
-): boolean => row?.status === "connected" && row.needsReconnect !== true;
 
 /** The rule, pure: a usable workspace row runs; anything else blocks. */
 export const resolveRunAs = (
@@ -118,6 +114,22 @@ export const blockedMessage = (input: {
 /** What the orchestrator is told when a worker's run is blocked. */
 export const BLOCKED_WAKE_NOTE =
   "Waiting for a person to connect a harness. Don't retry or delegate this again: post once that it is waiting, then wait.";
+
+/** The same when another connected harness can take the work over. */
+export const MOVED_WAKE_NOTE =
+  "Another coding agent is connected: delegate the task to the same role again and it runs there.";
+
+/** Whether delegating the session's role again would run elsewhere. */
+const canRunElsewhere = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<boolean> => {
+  const usable = await usableHarnesses(ctx, session.organizationId);
+  return (
+    usable.length > 0 &&
+    !(await threadRoleOverride(ctx, session.threadId, session.roleId))
+  );
+};
 
 const ERROR_MAX = 500;
 const ACTIVITY_MAX = 120;
@@ -195,9 +207,12 @@ export const blockSession = async (
     activityId,
   });
   if (session.driver.kind === "agent") {
+    const note = (await canRunElsewhere(ctx, session))
+      ? MOVED_WAKE_NOTE
+      : BLOCKED_WAKE_NOTE;
     await wakeOwner(ctx, thread._id, session.agentKey, {
       kind: "worker-blocked",
-      text: `@${session.agentKey}'s run on ${label} didn't start: ${message} ${BLOCKED_WAKE_NOTE}`,
+      text: `@${session.agentKey}'s run on ${label} didn't start: ${message} ${note}`,
       payload: {
         sessionId: session._id,
         agentKey: session.agentKey,
@@ -233,10 +248,47 @@ export const setActingUser = async (
 const MAX_AGENT_SESSIONS = 50;
 
 /**
+ * The harness and model a restarted session runs on: its own while that is
+ * connected, else what the role runs in this thread now (roleRunFor: the
+ * thread's override, the role's own, or the connected stand-in). Unchanged
+ * when nothing usable is left, so the run blocks on the same harness.
+ */
+const restartRunFor = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">
+): Promise<{ harnessId: HarnessId; modelId: string }> => {
+  const own = { harnessId: session.harnessId, modelId: session.modelId };
+  const usable: readonly string[] = await usableHarnesses(
+    ctx,
+    session.organizationId
+  );
+  if (usable.includes(session.harnessId)) {
+    return own;
+  }
+  const role = await ctx.db.get("agentRoles", session.roleId);
+  const run = role ? await roleRunFor(ctx, session.threadId, role) : null;
+  if (
+    !(
+      run &&
+      isLiveHarnessId(run.harnessId) &&
+      (run.overridden || usable.includes(run.harnessId))
+    )
+  ) {
+    return own;
+  }
+  return {
+    harnessId: run.harnessId,
+    modelId: runModelId(run.harnessId, run.modelId),
+  };
+};
+
+/**
  * Starts a blocked session that never ran again as `actorUserId` (who
  * becomes the thread's acting user and the session's requester): back to
  * `starting`, the error cleared, open `connection` inbox rows resolved and
- * the start scheduled (it checks the workspace connection again).
+ * the start scheduled (it checks the workspace connection again). When the
+ * session's harness still isn't connected it moves to one that is
+ * (`restartRunFor`).
  */
 export const restartBlockedSession = async (
   ctx: MutationCtx,
@@ -254,8 +306,11 @@ export const restartBlockedSession = async (
     throw threadError("conflict", "This run isn't waiting for a connection.");
   }
   await requireRestartable(ctx, session, thread);
+  const previousHarnessId = session.harnessId;
+  const next = await restartRunFor(ctx, session);
   const now = Date.now();
   await ctx.db.patch("sessions", session._id, {
+    ...next,
     state: "starting",
     requestedByUserId: actorUserId,
     error: undefined,
@@ -279,7 +334,10 @@ export const restartBlockedSession = async (
   await postEvent(ctx, thread, {
     actorId: userKey(actorUserId),
     kind: "status",
-    text: `restarted @${session.agentKey}'s session`,
+    text:
+      next.harnessId === previousHarnessId
+        ? `restarted @${session.agentKey}'s session`
+        : `restarted @${session.agentKey}'s session on ${harnessLabel(next.harnessId)} (${harnessLabel(previousHarnessId)} isn't connected)`,
   });
   await resolveConnectionRows(ctx, thread._id, session._id);
   await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {

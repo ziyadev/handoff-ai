@@ -1,9 +1,13 @@
-import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { AppShell } from "#/components/app-shell.tsx";
 import { signOut } from "#/lib/auth-client.ts";
+import { dropCachedToken } from "#/lib/auth-functions.ts";
 import { requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
+import { storedPreferencesQuery } from "#/lib/preferences.ts";
+import { liveOptions, settle } from "#/lib/route-data.ts";
+import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 // Pathless layout: every signed-in page lives under `routes/_app/`.
 // Signed-out visitors are redirected to /sign-in?redirect=<path>.
@@ -11,10 +15,26 @@ export const Route = createFileRoute("/_app")({
   beforeLoad: requireAuth,
   // The signed-in app is never indexed.
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
-  // Preload the user (SSR with the session token) so the shell and pages can
-  // read it with useCurrentUser() without suspending.
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(currentUserQuery),
+  // The only data a page waits for: the user (useCurrentUser() never suspends)
+  // and what decides how the shell and every page draw, the role's
+  // capabilities and the saved preferences. All cached after the first load.
+  loader: async ({ context: { queryClient }, location }) => {
+    const shell = settle(
+      queryClient,
+      activeWorkspaceQuery,
+      storedPreferencesQuery
+    );
+    const user = queryClient.query(liveOptions(currentUserQuery));
+    // No user on the server: the cached token outlived its session (revoked on
+    // another device, or the account is gone). Load once more without it: that
+    // request asks Better Auth, and lands on sign-in when there is no session.
+    const isOrphaned =
+      typeof document === "undefined" && !(await user.catch(() => null));
+    if (isOrphaned && (await dropCachedToken())) {
+      throw redirect({ href: location.href });
+    }
+    await Promise.all([user, shell]);
+  },
   component: AppLayout,
 });
 

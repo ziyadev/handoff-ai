@@ -70,7 +70,7 @@ export const EntityPicker = ({
         <button
           aria-label={`${label}: ${selected?.label ?? emptyLabel}`}
           className={cn(
-            "hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6.5 max-w-[240px] min-w-0 items-center gap-1.5 rounded-md px-[7px] text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+            "hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6.5 max-w-[240px] min-w-0 items-center gap-1.5 rounded-md px-[7px] text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)] max-sm:max-w-[150px]",
             selected ? "text-foreground" : "text-fg-3"
           )}
           type="button"

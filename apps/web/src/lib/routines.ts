@@ -8,7 +8,6 @@ import type {
   RoutineRunViewStatus,
   RoutineStatus,
 } from "@handoff/backend/convex/routineModel";
-import { MAX_OPEN_RUNS } from "@handoff/backend/convex/routineModel";
 import type {
   RoutineSchedule,
   RoutineScheduleKind,
@@ -121,6 +120,13 @@ export const runTriggerLabel: Record<RoutineRunTrigger, string> = {
   schedule: "Scheduled",
   manual: "Manual",
 };
+
+/**
+ * `MAX_OPEN_RUNS` of convex/routineModel.ts. The type makes a changed cap a
+ * type error here; importing the value would put the backend's cron parser in
+ * the first bundle of every page.
+ */
+const MAX_OPEN_RUNS: typeof import("@handoff/backend/convex/routineModel").MAX_OPEN_RUNS = 3;
 
 /** Why a run didn't open a thread, or null when it did. */
 export const runReasonText = (run: RoutineRunRow): string | null => {

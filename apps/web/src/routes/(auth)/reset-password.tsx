@@ -2,7 +2,6 @@ import type { AnyFieldApi } from "@tanstack/react-form";
 import { useForm, useStore } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { AuthForm, selectIsSubmitting } from "#/components/auth/auth-form.tsx";
 import { AuthLayout } from "#/components/auth/auth-layout.tsx";
@@ -15,6 +14,7 @@ import {
   PASSWORDS_DONT_MATCH,
   resetPasswordSchema,
 } from "#/lib/auth-schemas.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 // Re-checked whenever either password field changes.
@@ -29,9 +29,9 @@ const confirmPasswordValidators = {
 // Landing page of the emailed reset link: /reset-password?token=... (valid)
 // or /reset-password?error=INVALID_TOKEN (expired/used).
 export const Route = createFileRoute("/(auth)/reset-password")({
-  validateSearch: z.object({
-    token: z.string().optional(),
-    error: z.string().optional(),
+  validateSearch: searchParams({
+    token: textParam,
+    error: textParam,
   }),
   head: () => pageHead(PUBLIC_PAGES.resetPassword),
   component: ResetPasswordPage,

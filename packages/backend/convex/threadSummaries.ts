@@ -29,7 +29,7 @@ import { afterCost } from "./threadOps";
 // (threadOps.afterCost) toward the month of the orchestrator that delegated it.
 
 export const SUMMARY_MODEL = "z-ai/glm-5.3-flash";
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 // Includes the (mandatory) reasoning tokens, so leave room past the 200-char answer.
 const MAX_TOKENS = 800;
 const TIMEOUT_MS = 8000;
@@ -97,7 +97,8 @@ export const summarizeText = async (
     return { summary: "", costUsd: 0 };
   }
   try {
-    const response = await fetch(OPENROUTER_URL, {
+    const baseUrl = env.OPENROUTER_BASE_URL ?? OPENROUTER_BASE_URL;
+    const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,

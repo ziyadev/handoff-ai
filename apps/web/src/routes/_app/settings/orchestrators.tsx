@@ -1,7 +1,6 @@
 import { Add01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { z } from "zod";
 import {
   LeadCard,
   NewOrchestratorCard,
@@ -9,10 +8,13 @@ import {
   SpecialistCard,
 } from "#/components/orchestrator/orchestrator-cards.tsx";
 import { NewOrchestratorSheet } from "#/components/orchestrator/orchestrator-sheet.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { SettingsPage } from "#/components/settings/settings-page.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { prefetch } from "#/lib/route-data.ts";
+import { flagParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import {
   agentRolesQuery,
@@ -23,19 +25,20 @@ import {
 } from "#/lib/team.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [
+  orchestratorsQuery,
+  agentRolesQuery,
+  activeWorkspaceQuery,
+];
+
 export const Route = createFileRoute("/_app/settings/orchestrators")({
   // `?new=true` opens the create sheet (deep-linkable, Back closes it).
-  validateSearch: z.object({
-    new: z.boolean().optional().catch(undefined),
+  validateSearch: searchParams({
+    new: flagParam,
   }),
   head: () => ({ meta: seo({ title: "Orchestrators" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(orchestratorsQuery),
-      context.queryClient.ensureQueryData(agentRolesQuery),
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-    ]),
-  component: OrchestratorsPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: OrchestratorsPageRoute,
 });
 
 const GroupHeading = ({ title, count }: { count?: number; title: string }) => (
@@ -44,6 +47,14 @@ const GroupHeading = ({ title, count }: { count?: number; title: string }) => (
     {count === undefined ? null : <span className="tabular-nums">{count}</span>}
   </h2>
 );
+
+function OrchestratorsPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <OrchestratorsPage />
+    </PageData>
+  );
+}
 
 function OrchestratorsPage() {
   const { new: creating } = Route.useSearch();

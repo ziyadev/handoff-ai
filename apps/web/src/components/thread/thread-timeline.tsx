@@ -16,9 +16,10 @@ import {
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -46,11 +47,9 @@ import {
   ReportCard,
   SignalCard,
 } from "#/components/thread/timeline-cards.tsx";
-import type {
-  RunsFor,
-  TimelineRuns,
-} from "#/components/thread/timeline-runs.ts";
+import type { RunsFor } from "#/components/thread/timeline-runs.ts";
 import { timelineRuns } from "#/components/thread/timeline-runs.ts";
+import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
@@ -520,146 +519,163 @@ const workersOf = (byId: ById, orchestratorId: string) =>
       item.kind === "worker" && item.orchestratorId === orchestratorId
   ).length;
 
-interface TimelineItemProps {
+interface TimelineActions {
   byId: ById;
-  item: Activity;
   onOpenSession: OpenSession;
-  /** Pulls a specialist off its hand-off; the lead takes the work back. */
-  /** Absent when recalling a hand-off isn't available. */
+  /**
+   * Pulls a specialist off its hand-off; the lead takes the work back. Absent
+   * when recalling a hand-off isn't available.
+   */
   onRecall?: (orchestratorId: string) => void;
   onResolveApproval: (id: string, state: ApprovalAnswer) => void;
-  /** The live plan card, rendered in place of the `anchorId` plan-started event. */
-  plan?: { anchorId: string | undefined; card: ReactNode };
 }
 
-const TimelineItem = ({
-  item,
-  byId,
-  context,
-  onOpenSession,
-  onRecall,
-  onResolveApproval,
-  plan,
-  runs,
-}: TimelineItemProps & {
-  context: HandoffContext;
-  runs: TimelineRuns;
-}) => {
-  switch (item.type) {
-    case "signal":
-      return (
-        <div className="py-2.5">
-          <SignalCard signal={item} />
-        </div>
-      );
-    case "message":
-      return (
-        <Authored
-          at={item.at}
-          author={byId.get(item.authorId)}
-          byId={byId}
-          pending={item.pending}
-        >
-          <Markdown
-            className="text-base leading-[1.55] [overflow-wrap:anywhere]"
-            text={item.body}
-          />
-          {item.pending ? null : <ThreadRefCards text={item.body} />}
-          <MessageAttachments activityId={item.id} />
-        </Authored>
-      );
-    case "delegation":
-      return (
-        <Delegation byId={byId} item={item} onOpenSession={onOpenSession} />
-      );
-    case "update":
-      return <Update byId={byId} item={item} onOpenSession={onOpenSession} />;
-    case "approval":
-      return (
-        <Authored at={item.at} author={byId.get(item.authorId)} byId={byId}>
-          <div className="mt-1">
-            <ApprovalCard
-              approval={item}
-              author={byId.get(item.authorId)}
-              onResolve={onResolveApproval}
-              resolver={item.resolvedBy ? byId.get(item.resolvedBy) : undefined}
-            />
+interface TimelineItemProps extends TimelineActions {
+  /** The run that couldn't start, under the event that reports it. */
+  blockedRun?: BlockedRun;
+  /** Reports: time since the hand-off. */
+  duration?: string;
+  item: Activity;
+  /** The live plan card, in place of its plan-started event. */
+  planCard?: ReactNode;
+  /** Hand-offs: when the specialist reported back. */
+  reportedAt?: string;
+  /** Reports: the lead has posted since. */
+  reviewed?: boolean;
+}
+
+/**
+ * One entry. Memoised, and given only the cross-item facts that are its own,
+ * so a new message or a streaming reply leaves the entries above it alone.
+ */
+const TimelineItem = memo(
+  ({
+    blockedRun,
+    byId,
+    duration,
+    item,
+    onOpenSession,
+    onRecall,
+    onResolveApproval,
+    planCard,
+    reportedAt,
+    reviewed = false,
+  }: TimelineItemProps) => {
+    switch (item.type) {
+      case "signal":
+        return (
+          <div className="py-2.5">
+            <SignalCard signal={item} />
           </div>
-        </Authored>
-      );
-    case "pr":
-      return (
-        <Authored
-          at={item.at}
-          author={byId.get(item.authorId)}
-          byId={byId}
-          label={item.how ?? "Opened a pull request"}
-        >
-          <div className="mt-1">
-            <PullRequestCard
-              pr={item}
-              sessionId={item.sessionId ?? sessionIdOf(byId.get(item.authorId))}
+        );
+      case "message":
+        return (
+          <Authored
+            at={item.at}
+            author={byId.get(item.authorId)}
+            byId={byId}
+            pending={item.pending}
+          >
+            <Markdown
+              className="text-base leading-[1.55] [overflow-wrap:anywhere]"
+              text={item.body}
             />
-          </div>
-        </Authored>
-      );
-    case "handoff":
-      return (
-        <div className="py-2.5">
-          <HandoffCard
-            from={asAgent(byId.get(item.fromId))}
-            handoff={item}
-            onRecall={onRecall}
-            reportedAt={context.reportedAt.get(item.id)}
-            to={asAgent(byId.get(item.toId))}
-          />
-        </div>
-      );
-    case "report": {
-      const to = byId.get(item.toId);
-      return (
-        <Authored
-          at={item.at}
-          author={byId.get(item.authorId)}
-          byId={byId}
-          label={`Reported to ${to?.name ?? "Handoff"}`}
-        >
-          <div className="mt-1">
-            <ReportCard
-              duration={context.reportDuration.get(item.id)}
-              report={item}
-              reviewed={context.reviewed.has(item.id)}
-              to={to}
-              workerCount={workersOf(byId, item.authorId)}
-            />
-          </div>
-        </Authored>
-      );
-    }
-    case "event":
-      if (
-        item.kind === "plan-started" &&
-        plan?.anchorId !== undefined &&
-        item.id === plan.anchorId
-      ) {
-        return <div className="py-2.5">{plan.card}</div>;
-      }
-      return (
-        <>
-          <EventLine byId={byId} event={item} />
-          {runs.blockedAfter.has(item.id) ? (
-            <div className="py-1.5 pl-[34px]">
-              <HarnessBlockedCard
-                run={runs.blockedAfter.get(item.id) as BlockedRun}
+            {item.pending ? null : <ThreadRefCards text={item.body} />}
+            <MessageAttachments activityId={item.id} />
+          </Authored>
+        );
+      case "delegation":
+        return (
+          <Delegation byId={byId} item={item} onOpenSession={onOpenSession} />
+        );
+      case "update":
+        return <Update byId={byId} item={item} onOpenSession={onOpenSession} />;
+      case "approval":
+        return (
+          <Authored at={item.at} author={byId.get(item.authorId)} byId={byId}>
+            <div className="mt-1">
+              <ApprovalCard
+                approval={item}
+                author={byId.get(item.authorId)}
+                onResolve={onResolveApproval}
+                resolver={
+                  item.resolvedBy ? byId.get(item.resolvedBy) : undefined
+                }
               />
             </div>
-          ) : null}
-        </>
-      );
-    default:
-      return null;
+          </Authored>
+        );
+      case "pr":
+        return (
+          <Authored
+            at={item.at}
+            author={byId.get(item.authorId)}
+            byId={byId}
+            label={item.how ?? "Opened a pull request"}
+          >
+            <div className="mt-1">
+              <PullRequestCard
+                pr={item}
+                sessionId={
+                  item.sessionId ?? sessionIdOf(byId.get(item.authorId))
+                }
+              />
+            </div>
+          </Authored>
+        );
+      case "handoff":
+        return (
+          <div className="py-2.5">
+            <HandoffCard
+              from={asAgent(byId.get(item.fromId))}
+              handoff={item}
+              onRecall={onRecall}
+              reportedAt={reportedAt}
+              to={asAgent(byId.get(item.toId))}
+            />
+          </div>
+        );
+      case "report": {
+        const to = byId.get(item.toId);
+        return (
+          <Authored
+            at={item.at}
+            author={byId.get(item.authorId)}
+            byId={byId}
+            label={`Reported to ${to?.name ?? "Handoff"}`}
+          >
+            <div className="mt-1">
+              <ReportCard
+                duration={duration}
+                report={item}
+                reviewed={reviewed}
+                to={to}
+                workerCount={workersOf(byId, item.authorId)}
+              />
+            </div>
+          </Authored>
+        );
+      }
+      case "event":
+        if (planCard) {
+          return <div className="py-2.5">{planCard}</div>;
+        }
+        return (
+          <>
+            <EventLine byId={byId} event={item} />
+            {blockedRun ? (
+              <div className="py-1.5 pl-[34px]">
+                <HarnessBlockedCard run={blockedRun} />
+              </div>
+            ) : null}
+          </>
+        );
+      default:
+        return null;
+    }
   }
-};
+);
+TimelineItem.displayName = "TimelineItem";
 
 /** A gone draft stays this long, so a message landing a moment later replaces it in place. */
 const DRAFT_HOLD_MS = 800;
@@ -676,16 +692,16 @@ interface DraftReply {
 interface HeldDraft extends DraftReply {
   /** The last activity's key when the draft started; its message comes after. */
   afterKey: string | undefined;
-  seenAt: number;
+  /** When the draft disappeared; unset while it streams. */
+  goneAt?: number;
 }
 
 /** Orchestrators' replies streaming in right now (their live row's `draft`). */
-const liveDrafts = (byId: ById) => {
+const liveDrafts = (agents: readonly AgentParticipant[]) => {
   const drafts = new Map<string, { agent: AgentParticipant; text: string }>();
-  for (const participant of byId.values()) {
-    const agent = asAgent(participant);
-    const text = agent ? liveOf(agent)?.draft : undefined;
-    if (agent && text) {
+  for (const agent of agents) {
+    const text = liveOf(agent)?.draft;
+    if (text) {
       drafts.set(agent.id, { agent, text });
     }
   }
@@ -716,18 +732,21 @@ const settledMessage = (
     .find((item) => item.type === "message" && item.authorId === authorId);
 };
 
+type HeldDrafts = Map<string, HeldDraft>;
+
 /**
- * The draft replies to show at the end of the timeline, and the messages
- * that replaced one (they appear in place, without rising in). A draft that
+ * The draft replies to show at the end of the timeline. A draft that
  * disappears is held DRAFT_HOLD_MS for its message, so the bubble never
  * blinks out before the message renders.
  */
-const useDraftReplies = (byId: ById, activities: readonly Activity[]) => {
-  const held = useRef(new Map<string, HeldDraft>());
-  const settled = useRef(new Set<string>());
+const useDraftReplies = (
+  agents: readonly AgentParticipant[],
+  activities: readonly Activity[],
+  held: RefObject<HeldDrafts>
+) => {
   const [, rerender] = useState(0);
   const now = Date.now();
-  const current = liveDrafts(byId);
+  const current = liveDrafts(agents);
   const last = activities.at(-1);
   const lastKey = last ? activityKey(last) : undefined;
   for (const [id, { agent, text }] of current) {
@@ -735,19 +754,17 @@ const useDraftReplies = (byId: ById, activities: readonly Activity[]) => {
     held.current.set(id, {
       agent,
       text,
-      seenAt: now,
       afterKey: previous ? previous.afterKey : lastKey,
       startedAt: previous ? previous.startedAt : now,
     });
   }
   let waitMs: number | undefined;
   for (const [id, draft] of held.current) {
-    const message = settledMessage(activities, id, draft.afterKey);
-    if (message) {
-      settled.current.add(message.id);
+    if (settledMessage(activities, id, draft.afterKey)) {
       held.current.delete(id);
     } else if (!current.has(id)) {
-      const left = draft.seenAt + DRAFT_HOLD_MS - now;
+      draft.goneAt ??= now;
+      const left = draft.goneAt + DRAFT_HOLD_MS - now;
       if (left <= 0) {
         held.current.delete(id);
       } else {
@@ -762,7 +779,60 @@ const useDraftReplies = (byId: ById, activities: readonly Activity[]) => {
     const timer = window.setTimeout(() => rerender((n) => n + 1), waitMs);
     return () => window.clearTimeout(timer);
   }, [waitMs]);
-  return { drafts: [...held.current.values()], settled: settled.current };
+  return [...held.current.values()];
+};
+
+/** One finished block of a draft. Its text no longer changes. */
+const DraftBlock = memo(({ text }: { text: string }) => (
+  <Markdown text={text} />
+));
+DraftBlock.displayName = "DraftBlock";
+
+const FENCE = /^\s*```/u;
+
+/**
+ * Splits a growing draft at its blank lines: every part but the last is
+ * finished. A blank line inside a code fence doesn't end the block.
+ */
+const draftBlocks = (text: string) => {
+  const blocks: string[] = [];
+  let lines: string[] = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (FENCE.test(line)) {
+      fenced = !fenced;
+    }
+    if (line.trim() === "" && !fenced) {
+      if (lines.length > 0) {
+        blocks.push(lines.join("\n"));
+        lines = [];
+      }
+    } else {
+      lines.push(line);
+    }
+  }
+  // Between blocks the caret stays at the end of the last one.
+  const tail = lines.length > 0 ? lines.join("\n") : blocks.pop();
+  return { finished: blocks, tail: tail ?? EMPTY_LINE };
+};
+
+const DRAFT_TEXT = "text-base leading-[1.55] [overflow-wrap:anywhere]";
+
+/**
+ * The draft's text, a few characters further on each tick. Only the last
+ * block is parsed again; the ones above are done.
+ */
+const DraftText = ({ text }: { text: string }) => {
+  const { finished, tail } = draftBlocks(useSmoothText(text));
+  return (
+    <div className={cn("flex flex-col gap-1.5", DRAFT_TEXT)}>
+      {finished.map((block, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: finished blocks never move
+        <DraftBlock key={index} text={block} />
+      ))}
+      <Markdown className="draft-caret" text={tail} />
+    </div>
+  );
 };
 
 /**
@@ -770,32 +840,74 @@ const useDraftReplies = (byId: ById, activities: readonly Activity[]) => {
  * message will be (which replaces it in place), revealed smoothly, with a
  * caret at the end. Screen readers get the finished message instead.
  */
-const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => {
-  const text = useSmoothText(draft.text);
-  return (
-    <div aria-hidden="true">
-      <Authored
-        at={formatClock(draft.startedAt)}
-        author={draft.agent}
-        avatar={<AgentOrb mode="composing" name={draft.agent.name} />}
-        byId={byId}
-      >
-        <Markdown
-          className="draft-caret text-base leading-[1.55] [overflow-wrap:anywhere]"
-          text={text || EMPTY_LINE}
-        />
-      </Authored>
-    </div>
-  );
+const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => (
+  <div aria-hidden="true">
+    <Authored
+      at={formatClock(draft.startedAt)}
+      author={draft.agent}
+      avatar={<AgentOrb mode="composing" name={draft.agent.name} />}
+      byId={byId}
+    >
+      <DraftText text={draft.text} />
+    </Authored>
+  </div>
+);
+
+/**
+ * The replies streaming in. The only part of the timeline that reads the live
+ * row, so each piece of a reply re-renders this and nothing above it.
+ */
+const DraftReplies = ({
+  activities,
+  agents,
+  byId,
+  held,
+  threadId,
+}: {
+  activities: readonly Activity[];
+  agents: AgentParticipant[];
+  byId: ById;
+  held: RefObject<HeldDrafts>;
+  threadId?: Id<"threads">;
+}) => {
+  const live = useLiveAgents(agents, threadId);
+  return useDraftReplies(live, activities, held).map((draft) => (
+    <li className="animate-rise-in rounded-lg" key={`draft:${draft.agent.id}`}>
+      <DraftMessage byId={byId} draft={draft} />
+    </li>
+  ));
+};
+
+/**
+ * Messages that took a draft's place: they appear where it was, without
+ * rising in. Runs before DraftReplies lets go of the draft.
+ */
+const useSettled = (
+  activities: readonly Activity[],
+  held: RefObject<HeldDrafts>
+) => {
+  const settled = useRef(new Set<string>());
+  for (const [id, draft] of held.current) {
+    const message = settledMessage(activities, id, draft.afterKey);
+    if (message) {
+      settled.current.add(message.id);
+    }
+  }
+  return settled.current;
 };
 
 export const ThreadTimeline = ({
   activities,
+  agents,
+  plan,
   runsFor,
   threadId,
-  ...rest
-}: Omit<TimelineItemProps, "item"> & {
+  ...actions
+}: TimelineActions & {
   activities: Activity[];
+  agents: AgentParticipant[];
+  /** The live plan card, rendered in place of the `anchorId` plan-started event. */
+  plan?: { anchorId: string | undefined; card: ReactNode };
   /** A worker's runs, oldest first (the timeline's run labels and blocked cards). */
   runsFor: RunsFor;
   /** Loads the messages' attachments (message-attachments.tsx). */
@@ -806,7 +918,8 @@ export const ThreadTimeline = ({
     () => timelineRuns(activities, runsFor),
     [activities, runsFor]
   );
-  const { drafts, settled } = useDraftReplies(rest.byId, activities);
+  const held = useRef<HeldDrafts>(new Map());
+  const settled = useSettled(activities, held);
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
       <ol aria-label="Thread activity" className="flex flex-col">
@@ -819,17 +932,24 @@ export const ThreadTimeline = ({
             data-activity-id={item.id}
             key={item.clientKey ?? item.id}
           >
-            <TimelineItem context={context} item={item} runs={runs} {...rest} />
+            <TimelineItem
+              blockedRun={runs.blockedAfter.get(item.id)}
+              duration={context.reportDuration.get(item.id)}
+              item={item}
+              planCard={item.id === plan?.anchorId ? plan.card : undefined}
+              reportedAt={context.reportedAt.get(item.id)}
+              reviewed={context.reviewed.has(item.id)}
+              {...actions}
+            />
           </li>
         ))}
-        {drafts.map((draft) => (
-          <li
-            className="animate-rise-in rounded-lg"
-            key={`draft:${draft.agent.id}`}
-          >
-            <DraftMessage byId={rest.byId} draft={draft} />
-          </li>
-        ))}
+        <DraftReplies
+          activities={activities}
+          agents={agents}
+          byId={actions.byId}
+          held={held}
+          threadId={threadId}
+        />
       </ol>
     </ThreadAttachmentsProvider>
   );

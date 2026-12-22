@@ -4,7 +4,6 @@ import { Alert02Icon, Key01Icon, ViewIcon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useAction } from "convex/react";
 import { useCallback, useState } from "react";
-import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -12,6 +11,7 @@ import { CodeBlock } from "#/components/settings/code-block.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { errorMessage } from "#/lib/repositories.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 // One-time reveal of a webhook source's signing secret created by an agent
@@ -22,9 +22,9 @@ import { seo } from "#/lib/seo.ts";
 // previews and prefetches can't burn it).
 
 export const Route = createFileRoute("/_app/signals_/reveal")({
-  validateSearch: z.object({
-    source: z.string().optional().catch(undefined),
-    token: z.string().optional().catch(undefined),
+  validateSearch: searchParams({
+    source: textParam,
+    token: textParam,
   }),
   head: () => ({
     meta: [

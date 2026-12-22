@@ -1,30 +1,29 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
 import {
   ArchiveIcon,
-  Cancel01Icon,
   ComputerTerminal01Icon,
   GitPullRequestIcon,
   LinkSquare02Icon,
   Mail01Icon,
   PlugSocketIcon,
   RepeatIcon,
-  Tick02Icon,
   Unarchive03Icon,
 } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ChangeEvent, FormEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
 import { StateBadge } from "#/components/inbox/inbox-row.tsx";
 import type { InboxController } from "#/components/inbox/use-inbox.ts";
 import { InlineMarkdown } from "#/components/markdown.tsx";
+import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   MessageBody,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
-import {
-  ChangeDiff,
-  useCanApprove,
-} from "#/components/thread/timeline-cards.tsx";
+import { ChangeDiff } from "#/components/thread/timeline-cards.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -71,28 +70,29 @@ interface BodyProps<D> {
   item: InboxView;
 }
 
+/** Whether the viewer may answer "Always allow": the thread's timeline knows. */
+const useCanAlways = (item: InboxView, pending: boolean): boolean => {
+  const { data } = useQuery(
+    convexQuery(
+      api.threads.timeline,
+      pending && item.thread ? { threadId: item.thread._id } : "skip"
+    )
+  );
+  return (
+    data?.some(
+      (row) =>
+        row._id === item.activityId && row.type === "approval" && row.canAlways
+    ) ?? false
+  );
+};
+
 const ApprovalBody = ({
   item,
   detail,
-  inbox,
-}: BodyProps<Detail<"approval">>) => {
+}: Omit<BodyProps<Detail<"approval">>, "inbox">) => {
   const now = useNow();
-  const [busy, setBusy] = useState(false);
-  const { answer } = inbox;
-  const respond = useCallback(
-    async (approved: boolean) => {
-      if (!item.activityId) {
-        return;
-      }
-      setBusy(true);
-      await answer(item.activityId, approved);
-      setBusy(false);
-    },
-    [answer, item.activityId]
-  );
-  const approve = useCallback(() => respond(true), [respond]);
-  const deny = useCallback(() => respond(false), [respond]);
-  const canApprove = useCanApprove(detail.change);
+  const pending = detail.state === "pending";
+  const canAlways = useCanAlways(item, pending);
 
   return (
     <>
@@ -105,24 +105,13 @@ const ApprovalBody = ({
         </p>
       ) : null}
       {detail.change ? <ChangeDiff change={detail.change} /> : null}
-      {detail.state === "pending" ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {canApprove ? (
-            <Button disabled={busy} onClick={approve}>
-              <Icon icon={Tick02Icon} />
-              Approve
-            </Button>
-          ) : null}
-          <Button disabled={busy} onClick={deny} variant="secondary">
-            <Icon icon={Cancel01Icon} />
-            Deny
-          </Button>
-          {canApprove ? null : (
-            <span className="text-fg-3 text-xs">
-              Needs someone with {detail.change?.capability} to approve
-            </span>
-          )}
-        </div>
+      {pending && item.activityId ? (
+        <ApprovalActions
+          approvalId={item.activityId}
+          canAlways={canAlways}
+          change={detail.change}
+          size="default"
+        />
       ) : (
         <div className="flex items-center gap-2 text-sm">
           <StateBadge item={item} />
@@ -312,6 +301,20 @@ const AssignmentBody = ({
   </>
 );
 
+/** What the viewer can do about an open row when no button does it. */
+const connectionHint = (input: {
+  canManage: boolean;
+  /** "connect Claude Code" */
+  fix: string;
+  limited: boolean;
+  resetsAt: number | undefined;
+}): string | null => {
+  if (input.limited) {
+    return input.resetsAt === undefined ? "Try again later." : null;
+  }
+  return input.canManage ? null : `Ask an admin to ${input.fix}.`;
+};
+
 const ConnectionBody = ({
   item,
   detail,
@@ -328,13 +331,17 @@ const ConnectionBody = ({
   const now = useTickUntil(resetsAt);
   const harness = harnessName(detail.harnessId);
   const open = item.resolvedAt === undefined;
+  const canFix = open && !limited;
+  const verb = code === "needs_reconnect" ? "Reconnect" : "Connect";
   const title = blockTitle({ code, harness, now, resetsAt });
-  let hint: string | null = null;
-  if (open && limited) {
-    hint = resetsAt === undefined ? "Try again later." : null;
-  } else if (open && !canManage) {
-    hint = `Ask an admin to ${code === "needs_reconnect" ? "reconnect" : "connect"} ${harness}.`;
-  }
+  const hint = open
+    ? connectionHint({
+        canManage,
+        fix: `${verb.toLowerCase()} ${harness}`,
+        limited,
+        resetsAt,
+      })
+    : null;
   return (
     <>
       <div className="flex items-start gap-2">
@@ -353,13 +360,16 @@ const ConnectionBody = ({
       {hint ? <p className="text-fg-3 text-sm">{hint}</p> : null}
       {canManage ? (
         <div className="flex flex-wrap gap-1.5">
-          <Button asChild variant={limited ? "secondary" : "default"}>
+          <Button asChild variant={canFix ? "default" : "secondary"}>
             <Link
-              search={{ harness: detail.harnessId }}
-              to="/settings/harnesses"
+              search={{
+                connect: canFix || undefined,
+                harness: detail.harnessId,
+              }}
+              to="/settings/connections"
             >
               <Icon icon={PlugSocketIcon} />
-              Open harness settings
+              {canFix ? `${verb} ${harness}` : "Open connection"}
             </Link>
           </Button>
         </div>
@@ -443,7 +453,7 @@ const KindBody = ({
   const { detail } = item;
   switch (detail?.kind) {
     case "approval":
-      return <ApprovalBody detail={detail} inbox={inbox} item={item} />;
+      return <ApprovalBody detail={detail} item={item} />;
     case "mention":
       return (
         <MentionBody detail={detail} inbox={inbox} item={item} key={item._id} />

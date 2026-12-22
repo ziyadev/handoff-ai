@@ -222,7 +222,7 @@ const RelatedIntegrations = ({
     return null;
   }
   return (
-    <SheetSection title="Related MCP servers">
+    <SheetSection title="Related tools">
       <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {related.map((item) => (
           <li key={item.id}>
@@ -230,7 +230,7 @@ const RelatedIntegrations = ({
               className="hover:border-border-strong hover:bg-surface-2 focus-visible:border-ring flex items-center gap-2.5 rounded-lg border p-2.5 transition-colors outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"
               resetScroll={false}
               search={{ mcp: item.id }}
-              to="/settings/mcps"
+              to="/settings/connections"
             >
               <IntegrationTile icon={item.icon} size={28} />
               <span className="min-w-0 flex-1">
@@ -393,7 +393,7 @@ const SheetBody = ({
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"
         >
           <SheetClose className="hover:text-foreground shrink-0 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
-            MCPs
+            Tools
           </SheetClose>
           <span aria-hidden="true" className="text-fg-4">
             /

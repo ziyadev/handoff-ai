@@ -3,9 +3,9 @@ import { Add01Icon, RepeatIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { RoutineSheet } from "#/components/routines/routine-sheet.tsx";
 import {
   RoutinesTable,
@@ -18,27 +18,27 @@ import {
 } from "#/components/routines/templates.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { prefetch } from "#/lib/route-data.ts";
 import type { RoutineId } from "#/lib/routines.ts";
 import { routinesQuery, toSchedule } from "#/lib/routines.ts";
+import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { useNow } from "#/lib/signals.ts";
 import { activeWorkspaceQuery, useCan } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [routinesQuery, activeWorkspaceQuery];
+
 export const Route = createFileRoute("/_app/routines/")({
   // `?new=true` opens the create sheet (`&template=<id>` prefills it) and
   // `?edit=<routineId>` edits one, so both deep-link and Back closes them.
-  validateSearch: z.object({
-    new: z.boolean().optional().catch(undefined),
-    template: z.enum(ROUTINE_TEMPLATE_IDS).optional().catch(undefined),
-    edit: z.string().optional().catch(undefined),
+  validateSearch: searchParams({
+    new: flagParam,
+    template: textParam,
+    edit: textParam,
   }),
   head: () => ({ meta: seo({ title: "Routines" }) }),
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(routinesQuery),
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-    ]),
-  component: RoutinesPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: RoutinesPageRoute,
 });
 
 const TemplateCard = ({
@@ -98,8 +98,17 @@ const NoRoutines = ({
   </EmptyState>
 );
 
+function RoutinesPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <RoutinesPage />
+    </PageData>
+  );
+}
+
 function RoutinesPage() {
   const search = Route.useSearch();
+  const template = ROUTINE_TEMPLATE_IDS.find((id) => id === search.template);
   const navigate = useNavigate({ from: Route.fullPath });
   const canCreate = useCan("thread:create");
   const { data: routines } = useQuery(routinesQuery);
@@ -110,8 +119,8 @@ function RoutinesPage() {
     [navigate]
   );
   const openTemplate = useCallback(
-    (template: RoutineTemplateId) =>
-      navigate({ search: { new: true, template }, resetScroll: false }),
+    (id: RoutineTemplateId) =>
+      navigate({ search: { new: true, template: id }, resetScroll: false }),
     [navigate]
   );
   const openEdit = useCallback(
@@ -164,7 +173,7 @@ function RoutinesPage() {
         onClose={closeSheet}
         open={creating || editing !== undefined}
         routine={editing}
-        template={creating ? search.template : undefined}
+        template={creating ? template : undefined}
       />
     </AppPage>
   );

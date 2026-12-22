@@ -243,6 +243,28 @@ export const permissionModeValidator = v.union(
 );
 export type PermissionMode = Infer<typeof permissionModeValidator>;
 
+/**
+ * Gated actions a person may allow for the rest of a thread ("Always allow").
+ * Merges, workspace changes, role changes and free-form questions are left
+ * out on purpose: they ask every time (threadPermissions.autoApproveEligible).
+ */
+export const autoApproveKindValidator = v.union(
+  v.literal("delegate"),
+  v.literal("open_pr"),
+  v.literal("mark_ready"),
+  v.literal("mcp_write")
+);
+export type AutoApproveKind = Infer<typeof autoApproveKindValidator>;
+export const autoApproveRuleValidator = v.object({
+  kind: autoApproveKindValidator,
+  /** `mcp_write` only: the exact `mcp__<server>__<tool>` name. */
+  tool: v.optional(v.string()),
+  byUserId: v.string(),
+  at: v.number(),
+});
+export type AutoApproveRule = Infer<typeof autoApproveRuleValidator>;
+export const MAX_AUTO_APPROVE = 20;
+
 /** How a worker CLI turn runs (threadPermissions.workerPermissionMode). */
 export const workerPermissionModeValidator = v.union(
   v.literal("plan"),
@@ -287,6 +309,11 @@ export const threadFields = {
   todoSeq: v.optional(v.number()),
   /** Override set from the composer; unset = the lead's default mode. */
   permissionMode: v.optional(permissionModeValidator),
+  /**
+   * Actions people always allow on this thread (max MAX_AUTO_APPROVE);
+   * cleared whenever `permissionMode` changes.
+   */
+  autoApprove: v.optional(v.array(autoApproveRuleValidator)),
   /** Unset = `none` (THREAD_PRIORITIES). */
   priority: v.optional(storedPriorityValidator),
   /**
@@ -473,12 +500,15 @@ export const signalStatValidator = v.object({
  * `superseded`: the asker filed a newer request while this one was still
  * pending (threadOps.requestApproval), or the thread switched to Bypass
  * permissions (`supersededReason: "bypass"`), so it can no longer be answered.
+ * `suggested`: a `remember` suggestion nobody answered yet. It is not
+ * `pending`: it blocks nothing, needs nobody and reaches no inbox.
  */
 export const approvalStateValidator = v.union(
   v.literal("pending"),
   v.literal("approved"),
   v.literal("denied"),
-  v.literal("superseded")
+  v.literal("superseded"),
+  v.literal("suggested")
 );
 
 export const checksStateValidator = v.union(
@@ -629,6 +659,13 @@ export const approvalPurposeValidator = v.union(
     revision: v.optional(v.number()),
     /** The capability the approver must hold (permissions.ts). */
     capability: v.string(),
+  }),
+  // A team note the orchestrator suggests (threadOps.suggestMemory); a yes
+  // saves it (orchestratorMemory.ts).
+  v.object({
+    kind: v.literal("remember"),
+    text: v.string(),
+    repositoryId: v.optional(v.id("repositories")),
   })
 );
 export type ApprovalPurpose = Infer<typeof approvalPurposeValidator>;
@@ -785,6 +822,45 @@ export type ActivityInput = ThreadActivity extends infer A
     ? Omit<A, "at" | "organizationId" | "threadId">
     : never
   : never;
+
+// ---- Team notes ---------------------------------------------------------------------
+
+export const NOTE_TEXT_MAX = 300;
+/** Notes injected into a turn (newest first wins). */
+export const MAX_NOTES_IN_CONTEXT = 20;
+/** Active notes a workspace may keep. */
+export const MAX_ACTIVE_NOTES = 100;
+/** Notes an orchestrator may suggest on one thread. */
+export const MAX_NOTE_SUGGESTIONS = 3;
+
+/** A fact people saved for later threads (orchestratorMemory.ts). */
+export const orchestratorNoteFields = {
+  organizationId: v.string(),
+  /** Only for this orchestrator; unset = every orchestrator. */
+  orchestratorId: v.optional(v.id("orchestrators")),
+  /** Only on threads of this repository; unset = every thread. */
+  repositoryId: v.optional(v.id("repositories")),
+  text: v.string(),
+  sourceThreadId: v.optional(v.id("threads")),
+  /** The member who added or approved it. */
+  createdBy: v.string(),
+  at: v.number(),
+  archivedAt: v.optional(v.number()),
+};
+
+const NOTE_WHITESPACE = /\s+/gu;
+
+/** A note's text on one line, or an error naming the limit. */
+export const checkNoteText = (text: string): string => {
+  const line = text.replace(NOTE_WHITESPACE, " ").trim();
+  if (line.length === 0 || line.length > NOTE_TEXT_MAX) {
+    throw threadError(
+      "invalid",
+      `A note must be 1-${NOTE_TEXT_MAX} characters.`
+    );
+  }
+  return line;
+};
 
 // ---- Links ------------------------------------------------------------------------
 

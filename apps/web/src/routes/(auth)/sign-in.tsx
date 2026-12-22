@@ -1,7 +1,6 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { AuthForm, selectIsSubmitting } from "#/components/auth/auth-form.tsx";
 import { AuthLayout } from "#/components/auth/auth-layout.tsx";
@@ -14,15 +13,16 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { signInSchema } from "#/lib/auth-schemas.ts";
+import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 const EMAIL_NOT_VERIFIED = 403;
 const VERIFY_CALLBACK_URL = "/verify-email?verified=true";
 
 export const Route = createFileRoute("/(auth)/sign-in")({
-  validateSearch: z.object({
-    redirect: z.string().optional(),
-    reset: z.boolean().optional(),
+  validateSearch: searchParams({
+    redirect: textParam,
+    reset: flagParam,
   }),
   beforeLoad: redirectIfAuthenticated,
   head: () => pageHead(PUBLIC_PAGES.signIn),

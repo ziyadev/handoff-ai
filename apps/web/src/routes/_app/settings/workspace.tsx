@@ -4,6 +4,7 @@ import type { ChangeEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import {
   SettingsForm,
@@ -22,15 +23,17 @@ import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { prefetch } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
 import type { ActiveWorkspace } from "#/lib/workspace.ts";
 import { activeWorkspaceQuery, useActiveWorkspace } from "#/lib/workspace.ts";
 
+const PAGE_QUERIES = [activeWorkspaceQuery];
+
 export const Route = createFileRoute("/_app/settings/workspace")({
   head: () => ({ meta: seo({ title: "Workspace settings" }) }),
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData(activeWorkspaceQuery),
-  component: WorkspaceGeneralPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: WorkspaceGeneralPageRoute,
 });
 
 const DetailsForm = ({
@@ -185,6 +188,14 @@ const DangerZone = ({ workspace }: { workspace: ActiveWorkspace }) => {
     </SettingsSection>
   );
 };
+
+function WorkspaceGeneralPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <WorkspaceGeneralPage />
+    </PageData>
+  );
+}
 
 function WorkspaceGeneralPage() {
   const { workspace } = useActiveWorkspace();

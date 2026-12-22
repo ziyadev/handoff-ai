@@ -77,7 +77,7 @@ mock.module("../convex/workspaces", () => ({
 
 const threadAssign = await import("../convex/threadAssign");
 const threadBoard = await import("../convex/threadBoard");
-const { ensureTeam } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { deleteMemberTeamData } = await import("../convex/teamCleanup");
 const orchestratorContext = await import("../convex/orchestratorContext");
 const { turnStateMessage } = await import("../convex/orchestratorPrompt");
@@ -247,7 +247,7 @@ beforeEach(async () => {
       },
     },
   };
-  await ensureTeam(ctx as never, ORG, "u_ziyad");
+  await seedFullTeam(ctx as never, ORG, "u_ziyad");
 });
 
 describe("people assign", () => {

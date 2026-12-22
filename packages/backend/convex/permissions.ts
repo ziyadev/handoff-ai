@@ -284,6 +284,54 @@ export const effectivePermissions = (
   );
 };
 
+/** A stored role's statements, or null when any of them is malformed. */
+const strictStatements = (json: string): PermissionMap | null => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const valid = Object.values(parsed).every(
+    (actions) =>
+      Array.isArray(actions) &&
+      actions.every((action) => typeof action === "string")
+  );
+  return valid ? (parsed as PermissionMap) : null;
+};
+
+/**
+ * Whether a member may do everything in `wanted`: the write guard's check
+ * (workspaces.requirePermission). Same decision as Better Auth's
+ * `hasPermission`, with its own `authorize`: one of the member's roles must
+ * grant all of `wanted` by itself (two roles don't add up), and an empty
+ * request is refused. A role whose stored permissions are malformed grants
+ * nothing.
+ */
+export const roleAuthorizes = (
+  role: string,
+  dynamicRoles: readonly { permission: string; role: string }[],
+  wanted: PermissionMap
+): boolean =>
+  parseRoleList(role).some((name) => {
+    if (name === OWNER_ROLE) {
+      return owner.authorize(wanted as Statements).success;
+    }
+    return dynamicRoles.some((row) => {
+      const statements =
+        row.role === name ? strictStatements(row.permission) : null;
+      return (
+        statements !== null &&
+        ac
+          .newRole(statements as Statements)
+          .authorize(wanted as Statements as never).success
+      );
+    });
+  });
+
 /** Workspace slugs: lowercase letters, digits and single dashes. */
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 export const SLUG_MIN = 2;

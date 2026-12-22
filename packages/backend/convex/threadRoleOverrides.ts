@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { pickRunnableHarness, usableHarnesses } from "./harnessFallback";
 import {
   HARNESS_DEFAULT_MODEL,
   harnessLabel,
@@ -53,26 +54,54 @@ export const threadRoleOverrides = async (
     .take(MAX_OVERRIDES_PER_THREAD);
 
 export interface RoleRun {
+  /**
+   * The role's own harness, when it isn't connected and the run moved to
+   * one that is (`harnessId`).
+   */
+  fallbackFrom?: string;
   harnessId: string;
   modelId: string;
   /** True when this thread overrides the role's harness/model. */
   overridden: boolean;
 }
 
-/** The harness and model a new run of `role` uses in this thread. */
+/**
+ * The harness and model a new run of `role` uses in this thread. The
+ * thread's override wins as it is: someone picked that harness. Otherwise the role's
+ * own harness, or, when the workspace has no usable connection for it,
+ * another connected one on its default model (`fallbackFrom`). With nothing
+ * connected it stays the role's own, and the run blocks.
+ */
 export const roleRunFor = async (
   ctx: QueryCtx | MutationCtx,
   threadId: Id<"threads">,
   role: Doc<"agentRoles">
 ): Promise<RoleRun> => {
   const override = await threadRoleOverride(ctx, threadId, role._id);
-  return override
-    ? {
-        harnessId: override.harnessId,
-        modelId: override.modelId,
-        overridden: true,
-      }
-    : { harnessId: role.harnessId, modelId: role.modelId, overridden: false };
+  if (override) {
+    return {
+      harnessId: override.harnessId,
+      modelId: override.modelId,
+      overridden: true,
+    };
+  }
+  const harnessId = pickRunnableHarness(
+    role.harnessId,
+    await usableHarnesses(ctx, role.organizationId)
+  );
+  if (harnessId === null || harnessId === role.harnessId) {
+    return {
+      harnessId: role.harnessId,
+      modelId: role.modelId,
+      overridden: false,
+    };
+  }
+  return {
+    harnessId,
+    modelId: HARNESS_DEFAULT_MODEL,
+    overridden: false,
+    fallbackFrom: role.harnessId,
+  };
 };
 
 /**
@@ -129,7 +158,8 @@ export const setThreadRoleOverride = async (
   const { role, thread } = input;
   const existing = await threadRoleOverride(ctx, thread._id, role._id);
   const current = existing ?? role;
-  const next = resolveRoleRun(current, input);
+  // Resolved against what runs now, so a model alone fits a stand-in harness.
+  const next = resolveRoleRun(await roleRunFor(ctx, thread._id, role), input);
   const changed =
     next.harnessId !== current.harnessId || next.modelId !== current.modelId;
   const matchesRole =

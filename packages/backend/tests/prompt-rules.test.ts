@@ -283,12 +283,10 @@ describe("seeded roles", () => {
     expect(reviewer).not.toContain("approve only when CI is green");
   });
 
-  test("test-first roles say which test and command", () => {
-    for (const slug of ["fixer", "test-writer"]) {
-      expect(instructionsOf(slug)).toContain(
-        "which test you wrote first and the command you ran"
-      );
-    }
+  test("the fixer says which test and command", () => {
+    expect(instructionsOf("fixer")).toContain(
+      "which test you wrote first and the command you ran"
+    );
   });
 });
 

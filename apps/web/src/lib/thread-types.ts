@@ -201,8 +201,14 @@ export interface UpdateActivity extends ActivityBase {
 /**
  * `superseded`: the asker filed a newer request before anyone answered, or
  * (`supersededReason: "bypass"`) the thread switched to Bypass permissions.
+ * `suggested`: a team note nobody answered yet; nothing waits for it.
  */
-export type ApprovalState = "pending" | "approved" | "denied" | "superseded";
+export type ApprovalState =
+  | "pending"
+  | "approved"
+  | "denied"
+  | "superseded"
+  | "suggested";
 
 /** A person's answer to a pending approval. */
 export type ApprovalAnswer = "approved" | "denied";
@@ -217,12 +223,16 @@ export interface ApprovalChange {
 
 export interface ApprovalActivity extends ActivityBase {
   authorId: string;
+  /** The viewer may answer "Always allow in this thread" (server-decided). */
+  canAlways?: boolean;
   /**
    * A workspace change (server-computed): what it touches, field-by-field
    * before -> after, and the capability an approver needs. Applied on yes.
    */
   change?: ApprovalChange;
   detail: string;
+  /** Set on a suggested team note: the text a yes saves (RememberCard). */
+  note?: string;
   /** What the asking agent does once someone answers (mock fixtures only). */
   outcome?: {
     /** The agent's activity line right after approval. */

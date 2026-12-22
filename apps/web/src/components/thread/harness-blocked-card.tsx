@@ -15,6 +15,7 @@ import {
   countdownLabel,
   useTickUntil,
 } from "#/lib/harness-blocks.ts";
+import { useSetupStatus } from "#/lib/setup.ts";
 import { harnessName, threadErrorMessage } from "#/lib/threads.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -29,52 +30,71 @@ export interface BlockedRun {
   sessionId: Id<"sessions">;
 }
 
+const NONE: readonly string[] = [];
 const RETRY_FALLBACK = "Couldn't restart this run. Try again.";
-
-const eyebrow: Record<HarnessBlockCode, string> = {
-  needs_connection: "Waiting for a connection",
-  needs_reconnect: "Waiting for a reconnect",
-  usage_limit: "Waiting for the usage limit",
-};
 
 /** The line under the title: what happened and who can fix it. */
 const bodyText = (input: {
+  /** A run could start now. */
+  canContinue: boolean;
   canManage: boolean;
   code: HarnessBlockCode;
-  error: string;
-  harness: string;
   resetsAt: number | undefined;
   waiting: boolean;
 }): string => {
-  const { canManage, code, error, harness, resetsAt, waiting } = input;
+  const { canContinue, canManage, code, resetsAt, waiting } = input;
   if (code === "usage_limit") {
     if (resetsAt === undefined) {
       return "Try again later.";
     }
     return waiting
       ? "The run can continue once the limit resets."
-      : "The limit has reset. Retry to pick the run up where it stopped.";
+      : "The limit has reset. Continue to pick the run up where it stopped.";
   }
-  if (!canManage) {
-    const verb = code === "needs_reconnect" ? "reconnect" : "connect";
-    return `Ask an admin to ${verb} ${harness} in Settings > Harnesses, then retry.`;
+  if (canContinue) {
+    return "A coding agent is connected now. Continue to start this run.";
   }
-  if (code === "needs_connection") {
-    return `Connect ${harness} so this run can start. Every run in this workspace uses that one connection.`;
-  }
-  return error || `Reconnect ${harness}, then retry.`;
+  const verb = code === "needs_reconnect" ? "Reconnect" : "Connect";
+  return canManage
+    ? `${verb} it once and every agent in this workspace can use it.`
+    : `Ask an admin to ${verb.toLowerCase()} it, then continue here.`;
 };
 
+/** Whether Continue can work: something is connected that may take the run. */
+const couldRunNow = (run: BlockedRun, connected: readonly string[]): boolean =>
+  run.code === "usage_limit" ||
+  connected.includes(run.harnessId) ||
+  // A run that never started moves to another connected agent.
+  (run.code === "needs_connection" && connected.length > 0);
+
+const ConnectButton = ({
+  code,
+  harnessId,
+}: Pick<BlockedRun, "code" | "harnessId">) => (
+  <Button asChild size="sm">
+    <Link
+      search={{ connect: true, harness: harnessId }}
+      to="/settings/connections"
+    >
+      <Icon icon={PlugSocketIcon} />
+      {code === "needs_reconnect" ? "Reconnect" : "Connect"}{" "}
+      {harnessName(harnessId)}
+    </Link>
+  </Button>
+);
+
 /**
- * Timeline card for a run blocked by its harness connection: not connected,
- * the login was rejected, or the usage limit was hit. Admins get a link to
- * the harness's settings sheet; anyone who can hand off work can Retry
- * (`sessions.resume`). After a usage limit with a known reset time, Retry
- * unlocks when it passes (live countdown).
+ * Timeline card for a run its coding agent's connection stopped: not
+ * connected, the login was rejected, or the plan's usage limit was hit. It
+ * offers the one step that helps now: Connect until something is connected,
+ * then Continue (`sessions.resume`). After a usage limit with a known reset
+ * time, Continue unlocks when it passes (live countdown).
  */
 export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
   const canManage = useCan("harness:manage");
   const canRetry = useCan("thread:handoff");
+  const connected: readonly string[] =
+    useSetupStatus()?.harness.connected ?? NONE;
   const resume = useMutation(api.sessions.resume);
   const [busy, setBusy] = useState(false);
   const harness = harnessName(run.harnessId);
@@ -82,6 +102,7 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
   const now = useTickUntil(resetsAt);
   const waiting = resetsAt !== undefined && now < resetsAt;
   const limited = run.code === "usage_limit";
+  const canContinue = couldRunNow(run, connected);
 
   const retry = useCallback(async () => {
     setBusy(true);
@@ -97,16 +118,14 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
   const titleId = `harness-blocked-${run.sessionId}`;
   const title = blockTitle({ code: run.code, harness, now, resetsAt });
   const body = bodyText({
+    canContinue,
     canManage,
     code: run.code,
-    error: run.error,
-    harness,
     resetsAt,
     waiting,
   });
-  // Connection problems lead with the settings link; a limit leads with Retry.
-  const settingsVariant = limited ? "ghost" : "default";
-  const retryVariant = limited ? "default" : "secondary";
+  const showConnect = canManage && !canContinue;
+  const showContinue = canRetry && canContinue;
 
   return (
     <section
@@ -118,44 +137,28 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
           : "border-brand-line bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]"
       )}
     >
-      <p className="text-fg-3 text-2xs mb-1 font-semibold tracking-[0.06em] uppercase">
-        {eyebrow[run.code]}
-      </p>
       <h3 className="text-base font-semibold" id={titleId}>
         {title}
       </h3>
       <p className="text-fg-2 mt-0.5 text-sm leading-[1.55]">{body}</p>
-      {canManage || canRetry ? (
+      {showConnect || showContinue ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          {canManage ? (
-            <Button asChild size="sm" variant={settingsVariant}>
-              <Link
-                search={{ harness: run.harnessId }}
-                to="/settings/harnesses"
-              >
-                <Icon icon={PlugSocketIcon} />
-                Open harness settings
-              </Link>
-            </Button>
-          ) : null}
-          {canRetry ? (
-            <Button
-              disabled={busy || waiting}
-              onClick={retry}
-              size="sm"
-              variant={retryVariant}
-            >
+          {showContinue ? (
+            <Button disabled={busy || waiting} onClick={retry} size="sm">
               {busy ? <Spinner /> : <Icon icon={ReloadIcon} />}
-              Retry
+              Continue
             </Button>
           ) : null}
-          {waiting && canRetry ? (
+          {showConnect ? (
+            <ConnectButton code={run.code} harnessId={run.harnessId} />
+          ) : null}
+          {waiting && showContinue ? (
             <span
               aria-live="off"
               className="text-fg-3 text-xs tabular-nums"
-              title="Retry unlocks when the usage limit resets"
+              title="Continue unlocks when the usage limit resets"
             >
-              Retry in {countdownLabel(resetsAt - now)}
+              Ready in {countdownLabel(resetsAt - now)}
             </span>
           ) : null}
         </div>

@@ -330,6 +330,7 @@ Set per deployment from `packages/backend` with `bunx convex env set NAME value`
 | `GITHUB_APP_WEBHOOK_SECRET`      | no       | GitHub App webhook secret (`POST /signals/github`). Set by `bun run setup:github-app`; unset = GitHub signals disabled                                    |
 | `SIGNALS_PUBLIC_URL`             | no       | Public origin for signal ingest URLs (vendors can't reach localhost). Set by `bun run dev --tunnel`; prod: unset (`CONVEX_SITE_URL`)                      |
 | `OPENROUTER_API_KEY`             | no       | OpenRouter key for the thread orchestrator. Unset = the orchestrator posts that it isn't configured and does nothing                                      |
+| `OPENROUTER_BASE_URL`            | no       | Another OpenRouter-compatible API (the key is sent there). Local dev without a key: run `bun scripts/fake-openrouter.ts` in `packages/backend`, set this to `http://127.0.0.1:1338/api/v1` and the key to `fake` |
 | `MCP_PUBLIC_URL`                 | no       | Public https origin of `/mcp` (Settings > API tokens shows it). Set by `bun run dev --tunnel`; unset = `SIGNALS_PUBLIC_URL`, then `CONVEX_SITE_URL`       |
 | `HANDOFF_MCP_INTERNAL_URL`       | no       | Origin worker containers use for `/mcp` when there's no https URL (http is fine). Unset in local dev = `http://host.docker.internal:3211`; `off` disables |
 

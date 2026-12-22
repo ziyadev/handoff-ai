@@ -100,6 +100,62 @@ const parseSentry = (url: URL): ParsedLink | null => {
   };
 };
 
+/** `git@github.com:owner/name.git` or `ssh://git@github.com/owner/name.git`. */
+const SSH_REMOTE = /^(?:ssh:\/\/)?git@github\.com[:/]/iu;
+/** `owner/name` on its own. */
+const REPO_SHORTHAND = /^[a-z\d-]+\/[\w.-]+$/iu;
+const GITHUB_OWNER = /^[a-z\d](?:-?[a-z\d]){0,38}$/iu;
+const GITHUB_REPO_NAME = /^(?!\.{1,2}$)[\w.-]{1,100}$/u;
+const GIT_SUFFIX = /\.git$/iu;
+const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
+/** First path segments of github.com that are pages, not accounts. */
+const GITHUB_PAGES = new Set([
+  "apps",
+  "collections",
+  "enterprise",
+  "explore",
+  "features",
+  "login",
+  "marketplace",
+  "notifications",
+  "orgs",
+  "search",
+  "settings",
+  "sponsors",
+  "topics",
+  "users",
+]);
+
+export interface ParsedRepo {
+  name: string;
+  owner: string;
+}
+
+/**
+ * The GitHub repository a pasted text names: its URL or any page inside it
+ * (branch, pull request, file), a clone URL, or `owner/name`. Null for
+ * anything else.
+ */
+export const parseRepoUrl = (raw: string): ParsedRepo | null => {
+  let text = raw.trim();
+  if (SSH_REMOTE.test(text)) {
+    text = text.replace(SSH_REMOTE, "github.com/");
+  } else if (REPO_SHORTHAND.test(text)) {
+    text = `github.com/${text}`;
+  }
+  const url = toUrl(text);
+  if (!(url && GITHUB_HOSTS.has(url.hostname))) {
+    return null;
+  }
+  const [owner = "", rawName = ""] = url.pathname.slice(1).split("/");
+  const name = rawName.replace(GIT_SUFFIX, "");
+  const isRepo =
+    GITHUB_OWNER.test(owner) &&
+    !GITHUB_PAGES.has(owner.toLowerCase()) &&
+    GITHUB_REPO_NAME.test(name);
+  return isRepo ? { owner, name } : null;
+};
+
 const isHost = (url: URL, domain: string) =>
   url.hostname === domain || url.hostname.endsWith(`.${domain}`);
 

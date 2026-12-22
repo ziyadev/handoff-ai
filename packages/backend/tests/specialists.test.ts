@@ -52,6 +52,7 @@ const { buildTurnContext } = await import("../convex/orchestratorPrompt");
 const { runTool, newTurnState, toolNamesFor } = await import(
   "../convex/orchestratorTools"
 );
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 const MODULES: Record<string, Record<string, unknown>> = {
@@ -94,7 +95,7 @@ const callRef = (ref: unknown, args: unknown) => {
   return handlerOf(getFunctionName(ref as never))(ctx, args);
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   db = new FakeDb();
   Object.assign(db, {
     normalizeId: (table: string, id: string) =>
@@ -112,6 +113,7 @@ beforeEach(() => {
       },
     },
   };
+  await seedFullTeam(ctx as never, ORG);
 });
 
 const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>

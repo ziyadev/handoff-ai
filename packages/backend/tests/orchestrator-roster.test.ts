@@ -48,6 +48,7 @@ const { buildInstructions, buildRoster, turnStateMessage } = await import(
 );
 const { actionNote, waitingLine } = await import("../convex/orchestratorAgent");
 const { newTurnState, runTool } = await import("../convex/orchestratorTools");
+const { seedFullTeam } = await import("./fixtures/full-team");
 
 type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
@@ -67,7 +68,7 @@ const callRef = (_ref: unknown, args: unknown) => {
   throw new Error(`Unexpected call ${getFunctionName(_ref as never)}`);
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   db = new FakeDb();
   Object.assign(db, {
     normalizeId: (table: string, id: string) =>
@@ -79,6 +80,7 @@ beforeEach(() => {
     runMutation: callRef,
     scheduler: { runAfter: () => Promise.resolve("job") },
   };
+  await seedFullTeam(ctx as never, ORG);
 });
 
 const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>

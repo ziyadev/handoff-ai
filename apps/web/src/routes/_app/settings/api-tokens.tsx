@@ -1,17 +1,29 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { PageData } from "#/components/page-data.tsx";
 import { ApiTokenList } from "#/components/settings/api-tokens.tsx";
 import {
   SettingsPage,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
 import { apiTokensQuery } from "#/lib/api-tokens.ts";
+import { prefetch } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
+
+const PAGE_QUERIES = [apiTokensQuery];
 
 export const Route = createFileRoute("/_app/settings/api-tokens")({
   head: () => ({ meta: seo({ title: "API tokens" }) }),
-  loader: ({ context }) => context.queryClient.ensureQueryData(apiTokensQuery),
-  component: ApiTokensPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: ApiTokensPageRoute,
 });
+
+function ApiTokensPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <ApiTokensPage />
+    </PageData>
+  );
+}
 
 function ApiTokensPage() {
   return (

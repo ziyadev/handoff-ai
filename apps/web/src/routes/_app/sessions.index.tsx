@@ -9,7 +9,6 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import {
@@ -27,6 +26,8 @@ import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { useSessionTranscript } from "#/components/thread/use-thread-state.ts";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { prefetchOnClient } from "#/lib/route-data.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import type { SessionState, SessionSummary } from "#/lib/sessions.ts";
 import {
@@ -37,11 +38,14 @@ import {
   useSessionAuthors,
   useWorkspaceSessions,
 } from "#/lib/sessions.ts";
-import { participantIdMapper } from "#/lib/threads.ts";
+import { participantIdMapper, workspaceSessionsQuery } from "#/lib/threads.ts";
+import { membersQuery } from "#/lib/workspace.ts";
 
 export const Route = createFileRoute("/_app/sessions/")({
   // `?session=<id>` opens the transcript sheet, so it deep-links and Back closes it.
-  validateSearch: z.object({ session: z.string().optional() }),
+  validateSearch: searchParams({ session: textParam }),
+  loader: ({ context }) =>
+    prefetchOnClient(context.queryClient, workspaceSessionsQuery, membersQuery),
   head: () => ({ meta: seo({ title: "Sessions" }) }),
   component: SessionsPage,
 });

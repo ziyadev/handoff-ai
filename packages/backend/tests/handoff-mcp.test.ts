@@ -32,7 +32,7 @@ const mcpServer = await import("../convex/mcpServer");
 const tokenModel = await import("../convex/apiTokenModel");
 const auditLog = await import("../convex/auditLog");
 const signalSources = await import("../convex/signalSources");
-const { ensureTeam } = await import("../convex/teamSeed");
+const { seedFullTeam } = await import("./fixtures/full-team");
 const { permissionsFromCapabilities, CAPABILITY_IDS } = await import(
   "../convex/permissions"
 );
@@ -142,7 +142,7 @@ beforeEach(async () => {
       },
     },
   };
-  await ensureTeam(inner as never, ORG, ADMIN);
+  await seedFullTeam(inner as never, ORG, ADMIN);
 });
 
 const USER_TOKEN = /^hnd_[0-9A-Za-z]{32}$/u;

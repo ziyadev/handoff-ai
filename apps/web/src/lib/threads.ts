@@ -7,6 +7,7 @@ import {
 } from "@handoff/backend/convex/threadModel";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import { toolLabel } from "#/lib/auto-approve.ts";
 import {
   formatDateTimeValue,
   formatDateValue,
@@ -433,9 +434,11 @@ const approvalPurposeText = (purpose: ApprovalPurpose): string => {
     case "merge":
       return `merge @${purpose.agent}'s pull request`;
     case "mcp_write":
-      return `use ${purpose.tool}`;
+      return `use ${toolLabel(purpose.tool)}`;
     case "workspace_change":
       return "change the workspace";
+    case "remember":
+      return "save a team note";
     default:
       return "delegate work";
   }
@@ -506,6 +509,8 @@ export const toActivity = (
         supersededReason: row.supersededReason,
         resolvedBy: optionalId(map, row.resolvedBy),
         purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
+        canAlways: row.canAlways,
+        note: row.purpose?.kind === "remember" ? row.purpose.text : undefined,
         used: row.consumedAt !== undefined,
         change:
           row.change && row.purpose?.kind === "workspace_change"

@@ -98,6 +98,7 @@ const verdictOutcome: Record<ActivityOf<"report">["verdict"], Outcome> = {
 
 const approvalOutcome: Record<ActivityOf<"approval">["state"], Outcome> = {
   pending: { label: "Waiting", tone: "warning" },
+  suggested: { label: "Suggested", tone: "neutral" },
   approved: { label: "Approved", tone: "success" },
   denied: { label: "Denied", tone: "danger" },
   superseded: { label: "Superseded", tone: "neutral" },

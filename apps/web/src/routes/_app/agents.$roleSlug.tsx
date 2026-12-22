@@ -12,6 +12,7 @@ import {
 import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { RoleActivity } from "#/components/teammates/role-activity.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import {
@@ -22,6 +23,7 @@ import {
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { prefetch, usePageTitle } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
 import {
   agentRolesQuery,
@@ -36,21 +38,26 @@ import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 // An agent role's teammate page (docs/plans/multica-learnings.md 1.3): what
 // it is working on now, what it finished, and how it does over 7 / 30 days.
 // "Edit role" opens the same role sheet as /settings/agent-roles?role=<slug>.
+const PAGE_QUERIES = [
+  agentRolesQuery,
+  orchestratorsQuery,
+  activeWorkspaceQuery,
+];
+
 export const Route = createFileRoute("/_app/agents/$roleSlug")({
-  loader: async ({ context, params }) => {
-    const [roles] = await Promise.all([
-      context.queryClient.ensureQueryData(agentRolesQuery),
-      context.queryClient.ensureQueryData(orchestratorsQuery),
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-    ]);
+  loader: ({ context: { queryClient }, params }) => {
+    prefetch(queryClient, ...PAGE_QUERIES);
+    const roles = queryClient.getQueryData<AgentRoleView[]>(
+      agentRolesQuery.queryKey
+    );
     return {
-      name: roles.find((role) => role.slug === params.roleSlug)?.name ?? null,
+      name: roles?.find((role) => role.slug === params.roleSlug)?.name ?? null,
     };
   },
   head: ({ loaderData }) => ({
     meta: seo({ title: loaderData?.name ?? "Agent role" }),
   }),
-  component: RoleTeammatePage,
+  component: RoleTeammateRoute,
 });
 
 /** DESIGN.md 4.1 `.page` without the plain-title header. */
@@ -163,11 +170,20 @@ const RoleTeammate = ({
   );
 };
 
+function RoleTeammateRoute() {
+  return (
+    <PageData fallback={<PageSkeleton />} queries={PAGE_QUERIES}>
+      <RoleTeammatePage />
+    </PageData>
+  );
+}
+
 function RoleTeammatePage() {
   const { roleSlug } = Route.useParams();
   const { roles } = useAgentRoles();
   const { orchestrators, isPending: teamPending } = useOrchestrators();
   const role = roles.find((item) => item.slug === roleSlug);
+  usePageTitle(role?.name);
 
   if (role === undefined && teamPending) {
     return <PageSkeleton />;

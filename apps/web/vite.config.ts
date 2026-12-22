@@ -12,6 +12,12 @@ import { nitro } from "nitro/vite";
 import { defineConfig, loadEnv } from "vite";
 
 /**
+ * Icons used by many chunks share one file. Left alone, each becomes its own
+ * chunk: about 30 more requests and 4-10 KB more gzip on every app page.
+ */
+const ICON_MODULE = /node_modules\/@hugeicons\/core-free-icons/u;
+
+/**
  * Set by Alchemy (`alchemy.run.ts`, `Cloudflare.Website.Vite`) while it
  * builds the Cloudflare Worker: it injects its own Cloudflare Vite plugin,
  * which builds TanStack Start's SSR environment as the Worker bundle. Nitro
@@ -41,12 +47,42 @@ const config = defineConfig(({ mode }) => {
     resolve: { tsconfigPaths: true },
     // Required by @convex-dev/better-auth (TanStack Start guide).
     ssr: { noExternal: ["@convex-dev/better-auth"] },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                groups: [
+                  {
+                    minShareCount: 6,
+                    name: "icons",
+                    test: ICON_MODULE,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
     plugins: [
       devtools(),
       // https://tanstack.com/start/latest/docs/framework/react/guide/hosting#bun
       isAlchemyCloudflareBuild ? null : nitro({ preset: "bun" }),
       tailwindcss(),
-      tanstackStart(),
+      tanstackStart({
+        router: {
+          codeSplittingOptions: {
+            // A settings page's loader ships with the page: its queries pull
+            // in the connection catalogs, which every other page would load.
+            splitBehavior: ({ routeId }) =>
+              String(routeId).startsWith("/_app/settings/")
+                ? [["loader", "component"], ["errorComponent"]]
+                : undefined,
+          },
+        },
+      }),
       viteReact(),
     ],
   };

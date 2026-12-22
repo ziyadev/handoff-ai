@@ -20,12 +20,15 @@ import { commandToolFor } from "./mcpCommandTools";
 import type {
   EffectiveMcpTool,
   GrantConnection,
+  McpGrant,
   McpGrantMode,
 } from "./mcpGrants";
 import {
   approvalNamesTool,
   effectiveMcpTools,
   grantsFor,
+  handoffGrantFor,
+  handoffToolAllowed,
   MCP_DESCRIPTION_MAX,
   MCP_TURN_BUDGET,
   MCP_TURN_SCHEMA_MAX,
@@ -42,7 +45,11 @@ import { toolErrorMessage } from "./orchestratorTools";
 import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
 import { findAgent, threadPermissionOf } from "./threadCore";
-import { permissionGate, planModeRefusal } from "./threadPermissions";
+import {
+  mcpWriteAutoApproved,
+  permissionGate,
+  planModeRefusal,
+} from "./threadPermissions";
 
 // The orchestrator's MCP tools (per-orchestrator grants, mcpGrants.ts): each
 // turn, the tools the acting orchestrator may call on the workspace's MCP
@@ -163,11 +170,20 @@ export const commandToolDescription = (
 ): string =>
   `${description} (${providerName} MCP; ${write ? "changes need approval" : "read-only grant: lookups only"})`;
 
+/** Connected services the orchestrator has no grant for. */
+export interface UngrantedMcps {
+  /** It may file the grant change itself (orchestrators_set_grants). */
+  canAsk: boolean;
+  /** "Linear (linear)". */
+  names: string[];
+}
+
 /** One line per provider for the turn's instructions. */
 export const mcpInstructions = (
   summary: readonly McpProviderSummary[],
   dropped: number,
-  isLead: boolean
+  isLead: boolean,
+  ungranted: UngrantedMcps = { canAsk: false, names: [] }
 ): string => {
   const lines: string[] = [];
   if (summary.length > 0) {
@@ -192,6 +208,15 @@ export const mcpInstructions = (
     }
     lines.push(
       'Use them to look things up and answer questions yourself (counts, errors, issues) instead of delegating to a worker. Reads run right away. Write tools change the service: unless the thread is in Bypass permissions each call needs (Plan mode refuses them) its own approved request_approval with purpose {kind: "mcp_write", tool: "<tool name>"}. Never paste raw tool output into chat; answer in one short message.'
+    );
+  }
+  if (ungranted.names.length > 0) {
+    lines.push(
+      `Connected but not granted to you: ${ungranted.names.join(", ")}. ${
+        ungranted.canAsk
+          ? "When the work needs one, ask for it: handoff_call orchestrators_set_grants with your current grants (orchestrators_get) plus that one; a person approves it."
+          : "When the work needs one, say which and ask a person to grant it."
+      }`
     );
   }
   if (isLead) {
@@ -310,6 +335,7 @@ const turnToolsValidator = v.object({
     })
   ),
   dropped: v.number(),
+  ungranted: v.object({ canAsk: v.boolean(), names: v.array(v.string()) }),
 });
 type TurnTools = typeof turnToolsValidator.type;
 
@@ -358,12 +384,39 @@ const toSpec = (
   };
 };
 
+/** Healthy connections with no grant, and whether it may ask for one itself. */
+const ungrantedMcps = (
+  self: Doc<"orchestrators">,
+  grants: readonly McpGrant[],
+  connections: readonly Pick<GrantConnection, "integrationId">[]
+): UngrantedMcps => {
+  const granted = new Set(grants.map((grant) => grant.integrationId));
+  return {
+    canAsk: handoffToolAllowed(handoffGrantFor(self), {
+      kind: "write",
+      name: "orchestrators_set_grants",
+    }),
+    names: connections
+      .filter((row) => !granted.has(row.integrationId))
+      .map(
+        ({ integrationId }) =>
+          `${getIntegrationProvider(integrationId)?.name ?? integrationId} (${integrationId})`
+      ),
+  };
+};
+
 /** The acting orchestrator's MCP tools for this turn (capped, with schemas). */
 export const turnTools = internalQuery({
   args: { threadId: v.id("threads"), agentKey: v.optional(v.string()) },
   returns: turnToolsValidator,
   handler: async (ctx, { threadId, agentKey }): Promise<TurnTools> => {
-    const empty = { isLead: !agentKey, tools: [], summary: [], dropped: 0 };
+    const empty = {
+      isLead: !agentKey,
+      tools: [],
+      summary: [],
+      dropped: 0,
+      ungranted: { canAsk: false, names: [] },
+    };
     const thread = await ctx.db.get("threads", threadId);
     const self = thread
       ? await actingOrchestrator(ctx, thread, agentKey)
@@ -421,11 +474,14 @@ export const turnTools = internalQuery({
       tools: fitted.specs,
       summary: [...summary.values()],
       dropped: effective.dropped + fitted.dropped,
+      ungranted: ungrantedMcps(self, grants, connections),
     };
   },
 });
 
 export interface McpWriteGate {
+  /** People always allow this exact tool on the thread. */
+  alwaysAllowed?: boolean;
   approvalId: Id<"threadActivities"> | null;
   /** The permission mode runs writes without approval. */
   autonomous: boolean;
@@ -473,6 +529,9 @@ export const writeGate = internalQuery({
     return {
       autonomous: policy === "allow",
       planMode: policy === "refuse",
+      ...(policy === "approval" && mcpWriteAutoApproved(thread, args)
+        ? { alwaysAllowed: true }
+        : {}),
       approvalId: match.approvalId,
       pending: match.pending,
     };
@@ -753,7 +812,7 @@ const passWriteGate = async (
       `${spec.bridgedName} (it changes ${spec.providerName})`
     );
   }
-  if (!(gate.autonomous || gate.approvalId)) {
+  if (!(gate.autonomous || gate.approvalId || gate.alwaysAllowed)) {
     return writeRefusal(spec, gate);
   }
   return { approvalId: gate.autonomous ? null : gate.approvalId };
@@ -898,7 +957,8 @@ export const buildMcpTools = async (
     instructions: mcpInstructions(
       loaded.summary,
       loaded.dropped,
-      loaded.isLead
+      loaded.isLead,
+      loaded.ungranted
     ),
   };
 };

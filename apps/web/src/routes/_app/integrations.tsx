@@ -1,14 +1,16 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { z } from "zod";
+import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
+
+const searchSchema = searchParams({
+  integration: textParam,
+  connect: flagParam,
+});
 
 // The Integrations page was renamed MCPs (it lists MCP servers) and moved to
 // /settings/mcps; keep old links and bookmarks working, including the detail
 // deep link.
 export const Route = createFileRoute("/_app/integrations")({
-  validateSearch: z.object({
-    integration: z.string().optional(),
-    connect: z.boolean().optional(),
-  }),
+  validateSearch: searchSchema,
   beforeLoad: ({ search }) => {
     throw redirect({
       to: "/settings/mcps",

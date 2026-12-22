@@ -299,16 +299,36 @@ const HarnessDetail = ({
   </div>
 );
 
-const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
+/** Whether `?connect=true` has something to do: not connected, or broken. */
+const canStartConnect = (harness: HarnessWithConnection): boolean => {
+  const health = harness.connection?.health;
+  return harness.connection
+    ? health === "auth-expired" || health === "error"
+    : harness.status === "available";
+};
+
+const SheetBody = ({
+  connecting: startConnecting,
+  harness,
+}: {
+  connecting: boolean;
+  harness: HarnessWithConnection;
+}) => {
   const canManage = useCan("harness:manage");
-  const [view, setView] = useState<"detail" | "connect" | "reconnect">(
-    "detail"
-  );
-  const [confirmReplace, setConfirmReplace] = useState(false);
   const { connection } = harness;
   const connector = useConnector(connection?.connectedBy ?? null);
   // Connecting over someone else's connection switches every run: ask first.
   const othersConnection = connection !== null && !connector?.isViewer;
+  const startNow = startConnecting && canManage && canStartConnect(harness);
+  const [view, setView] = useState<"detail" | "connect" | "reconnect">(() => {
+    if (!startNow || othersConnection) {
+      return "detail";
+    }
+    return connection ? "reconnect" : "connect";
+  });
+  const [confirmReplace, setConfirmReplace] = useState(
+    startNow && othersConnection
+  );
   const startConnect = useCallback(
     () => setView(connection ? "reconnect" : "connect"),
     [connection]
@@ -331,7 +351,7 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"
         >
           <SheetClose className="hover:text-foreground shrink-0 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
-            Harnesses
+            Coding agents
           </SheetClose>
           <span aria-hidden="true" className="text-fg-4">
             /
@@ -396,13 +416,19 @@ const SheetBody = ({ harness }: { harness: HarnessWithConnection }) => {
 };
 
 interface HarnessSheetProps {
+  /** Open in the connect steps instead of the details. */
+  connecting?: boolean;
   /** From `?harness=`; undefined closes the sheet. */
   harnessId: string | undefined;
   onClose: () => void;
 }
 
 /** Right-side detail drawer (DESIGN.md 5.16), full-screen below 640px. */
-export const HarnessSheet = ({ harnessId, onClose }: HarnessSheetProps) => {
+export const HarnessSheet = ({
+  connecting = false,
+  harnessId,
+  onClose,
+}: HarnessSheetProps) => {
   // Keep rendering the last harness while the sheet animates closed.
   const [shownId, setShownId] = useState(harnessId);
   if (harnessId && harnessId !== shownId) {
@@ -426,7 +452,13 @@ export const HarnessSheet = ({ harnessId, onClose }: HarnessSheetProps) => {
         overlayClassName="bg-transparent"
         showCloseButton={false}
       >
-        {harness ? <SheetBody harness={harness} key={harness.id} /> : null}
+        {harness ? (
+          <SheetBody
+            connecting={connecting}
+            harness={harness}
+            key={harness.id}
+          />
+        ) : null}
       </SheetContent>
     </Sheet>
   );

@@ -301,7 +301,8 @@ const activityDetailOf = async (
       ...(session ? { sessionAgentKey: session.agentKey } : {}),
     };
   }
-  if (activity?.type === "approval") {
+  // A suggested team note never gets an inbox row, so it has no detail here.
+  if (activity?.type === "approval" && activity.state !== "suggested") {
     return {
       kind: "approval",
       question: activity.question,

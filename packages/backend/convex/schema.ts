@@ -45,6 +45,7 @@ import {
 import {
   agentLiveFields,
   orchestratorEventFields,
+  orchestratorNoteFields,
   sessionCheckFields,
   sessionFields,
   sessionItemValidator,
@@ -69,6 +70,12 @@ export default defineSchema({
   threads: defineTable(threadFields)
     .index("by_organizationId_and_updatedAt", ["organizationId", "updatedAt"])
     .index("by_organizationId_and_number", ["organizationId", "number"])
+    // nav.counts: open threads one member started.
+    .index("by_organizationId_and_createdBy_and_status", [
+      "organizationId",
+      "createdBy",
+      "status",
+    ])
     .index("by_organizationId_and_status_and_updatedAt", [
       "organizationId",
       "status",
@@ -267,6 +274,12 @@ export default defineSchema({
   })
     .index("by_sessionId_and_at", ["sessionId", "at"])
     .index("by_githubId", ["githubId"]),
+  // Replay guard per session, off the session row so a worker flush doesn't
+  // re-run every session list. `sessions.lastRunSeq` is the older location.
+  sessionRunSeqs: defineTable({
+    sessionId: v.id("sessions"),
+    seq: v.number(),
+  }).index("by_sessionId", ["sessionId"]),
   sessionItems: defineTable(sessionItemValidator).index(
     "by_sessionId_and_seq",
     ["sessionId", "seq"]
@@ -280,6 +293,11 @@ export default defineSchema({
   orchestratorTurnStats: defineTable(orchestratorTurnStatFields).index(
     "by_threadId_and_at",
     ["threadId", "at"]
+  ),
+  // Facts people saved for the orchestrators (orchestratorMemory.ts).
+  orchestratorNotes: defineTable(orchestratorNoteFields).index(
+    "by_organizationId_and_archivedAt",
+    ["organizationId", "archivedAt"]
   ),
   // Month-to-date spend per orchestrator (budgetModel.ts, orchestratorBudget.ts).
   orchestratorSpend: defineTable(orchestratorSpendFields)

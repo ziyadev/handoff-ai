@@ -1,13 +1,19 @@
 import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { ThreadView } from "#/components/thread/thread-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { useActivityAnchor } from "#/hooks/use-activity-anchor.ts";
+import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
+import { prefetchThread } from "#/lib/thread-prefetch.ts";
 import { keyFromParam } from "#/lib/threads.ts";
+
+const searchSchema = searchParams({
+  session: textParam,
+  run: textParam,
+});
 
 // `$threadId` is the lowercased thread key (`hnd-12`); the thread itself is a
 // live Convex subscription (api.threads.get by key).
@@ -15,10 +21,13 @@ export const Route = createFileRoute("/_app/threads/$threadId")({
   // `?session=<agentKey>` opens that agent's latest run in the session
   // drawer (deep-linkable); `&run=<sessionId>` picks an earlier run, and
   // `?session=<sessionId>` opens that run directly.
-  validateSearch: z.object({
-    session: z.string().optional(),
-    run: z.string().optional(),
-  }),
+  validateSearch: searchSchema,
+  loader: ({ context, params, preload }) => {
+    const key = keyFromParam(params.threadId);
+    if (key) {
+      prefetchThread(context.queryClient, key, { hover: preload });
+    }
+  },
   head: ({ params }) => ({
     meta: seo({
       title: keyFromParam(params.threadId) ?? "Thread not found",

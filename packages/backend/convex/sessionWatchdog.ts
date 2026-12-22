@@ -10,7 +10,7 @@ import {
 import { statusRunRequest } from "./harnessWorker";
 import { wakeOwner } from "./orchestratorWake";
 import { parseRunEvent } from "./runProtocol";
-import { applyRunEventTo, failSession } from "./sessions";
+import { applyRunEventTo, failSession, lastRunSeqOf } from "./sessions";
 import { sessionAgent, setAgentStatus } from "./threadCore";
 import { CLOSED_THREAD_STATUSES, isRemoteControlLive } from "./threadModel";
 
@@ -280,7 +280,10 @@ const applyLostTerminal = async (
   status: Status
 ) => {
   const event = parseRunEvent(status.lastTerminal);
-  if (event?.seq === undefined || event.seq <= (session.lastRunSeq ?? 0)) {
+  if (
+    event?.seq === undefined ||
+    event.seq <= (await lastRunSeqOf(ctx, session))
+  ) {
     return false;
   }
   await applyRunEventTo(ctx, event);

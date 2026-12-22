@@ -1,26 +1,28 @@
 import { ComputerTerminal01Icon } from "@hugeicons/core-free-icons";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { SessionWorkspace } from "#/components/workspace/session-workspace.tsx";
+import { choiceParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { useSessionDetail } from "#/lib/sessions.ts";
 
 const LINE_PARAM = /^\d+(?:-\d+)?$/u;
 
+/** `?line=12` or `?line=12-20`. */
+const lineParam = (value: unknown) => {
+  const line = textParam(value);
+  return line && LINE_PARAM.test(line) ? line : undefined;
+};
+
 // `tab` switches push history; `file` / `line` are kept for when the
 // workspace can open files. Bad values fall back to undefined so a stale
 // link still opens the workspace.
-const searchSchema = z.object({
-  tab: z
-    .enum(["chat", "changes", "files", "terminal", "preview"])
-    .optional()
-    .catch(undefined),
-  file: z.string().min(1).optional().catch(undefined),
-  // The router parses `?line=12` as a number, so coerce before validating.
-  line: z.coerce.string().regex(LINE_PARAM).optional().catch(undefined),
+const searchSchema = searchParams({
+  tab: choiceParam(["chat", "changes", "files", "terminal", "preview"]),
+  file: textParam,
+  line: lineParam,
 });
 
 // One harness session from Convex (api.sessions.get), live.

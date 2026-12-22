@@ -7,7 +7,6 @@ import {
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type { ChangeEvent } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { z } from "zod";
 import { EmptyState } from "#/components/empty-state.tsx";
 import type { IntegrationFilters } from "#/components/integrations/integration-filters.tsx";
 import {
@@ -25,6 +24,7 @@ import {
   ShowAllButton,
 } from "#/components/integrations/integration-sections.tsx";
 import { IntegrationSheet } from "#/components/integrations/integration-sheet.tsx";
+import { PageData } from "#/components/page-data.tsx";
 import { SettingsPage } from "#/components/settings/settings-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -44,25 +44,25 @@ import {
   useIntegrations,
   useToolSearchIndex,
 } from "#/lib/integrations.ts";
+import { prefetch } from "#/lib/route-data.ts";
+import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
+
+const PAGE_QUERIES = [activeWorkspaceQuery, integrationConnectionsQuery];
 
 export const Route = createFileRoute("/_app/settings/mcps")({
   // `?mcp=<id>` opens the detail sheet (`&connect=true` jumps to the
   // connect flow), so both deep-link and Back closes them.
-  validateSearch: z.object({
-    mcp: z.string().optional(),
-    connect: z.boolean().optional(),
+  validateSearch: searchParams({
+    mcp: textParam,
+    connect: flagParam,
   }),
   head: () => ({ meta: seo({ title: "MCPs" }) }),
   // Preload the role and connections so permission-gated controls and
   // connected states paint without a flash.
-  loader: ({ context }) =>
-    Promise.all([
-      context.queryClient.ensureQueryData(activeWorkspaceQuery),
-      context.queryClient.ensureQueryData(integrationConnectionsQuery),
-    ]),
-  component: IntegrationsPage,
+  loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
+  component: IntegrationsPageRoute,
 });
 
 type Tab = "discover" | "connected";
@@ -281,6 +281,14 @@ const SuggestionChip = ({
     </button>
   );
 };
+
+function IntegrationsPageRoute() {
+  return (
+    <PageData queries={PAGE_QUERIES}>
+      <IntegrationsPage />
+    </PageData>
+  );
+}
 
 function IntegrationsPage() {
   const { mcp: selectedId, connect } = Route.useSearch();

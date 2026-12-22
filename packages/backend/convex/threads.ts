@@ -10,9 +10,11 @@ import {
   attachmentNote,
   linkAttachments,
 } from "./attachments";
+import { recordAudit } from "./auditLog";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
+import { saveNote } from "./orchestratorMemory";
 import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
 import type { WakeInput } from "./orchestratorWake";
 import {
@@ -39,6 +41,7 @@ import {
   addHumanUser,
   attachLink,
   createThread,
+  defaultRepositoryFor,
   insertActivity,
   involvedUsers,
   pickRepository,
@@ -55,6 +58,8 @@ import {
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
+  ApprovalPurpose,
+  AutoApproveRule,
   OrchestratorModelChoice,
   PermissionMode,
   ReasoningEffort,
@@ -64,19 +69,28 @@ import type {
 } from "./threadModel";
 import {
   agentStatusValidator,
+  approvalActivityValidator,
   attentionValidator,
   BRIEF_MAX,
   CLOSED_THREAD_STATUSES,
+  delegationActivityValidator,
+  eventActivityValidator,
   HUMAN_MESSAGE_MAX,
+  handoffActivityValidator,
   isParkedThread,
   lastUpdateValidator,
   liveValidator,
+  MAX_AUTO_APPROVE,
   MAX_LIST_THREADS,
   MAX_TIMELINE,
+  messageActivityValidator,
   parseMentions,
   parseThreadKey,
   permissionModeValidator,
+  prActivityValidator,
   reasoningEffortValidator,
+  reportActivityValidator,
+  signalActivityValidator,
   storedPriority,
   THREAD_PRIORITY_LABELS,
   THREAD_STATUS_LABELS,
@@ -87,6 +101,7 @@ import {
   threadPriorityValidator,
   threadSourceValidator,
   threadStatusValidator,
+  updateActivityValidator,
   userKey,
 } from "./threadModel";
 import {
@@ -95,9 +110,13 @@ import {
   parkedWorkers,
   setThreadStatus,
   takesHandoffs,
+  workerHasPrGate,
 } from "./threadOps";
 import {
   approvalsOff,
+  autoApproveEligible,
+  autoApproveLabel,
+  autoApproveLabels,
   effectivePermissionMode,
   orchestratorDefaultMode,
   PERMISSION_MODE_LABELS,
@@ -110,6 +129,7 @@ import {
   scheduleThreadStart,
 } from "./threadSchedule";
 import { settleTodosOnClose } from "./threadTodos";
+import { resolveActive } from "./workspaces";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
 // any member. Writes (create, messages, approvals, status, links):
@@ -473,10 +493,48 @@ export const liveForWorkspace = query({
   },
 });
 
+/**
+ * Whether "Always allow on this thread" may answer this purpose: an eligible
+ * kind, and for a PR a worker whose role has no gate that would ask anyway.
+ */
+const alwaysAllowable = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">,
+  purpose: ApprovalPurpose | undefined
+): Promise<boolean> => {
+  if (!autoApproveEligible(purpose)) {
+    return false;
+  }
+  return !(
+    (purpose.kind === "open_pr" || purpose.kind === "mark_ready") &&
+    (await workerHasPrGate(ctx, threadId, purpose.agent))
+  );
+};
+
+const activitySystemFields = {
+  _id: v.id("threadActivities"),
+  _creationTime: v.number(),
+};
+const timelineRowValidator = v.union(
+  signalActivityValidator.extend(activitySystemFields),
+  messageActivityValidator.extend(activitySystemFields),
+  delegationActivityValidator.extend(activitySystemFields),
+  updateActivityValidator.extend(activitySystemFields),
+  approvalActivityValidator.extend({
+    ...activitySystemFields,
+    /** The viewer may answer it with "Always allow on this thread". */
+    canAlways: v.boolean(),
+  }),
+  prActivityValidator.extend(activitySystemFields),
+  eventActivityValidator.extend(activitySystemFields),
+  handoffActivityValidator.extend(activitySystemFields),
+  reportActivityValidator.extend(activitySystemFields)
+);
+
 /** The thread's timeline, oldest first (latest 500 entries). */
 export const timeline = query({
   args: { threadId: v.id("threads") },
-  returns: v.array(schema.doc("threadActivities")),
+  returns: v.array(timelineRowValidator),
   handler: async (ctx, { threadId }) => {
     if (!(await readableThread(ctx, threadId))) {
       return [];
@@ -486,7 +544,31 @@ export const timeline = query({
       .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
       .order("desc")
       .take(MAX_TIMELINE);
-    return rows.reverse();
+    // Only a pending ask can be answered, so most reads skip the lookups.
+    const askable = rows.some(
+      (row) =>
+        row.type === "approval" &&
+        row.state === "pending" &&
+        autoApproveEligible(row.purpose)
+    );
+    const viewer = askable ? await resolveActive(ctx) : null;
+    const manages =
+      viewer?.access !== undefined &&
+      viewer.access !== null &&
+      hasCapability(viewer.permissions, "agent:manage");
+    return await Promise.all(
+      rows.reverse().map(async (row) =>
+        row.type === "approval"
+          ? {
+              ...row,
+              canAlways:
+                manages &&
+                row.state === "pending" &&
+                (await alwaysAllowable(ctx, threadId, row.purpose)),
+            }
+          : row
+      )
+    );
   },
 });
 
@@ -501,6 +583,8 @@ export const links = query({
 });
 
 // ---- Writes ------------------------------------------------------------------------------
+
+type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
 
 const checkText = (label: string, value: string, max: number) => {
   const trimmed = value.trim();
@@ -601,6 +685,25 @@ const resolvePick = async (
 };
 
 /**
+ * The repository when none was picked: the creator's last used one, else the
+ * workspace's best guess (nobody is asked here).
+ */
+const repositoryForNewThread = async (
+  ctx: MutationCtx,
+  actor: { organizationId: string; userId: string }
+): Promise<Doc<"repositories"> | null> => {
+  const { organizationId, userId } = actor;
+  const repositories = await workspaceRepositories(ctx, organizationId);
+  return (
+    (await defaultRepositoryFor(ctx, {
+      organizationId,
+      repositories,
+      userId,
+    })) ?? pickRepository(repositories, undefined)
+  );
+};
+
+/**
  * Starts a thread by hand: opening event, the brief as the creator's first
  * message, then the lead wakes, or the picked specialist gets it as a
  * hand-off from the creator (the lead stays idle until it reports). Shared
@@ -647,10 +750,7 @@ export const createManualThread = async (
   }
   const repository = args.repositoryId
     ? await requireRepository(ctx, args.repositoryId, actor.organizationId)
-    : pickRepository(
-        await workspaceRepositories(ctx, actor.organizationId),
-        undefined
-      );
+    : await repositoryForNewThread(ctx, actor);
   const thread = await createThread(ctx, {
     organizationId: actor.organizationId,
     title,
@@ -993,27 +1093,147 @@ const requireApproverCapability = async (
   }
 };
 
-/**
- * Answers a pending approval as member `userId`: state, attention, the
- * asker's status, and the asking orchestrator woken with the decision.
- */
-const answerApproval = async (
+const auditThread = async (
   ctx: MutationCtx,
-  organizationId: string,
+  thread: Doc<"threads">,
   input: {
-    activityId: Id<"threadActivities">;
-    approve: boolean;
+    after?: Record<string, unknown>;
+    approvalId?: string;
+    before?: Record<string, unknown>;
+    summary: string;
+    tool: string;
     userId: string;
   }
 ) => {
-  const { approve, userId } = input;
-  const activity = await ctx.db.get("threadActivities", input.activityId);
+  const { approvalId, userId, ...entry } = input;
+  await recordAudit(ctx, {
+    ...entry,
+    organizationId: thread.organizationId,
+    actor: {
+      kind: "user",
+      userId,
+      threadId: thread._id,
+      ...(approvalId ? { approvalId } : {}),
+    },
+    target: {
+      kind: "thread",
+      ref: threadKey(thread.number),
+      label: thread.title,
+    },
+    outcome: "ok",
+  });
+};
+
+/**
+ * "Always allow on this thread": the approver, who must also hold
+ * `agent:manage` (it lifts an approval gate, like Bypass permissions does),
+ * allows the purpose's action from now on. Refused for anything
+ * autoApproveEligible leaves out, whatever the client shows.
+ */
+const alwaysAllow = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  activity: ApprovalRow,
+  userId: string
+) => {
+  const { purpose } = activity;
   if (
-    activity?.organizationId !== organizationId ||
-    activity.type !== "approval"
+    !(
+      autoApproveEligible(purpose) &&
+      (await alwaysAllowable(ctx, thread._id, purpose))
+    )
   ) {
-    throw threadError("not_found", "Approval not found.");
+    throw threadError(
+      "forbidden",
+      "This needs a yes every time. Approve it once instead."
+    );
   }
+  await requireApproverCapability(
+    ctx,
+    thread.organizationId,
+    userId,
+    "agent:manage"
+  );
+  const rules = thread.autoApprove ?? [];
+  const rule: AutoApproveRule = {
+    kind: purpose.kind,
+    ...(purpose.kind === "mcp_write" ? { tool: purpose.tool } : {}),
+    byUserId: userId,
+    at: Date.now(),
+  };
+  if (rules.some((row) => row.kind === rule.kind && row.tool === rule.tool)) {
+    return;
+  }
+  if (rules.length >= MAX_AUTO_APPROVE) {
+    throw threadError(
+      "limit",
+      `At most ${MAX_AUTO_APPROVE} always-allowed actions per thread. Remove one first.`
+    );
+  }
+  await ctx.db.patch("threads", thread._id, { autoApprove: [...rules, rule] });
+  const label = autoApproveLabel(rule);
+  await postEvent(ctx, thread, {
+    actorId: userKey(userId),
+    kind: "status",
+    text: `always allows ${label} on this thread`,
+  });
+  await auditThread(ctx, thread, {
+    tool: "thread_always_allow",
+    summary: `Always allow ${label} on ${threadKey(thread.number)}`,
+    after: { kind: rule.kind, ...(rule.tool ? { tool: rule.tool } : {}) },
+    approvalId: activity._id,
+    userId,
+  });
+};
+
+/**
+ * Answers a suggested team note: a yes (`agent:manage`: the note reaches
+ * every later thread) saves it, a no drops the card. Nobody waited for it,
+ * so nothing is woken. It is not a person stepping into the thread either:
+ * `resolvedBy` and the acting user stay unset, because both lift the hold on
+ * repository secrets of threads opened by outsiders (repoSecretScope.ts).
+ */
+const answerSuggestion = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  activity: ApprovalRow,
+  suggestion: Extract<ApprovalPurpose, { kind: "remember" }>,
+  answer: { approve: boolean; userId: string }
+) => {
+  if (activity.state !== "suggested") {
+    throw threadError("conflict", "Someone already answered this.");
+  }
+  const { approve, userId } = answer;
+  if (approve) {
+    await requireApproverCapability(
+      ctx,
+      thread.organizationId,
+      userId,
+      "agent:manage"
+    );
+    await saveNote(ctx, {
+      organizationId: thread.organizationId,
+      text: suggestion.text,
+      repositoryId: suggestion.repositoryId,
+      sourceThreadId: thread._id,
+      approvalId: activity._id,
+      userId,
+    });
+  }
+  await ctx.db.patch("threadActivities", activity._id, {
+    state: approve ? "approved" : "denied",
+    resolvedAt: Date.now(),
+  });
+  if (approve) {
+    await postEvent(ctx, thread, {
+      actorId: userKey(userId),
+      kind: "status",
+      text: "saved a team note",
+    });
+  }
+};
+
+const requirePending = (activity: ApprovalRow) => {
   if (activity.state === "superseded") {
     throw threadError(
       "conflict",
@@ -1025,6 +1245,62 @@ const answerApproval = async (
   if (activity.state !== "pending") {
     throw threadError("conflict", "Someone already answered this.");
   }
+};
+
+/** The workspace's approval; "always" only makes sense with a yes. */
+const requireApproval = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  input: {
+    activityId: Id<"threadActivities">;
+    always?: boolean;
+    approve: boolean;
+  }
+): Promise<ApprovalRow> => {
+  const activity = await ctx.db.get("threadActivities", input.activityId);
+  if (
+    activity?.organizationId !== organizationId ||
+    activity.type !== "approval"
+  ) {
+    throw threadError("not_found", "Approval not found.");
+  }
+  if (input.always && !input.approve) {
+    throw threadError("invalid", "Only an approval can be made permanent.");
+  }
+  if (input.always && activity.purpose?.kind === "remember") {
+    throw threadError("forbidden", "A team note is saved once.");
+  }
+  return activity;
+};
+
+/**
+ * Answers a pending approval as member `userId`: state, attention, the
+ * asker's status, and the asking orchestrator woken with the decision.
+ * `always` also allows the action for the rest of the thread (alwaysAllow).
+ */
+const answerApproval = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  input: {
+    activityId: Id<"threadActivities">;
+    always?: boolean;
+    approve: boolean;
+    userId: string;
+  }
+) => {
+  const { always = false, approve, userId } = input;
+  const activity = await requireApproval(ctx, organizationId, input);
+  if (activity.purpose?.kind === "remember") {
+    await answerSuggestion(
+      ctx,
+      await requireThread(ctx, activity.threadId, organizationId),
+      activity,
+      activity.purpose,
+      { approve, userId }
+    );
+    return;
+  }
+  requirePending(activity);
   // [handoff tools] a workspace change runs as the approver, so only a
   // member holding the tool's capability may say yes (anyone may say no).
   const change =
@@ -1038,6 +1314,9 @@ const answerApproval = async (
     );
   }
   const thread = await requireThread(ctx, activity.threadId, organizationId);
+  if (always) {
+    await alwaysAllow(ctx, thread, activity, userId);
+  }
   await ctx.db.patch("threadActivities", activity._id, {
     state: approve ? "approved" : "denied",
     resolvedBy: userKey(userId),
@@ -1099,15 +1378,64 @@ const answerApproval = async (
   });
 };
 
-/** Answers a pending approval and wakes the orchestrator with the decision. */
+/**
+ * Answers a pending approval and wakes the orchestrator with the decision
+ * (a suggested team note: saves or drops it, no wake). `always` with a yes
+ * allows the same action for the rest of the thread (`agent:manage`).
+ */
 export const resolveApproval = mutation({
-  args: { activityId: v.id("threadActivities"), approve: v.boolean() },
+  args: {
+    activityId: v.id("threadActivities"),
+    approve: v.boolean(),
+    always: v.optional(v.boolean()),
+  },
   returns: v.null(),
-  handler: async (ctx, { activityId, approve }) => {
+  handler: async (ctx, { activityId, approve, always }) => {
     const actor = await requireThreadWriter(ctx);
     await answerApproval(ctx, actor.organizationId, {
       activityId,
       approve,
+      always,
+      userId: actor.userId,
+    });
+    return null;
+  },
+});
+
+/**
+ * Stops always allowing an action on the thread: the rule at `index` of
+ * `autoApprove`, or all of them. Anyone who can write in the thread may, as
+ * it only brings the question back.
+ */
+export const revokeAutoApprove = mutation({
+  args: { threadId: v.id("threads"), index: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { threadId, index }) => {
+    const actor = await requireThreadWriter(ctx);
+    const thread = await requireThread(ctx, threadId, actor.organizationId);
+    const rules = thread.autoApprove ?? [];
+    const removed =
+      index === undefined ? rules : rules.filter((_, at) => at === index);
+    if (removed.length === 0) {
+      if (index === undefined) {
+        return null;
+      }
+      throw threadError("not_found", "That action is no longer allowed.");
+    }
+    const kept = rules.filter((rule) => !removed.includes(rule));
+    await ctx.db.patch("threads", thread._id, {
+      autoApprove: kept.length > 0 ? kept : undefined,
+    });
+    const label = removed.map(autoApproveLabel).join(", ");
+    await postEvent(ctx, thread, {
+      actorId: userKey(actor.userId),
+      kind: "status",
+      text: `stopped always allowing ${label}`,
+    });
+    await auditThread(ctx, thread, {
+      tool: "thread_revoke_always_allow",
+      summary: `Stop always allowing ${label} on ${threadKey(thread.number)}`,
+      before: { rules: removed },
       userId: actor.userId,
     });
     return null;
@@ -1319,8 +1647,6 @@ export const moveThreadStatus = async (
   return changed;
 };
 
-type ApprovalRow = Extract<Doc<"threadActivities">, { type: "approval" }>;
-
 /** Who turned approvals off, and how (wake text: "<name> <how>: ..."). */
 interface BypassSwitch {
   how: string;
@@ -1511,7 +1837,8 @@ export const withdrawApprovalsForLeadDefault = internalMutation({
  * The next orchestrator turn, every tool gate and every later worker turn
  * read it; a change of the effective mode posts a small status event. No
  * wake, except that switching to Bypass permissions withdraws pending asks
- * and wakes whoever asked (withdrawApprovalsForBypass).
+ * and wakes whoever asked (withdrawApprovalsForBypass). Actions people always
+ * allowed under the old mode ask again.
  */
 export const setPermissionMode = mutation({
   args: {
@@ -1529,9 +1856,25 @@ export const setPermissionMode = mutation({
     const before = effectivePermissionMode(thread, lead);
     const after = mode ?? orchestratorDefaultMode(lead);
     await requirePermissionModeSetter(ctx, after);
+    const cleared = thread.autoApprove ?? [];
     await ctx.db.patch("threads", thread._id, {
       permissionMode: mode ?? undefined,
+      autoApprove: undefined,
     });
+    if (cleared.length > 0) {
+      const label = autoApproveLabels(thread).join(", ");
+      await postEvent(ctx, thread, {
+        actorId: userKey(actor.userId),
+        kind: "status",
+        text: `changed the permission mode, so ${label} asks again`,
+      });
+      await auditThread(ctx, thread, {
+        tool: "thread_revoke_always_allow",
+        summary: `Stop always allowing ${label} on ${threadKey(thread.number)} (permission mode changed)`,
+        before: { rules: cleared },
+        userId: actor.userId,
+      });
+    }
     if (before !== after) {
       await postEvent(ctx, thread, {
         actorId: userKey(actor.userId),

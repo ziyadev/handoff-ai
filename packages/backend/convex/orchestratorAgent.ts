@@ -348,6 +348,8 @@ const languageModel = (
 ) =>
   createOpenRouter({
     apiKey,
+    // Unset = openrouter.ai; local dev can point it at scripts/fake-openrouter.ts.
+    ...(env.OPENROUTER_BASE_URL ? { baseURL: env.OPENROUTER_BASE_URL } : {}),
     compatibility: "strict",
     appName: APP_NAME,
     appUrl: APP_URL,
@@ -397,7 +399,8 @@ const ensureAgentThread = async (
   return agentThreadId;
 };
 
-const loadSetup = async (
+/** What a turn runs on (orchestratorContext.load); null = thread gone. */
+export const loadSetup = async (
   ctx: ActionCtx,
   threadId: Id<"threads">,
   agentKey: string | undefined
@@ -794,6 +797,27 @@ const turnState = (
 type TurnEvents = readonly (TurnEvent & { payload?: WakePayload })[];
 
 /**
+ * The turn's opening prompt: long briefs and messages whole, not their event
+ * row's first 2,000 characters (orchestratorContext.expandEvents), and
+ * [attachments] the files on the waking messages (attachments.ts).
+ */
+const turnPrompt = async (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  events: TurnEvents,
+  options: { now: number; slug: string }
+): Promise<string | ModelMessage[]> => {
+  const expanded = await expandEvents(ctx, threadId, events);
+  return await withAttachments(
+    ctx,
+    threadId,
+    expanded,
+    formatEvents(expanded, options.now),
+    options.slug
+  );
+};
+
+/**
  * Runs one orchestrator turn on `events`: the lead's, or the specialist
  * agent `agentKey`'s (own agent thread, charter, roles, budget, and the
  * `report` tool). Returns how it went (TurnResult); a failure anywhere is a
@@ -803,11 +827,16 @@ export const runOrchestratorTurn = async (
   ctx: ActionCtx,
   threadId: Id<"threads">,
   events: TurnEvents,
-  agentKey?: string
+  options: {
+    agentKey?: string;
+    /** Already loading (`loadSetup`). */
+    setup: Promise<TurnSetup | null>;
+  }
 ): Promise<TurnResult> => {
+  const { agentKey, setup } = options;
   const turn = newTurnState();
   try {
-    return await runTurn(ctx, { threadId, events, agentKey, turn });
+    return await runTurn(ctx, { threadId, events, setup, turn });
   } catch (error) {
     console.error(
       `orchestrator turn${agentKey ? ` (@${agentKey})` : ""} failed outside the model: ${error instanceof Error ? error.message : String(error)}`
@@ -819,14 +848,14 @@ export const runOrchestratorTurn = async (
 const runTurn = async (
   ctx: ActionCtx,
   args: {
-    agentKey: string | undefined;
     events: TurnEvents;
+    setup: Promise<TurnSetup | null>;
     threadId: Id<"threads">;
     turn: ToolScope["turn"];
   }
 ): Promise<TurnResult> => {
-  const { threadId, events, agentKey } = args;
-  const setup = await loadSetup(ctx, threadId, agentKey);
+  const { threadId, events } = args;
+  const setup = await args.setup;
   if (!setup || setup.orchestratorPaused) {
     return DONE;
   }
@@ -846,7 +875,6 @@ const runTurn = async (
     });
     return DONE;
   }
-  const agentThreadId = await ensureAgentThread(ctx, threadId, setup);
   // [parked turn] A lead turn on a thread parked in Backlog is a planning
   // conversation (orchestratorParked.ts): an allowlisted toolset built here,
   // on the server, whatever the prompt says.
@@ -920,12 +948,16 @@ const runTurn = async (
     },
   };
   const requestedBy = lastRequester(events);
-  const { mcp, tools } = await buildTurnTools(ctx, {
-    scope,
-    bridge,
-    parked,
-    requestedBy,
-  });
+  const slug = toOpenRouterSlug(setup.modelId);
+  const now = Date.now();
+  // The reads before the model call run together. The prompt's own failure
+  // is handled with the model call's (awaited in the try below).
+  const firstPrompt = turnPrompt(ctx, threadId, events, { now, slug });
+  firstPrompt.catch(() => undefined);
+  const [agentThreadId, { mcp, tools }] = await Promise.all([
+    ensureAgentThread(ctx, threadId, setup),
+    buildTurnTools(ctx, { scope, bridge, parked, requestedBy }),
+  ]);
   const post = replyPoster(ctx, scope, parked);
   // [token cost] history is sanitized and size-bounded before it is sent;
   // the thread state rides in front of the prompt (never stored), so the
@@ -942,8 +974,6 @@ const runTurn = async (
     contextOptions: { recentMessages: RECENT_MESSAGES },
     contextHandler: createHistoryContextHandler(history, () => state),
   });
-  const slug = toOpenRouterSlug(setup.modelId);
-  const now = Date.now();
   let costUsd = 0;
   // Every finished step, also of a turn that fails later (cost + usage).
   const doneSteps: StepResult<ToolSet>[] = [];
@@ -1033,20 +1063,11 @@ const runTurn = async (
       await drafts.flush();
       return { steps, text };
     };
-    await showStep("thinking", LIVE_START_LABEL);
-    // Long briefs and messages whole, not their event row's first 2,000
-    // characters (orchestratorContext.expandEvents).
-    const expanded = await expandEvents(ctx, threadId, events);
-    // [attachments] files on the waking messages (attachments.ts).
-    const first = await generate(
-      await withAttachments(
-        ctx,
-        threadId,
-        expanded,
-        formatEvents(expanded, now),
-        slug
-      )
-    );
+    const [opening] = await Promise.all([
+      firstPrompt,
+      showStep("thinking", LIVE_START_LABEL),
+    ]);
+    const first = await generate(opening);
     const steps = [...first.steps];
     let { text } = first;
     if (isIdleTurn(scope.turn)) {

@@ -51,8 +51,15 @@ const deleteThreadChildren = async (
     if (deleted >= budget) {
       return deleted;
     }
+    const runSeqs = await ctx.db
+      .query("sessionRunSeqs")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", session._id))
+      .take(BATCH);
+    await Promise.all(
+      runSeqs.map((row) => ctx.db.delete("sessionRunSeqs", row._id))
+    );
     await ctx.db.delete("sessions", session._id);
-    deleted += 1;
+    deleted += 1 + runSeqs.length;
   }
   const [
     activities,

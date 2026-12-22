@@ -1,6 +1,7 @@
 import { notifyManager } from "@tanstack/react-query";
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { PagePending } from "./components/page-pending";
 import { RouteError } from "./components/route-error";
 import { getContext } from "./integrations/tanstack-query/root-provider";
 import { routeTree } from "./routeTree.gen";
@@ -8,6 +9,11 @@ import { routeTree } from "./routeTree.gen";
 // Follows the Convex Better Auth TanStack Start guide/example: the Convex
 // client is provided (with auth) by ConvexBetterAuthProvider in __root.tsx,
 // so there is no Wrap/ConvexProvider here.
+
+/** A page that isn't ready after this long shows its skeleton. */
+const PENDING_MS = 100;
+/** Once shown, the skeleton stays at least this long, so it never blinks. */
+const PENDING_MIN_MS = 200;
 
 /** Longest a query notification waits for a frame before it runs anyway. */
 const NOTIFY_FRAME_TIMEOUT_MS = 50;
@@ -52,6 +58,11 @@ export function getRouter() {
     defaultErrorComponent: RouteError,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
+    // Loaders don't wait for data, so this covers a page's code (and the first
+    // load of the shell's data): the old page goes away at once.
+    defaultPendingComponent: PagePending,
+    defaultPendingMs: PENDING_MS,
+    defaultPendingMinMs: PENDING_MIN_MS,
   });
 
   setupRouterSsrQueryIntegration({ router, queryClient });

@@ -43,6 +43,7 @@ import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/ind
 import { Route as AppSettingsAgentRolesRouteImport } from './routes/_app/settings/agent-roles'
 import { Route as AppSettingsApiTokensRouteImport } from './routes/_app/settings/api-tokens'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsConnectionsRouteImport } from './routes/_app/settings/connections'
 import { Route as AppSettingsHarnessesRouteImport } from './routes/_app/settings/harnesses'
 import { Route as AppSettingsMcpServerRouteImport } from './routes/_app/settings/mcp-server'
 import { Route as AppSettingsMcpsRouteImport } from './routes/_app/settings/mcps'
@@ -229,6 +230,11 @@ const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsConnectionsRoute = AppSettingsConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsHarnessesRoute = AppSettingsHarnessesRouteImport.update({
   id: '/harnesses',
   path: '/harnesses',
@@ -335,6 +341,7 @@ export interface FileRoutesByFullPath {
   '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/settings/mcps': typeof AppSettingsMcpsRoute
@@ -384,6 +391,7 @@ export interface FileRoutesByTo {
   '/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/settings/mcps': typeof AppSettingsMcpsRoute
@@ -436,6 +444,7 @@ export interface FileRoutesById {
   '/_app/settings/agent-roles': typeof AppSettingsAgentRolesRoute
   '/_app/settings/api-tokens': typeof AppSettingsApiTokensRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/connections': typeof AppSettingsConnectionsRoute
   '/_app/settings/harnesses': typeof AppSettingsHarnessesRoute
   '/_app/settings/mcp-server': typeof AppSettingsMcpServerRoute
   '/_app/settings/mcps': typeof AppSettingsMcpsRoute
@@ -488,6 +497,7 @@ export interface FileRouteTypes {
     | '/settings/agent-roles'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/connections'
     | '/settings/harnesses'
     | '/settings/mcp-server'
     | '/settings/mcps'
@@ -537,6 +547,7 @@ export interface FileRouteTypes {
     | '/settings/agent-roles'
     | '/settings/api-tokens'
     | '/settings/appearance'
+    | '/settings/connections'
     | '/settings/harnesses'
     | '/settings/mcp-server'
     | '/settings/mcps'
@@ -588,6 +599,7 @@ export interface FileRouteTypes {
     | '/_app/settings/agent-roles'
     | '/_app/settings/api-tokens'
     | '/_app/settings/appearance'
+    | '/_app/settings/connections'
     | '/_app/settings/harnesses'
     | '/_app/settings/mcp-server'
     | '/_app/settings/mcps'
@@ -866,6 +878,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAppearanceRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/connections': {
+      id: '/_app/settings/connections'
+      path: '/connections'
+      fullPath: '/settings/connections'
+      preLoaderRoute: typeof AppSettingsConnectionsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/harnesses': {
       id: '/_app/settings/harnesses'
       path: '/harnesses'
@@ -978,6 +997,7 @@ interface AppSettingsRouteChildren {
   AppSettingsAgentRolesRoute: typeof AppSettingsAgentRolesRoute
   AppSettingsApiTokensRoute: typeof AppSettingsApiTokensRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsConnectionsRoute: typeof AppSettingsConnectionsRoute
   AppSettingsHarnessesRoute: typeof AppSettingsHarnessesRoute
   AppSettingsMcpServerRoute: typeof AppSettingsMcpServerRoute
   AppSettingsMcpsRoute: typeof AppSettingsMcpsRoute
@@ -996,6 +1016,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAgentRolesRoute: AppSettingsAgentRolesRoute,
   AppSettingsApiTokensRoute: AppSettingsApiTokensRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsConnectionsRoute: AppSettingsConnectionsRoute,
   AppSettingsHarnessesRoute: AppSettingsHarnessesRoute,
   AppSettingsMcpServerRoute: AppSettingsMcpServerRoute,
   AppSettingsMcpsRoute: AppSettingsMcpsRoute,

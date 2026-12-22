@@ -44,6 +44,8 @@ export const PARKED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "wait",
   "thread_state",
   "note_decision",
+  // Only files a card a person accepts or dismisses; it notifies nobody.
+  "suggest_memory",
   "update_todos",
   "search_threads",
   "read_thread",
