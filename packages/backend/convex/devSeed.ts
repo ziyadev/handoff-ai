@@ -20,6 +20,7 @@ import { createManualThread } from "./threads";
 // is a loopback URL.
 //
 //   bunx convex run devSeed:rewriteLegacyDemo '{"organizationId":"…"}'
+//   bunx convex run devSeed:demoRepository '{"organizationId":"…","userId":"…","fullName":"octocat/Hello-World"}'
 //   bunx convex run devSeed:demoBacklog '{"organizationId":"…","userId":"…"}'
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -379,5 +380,70 @@ export const demoBacklog = internalMutation({
       created.push({ key, title: demo.title });
     }
     return { created, skipped };
+  },
+});
+
+const DEMO_INSTALLATION_ID = 1;
+const DEMO_REPO_ID_BASE = 1_000_000;
+
+/**
+ * A connected public repository without a GitHub App, so hand-offs can be
+ * tried locally. Clones are public and read-only; PRs need the real App.
+ */
+export const demoRepository = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    fullName: v.string(),
+    defaultBranch: v.optional(v.string()),
+  },
+  returns: v.id("repositories"),
+  handler: async (ctx, args) => {
+    assertLocal();
+    const [owner, name] = args.fullName.split("/");
+    if (!(owner && name)) {
+      throw new Error("fullName must be owner/name.");
+    }
+    const existing = await workspaceRepositories(ctx, args.organizationId);
+    const known = existing.find((repo) => repo.fullName === args.fullName);
+    if (known) {
+      return known._id;
+    }
+    const now = Date.now();
+    const base = { organizationId: args.organizationId, updatedAt: now };
+    const installation = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_organizationId_and_installationId", (q) =>
+        q
+          .eq("organizationId", args.organizationId)
+          .eq("installationId", DEMO_INSTALLATION_ID)
+      )
+      .first();
+    const installationId =
+      installation?._id ??
+      (await ctx.db.insert("githubInstallations", {
+        ...base,
+        installationId: DEMO_INSTALLATION_ID,
+        accountLogin: owner,
+        accountType: "User",
+        repositorySelection: "selected",
+        connectedBy: args.userId,
+        connectedAt: now,
+      }));
+    return await ctx.db.insert("repositories", {
+      ...base,
+      installationId,
+      githubRepoId: DEMO_REPO_ID_BASE + existing.length,
+      owner,
+      name,
+      fullName: args.fullName,
+      defaultBranch: args.defaultBranch ?? "main",
+      private: false,
+      htmlUrl: `https://github.com/${args.fullName}`,
+      cloneUrl: `https://github.com/${args.fullName}.git`,
+      addedBy: args.userId,
+      addedAt: now,
+      sandboxSize: "small",
+    });
   },
 });

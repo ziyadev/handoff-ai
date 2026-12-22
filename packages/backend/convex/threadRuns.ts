@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
+  env,
   internalAction,
   internalMutation,
   internalQuery,
@@ -17,6 +18,7 @@ import {
   createPullRequest,
   getBranchHead,
   getPullRequest,
+  githubAppConfig,
   installationToken,
   markPullRequestReady as markReadyOnGithub,
   requireGithubAppConfig,
@@ -134,15 +136,33 @@ type RolePermission = Doc<"agentRoles">["permission"];
  * (GIT_PERMISSIONS). Minted for the first turn and again for every
  * follow-up: installation tokens expire after an hour.
  */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Local dev only: a deployment vendors and other people can't reach. */
+const isLocalDeployment = (): boolean =>
+  URL.canParse(env.CONVEX_SITE_URL) &&
+  LOOPBACK_HOSTS.has(new URL(env.CONVEX_SITE_URL).hostname);
+
 const mintGitToken = async (git: {
   githubRepoId: number;
   installationId: number;
   permission: RolePermission;
-}): Promise<string> =>
-  await installationToken(requireGithubAppConfig(), git.installationId, {
-    repositoryIds: [git.githubRepoId],
-    permissions: GIT_PERMISSIONS[git.permission],
-  });
+}): Promise<string> => {
+  const config = githubAppConfig();
+  if (!config && isLocalDeployment()) {
+    // No GitHub App in local dev: the runtime treats "" as a public clone
+    // without push (devSeed:demoRepository, scripts/fake-worker.ts).
+    return "";
+  }
+  return await installationToken(
+    config ?? requireGithubAppConfig(),
+    git.installationId,
+    {
+      repositoryIds: [git.githubRepoId],
+      permissions: GIT_PERMISSIONS[git.permission],
+    }
+  );
+};
 
 // ---- startSessionRun ------------------------------------------------------------------
 
@@ -527,7 +547,7 @@ export const startSessionRun = internalAction({
       return null;
     }
     try {
-      const [gitToken, env] = await Promise.all([
+      const [gitToken, secretEnv] = await Promise.all([
         mintGitToken({
           installationId: target.repo.installationId,
           githubRepoId: target.repo.githubRepoId,
@@ -564,7 +584,7 @@ export const startSessionRun = internalAction({
         },
         snapshotKey: target.repo.snapshotKey,
         gitToken,
-        env: Object.fromEntries(env),
+        env: Object.fromEntries(secretEnv),
         prompt, // workerMcp: target.prompt + MCP line
         mcpServers: mcp.servers, // workerMcp
         permissionMode: target.workerPermissionMode,
