@@ -278,7 +278,12 @@ const MemberRow = ({
 
   return (
     <li className="group/member border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
-      <UserAvatar image={member.image} name={member.name} size={26} />
+      <UserAvatar
+        image={member.image}
+        name={member.name}
+        size={26}
+        userId={member.userId}
+      />
       <div className="min-w-0 flex-1">
         <div className="truncate text-base font-medium">
           {member.name || member.email}
@@ -370,6 +375,18 @@ const InviteRow = ({
     toast.success(`Cancelled the invitation for ${invitation.email}`);
   }, [invitation.email, invitation.id]);
   const expired = invitation.expiresAt <= Date.now();
+  const copyLink = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/invite/${invitation.id}`
+      );
+      toast.success(
+        `Invite link copied. It only works for ${invitation.email}`
+      );
+    } catch {
+      toast.error("Couldn't copy the link.");
+    }
+  }, [invitation.email, invitation.id]);
 
   return (
     <li className="border-divider flex min-h-[52px] flex-wrap items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
@@ -386,6 +403,11 @@ const InviteRow = ({
       {/* Below 640px the actions wrap under the email, aligned to its text. */}
       <div className="flex items-center gap-2 max-sm:basis-full max-sm:pl-9">
         <Badge variant="amber">{expired ? "Expired" : "Invited"}</Badge>
+        {expired ? null : (
+          <Button onClick={copyLink} size="sm" variant="secondary">
+            Copy link
+          </Button>
+        )}
         <Button
           disabled={pending !== null}
           onClick={resend}

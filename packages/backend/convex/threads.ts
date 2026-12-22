@@ -27,7 +27,7 @@ import type { Capability } from "./permissions";
 import { CAPABILITY_IDS, hasCapability } from "./permissions";
 import { setActingUser } from "./runAs";
 import schema from "./schema";
-import { findLead } from "./teamModel";
+import { findLead, orchestratorIconValidator } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
   requirePermissionModeSetter,
@@ -147,6 +147,10 @@ const listAgentValidator = v.object({
   kind: v.union(v.literal("orchestrator"), v.literal("worker")),
   status: agentStatusValidator,
   harnessId: v.optional(harnessIdValidator),
+  /** The thread's lead orchestrator. */
+  isLead: v.boolean(),
+  /** A specialist orchestrator's chosen face. */
+  icon: v.optional(orchestratorIconValidator),
 });
 
 const listRowValidator = v.object({
@@ -187,19 +191,36 @@ const humanValidator = v.object({
   isYou: v.boolean(),
 });
 
-const listAgents = async (ctx: QueryCtx, threadId: Id<"threads">) =>
-  (
-    await ctx.db
-      .query("threadAgents")
-      .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
-      .take(MAX_LIST_AGENTS)
-  ).map(({ key, name, kind, status, harnessId }) => ({
-    key,
-    name,
-    kind,
-    status,
-    harnessId,
-  }));
+const listAgents = async (
+  ctx: QueryCtx,
+  { _id: threadId, leadOrchestratorId }: Doc<"threads">
+) => {
+  const agents = await ctx.db
+    .query("threadAgents")
+    .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
+    .take(MAX_LIST_AGENTS);
+  return await Promise.all(
+    agents.map(
+      async ({ key, name, kind, status, harnessId, orchestratorId }) => {
+        const isOrchestrator = kind === "orchestrator";
+        const isLead = isOrchestrator && orchestratorId === leadOrchestratorId;
+        const specialist =
+          isOrchestrator && !isLead
+            ? await ctx.db.get("orchestrators", orchestratorId)
+            : null;
+        return {
+          key,
+          name,
+          kind,
+          status,
+          harnessId,
+          isLead,
+          icon: specialist?.icon,
+        };
+      }
+    )
+  );
+};
 
 /** Threads of the active workspace, most recently updated first (max 100). */
 export const list = query({
@@ -248,7 +269,7 @@ export const list = query({
         assigneeUserId: thread.assigneeUserId,
         createdAt: thread.createdAt,
         updatedAt: thread.updatedAt,
-        agents: await listAgents(ctx, thread._id),
+        agents: await listAgents(ctx, thread),
         involvesViewer:
           thread.createdBy === actor.userId ||
           (thread.humanUserIds ?? []).includes(actor.userId),
@@ -361,9 +382,19 @@ export const get = query({
       ctx,
       members.filter((member) => ids.has(member.userId))
     );
-    const { scheduledStartJobId: _job, ...visible } = thread;
+    const {
+      scheduledStartJobId: _job,
+      autoApprove: _rules,
+      ...visible
+    } = thread;
+    // Only the rules that count now: one whose giver lost the right is off.
+    const autoApprove = await activeAutoApprove(ctx, thread);
     return {
-      thread: { ...visible, key: threadKey(thread.number) },
+      thread: {
+        ...visible,
+        ...(autoApprove.length > 0 ? { autoApprove } : {}),
+        key: threadKey(thread.number),
+      },
       agents,
       humans: humans.map((member) => ({
         key: userKey(member.userId),
@@ -1414,8 +1445,8 @@ export const resolveApproval = mutation({
 });
 
 /**
- * Stops always allowing an action on the thread: the rule at `index` of
- * `autoApprove`, or all of them. Anyone who can write in the thread may, as
+ * Stops always allowing an action on the thread: the rule at `index` of the
+ * `autoApprove` that `get` returns (the rules in force), or all of them. Anyone who can write in the thread may, as
  * it only brings the question back.
  */
 export const revokeAutoApprove = mutation({
@@ -1424,9 +1455,10 @@ export const revokeAutoApprove = mutation({
   handler: async (ctx, { threadId, index }) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
-    const rules = thread.autoApprove ?? [];
     const removed =
-      index === undefined ? rules : rules.filter((_, at) => at === index);
+      index === undefined
+        ? (thread.autoApprove ?? [])
+        : (await activeAutoApprove(ctx, thread)).slice(index, index + 1);
     if (removed.length === 0) {
       if (index === undefined) {
         return null;

@@ -118,19 +118,19 @@ const Bar = ({ className, ratio }: { className: string; ratio: number }) => (
 const Participants = () => (
   <span className="mt-0.5 inline-flex shrink-0 items-center max-sm:hidden [&>*+*]:-ml-[5px]">
     <OrchestratorAvatar
-      className="shadow-[0_0_0_2px_var(--background)]"
+      className="[--face-ring:var(--background)]"
       isLead
       size={22}
     />
     <RoleAvatar
       badge={false}
-      className="shadow-[0_0_0_2px_var(--background)]"
+      className="[--face-ring:var(--background)]"
       role={ROLES.fixer}
       size={22}
     />
     <RoleAvatar
       badge={false}
-      className="shadow-[0_0_0_2px_var(--background)]"
+      className="[--face-ring:var(--background)]"
       role={ROLES.tester}
       size={22}
     />

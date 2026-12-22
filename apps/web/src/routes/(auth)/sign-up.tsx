@@ -8,6 +8,7 @@ import { TextField } from "#/components/auth/text-field.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import {
+  comesFromInvite,
   POST_SIGN_IN_PATH,
   redirectIfAuthenticated,
   sanitizeRedirect,
@@ -61,7 +62,11 @@ function SignUpPage() {
 
   return (
     <AuthLayout
-      description="Hand work to AI coding agents and see what every thread costs."
+      description={
+        comesFromInvite(search.redirect)
+          ? "Use the email your invite was sent to. You join the workspace next."
+          : "Hand work to AI coding agents and see what every thread costs."
+      }
       footer={
         <>
           Already have an account?{" "}

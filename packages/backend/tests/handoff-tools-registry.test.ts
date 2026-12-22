@@ -58,6 +58,7 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   attachments:
     "Uploading files the member then sends with their own thread messages.",
   avatars: "The signed-in user's own profile picture.",
+  workspaceLogo: "Looks up the workspace's own logo on the web.",
   preferences: "The signed-in user's own UI preferences.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
 };

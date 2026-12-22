@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
-import { colorFor } from "#/lib/threads.ts";
+import { colorFor } from "#/lib/person-color.ts";
 import { membersQuery } from "#/lib/workspace.ts";
 
 interface AssigneeAvatarProps {

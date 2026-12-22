@@ -15,10 +15,11 @@ import {
   SIGNAL_SOURCE_KINDS,
 } from "@handoff/backend/convex/signalModel";
 import { useQuery } from "@tanstack/react-query";
+import { useRouteContext } from "@tanstack/react-router";
 import type { OptimisticLocalStore } from "convex/browser";
 import { useAction, useMutation, usePaginatedQuery } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { formatDateTimeValue, formatDateValue } from "#/lib/format-date.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -185,14 +186,50 @@ export const formatAgo = (epoch: number, now = Date.now()): string => {
 export const formatDateTime = (epoch: number): string =>
   formatDateTimeValue(epoch);
 
-/** `Date.now()`, refreshed every minute so "4m ago" labels stay current. */
+// One clock for every "4m ago" label on the page, ticking only while one shows.
+let clock = Date.now();
+const clockListeners = new Set<() => void>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+
+const tickClock = () => {
+  clock = Date.now();
+  for (const listener of clockListeners) {
+    listener();
+  }
+};
+
+const subscribeToClock = (listener: () => void) => {
+  if (clockListeners.size === 0) {
+    clock = Date.now();
+    clockTimer = setInterval(tickClock, MINUTE);
+  }
+  clockListeners.add(listener);
+  return () => {
+    clockListeners.delete(listener);
+    if (clockListeners.size === 0) {
+      clearInterval(clockTimer);
+    }
+  };
+};
+
+const readClock = () => {
+  // Stopped while nothing showed a time: catch up before the first render.
+  if (clockListeners.size === 0 && Date.now() - clock >= MINUTE) {
+    clock = Date.now();
+  }
+  return clock;
+};
+
+/**
+ * `Date.now()`, refreshed every minute so "4m ago" labels stay current. Server
+ * HTML and hydration both use the time the page was rendered, so they agree.
+ */
 export const useNow = (): number => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), MINUTE);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
+  const renderedAt = useRouteContext({
+    from: "__root__",
+    select: (context) => context.renderedAt,
+  });
+  return useSyncExternalStore(subscribeToClock, readClock, () => renderedAt);
 };
 
 const numberFormat = new Intl.NumberFormat("en-US");

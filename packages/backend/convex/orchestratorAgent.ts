@@ -51,6 +51,7 @@ import {
   parkedToolset,
   postParkedReply,
 } from "./orchestratorParked";
+import { textInsteadOfToolCall } from "./orchestratorPlainText";
 import { buildPlanningTools } from "./orchestratorPlanning";
 import type { TurnEvent } from "./orchestratorPrompt";
 import {
@@ -515,7 +516,9 @@ const finishWithText = async (
  */
 const postBlockedFallback = async (ctx: ActionCtx, scope: ToolScope) => {
   const { turn } = scope;
-  if (!turn.lastRefusal || turn.posted > 0 || turn.reportId) {
+  // An approval card speaks for itself: the turn isn't silent.
+  const spoke = turn.posted > 0 || turn.reportId || turn.approvalRequested;
+  if (!turn.lastRefusal || spoke) {
     return;
   }
   await ctx.runMutation(internal.orchestratorContext.postBlockedStatus, {
@@ -898,8 +901,11 @@ const runTurn = async (
       });
     },
   });
-  const showStep = (phase: "thinking" | "tool", line: string) =>
-    visible ? live.report(phase, line) : Promise.resolve();
+  const showStep = (phase: "thinking" | "tool", line: string) => {
+    if (visible) {
+      live.report(phase, line);
+    }
+  };
   // The reply streaming in (orchestratorLive.ts createDraftCapture), written
   // to the agent's live row so people watch it being written.
   const drafts = createDraftReporter({
@@ -913,7 +919,7 @@ const runTurn = async (
   });
   const clock = createTurnClock({
     onIdle: () => {
-      showStep("thinking", LIVE_IDLE_LABEL).catch(() => undefined);
+      showStep("thinking", LIVE_IDLE_LABEL);
     },
   });
   const scope: ToolScope = {
@@ -924,7 +930,9 @@ const runTurn = async (
       if (!(visible || QUIET_TOOLS.has(name))) {
         visible = true;
       }
-      return visible ? live.tool(name, input) : Promise.resolve();
+      if (visible) {
+        live.tool(name, input);
+      }
     },
     turn: args.turn,
     beforePost: () => drafts.seal(),
@@ -944,7 +952,7 @@ const runTurn = async (
     report: (text: string) => {
       clock.step();
       visible = true;
-      return live.report("tool", text);
+      live.report("tool", text);
     },
   };
   const requestedBy = lastRequester(events);
@@ -987,7 +995,7 @@ const runTurn = async (
     canShow: () => scope.turn.posted === 0 && !scope.turn.reportId,
     onWriting: () => {
       visible = true;
-      live.tool("post_message", {}).catch(() => undefined);
+      live.tool("post_message", {});
     },
   });
   try {
@@ -995,6 +1003,7 @@ const runTurn = async (
       // Streamed so the reply can be shown as it's written; the stream's own
       // errors (an error part, an abort) are rethrown like generateText's.
       let streamError: { error: unknown } | undefined;
+      const stepsBefore = doneSteps.length;
       const result = await agent.streamText(
         ctx,
         { threadId: agentThreadId },
@@ -1034,10 +1043,10 @@ const runTurn = async (
           // A refused wait (nothing would wake it) doesn't end the turn.
           stopWhen: [() => scope.turn.waited, isStepCount(MAX_STEPS)],
           abortSignal: clock.signal,
-          onStepFinish: async (step) => {
+          onStepFinish: (step) => {
             doneSteps.push(step);
             clock.step();
-            await showStep("thinking", LIVE_THINKING_LABEL);
+            showStep("thinking", LIVE_THINKING_LABEL);
           },
           onChunk: ({ chunk }) => {
             captureDraft(chunk);
@@ -1055,6 +1064,11 @@ const runTurn = async (
         throw clock.signal.reason;
       }
       if (streamError) {
+        const written = textInsteadOfToolCall(streamError.error);
+        if (written !== null) {
+          await drafts.flush();
+          return { steps: doneSteps.slice(stepsBefore), text: written };
+        }
         modelFailed = true;
         throw streamError.error;
       }
@@ -1063,10 +1077,8 @@ const runTurn = async (
       await drafts.flush();
       return { steps, text };
     };
-    const [opening] = await Promise.all([
-      firstPrompt,
-      showStep("thinking", LIVE_START_LABEL),
-    ]);
+    showStep("thinking", LIVE_START_LABEL);
+    const opening = await firstPrompt;
     const first = await generate(opening);
     const steps = [...first.steps];
     let { text } = first;
@@ -1119,7 +1131,7 @@ const runTurn = async (
       history,
       failed: !finished,
     });
-    await live.settle();
+    await live.stop();
     await ctx.runMutation(internal.threadOps.setLive, {
       threadId,
       agentKey: setup.specialistKey,

@@ -98,9 +98,10 @@ describe("live reporter", () => {
   test("numbers steps and keeps writes 1000 ms apart, in order", async () => {
     const { live, sleeps, state, writes } = fakeClock();
     live.report("thinking", "Reading the thread");
-    await live.tool("delegate", { role: "fixer" });
+    live.tool("delegate", { role: "fixer" });
+    await live.settle();
     state.clock += 500;
-    await live.tool("post_message", {});
+    live.tool("post_message", {});
     await live.settle();
     expect(writes.map((write) => [write.step, write.label])).toEqual([
       [1, "Reading the thread"],
@@ -117,12 +118,29 @@ describe("live reporter", () => {
     live.report("thinking", "Reading the thread");
     live.tool("delegate", { role: "fixer" });
     live.tool("link", { url: "https://sentry.io/issues/1" });
-    await live.tool("post_message", {});
+    live.tool("post_message", {});
     await live.settle();
     expect(writes.map((write) => [write.step, write.label])).toEqual([
       [1, "Reading the thread"],
       [4, "Writing a message"],
     ]);
+  });
+
+  test("stopping doesn't wait for the throttle and writes nothing more", async () => {
+    const writes: string[] = [];
+    const live = createLiveReporter({
+      // The throttle never elapses: a turn must be able to end anyway.
+      sleep: () => new Promise<void>(() => undefined),
+      write: ({ label }) => {
+        writes.push(label);
+        return Promise.resolve();
+      },
+    });
+    live.report("thinking", "Reading the thread");
+    live.tool("post_message", {});
+    await live.stop();
+    live.report("thinking", "Thinking");
+    expect(writes).toEqual(["Reading the thread"]);
   });
 });
 

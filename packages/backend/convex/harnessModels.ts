@@ -37,7 +37,7 @@ const model = (
 const harnessDefault = (provider: string): HarnessModel => ({
   provider,
   id: HARNESS_DEFAULT_MODEL,
-  name: "Harness default",
+  name: "Default model",
 });
 
 export const HARNESS_MODELS: Record<LiveHarnessId, readonly HarnessModel[]> = {
@@ -121,7 +121,7 @@ export const cliModelFor = (
   modelId: string
 ): string | undefined => findModel(harnessId, modelId)?.cli;
 
-/** Display name of a model on a harness ("Claude Sonnet 5.5", "Harness default"). */
+/** Display name of a model on a harness ("Claude Sonnet 5.5", "Default model"). */
 export const harnessModelLabel = (harnessId: string, modelId: string): string =>
   findModel(harnessId, modelId)?.name ?? modelId;
 

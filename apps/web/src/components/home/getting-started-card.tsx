@@ -80,7 +80,7 @@ export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
           }
           allowed={canConnectAgent}
           done={agentDone}
-          hint="Claude, Copilot, Cursor or OpenCode does the work, on your plan"
+          hint="Claude, Cursor or GitHub Copilot does the work, on your plan"
           title="Connect a coding agent"
         />
         <StepRow

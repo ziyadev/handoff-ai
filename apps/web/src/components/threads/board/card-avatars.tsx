@@ -3,8 +3,8 @@ import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avata
 import type { BoardCard } from "#/components/threads/board/board-model.ts";
 
 // The assignee slot of a board card (DESIGN.md 5.7 Handoff extension): the
-// lead orchestrator, then the workers on the thread as role tiles (each
-// role's own icon and colour), overlapping, max 3 then +N.
+// lead orchestrator, then the workers on the thread as role faces (each
+// role's own shape and colour), overlapping, max 3 then +N.
 
 const AVATAR_PX = 20;
 const MAX_WORKERS = 3;
@@ -12,11 +12,11 @@ const LEAD_ICON = "logo";
 
 type CardAgent = BoardCard["agents"][number];
 
-/** A worker's role tile: the role's stored look, else derived from its name. */
+/** A worker's face: the role's stored look, else derived from its name. */
 export const CardWorkerAvatar = ({ agent }: { agent: CardAgent }) => (
   <RoleAvatar
     badge={false}
-    className="shadow-[0_0_0_1.5px_var(--card)]"
+    className="[--face-ring:var(--card)]"
     role={{
       color: agent.roleColor,
       harnessId: agent.harnessId,
@@ -48,7 +48,7 @@ export const CardAvatars = ({ card }: { card: BoardCard }) => {
       <span className="sr-only">{label}</span>
       {card.lead ? (
         <OrchestratorAvatar
-          className="shadow-[0_0_0_1.5px_var(--card)]"
+          className="z-1 [--face-ring:var(--card)]"
           icon={card.lead.icon}
           isLead={card.lead.icon === LEAD_ICON}
           size={AVATAR_PX}

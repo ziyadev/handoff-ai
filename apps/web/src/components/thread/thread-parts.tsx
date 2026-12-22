@@ -249,14 +249,17 @@ export const AvatarWithPip = ({
   </span>
 );
 
-/** Humans are round, agents are rounded squares (DESIGN.md 5.11). */
+/** People are round photos or gradients, agents are faces. */
 export const ParticipantAvatar = ({
   participant,
+  showState = false,
   size = 22,
   className,
 }: {
   className?: string;
   participant: Participant | undefined;
+  /** Let an agent's face show what it is doing (live lists, not history). */
+  showState?: boolean;
   size?: number;
 }) => {
   const viewer = useViewer();
@@ -275,6 +278,7 @@ export const ParticipantAvatar = ({
       />
     );
   }
+  const state = showState ? participant.status : undefined;
   if (participant.kind === "orchestrator" || !participant.harness) {
     const lead = participant.kind === "orchestrator" && participant.isLead;
     return (
@@ -284,6 +288,7 @@ export const ParticipantAvatar = ({
         icon={participant.icon ?? "shield"}
         isLead={lead === true}
         size={size}
+        state={state}
       />
     );
   }
@@ -295,6 +300,7 @@ export const ParticipantAvatar = ({
       roleId={participant.roleId}
       roleLabel={participant.role}
       size={size}
+      state={state}
     />
   );
 };
@@ -356,6 +362,13 @@ const withMentions = (
   return parts;
 };
 
+const MARKDOWN_BOLD = /(?<mark>\*\*|__)(?<text>\S(?:.*?\S)?)\k<mark>/gu;
+const MARKDOWN_LINK = /\[(?<text>[^\]]+)\]\([^)\s]+\)/gu;
+
+/** One-line text shows no formatting, so its markers go too. */
+const withoutMarkdown = (text: string): string =>
+  text.replace(MARKDOWN_BOLD, "$<text>").replace(MARKDOWN_LINK, "$<text>");
+
 /** `@handle` tokens render as DESIGN.md 5.9 mentions, `code` as inline mono. */
 export const MessageBody = ({ body }: { body: string }) => {
   const viewer = useViewer();
@@ -376,7 +389,7 @@ export const MessageBody = ({ body }: { body: string }) => {
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: segments of a static string never reorder
           <Fragment key={index}>
-            {withMentions(segment, String(index), known)}
+            {withMentions(withoutMarkdown(segment), String(index), known)}
           </Fragment>
         )
       )}

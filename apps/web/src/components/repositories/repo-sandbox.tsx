@@ -52,7 +52,7 @@ const runLabel: Record<PrepRun["status"], string> = {
 
 const stateSummary: Record<RepoSetup["state"], string> = {
   "needs-setup":
-    "No sandbox yet. Preparing clones the repository, runs the install command with its secrets and saves a snapshot agent runs start from.",
+    "Optional. Agents can work without it; preparing installs dependencies once and saves a snapshot, so runs start faster.",
   building: "Preparing the sandbox from the saved setup.",
   ready: "Agent runs start from this snapshot.",
   outdated:

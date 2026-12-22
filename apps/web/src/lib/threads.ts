@@ -14,13 +14,13 @@ import {
   formatTimeValue,
 } from "#/lib/format-date.ts";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
+import { colorFor } from "#/lib/person-color.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
 import type {
   Activity,
   AgentParticipant,
   HumanParticipant,
   LiveState,
-  ParticipantColor,
   SessionItem,
   SignalCardSource,
   ThreadLink,
@@ -256,26 +256,6 @@ export const providerIconId = (provider: string) =>
   provider.toLowerCase().replace(/[^a-z0-9-]/gu, "");
 
 // ---- Participants -----------------------------------------------------------------------------
-
-const HUMAN_COLORS: readonly ParticipantColor[] = [
-  "indigo",
-  "teal",
-  "violet",
-  "rose",
-  "amber",
-  "green",
-  "blue",
-  "orange",
-];
-
-/** A stable entity colour for a person id. */
-export const colorFor = (id: string): ParticipantColor => {
-  let hash = 0;
-  for (const char of id) {
-    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 2_147_483_647;
-  }
-  return HUMAN_COLORS[hash % HUMAN_COLORS.length] ?? "indigo";
-};
 
 /** Maps backend participant keys to UI ids: the viewer's key becomes `YOU_ID`. */
 export const participantIdMapper =
@@ -662,8 +642,7 @@ export const NO_REPO = "No repository";
 
 /** List agents carry less than thread agents: enough for the avatar stack. */
 const toListAgent = (
-  agent: ThreadListRow["agents"][number],
-  index: number
+  agent: ThreadListRow["agents"][number]
 ): AgentParticipant => ({
   id: agent.key,
   handle: agent.key,
@@ -671,9 +650,8 @@ const toListAgent = (
   kind: agent.kind,
   status: agent.status,
   harness: agent.harnessId ? harnessName(agent.harnessId) : undefined,
-  // The list doesn't say which orchestrator leads; the lead joins first.
-  isLead: agent.kind === "orchestrator" && index === 0,
-  icon: agent.kind === "orchestrator" && index > 0 ? "shield" : undefined,
+  isLead: agent.isLead,
+  icon: agent.icon,
   orchestratorId: agent.key,
   role: agent.kind === "orchestrator" ? "Orchestrator" : "Worker",
   cost: 0,

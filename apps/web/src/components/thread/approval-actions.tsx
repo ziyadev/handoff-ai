@@ -89,7 +89,7 @@ export const ApprovalActions = ({
         note
       ) : (
         <span className="text-fg-3 text-xs">
-          Needs someone with the {change?.capability} permission to approve
+          Your role can't approve this. An admin can.
         </span>
       )}
     </div>

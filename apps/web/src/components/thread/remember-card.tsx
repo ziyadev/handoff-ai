@@ -50,7 +50,9 @@ export const RememberCard = ({
                 <Icon icon={Tick02Icon} />
                 Remember
               </Button>
-            ) : null}
+            ) : (
+              <span className="text-fg-3 text-xs">An admin can save it.</span>
+            )}
             {canDismiss ? (
               <Button onClick={dismiss} size="sm" variant="ghost">
                 Dismiss

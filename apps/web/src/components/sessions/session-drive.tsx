@@ -103,7 +103,12 @@ export const DriveComposer = ({
       textareaRef={textareaRef}
       tray={
         <>
-          <UserAvatar image={viewer.image} name={viewer.name} size={16} />
+          <UserAvatar
+            image={viewer.image}
+            name={viewer.name}
+            size={16}
+            userId={viewer.id}
+          />
           <span className="min-w-0 flex-1 truncate" role="status">
             <span className="text-fg-2 font-medium">
               {viewer.firstName} is driving

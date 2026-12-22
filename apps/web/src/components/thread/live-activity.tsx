@@ -245,7 +245,7 @@ const TypingRow = ({
   const mode = orbModeFor(live);
   return (
     <div className="flex h-8 items-center gap-2.5">
-      <AgentOrb mode={mode} name={agent.name} />
+      <AgentOrb agent={agent} mode={mode} />
       <span className="text-sm font-semibold">{agent.name}</span>
       <span className="text-fg-2 min-w-0 truncate text-sm">
         {ORB_MODE_LABELS[mode]}

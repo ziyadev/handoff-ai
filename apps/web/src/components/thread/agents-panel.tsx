@@ -241,6 +241,7 @@ const DriverBadge = ({ viewer }: { viewer: Viewer }) => (
     image={viewer.image}
     name={viewer.name}
     size={14}
+    userId={viewer.id}
   />
 );
 
@@ -644,7 +645,7 @@ const AgentRow = ({
           ) : null}
           <span className="relative row-span-3 mt-[3px] self-start">
             <AvatarWithPip tone={display.tone}>
-              <ParticipantAvatar participant={agent} size={26} />
+              <ParticipantAvatar participant={agent} showState size={26} />
             </AvatarWithPip>
             {driving ? <DriverBadge viewer={viewer} /> : null}
           </span>
@@ -763,7 +764,7 @@ const WorkersDisclosure = ({
         <span className="flex items-center -space-x-1">
           {workers.slice(0, MAX_STACKED).map((worker) => (
             <ParticipantAvatar
-              className="shadow-[0_0_0_1.5px_var(--pip-ring,var(--background))]"
+              className="[--face-ring:var(--pip-ring,var(--background))]"
               key={worker.id}
               participant={worker}
               size={14}
@@ -1148,7 +1149,7 @@ const RailAgent = ({
           >
             <span className="relative">
               <AvatarWithPip tone={display.tone}>
-                <ParticipantAvatar participant={agent} size={26} />
+                <ParticipantAvatar participant={agent} showState size={26} />
               </AvatarWithPip>
               {driving ? <DriverBadge viewer={viewer} /> : null}
             </span>

@@ -181,6 +181,13 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 10,
   },
+  // Profile photos and workspace logos looked up on the web, per user.
+  pictureLookup: {
+    kind: "token bucket",
+    rate: 6,
+    period: MINUTE,
+    capacity: 6,
+  },
   // Global ceiling across all auth emails (protects the Resend quota).
   authEmailGlobal: {
     kind: "token bucket",

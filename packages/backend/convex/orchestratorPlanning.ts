@@ -82,11 +82,7 @@ const runPlanning = async (
   note: (result: Record<string, unknown>) => string | null
 ): Promise<PlanningResult> => {
   options.turn.toolCalls.push(name);
-  try {
-    await options.report(`Planning · ${name}`);
-  } catch {
-    // Live progress is best effort.
-  }
+  options.report(`Planning · ${name}`);
   try {
     const result = await call();
     const line = note(result);

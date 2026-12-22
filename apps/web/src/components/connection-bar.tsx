@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 
-/** How long the app may wait for Convex before it says so. */
+/** How long the first connection may take before the app says so. */
 const STALL_MS = 15_000;
+/** A connection that was up and dropped: long enough to hide a short blip. */
+const DROPPED_MS = 4000;
 
 const reload = () => {
   window.location.reload();
@@ -32,25 +34,37 @@ const useSocketConnected = () => {
  * DESIGN.md 5.18 offline bar. Every page under the signed-in layout needs an
  * open, authenticated Convex connection for its data; when that hasn't
  * happened for 15s (socket down, or the auth token couldn't be fetched) the
- * skeletons would otherwise spin forever, so say so and offer a retry.
+ * skeletons would otherwise spin forever, so say so and offer a retry. Once it
+ * has worked, a drop shows sooner: sent messages wait for the connection.
  */
 export const ConnectionBar = () => {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const isWebSocketConnected = useSocketConnected();
   const healthy = isWebSocketConnected && isAuthenticated && !isLoading;
   const [stalled, setStalled] = useState(false);
+  const [wasHealthy, setWasHealthy] = useState(false);
 
   useEffect(() => {
     if (healthy) {
       setStalled(false);
+      setWasHealthy(true);
       return;
     }
-    const timer = window.setTimeout(() => setStalled(true), STALL_MS);
+    const timer = window.setTimeout(
+      () => setStalled(true),
+      wasHealthy ? DROPPED_MS : STALL_MS
+    );
     return () => window.clearTimeout(timer);
-  }, [healthy]);
+  }, [healthy, wasHealthy]);
 
   if (!stalled) {
     return null;
+  }
+  let message = "Still signing you in to live data…";
+  if (!isWebSocketConnected) {
+    message = wasHealthy
+      ? "Connection lost. Reconnecting… Messages you send go out once it's back."
+      : "Still connecting…";
   }
   return (
     <div
@@ -62,11 +76,7 @@ export const ConnectionBar = () => {
         className="text-amber size-3.5 shrink-0"
         icon={Alert02Icon}
       />
-      <span className="min-w-0 flex-1">
-        {isWebSocketConnected
-          ? "Still signing you in to live data…"
-          : "Still connecting…"}
-      </span>
+      <span className="min-w-0 flex-1">{message}</span>
       <Button onClick={reload} size="xs" variant="secondary">
         Retry
       </Button>

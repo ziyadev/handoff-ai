@@ -8,7 +8,7 @@ describe("resolveRunModel precedence", () => {
     ).toBe("claude-opus-5-5");
   });
 
-  test("Harness default falls back to the connection's default model", () => {
+  test("Default model falls back to the connection's default model", () => {
     expect(resolveRunModel("claude-code", "default", "claude-haiku-5-5")).toBe(
       "claude-haiku-5-5"
     );

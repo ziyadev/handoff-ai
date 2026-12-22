@@ -114,7 +114,7 @@ const buildStats = (stats: SignalStats | undefined): Stat[] => {
       icon: HourglassIcon,
       label: "Waiting to dispatch",
       value: countText(stats.pendingDispatch, stats.capped),
-      hint: "For the orchestrator runtime",
+      hint: "Handoff picks these up next",
     },
     {
       icon: ConnectIcon,

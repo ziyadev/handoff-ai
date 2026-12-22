@@ -24,19 +24,19 @@ const PlanChip = () => (
 const Team = () => (
   <span className="inline-flex items-center [&>*+*]:-ml-[5px]">
     <OrchestratorAvatar
-      className="shadow-[0_0_0_1.5px_var(--card)]"
+      className="[--face-ring:var(--card)]"
       isLead
       size={20}
     />
     <RoleAvatar
       badge={false}
-      className="shadow-[0_0_0_1.5px_var(--card)]"
+      className="[--face-ring:var(--card)]"
       role={ROLES.fixer}
       size={20}
     />
     <RoleAvatar
       badge={false}
-      className="shadow-[0_0_0_1.5px_var(--card)]"
+      className="[--face-ring:var(--card)]"
       role={ROLES.tester}
       size={20}
     />

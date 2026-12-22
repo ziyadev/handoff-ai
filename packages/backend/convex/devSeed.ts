@@ -1,9 +1,14 @@
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { env, internalMutation } from "./_generated/server";
+import { env, internalMutation, internalQuery } from "./_generated/server";
+import { clearAgentLive, writeAgentDraft, writeAgentLive } from "./agentLive";
+import { longReply, seededActivity } from "./longThreadSeed";
 import {
+  findAgent,
+  insertActivity,
   pickRepository,
+  threadAgents,
   workspaceMembers,
   workspaceRepositories,
 } from "./threadCore";
@@ -22,6 +27,10 @@ import { createManualThread } from "./threads";
 //   bunx convex run devSeed:rewriteLegacyDemo '{"organizationId":"…"}'
 //   bunx convex run devSeed:demoRepository '{"organizationId":"…","userId":"…","fullName":"octocat/Hello-World"}'
 //   bunx convex run devSeed:demoBacklog '{"organizationId":"…","userId":"…"}'
+//
+// For the chat's perf runs (apps/web/scripts/perf-chat.ts): a thread with
+// `items` timeline entries, scripted live rows, and one pending approval.
+//   bunx convex run devSeed:longThread '{"organizationId":"…","userId":"…","items":500}'
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const EXISTING_SCAN_LIMIT = 2000;
@@ -444,6 +453,187 @@ export const demoRepository = internalMutation({
       addedBy: args.userId,
       addedAt: now,
       sandboxSize: "small",
+    });
+  },
+});
+
+const MAX_SEED_ITEMS = 2000;
+const SEED_ITEM_GAP_MS = 60_000;
+const SEED_WORKER = "fixer";
+
+/** A thread in progress with `items` varied entries; nobody is woken. */
+export const longThread = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    items: v.number(),
+  },
+  returns: v.object({
+    key: v.string(),
+    leadKey: v.string(),
+    threadId: v.id("threads"),
+  }),
+  handler: async (ctx, args) => {
+    assertLocal();
+    const items = Math.min(args.items, MAX_SEED_ITEMS);
+    const { key, threadId } = await createManualThread(
+      ctx,
+      { organizationId: args.organizationId, userId: args.userId },
+      {
+        title: `Checkout ignores valid discount codes (${items} entries)`,
+        brief: "Checkout does nothing when a discount code is applied.",
+        status: "backlog",
+      }
+    );
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      throw new Error("The thread was not created.");
+    }
+    await ctx.db.patch("threads", threadId, { status: "progress" });
+    const lead = await ctx.db
+      .query("threadAgents")
+      .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
+      .first();
+    if (!lead) {
+      throw new Error("The thread has no lead.");
+    }
+    await ctx.db.insert("threadAgents", {
+      threadId,
+      organizationId: args.organizationId,
+      key: SEED_WORKER,
+      kind: "worker",
+      orchestratorId: lead.orchestratorId,
+      harnessId: "claude-code",
+      modelId: "claude-sonnet-5-5",
+      name: "Fixer",
+      roleLabel: "Fixer",
+      status: "done",
+      costUsd: 0,
+      delegatedByKey: lead.key,
+    });
+    const keys = {
+      human: `user:${args.userId}`,
+      lead: lead.key,
+      worker: SEED_WORKER,
+    };
+    const start = Date.now() - items * SEED_ITEM_GAP_MS;
+    for (let index = 0; index < items; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: inserted in timeline order
+      await ctx.db.insert("threadActivities", {
+        ...seededActivity(index, keys),
+        threadId,
+        organizationId: args.organizationId,
+        at: start + index * SEED_ITEM_GAP_MS,
+      } as Doc<"threadActivities">);
+    }
+    return { key, leadKey: lead.key, threadId };
+  },
+});
+
+/** The markdown the perf runs stream (about `words` words). */
+export const replyText = internalQuery({
+  args: { words: v.number() },
+  returns: v.string(),
+  handler: (_ctx, { words }) => longReply(words),
+});
+
+/**
+ * What a turn writes while it runs, without a model: `agents` orchestrators
+ * at a step, a reply so far (`draft`), and with `post` the finished message.
+ * No text and no step ends every turn.
+ */
+export const live = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    agents: v.optional(v.number()),
+    draft: v.optional(v.string()),
+    label: v.optional(v.string()),
+    phase: v.optional(
+      v.union(v.literal("thinking"), v.literal("tool"), v.literal("writing"))
+    ),
+    post: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertLocal();
+    const thread = await ctx.db.get("threads", args.threadId);
+    const lead = thread
+      ? (await threadAgents(ctx, thread._id)).find(
+          (agent) => agent.kind === "orchestrator"
+        )
+      : undefined;
+    if (!(thread && lead)) {
+      throw new Error("No such thread.");
+    }
+    const now = Date.now();
+    const step = {
+      at: now,
+      label: args.label ?? "Thinking",
+      phase: args.phase ?? "thinking",
+      step: 0,
+    } as const;
+    const { _creationTime: _time, _id: _leadId, ...fields } = lead;
+    const busy = args.post === undefined && (args.draft ?? args.label);
+    for (let index = 0; index < (args.agents ?? 1); index += 1) {
+      const key = index === 0 ? lead.key : `helper-${index}`;
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of agents
+      const known = await findAgent(ctx, thread._id, key);
+      const id =
+        known?._id ??
+        (await ctx.db.insert("threadAgents", {
+          ...fields,
+          key,
+          name: `Helper ${index}`,
+        }));
+      const status = busy ? ("working" as const) : ("done" as const);
+      if (known?.status !== status) {
+        await ctx.db.patch("threadAgents", id, {
+          status,
+          activity: busy ? "Thinking" : undefined,
+        });
+      }
+      if (!busy) {
+        await clearAgentLive(ctx, thread._id, key);
+      } else if (args.draft === undefined) {
+        await writeAgentLive(ctx, thread, key, step);
+      } else {
+        await writeAgentDraft(ctx, thread, key, args.draft, step);
+      }
+    }
+    if (args.post !== undefined) {
+      await insertActivity(ctx, thread, {
+        type: "message",
+        authorKey: lead.key,
+        authorId: lead.key,
+        body: args.post,
+      });
+    }
+    return null;
+  },
+});
+
+/** One pending approval from the lead. */
+export const ask = internalMutation({
+  args: { threadId: v.id("threads"), question: v.string() },
+  returns: v.id("threadActivities"),
+  handler: async (ctx, { threadId, question }) => {
+    assertLocal();
+    const thread = await ctx.db.get("threads", threadId);
+    const lead = thread
+      ? (await threadAgents(ctx, thread._id)).find(
+          (agent) => agent.kind === "orchestrator"
+        )
+      : undefined;
+    if (!(thread && lead)) {
+      throw new Error("No such thread.");
+    }
+    return await insertActivity(ctx, thread, {
+      type: "approval",
+      authorKey: lead.key,
+      authorId: lead.key,
+      question,
+      detail: "Two files changed, tests pass on the branch.",
+      state: "pending",
     });
   },
 });

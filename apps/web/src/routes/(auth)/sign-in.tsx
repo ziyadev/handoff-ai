@@ -8,6 +8,7 @@ import { TextField } from "#/components/auth/text-field.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import {
+  comesFromInvite,
   POST_SIGN_IN_PATH,
   redirectIfAuthenticated,
   sanitizeRedirect,
@@ -67,7 +68,11 @@ function SignInPage() {
 
   return (
     <AuthLayout
-      description="Welcome back. Sign in to your workspace."
+      description={
+        comesFromInvite(search.redirect)
+          ? "You're invited to a workspace. Sign in with the email the invite was sent to, or create an account."
+          : "Welcome back. Sign in to your workspace."
+      }
       footer={
         <>
           New to Handoff?{" "}

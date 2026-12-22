@@ -32,7 +32,7 @@ const DETAILS: Detail[] = [
   },
   {
     icon: ChipIcon,
-    title: "Your harnesses",
+    title: "Your coding agents",
     body: `Connect ${harnessList("or")} once. Each agent role picks the one it runs on.`,
   },
   {

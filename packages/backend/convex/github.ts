@@ -559,6 +559,14 @@ export const findUserInstallation = async (
   return null;
 };
 
+/** Avatar of the person behind a user token, or null when GitHub won't say. */
+export const fetchTokenUserAvatar = async (
+  userToken: string
+): Promise<string | null> => {
+  const body = await githubFetch("/user", userToken).catch(() => null);
+  return (isRecord(body) ? str(body.avatar_url) : undefined) ?? null;
+};
+
 /** Best-effort revoke of the one-off user token (we only needed it to verify access). */
 export const revokeUserToken = async (
   config: GithubAppConfig,

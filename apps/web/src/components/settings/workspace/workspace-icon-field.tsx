@@ -1,7 +1,7 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { ImageUpload01Icon } from "@hugeicons/core-free-icons";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import type { ChangeEvent } from "react";
 import { useCallback, useRef, useState } from "react";
@@ -32,7 +32,7 @@ interface WorkspaceIconFieldProps {
 
 /**
  * Workspace icon: uploads to Convex file storage (api.workspaces.saveIcon,
- * same flow as the profile picture). The letter tile shows without one.
+ * same flow as the profile picture). A generated mark shows without one.
  */
 export const WorkspaceIconField = ({
   id,
@@ -41,10 +41,14 @@ export const WorkspaceIconField = ({
   canEdit,
 }: WorkspaceIconFieldProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [pending, setPending] = useState<"upload" | "remove" | null>(null);
+  const [pending, setPending] = useState<"find" | "upload" | "remove" | null>(
+    null
+  );
   const generateUploadUrl = useMutation(api.workspaces.generateIconUploadUrl);
   const saveIcon = useMutation(api.workspaces.saveIcon);
   const removeIcon = useMutation(api.workspaces.removeIcon);
+
+  const findLogo = useAction(api.workspaceLogo.find);
 
   const openPicker = useCallback(() => inputRef.current?.click(), []);
 
@@ -69,7 +73,7 @@ export const WorkspaceIconField = ({
           storageId: Id<"_storage">;
         };
         await saveIcon({ storageId });
-        toast.success("Workspace icon updated");
+        toast.success("Workspace logo updated");
       } catch (error) {
         toast.error(errorText(error));
       } finally {
@@ -91,11 +95,26 @@ export const WorkspaceIconField = ({
     [upload]
   );
 
+  const handleFind = useCallback(async () => {
+    setPending("find");
+    try {
+      if (await findLogo()) {
+        toast.success("Workspace logo found");
+      } else {
+        toast("No logo found. Upload one instead.");
+      }
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setPending(null);
+    }
+  }, [findLogo]);
+
   const handleRemove = useCallback(async () => {
     setPending("remove");
     try {
       await removeIcon();
-      toast.success("Workspace icon removed");
+      toast.success("Workspace logo removed");
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -107,7 +126,7 @@ export const WorkspaceIconField = ({
     <div className="mt-4 flex items-center gap-4">
       <WorkspaceIcon id={id} logo={logo} name={name} size={52} />
       <div className="flex flex-col gap-2">
-        <div className="text-sm font-medium">Workspace icon</div>
+        <div className="text-sm font-medium">Workspace logo</div>
         {canEdit ? (
           <div className="flex items-center gap-1.5">
             <SubmitButton
@@ -121,7 +140,7 @@ export const WorkspaceIconField = ({
             >
               <span className="inline-flex items-center gap-1.5">
                 <Icon className="size-3.5" icon={ImageUpload01Icon} />
-                {logo ? "Change icon" : "Upload icon"}
+                {logo ? "Change logo" : "Upload logo"}
               </span>
             </SubmitButton>
             {logo ? (
@@ -134,19 +153,29 @@ export const WorkspaceIconField = ({
               >
                 {pending === "remove" ? "Removing…" : "Remove"}
               </Button>
-            ) : null}
+            ) : (
+              <Button
+                disabled={pending !== null}
+                onClick={handleFind}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                {pending === "find" ? "Looking…" : "Find logo"}
+              </Button>
+            )}
           </div>
         ) : null}
         <p className="text-fg-3 text-xs">
           {canEdit
-            ? "PNG, JPEG, WebP or GIF, up to 2 MB. Shown in the workspace switcher."
+            ? "PNG, JPEG, WebP or GIF, up to 2 MB. Find logo looks at your GitHub organization, then your company's website."
             : "Only members who can edit workspace settings can change it."}
         </p>
       </div>
       {canEdit ? (
         <input
           accept={ALLOWED_TYPES.join(",")}
-          aria-label="Upload workspace icon"
+          aria-label="Upload workspace logo"
           className="sr-only"
           onChange={handleFile}
           ref={inputRef}

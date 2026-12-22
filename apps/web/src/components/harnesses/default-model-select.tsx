@@ -35,7 +35,7 @@ export const DefaultModelSelect = ({
         await setDefaultModel(convex, harness.id, modelId);
         const model = modelById(harness, modelId);
         toast.success(
-          `${harness.name} agents on Harness default use ${model?.name ?? modelId}`
+          `${harness.name} agents set to Default model use ${model?.name ?? modelId}`
         );
       } catch {
         toast.error("Couldn't save the default model");

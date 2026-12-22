@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import type { SessionDriverView } from "#/components/sessions/session-types.ts";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
 import { getModelsForHarness } from "#/lib/models.ts";
+import { colorFor } from "#/lib/person-color.ts";
 import type {
   RemoteControlTarget,
   RemoteControlView,
@@ -20,7 +21,6 @@ import { useNow } from "#/lib/signals.ts";
 import type { Participant } from "#/lib/thread-types.ts";
 import type { SessionView } from "#/lib/threads.ts";
 import {
-  colorFor,
   formatAgoAt,
   harnessName,
   threadErrorMessage,

@@ -759,7 +759,7 @@ const callWithToken = async (
 export interface McpBridgeOptions {
   agentKey?: string;
   /** Live progress ("Using Sentry · search_issues"); best effort. */
-  report: (label: string) => Promise<void>;
+  report: (label: string) => void;
   threadId: Id<"threads">;
   turn: TurnState;
 }
@@ -868,11 +868,7 @@ export const runMcpTool = async (
   input: unknown
 ): Promise<McpToolResult> => {
   options.turn.toolCalls.push(spec.bridgedName);
-  try {
-    await options.report(mcpLiveLabel(spec, input));
-  } catch {
-    // Live progress is best effort.
-  }
+  options.report(mcpLiveLabel(spec, input));
   const args = toolArgs(input);
   const readCall = isReadCommandCall(spec, args);
   if (spec.commands && !(readCall || spec.write)) {

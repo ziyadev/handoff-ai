@@ -9,7 +9,7 @@ import {
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useState } from "react";
 import { CONNECTIONS_PATH } from "#/components/nav-items.ts";
 import { WorkspaceIcon } from "#/components/settings/workspace/workspace-icon.tsx";
@@ -50,12 +50,21 @@ interface WorkspaceSwitcherProps {
   onSignOut: () => void;
 }
 
+const RECORD_PATH = /^\/(?:agents|orchestrators|routines|sessions|threads)\/./u;
+
 const WorkspaceRow = ({ workspace }: { workspace: WorkspaceListItem }) => {
-  const select = useCallback(() => {
-    if (!workspace.isActive) {
-      setActiveWorkspace(workspace.id);
+  const navigate = useNavigate();
+  const router = useRouter();
+  const select = useCallback(async () => {
+    if (workspace.isActive) {
+      return;
     }
-  }, [workspace.id, workspace.isActive]);
+    // HND-1 here is another thread there: leave pages about one record.
+    if (RECORD_PATH.test(router.state.location.pathname)) {
+      await navigate({ to: "/dashboard" });
+    }
+    await setActiveWorkspace(workspace.id);
+  }, [navigate, router, workspace.id, workspace.isActive]);
   return (
     <DropdownMenuItem onSelect={select}>
       <WorkspaceIcon

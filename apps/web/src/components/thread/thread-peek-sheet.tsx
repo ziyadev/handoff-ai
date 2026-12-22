@@ -4,7 +4,7 @@ import {
   MessageMultiple01Icon,
 } from "@hugeicons/core-free-icons";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { ThreadView } from "#/components/thread/thread-page.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -67,9 +67,12 @@ export const PeekSheet = ({
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
-  // Following any link inside the sheet leaves the list behind; close it.
+  // Following any link inside the sheet leaves the list behind; close it. The
+  // sheet first mounts already open, so only a changed path counts.
+  const shownOn = useRef(pathname);
   useEffect(() => {
-    if (pathname) {
+    if (shownOn.current !== pathname) {
+      shownOn.current = pathname;
       onClose();
     }
   }, [onClose, pathname]);

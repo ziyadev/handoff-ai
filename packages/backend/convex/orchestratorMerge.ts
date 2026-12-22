@@ -897,11 +897,7 @@ export const runMergeTool = async (
   // Read before recording this call: mark_pr_ready earlier in this turn.
   const readyThisTurn = options.turn.toolCalls.includes("mark_pr_ready");
   options.turn.toolCalls.push("merge_pull_request");
-  try {
-    await options.report("Merging the pull request");
-  } catch {
-    // Best effort.
-  }
+  options.report("Merging the pull request");
   try {
     const gate: MergeGate | { error: string } = await ctx.runQuery(
       internal.orchestratorMerge.mergeGate,

@@ -361,7 +361,7 @@ describe("CI completeness", () => {
       {
         threadId: "t" as Id<"threads">,
         turn,
-        report: () => Promise.resolve(),
+        report: () => undefined,
       },
       { agent: "fixer" }
     );

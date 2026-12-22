@@ -78,7 +78,7 @@ export interface SessionSheetData {
 
 /** One run of a worker, for the sheet's run switcher. */
 export interface SessionRunOption {
-  /** "Cursor · Harness default". */
+  /** "Cursor · Default model". */
   detail: string;
   /** Session id. */
   id: string;

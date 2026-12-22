@@ -201,7 +201,7 @@ export const previewPrompt = internalAction({
       threadId,
       agentKey: setup?.specialistKey,
       turn,
-      report: () => Promise.resolve(),
+      report: () => undefined,
     };
     const mcp = await buildMcpTools(ctx, bridge);
     const builtin = toolSizes({

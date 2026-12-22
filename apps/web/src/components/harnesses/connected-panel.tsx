@@ -309,7 +309,12 @@ export const ConnectedPanel = ({
       ) : null}
       <div className="flex items-center gap-3 px-3.5 py-3">
         {connector ? (
-          <UserAvatar image={connector.image} name={connector.name} size={36} />
+          <UserAvatar
+            image={connector.image}
+            name={connector.name}
+            size={36}
+            userId={connector.userId}
+          />
         ) : (
           <HarnessTile icon={harness.icon} size={36} />
         )}
@@ -340,6 +345,7 @@ export const ConnectedPanel = ({
                 image={connector.image}
                 name={connector.name}
                 size={18}
+                userId={connector.userId}
               />
               <span className="truncate">
                 {connector.name}

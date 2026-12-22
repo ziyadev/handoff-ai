@@ -1,8 +1,9 @@
 import { cn } from "cn";
-import { WorkspaceTile } from "#/components/entity-avatars.tsx";
+import { WorkspaceMark } from "#/components/avatars/workspace-mark.tsx";
 import type { EntityColor } from "#/lib/mock-data.ts";
+import { entityColor } from "#/lib/mock-data.ts";
 
-// Letter-tile palette for workspaces without an uploaded icon. The colour is
+// Mark palette for workspaces without a logo. The colour is
 // derived from the workspace id, so it is stable across renames.
 const TILE_COLORS: EntityColor[] = [
   "indigo",
@@ -10,7 +11,7 @@ const TILE_COLORS: EntityColor[] = [
   "violet",
   "teal",
   "rose",
-  "amber",
+  "slate",
   "green",
   "orange",
 ];
@@ -30,16 +31,15 @@ interface WorkspaceIconProps {
   className?: string;
   /** Workspace id (colour seed). */
   id: string;
-  /** Uploaded icon URL; the first letter of `name` shows when missing. */
+  /** Logo URL (uploaded or found); a generated mark shows when missing. */
   logo: string | null;
-  name: string;
+  name?: string;
   size?: number;
 }
 
-/** Workspace icon: the uploaded image, else a coloured letter tile (DESIGN.md 6). */
+/** Workspace logo: the real one, else a mark derived from the workspace id. */
 export const WorkspaceIcon = ({
   id,
-  name,
   logo,
   size = 22,
   className,
@@ -49,7 +49,11 @@ export const WorkspaceIcon = ({
       <img
         alt=""
         aria-hidden="true"
-        className={cn("shrink-0 rounded-md object-cover", className)}
+        className={cn(
+          // White plate: found logos are often dark artwork on transparency.
+          "shrink-0 rounded-md bg-white object-cover shadow-[0_0_0_1px_var(--border)]",
+          className
+        )}
         height={size}
         src={logo}
         style={{ width: size, height: size }}
@@ -58,10 +62,10 @@ export const WorkspaceIcon = ({
     );
   }
   return (
-    <WorkspaceTile
+    <WorkspaceMark
       className={className}
-      color={workspaceColor(id)}
-      name={name || "W"}
+      color={entityColor[workspaceColor(id)]}
+      seed={id}
       size={size}
     />
   );

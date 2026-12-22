@@ -379,7 +379,7 @@ interface ThreadsViewProps {
 export const ThreadsView = ({
   allowAdd = true,
   emptyAction,
-  emptyDescription = "Threads open from signals your rules match, or start one by hand.",
+  emptyDescription = "Describe a problem and Handoff starts on it. Alerts can open threads too.",
   embedded = false,
   onViewChange,
   scope,

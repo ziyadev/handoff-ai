@@ -179,7 +179,8 @@ export interface LiveWrite {
  * Orders and throttles one agent's live writes: each report gets the next
  * `step`, writes are at least LIVE_THROTTLE_MS apart, and a report that is
  * still waiting for its slot is replaced by a newer one (only the latest
- * step is written), so the queue never lags behind the turn.
+ * step is written), so the queue never lags behind the turn. Reports run in
+ * the background: progress lines must never slow down the work they describe.
  */
 export const createLiveReporter = (options: {
   now?: () => number;
@@ -194,7 +195,17 @@ export const createLiveReporter = (options: {
   let lastAt = Number.NEGATIVE_INFINITY;
   let pending: LiveWrite | null = null;
   let draining = false;
+  let stopped = false;
   let chain: Promise<void> = Promise.resolve();
+  let writing: Promise<void> = Promise.resolve();
+  const writeOnce = async (live: LiveWrite) => {
+    lastAt = now();
+    try {
+      await options.write({ ...live, at: lastAt });
+    } catch {
+      // Best effort: progress never fails a turn.
+    }
+  };
   const drain = async () => {
     while (pending) {
       const wait = lastAt + LIVE_THROTTLE_MS - now();
@@ -202,34 +213,44 @@ export const createLiveReporter = (options: {
         // biome-ignore lint/performance/noAwaitInLoops: writes are throttled one at a time
         await sleep(wait);
       }
-      const write: LiveWrite = pending;
+      // `stop` may have dropped it during the sleep.
+      const next: LiveWrite | null = pending;
       pending = null;
-      lastAt = now();
-      try {
-        await options.write({ ...write, at: lastAt });
-      } catch {
-        // Best effort: progress never fails a turn.
+      if (next) {
+        writing = writeOnce(next);
+        await writing;
       }
     }
     draining = false;
   };
-  const report = (phase: LivePhase, label: string): Promise<void> => {
+  const report = (phase: LivePhase, label: string): void => {
+    if (stopped) {
+      return;
+    }
     step += 1;
     pending = { phase, label: clipLine(label, LIVE_LABEL_MAX), step };
     if (!draining) {
       draining = true;
       chain = drain();
     }
-    return chain;
   };
   return {
     report,
-    tool: (name: string, input: unknown) => {
+    tool: (name: string, input: unknown): void => {
       const { phase, label } = liveLabelFor(name, input);
-      return report(phase, label);
+      report(phase, label);
     },
-    /** Waits for queued writes (before clearing `live`). */
+    /** Waits until every queued write is done. */
     settle: () => chain,
+    /**
+     * Drops what's queued, ignores later reports and waits only for a write
+     * already on its way (before clearing the live row).
+     */
+    stop: async () => {
+      stopped = true;
+      pending = null;
+      await writing;
+    },
   };
 };
 

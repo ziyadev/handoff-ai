@@ -20,9 +20,9 @@ import {
 } from "#/components/threads/table/thread-groups.ts";
 import { AgentStack, SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { colorFor } from "#/lib/person-color.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import {
-  colorFor,
   formatAgoAt,
   listStatusGlyph,
   listStatusLabel,

@@ -6,12 +6,19 @@
  *   bunx convex env set OPENROUTER_BASE_URL http://127.0.0.1:1338/api/v1
  *   bunx convex env set OPENROUTER_API_KEY fake
  *
- * By default it replies to the latest message and waits. A message can also
- * script the turn: each `!tool {json}` in it is called in order, one per step,
+ * By default it replies to the latest message and waits. A new message can also
+ * script the turn that reads it. Each `!tool {json}` in it is called in order,
+ * one per step; `!text {"text":"..."}` answers in plain text instead of a tool,
  * and `{{last:key}}` in the arguments is the latest `key` in a tool result:
  *
- *   !request_approval {"action":"Open the PR"} !wait {"reason":"approval"}
+ *   !request_approval {"question":"Open the PR?"} !wait {"on":"approval","reason":"yes"}
+ *
+ * FAKE_OPENROUTER_SCRIPT=<file> keeps scripts out of the messages (for demos):
+ * a JSON object of phrase to script, run when a new message holds the phrase.
+ * FAKE_OPENROUTER_LOG=<file> appends every request body as a JSON line, to
+ * check what a prompt really holds.
  */
+import { appendFileSync, readFileSync } from "node:fs";
 import { serve, sleep } from "bun";
 
 const PORT = Number(process.env.FAKE_OPENROUTER_PORT ?? 1338);
@@ -20,6 +27,8 @@ const CHUNK_DELAY_MS = Number(process.env.FAKE_OPENROUTER_CHUNK_MS ?? 25);
 const CHUNK_SIZE = 12;
 const DIRECTIVE = /!(?<name>[a-z_]+)\s*(?=\{)/gu;
 const LAST_VALUE = /\{\{last:(?<key>\w+)\}\}/gu;
+/** The turn's prompt quotes the whole thread; only this part is new. */
+const NEW_EVENTS = "New events:";
 const COMPLETIONS_PATH = "/chat/completions";
 
 interface ChatMessage {
@@ -80,16 +89,40 @@ const jsonAt = (text: string, start: number): string | null => {
   return null;
 };
 
+/** What just happened; older messages must not run their script again. */
+const latestPart = (prompt: string): string => {
+  const at = prompt.lastIndexOf(NEW_EVENTS);
+  return at === -1 ? prompt : prompt.slice(at);
+};
+
 const directives = (text: string): ToolCall[] => {
   const calls: ToolCall[] = [];
   for (const match of text.matchAll(DIRECTIVE)) {
     const args = jsonAt(text, match.index + match[0].length);
     const name = match.groups?.name;
-    if (args && name) {
+    // A new thread's event quotes its message twice (title and text).
+    const repeated = calls.some(
+      (call) => call.name === name && call.arguments === args
+    );
+    if (args && name && !repeated) {
       calls.push({ name, arguments: args });
     }
   }
   return calls;
+};
+
+/** The scripts of FAKE_OPENROUTER_SCRIPT, read on each call so edits apply. */
+const phraseScript = (text: string): string => {
+  const file = process.env.FAKE_OPENROUTER_SCRIPT;
+  if (!file) {
+    return "";
+  }
+  const scripts = JSON.parse(readFileSync(file, "utf-8")) as Record<
+    string,
+    string
+  >;
+  const phrase = Object.keys(scripts).find((key) => text.includes(key));
+  return phrase ? (scripts[phrase] ?? "") : "";
 };
 
 const fillFromResults = (args: string, messages: ChatMessage[]): string =>
@@ -113,8 +146,12 @@ const nextStep = (request: ChatRequest): ToolCall | string => {
   const stepsDone = turn.filter(({ tool_calls }) => tool_calls?.length).length;
   const offered = new Set(request.tools?.map((tool) => tool.function.name));
   const prompt = textOf(messages[lastUser]?.content);
-  const scripted = directives(prompt);
+  const latest = latestPart(prompt);
+  const scripted = directives(`${latest}\n${phraseScript(latest)}`);
   const step = scripted[stepsDone];
+  if (step?.name === "text") {
+    return String((JSON.parse(step.arguments) as { text?: unknown }).text);
+  }
   if (step) {
     return { ...step, arguments: fillFromResults(step.arguments, messages) };
   }
@@ -127,7 +164,10 @@ const nextStep = (request: ChatRequest): ToolCall | string => {
     };
   }
   if (stepsDone <= Math.max(scripted.length, 1) && offered.has("wait")) {
-    return { name: "wait", arguments: '{"reason":"Waiting for you"}' };
+    return {
+      name: "wait",
+      arguments: '{"on":"person","reason":"Waiting for you"}',
+    };
   }
   return "Done.";
 };
@@ -230,7 +270,12 @@ serve({
     if (!new URL(request.url).pathname.endsWith(COMPLETIONS_PATH)) {
       return new Response("Not found", { status: 404 });
     }
-    return complete((await request.json()) as ChatRequest);
+    const body = (await request.json()) as ChatRequest;
+    const logFile = process.env.FAKE_OPENROUTER_LOG;
+    if (logFile) {
+      appendFileSync(logFile, `${JSON.stringify(body)}\n`);
+    }
+    return complete(body);
   },
 });
 process.stdout.write(`fake OpenRouter on http://127.0.0.1:${PORT}/api/v1\n`);

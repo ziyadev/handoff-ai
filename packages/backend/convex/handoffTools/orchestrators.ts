@@ -56,7 +56,7 @@ const grantsLabel = (doc: Doc<"orchestrators">): string | string[] => {
         : `${grant.integrationId}: ${grant.mode}`
     );
   }
-  return doc.isLead ? "default (read on every workspace MCP)" : "none";
+  return doc.isLead ? "default (read every connected tool)" : "none";
 };
 
 const orchestratorSummary = (doc: Doc<"orchestrators">, roleCount: number) => ({
@@ -343,9 +343,9 @@ export const orchestratorsSetGrants = writeTool({
           );
     return {
       target: { kind: "orchestrator", ref: doc.slug, label: doc.name },
-      summary: `Set ${doc.name}'s MCP grants`,
-      before: { mcpGrants: grantsLabel(doc) },
-      after: { mcpGrants: next },
+      summary: `Change which tools ${doc.name} can use`,
+      before: { tools: grantsLabel(doc) },
+      after: { tools: next },
       revision: doc.revision,
     };
   },

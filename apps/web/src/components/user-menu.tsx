@@ -46,6 +46,7 @@ import {
 
 export interface UserMenuUser {
   email: string;
+  id: string;
   image?: string | null;
   name: string;
 }
@@ -136,6 +137,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
           presence={presence}
           ringClassName="ring-sidebar"
           size={26}
+          userId={user.id}
         />
         <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
           <span className="text-foreground truncate text-base font-[450]">
@@ -156,6 +158,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             name={user.name}
             presence={presence}
             size={36}
+            userId={user.id}
           />
           <div className="min-w-0 flex-1">
             <div className="truncate text-base font-semibold">{user.name}</div>

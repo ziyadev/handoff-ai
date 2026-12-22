@@ -407,7 +407,7 @@ const LeadSections = ({
       </EditorSection>
 
       <EditorSection
-        description="Worker roles Handoff delegates to. Each role sets its own harness, model, tools and guardrails."
+        description="Worker roles Handoff delegates to. Each role sets its own coding agent, model, tools and guardrails."
         id="team"
         title="Team"
       >
@@ -476,7 +476,7 @@ const SpecialistSections = ({
   const name = draft.name || "this orchestrator";
   return (
     <>
-      <EditorSection id="icon" title="Icon">
+      <EditorSection id="icon" title="Face">
         <IconPicker
           onChange={set("icon")}
           readOnly={readOnly}
@@ -533,7 +533,7 @@ const SpecialistSections = ({
       </EditorSection>
 
       <EditorSection
-        description="Worker roles this orchestrator delegates to. Each role sets its own harness, model, tools and guardrails."
+        description="Worker roles this orchestrator delegates to. Each role sets its own coding agent, model, tools and guardrails."
         id="team"
         title="Team"
       >
@@ -832,7 +832,7 @@ const IconOption = ({
   return (
     <label
       className={cn(
-        "grid size-10 cursor-pointer place-items-center rounded-lg border transition-colors",
+        "grid size-12 cursor-pointer place-items-center rounded-lg border transition-colors",
         "has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
         checked
           ? "border-brand-line bg-brand-soft"
@@ -849,12 +849,12 @@ const IconOption = ({
         type="radio"
         value={icon}
       />
-      <OrchestratorAvatar icon={icon} isLead={false} size={26} />
+      <OrchestratorAvatar icon={icon} isLead={false} size={36} />
     </label>
   );
 };
 
-/** The specialist icon grid, in create and edit mode alike. */
+/** The specialist face grid, in create and edit mode alike. */
 const IconPicker = ({
   value,
   onChange,
@@ -867,7 +867,7 @@ const IconPicker = ({
   const id = useId();
   return (
     <fieldset className="flex flex-wrap gap-1 border-0 p-0" disabled={readOnly}>
-      <legend className="sr-only">Icon</legend>
+      <legend className="sr-only">Face</legend>
       {specialistIcons.map((icon) => (
         <IconOption
           checked={value === icon}
@@ -990,7 +990,7 @@ const CreateSections = ({
         </ToggleGroup>
       </EditorSection>
 
-      <EditorSection id="icon" title="Icon">
+      <EditorSection id="icon" title="Face">
         <IconPicker onChange={onIcon} value={draft.icon} />
       </EditorSection>
 

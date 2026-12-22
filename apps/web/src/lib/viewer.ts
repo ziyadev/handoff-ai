@@ -12,6 +12,7 @@ export interface Viewer {
   firstName: string;
   /** Mention handle: the lowercased first name ("Dana Lee" -> "dana"). */
   handle: string;
+  id: string;
   image: string | null;
   name: string;
 }
@@ -25,13 +26,22 @@ export const toViewer = (user: DisplayUser): Viewer => {
   const firstName = user.name.trim().split(WHITESPACE)[0] || user.name;
   const handle =
     firstName.toLowerCase().replace(NON_HANDLE_CHARS, "") || FALLBACK_HANDLE;
-  return { name: user.name, firstName, handle, image: user.image };
+  return {
+    id: user.id,
+    name: user.name,
+    firstName,
+    handle,
+    image: user.image,
+  };
 };
 
 /** The signed-in user, shaped for mock participants. `_app` routes only. */
 export const useViewer = (): Viewer => {
-  const { name, email, image } = useCurrentUser();
-  return useMemo(() => toViewer({ name, email, image }), [name, email, image]);
+  const { id, name, email, image } = useCurrentUser();
+  return useMemo(
+    () => toViewer({ id, name, email, image }),
+    [id, name, email, image]
+  );
 };
 
 export const isViewerId = (id: string | undefined): boolean => id === YOU_ID;

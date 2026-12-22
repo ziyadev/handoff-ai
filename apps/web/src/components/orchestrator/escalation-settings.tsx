@@ -369,6 +369,7 @@ export const EscalationSettings = ({
                       image={person.image}
                       name={person.name}
                       size={18}
+                      userId={person.userId}
                     />
                     {person.name}
                   </SelectItem>

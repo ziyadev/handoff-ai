@@ -11,7 +11,10 @@ import {
 } from "#/components/home/card-parts.tsx";
 import { ParticipantStack } from "#/components/home/home-avatars.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
-import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import {
+  MessageBody,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -54,7 +57,7 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
             {thread.lineAuthorName ? (
               <span className="sr-only">{thread.lineAuthorName}: </span>
             ) : null}
-            {thread.line}
+            <MessageBody body={thread.line} />
           </span>
         </span>
       ) : null}

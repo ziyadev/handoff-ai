@@ -841,7 +841,7 @@ const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => (
     <Authored
       at={formatClock(draft.startedAt)}
       author={draft.agent}
-      avatar={<AgentOrb mode="composing" name={draft.agent.name} />}
+      avatar={<AgentOrb agent={draft.agent} mode="composing" />}
       byId={byId}
     >
       <DraftText text={draft.text} />

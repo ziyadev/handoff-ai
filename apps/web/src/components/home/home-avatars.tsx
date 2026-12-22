@@ -21,14 +21,19 @@ interface AgentFaceProps {
   withDot?: boolean;
 }
 
-/** Agent tile (DESIGN.md 5.11) with an optional state dot at bottom-right. */
+/** An agent's face with an optional state dot at bottom-right. */
 export const AgentFace = ({
   agent,
   size = 20,
   withDot = false,
 }: AgentFaceProps) => (
   <span className="relative inline-flex shrink-0">
-    <ParticipantAvatar participant={agent} size={size} />
+    <ParticipantAvatar
+      className="[--face-ring:var(--card)]"
+      participant={agent}
+      showState
+      size={size}
+    />
     {withDot ? (
       <span
         aria-hidden="true"

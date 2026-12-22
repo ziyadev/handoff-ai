@@ -16,6 +16,8 @@ export const currentUserQuery = convexQuery(api.auth.getCurrentUser, {});
 /** What the shell renders for the signed-in user (name, email, avatar). */
 export interface DisplayUser {
   email: string;
+  /** Stable user id (picks the generated avatar). */
+  id: string;
   image: string | null;
   name: string;
 }
@@ -31,5 +33,5 @@ export const useCurrentUser = (): DisplayUser => {
   const { data: user } = useSuspenseQuery(currentUserQuery);
   const email = user?.email ?? "";
   const name = user?.name?.trim() || email.split("@")[0] || SIGNED_OUT_NAME;
-  return { name, email, image: user?.image ?? null };
+  return { id: user?._id ?? "", name, email, image: user?.image ?? null };
 };

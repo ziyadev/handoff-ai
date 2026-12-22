@@ -66,8 +66,9 @@ export const SourceIcon = ({
 const AgentWithDot = ({ agent }: { agent: AgentParticipant }) => (
   <span className="relative inline-flex shrink-0">
     <ParticipantAvatar
-      className="shadow-[0_0_0_1.5px_var(--background)]"
+      className="[--face-ring:var(--background)]"
       participant={agent}
+      showState
       size={20}
     />
     <span

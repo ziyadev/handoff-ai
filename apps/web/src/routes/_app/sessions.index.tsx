@@ -216,7 +216,7 @@ function SessionsPage() {
         >
           <span className="col-start-2">Agent · thread</span>
           <span>State</span>
-          <span>Harness · branch</span>
+          <span>Agent · branch</span>
           <span className="text-right">Cost</span>
         </div>
         <ul aria-label={`${active.label} sessions`}>

@@ -12,6 +12,7 @@ import {
   isThreadItem,
   recentInboxQuery,
 } from "#/lib/inbox.ts";
+import { colorFor } from "#/lib/person-color.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { PageQuery } from "#/lib/route-data.ts";
 import type { SessionState } from "#/lib/sessions.ts";
@@ -26,7 +27,6 @@ import type {
 } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
 import {
-  colorFor,
   formatAgoAt,
   formatClock,
   NO_REPO,

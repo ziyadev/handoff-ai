@@ -25,6 +25,8 @@ import {
 } from "./permissions";
 import {
   ALLOWED_AVATAR_TYPES,
+  deleteLogoRows,
+  findLogoRows,
   getAvatarUrl,
   MAX_AVATAR_BYTES,
 } from "./profile";
@@ -53,8 +55,6 @@ import { deleteWorkspaceThreads } from "./threadCleanup";
 // enforce the same access control (permissions.ts). The workspace icon lives
 // in Convex storage and is written here, behind `requirePermission`.
 
-const MAX_ICON_ROWS = 10;
-
 const workspaceFields = {
   id: v.string(),
   name: v.string(),
@@ -66,34 +66,13 @@ const workspaceFields = {
 
 const permissionMapValidator = v.record(v.string(), v.array(v.string()));
 
-const findIconRows = async (
-  ctx: QueryCtx | MutationCtx,
-  organizationId: string
-) =>
-  await ctx.db
-    .query("workspaceIcons")
-    .withIndex("by_organizationId", (q) =>
-      q.eq("organizationId", organizationId)
-    )
-    .take(MAX_ICON_ROWS);
-
 const iconUrl = async (
   ctx: QueryCtx | MutationCtx,
   organization: { id: string; logo: string | null }
 ) => {
-  const [row] = await findIconRows(ctx, organization.id);
-  const url = row ? await ctx.storage.getUrl(row.storageId) : null;
+  const [row] = await findLogoRows(ctx, organization.id);
+  const url = row?.storageId ? await ctx.storage.getUrl(row.storageId) : null;
   return url ?? organization.logo;
-};
-
-const deleteIcons = async (ctx: MutationCtx, organizationId: string) => {
-  const rows = await findIconRows(ctx, organizationId);
-  await Promise.all(
-    rows.map(async (row) => {
-      await ctx.storage.delete(row.storageId);
-      await ctx.db.delete("workspaceIcons", row._id);
-    })
-  );
 };
 
 /**
@@ -558,19 +537,28 @@ export const saveIcon = mutation({
       throw new ConvexError("Use a PNG, JPEG, WebP or GIF image up to 2 MB.");
     }
     const organizationId = current.access.organization.id;
-    await deleteIcons(ctx, organizationId);
-    await ctx.db.insert("workspaceIcons", { organizationId, storageId });
+    await deleteLogoRows(ctx, organizationId);
+    await ctx.db.insert("workspaceIcons", {
+      organizationId,
+      storageId,
+      source: "chosen",
+    });
     return null;
   },
 });
 
-/** Removes the current workspace's icon (the letter tile shows again). */
+/** Removes the current workspace's icon for good: none is found again by itself. */
 export const removeIcon = mutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
     const current = await requirePermission(ctx, WORKSPACE_UPDATE);
-    await deleteIcons(ctx, current.access.organization.id);
+    const organizationId = current.access.organization.id;
+    await deleteLogoRows(ctx, organizationId);
+    await ctx.db.insert("workspaceIcons", {
+      organizationId,
+      source: "removed",
+    });
     return null;
   },
 });
@@ -597,7 +585,7 @@ export const deleteWorkspaceData = internalMutation({
   args: { organizationId: v.string() },
   returns: v.null(),
   handler: async (ctx, { organizationId }) => {
-    await deleteIcons(ctx, organizationId);
+    await deleteLogoRows(ctx, organizationId);
     await deleteWorkspaceIntegrations(ctx, organizationId);
     await deleteWorkspaceHarnesses(ctx, organizationId);
     await deleteWorkspaceGithub(ctx, organizationId);
@@ -660,7 +648,7 @@ export const deleteForUser = internalMutation({
       { userId }
     );
     await Promise.all(
-      deleted.map((organizationId) => deleteIcons(ctx, organizationId))
+      deleted.map((organizationId) => deleteLogoRows(ctx, organizationId))
     );
     return null;
   },

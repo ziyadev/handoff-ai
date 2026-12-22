@@ -63,6 +63,7 @@ import type * as historySeed from "../historySeed.js";
 import type * as home from "../home.js";
 import type * as homeModel from "../homeModel.js";
 import type * as http from "../http.js";
+import type * as imageFetch from "../imageFetch.js";
 import type * as inbox from "../inbox.js";
 import type * as inboxDigest from "../inboxDigest.js";
 import type * as inboxEscalation from "../inboxEscalation.js";
@@ -75,6 +76,7 @@ import type * as integrationProviders from "../integrationProviders.js";
 import type * as integrationTokens from "../integrationTokens.js";
 import type * as integrationTools from "../integrationTools.js";
 import type * as integrations from "../integrations.js";
+import type * as longThreadSeed from "../longThreadSeed.js";
 import type * as mcpCommandTools from "../mcpCommandTools.js";
 import type * as mcpGrants from "../mcpGrants.js";
 import type * as mcpServer from "../mcpServer.js";
@@ -100,6 +102,7 @@ import type * as orchestratorMemory from "../orchestratorMemory.js";
 import type * as orchestratorMerge from "../orchestratorMerge.js";
 import type * as orchestratorModels from "../orchestratorModels.js";
 import type * as orchestratorParked from "../orchestratorParked.js";
+import type * as orchestratorPlainText from "../orchestratorPlainText.js";
 import type * as orchestratorPlanning from "../orchestratorPlanning.js";
 import type * as orchestratorPrompt from "../orchestratorPrompt.js";
 import type * as orchestratorReviewTools from "../orchestratorReviewTools.js";
@@ -192,6 +195,7 @@ import type * as untrusted from "../untrusted.js";
 import type * as workerMcp from "../workerMcp.js";
 import type * as workerReportModel from "../workerReportModel.js";
 import type * as workerReports from "../workerReports.js";
+import type * as workspaceLogo from "../workspaceLogo.js";
 import type * as workspaces from "../workspaces.js";
 
 import type {
@@ -256,6 +260,7 @@ declare const fullApi: ApiFromModules<{
   home: typeof home;
   homeModel: typeof homeModel;
   http: typeof http;
+  imageFetch: typeof imageFetch;
   inbox: typeof inbox;
   inboxDigest: typeof inboxDigest;
   inboxEscalation: typeof inboxEscalation;
@@ -268,6 +273,7 @@ declare const fullApi: ApiFromModules<{
   integrationTokens: typeof integrationTokens;
   integrationTools: typeof integrationTools;
   integrations: typeof integrations;
+  longThreadSeed: typeof longThreadSeed;
   mcpCommandTools: typeof mcpCommandTools;
   mcpGrants: typeof mcpGrants;
   mcpServer: typeof mcpServer;
@@ -293,6 +299,7 @@ declare const fullApi: ApiFromModules<{
   orchestratorMerge: typeof orchestratorMerge;
   orchestratorModels: typeof orchestratorModels;
   orchestratorParked: typeof orchestratorParked;
+  orchestratorPlainText: typeof orchestratorPlainText;
   orchestratorPlanning: typeof orchestratorPlanning;
   orchestratorPrompt: typeof orchestratorPrompt;
   orchestratorReviewTools: typeof orchestratorReviewTools;
@@ -385,6 +392,7 @@ declare const fullApi: ApiFromModules<{
   workerMcp: typeof workerMcp;
   workerReportModel: typeof workerReportModel;
   workerReports: typeof workerReports;
+  workspaceLogo: typeof workspaceLogo;
   workspaces: typeof workspaces;
 }>;
 

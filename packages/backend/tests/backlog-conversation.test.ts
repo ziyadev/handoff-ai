@@ -136,7 +136,7 @@ const planningTools = (
     threadId: threadId as never,
     turn,
     parked: true,
-    report: () => Promise.resolve(),
+    report: () => undefined,
     ...(requestedBy ? { requestedBy } : {}),
   });
 const exec = async (

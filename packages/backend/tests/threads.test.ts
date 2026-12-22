@@ -2360,7 +2360,7 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(switched).toMatchObject({
       actorId: "fixer",
       kind: "status",
-      text: "switched from Cursor (Harness default) to Claude Agent (Claude Sonnet 5.5)",
+      text: "switched from Cursor (Default model) to Claude Agent (Claude Sonnet 5.5)",
     });
     // Both runs stay as sessions of @fixer.
     expect(

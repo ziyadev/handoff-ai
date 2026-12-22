@@ -1,20 +1,41 @@
-import { BotIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import type { CSSProperties } from "react";
+import type { CSSProperties, SyntheticEvent } from "react";
+import { RoleTile } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { Icon } from "#/components/ui/icon.tsx";
 import type { EntityColor } from "#/lib/mock-data.ts";
 import { entityColor, initialsOf } from "#/lib/mock-data.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
+import { colorFor, stableHash } from "#/lib/person-color.ts";
 
-// DESIGN.md 5.11 tint recipe: bg = colour @17% over background, text = colour
-// @55% toward foreground. `--c` carries the entity colour.
-const tintStyle = (color: string): CSSProperties =>
-  ({
+/** Under this edge initials are noise; the gradient alone tells people apart. */
+const INITIALS_FROM = 22;
+/** How far the second hue of a person's gradient may drift from the first. */
+const HUE_DRIFT = [-58, -42, 42, 58] as const;
+
+/**
+ * A person without a photo: a soft two-hue mesh in their colour. The second
+ * hue and the light's corner come from the name, so two people who share a
+ * colour still differ.
+ */
+const meshStyle = (color: string, seed: string): CSSProperties => {
+  const hash = stableHash(seed);
+  const drift = HUE_DRIFT[hash % HUE_DRIFT.length] ?? HUE_DRIFT[0];
+  const x = 12 + (Math.floor(hash / 7) % 5) * 9;
+  return {
     "--c": color,
-    background: "color-mix(in srgb, var(--c) 17%, var(--background))",
-    color: "color-mix(in srgb, var(--c) 55%, var(--foreground))",
-  }) as CSSProperties;
+    background: [
+      `radial-gradient(circle at ${x}% 8%, oklch(from var(--c) 0.93 calc(c * 0.5) calc(h + ${drift})), transparent 62%)`,
+      `radial-gradient(circle at ${100 - x}% 100%, oklch(from var(--c) 0.7 calc(c * 0.85) calc(h - ${drift / 2})), transparent 72%)`,
+      "oklch(from var(--c) 0.8 calc(c * 0.85) h)",
+    ].join(", "),
+    color: "oklch(from var(--c) 0.3 calc(c * 0.7) h)",
+  } as CSSProperties;
+};
+
+/** A photo that fails to load steps aside for the gradient under it. */
+const hideBroken = (event: SyntheticEvent<HTMLImageElement>) => {
+  event.currentTarget.style.display = "none";
+};
 
 export type Presence = "online" | "away" | "dnd" | "offline";
 
@@ -27,24 +48,27 @@ const presenceColor: Record<Presence, string> = {
 
 interface UserAvatarProps {
   className?: string;
+  /** Entity colour; derived from `userId` when missing. */
   color?: EntityColor;
-  /** Profile picture URL; the initials of `name` show when it is missing. */
+  /** Profile picture URL; a generated gradient shows when it is missing. */
   image?: string | null;
   name: string;
   presence?: Presence;
   /** Ring colour behind the presence dot (matches the parent surface). */
   ringClassName?: string;
   size?: number;
+  userId?: string;
 }
 
 export const UserAvatar = ({
   name,
-  color = "indigo",
+  color,
   image,
   size = 22,
   presence,
   className,
   ringClassName = "ring-background",
+  userId,
 }: UserAvatarProps) => (
   <span
     aria-hidden="true"
@@ -53,23 +77,25 @@ export const UserAvatar = ({
       className
     )}
     style={{
-      ...tintStyle(entityColor[color]),
+      ...meshStyle(entityColor[color ?? colorFor(userId ?? name)], name),
       width: size,
       height: size,
-      fontSize: Math.round(size * 0.4),
+      fontSize: Math.round(size * 0.38),
     }}
   >
+    {size >= INITIALS_FROM ? initialsOf(name) : null}
     {image ? (
+      // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a load error is not an interaction.
       <img
         alt=""
-        className="size-full rounded-full object-cover"
+        className="bg-background absolute inset-0 size-full rounded-full object-cover"
         height={size}
+        key={image}
+        onError={hideBroken}
         src={image}
         width={size}
       />
-    ) : (
-      initialsOf(name)
-    )}
+    ) : null}
     {presence ? (
       <span
         className={cn(
@@ -94,40 +120,28 @@ const agentDot: Record<AgentStatus, string> = {
 
 interface AgentAvatarProps {
   className?: string;
-  /** Harness display name; shows its brand icon instead of the Bot glyph. */
+  /** Harness display name; its brand icon becomes the corner badge. */
   harness?: string;
-  /** Ignored: agents render as neutral tiles so the harness brand mark carries identity. */
+  /** Ignored; kept so callers can still pass the harness hue token. */
   hue?: string;
   size?: number;
   status?: AgentStatus;
 }
 
-// Neutral icon tile (same recipe as HarnessTile) holding the harness brand mark.
+/** An agent known only by its harness: the generic face with the harness badge. */
 export const AgentAvatar = ({
   harness,
   size = 18,
   status,
   className,
 }: AgentAvatarProps) => (
-  <span
-    aria-hidden="true"
-    className={cn(
-      "bg-surface-2 text-foreground relative grid shrink-0 place-items-center rounded-md border",
-      className
-    )}
-    style={{ width: size, height: size }}
-  >
-    {harness ? (
-      <HarnessIcon
-        harness={harnessIdFromName(harness)}
-        size={Math.round(size * 0.66)}
-      />
-    ) : (
-      <Icon
-        icon={BotIcon}
-        style={{ width: size * 0.66, height: size * 0.66 }}
-      />
-    )}
+  <span className={cn("relative inline-grid shrink-0", className)}>
+    <RoleTile
+      color="slate"
+      harnessIcon={harness ? harnessIdFromName(harness) : undefined}
+      icon="bot"
+      size={size}
+    />
     {status ? (
       <span
         className={cn(
@@ -171,37 +185,6 @@ export const EntityTile = ({
     }
   >
     {label[0]?.toUpperCase()}
-  </span>
-);
-
-interface WorkspaceTileProps {
-  className?: string;
-  color: EntityColor;
-  name: string;
-  size?: number;
-}
-
-// DESIGN.md section 6: coloured tile with a white initial (solid fill allowed here).
-export const WorkspaceTile = ({
-  color,
-  name,
-  size = 22,
-  className,
-}: WorkspaceTileProps) => (
-  <span
-    aria-hidden="true"
-    className={cn(
-      "grid shrink-0 place-items-center rounded-md leading-none font-semibold text-white",
-      className
-    )}
-    style={{
-      background: entityColor[color],
-      width: size,
-      height: size,
-      fontSize: Math.round(size * 0.5),
-    }}
-  >
-    {name[0]?.toUpperCase()}
   </span>
 );
 

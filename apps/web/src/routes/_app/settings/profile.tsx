@@ -83,7 +83,11 @@ function ProfilePage() {
     <SettingsPage description="How you appear in Handoff." title="Profile">
       <SettingsSection title="Personal info">
         <div className="border-divider border-b py-3.5">
-          <AvatarField image={user.image ?? null} name={displayName} />
+          <AvatarField
+            id={user._id}
+            image={user.image ?? null}
+            name={displayName}
+          />
         </div>
         <div className="border-divider border-b py-3.5">
           {/* key: reset the form when the name changes elsewhere. */}

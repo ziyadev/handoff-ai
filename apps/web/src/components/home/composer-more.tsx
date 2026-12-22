@@ -241,7 +241,11 @@ export const ComposerMore = ({
           />
         ) : null}
         <MoreRow label="Priority">
-          <PriorityPicker onChange={pickPriority} value={extras.priority} />
+          <PriorityPicker
+            onChange={pickPriority}
+            unsetLabel="None"
+            value={extras.priority}
+          />
         </MoreRow>
         <div className="border-divider mt-1 border-t pt-1">
           <Button

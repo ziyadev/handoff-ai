@@ -523,14 +523,6 @@ const githubFailure = (error: unknown): InspectToolResult =>
     ? failure(`GitHub ${error.status}: ${error.message}`)
     : failure(toolErrorMessage(error));
 
-const report = async (options: McpBridgeOptions, label: string) => {
-  try {
-    await options.report(label);
-  } catch {
-    // Best effort.
-  }
-};
-
 const readToken = async (target: {
   githubRepoId: number;
   installationId: number;
@@ -595,7 +587,7 @@ export const runReadDiff = async (
   input: { agent: string; path?: string }
 ): Promise<InspectToolResult> => {
   options.turn.toolCalls.push("read_diff");
-  await report(options, "Reading the diff");
+  options.report("Reading the diff");
   try {
     const target = await ctx.runQuery(
       internal.orchestratorInspectTools.inspectTarget,
@@ -643,7 +635,7 @@ export const runReadFile = async (
   if (refusal) {
     return failure(refusal);
   }
-  await report(options, "Reading a file");
+  options.report("Reading a file");
   try {
     const target = await ctx.runQuery(
       internal.orchestratorInspectTools.inspectTarget,

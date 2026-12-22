@@ -8,9 +8,10 @@ import type {
   InboxView,
 } from "@handoff/backend/convex/inboxModel";
 import { usePaginatedQuery } from "convex/react";
+import { colorFor } from "#/lib/person-color.ts";
 import type { Participant } from "#/lib/thread-types.ts";
 import { YOU_ID } from "#/lib/thread-types.ts";
-import { colorFor, harnessName, threadParam } from "#/lib/threads.ts";
+import { harnessName, threadParam } from "#/lib/threads.ts";
 
 // The viewer's inbox from Convex (api.inbox.*; rows are written by the thread
 // runtime, see packages/backend/convex/inboxNotify.ts). Reads are live
@@ -50,7 +51,7 @@ export const badgeText = (count: number): string =>
 /** A `connection` row's action, by why the run is blocked. */
 const connectionActionText = (item: InboxView): string => {
   const detail = item.detail?.kind === "connection" ? item.detail : undefined;
-  const harness = detail ? harnessName(detail.harnessId) : "a harness";
+  const harness = detail ? harnessName(detail.harnessId) : "a coding agent";
   if (detail?.errorCode === "usage_limit") {
     return `hit the ${harness} usage limit`;
   }

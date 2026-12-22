@@ -218,13 +218,13 @@ export const useHarnessClient = (): HarnessClient => {
 // ---- Default model -----------------------------------------------------------------
 
 // Stored on the harness connection in Convex (`harnesses.setDefaultModel`).
-// Worker runs use it when the role picks "Harness default"; a model chosen on
+// Worker runs use it when the role picks "Default model"; a model chosen on
 // the role or in a delegation wins. Before this lived in Convex it was a
 // per-device localStorage value, migrated once by `useMigrateDefaultModels`.
 const LEGACY_MODELS_KEY = "handoff.harness-models.v1";
 
 export const DEFAULT_MODEL_HINT =
-  "Used when an agent role is set to Harness default. A model chosen on the role or in a delegation takes precedence.";
+  "Used when an agent role is set to Default model. A model chosen on the role or in a delegation takes precedence.";
 
 export const setDefaultModel = async (
   convex: ConvexReactClient,

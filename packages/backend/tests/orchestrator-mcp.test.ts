@@ -427,7 +427,6 @@ describe("MCP write gate", () => {
         turn,
         report: (label) => {
           labels.push(label);
-          return Promise.resolve();
         },
       },
       {

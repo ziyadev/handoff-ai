@@ -53,13 +53,13 @@ export const RoleStack = ({
       title={names}
     >
       {shown.map((role) => (
-        <li className="ring-card rounded-[28%] ring-[1.5px]" key={role._id}>
+        <li className="[--face-ring:var(--card)]" key={role._id}>
           <TeamRoleAvatar badge={false} role={role} size={size} />
         </li>
       ))}
       {extra > 0 ? (
         <li
-          className="bg-surface-2 text-fg-2 ring-card text-2xs grid place-items-center rounded-[28%] border font-semibold tabular-nums ring-[1.5px]"
+          className="bg-surface-2 text-fg-2 ring-card text-2xs grid place-items-center rounded-full border font-semibold tabular-nums ring-[1.5px]"
           style={{ height: size, width: size }}
         >
           +{extra}

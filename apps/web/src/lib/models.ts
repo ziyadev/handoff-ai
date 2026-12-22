@@ -54,7 +54,7 @@ const runnable = (harnessId: LiveHarnessId): readonly ModelOption[] =>
   }));
 
 // Claude Code, GitHub Copilot and Cursor list only the models their CLI in
-// the harness image accepts (plus "Harness default"); the role editor's
+// the harness image accepts (plus "Default model"); the role editor's
 // picker shows exactly these, and the backend rejects any other pairing.
 // UI copy names `claude-code` "Claude Agent", not "Claude Code"
 // (docs/harness-auth-plan.md); the CLI it runs is still Claude Code.

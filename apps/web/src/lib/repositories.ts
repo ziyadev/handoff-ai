@@ -47,7 +47,7 @@ export const setupStateInfo: Record<
   building: { label: "Building", variant: "amber" },
   outdated: { label: "Out of date", variant: "amber" },
   failed: { label: "Build failed", variant: "red" },
-  "needs-setup": { label: "Needs setup", variant: "default" },
+  "needs-setup": { label: "Not prepared", variant: "default" },
 };
 
 export const prepSteps: readonly PrepStep[] = [

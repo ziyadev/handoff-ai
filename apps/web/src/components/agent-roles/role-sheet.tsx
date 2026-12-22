@@ -227,7 +227,7 @@ const RoleIconOption = ({
   return (
     <label
       className={cn(
-        "grid size-9 cursor-pointer place-items-center rounded-lg border transition-colors",
+        "grid size-11 cursor-pointer place-items-center rounded-lg border transition-colors",
         "has-[:disabled]:cursor-default has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
         checked
           ? "border-brand-line bg-brand-soft"
@@ -244,12 +244,12 @@ const RoleIconOption = ({
         type="radio"
         value={icon}
       />
-      <RoleTile badge={false} color={color} icon={icon} size={24} />
+      <RoleTile badge={false} color={color} icon={icon} size={34} />
     </label>
   );
 };
 
-/** Icon and colour of the role's avatar; the header tile previews both. */
+/** Face and colour of the role's avatar; the header previews both. */
 const LookFields = ({
   color,
   icon,
@@ -271,7 +271,7 @@ const LookFields = ({
   return (
     <div className="flex flex-col gap-3">
       <fieldset className="m-0 -ml-1.5 grid w-fit grid-cols-9 gap-1 border-0 p-0 max-sm:grid-cols-6">
-        <legend className="sr-only">Icon</legend>
+        <legend className="sr-only">Face</legend>
         {roleIcons.map((option) => (
           <RoleIconOption
             checked={option === icon}
@@ -323,7 +323,7 @@ const RunsOnFields = ({
   );
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <FormField htmlFor={`${id}-harness`} label="Harness">
+      <FormField htmlFor={`${id}-harness`} label="Coding agent">
         <Select onValueChange={setHarness} value={draft.harnessId}>
           <SelectTrigger className="w-full" id={`${id}-harness`}>
             <SelectValue />
@@ -457,7 +457,7 @@ const RoleForm = ({
         </div>
       </header>
 
-      <SheetSection title="Icon and colour">
+      <SheetSection title="Face and colour">
         <LookFields color={look.color} icon={look.icon} update={update} />
       </SheetSection>
 
@@ -770,8 +770,8 @@ export const RoleSheet = ({
       crumb="Agent roles"
       description={
         readOnly
-          ? "How this worker role runs: instructions, harness, model, tools and guardrails."
-          : "Edit how this worker role runs: instructions, harness, model, tools and guardrails."
+          ? "How this worker role runs: instructions, coding agent, model, tools and guardrails."
+          : "Edit how this worker role runs: instructions, coding agent, model, tools and guardrails."
       }
       footerStart={
         shown && canManage ? (

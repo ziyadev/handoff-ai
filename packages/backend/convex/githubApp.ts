@@ -7,6 +7,7 @@ import type { GithubAppConfig, GithubInstallation, GithubRepo } from "./github";
 import {
   exchangeUserCode,
   fetchInstallation,
+  fetchTokenUserAvatar,
   findUserInstallation,
   GithubApiError,
   githubAppConfig,
@@ -387,6 +388,33 @@ const backToApp = (result: SetupResult) => {
   });
 };
 
+/**
+ * Connecting GitHub is when we learn whose account and organization this is:
+ * their pictures become the profile photo and workspace logo, unless someone
+ * already chose one. Runs in the background; it never holds up connecting.
+ */
+const importPictures = async (
+  ctx: ActionCtx,
+  request: { organizationId: string; userId: string },
+  installation: GithubInstallation,
+  userToken: string
+) => {
+  const photo = await fetchTokenUserAvatar(userToken);
+  if (photo) {
+    await ctx.scheduler.runAfter(0, internal.avatars.importGithubPhoto, {
+      userId: request.userId,
+      url: photo,
+    });
+  }
+  const { accountAvatarUrl, accountType } = installation;
+  if (accountType === "Organization" && accountAvatarUrl) {
+    await ctx.scheduler.runAfter(0, internal.workspaceLogo.discover, {
+      organizationId: request.organizationId,
+      githubAvatarUrl: accountAvatarUrl,
+    });
+  }
+};
+
 const linkInstallation = async (
   ctx: ActionCtx,
   config: GithubAppConfig,
@@ -413,6 +441,7 @@ const linkInstallation = async (
       userId: request.userId,
       ...withoutUndefined(installation),
     });
+    await importPictures(ctx, request, installation, userToken);
     return "connected";
   } finally {
     await revokeUserToken(config, userToken);

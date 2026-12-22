@@ -622,6 +622,28 @@ describe("rules that stop counting", () => {
     }
   );
 
+  test("the thread shows only rules in force, and an index counts those", async () => {
+    const shown = async () => {
+      const view = await run<{ thread: { autoApprove?: AutoApproveRule[] } }>(
+        threads.get,
+        { id: threadId }
+      );
+      return (view.thread.autoApprove ?? []).map((rule) => rule.kind);
+    };
+    members[MEMBER] = "admin";
+    await db.patch("threads", threadId, {
+      autoApprove: [
+        { kind: "delegate", byUserId: ADMIN, at: 1 },
+        { kind: "open_pr", byUserId: MEMBER, at: 2 },
+        { kind: "mark_ready", byUserId: MEMBER, at: 3 },
+      ],
+    });
+    members[ADMIN] = "member";
+    expect(await shown()).toEqual(["open_pr", "mark_ready"]);
+    await run(threads.revokeAutoApprove, { threadId, index: 0 });
+    expect(await shown()).toEqual(["mark_ready"]);
+  });
+
   test("another manager's yes replaces rules no longer in force", async () => {
     members[ADMIN] = "member";
     members[MEMBER] = "admin";

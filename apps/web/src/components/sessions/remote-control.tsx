@@ -105,7 +105,7 @@ const blockedReasonOf = (input: {
       : "Only the person who connected Claude can continue this in Claude.";
   }
   if (!(login.connected || canManage)) {
-    return "Claude Agent isn't connected for this workspace. Ask an admin to connect it in Settings > Harnesses.";
+    return "Claude Agent isn't connected for this workspace. Ask an admin to connect it in Settings > Connections.";
   }
   return null;
 };
@@ -230,7 +230,7 @@ export const useContinueInClaude = (sessionId: string | undefined) => {
         setSigningIn(true);
       } else if (code === LOGIN_REQUIRED) {
         toast.error(
-          "Claude needs to be signed in again. Ask an admin to reconnect it in Settings > Harnesses."
+          "Claude needs to be signed in again. Ask an admin to reconnect it in Settings > Connections."
         );
       } else if (code === FORBIDDEN) {
         // "Only <Name>, who connected Claude, can continue this in Claude."

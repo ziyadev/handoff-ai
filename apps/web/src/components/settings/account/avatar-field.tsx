@@ -1,15 +1,16 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { ImageUpload01Icon } from "@hugeicons/core-free-icons";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
-import type { ChangeEvent } from "react";
-import { useCallback, useRef, useState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { Input } from "#/components/ui/input.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 
@@ -25,16 +26,84 @@ const errorText = (error: unknown) => {
   return error instanceof Error ? error.message : authErrorMessage(null);
 };
 
+/** Sets Better Auth's own copy of the picture (`user.image`) and says so. */
+const setUserImage = async (image: string | null, message: string) => {
+  const { error } = await authClient.updateUser({ image });
+  if (error) {
+    throw new Error(authErrorMessage(error));
+  }
+  toast.success(message);
+};
+
+/** Takes the public photo of a GitHub account. Only the username is sent. */
+const GithubPhotoForm = () => {
+  const id = useId();
+  const [username, setUsername] = useState("");
+  const [pending, setPending] = useState(false);
+  const fromGithub = useAction(api.avatars.fromGithub);
+
+  const change = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => setUsername(event.target.value),
+    []
+  );
+  const submit = useCallback(
+    async (event: FormEvent) => {
+      event.preventDefault();
+      setPending(true);
+      try {
+        await setUserImage(
+          await fromGithub({ username }),
+          "Profile picture updated"
+        );
+        setUsername("");
+      } catch (error) {
+        toast.error(errorText(error));
+      } finally {
+        setPending(false);
+      }
+    },
+    [fromGithub, username]
+  );
+
+  return (
+    <form className="flex items-center gap-1.5" onSubmit={submit}>
+      <label className="sr-only" htmlFor={id}>
+        GitHub username
+      </label>
+      <Input
+        autoCapitalize="none"
+        autoComplete="off"
+        className="h-6.5 w-40"
+        id={id}
+        maxLength={40}
+        onChange={change}
+        placeholder="GitHub username"
+        spellCheck={false}
+        value={username}
+      />
+      <Button
+        disabled={pending || !username.trim()}
+        size="sm"
+        type="submit"
+        variant="secondary"
+      >
+        {pending ? "Getting photo…" : "Use GitHub photo"}
+      </Button>
+    </form>
+  );
+};
+
 interface AvatarFieldProps {
+  id: string;
   image: string | null;
   name: string;
 }
 
 /**
  * Profile picture: uploads to Convex file storage (api.avatars), then sets
- * Better Auth `user.image`. Initials show when there is no picture.
+ * Better Auth `user.image`. A generated avatar shows without a picture.
  */
-export const AvatarField = ({ name, image }: AvatarFieldProps) => {
+export const AvatarField = ({ id, name, image }: AvatarFieldProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<"upload" | "remove" | null>(null);
   const generateUploadUrl = useMutation(api.avatars.generateUploadUrl);
@@ -64,11 +133,7 @@ export const AvatarField = ({ name, image }: AvatarFieldProps) => {
           storageId: Id<"_storage">;
         };
         const url = await saveAvatar({ storageId });
-        const { error } = await authClient.updateUser({ image: url });
-        if (error) {
-          throw new Error(authErrorMessage(error));
-        }
-        toast.success("Profile picture updated");
+        await setUserImage(url, "Profile picture updated");
       } catch (error) {
         toast.error(errorText(error));
       } finally {
@@ -94,11 +159,7 @@ export const AvatarField = ({ name, image }: AvatarFieldProps) => {
     setPending("remove");
     try {
       await removeAvatar();
-      const { error } = await authClient.updateUser({ image: null });
-      if (error) {
-        throw new Error(authErrorMessage(error));
-      }
-      toast.success("Profile picture removed");
+      await setUserImage(null, "Profile picture removed");
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -108,7 +169,7 @@ export const AvatarField = ({ name, image }: AvatarFieldProps) => {
 
   return (
     <div className="flex items-center gap-4">
-      <UserAvatar image={image} name={name} size={64} />
+      <UserAvatar image={image} name={name} size={64} userId={id} />
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-1.5">
           <SubmitButton
@@ -137,6 +198,7 @@ export const AvatarField = ({ name, image }: AvatarFieldProps) => {
             </Button>
           ) : null}
         </div>
+        <GithubPhotoForm />
         <p className="text-fg-3 text-xs">PNG, JPEG, WebP or GIF, up to 2 MB.</p>
       </div>
       <input

@@ -285,7 +285,7 @@ describe("rules and requester", () => {
     const base = {
       threadId: THREAD_ID,
       turn: newTurnState(),
-      report: () => Promise.resolve(),
+      report: () => undefined,
     };
     expect(
       Object.keys(buildPlanningTools(noBackend, { ...base, parked: false }))

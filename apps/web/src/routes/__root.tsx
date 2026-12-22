@@ -34,6 +34,8 @@ interface RouterContext {
 
 interface RootAuthContext {
   isAuthenticated: boolean;
+  /** Server render time, so relative times hydrate as they were rendered. */
+  renderedAt: number;
   token: string | undefined;
 }
 
@@ -85,7 +87,11 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     if (token) {
       context.convexQueryClient.serverHttpClient?.setAuth(token);
     }
-    const auth: RootAuthContext = { isAuthenticated: Boolean(token), token };
+    const auth: RootAuthContext = {
+      isAuthenticated: Boolean(token),
+      token,
+      renderedAt: Date.now(),
+    };
     if (typeof document !== "undefined") {
       clientAuth = auth;
     }
@@ -104,6 +110,7 @@ function RootComponent() {
   if (typeof document !== "undefined" && !clientAuth) {
     clientAuth = {
       isAuthenticated: context.isAuthenticated,
+      renderedAt: context.renderedAt,
       token: context.token,
     };
   }

@@ -30,6 +30,7 @@ import {
 import { memberProfileFields } from "./memberProfileModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
+import { pictureSourceValidator } from "./profile";
 import { routineFields, routineRunFields } from "./routineModel";
 import {
   signalEventFields,
@@ -433,13 +434,19 @@ export default defineSchema({
   // deleted (user.onDelete trigger in auth.ts).
   userAvatars: defineTable({
     userId: v.string(),
-    storageId: v.id("_storage"),
+    /** Absent on `removed` rows only. */
+    storageId: v.optional(v.id("_storage")),
+    /** Where it came from (profile.ts); absent = uploaded. */
+    source: v.optional(pictureSourceValidator),
   }).index("by_userId", ["userId"]),
   // Workspace icons (Convex file storage), one row per workspace. Removed
   // with the icon and when the workspace is deleted (auth.ts hooks).
   workspaceIcons: defineTable({
     organizationId: v.string(),
-    storageId: v.id("_storage"),
+    /** Absent on `removed` rows only. */
+    storageId: v.optional(v.id("_storage")),
+    /** Where it came from (profile.ts); absent = uploaded. */
+    source: v.optional(pictureSourceValidator),
   }).index("by_organizationId", ["organizationId"]),
   // Per-user preferences + appearance (server source of truth; the web app
   // caches appearance in localStorage only for a flash-free first paint).
@@ -584,7 +591,7 @@ export default defineSchema({
     credentialKind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
     /** Claude only: the login is dead; sign in again. */
     needsReconnect: v.optional(v.boolean()),
-    /** Catalog model new worker runs on this harness use when the role picks "Harness default". */
+    /** Catalog model new worker runs on this harness use when the role picks "Default model". */
     defaultModelId: v.optional(v.string()),
     /** `workspace`: the workspace's connection; absent = a member's own (legacy). */
     scope: v.optional(v.literal("workspace")),

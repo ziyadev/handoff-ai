@@ -1,4 +1,5 @@
 import { runErrorSummary } from "@handoff/backend/convex/harnessModels";
+import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -10,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { EmptyState } from "#/components/empty-state.tsx";
 import type {
   SessionRunOption,
   SessionSheetData,
@@ -50,6 +52,7 @@ import {
   useThreadState,
 } from "#/components/thread/use-thread-state.ts";
 import { useViewingPresence } from "#/components/thread/viewing-presence.ts";
+import { Button } from "#/components/ui/button.tsx";
 import { Sheet, SheetContent } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { isTypingTarget } from "#/hooks/use-go-shortcuts.ts";
@@ -710,6 +713,21 @@ export const ThreadPage = ({
   );
 };
 
+const reloadPage = () => window.location.reload();
+
+const ThreadFailed = () => (
+  <EmptyState
+    description="Something went wrong on our side. It opens by itself once it loads."
+    icon={Alert02Icon}
+    title="Couldn't load this thread"
+    tone="error"
+  >
+    <Button onClick={reloadPage} size="sm" variant="secondary">
+      Try again
+    </Button>
+  </EmptyState>
+);
+
 /** Loads the thread by key and renders it, its skeleton or "not found". */
 export const ThreadView = ({
   missing,
@@ -733,6 +751,9 @@ export const ThreadView = ({
   );
   if (state.status === "loading") {
     return <ThreadPageSkeleton />;
+  }
+  if (state.status === "failed") {
+    return <ThreadFailed />;
   }
   if (state.status === "missing" || !state.thread) {
     return missing;

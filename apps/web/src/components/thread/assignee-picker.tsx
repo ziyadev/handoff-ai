@@ -29,7 +29,8 @@ import {
   PopoverTrigger,
 } from "#/components/ui/popover.tsx";
 import { useNowMinute } from "#/lib/ownership.ts";
-import { colorFor, threadErrorMessage } from "#/lib/threads.ts";
+import { colorFor } from "#/lib/person-color.ts";
+import { threadErrorMessage } from "#/lib/threads.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // The assignee picker (docs/plans/team-launch.md 2.8, DESIGN.md 5.12): an

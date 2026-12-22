@@ -38,6 +38,12 @@ export const sanitizeRedirect = (value: unknown): string | undefined => {
   return value;
 };
 
+const INVITE_PATH = "/invite/";
+
+/** Someone who opened an invite link and was sent here to sign in first. */
+export const comesFromInvite = (redirectTo: string | undefined): boolean =>
+  redirectTo?.startsWith(INVITE_PATH) ?? false;
+
 /**
  * `beforeLoad` guard for signed-in-only routes. Redirects to
  * /sign-in?redirect=<current path> when there is no session.

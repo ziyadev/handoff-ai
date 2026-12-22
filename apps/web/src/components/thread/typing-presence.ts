@@ -4,8 +4,8 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { colorFor } from "#/lib/person-color.ts";
 import type { HumanParticipant } from "#/lib/thread-types.ts";
-import { colorFor } from "#/lib/threads.ts";
 
 // Typing presence (convex/threadPresence.ts): the composer reports keystrokes
 // at most once per TYPING_REPORT_MS; others see who typed in the last

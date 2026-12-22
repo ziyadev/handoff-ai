@@ -556,7 +556,7 @@ export interface ToolScope {
   /** Handoff workspace tools (grant, permission mode); absent = none this turn. */
   handoff?: HandoffAccess;
   /** Called before each tool runs (live progress; never throws). */
-  onTool?: (name: OrchestratorToolName, input: unknown) => Promise<void>;
+  onTool?: (name: OrchestratorToolName, input: unknown) => void;
   /** A parked turn (Backlog): `wait` needs no `on` and records nothing. */
   parked?: boolean;
   /** The acting orchestrator's own key (the lead's key when agentKey is absent). */
@@ -1130,7 +1130,7 @@ export const orchestratorToolHandlers: {
         next: "Call wait with on approval.",
       };
     }
-    scope.turn.actions.push("Asked for an approval.");
+    // No note about it in the chat: the card itself is right there.
     return superseded > 0
       ? {
           requested: true,
@@ -1389,11 +1389,7 @@ export const runTool = async <Name extends OrchestratorToolName>(
   input: ToolInput<Name>
 ): Promise<ToolResult> => {
   scope.turn.toolCalls.push(name);
-  try {
-    await scope.onTool?.(name, input);
-  } catch {
-    // Live progress is best effort.
-  }
+  scope.onTool?.(name, input);
   try {
     const result = await orchestratorToolHandlers[name](ctx, scope, input);
     return { ok: true, ...result };

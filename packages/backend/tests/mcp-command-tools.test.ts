@@ -141,7 +141,7 @@ const recordingCtx = (called: string[]) =>
 const options = () => ({
   threadId: "t" as Id<"threads">,
   turn: newTurnState(),
-  report: () => Promise.resolve(),
+  report: () => undefined,
 });
 
 describe("bridge gate for command tools", () => {

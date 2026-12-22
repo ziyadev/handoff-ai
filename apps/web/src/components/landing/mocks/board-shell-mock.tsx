@@ -11,7 +11,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { UserAvatar, WorkspaceTile } from "#/components/entity-avatars.tsx";
+import { WorkspaceMark } from "#/components/avatars/workspace-mark.tsx";
+import { UserAvatar } from "#/components/entity-avatars.tsx";
 import type { MockColumn } from "#/components/landing/mocks/fixtures.ts";
 import { BOARD_COLUMNS } from "#/components/landing/mocks/fixtures.ts";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
@@ -72,7 +73,7 @@ const MockSidebar = () => (
   <div className="bg-sidebar max-nav:hidden flex min-h-0 flex-col border-r">
     <div className="flex items-center gap-0.5 p-2 pb-1">
       <span className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-[5px]">
-        <WorkspaceTile color="indigo" name="Acme" />
+        <WorkspaceMark color="var(--brand)" seed="Acme" size={22} />
         <span className="truncate text-base font-semibold">Acme</span>
         <Icon className="text-fg-4 size-3.5 shrink-0" icon={UnfoldMoreIcon} />
       </span>

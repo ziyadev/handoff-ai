@@ -99,7 +99,7 @@ export const integrationDefinitions: readonly IntegrationDefinition[] = [
     name: "GitHub",
     vendor: "GitHub",
     vendorUrl: "https://github.com",
-    tagline: "Repositories, issues and pull requests.",
+    tagline: "More GitHub access, like searching issues across repositories.",
     description:
       "Read code, triage issues and open pull requests across the repositories you choose.",
     overview:

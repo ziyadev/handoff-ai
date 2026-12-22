@@ -102,21 +102,21 @@ export const CAPABILITIES: readonly CapabilityInfo[] = [
   },
   {
     id: "harness:manage",
-    label: "Manage harnesses",
-    description: "Connect and configure harnesses and runners.",
+    label: "Manage coding agents",
+    description: "Connect Claude, Cursor or GitHub Copilot.",
     grants: { harness: ["manage"] },
   },
   {
     id: "integration:manage",
-    label: "Manage MCPs and repositories",
+    label: "Manage tools and repositories",
     description:
-      "Connect and configure MCP servers shared with the workspace, connect GitHub and manage repositories.",
+      "Connect GitHub, pick repositories and connect shared tools (MCP).",
     grants: { integration: ["manage"] },
   },
   {
     id: "agent:manage",
-    label: "Manage agents and orchestrators",
-    description: "Create, edit and archive agent roles and orchestrators.",
+    label: "Manage agent roles and orchestrators",
+    description: "Create, edit and archive them, and lift approvals.",
     grants: { agent: ["manage"] },
   },
   {
@@ -146,7 +146,7 @@ export const ROLE_LABELS: Record<string, string> = {
 
 export const ROLE_DESCRIPTIONS: Record<string, string> = {
   owner: "Full access, including deleting the workspace",
-  admin: "Manage members, roles, harnesses and workspace settings",
+  admin: "Manage members, roles, coding agents and workspace settings",
   member: "Create threads and hand work off to agents",
   guest: "Create threads, but not hand them off to agents",
 };

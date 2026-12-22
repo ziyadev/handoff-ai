@@ -20,6 +20,7 @@ import type {
 import { HANDOFF_AREAS } from "./handoffTools/types";
 import type { HandoffGrant } from "./mcpGrants";
 import { handoffToolAllowed } from "./mcpGrants";
+import { CAPABILITIES } from "./permissions";
 import { teamReader } from "./teamAccess";
 import { clipLine } from "./threadModel";
 import { planModeRefusal } from "./threadPermissions";
@@ -248,8 +249,11 @@ const grantRefusal = (scope: HandoffCallScope, tool: AnyHandoffTool) =>
     ? `Your Handoff grant is read-only, so you can't call ${tool.name}. Tell the team what to change instead.`
     : `Your Handoff grant doesn't include ${tool.name}. Tell the team what to change instead.`;
 
-const approvalDetail = (tool: AnyHandoffTool) =>
-  `${tool.title}. Applied automatically as soon as someone with the ${tool.capability} permission approves.`;
+/** "Applies as soon as someone who can manage agents ... says yes." */
+const approvalDetail = (tool: AnyHandoffTool) => {
+  const label = CAPABILITIES.find(({ id }) => id === tool.capability)?.label;
+  return `Applies right after a yes from someone who can ${label ? label.toLowerCase() : "change it"}.`;
+};
 
 /** The tool's parsed input as plain JSON (storable), or a refusal. */
 const parseInput = (tool: AnyHandoffTool, rawInput: unknown): unknown => {

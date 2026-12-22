@@ -218,11 +218,7 @@ const runParkedPost = async (
   input: { text: string }
 ): Promise<ToolResult> => {
   scope.turn.toolCalls.push("post_message");
-  try {
-    await scope.onTool?.("post_message", input);
-  } catch {
-    // Live progress is best effort.
-  }
+  scope.onTool?.("post_message", input);
   if (scope.turn.posted > 0) {
     return { ok: false, error: ALREADY_POSTED };
   }

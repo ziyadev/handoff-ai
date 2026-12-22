@@ -64,7 +64,7 @@ const ops: GitHubOps = {
 const options = {
   threadId: "threads:1",
   turn: { toolCalls: [] as string[], actions: [] as string[] },
-  report: () => Promise.resolve(),
+  report: () => undefined,
   agentKey: undefined,
 };
 

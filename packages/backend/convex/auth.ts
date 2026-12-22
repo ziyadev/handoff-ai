@@ -20,6 +20,7 @@ import {
   sendResetPasswordEmail,
   sendVerificationEmail,
 } from "./email";
+import { companyDomain } from "./imageFetch";
 import {
   ac,
   DEFAULT_ROLE_CAPABILITIES,
@@ -379,6 +380,15 @@ export const createAuthOptions = (ctx: GenericCtx<DataModel>) => {
             return Promise.resolve();
           },
           afterCreateOrganization: async ({ organization: org, user }) => {
+            // The company's logo turns up a moment later (workspaceLogo.ts).
+            const domain = companyDomain(user.email);
+            if (domain) {
+              await requireRunMutationCtx(ctx).scheduler.runAfter(
+                0,
+                internal.workspaceLogo.discover,
+                { organizationId: org.id, domain }
+              );
+            }
             await requireRunMutationCtx(ctx).runMutation(
               internal.teamSeed.seed,
               { organizationId: org.id, userId: user.id }

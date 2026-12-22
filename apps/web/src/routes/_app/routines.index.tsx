@@ -165,7 +165,7 @@ function RoutinesPage() {
           </Button>
         ) : null
       }
-      subtitle="Scheduled agent runs. Each run opens a thread on its owner's Claude connection."
+      subtitle="Work that repeats on a schedule. Each run opens a thread."
       title="Routines"
     >
       {body()}

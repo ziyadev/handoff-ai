@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
 import type {
@@ -25,7 +26,6 @@ import type {
 } from "#/lib/thread-types.ts";
 import type { SessionView, ThreadBundle } from "#/lib/threads.ts";
 import {
-  colorFor,
   formatClock,
   formatOpened,
   NO_REPO,
@@ -487,7 +487,8 @@ export const useDriverInfo = () => {
 
 /**
  * Live state of one thread by key (`HND-12`): `loading` until the first
- * result, `missing` when there's no such thread in this workspace.
+ * result, `missing` when there's no such thread in this workspace, `failed`
+ * when it couldn't be read.
  */
 export const useThreadState = (key: string) => {
   const now = useNow();
@@ -721,10 +722,10 @@ export const useThreadState = (key: string) => {
     [bundle, leadWarnAtPercent, now, participants]
   );
 
-  let status: "loading" | "missing" | "ready" = "ready";
-  if (bundle === undefined && !isError) {
-    status = "loading";
-  } else if (isError || !thread) {
+  let status: "failed" | "loading" | "missing" | "ready" = "ready";
+  if (bundle === undefined) {
+    status = isError ? "failed" : "loading";
+  } else if (!thread) {
     status = "missing";
   }
 

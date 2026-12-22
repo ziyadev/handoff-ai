@@ -165,6 +165,8 @@ interface PriorityPickerProps {
   onChange: (priority: ThreadPriority) => void;
   /** Keeps focus where it was on mousedown (composer frame controls). */
   onMouseDown?: (event: MouseEvent) => void;
+  /** Shown when no priority is set; "None" where a label sits next to it. */
+  unsetLabel?: string;
   value: ThreadPriority;
   /** `pill`: DESIGN.md 5.9 bordered pill (thread header); `ghost`: 5.2 pill button. */
   variant?: "pill" | "ghost";
@@ -183,11 +185,12 @@ export const PriorityPicker = ({
   disabled,
   onChange,
   onMouseDown,
+  unsetLabel = "Priority",
   variant = "ghost",
   value,
 }: PriorityPickerProps) => {
   const isSet = value !== "none";
-  const shown = isSet ? priorityLabel[value] : "Priority";
+  const shown = isSet ? priorityLabel[value] : unsetLabel;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>

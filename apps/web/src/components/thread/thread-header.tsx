@@ -82,9 +82,8 @@ const stackOrder = (participants: Participant[]): Participant[] => {
  * Overlapping avatars in one 22px box each. Every item gets its own stacking
  * slot, highest first: each avatar sits above the one after it, so its corner
  * badge (which hangs over the next avatar) is never covered. The +N chip is
- * lowest. The ring follows the avatar's own shape: round for people, the 28%
- * tile for orchestrators (lead and specialists), rounded-md for workers.
- * `--stack-ring` matches whatever sits behind the stack (hover fill included).
+ * lowest. The ring follows the avatar's own shape: round for people, the
+ * silhouette (`--face-ring`) for agents. `--stack-ring` matches whatever sits behind the stack (hover fill included).
  */
 const ParticipantStack = ({
   participants,
@@ -114,7 +113,7 @@ const ParticipantStack = ({
                 style={{ zIndex: shown.length - index + 1 }}
               >
                 <ParticipantAvatar
-                  className="ring-2 ring-(--stack-ring) transition-[box-shadow]"
+                  className="ring-2 ring-(--stack-ring) transition-[box-shadow] [--face-ring:var(--stack-ring)]"
                   participant={item}
                   size={STACK_SIZE}
                 />
@@ -314,9 +313,13 @@ const PriorityControl = ({
 };
 
 const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
+  // A person opened it: the timeline already says who.
+  if (source.icon === "manual") {
+    return null;
+  }
   const content = (
     <>
-      {source.icon === "manual" || source.icon === "routine" ? (
+      {source.icon === "routine" ? (
         <SourceIcon source={source.icon} />
       ) : (
         <IntegrationIcon name={source.icon} size={12} />

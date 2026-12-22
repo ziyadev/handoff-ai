@@ -8,6 +8,7 @@ export interface ConnectorView {
   /** The viewer connected it. */
   isViewer: boolean;
   name: string;
+  userId: string;
 }
 
 /** Name, avatar and "is it me" for a connection's connector (null when unknown). */
@@ -23,6 +24,7 @@ export const useConnector = (
   );
   return {
     name: connectedBy.name,
+    userId: connectedBy.userId,
     image: member?.image ?? null,
     isViewer: member?.isViewer ?? false,
   };
