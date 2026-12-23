@@ -12,6 +12,7 @@ import {
   Plug01Icon,
   SecurityCheckIcon,
   Shield01Icon,
+  SparklesIcon,
   UserIcon,
   UserMultipleIcon,
   WorkflowCircle03Icon,
@@ -84,6 +85,11 @@ export const settingsNavGroups: SettingsNavGroup[] = [
     items: [
       { label: "Harnesses", icon: ChipIcon, to: "/settings/harnesses" },
       {
+        label: "AI subscription",
+        icon: SparklesIcon,
+        to: "/settings/ai-subscription",
+      },
+      {
         label: "Repositories",
         icon: FolderGitIcon,
         to: "/settings/repositories",
@@ -101,6 +107,13 @@ export const settingsTitle = (pathname: string) =>
   settingsNavItems.find((item) => item.to === pathname)?.label;
 
 const claudeConnectionQuery = convexQuery(api.harnesses.claudeConnection, {});
+const llmModeQuery = convexQuery(api.llmGateway.mode, {});
+
+/** Pages that only exist in some deployments (AI subscription: desktop app). */
+const useHidden = (to: SettingsPath) => {
+  const { data: mode } = useQuery(llmModeQuery);
+  return to === "/settings/ai-subscription" && mode?.gateway !== true;
+};
 
 /** Same alert the main sidebar's Settings row shows: a dead Claude login. */
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
@@ -116,6 +129,7 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
   const { pathname } = useLocation();
   const active = pathname === item.to;
   const alert = useNeedsAttention(item.to);
+  const hidden = useHidden(item.to);
   const linkRef = useRef<HTMLAnchorElement>(null);
   // In the mobile strip the active tab can sit off-screen; bring it in view.
   useEffect(() => {
@@ -123,6 +137,9 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
       linkRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
     }
   }, [active]);
+  if (hidden) {
+    return null;
+  }
   return (
     <SidebarMenuItem className="max-nav:shrink-0">
       <SidebarMenuButton asChild isActive={active}>

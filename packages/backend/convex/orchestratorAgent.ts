@@ -5,8 +5,9 @@ import { isStepCount } from "ai";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
-import { env } from "./_generated/server";
 import { withAttachments } from "./attachments";
+import type { ModelEndpoint } from "./llmGateway";
+import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
 import { buildGitTools } from "./orchestratorGitTools";
@@ -42,7 +43,7 @@ import {
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
 import { buildMergeTools } from "./orchestratorMerge";
-import { toOpenRouterSlug, toolChoiceFor } from "./orchestratorModels";
+import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
 import {
   lastRequester,
   PARKED_IDLE_NUDGE,
@@ -293,9 +294,17 @@ export const classifyModelError = (error: unknown): ModelErrorKind => {
   );
 };
 
+/** The auth note in the desktop app (models run on the user's subscription). */
+export const GATEWAY_AUTH_TEXT =
+  "Orchestrator couldn't reach its model: no AI subscription is signed in, or its sign-in expired. Sign in under Settings > AI subscription";
+
 /** The thread note for a failed model call. */
-export const modelErrorText = (error: unknown): string =>
-  MODEL_ERROR_TEXT[classifyModelError(error)];
+export const modelErrorText = (error: unknown): string => {
+  const kind = classifyModelError(error);
+  return kind === "auth" && isGatewayMode()
+    ? GATEWAY_AUTH_TEXT
+    : MODEL_ERROR_TEXT[kind];
+};
 
 const AI_SDK_ERROR_NAME = /^AI_/u;
 const CONVEX_CALL_ERROR =
@@ -341,21 +350,27 @@ export const turnFailureKind = (
 const budgetText = (limit: number) =>
   `I've hit this thread's $${limit.toFixed(2)} budget, so I'm pausing here. Raise the budget or tell me how to continue.`;
 
+/**
+ * The turn's model: OpenRouter, or in the desktop app the local LLM gateway
+ * (llmGateway.ts), which speaks the same OpenAI-compatible protocol (incl.
+ * `usage.cost`) and ignores the OpenRouter-only settings.
+ */
 const languageModel = (
-  apiKey: string,
-  modelId: string,
+  endpoint: ModelEndpoint,
+  slug: string,
   effort: ReasoningEffort | undefined
 ) =>
   createOpenRouter({
-    apiKey,
+    apiKey: endpoint.apiKey,
     compatibility: "strict",
     appName: APP_NAME,
     appUrl: APP_URL,
     headers: { "X-Title": APP_NAME },
-  }).chat(toOpenRouterSlug(modelId), {
+    ...(endpoint.mode === "gateway" ? { baseURL: endpoint.baseURL } : {}),
+  }).chat(slug, {
     usage: { include: true },
     // Reasoning effort / prompt caching per model (orchestratorHistory.ts).
-    ...openRouterModelSettings(toOpenRouterSlug(modelId), effort),
+    ...openRouterModelSettings(slug, effort),
     // Only route to providers that support every parameter we send (tools).
     provider: { require_parameters: true },
   });
@@ -830,8 +845,8 @@ const runTurn = async (
   if (!setup || setup.orchestratorPaused) {
     return DONE;
   }
-  const apiKey = env.OPENROUTER_API_KEY;
-  if (!apiKey) {
+  const endpoint = modelEndpoint();
+  if (!endpoint) {
     // A person has to configure it: escalated, the events stay queued.
     return failedResult("not_configured", null);
   }
@@ -936,13 +951,13 @@ const runTurn = async (
     historyMessages: 0,
     trimmedChars: 0,
   };
+  const slug = toModelSlug(setup.modelId, endpoint.mode === "gateway");
   const agent = new Agent<object, ToolSet>(components.agent, {
     name: setup.context.lead.name,
-    languageModel: languageModel(apiKey, setup.modelId, setup.reasoningEffort),
+    languageModel: languageModel(endpoint, slug, setup.reasoningEffort),
     contextOptions: { recentMessages: RECENT_MESSAGES },
     contextHandler: createHistoryContextHandler(history, () => state),
   });
-  const slug = toOpenRouterSlug(setup.modelId);
   const now = Date.now();
   let costUsd = 0;
   // Every finished step, also of a turn that fails later (cost + usage).
@@ -975,7 +990,7 @@ const runTurn = async (
           ),
           prompt,
           tools,
-          toolChoice: toolChoiceFor(setup.modelId),
+          toolChoice: toolChoiceFor(setup.modelId, endpoint.mode === "gateway"),
           // [token cost] bounded output; malformed calls get a short error
           // instead of their raw input; this turn's own steps are clipped.
           maxOutputTokens: MAX_OUTPUT_TOKENS,

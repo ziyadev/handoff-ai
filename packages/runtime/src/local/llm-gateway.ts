@@ -1,0 +1,801 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type {
+  Api,
+  AssistantMessage,
+  AssistantMessageEvent,
+  AuthCheck,
+  AuthInteraction,
+  AuthPrompt,
+  CredentialStore,
+  ImageContent,
+  Model,
+  ModelsSimpleStreamOptions,
+  MutableModels,
+} from "@earendil-works/pi-ai";
+import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { createFileCredentialStore } from "./llm-credentials.ts";
+import type {
+  ImageLoader,
+  ParsedRequest,
+  ResponseMeta,
+} from "./llm-translate.ts";
+import {
+  createChunkTranslator,
+  isRecord,
+  parseChatRequest,
+  toCompletion,
+} from "./llm-translate.ts";
+
+// Local LLM gateway (docs/desktop-local-design.md, "LLM gateway"): an
+// OpenAI-compatible chat-completions API over pi-ai, so the Convex
+// orchestrator runs on the user's Claude (Pro/Max) or ChatGPT (Plus/Pro,
+// Codex) subscription, GitHub Copilot, or an API key, instead of an
+// OpenRouter key. Mounted under /llm/ by the local runtime; every route needs
+// `Authorization: Bearer <serviceSecret>`. Credentials: <dataDir>/llm/auth.json.
+
+export interface GatewayProvider {
+  /** Model used when a request names a model this provider can't serve. */
+  defaultModel: string;
+  /** pi-ai provider id. */
+  id: string;
+  /** What the user signs in with (Settings). */
+  label: string;
+}
+
+/** Fallback order: the first signed-in provider serves unknown models. */
+export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
+  {
+    id: "anthropic",
+    label: "Claude (Pro/Max)",
+    defaultModel: "claude-sonnet-5-6",
+  },
+  {
+    id: "openai-codex",
+    label: "ChatGPT (Plus/Pro, Codex)",
+    defaultModel: "gpt-6.2-sol",
+  },
+  {
+    id: "github-copilot",
+    label: "GitHub Copilot",
+    defaultModel: "claude-sonnet-5.5",
+  },
+  { id: "openai", label: "OpenAI API", defaultModel: "gpt-6.2-sol" },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    defaultModel: "anthropic/claude-sonnet-5.6",
+  },
+];
+
+export interface LlmGatewayOptions {
+  dataDir: string;
+  /** Tests: an image loader instead of fetch. */
+  loadImage?: ImageLoader;
+  /** Tests: builds the collection (e.g. with pi-ai's faux provider). */
+  models?: (credentials: CredentialStore) => MutableModels;
+  /** Tests: the providers to offer, in fallback order. */
+  providers?: readonly GatewayProvider[];
+  serviceSecret: string;
+}
+
+export interface LlmGateway {
+  /** The response for a `/llm/...` request; undefined for any other path. */
+  handle: (request: Request) => Promise<Response | undefined>;
+}
+
+const PREFIX = "/llm/";
+const BEARER = "Bearer ";
+const LOGIN_PATH = /^\/llm\/auth\/login\/(?<id>[\w-]+)(?<code>\/code)?$/u;
+const DIGIT_DOT = /(?<=\d)\.(?=\d)/gu;
+const DIGIT_DASH = /(?<=\d)-(?=\d)/gu;
+const ENTERPRISE_PROMPT = /enterprise/iu;
+
+const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_PAYMENT_REQUIRED = 402;
+const HTTP_NOT_FOUND = 404;
+const HTTP_TOO_MANY = 429;
+const HTTP_CLIENT_CLOSED = 499;
+const HTTP_BAD_GATEWAY = 502;
+
+const LOGIN_TTL_MS = 10 * 60 * 1000;
+const LOGIN_READY_WAIT_MS = 20_000;
+const IMAGE_TIMEOUT_MS = 15_000;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const SESSION_ID_LENGTH = 32;
+
+const NOT_SIGNED_IN =
+  "No AI subscription or API key is signed in. Sign in under Settings > AI subscription.";
+
+// ---- small helpers -------------------------------------------------------------
+
+const errorJson = (status: number, message: string, type = "error") =>
+  Response.json({ error: { message, type, code: status } }, { status });
+
+const isAuthorized = (request: Request, secret: string): boolean => {
+  const header = request.headers.get("authorization") ?? "";
+  if (!(secret && header.startsWith(BEARER))) {
+    return false;
+  }
+  const given = Buffer.from(header.slice(BEARER.length));
+  const expected = Buffer.from(secret);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+};
+
+const readBody = async (
+  request: Request
+): Promise<Record<string, unknown> | undefined> => {
+  try {
+    const body: unknown = await request.json();
+    return isRecord(body) ? body : undefined;
+  } catch {
+    // Not JSON: undefined.
+  }
+};
+
+const ERROR_STATUSES: readonly [RegExp, number][] = [
+  [
+    /\b429\b|rate.?limit|too many requests|usage limit|overloaded/iu,
+    HTTP_TOO_MANY,
+  ],
+  [/\b402\b|credit|billing|payment/iu, HTTP_PAYMENT_REQUIRED],
+  [
+    /\b40[13]\b|unauthori[sz]ed|authentication|api key|oauth|token refresh|not configured|forbidden|log ?in/iu,
+    HTTP_UNAUTHORIZED,
+  ],
+];
+
+/** An upstream failure's HTTP status (the orchestrator classifies by it). */
+export const errorStatus = (message: AssistantMessage): number => {
+  if (message.stopReason === "aborted") {
+    return HTTP_CLIENT_CLOSED;
+  }
+  const text = message.errorMessage ?? "";
+  return (
+    ERROR_STATUSES.find(([pattern]) => pattern.test(text))?.[1] ??
+    HTTP_BAD_GATEWAY
+  );
+};
+
+const defaultImageLoader: ImageLoader = async (url) => {
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+    });
+    const mimeType = response.headers.get("content-type")?.split(";")[0];
+    if (!(response.ok && mimeType?.startsWith("image/"))) {
+      return;
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_IMAGE_BYTES) {
+      return;
+    }
+    const image: ImageContent = {
+      type: "image",
+      mimeType,
+      data: Buffer.from(bytes).toString("base64"),
+    };
+    return image;
+  } catch {
+    // Unreachable or not an image: the part says so instead.
+  }
+};
+
+const createDefaultModels = (credentials: CredentialStore): MutableModels => {
+  const models = createModels({ credentials });
+  models.setProvider(anthropicProvider());
+  models.setProvider(openaiCodexProvider());
+  models.setProvider(githubCopilotProvider());
+  models.setProvider(openaiProvider());
+  models.setProvider(openrouterProvider());
+  return models;
+};
+
+/** A stable id for this install (some OAuth flows send it). */
+const deviceIdReader = (dir: string) => () => {
+  const path = join(dir, "device-id");
+  try {
+    const existing = readFileSync(path, "utf8").trim();
+    if (existing) {
+      return existing;
+    }
+  } catch {
+    // First use: created below.
+  }
+  const id = randomUUID();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path, id, { mode: 0o600 });
+  return id;
+};
+
+// ---- model resolution ----------------------------------------------------------
+
+interface Resolved {
+  auth: AuthCheck;
+  model: Model<Api>;
+  /** Set when the requested model wasn't available. */
+  note?: string;
+}
+
+/** Where a requested `<provider>/<model>` slug could be served, in order. */
+const candidates = (requested: string): [string, string][] => {
+  const slash = requested.indexOf("/");
+  if (slash < 0) {
+    return [];
+  }
+  const prefix = requested.slice(0, slash);
+  const rest = requested.slice(slash + 1);
+  const dashed = rest.replace(DIGIT_DOT, "-");
+  const dotted = rest.replace(DIGIT_DASH, ".");
+  const out: [string, string][] = [
+    [prefix, rest],
+    [prefix, dashed],
+    ["openrouter", requested],
+    ["openrouter", `${prefix}/${dotted}`],
+  ];
+  if (prefix === "openai-codex") {
+    out.push(["openai", rest]);
+  }
+  if (prefix === "openai") {
+    out.push(["openai-codex", rest]);
+  }
+  if (prefix === "anthropic" || prefix.startsWith("openai")) {
+    out.push(["github-copilot", dotted], ["github-copilot", rest]);
+  }
+  return out;
+};
+
+// ---- OAuth login sessions ------------------------------------------------------
+
+type LoginStatus = "pending" | "done" | "error";
+
+interface PendingPrompt {
+  message: string;
+  placeholder?: string;
+  reject: (error: Error) => void;
+  resolve: (value: string) => void;
+}
+
+interface LoginSession {
+  abort: AbortController;
+  createdAt: number;
+  id: string;
+  instructions?: string;
+  markReady: () => void;
+  message?: string;
+  prompt?: PendingPrompt;
+  provider: string;
+  queuedCode?: string;
+  ready: Promise<void>;
+  status: LoginStatus;
+  url?: string;
+  userCode?: string;
+  verificationUri?: string;
+}
+
+const loginView = (session: LoginSession) => ({
+  loginId: session.id,
+  provider: session.provider,
+  status: session.status,
+  ...(session.message ? { message: session.message } : {}),
+  ...(session.url ? { url: session.url } : {}),
+  ...(session.userCode ? { userCode: session.userCode } : {}),
+  ...(session.verificationUri
+    ? { verificationUri: session.verificationUri }
+    : {}),
+  ...(session.instructions ? { instructions: session.instructions } : {}),
+  needsCode: Boolean(session.prompt),
+  ...(session.prompt ? { promptMessage: session.prompt.message } : {}),
+});
+
+const createLoginSession = (provider: string): LoginSession => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return {
+    id: randomUUID(),
+    provider,
+    status: "pending",
+    abort: new AbortController(),
+    createdAt: Date.now(),
+    ready: promise,
+    markReady: () => {
+      resolve();
+    },
+  };
+};
+
+/** The interaction pi-ai's login flow drives for one session. */
+const loginInteraction = (session: LoginSession): AuthInteraction => ({
+  signal: session.abort.signal,
+  notify: (event) => {
+    if (event.type === "auth_url") {
+      session.url = event.url;
+      session.instructions = event.instructions;
+      session.markReady();
+    } else if (event.type === "device_code") {
+      session.userCode = event.userCode;
+      session.verificationUri = event.verificationUri;
+      session.url = event.verificationUri;
+      session.markReady();
+    } else {
+      session.message = event.message;
+    }
+  },
+  prompt: (prompt: AuthPrompt) => {
+    if (prompt.type === "select") {
+      return Promise.resolve(prompt.default ?? prompt.options[0]?.id ?? "");
+    }
+    // GitHub Copilot asks for an Enterprise domain first: github.com.
+    if (prompt.type === "text" && ENTERPRISE_PROMPT.test(prompt.message)) {
+      return Promise.resolve("");
+    }
+    if (session.queuedCode !== undefined) {
+      const code = session.queuedCode;
+      session.queuedCode = undefined;
+      return Promise.resolve(code);
+    }
+    return new Promise<string>((resolve, reject) => {
+      const pending: PendingPrompt = {
+        message: prompt.message,
+        placeholder: "placeholder" in prompt ? prompt.placeholder : undefined,
+        resolve: (value) => {
+          session.prompt = undefined;
+          resolve(value);
+        },
+        reject: (error) => {
+          session.prompt = undefined;
+          reject(error);
+        },
+      };
+      session.prompt = pending;
+      session.markReady();
+      prompt.signal?.addEventListener("abort", () => {
+        if (session.prompt === pending) {
+          pending.reject(new Error("Prompt no longer needed"));
+        }
+      });
+    });
+  },
+});
+
+// ---- the gateway ---------------------------------------------------------------
+
+export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
+  const llmDir = join(opts.dataDir, "llm");
+  const credentials = createFileCredentialStore(join(llmDir, "auth.json"));
+  const models = (opts.models ?? createDefaultModels)(credentials);
+  const providers = opts.providers ?? GATEWAY_PROVIDERS;
+  const loadImage = opts.loadImage ?? defaultImageLoader;
+  const getDeviceId = deviceIdReader(llmDir);
+  const logins = new Map<string, LoginSession>();
+
+  const authOf = async (providerId: string): Promise<AuthCheck | undefined> => {
+    if (!models.getProvider(providerId)) {
+      return;
+    }
+    try {
+      return await models.checkAuth(providerId);
+    } catch {
+      // A broken credential counts as signed out.
+    }
+  };
+
+  const defaultModelOf = (provider: GatewayProvider) =>
+    models.getModel(provider.id, provider.defaultModel) ??
+    models.getModel(
+      provider.id,
+      models.getProvider(provider.id)?.getDefaultModelId?.() ?? ""
+    ) ??
+    models.getModels(provider.id)[0];
+
+  const resolveModel = async (
+    requested: string
+  ): Promise<Resolved | undefined> => {
+    for (const [providerId, modelId] of candidates(requested)) {
+      const model = models.getModel(providerId, modelId);
+      // biome-ignore lint/performance/noAwaitInLoops: first match wins, in order.
+      const auth = model ? await authOf(providerId) : undefined;
+      if (model && auth) {
+        return { model, auth };
+      }
+    }
+    for (const provider of providers) {
+      // biome-ignore lint/performance/noAwaitInLoops: fallback order matters.
+      const auth = await authOf(provider.id);
+      const model = auth ? defaultModelOf(provider) : undefined;
+      if (model && auth) {
+        return {
+          model,
+          auth,
+          note: `${requested || "(none)"} is not available; using ${model.provider}/${model.id}`,
+        };
+      }
+    }
+  };
+
+  const streamOptions = (
+    request: ParsedRequest,
+    model: Model<Api>,
+    signal: AbortSignal
+  ): ModelsSimpleStreamOptions => {
+    const reasoning =
+      request.reasoning && model.reasoning
+        ? clampThinkingLevel(model, request.reasoning)
+        : undefined;
+    // Responses-API reasoning models reject a sampling temperature.
+    const keepsTemperature =
+      model.api === "anthropic-messages" || model.api === "openai-completions";
+    const sessionId = createHash("sha256")
+      .update(
+        `${model.provider}/${model.id}\n${request.context.systemPrompt ?? ""}`
+      )
+      .digest("hex")
+      .slice(0, SESSION_ID_LENGTH);
+    return {
+      signal,
+      sessionId,
+      ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
+      ...(keepsTemperature && request.temperature !== undefined
+        ? { temperature: request.temperature }
+        : {}),
+      ...(reasoning && reasoning !== "off" ? { reasoning } : {}),
+      ...(request.toolChoice ? { toolChoice: request.toolChoice } : {}),
+    };
+  };
+
+  const sseResponse = (
+    events: AsyncIterator<AssistantMessageEvent>,
+    first: AssistantMessageEvent,
+    meta: ResponseMeta,
+    headers: Headers,
+    abort: AbortController
+  ): Response => {
+    const encoder = new TextEncoder();
+    const translator = createChunkTranslator(meta);
+    const pump = async (
+      controller: ReadableStreamDefaultController<Uint8Array>
+    ) => {
+      const send = (data: unknown) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+      };
+      send(translator.start());
+      let event: AssistantMessageEvent | undefined = first;
+      while (event) {
+        if (event.type === "done") {
+          send(translator.finish(event.message));
+          break;
+        }
+        if (event.type === "error") {
+          send({
+            error: {
+              message: event.error.errorMessage ?? "Model error",
+              code: errorStatus(event.error),
+            },
+          });
+          break;
+        }
+        for (const chunk of translator.event(event)) {
+          send(chunk);
+        }
+        // biome-ignore lint/performance/noAwaitInLoops: a stream is sequential.
+        const next = await events.next();
+        event = next.done ? undefined : next.value;
+      }
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    };
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        pump(controller).catch((error: unknown) => {
+          try {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ error: { message: error instanceof Error ? error.message : String(error), code: HTTP_BAD_GATEWAY } })}\n\ndata: [DONE]\n\n`
+              )
+            );
+            controller.close();
+          } catch {
+            // The client went away.
+          }
+        });
+      },
+      cancel: () => {
+        abort.abort();
+      },
+    });
+    headers.set("content-type", "text/event-stream; charset=utf-8");
+    headers.set("cache-control", "no-cache");
+    return new Response(body, { headers });
+  };
+
+  const chatCompletions = async (request: Request): Promise<Response> => {
+    const body = await readBody(request);
+    if (!body) {
+      return errorJson(HTTP_BAD_REQUEST, "Expected a JSON body");
+    }
+    const requested = typeof body.model === "string" ? body.model : "";
+    const resolved = await resolveModel(requested);
+    if (!resolved) {
+      return errorJson(
+        HTTP_UNAUTHORIZED,
+        NOT_SIGNED_IN,
+        "authentication_error"
+      );
+    }
+    const { model, auth, note } = resolved;
+    const parsed = await parseChatRequest(body, model, loadImage);
+    const abort = new AbortController();
+    request.signal.addEventListener("abort", () => abort.abort());
+    const stream = models.streamSimple(
+      model,
+      parsed.context,
+      streamOptions(parsed, model, abort.signal)
+    );
+    const meta: ResponseMeta = {
+      id: `chatcmpl-${randomUUID()}`,
+      created: Math.floor(Date.now() / 1000),
+      model,
+      // A subscription isn't billed per token.
+      costOf: (done) => (auth.type === "oauth" ? 0 : done.usage.cost.total),
+    };
+    const headers = new Headers({
+      "x-handoff-model": `${model.provider}/${model.id}`,
+    });
+    if (note) {
+      headers.set("x-handoff-model-fallback", note);
+    }
+    const events = stream[Symbol.asyncIterator]();
+    const first = await events.next();
+    if (first.done) {
+      return errorJson(HTTP_BAD_GATEWAY, "The model returned nothing");
+    }
+    // A setup failure (no auth, refresh failed) answers with its status.
+    if (first.value.type === "error") {
+      return errorJson(
+        errorStatus(first.value.error),
+        first.value.error.errorMessage ?? "Model error"
+      );
+    }
+    if (parsed.stream) {
+      return sseResponse(events, first.value, meta, headers, abort);
+    }
+    const message = await stream.result();
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
+      return errorJson(
+        errorStatus(message),
+        message.errorMessage ?? "Model error"
+      );
+    }
+    return Response.json(toCompletion(message, meta), { headers });
+  };
+
+  const listModels = async (): Promise<Response> => {
+    const data: Record<string, unknown>[] = [];
+    for (const provider of providers) {
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
+      if (!(await authOf(provider.id))) {
+        continue;
+      }
+      for (const model of models.getModels(provider.id)) {
+        data.push({
+          id: `${provider.id}/${model.id}`,
+          object: "model",
+          name: model.name,
+          provider: provider.id,
+          reasoning: model.reasoning,
+          input: model.input,
+        });
+      }
+    }
+    return Response.json({ object: "list", data });
+  };
+
+  const authStatus = async (): Promise<Response> => {
+    const out: Record<string, unknown>[] = [];
+    for (const provider of providers) {
+      const piProvider = models.getProvider(provider.id);
+      if (!piProvider) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
+      const auth = await authOf(provider.id);
+      out.push({
+        id: provider.id,
+        label: provider.label,
+        signedIn: Boolean(auth),
+        kind: auth?.type ?? null,
+        source: auth?.source ?? null,
+        supportsOAuth: Boolean(piProvider.auth.oauth),
+        supportsApiKey: Boolean(piProvider.auth.apiKey),
+        loginPending: [...logins.values()].some(
+          (session) =>
+            session.provider === provider.id && session.status === "pending"
+        ),
+      });
+    }
+    const fallback = await resolveModel("");
+    return Response.json({
+      providers: out,
+      defaultModel: fallback
+        ? `${fallback.model.provider}/${fallback.model.id}`
+        : null,
+    });
+  };
+
+  const pruneLogins = () => {
+    const now = Date.now();
+    for (const [id, session] of logins) {
+      if (now - session.createdAt > LOGIN_TTL_MS) {
+        session.abort.abort();
+        logins.delete(id);
+      }
+    }
+  };
+
+  const startOAuth = async (providerId: string): Promise<Response> => {
+    for (const session of logins.values()) {
+      if (session.provider === providerId && session.status === "pending") {
+        session.abort.abort();
+        session.status = "error";
+        session.message = "Replaced by a new sign-in";
+      }
+    }
+    const session = createLoginSession(providerId);
+    logins.set(session.id, session);
+    const timer = setTimeout(() => {
+      session.abort.abort();
+    }, LOGIN_TTL_MS);
+    models
+      .login(providerId, "oauth", loginInteraction(session), { getDeviceId })
+      .then(() => {
+        session.status = "done";
+        session.message = "Signed in";
+      })
+      .catch((error: unknown) => {
+        if (session.status === "pending") {
+          session.status = "error";
+          session.message =
+            error instanceof Error ? error.message : String(error);
+        }
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        session.prompt?.reject(new Error("Login finished"));
+        session.markReady();
+      });
+    await Promise.race([
+      session.ready,
+      new Promise((resolve) => setTimeout(resolve, LOGIN_READY_WAIT_MS)),
+    ]);
+    return Response.json(loginView(session));
+  };
+
+  const login = async (request: Request): Promise<Response> => {
+    pruneLogins();
+    const body = await readBody(request);
+    const providerId = typeof body?.provider === "string" ? body.provider : "";
+    const piProvider = providers.some((provider) => provider.id === providerId)
+      ? models.getProvider(providerId)
+      : undefined;
+    if (!piProvider) {
+      return errorJson(HTTP_BAD_REQUEST, `Unknown provider "${providerId}"`);
+    }
+    const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+    if (apiKey) {
+      if (!piProvider.auth.apiKey) {
+        return errorJson(
+          HTTP_BAD_REQUEST,
+          `${piProvider.name} doesn't take an API key`
+        );
+      }
+      await credentials.modify(providerId, () =>
+        Promise.resolve({ type: "api_key" as const, key: apiKey })
+      );
+      return Response.json({ status: "done", provider: providerId });
+    }
+    if (!piProvider.auth.oauth) {
+      return errorJson(
+        HTTP_BAD_REQUEST,
+        `${piProvider.name} has no subscription sign-in; use an API key`
+      );
+    }
+    return await startOAuth(providerId);
+  };
+
+  const loginRoute = async (
+    request: Request,
+    id: string,
+    isCode: boolean
+  ): Promise<Response> => {
+    pruneLogins();
+    const session = logins.get(id);
+    if (!session) {
+      return errorJson(HTTP_NOT_FOUND, "Unknown or expired sign-in");
+    }
+    if (!isCode) {
+      return Response.json(loginView(session));
+    }
+    if (request.method !== "POST") {
+      return errorJson(HTTP_NOT_FOUND, "Not found");
+    }
+    const body = await readBody(request);
+    const code = typeof body?.code === "string" ? body.code.trim() : "";
+    if (!code) {
+      return errorJson(HTTP_BAD_REQUEST, "Expected { code }");
+    }
+    if (session.prompt) {
+      session.prompt.resolve(code);
+    } else {
+      session.queuedCode = code;
+    }
+    return Response.json(loginView(session));
+  };
+
+  const logout = async (request: Request): Promise<Response> => {
+    const body = await readBody(request);
+    const providerId = typeof body?.provider === "string" ? body.provider : "";
+    if (!providers.some((provider) => provider.id === providerId)) {
+      return errorJson(HTTP_BAD_REQUEST, `Unknown provider "${providerId}"`);
+    }
+    for (const session of logins.values()) {
+      if (session.provider === providerId && session.status === "pending") {
+        session.abort.abort();
+      }
+    }
+    await models.logout(providerId);
+    return Response.json({ status: "done", provider: providerId });
+  };
+
+  const route = (request: Request, path: string): Promise<Response> => {
+    const { method } = request;
+    if (path === "/llm/v1/chat/completions" && method === "POST") {
+      return chatCompletions(request);
+    }
+    if (path === "/llm/v1/models" && method === "GET") {
+      return listModels();
+    }
+    if (path === "/llm/auth/status" && method === "GET") {
+      return authStatus();
+    }
+    if (path === "/llm/auth/login" && method === "POST") {
+      return login(request);
+    }
+    if (path === "/llm/auth/logout" && method === "POST") {
+      return logout(request);
+    }
+    const loginMatch = LOGIN_PATH.exec(path)?.groups;
+    if (loginMatch?.id) {
+      return loginRoute(request, loginMatch.id, Boolean(loginMatch.code));
+    }
+    return Promise.resolve(errorJson(HTTP_NOT_FOUND, "Not found"));
+  };
+
+  return {
+    handle: async (request) => {
+      const path = new URL(request.url).pathname;
+      if (!path.startsWith(PREFIX)) {
+        return;
+      }
+      if (!isAuthorized(request, opts.serviceSecret)) {
+        return errorJson(HTTP_UNAUTHORIZED, "Unauthorized");
+      }
+      try {
+        return await route(request, path);
+      } catch (error) {
+        return errorJson(
+          HTTP_BAD_GATEWAY,
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+    },
+  };
+};

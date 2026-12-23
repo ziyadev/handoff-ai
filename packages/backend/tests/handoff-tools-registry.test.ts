@@ -48,6 +48,7 @@ const ADMIN_MODULES = [
   "threadAssign",
   "memberProfiles",
   "routines",
+  "orchestratorMemory",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */
@@ -57,6 +58,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   attachments:
     "Uploading files the member then sends with their own thread messages.",
   avatars: "The signed-in user's own profile picture.",
+  llmGateway:
+    "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
   preferences: "The signed-in user's own UI preferences.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
 };

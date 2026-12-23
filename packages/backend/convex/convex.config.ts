@@ -80,8 +80,15 @@ const app = defineApp({
     // GitHub App webhook secret (POST /signals/github, X-Hub-Signature-256).
     GITHUB_APP_WEBHOOK_SECRET: v.optional(v.string()),
     // OpenRouter key for the thread orchestrator (docs/threads-runtime-design.md).
-    // Unset = the orchestrator posts that it isn't configured and stops.
+    // Unset (and no LLM_GATEWAY_URL) = the orchestrator posts that it isn't
+    // configured and stops.
     OPENROUTER_API_KEY: v.optional(v.string()),
+    // Local LLM gateway of the desktop app's runtime (OpenAI-compatible, e.g.
+    // http://127.0.0.1:14337/llm/v1; docs/desktop-local-design.md). Set = the
+    // orchestrator runs on the user's Claude / ChatGPT subscription (signed in
+    // under Settings > AI subscription), authenticated with SERVICE_SECRET;
+    // OPENROUTER_API_KEY is then unused.
+    LLM_GATEWAY_URL: v.optional(v.string()),
   },
 });
 
