@@ -277,6 +277,12 @@ annotations) does the asking.
 | `mcps_list`                      | R    | member             | none       | MCP servers shared with the workspace: provider, account, health, tool counts and how many tools are turned off.                                                                         |
 | `mcps_tools`                     | R    | member             | none       | The tools a workspace MCP server offers: read-only or write, and whether the workspace has them turned on.                                                                               |
 | `mcps_set_tools_enabled`         | W    | integration:manage | approval   | Turn tools of a workspace MCP on or off. Off is a ceiling: no orchestrator or role can use them.                                                                                         |
+| `memory_list`                    | R    | member             | none       | The orchestrator's saved facts, lessons and skills (newest first), optionally one kind or the archive. Skills list their when-to-use; skill_get loads steps.                             |
+| `memory_search`                  | R    | member             | none       | Full-text search of the orchestrator's facts, lessons and skills. Use it before planning work that might match a saved skill or lesson.                                                  |
+| `memory_save`                    | W    | agent:manage       | none       | Save a durable fact, lesson or skill (saving an existing name refines it). Your own notes: no approval needed. Never store secrets.                                                      |
+| `memory_update`                  | W    | agent:manage       | none       | Correct or refine a fact, lesson or skill (title, text/steps, when-to-use, pinned) when it turned out wrong, vague or incomplete.                                                        |
+| `memory_archive`                 | W    | agent:manage       | none       | Archive a stale, wrong or duplicate fact, lesson or skill (out of the prompt; restorable with restore: true).                                                                            |
+| `skill_get`                      | R    | member             | none       | A saved skill's full steps (markdown) by name or id. Load it before planning work its when-to-use matches, then follow or adapt it.                                                      |
 
 <!-- tools:end -->
 

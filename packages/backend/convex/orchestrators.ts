@@ -4,7 +4,10 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { checkMcpGrants } from "./mcpGrants";
-import { checkOrchestratorModelId } from "./orchestratorModels";
+import {
+  checkOrchestratorModelId,
+  defaultOrchestratorModel,
+} from "./orchestratorModels";
 import { effectivePermissions, hasCapability } from "./permissions";
 import { checkMatch } from "./signalMatch";
 import type { TeamActor } from "./teamAccess";
@@ -194,6 +197,7 @@ export const createOrchestrator = async (
   const now = Date.now();
   const id = await ctx.db.insert("orchestrators", {
     ...SPECIALIST_DEFAULTS,
+    modelId: defaultOrchestratorModel(),
     organizationId: actor.organizationId,
     createdBy: actor.userId,
     updatedBy: actor.userId,
@@ -303,6 +307,9 @@ const commonFields = (patch: OrchestratorPatch): OrchestratorFields => {
   }
   if (patch.escalations !== undefined) {
     fields.escalations = checkEscalations(patch.escalations);
+  }
+  if (patch.learnFromThreads !== undefined) {
+    fields.learnFromThreads = patch.learnFromThreads;
   }
   if (patch.mcpGrants !== undefined) {
     // `undefined` removes the field on patch (back to the default grants).

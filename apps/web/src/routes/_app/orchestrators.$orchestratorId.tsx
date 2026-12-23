@@ -22,6 +22,7 @@ import {
   ORCHESTRATOR_SECTION_IDS,
   OrchestratorSheet,
 } from "#/components/orchestrator/orchestrator-sheet.tsx";
+import { OrchestratorMemory } from "#/components/orchestrator/page/orchestrator-memory.tsx";
 import {
   OrchestratorPageHeader,
   OrchestratorPageHeaderSkeleton,
@@ -65,17 +66,17 @@ import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 
 // An orchestrator's page, laid out like a project: a header (avatar, badges,
 // team, actions) over view tabs, Board and List (the workspace threads view
-// scoped to it), Activity (what it is working on and decided) and Team (its
-// roles). "Edit" opens every setting in a right-side sheet
-// (orchestrator-sheet.tsx); edits stay in a local draft
-// (use-orchestrator-draft.ts) until saved to Convex.
+// scoped to it), Activity (what it is working on and decided), Team (its
+// roles) and Memory (the facts, lessons and skills it keeps). "Edit" opens
+// every setting in a right-side sheet (orchestrator-sheet.tsx); edits stay
+// in a local draft (use-orchestrator-draft.ts) until saved to Convex.
 export const Route = createFileRoute("/_app/orchestrators/$orchestratorId")({
   // `?tab=` picks the view; without it, the viewer's last threads view.
   // `?tab=settings` (the old Settings tab) and `#<section>` (e.g. `#autonomy`)
   // open the editor; both are dropped from the URL once it is open.
   validateSearch: z.object({
     tab: z
-      .enum(["board", "list", "activity", "team", "settings"])
+      .enum(["board", "list", "activity", "team", "memory", "settings"])
       .optional()
       .catch(undefined),
   }),
@@ -384,6 +385,11 @@ function OrchestratorTeammate({ saved }: { saved: OrchestratorDetail }) {
       {tab === "team" ? (
         <div className={TEAM_BODY}>
           <OrchestratorTeam canManage={canManage} orchestrator={saved} />
+        </div>
+      ) : null}
+      {tab === "memory" ? (
+        <div className={ACTIVITY_BODY}>
+          <OrchestratorMemory canManage={canManage} orchestrator={saved} />
         </div>
       ) : null}
       <OrchestratorSheet

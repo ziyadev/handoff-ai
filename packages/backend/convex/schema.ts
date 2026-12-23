@@ -28,6 +28,10 @@ import {
   integrationScopeValidator,
 } from "./integrationProviders";
 import { memberProfileFields } from "./memberProfileModel";
+import {
+  orchestratorMemoryFields,
+  orchestratorReflectionFields,
+} from "./memoryModel";
 import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import { routineFields, routineRunFields } from "./routineModel";
@@ -660,6 +664,33 @@ export default defineSchema({
     ])
     .index("by_routeToOrchestratorId", ["routeToOrchestratorId"])
     .index("by_assignRoleId", ["assignRoleId"]),
+  // Orchestrator memory and skills (memoryModel.ts, orchestratorMemory.ts):
+  // facts, lessons and skills an orchestrator keeps and refines, and the
+  // post-thread reflections that write some of them.
+  orchestratorMemories: defineTable(orchestratorMemoryFields)
+    .index("by_organizationId_and_archived_and_kind_and_updatedAt", [
+      "organizationId",
+      "archived",
+      "kind",
+      "updatedAt",
+    ])
+    .index("by_organizationId_and_archived_and_pinned", [
+      "organizationId",
+      "archived",
+      "pinned",
+    ])
+    .index("by_organizationId_and_kind_and_key", [
+      "organizationId",
+      "kind",
+      "key",
+    ])
+    .searchIndex("search_text", {
+      searchField: "searchText",
+      filterFields: ["organizationId", "archived", "kind"],
+    }),
+  orchestratorReflections: defineTable(orchestratorReflectionFields)
+    .index("by_orchestratorId_and_at", ["orchestratorId", "at"])
+    .index("by_threadId_and_at", ["threadId", "at"]),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
   githubInstallations: defineTable(githubInstallationFields)
     .index("by_organizationId_and_installationId", [
