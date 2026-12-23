@@ -7,10 +7,12 @@
     "destroy": "alchemy destroy",
     "dev": "alchemy dev",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "start:local": "bun src/local/main.ts"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@earendil-works/pi-ai": "1.11.0",
     "@effect/platform-bun": "^4.1.5",
     "@effect/platform-node": "^4.1.5",
     "alchemy": "2.0.0-beta.87",
@@ -20,5 +22,9 @@
     "@cloudflare/workers-types": "^5.20261120.1",
     "@types/node": "catalog:",
     "typescript": "catalog:"
+  },
+  "exports": {
+    "./local": "./src/local/index.ts",
+    "./local/plugin": "./src/local/plugin.ts"
   }
 }
