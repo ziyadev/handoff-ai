@@ -88,9 +88,9 @@ const app = defineApp({
     // orchestrator runs on the user's Claude / ChatGPT subscription (signed in
     // under Settings > AI subscription), authenticated with SERVICE_SECRET;
     // OPENROUTER_API_KEY is then unused.
+    LLM_GATEWAY_URL: v.optional(v.string()),
     // "1" on the desktop app's bundled local deployment (docs/desktop-local-design.md).
     HANDOFF_DESKTOP: v.optional(v.string()),
-    LLM_GATEWAY_URL: v.optional(v.string()),
   },
 });
 
