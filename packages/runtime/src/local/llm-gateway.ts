@@ -15,6 +15,7 @@ import type {
   MutableModels,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai";
+import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
@@ -370,6 +371,9 @@ const loginInteraction = (session: LoginSession): AuthInteraction => ({
 // ---- the gateway ---------------------------------------------------------------
 
 export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
+  // Literal imports for the sign-in flows, so the desktop bundle carries them
+  // (pi-ai otherwise loads them from its own files through a variable path).
+  registerLazyOAuthFlows();
   const llmDir = join(opts.dataDir, "llm");
   const credentials = createFileCredentialStore(join(llmDir, "auth.json"));
   const models = (opts.models ?? createDefaultModels)(credentials);

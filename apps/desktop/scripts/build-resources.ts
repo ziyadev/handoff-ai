@@ -50,6 +50,8 @@ const DESKTOP_WEB_ENV = {
   VITE_CONVEX_URL: "http://127.0.0.1:13210",
   VITE_CONVEX_SITE_URL: "http://127.0.0.1:13211",
   VITE_SITE_URL: "http://127.0.0.1:14000",
+  // The app opens on sign-in / the workspace, never the marketing page.
+  VITE_HANDOFF_DESKTOP: "1",
 };
 
 /** Rust target triple -> release asset names. Windows on ARM runs the x64 build. */
@@ -261,8 +263,9 @@ interface BunGlobal {
     define?: Record<string, string>;
     entrypoints: string[];
     external?: string[];
-    naming?: string;
+    naming?: string | { chunk: string; entry: string };
     outdir: string;
+    splitting?: boolean;
     plugins?: unknown[];
     target: "bun";
   }) => Promise<BunBuildResult>;
@@ -299,7 +302,9 @@ const bundleHost = async (withoutRuntime: boolean): Promise<void> => {
   const options = {
     entrypoints: [join(DESKTOP, "host/src/main.ts")],
     outdir: RESOURCES,
-    naming: "host.js",
+    // Lazily imported modules (pi-ai providers, OAuth flows) become chunks.
+    splitting: true,
+    naming: { entry: "host.js", chunk: "host-chunks/[name]-[hash].js" },
     target: "bun" as const,
   };
   const result = withoutRuntime

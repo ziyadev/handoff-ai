@@ -2,13 +2,17 @@
   "name": "@handoff/runtime",
   "private": true,
   "type": "module",
+  "exports": {
+    "./local": "./src/local/index.ts",
+    "./local/plugin": "./src/local/plugin.ts"
+  },
   "scripts": {
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
     "dev": "alchemy dev",
+    "start:local": "bun src/local/main.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
-    "start:local": "bun src/local/main.ts"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
@@ -22,9 +26,5 @@
     "@cloudflare/workers-types": "^5.20261120.1",
     "@types/node": "catalog:",
     "typescript": "catalog:"
-  },
-  "exports": {
-    "./local": "./src/local/index.ts",
-    "./local/plugin": "./src/local/plugin.ts"
   }
 }
