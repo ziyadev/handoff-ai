@@ -1,0 +1,749 @@
+{
+ "film": "5b",
+ "script": "Hi! I'm a bug! I live in your checkout button. Three weeks, rent free! Everybody's seen me! They all say, we should really look at that. Ha! I love that sentence! Then somebody types one line into Handoff. One! Whoa, whoa, a magnifying glass! Is that a wrench?! Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens. They check all the screens! All of them! Twice! They didn't even have a meeting! Why is there a boat?! Wait. You can build more of them?! Handoff AI. Bugs hate it.",
+ "heard": "Hi, I'm a bug. I live in your checkout button. Three weeks, rent free! Everybody's seen me. They all say, we should really look at that. Ha! I love that sentence! Then somebody types one line into handoff. One! Whoa, whoa, a magnifying glass, is that a wrench? Okay, okay small screens. I'll hide on the small screens. Nobody checks small screens They check all the screens, all of them, twice! They didn't even have a meeting. Why is there a boat? Wait, you can build more of them? Hand off AI. Bugs hate it.",
+ "heard_in_one_pass": "Hi, I'm a bug. I live in your checkout button. Three weeks, rent free. Everybody's seen me. They all say, we should really look at that. Ha, I love that sentence. Then somebody types one line into handoff. One! Whoa, whoa, a magnifying glass. Is that a wrench? Okay, okay, small screens. I'll hide on the small screens. Nobody checks small screens. They check all the screens. All of them. Twice. They didn't even have a meeting. Why is there a boat? Wait, you can build more of them? Hand off AI. Bugs hate it.",
+ "wer": 0.0,
+ "wer_one_pass": 0.0,
+ "phrases": [
+  {
+   "id": "a",
+   "text": "Hi! I'm a bug!",
+   "t0": 0.2,
+   "t1": 1.096
+  },
+  {
+   "id": "b",
+   "text": "I live in your checkout button. Three weeks, rent free!",
+   "t0": 1.45,
+   "t1": 4.016
+  },
+  {
+   "id": "c",
+   "text": "Everybody's seen me! They all say, we should really look at that.",
+   "t0": 4.316,
+   "t1": 7.491
+  },
+  {
+   "id": "d",
+   "text": "Ha! I love that sentence!",
+   "t0": 7.741,
+   "t1": 9.551
+  },
+  {
+   "id": "e",
+   "text": "Then somebody types one line into Handoff. One!",
+   "t0": 10.023,
+   "t1": 12.72
+  },
+  {
+   "id": "f",
+   "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+   "t0": 12.82,
+   "t1": 15.614
+  },
+  {
+   "id": "g",
+   "text": "Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens.",
+   "t0": 15.807,
+   "t1": 20.287
+  },
+  {
+   "id": "h",
+   "text": "They check all the screens! All of them! Twice!",
+   "t0": 20.8,
+   "t1": 23.928
+  },
+  {
+   "id": "i",
+   "text": "They didn't even have a meeting!",
+   "t0": 24.12,
+   "t1": 25.666
+  },
+  {
+   "id": "j",
+   "text": "Why is there a boat?!",
+   "t0": 25.946,
+   "t1": 27.025
+  },
+  {
+   "id": "k",
+   "text": "Wait. You can build more of them?!",
+   "t0": 27.25,
+   "t1": 29.062
+  },
+  {
+   "id": "z",
+   "text": "Handoff AI. Bugs hate it.",
+   "t0": 30.5,
+   "t1": 32.748
+  }
+ ],
+ "words": [
+  {
+   "w": "Hi,",
+   "t0": 0.2,
+   "t1": 0.38,
+   "phrase": "a",
+   "conf": 0.85
+  },
+  {
+   "w": "I'm",
+   "t0": 0.62,
+   "t1": 0.74,
+   "phrase": "a",
+   "conf": 0.97
+  },
+  {
+   "w": "a",
+   "t0": 0.74,
+   "t1": 0.84,
+   "phrase": "a",
+   "conf": 0.98
+  },
+  {
+   "w": "bug.",
+   "t0": 0.84,
+   "t1": 1.096,
+   "phrase": "a",
+   "conf": 0.89
+  },
+  {
+   "w": "I",
+   "t0": 1.45,
+   "t1": 1.57,
+   "phrase": "b",
+   "conf": 0.85
+  },
+  {
+   "w": "live",
+   "t0": 1.57,
+   "t1": 1.71,
+   "phrase": "b",
+   "conf": 0.98
+  },
+  {
+   "w": "in",
+   "t0": 1.71,
+   "t1": 1.83,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "your",
+   "t0": 1.83,
+   "t1": 1.93,
+   "phrase": "b",
+   "conf": 0.99
+  },
+  {
+   "w": "checkout",
+   "t0": 1.93,
+   "t1": 2.13,
+   "phrase": "b",
+   "conf": 0.92
+  },
+  {
+   "w": "button.",
+   "t0": 2.13,
+   "t1": 2.49,
+   "phrase": "b",
+   "conf": 0.99
+  },
+  {
+   "w": "Three",
+   "t0": 2.75,
+   "t1": 2.89,
+   "phrase": "b",
+   "conf": 0.78
+  },
+  {
+   "w": "weeks,",
+   "t0": 2.89,
+   "t1": 3.15,
+   "phrase": "b",
+   "conf": 0.99
+  },
+  {
+   "w": "rent",
+   "t0": 3.37,
+   "t1": 3.45,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "free!",
+   "t0": 3.45,
+   "t1": 4.016,
+   "phrase": "b",
+   "conf": 0.71
+  },
+  {
+   "w": "Everybody's",
+   "t0": 4.316,
+   "t1": 4.796,
+   "phrase": "c",
+   "conf": 0.74
+  },
+  {
+   "w": "seen",
+   "t0": 4.796,
+   "t1": 4.936,
+   "phrase": "c",
+   "conf": 0.79
+  },
+  {
+   "w": "me.",
+   "t0": 4.936,
+   "t1": 5.176,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "They",
+   "t0": 5.376,
+   "t1": 5.476,
+   "phrase": "c",
+   "conf": 0.99
+  },
+  {
+   "w": "all",
+   "t0": 5.476,
+   "t1": 5.636,
+   "phrase": "c",
+   "conf": 0.99
+  },
+  {
+   "w": "say,",
+   "t0": 5.636,
+   "t1": 5.916,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "we",
+   "t0": 6.056,
+   "t1": 6.256,
+   "phrase": "c",
+   "conf": 0.24
+  },
+  {
+   "w": "should",
+   "t0": 6.256,
+   "t1": 6.416,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "really",
+   "t0": 6.416,
+   "t1": 6.836,
+   "phrase": "c",
+   "conf": 0.94
+  },
+  {
+   "w": "look",
+   "t0": 6.836,
+   "t1": 7.176,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "at",
+   "t0": 7.176,
+   "t1": 7.356,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "that.",
+   "t0": 7.356,
+   "t1": 7.491,
+   "phrase": "c",
+   "conf": 0.98
+  },
+  {
+   "w": "Ha!",
+   "t0": 7.741,
+   "t1": 7.901,
+   "phrase": "d",
+   "conf": 0.61
+  },
+  {
+   "w": "I",
+   "t0": 8.101,
+   "t1": 8.321,
+   "phrase": "d",
+   "conf": 0.99
+  },
+  {
+   "w": "love",
+   "t0": 8.321,
+   "t1": 8.601,
+   "phrase": "d",
+   "conf": 0.91
+  },
+  {
+   "w": "that",
+   "t0": 8.601,
+   "t1": 8.901,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "sentence!",
+   "t0": 8.901,
+   "t1": 9.551,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "Then",
+   "t0": 10.023,
+   "t1": 10.123,
+   "phrase": "e",
+   "conf": 0.52
+  },
+  {
+   "w": "somebody",
+   "t0": 10.123,
+   "t1": 10.363,
+   "phrase": "e",
+   "conf": 0.85
+  },
+  {
+   "w": "types",
+   "t0": 10.363,
+   "t1": 10.583,
+   "phrase": "e",
+   "conf": 0.98
+  },
+  {
+   "w": "one",
+   "t0": 10.583,
+   "t1": 10.903,
+   "phrase": "e",
+   "conf": 0.92
+  },
+  {
+   "w": "line",
+   "t0": 10.903,
+   "t1": 11.123,
+   "phrase": "e",
+   "conf": 0.99
+  },
+  {
+   "w": "into",
+   "t0": 11.123,
+   "t1": 11.303,
+   "phrase": "e",
+   "conf": 0.95
+  },
+  {
+   "w": "handoff.",
+   "t0": 11.303,
+   "t1": 11.743,
+   "phrase": "e",
+   "conf": 0.85
+  },
+  {
+   "w": "One!",
+   "t0": 12.223,
+   "t1": 12.72,
+   "phrase": "e",
+   "conf": 0.49
+  },
+  {
+   "w": "Whoa,",
+   "t0": 12.82,
+   "t1": 13.2,
+   "phrase": "f",
+   "conf": 0.71
+  },
+  {
+   "w": "whoa,",
+   "t0": 13.3,
+   "t1": 13.54,
+   "phrase": "f",
+   "conf": 0.93
+  },
+  {
+   "w": "a",
+   "t0": 13.62,
+   "t1": 13.76,
+   "phrase": "f",
+   "conf": 0.99
+  },
+  {
+   "w": "magnifying",
+   "t0": 13.76,
+   "t1": 14.28,
+   "phrase": "f",
+   "conf": 1.0
+  },
+  {
+   "w": "glass,",
+   "t0": 14.28,
+   "t1": 14.58,
+   "phrase": "f",
+   "conf": 1.0
+  },
+  {
+   "w": "is",
+   "t0": 14.8,
+   "t1": 14.9,
+   "phrase": "f",
+   "conf": 0.99
+  },
+  {
+   "w": "that",
+   "t0": 14.9,
+   "t1": 15.06,
+   "phrase": "f",
+   "conf": 1.0
+  },
+  {
+   "w": "a",
+   "t0": 15.06,
+   "t1": 15.22,
+   "phrase": "f",
+   "conf": 1.0
+  },
+  {
+   "w": "wrench?",
+   "t0": 15.22,
+   "t1": 15.614,
+   "phrase": "f",
+   "conf": 0.98
+  },
+  {
+   "w": "Okay,",
+   "t0": 15.807,
+   "t1": 16.087,
+   "phrase": "g",
+   "conf": 0.7
+  },
+  {
+   "w": "okay",
+   "t0": 16.327,
+   "t1": 16.527,
+   "phrase": "g",
+   "conf": 0.94
+  },
+  {
+   "w": "small",
+   "t0": 16.527,
+   "t1": 16.887,
+   "phrase": "g",
+   "conf": 0.34
+  },
+  {
+   "w": "screens.",
+   "t0": 16.887,
+   "t1": 17.287,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "I'll",
+   "t0": 17.527,
+   "t1": 17.747,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "hide",
+   "t0": 17.747,
+   "t1": 17.907,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "on",
+   "t0": 17.907,
+   "t1": 18.047,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "the",
+   "t0": 18.047,
+   "t1": 18.167,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "small",
+   "t0": 18.167,
+   "t1": 18.407,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "screens.",
+   "t0": 18.407,
+   "t1": 18.727,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "Nobody",
+   "t0": 19.007,
+   "t1": 19.207,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "checks",
+   "t0": 19.207,
+   "t1": 19.547,
+   "phrase": "g",
+   "conf": 0.8
+  },
+  {
+   "w": "small",
+   "t0": 19.547,
+   "t1": 19.847,
+   "phrase": "g",
+   "conf": 0.97
+  },
+  {
+   "w": "screens",
+   "t0": 19.847,
+   "t1": 20.287,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "They",
+   "t0": 20.8,
+   "t1": 20.9,
+   "phrase": "h",
+   "conf": 0.81
+  },
+  {
+   "w": "check",
+   "t0": 20.9,
+   "t1": 21.1,
+   "phrase": "h",
+   "conf": 0.98
+  },
+  {
+   "w": "all",
+   "t0": 21.1,
+   "t1": 21.4,
+   "phrase": "h",
+   "conf": 0.98
+  },
+  {
+   "w": "the",
+   "t0": 21.4,
+   "t1": 21.56,
+   "phrase": "h",
+   "conf": 0.91
+  },
+  {
+   "w": "screens,",
+   "t0": 21.56,
+   "t1": 21.9,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "all",
+   "t0": 22.46,
+   "t1": 22.5,
+   "phrase": "h",
+   "conf": 0.92
+  },
+  {
+   "w": "of",
+   "t0": 22.48,
+   "t1": 22.7,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "them,",
+   "t0": 22.7,
+   "t1": 23.02,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "twice!",
+   "t0": 23.24,
+   "t1": 23.928,
+   "phrase": "h",
+   "conf": 0.85
+  },
+  {
+   "w": "They",
+   "t0": 24.12,
+   "t1": 24.3,
+   "phrase": "i",
+   "conf": 0.74
+  },
+  {
+   "w": "didn't",
+   "t0": 24.3,
+   "t1": 24.48,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "even",
+   "t0": 24.48,
+   "t1": 24.64,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "have",
+   "t0": 24.64,
+   "t1": 25.04,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "a",
+   "t0": 25.04,
+   "t1": 25.24,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "meeting.",
+   "t0": 25.24,
+   "t1": 25.666,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "Why",
+   "t0": 25.946,
+   "t1": 26.146,
+   "phrase": "j",
+   "conf": 0.86
+  },
+  {
+   "w": "is",
+   "t0": 26.146,
+   "t1": 26.286,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "there",
+   "t0": 26.286,
+   "t1": 26.446,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "a",
+   "t0": 26.446,
+   "t1": 26.586,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "boat?",
+   "t0": 26.586,
+   "t1": 27.025,
+   "phrase": "j",
+   "conf": 0.98
+  },
+  {
+   "w": "Wait,",
+   "t0": 27.25,
+   "t1": 27.39,
+   "phrase": "k",
+   "conf": 0.85
+  },
+  {
+   "w": "you",
+   "t0": 27.61,
+   "t1": 27.69,
+   "phrase": "k",
+   "conf": 0.99
+  },
+  {
+   "w": "can",
+   "t0": 27.69,
+   "t1": 27.89,
+   "phrase": "k",
+   "conf": 0.99
+  },
+  {
+   "w": "build",
+   "t0": 27.89,
+   "t1": 28.21,
+   "phrase": "k",
+   "conf": 0.96
+  },
+  {
+   "w": "more",
+   "t0": 28.21,
+   "t1": 28.53,
+   "phrase": "k",
+   "conf": 0.94
+  },
+  {
+   "w": "of",
+   "t0": 28.53,
+   "t1": 28.73,
+   "phrase": "k",
+   "conf": 1.0
+  },
+  {
+   "w": "them?",
+   "t0": 28.73,
+   "t1": 29.062,
+   "phrase": "k",
+   "conf": 1.0
+  },
+  {
+   "w": "Hand",
+   "t0": 30.5,
+   "t1": 30.68,
+   "phrase": "z",
+   "conf": 0.9
+  },
+  {
+   "w": "off",
+   "t0": 30.68,
+   "t1": 30.9,
+   "phrase": "z",
+   "conf": 0.53
+  },
+  {
+   "w": "AI.",
+   "t0": 30.9,
+   "t1": 31.26,
+   "phrase": "z",
+   "conf": 0.9
+  },
+  {
+   "w": "Bugs",
+   "t0": 32.06,
+   "t1": 32.1,
+   "phrase": "z",
+   "conf": 0.98
+  },
+  {
+   "w": "hate",
+   "t0": 32.06,
+   "t1": 32.46,
+   "phrase": "z",
+   "conf": 0.9
+  },
+  {
+   "w": "it.",
+   "t0": 32.46,
+   "t1": 32.748,
+   "phrase": "z",
+   "conf": 1.0
+  }
+ ]
+}

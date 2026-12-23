@@ -1,0 +1,322 @@
+[
+{
+"out": "voice/aud1/f1_am_michael_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_michael_energetic.wav",
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_am_michael_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_michael_energetic.wav",
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_am_puck_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_puck_energetic.wav",
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_am_puck_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_puck_energetic.wav",
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_am_fenrir_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_fenrir_energetic.wav",
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_am_fenrir_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/am_fenrir_energetic.wav",
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_af_heart_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/af_heart_energetic.wav",
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_af_heart_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/af_heart_energetic.wav",
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_af_bella_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/af_bella_energetic.wav",
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_af_bella_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": "voice/refs/af_bella_energetic.wav",
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_default_cb.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": null,
+"engine": "cb",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f1_default_turbo.wav",
+"text": "You've got five AI agents. Which means, you've got a new job. Copying. Pasting. Explaining the same bug, five times!",
+"ref": null,
+"engine": "turbo",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_am_onyx_cb.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/am_onyx_low.wav",
+"engine": "cb",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_am_onyx_turbo.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/am_onyx_low.wav",
+"engine": "turbo",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_bm_george_cb.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/bm_george_low.wav",
+"engine": "cb",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_bm_george_turbo.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/bm_george_low.wav",
+"engine": "turbo",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_bm_lewis_cb.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/bm_lewis_low.wav",
+"engine": "cb",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_bm_lewis_turbo.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/bm_lewis_low.wav",
+"engine": "turbo",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_am_adam_cb.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/am_adam_low.wav",
+"engine": "cb",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f3_am_adam_turbo.wav",
+"text": "Nobody's awake. Well... Nobody human.",
+"ref": "voice/refs/am_adam_low.wav",
+"engine": "turbo",
+"ex": 0.5,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_fable_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_fable_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_fable_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_fable_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_george_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_george_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_george_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_george_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_lewis_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_lewis_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_lewis_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_lewis_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_am_puck_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/am_puck_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_am_puck_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/am_puck_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_am_echo_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/am_echo_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_am_echo_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/am_echo_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_daniel_cb.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_daniel_smug.wav",
+"engine": "cb",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+},
+{
+"out": "voice/aud1/f5_bm_daniel_turbo.wav",
+"text": "Hi. I'm a bug. I live in the checkout button. Three weeks now. Nice place. Quiet.",
+"ref": "voice/refs/bm_daniel_smug.wav",
+"engine": "turbo",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1
+}
+]

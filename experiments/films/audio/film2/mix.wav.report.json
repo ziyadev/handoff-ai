@@ -1,0 +1,259 @@
+{
+ "out": "film2/mix.wav",
+ "fx_auto_gain_db": {
+  "stamp": 0.0,
+  "key": -2.9,
+  "whoosh": 4.7,
+  "tick": -1.9,
+  "swell": 1.8,
+  "click": 0.0,
+  "sub": 0.0,
+  "land": 0.0,
+  "pop": -9.0,
+  "dab_catch": 5.1,
+  "state": 6.3,
+  "dab_throw": 6.2,
+  "dab_land": 7.3,
+  "lens": 5.8,
+  "wrench": 9.0,
+  "impact": 0.0,
+  "press": 0.0,
+  "boat": -0.5
+ },
+ "aac_192k_sample_peak_db": -1.65,
+ "lufs": -14.02,
+ "true_peak_db": -2.0,
+ "max_limiter_gr_db": -2.3,
+ "clip_max_db": 2.0,
+ "clip_time_percent": 0.2,
+ "dur": 48.0,
+ "cues": {
+  "stamp": 13,
+  "key": 53,
+  "whoosh": 9,
+  "tick": 16,
+  "swell": 3,
+  "click": 2,
+  "sub": 3,
+  "land": 4,
+  "pop": 1,
+  "dab_catch": 1,
+  "state": 19,
+  "dab_throw": 5,
+  "dab_land": 5,
+  "lens": 1,
+  "wrench": 3,
+  "impact": 3,
+  "press": 7,
+  "boat": 1
+ },
+ "skipped": [
+  {
+   "t": 2.2973,
+   "kind": "key",
+   "strength": 0.715,
+   "x": 0.45,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 2.3637,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.45,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 2.4425,
+   "kind": "key",
+   "strength": 0.629,
+   "x": 0.45,
+   "char": "d",
+   "why": "too dense"
+  },
+  {
+   "t": 2.4914,
+   "kind": "key",
+   "strength": 0.631,
+   "x": 0.45,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 2.5341,
+   "kind": "key",
+   "strength": 0.622,
+   "x": 0.45,
+   "char": "e",
+   "why": "too dense"
+  },
+  {
+   "t": 2.5862,
+   "kind": "key",
+   "strength": 0.596,
+   "x": 0.45,
+   "char": "s",
+   "why": "too dense"
+  },
+  {
+   "t": 2.628,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.45,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 2.6751,
+   "kind": "key",
+   "strength": 0.478,
+   "x": 0.45,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 2.7271,
+   "kind": "key",
+   "strength": 0.646,
+   "x": 0.45,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 2.8378,
+   "kind": "key",
+   "strength": 0.663,
+   "x": 0.45,
+   "char": "i",
+   "why": "too dense"
+  },
+  {
+   "t": 3.3214,
+   "kind": "key",
+   "strength": 0.646,
+   "x": 0.45,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 3.4,
+   "kind": "key",
+   "strength": 0.536,
+   "x": 0.45,
+   "char": "e",
+   "why": "too dense"
+  },
+  {
+   "t": 3.6,
+   "kind": "key",
+   "strength": 0.8,
+   "x": 0.6,
+   "char": ".",
+   "why": "too dense"
+  },
+  {
+   "t": 3.62,
+   "kind": "pop",
+   "strength": 0.6,
+   "x": 0.6,
+   "why": "too dense"
+  }
+ ],
+ "silences": [],
+ "mono_drop_db": -0.72,
+ "lr_corr": 0.7,
+ "phone_rms_drop_db": -4.1,
+ "fx_minus_music_db": {
+  "stamp": [
+   -3.7,
+   -8.3,
+   1.6
+  ],
+  "key": [
+   -5.3,
+   -52.2,
+   -0.4
+  ],
+  "whoosh": [
+   -2.5,
+   -3.6,
+   -0.2
+  ],
+  "pop": [
+   -9.7,
+   -13.9,
+   -5.5
+  ],
+  "tick": [
+   -8.5,
+   -18.3,
+   -2.9
+  ],
+  "swell": [
+   -2.3,
+   -3.8,
+   -2.2
+  ],
+  "click": [
+   -5.6,
+   -9.0,
+   -2.2
+  ],
+  "sub": [
+   -7.2,
+   -13.0,
+   -4.8
+  ],
+  "land": [
+   -3.1,
+   -4.6,
+   2.4
+  ],
+  "dab_catch": [
+   -1.8,
+   -1.8,
+   -1.8
+  ],
+  "state": [
+   -3.5,
+   -6.8,
+   1.6
+  ],
+  "dab_throw": [
+   -0.5,
+   -5.1,
+   1.7
+  ],
+  "dab_land": [
+   1.4,
+   -4.8,
+   4.5
+  ],
+  "lens": [
+   -2.4,
+   -2.4,
+   -2.4
+  ],
+  "wrench": [
+   -6.7,
+   -11.7,
+   -2.1
+  ],
+  "impact": [
+   -2.1,
+   -4.7,
+   -0.7
+  ],
+  "press": [
+   -13.0,
+   -16.8,
+   -10.1
+  ],
+  "boat": [
+   -3.4,
+   -3.4,
+   -3.4
+  ]
+ }
+}

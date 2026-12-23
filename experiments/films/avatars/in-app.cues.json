@@ -1,0 +1,39 @@
+[
+{
+"t": 1.83,
+"agent": "Handoff",
+"state": "thinking",
+"event": "state_enter"
+},
+{
+"t": 7.33,
+"agent": "Investigator",
+"state": "done",
+"event": "state_enter"
+},
+{
+"t": 15.2467,
+"agent": "QA",
+"state": "error",
+"event": "state_enter"
+},
+{
+"t": 20.0383,
+"agent": "Release",
+"state": "question",
+"event": "state_enter"
+},
+{
+"t": 21.75,
+"agent": "Release",
+"state": "question",
+"event": "dab_land",
+"weight": 0.35
+},
+{
+"t": 24.33,
+"agent": "Release",
+"state": "done",
+"event": "state_enter"
+}
+]

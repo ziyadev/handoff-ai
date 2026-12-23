@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Agents</title>
+<style>:root{--bg:#f4f3ef;--agent-ink:#1c1b19;--agent-dab:#e4401f;color-scheme:light}@media(prefers-color-scheme:dark){:root{--bg:#181715;--agent-ink:#f0ece2;--agent-dab:#f0542e;color-scheme:dark}}
+body{background:var(--bg);color:var(--agent-ink);font:500 18px Geist,system-ui;margin:20px;max-width:860px}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px}figure{margin:0}canvas{display:block;width:140px;height:140px}canvas.s{width:24px;height:24px;margin-top:6px}nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}button{font:inherit;padding:10px 14px;border:0;border-radius:10px;background:var(--agent-ink);color:var(--bg)}</style>
+<nav></nav><main></main><script type="module">
+import{AGENTS,STATES}from'./agents.js';import{fromData}from'./data.js';import{createAvatar}from'./player.js';
+const all={...AGENTS,example:fromData(await(await fetch('./example-agent.json')).json())};const av=[];
+for(const a of Object.values(all)){const f=document.createElement('figure');const c=document.createElement('canvas');const s=document.createElement('canvas');s.className='s';const n=document.createElement('figcaption');n.textContent=a.name;f.append(c,n,s);document.querySelector('main').append(f);av.push(createAvatar(c,a),createAvatar(s,a))}
+for(const s of STATES){const b=document.createElement('button');b.textContent=s;b.onclick=()=>av.forEach(v=>v.go(s));document.querySelector('nav').append(b)}window.av=av;window.ready=true</script>

@@ -1,0 +1,29 @@
+[
+{
+"out": "voice/ar/takes/f3/x_0.wav",
+"text": "وَلَيْسَ لِلْبَرْمَجَةِ فَقَط. اِبْنِ وَكِيلًا، لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3120
+},
+{
+"out": "voice/ar/takes/f3/x_1.wav",
+"text": "وَلَيْسَ لِلْبَرْمَجَةِ فَقَط. اِبْنِ وَكِيلًا، لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.8,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3127
+},
+{
+"out": "voice/ar/takes/f3/x_2.wav",
+"text": "وَلَيْسَ لِلْبَرْمَجَةِ فَقَط. اِبْنِ وَكِيلًا، لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.55,
+"cfg": 0.5,
+"temp": 0.7,
+"seed": 3134
+}
+]

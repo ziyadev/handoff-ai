@@ -1,0 +1,196 @@
+{
+ "chain": "warm",
+ "dur": 53.07,
+ "phrases": [
+  {
+   "id": "a",
+   "key": "a",
+   "file": "voice/ar/takes/f1/a_1.wav",
+   "minpause": 0.15,
+   "start": 0.55,
+   "cut": [
+    0.0,
+    2.557
+   ]
+  },
+  {
+   "id": "b",
+   "key": "b",
+   "file": "voice/ar/takes/f1/b_1.wav",
+   "minpause": 0.15,
+   "start": 3.25
+  },
+  {
+   "id": "c",
+   "key": "c",
+   "file": "voice/ar/takes/f1/c_0.wav",
+   "minpause": 0.15,
+   "start": 5.2,
+   "cut": [
+    0.0,
+    3.724
+   ],
+   "pauses": [
+    0.25,
+    0.3
+   ]
+  },
+  {
+   "id": "d",
+   "key": "d",
+   "file": "voice/ar/takes/f1/d_0.wav",
+   "minpause": 0.15,
+   "start": 10.5,
+   "cut": [
+    0.0,
+    2.354
+   ]
+  },
+  {
+   "id": "e",
+   "key": "e",
+   "file": "voice/ar/takes/f1/e_0.wav",
+   "minpause": 0.15,
+   "start": 15.1,
+   "cut": [
+    0.0,
+    2.18
+   ]
+  },
+  {
+   "id": "f",
+   "key": "f1",
+   "file": "voice/ar/takes/f1/f_0.wav",
+   "minpause": 0.15,
+   "part": [
+    0,
+    0
+   ],
+   "start": 20.27,
+   "cut": [
+    0.0,
+    1.482
+   ]
+  },
+  {
+   "id": "f",
+   "key": "f2",
+   "file": "voice/ar/takes/f1/f_0.wav",
+   "minpause": 0.15,
+   "part": [
+    1,
+    1
+   ],
+   "start": 21.0,
+   "cut": [
+    0.0,
+    1.482
+   ]
+  },
+  {
+   "id": "g",
+   "key": "g",
+   "file": "voice/ar/takes/f1/g_0.wav",
+   "minpause": 0.15,
+   "start": 25.2,
+   "pauses": [
+    0.3,
+    0.21
+   ]
+  },
+  {
+   "id": "h",
+   "key": "h",
+   "file": "voice/ar/takes/f1/h_0.wav",
+   "minpause": 0.15,
+   "start": 30.2,
+   "cut": [
+    0.0,
+    4.951
+   ],
+   "pauses": [
+    0.3,
+    0.3
+   ]
+  },
+  {
+   "id": "i",
+   "key": "i",
+   "file": "voice/ar/takes/f1/i_1.wav",
+   "minpause": 0.15,
+   "start": 35.0,
+   "cut": [
+    0.0,
+    2.601
+   ],
+   "pauses": [
+    0.3
+   ]
+  },
+  {
+   "id": "j",
+   "key": "j",
+   "file": "voice/ar/takes/f1/j_0.wav",
+   "minpause": 0.15,
+   "start": 38.15,
+   "pauses": [
+    0.3
+   ]
+  },
+  {
+   "id": "k",
+   "key": "k",
+   "file": "voice/ar/takes/f1/k_1.wav",
+   "minpause": 0.15,
+   "start": 41.1,
+   "cut": [
+    0.0,
+    1.594
+   ]
+  },
+  {
+   "id": "lm",
+   "key": "lm1",
+   "file": "voice/ar/takes/f1/lm_1.wav",
+   "minpause": 0.15,
+   "part": [
+    0,
+    0
+   ],
+   "start": 42.95,
+   "cut": [
+    0.0,
+    1.369
+   ]
+  },
+  {
+   "id": "lm",
+   "key": "lm2",
+   "file": "voice/ar/takes/f1/lm_1.wav",
+   "minpause": 0.15,
+   "part": [
+    1,
+    1
+   ],
+   "end": 44.42,
+   "cut": [
+    0.0,
+    1.369
+   ]
+  },
+  {
+   "id": "n",
+   "key": "n",
+   "file": "voice/ar/takes/f1/n_0.wav",
+   "minpause": 0.15,
+   "start": 46.65,
+   "cut": [
+    0.0,
+    3.451
+   ],
+   "pauses": [
+    0.3
+   ]
+  }
+ ]
+}

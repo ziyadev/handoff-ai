@@ -1,0 +1,500 @@
+{
+ "out": "../film2arx/mix.wav",
+ "fx_auto_gain_db": {
+  "stamp": 0.0,
+  "key": -3.5,
+  "whoosh": 4.7,
+  "land": 0.0,
+  "pop": -9.0,
+  "tick": -2.2,
+  "swell": 0.5,
+  "click": 0.0,
+  "press": 0.0,
+  "sub": 0.0,
+  "dab_catch": 6.3,
+  "state": 7.9,
+  "dab_throw": 5.6,
+  "dab_land": 7.0,
+  "lens": 5.1,
+  "wrench": 9.0,
+  "impact": 0.0,
+  "boat": 0.7
+ },
+ "aac_192k_sample_peak_db": -1.38,
+ "lufs": -14.03,
+ "true_peak_db": -2.0,
+ "max_limiter_gr_db": -2.2,
+ "clip_max_db": 1.7,
+ "clip_time_percent": 0.3,
+ "dur": 52.8,
+ "cues": {
+  "stamp": 17,
+  "key": 42,
+  "whoosh": 13,
+  "land": 6,
+  "pop": 13,
+  "tick": 27,
+  "swell": 4,
+  "click": 2,
+  "press": 9,
+  "sub": 4,
+  "dab_catch": 1,
+  "state": 32,
+  "dab_throw": 6,
+  "dab_land": 13,
+  "lens": 3,
+  "wrench": 4,
+  "impact": 10,
+  "boat": 1
+ },
+ "skipped": [
+  {
+   "t": 2.4433,
+   "kind": "key",
+   "strength": 0.554,
+   "x": 0.45,
+   "char": "\u064a",
+   "why": "too dense"
+  },
+  {
+   "t": 2.5013,
+   "kind": "key",
+   "strength": 0.703,
+   "x": 0.45,
+   "char": "\u0639",
+   "why": "too dense"
+  },
+  {
+   "t": 2.5357,
+   "kind": "key",
+   "strength": 0.498,
+   "x": 0.45,
+   "char": "\u0645",
+   "why": "too dense"
+  },
+  {
+   "t": 2.6084,
+   "kind": "key",
+   "strength": 0.486,
+   "x": 0.45,
+   "char": "\u0644",
+   "why": "too dense"
+  },
+  {
+   "t": 2.6389,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.45,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 2.6389,
+   "kind": "pop",
+   "strength": 0.4,
+   "x": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 2.7099,
+   "kind": "key",
+   "strength": 0.639,
+   "x": 0.45,
+   "char": "\u0639",
+   "why": "too dense"
+  },
+  {
+   "t": 48.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.651,
+   "agent": "Megaphone",
+   "state": "working",
+   "why": "KeyError('megaphone')"
+  },
+  {
+   "t": 48.46,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Pen",
+   "state": "working",
+   "why": "KeyError('pen')"
+  },
+  {
+   "t": 48.49,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Heart",
+   "state": "working",
+   "why": "KeyError('heart')"
+  },
+  {
+   "t": 48.55,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.424,
+   "agent": "Calendar",
+   "state": "working",
+   "why": "KeyError('calendar')"
+  },
+  {
+   "t": 48.58,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.727,
+   "agent": "Coins",
+   "state": "working",
+   "why": "KeyError('coins')"
+  },
+  {
+   "t": 48.64,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Envelope",
+   "state": "working",
+   "why": "KeyError('envelope')"
+  },
+  {
+   "t": 48.67,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Chart",
+   "state": "working",
+   "why": "KeyError('chart')"
+  },
+  {
+   "t": 48.73,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.198,
+   "agent": "Book",
+   "state": "working",
+   "why": "KeyError('book')"
+  },
+  {
+   "t": 48.76,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.878,
+   "agent": "Headset",
+   "state": "working",
+   "why": "KeyError('headset')"
+  },
+  {
+   "t": 48.79,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.878,
+   "agent": "Scissors",
+   "state": "working",
+   "why": "KeyError('scissors')"
+  },
+  {
+   "t": 48.82,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.122,
+   "agent": "Suitcase",
+   "state": "working",
+   "why": "KeyError('suitcase')"
+  },
+  {
+   "t": 48.85,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.122,
+   "agent": "Camera",
+   "state": "working",
+   "why": "KeyError('camera')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.651,
+   "agent": "Megaphone",
+   "state": "idle",
+   "why": "KeyError('megaphone')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Pen",
+   "state": "idle",
+   "why": "KeyError('pen')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Heart",
+   "state": "idle",
+   "why": "KeyError('heart')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.424,
+   "agent": "Calendar",
+   "state": "idle",
+   "why": "KeyError('calendar')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.727,
+   "agent": "Coins",
+   "state": "idle",
+   "why": "KeyError('coins')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Envelope",
+   "state": "idle",
+   "why": "KeyError('envelope')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Chart",
+   "state": "idle",
+   "why": "KeyError('chart')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.198,
+   "agent": "Book",
+   "state": "idle",
+   "why": "KeyError('book')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.878,
+   "agent": "Headset",
+   "state": "idle",
+   "why": "KeyError('headset')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.878,
+   "agent": "Scissors",
+   "state": "idle",
+   "why": "KeyError('scissors')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.122,
+   "agent": "Suitcase",
+   "state": "idle",
+   "why": "KeyError('suitcase')"
+  },
+  {
+   "t": 49.4,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.122,
+   "agent": "Camera",
+   "state": "idle",
+   "why": "KeyError('camera')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.651,
+   "agent": "Megaphone",
+   "state": "working",
+   "why": "KeyError('megaphone')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Pen",
+   "state": "working",
+   "why": "KeyError('pen')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.576,
+   "agent": "Heart",
+   "state": "working",
+   "why": "KeyError('heart')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.424,
+   "agent": "Calendar",
+   "state": "working",
+   "why": "KeyError('calendar')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.727,
+   "agent": "Coins",
+   "state": "working",
+   "why": "KeyError('coins')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Envelope",
+   "state": "working",
+   "why": "KeyError('envelope')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.273,
+   "agent": "Chart",
+   "state": "working",
+   "why": "KeyError('chart')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.198,
+   "agent": "Book",
+   "state": "working",
+   "why": "KeyError('book')"
+  },
+  {
+   "t": 49.5,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.878,
+   "agent": "Headset",
+   "state": "working",
+   "why": "KeyError('headset')"
+  }
+ ],
+ "silences": [],
+ "mono_drop_db": -0.67,
+ "lr_corr": 0.71,
+ "phone_rms_drop_db": -4.8,
+ "fx_minus_music_db": {
+  "stamp": [
+   -2.3,
+   -7.0,
+   2.9
+  ],
+  "key": [
+   -6.6,
+   -50.2,
+   2.4
+  ],
+  "whoosh": [
+   -1.2,
+   -3.7,
+   1.5
+  ],
+  "land": [
+   -2.7,
+   -15.0,
+   2.9
+  ],
+  "pop": [
+   -1.8,
+   -11.7,
+   1.7
+  ],
+  "tick": [
+   -5.2,
+   -17.4,
+   2.6
+  ],
+  "swell": [
+   -1.9,
+   -3.5,
+   -0.3
+  ],
+  "click": [
+   -4.7,
+   -7.7,
+   -1.6
+  ],
+  "press": [
+   -0.5,
+   -12.0,
+   1.8
+  ],
+  "sub": [
+   -4.2,
+   -12.0,
+   -0.4
+  ],
+  "dab_catch": [
+   -5.3,
+   -8.9,
+   -1.7
+  ],
+  "state": [
+   1.2,
+   -8.8,
+   7.4
+  ],
+  "dab_throw": [
+   -1.1,
+   -4.9,
+   2.1
+  ],
+  "dab_land": [
+   -5.2,
+   -9.8,
+   4.3
+  ],
+  "lens": [
+   -2.4,
+   -3.1,
+   2.1
+  ],
+  "wrench": [
+   -7.1,
+   -10.3,
+   -2.8
+  ],
+  "impact": [
+   -0.1,
+   -5.6,
+   2.0
+  ],
+  "boat": [
+   -1.6,
+   -1.6,
+   -1.6
+  ]
+ }
+}

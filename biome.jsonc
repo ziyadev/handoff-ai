@@ -15,6 +15,7 @@
       "!!**/.agents/skills",
       "!!**/.claude/skills",
       "!**/skills-lock.json",
+      "!!experiments/films",
       "!DESIGN.md"
     ]
   },

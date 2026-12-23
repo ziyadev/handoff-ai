@@ -1,0 +1,38 @@
+[
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_4.wav",
+  "text": "Everybody has seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5423
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_5.wav",
+  "text": "Everyone has seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5454
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_6.wav",
+  "text": "Everybody has seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5485
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_7.wav",
+  "text": "Everyone has seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5516
+ }
+]

@@ -1,0 +1,29 @@
+[
+{
+"out": "voice/ar/takes/f1/x_0.wav",
+"text": "تَحْتَاجُ وَكِيلًا آخَر؟ اِبْنِه! لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 1120
+},
+{
+"out": "voice/ar/takes/f1/x_1.wav",
+"text": "تَحْتَاجُ وَكِيلًا آخَر؟ اِبْنِه! لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.95,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 1127
+},
+{
+"out": "voice/ar/takes/f1/x_2.wav",
+"text": "تَحْتَاجُ وَكِيلًا آخَر؟ اِبْنِه! لِأَيِّ مَهَمَّة.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.7,
+"cfg": 0.4,
+"temp": 0.7,
+"seed": 1134
+}
+]

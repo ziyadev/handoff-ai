@@ -1,0 +1,120 @@
+{
+ "chain": "comic",
+ "dur": 33.6,
+ "phrases": [
+  {
+   "id": "a",
+   "key": "a",
+   "file": "film5b/takes/am_fenrir/a_0.wav",
+   "start": 0.2,
+   "pauses": [
+    0.2
+   ]
+  },
+  {
+   "id": "b",
+   "key": "b",
+   "file": "film5b/takes/am_fenrir/b_2.wav",
+   "start": 1.45,
+   "pauses": [
+    0.1561875
+   ]
+  },
+  {
+   "id": "c",
+   "key": "c",
+   "file": "film5b/takes/am_fenrir/c_0.wav",
+   "start": 4.316,
+   "pauses": [
+    0.194125,
+    0.16208333333333333
+   ]
+  },
+  {
+   "id": "d",
+   "key": "d",
+   "file": "film5b/takes/am_fenrir/d_3.wav",
+   "start": 7.741,
+   "pauses": [
+    0.2
+   ]
+  },
+  {
+   "id": "e",
+   "key": "e",
+   "file": "film5b/takes/am_fenrir/e_3.wav",
+   "start": 10.023,
+   "pauses": [
+    0.3
+   ]
+  },
+  {
+   "id": "f",
+   "key": "f",
+   "file": "film5b/takes/am_fenrir/f_3.wav",
+   "start": 12.82,
+   "pauses": [
+    0.17583333333333334,
+    0.15608333333333332
+   ],
+   "tempo": 1.04
+  },
+  {
+   "id": "g",
+   "key": "g",
+   "file": "film5b/takes/am_fenrir/g_3.wav",
+   "start": 15.807,
+   "pauses": [
+    0.12,
+    0.12,
+    0.12
+   ],
+   "tempo": 1.07
+  },
+  {
+   "id": "h",
+   "key": "h",
+   "file": "film5b/takes/am_fenrir/h_0.wav",
+   "start": 20.8,
+   "pauses": [
+    0.2,
+    0.2
+   ],
+   "tempo": 1.06
+  },
+  {
+   "id": "i",
+   "key": "i",
+   "file": "film5b/takes/am_fenrir/i_0.wav",
+   "start": 24.12,
+   "pauses": []
+  },
+  {
+   "id": "j",
+   "key": "j",
+   "file": "film5b/takes/am_fenrir/j_1.wav",
+   "start": 25.946,
+   "pauses": []
+  },
+  {
+   "id": "k",
+   "key": "k",
+   "file": "film5b/takes/am_fenrir/k_1.wav",
+   "start": 27.25,
+   "pauses": [
+    0.14660416666666667
+   ]
+  },
+  {
+   "id": "z",
+   "key": "z",
+   "file": "film5b/takes/af_heart/z_0.wav",
+   "start": 30.5,
+   "pauses": [
+    0.3,
+    0.19777083333333334
+   ],
+   "chain": "warm"
+  }
+ ]
+}

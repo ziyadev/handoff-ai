@@ -1,0 +1,38 @@
+[
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/k_0.wav",
+  "text": "Wait. You can build more of them?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5307
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/k_1.wav",
+  "text": "Wait. You can build more of them?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5338
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/k_2.wav",
+  "text": "Wait, wait. You can build MORE of them?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.9,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5369
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/k_3.wav",
+  "text": "Wait! You can build more of them?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.25,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5400
+ }
+]

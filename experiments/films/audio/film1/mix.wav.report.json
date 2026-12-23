@@ -1,0 +1,467 @@
+{
+ "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film1/mix.wav",
+ "extra_low_duck_db_mean": 2.4,
+ "extra_duck_db_mean_max": [
+  7.0,
+  11.0
+ ],
+ "fx_auto_gain_db": {
+  "whoosh": 4.3,
+  "impact": -5.5,
+  "pop": -9.0,
+  "stamp": -2.4,
+  "flyby": 1.7,
+  "land": 0.0,
+  "lock": -9.0,
+  "state": -0.6,
+  "key": 4.9,
+  "click": -0.4,
+  "dab_throw": 4.8,
+  "fold": -5.5,
+  "lens": 7.3,
+  "tick": -3.5,
+  "wrench": 9.0,
+  "press": 0.0,
+  "dab_catch": 0.8,
+  "swell": -2.9,
+  "boat": 0.7,
+  "dab_land": 1.6,
+  "rustle": 9.0
+ },
+ "aac_192k_sample_peak_db": -1.38,
+ "lufs": -14.06,
+ "true_peak_db": -2.0,
+ "max_limiter_gr_db": -2.2,
+ "clip_max_db": 1.4,
+ "clip_time_percent": 0.26,
+ "dur": 53.067,
+ "cues": {
+  "whoosh": 20,
+  "impact": 20,
+  "pop": 22,
+  "stamp": 29,
+  "flyby": 18,
+  "land": 34,
+  "lock": 1,
+  "state": 27,
+  "key": 23,
+  "click": 5,
+  "dab_throw": 6,
+  "fold": 4,
+  "lens": 1,
+  "tick": 11,
+  "wrench": 2,
+  "press": 5,
+  "dab_catch": 4,
+  "swell": 1,
+  "boat": 2,
+  "dab_land": 1,
+  "rustle": 1
+ },
+ "skipped": [
+  {
+   "t": 12.73,
+   "kind": "land",
+   "strength": 0.6,
+   "x": 0.7,
+   "why": "too dense"
+  },
+  {
+   "t": 12.76,
+   "kind": "land",
+   "strength": 0.6,
+   "x": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.2744,
+   "kind": "flyby",
+   "strength": 0.633,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.3219,
+   "kind": "land",
+   "strength": 0.557,
+   "x": 0.444,
+   "why": "too dense"
+  },
+  {
+   "t": 18.3809,
+   "kind": "flyby",
+   "strength": 0.659,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.3976,
+   "kind": "land",
+   "strength": 0.574,
+   "x": 0.077,
+   "why": "too dense"
+  },
+  {
+   "t": 18.4825,
+   "kind": "flyby",
+   "strength": 0.685,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.5799,
+   "kind": "flyby",
+   "strength": 0.711,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.6754,
+   "kind": "land",
+   "strength": 0.643,
+   "x": 0.446,
+   "why": "too dense"
+  },
+  {
+   "t": 18.7399,
+   "kind": "land",
+   "strength": 0.661,
+   "x": 0.137,
+   "why": "too dense"
+  },
+  {
+   "t": 18.7642,
+   "kind": "flyby",
+   "strength": 0.763,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 18.8641,
+   "kind": "land",
+   "strength": 0.696,
+   "x": 0.872,
+   "why": "too dense"
+  },
+  {
+   "t": 19.02,
+   "kind": "flyby",
+   "strength": 0.841,
+   "x": 0.85,
+   "dur": 0.3,
+   "why": "too dense"
+  },
+  {
+   "t": 19.0406,
+   "kind": "land",
+   "strength": 0.748,
+   "x": 0.315,
+   "why": "too dense"
+  },
+  {
+   "t": 23.9986,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.407,
+   "char": "t",
+   "why": "too dense"
+  },
+  {
+   "t": 24.0404,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.417,
+   "char": "t",
+   "why": "too dense"
+  },
+  {
+   "t": 24.0606,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.427,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 24.0865,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.437,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 24.1198,
+   "kind": "key",
+   "strength": 0.8,
+   "x": 0.446,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 24.1571,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.456,
+   "char": "d",
+   "why": "too dense"
+  },
+  {
+   "t": 24.223,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.476,
+   "char": "e",
+   "why": "too dense"
+  },
+  {
+   "t": 24.2567,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.485,
+   "char": "s",
+   "why": "too dense"
+  },
+  {
+   "t": 24.2834,
+   "kind": "key",
+   "strength": 0.8,
+   "x": 0.495,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 24.3257,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.505,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 24.3706,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.524,
+   "char": "t",
+   "why": "too dense"
+  },
+  {
+   "t": 24.4097,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.534,
+   "char": "h",
+   "why": "too dense"
+  },
+  {
+   "t": 24.4322,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.544,
+   "char": "i",
+   "why": "too dense"
+  },
+  {
+   "t": 24.4571,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.554,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 24.4758,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.563,
+   "char": "g",
+   "why": "too dense"
+  },
+  {
+   "t": 24.5048,
+   "kind": "key",
+   "strength": 0.8,
+   "x": 0.573,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 24.7467,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.641,
+   "char": "p",
+   "why": "too dense"
+  },
+  {
+   "t": 24.8616,
+   "kind": "key",
+   "strength": 0.5,
+   "x": 0.68,
+   "char": "e",
+   "why": "too dense"
+  }
+ ],
+ "silences": [
+  [
+   19.205,
+   20.2
+  ]
+ ],
+ "mono_drop_db": -0.36,
+ "lr_corr": 0.84,
+ "phone_rms_drop_db": -5.1,
+ "silence_peak": [
+  0.0
+ ],
+ "voice_minus_bed_300_1000_db": 8.2,
+ "voice_minus_bed_1000_4000_db": 6.7,
+ "voice_minus_bed_4000_8000_db": 7.1,
+ "voice_minus_bed_broadband_db": 4.5,
+ "speech_fraction": 0.73,
+ "phrase_voice_minus_bed_1k_4k_db": [
+  [
+   4.6,
+   "n",
+   46.65
+  ],
+  [
+   5.0,
+   "h",
+   30.2
+  ],
+  [
+   5.4,
+   "l",
+   42.95
+  ],
+  [
+   5.6,
+   "f",
+   21.0
+  ],
+  [
+   6.0,
+   "k",
+   41.1
+  ],
+  [
+   6.1,
+   "i",
+   35.0
+  ]
+ ],
+ "fx_minus_music_db": {
+  "whoosh": [
+   -4.7,
+   -7.8,
+   5.5
+  ],
+  "impact": [
+   -5.3,
+   -10.9,
+   9.7
+  ],
+  "pop": [
+   -4.3,
+   -12.1,
+   17.9
+  ],
+  "stamp": [
+   -5.6,
+   -18.3,
+   17.9
+  ],
+  "flyby": [
+   -1.7,
+   -18.1,
+   11.1
+  ],
+  "land": [
+   -2.0,
+   -24.9,
+   11.0
+  ],
+  "lock": [
+   -10.1,
+   -10.1,
+   -10.1
+  ],
+  "state": [
+   -3.9,
+   -15.7,
+   6.9
+  ],
+  "key": [
+   -4.9,
+   -18.2,
+   -1.7
+  ],
+  "click": [
+   -5.4,
+   -10.0,
+   4.9
+  ],
+  "dab_throw": [
+   -4.7,
+   -7.6,
+   -0.2
+  ],
+  "fold": [
+   -2.4,
+   -12.1,
+   -0.7
+  ],
+  "lens": [
+   -7.9,
+   -7.9,
+   -7.9
+  ],
+  "tick": [
+   -7.1,
+   -12.3,
+   -0.3
+  ],
+  "wrench": [
+   -1.0,
+   -8.6,
+   6.7
+  ],
+  "press": [
+   -5.1,
+   -20.8,
+   2.2
+  ],
+  "dab_catch": [
+   -2.3,
+   -4.5,
+   0.6
+  ],
+  "swell": [
+   -14.0,
+   -14.0,
+   -14.0
+  ],
+  "boat": [
+   -5.7,
+   -6.6,
+   -4.8
+  ],
+  "dab_land": [
+   -4.7,
+   -4.7,
+   -4.7
+  ],
+  "rustle": [
+   -32.4,
+   -32.4,
+   -32.4
+  ]
+ }
+}

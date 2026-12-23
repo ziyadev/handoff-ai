@@ -1,0 +1,1 @@
+{"frames":2884,"fps":60,"pops":[{"t":45,"diff":1.51,"around":0.16}],"stalls":[],"meanDiff":4.064}

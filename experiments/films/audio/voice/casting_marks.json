@@ -1,0 +1,38 @@
+[
+ [
+  0.3,
+  3.84,
+  "Film 1, option A (af_bella timbre)",
+  "voice/aud1/f1_af_bella_cb.wav"
+ ],
+ [
+  4.39,
+  8.32,
+  "Film 1, option B (am_puck timbre)",
+  "voice/aud1/f1_am_puck_turbo.wav"
+ ],
+ [
+  8.87,
+  11.43,
+  "Film 5, option A (bm_george timbre)",
+  "voice/aud1/f5_bm_george_cb.wav"
+ ],
+ [
+  11.98,
+  14.76,
+  "Film 5, option B (am_puck timbre)",
+  "voice/aud1/f5_am_puck_cb.wav"
+ ],
+ [
+  15.31,
+  18.27,
+  "Film 3, option A (am_onyx timbre)",
+  "voice/aud1/f3_am_onyx_cb.wav"
+ ],
+ [
+  18.82,
+  21.39,
+  "Film 3, option B (bm_lewis timbre)",
+  "voice/aud1/f3_bm_lewis_cb.wav"
+ ]
+]

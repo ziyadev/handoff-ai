@@ -1,0 +1,152 @@
+[
+ {
+  "id": "a",
+  "key": "a",
+  "start": 1.3,
+  "end": 3.036,
+  "file": "voice/takes/f5_bm_george/a_cb_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.45
+  ]
+ },
+ {
+  "id": "b",
+  "key": "b",
+  "start": 3.6,
+  "end": 6.811,
+  "file": "voice/takes/f5_bm_george/b_cb_1.wav",
+  "deess_max_db": 6.3,
+  "pauses": [
+   0.45
+  ]
+ },
+ {
+  "id": "c",
+  "key": "c",
+  "start": 7.25,
+  "end": 9.165,
+  "file": "voice/takes/f5_bm_george/c_cb_1.wav",
+  "deess_max_db": 6.6,
+  "pauses": [
+   0.6
+  ]
+ },
+ {
+  "id": "d",
+  "key": "d",
+  "start": 10.0,
+  "end": 13.509,
+  "file": "voice/takes/f5_bm_george/d_cb_1.wav",
+  "deess_max_db": 9.0,
+  "pauses": [
+   0.4,
+   0.22
+  ]
+ },
+ {
+  "id": "e",
+  "key": "e",
+  "start": 14.8,
+  "end": 15.872,
+  "file": "voice/takes/f5_bm_george/e_cb_0.wav",
+  "deess_max_db": 6.4,
+  "pauses": []
+ },
+ {
+  "id": "f",
+  "key": "f",
+  "start": 17.6,
+  "end": 20.915,
+  "file": "voice/takes/f5_bm_george/f_cb_1.wav",
+  "deess_max_db": 7.2,
+  "pauses": [
+   0.28
+  ]
+ },
+ {
+  "id": "g",
+  "key": "g",
+  "start": 21.7,
+  "end": 22.227,
+  "file": "voice/takes/f5_bm_george/g_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "h",
+  "key": "h",
+  "start": 23.0,
+  "end": 25.195,
+  "file": "voice/takes/f5_bm_george/h_cb_1.wav",
+  "deess_max_db": 9.0,
+  "pauses": [
+   0.25
+  ]
+ },
+ {
+  "id": "i",
+  "key": "i",
+  "start": 26.5,
+  "end": 28.728,
+  "file": "voice/takes/f5_bm_george/i_cb_1.wav",
+  "deess_max_db": 5.7,
+  "pauses": [
+   0.6
+  ]
+ },
+ {
+  "id": "j",
+  "key": "j",
+  "start": 29.5,
+  "end": 33.884,
+  "file": "voice/takes/f5_bm_george/j_cb_0.wav",
+  "deess_max_db": 9.0,
+  "pauses": [
+   0.25,
+   0.45
+  ]
+ },
+ {
+  "id": "k",
+  "key": "k",
+  "start": 34.6,
+  "end": 36.017,
+  "file": "voice/takes/f5_bm_george/k_cb_0.wav",
+  "deess_max_db": 7.7,
+  "pauses": []
+ },
+ {
+  "id": "l",
+  "key": "l",
+  "start": 37.2,
+  "end": 38.761,
+  "file": "voice/takes/f5_bm_george/l_cb_1.wav",
+  "deess_max_db": 6.6,
+  "pauses": []
+ },
+ {
+  "id": "m",
+  "key": "m",
+  "start": 40.2,
+  "end": 43.312,
+  "file": "voice/takes/f5_bm_george/m_cb_0.wav",
+  "deess_max_db": 6.2,
+  "pauses": [
+   0.35,
+   0.13
+  ]
+ },
+ {
+  "id": "z",
+  "key": "z",
+  "start": 45.0,
+  "end": 47.121,
+  "file": "voice/takes/f5_z/z_cb_1.wav",
+  "deess_max_db": 5.5,
+  "pauses": [
+   0.45,
+   0.17
+  ]
+ }
+]

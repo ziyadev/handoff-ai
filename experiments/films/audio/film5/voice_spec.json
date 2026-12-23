@@ -1,0 +1,116 @@
+{
+ "chain": "comic",
+ "dur": 49.33,
+ "phrases": [
+  {
+   "id": "a",
+   "key": "a",
+   "file": "voice/takes/f5_bm_george/a_cb_1.wav",
+   "start": 1.3,
+   "gaps": {
+    "i'm": 0.45
+   }
+  },
+  {
+   "id": "b",
+   "key": "b",
+   "file": "voice/takes/f5_bm_george/b_cb_1.wav",
+   "start": 3.6,
+   "gaps": {
+    "three": 0.45
+   }
+  },
+  {
+   "id": "c",
+   "key": "c",
+   "file": "voice/takes/f5_bm_george/c_cb_1.wav",
+   "start": 7.25,
+   "gaps": {
+    "quiet": 0.6
+   }
+  },
+  {
+   "id": "d",
+   "key": "d",
+   "file": "voice/takes/f5_bm_george/d_cb_1.wav",
+   "start": 10.0,
+   "gaps": {
+    "they": 0.4,
+    "we": 0.22
+   }
+  },
+  {
+   "id": "e",
+   "key": "e",
+   "file": "voice/takes/f5_bm_george/e_cb_0.wav",
+   "start": 14.8
+  },
+  {
+   "id": "f",
+   "key": "f",
+   "file": "voice/takes/f5_bm_george/f_cb_1.wav",
+   "start": 17.6
+  },
+  {
+   "id": "g",
+   "key": "g",
+   "file": "voice/takes/f5_bm_george/g_cb_0.wav",
+   "start": 21.7
+  },
+  {
+   "id": "h",
+   "key": "h",
+   "file": "voice/takes/f5_bm_george/h_cb_1.wav",
+   "start": 23.0
+  },
+  {
+   "id": "i",
+   "key": "i",
+   "file": "voice/takes/f5_bm_george/i_cb_1.wav",
+   "start": 26.5,
+   "gaps": {
+    "that's": 0.6
+   }
+  },
+  {
+   "id": "j",
+   "key": "j",
+   "file": "voice/takes/f5_bm_george/j_cb_0.wav",
+   "start": 29.5,
+   "gaps": {
+    "nobody": 0.45
+   }
+  },
+  {
+   "id": "k",
+   "key": "k",
+   "file": "voice/takes/f5_bm_george/k_cb_0.wav",
+   "start": 34.6
+  },
+  {
+   "id": "l",
+   "key": "l",
+   "file": "voice/takes/f5_bm_george/l_cb_1.wav",
+   "start": 37.2
+  },
+  {
+   "id": "m",
+   "key": "m",
+   "file": "voice/takes/f5_bm_george/m_cb_0.wav",
+   "start": 40.2,
+   "gaps": {
+    "why": 0.35
+   }
+  },
+  {
+   "id": "z",
+   "key": "z",
+   "file": "voice/takes/f5_z/z_cb_1.wav",
+   "start": 45.0,
+   "gaps": {
+    "bugs": 0.45
+   },
+   "chain": "calm"
+  }
+ ]
+}

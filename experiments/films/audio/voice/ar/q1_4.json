@@ -1,0 +1,56 @@
+[
+{
+"out": "voice/ar/takes/f1/e_4.wav",
+"text": "لَكِنَّكَ صِرْتَ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.85,
+"seed": 1129
+},
+{
+"out": "voice/ar/takes/f1/e_5.wav",
+"text": "لَكِنَّكَ صِرْتَ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.75,
+"seed": 1136
+},
+{
+"out": "voice/ar/takes/f1/lm_4.wav",
+"text": "نُطْلِقُه؟ أَطْلِقْه!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.9,
+"cfg": 0.35,
+"temp": 0.85,
+"seed": 1136
+},
+{
+"out": "voice/ar/takes/f1/lm_5.wav",
+"text": "نُطْلِقُه؟ أَطْلِقْه!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.95,
+"cfg": 0.3,
+"temp": 0.75,
+"seed": 1143
+},
+{
+"out": "voice/ar/takes/f1/n_4.wav",
+"text": "هَانْد أُوف. لَا تَكُنْ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.75,
+"cfg": 0.4,
+"temp": 0.85,
+"seed": 1138
+},
+{
+"out": "voice/ar/takes/f1/n_5.wav",
+"text": "هَانْد أُوف. لَا تَكُنْ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.8,
+"cfg": 0.35,
+"temp": 0.75,
+"seed": 1145
+}
+]

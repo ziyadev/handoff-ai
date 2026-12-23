@@ -1,0 +1,164 @@
+{
+ "out": "film4x/mix.wav",
+ "fx_auto_gain_db": {
+  "impact": 0.0,
+  "stamp": 0.0,
+  "pop": -7.3,
+  "whoosh": 6.8,
+  "lens": 3.7,
+  "tick": -9.0,
+  "dab_land": 6.8,
+  "state": 4.5,
+  "wrench": 9.0,
+  "stroke": 0.4,
+  "swell": -1.8,
+  "lock": 0.0,
+  "press": 0.0,
+  "boat": -6.0,
+  "land": -4.5,
+  "dab_catch": 7.1,
+  "dab_throw": 7.7,
+  "key": 6.7,
+  "click": 0.0,
+  "sub": 0.0
+ },
+ "aac_192k_sample_peak_db": -1.4,
+ "lufs": -14.12,
+ "true_peak_db": -2.0,
+ "max_limiter_gr_db": -2.1,
+ "clip_max_db": 1.1,
+ "clip_time_percent": 0.11,
+ "dur": 37.5,
+ "cues": {
+  "impact": 3,
+  "stamp": 26,
+  "pop": 44,
+  "whoosh": 17,
+  "lens": 3,
+  "tick": 3,
+  "dab_land": 9,
+  "state": 18,
+  "wrench": 2,
+  "stroke": 6,
+  "swell": 3,
+  "lock": 1,
+  "press": 6,
+  "boat": 1,
+  "land": 2,
+  "dab_catch": 2,
+  "dab_throw": 1,
+  "key": 9,
+  "click": 2,
+  "sub": 1
+ },
+ "skipped": [],
+ "silences": [
+  [
+   26.04,
+   27.49
+  ]
+ ],
+ "mono_drop_db": -0.53,
+ "lr_corr": 0.77,
+ "phone_rms_drop_db": -4.5,
+ "silence_peak": [
+  0.0
+ ],
+ "fx_minus_music_db": {
+  "impact": [
+   -1.7,
+   -2.0,
+   0.7
+  ],
+  "stamp": [
+   -1.0,
+   -6.2,
+   4.9
+  ],
+  "pop": [
+   -3.9,
+   -13.0,
+   6.1
+  ],
+  "whoosh": [
+   -1.9,
+   -5.3,
+   1.8
+  ],
+  "lens": [
+   0.0,
+   -1.2,
+   2.8
+  ],
+  "tick": [
+   -3.8,
+   -6.7,
+   0.7
+  ],
+  "dab_land": [
+   1.2,
+   -2.4,
+   3.5
+  ],
+  "state": [
+   0.6,
+   -6.1,
+   10.7
+  ],
+  "wrench": [
+   -4.4,
+   -7.2,
+   -1.6
+  ],
+  "stroke": [
+   -3.6,
+   -9.1,
+   4.9
+  ],
+  "swell": [
+   -0.3,
+   -3.8,
+   9.8
+  ],
+  "lock": [
+   -0.7,
+   -0.7,
+   -0.7
+  ],
+  "press": [
+   -10.8,
+   -14.6,
+   -3.4
+  ],
+  "boat": [
+   -0.0,
+   -0.0,
+   -0.0
+  ],
+  "land": [
+   2.6,
+   -5.9,
+   11.0
+  ],
+  "dab_catch": [
+   1.8,
+   1.1,
+   2.4
+  ],
+  "dab_throw": [
+   -2.3,
+   -2.3,
+   -2.3
+  ],
+  "click": [
+   -0.4,
+   -2.6,
+   1.8
+  ],
+  "sub": [
+   -2.7,
+   -2.7,
+   -2.7
+  ]
+ }
+}

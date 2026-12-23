@@ -1,0 +1,122 @@
+{
+ "chain": "close",
+ "dur": 58.0,
+ "phrases": [
+  {
+   "id": "a",
+   "key": "a1",
+   "file": "voice/takes/f3_am_onyx/a_cb_0.wav",
+   "start": 1.5,
+   "part": 0
+  },
+  {
+   "id": "a",
+   "key": "a2",
+   "file": "voice/takes/f3_am_onyx/a_cb_0.wav",
+   "start": 3.3,
+   "part": 1
+  },
+  {
+   "id": "b",
+   "key": "b",
+   "file": "voice/takes/f3_am_onyx/b_cb_0.wav",
+   "start": 7.0
+  },
+  {
+   "id": "c",
+   "key": "c",
+   "file": "voice/takes/f3_am_onyx/c_cb_0.wav",
+   "start": 9.6,
+   "gaps": {
+    "nobody": 0.65
+   }
+  },
+  {
+   "id": "d",
+   "key": "d",
+   "file": "voice/takes/f3_am_onyx/d_cb_2.wav",
+   "start": 12.2
+  },
+  {
+   "id": "e",
+   "key": "e",
+   "file": "voice/takes/f3_am_onyx/e_cb_0.wav",
+   "start": 16.2
+  },
+  {
+   "id": "f",
+   "key": "f1",
+   "file": "voice/takes/f3_am_onyx/f_cb_0.wav",
+   "start": 21.5,
+   "part": 0
+  },
+  {
+   "id": "f",
+   "key": "f2",
+   "file": "voice/takes/f3_am_onyx/f_cb_0.wav",
+   "start": 23.5,
+   "part": 1
+  },
+  {
+   "id": "g",
+   "key": "g",
+   "file": "voice/takes/f3_am_onyx/g_cb_3.wav",
+   "start": 26.2
+  },
+  {
+   "id": "h",
+   "key": "h1",
+   "file": "voice/takes/f3_am_onyx/h_cb_3.wav",
+   "start": 29.0,
+   "part": 0
+  },
+  {
+   "id": "h",
+   "key": "h2",
+   "file": "voice/takes/f3_am_onyx/h_cb_3.wav",
+   "start": 30.7,
+   "part": 1
+  },
+  {
+   "id": "i",
+   "key": "i",
+   "file": "voice/takes/f3_am_onyx/i_cb_1.wav",
+   "end": 34.7,
+   "gaps": {
+    "everything": 0.45
+   }
+  },
+  {
+   "id": "j",
+   "key": "j",
+   "file": "voice/takes/f3_am_onyx/j_cb_0.wav",
+   "start": 37.2
+  },
+  {
+   "id": "k",
+   "key": "k",
+   "file": "voice/takes/f3_am_onyx/k_cb_1.wav",
+   "start": 40.6,
+   "gaps": {
+    "coffee": 0.6,
+    "one": 0.65,
+    "one#2": 0.5
+   }
+  },
+  {
+   "id": "l",
+   "key": "l",
+   "file": "voice/takes/f3_am_onyx/l_cb_1.wav",
+   "start": 48.0,
+   "gaps": {
+    "you": 0.5
+   }
+  },
+  {
+   "id": "m",
+   "key": "m",
+   "file": "voice/takes/f3_am_onyx/m_cb_0.wav",
+   "start": 53.05
+  }
+ ]
+}

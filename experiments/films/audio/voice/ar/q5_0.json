@@ -1,0 +1,254 @@
+[
+{
+"out": "voice/ar/takes/f5/a_0.wav",
+"text": "أَهْلًا. أَنَا بَاغ.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5097
+},
+{
+"out": "voice/ar/takes/f5/a_1.wav",
+"text": "أَهْلًا. أَنَا بَاغ.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.95,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5104
+},
+{
+"out": "voice/ar/takes/f5/b_0.wav",
+"text": "أَسْكُنُ فِي زِرِّ الدَّفْع. مِنْ ثَلَاثَةِ أَسَابِيع.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5098
+},
+{
+"out": "voice/ar/takes/f5/b_1.wav",
+"text": "أَسْكُنُ فِي زِرِّ الدَّفْع. مِنْ ثَلَاثَةِ أَسَابِيع.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.95,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5105
+},
+{
+"out": "voice/ar/takes/f5/c_0.wav",
+"text": "مَكَانٌ جَمِيل. هَادِئ.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.75,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5099
+},
+{
+"out": "voice/ar/takes/f5/c_1.wav",
+"text": "مَكَانٌ جَمِيل. هَادِئ.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5106
+},
+{
+"out": "voice/ar/takes/f5/d_0.wav",
+"text": "النَّاسُ رَأَوْنِي. وَقَالُوا: لَازِمْ نْشُوفْ هَذَا المَوْضُوع.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5100
+},
+{
+"out": "voice/ar/takes/f5/d_1.wav",
+"text": "النَّاسُ رَأَوْنِي. وَقَالُوا: لَازِمْ نْشُوفْ هَذَا المَوْضُوع.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.05,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5107
+},
+{
+"out": "voice/ar/takes/f5/e_0.wav",
+"text": "أَعْشَقُ هَذِهِ الجُمْلَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5101
+},
+{
+"out": "voice/ar/takes/f5/e_1.wav",
+"text": "أَعْشَقُ هَذِهِ الجُمْلَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.05,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5108
+},
+{
+"out": "voice/ar/takes/f5/f_0.wav",
+"text": "ثُمَّ هَذَا الصَّبَاح، أَحَدُهُمْ كَتَبَ سَطْرًا وَاحِدًا فِي هَانْد أُوف.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.75,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5102
+},
+{
+"out": "voice/ar/takes/f5/f_1.wav",
+"text": "ثُمَّ هَذَا الصَّبَاح، أَحَدُهُمْ كَتَبَ سَطْرًا وَاحِدًا فِي هَانْد أُوف.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5109
+},
+{
+"out": "voice/ar/takes/f5/g_0.wav",
+"text": "وَاحِدًا!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5103
+},
+{
+"out": "voice/ar/takes/f5/g_1.wav",
+"text": "وَاحِدًا!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.05,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5110
+},
+{
+"out": "voice/ar/takes/f5/h_0.wav",
+"text": "وَفَجْأَةً، ظَهَرَتْ عَدَسَةٌ مُكَبِّرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5104
+},
+{
+"out": "voice/ar/takes/f5/h_1.wav",
+"text": "وَفَجْأَةً، ظَهَرَتْ عَدَسَةٌ مُكَبِّرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.05,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5111
+},
+{
+"out": "voice/ar/takes/f5/i_0.wav",
+"text": "حَسَنًا... هَذَا مِفْتَاحُ رَبْط.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5105
+},
+{
+"out": "voice/ar/takes/f5/i_1.wav",
+"text": "حَسَنًا... هَذَا مِفْتَاحُ رَبْط.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.05,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5112
+},
+{
+"out": "voice/ar/takes/f5/j_0.wav",
+"text": "فَاخْتَبَأْتُ فِي الشَّاشَاتِ الصَّغِيرَة. لَا أَحَدَ يَفْحَصُ الشَّاشَاتِ الصَّغِيرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5106
+},
+{
+"out": "voice/ar/takes/f5/j_1.wav",
+"text": "فَاخْتَبَأْتُ فِي الشَّاشَاتِ الصَّغِيرَة. لَا أَحَدَ يَفْحَصُ الشَّاشَاتِ الصَّغِيرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.95,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5113
+},
+{
+"out": "voice/ar/takes/f5/k_0.wav",
+"text": "إِنَّهُمْ يَفْحَصُونَ الشَّاشَاتِ الصَّغِيرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 5107
+},
+{
+"out": "voice/ar/takes/f5/k_1.wav",
+"text": "إِنَّهُمْ يَفْحَصُونَ الشَّاشَاتِ الصَّغِيرَة.",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 0.85,
+"cfg": 0.3,
+"temp": 0.9,
+"seed": 5114
+},
+{
+"out": "voice/ar/takes/f5/l_0.wav",
+"text": "حَتَّى إِنَّهُمْ لَمْ يَعْقِدُوا اجْتِمَاعًا!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.0,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5108
+},
+{
+"out": "voice/ar/takes/f5/l_1.wav",
+"text": "حَتَّى إِنَّهُمْ لَمْ يَعْقِدُوا اجْتِمَاعًا!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.15,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5115
+},
+{
+"out": "voice/ar/takes/f5/m_0.wav",
+"text": "وَالآنَ يُوجَدُ قَارِب. لِمَاذَا يُوجَدُ قَارِب؟!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.0,
+"cfg": 0.3,
+"temp": 0.8,
+"seed": 5109
+},
+{
+"out": "voice/ar/takes/f5/m_1.wav",
+"text": "وَالآنَ يُوجَدُ قَارِب. لِمَاذَا يُوجَدُ قَارِب؟!",
+"ref": "voice/refs/bm_george_smug_fast.wav",
+"ex": 1.15,
+"cfg": 0.25,
+"temp": 0.9,
+"seed": 5116
+},
+{
+"out": "voice/ar/takes/f5/z_0.wav",
+"text": "هَانْد أُوف. كَابُوسُ كُلِّ بَاغ.",
+"ref": "voice/refs/af_heart_energetic_fast.wav",
+"ex": 0.5,
+"cfg": 0.45,
+"temp": 0.8,
+"seed": 5122
+},
+{
+"out": "voice/ar/takes/f5/z_1.wav",
+"text": "هَانْد أُوف. كَابُوسُ كُلِّ بَاغ.",
+"ref": "voice/refs/af_heart_energetic_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.9,
+"seed": 5129
+}
+]

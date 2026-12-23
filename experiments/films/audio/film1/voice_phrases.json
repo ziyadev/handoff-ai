@@ -1,0 +1,156 @@
+[
+ {
+  "id": "a",
+  "key": "a",
+  "start": 0.55,
+  "end": 2.486,
+  "file": "voice/takes/f1_af_bella/a_cb_2.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "b",
+  "key": "b",
+  "start": 2.55,
+  "end": 4.665,
+  "file": "voice/takes/f1_af_bella/b_cb_0.wav",
+  "deess_max_db": 2.5,
+  "pauses": [
+   0.28
+  ]
+ },
+ {
+  "id": "c",
+  "key": "c",
+  "start": 5.2,
+  "end": 9.052,
+  "file": "voice/takes/f1_af_bella/c_cb_0.wav",
+  "deess_max_db": 5.9,
+  "pauses": [
+   0.34,
+   0.26,
+   0.15
+  ]
+ },
+ {
+  "id": "d",
+  "key": "d",
+  "start": 10.5,
+  "end": 12.494,
+  "file": "voice/takes/f1_af_bella/d_cb_0.wav",
+  "deess_max_db": 3.9,
+  "pauses": []
+ },
+ {
+  "id": "e",
+  "key": "e",
+  "start": 15.1,
+  "end": 17.142,
+  "file": "voice/takes/f1_af_bella/e_cb_1.wav",
+  "deess_max_db": 1.7,
+  "pauses": [
+   0.45
+  ]
+ },
+ {
+  "id": "f",
+  "key": "f1",
+  "start": 20.27,
+  "end": 20.78,
+  "file": "voice/takes/f1_af_bella/f_cb_1.wav",
+  "deess_max_db": 2.1,
+  "pauses": []
+ },
+ {
+  "id": "f",
+  "key": "f2",
+  "start": 21.0,
+  "end": 21.655,
+  "file": "voice/takes/f1_af_bella/f_cb_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "g",
+  "key": "g",
+  "start": 25.2,
+  "end": 29.605,
+  "file": "voice/takes/f1_af_bella/g_cb_0.wav",
+  "deess_max_db": 4.1,
+  "pauses": [
+   0.42
+  ]
+ },
+ {
+  "id": "h",
+  "key": "h",
+  "start": 30.2,
+  "end": 34.496,
+  "file": "voice/takes/f1_af_bella/h_cb_2.wav",
+  "deess_max_db": 3.1,
+  "pauses": [
+   0.38,
+   0.38
+  ]
+ },
+ {
+  "id": "i",
+  "key": "i",
+  "start": 35.0,
+  "end": 37.844,
+  "file": "voice/takes/f1_af_bella/i_cb_0.wav",
+  "deess_max_db": 6.3,
+  "pauses": [
+   0.45
+  ]
+ },
+ {
+  "id": "j",
+  "key": "j",
+  "start": 38.15,
+  "end": 41.027,
+  "file": "voice/takes/f1_af_bella/j_cb_2.wav",
+  "deess_max_db": 4.2,
+  "pauses": [
+   0.3
+  ]
+ },
+ {
+  "id": "k",
+  "key": "k",
+  "start": 41.1,
+  "end": 42.589,
+  "file": "voice/takes/f1_af_bella/k_cb_2.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "l",
+  "key": "l",
+  "start": 42.95,
+  "end": 43.328,
+  "file": "voice/takes/f1_af_bella/lm_cb_1.wav",
+  "deess_max_db": 4.3,
+  "pauses": []
+ },
+ {
+  "id": "m",
+  "key": "m",
+  "start": 43.934,
+  "end": 44.42,
+  "file": "voice/takes/f1_af_bella/lm_cb_1.wav",
+  "deess_max_db": 5.1,
+  "pauses": []
+ },
+ {
+  "id": "n",
+  "key": "n",
+  "start": 46.65,
+  "end": 48.992,
+  "file": "voice/takes/f1_af_bella/n_cb_0.wav",
+  "deess_max_db": 3.4,
+  "pauses": [
+   0.5
+  ]
+ }
+]

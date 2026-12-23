@@ -1,0 +1,132 @@
+[
+ {
+  "id": "a",
+  "key": "a",
+  "start": 0.2,
+  "end": 1.096,
+  "file": "film5b/takes/am_fenrir/a_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.2
+  ]
+ },
+ {
+  "id": "b",
+  "key": "b",
+  "start": 1.45,
+  "end": 4.016,
+  "file": "film5b/takes/am_fenrir/b_2.wav",
+  "deess_max_db": 0.5,
+  "pauses": [
+   0.16
+  ]
+ },
+ {
+  "id": "c",
+  "key": "c",
+  "start": 4.316,
+  "end": 7.491,
+  "file": "film5b/takes/am_fenrir/c_0.wav",
+  "deess_max_db": 2.9,
+  "pauses": [
+   0.19,
+   0.16
+  ]
+ },
+ {
+  "id": "d",
+  "key": "d",
+  "start": 7.741,
+  "end": 9.551,
+  "file": "film5b/takes/am_fenrir/d_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.2
+  ]
+ },
+ {
+  "id": "e",
+  "key": "e",
+  "start": 10.023,
+  "end": 12.72,
+  "file": "film5b/takes/am_fenrir/e_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.3
+  ]
+ },
+ {
+  "id": "f",
+  "key": "f",
+  "start": 12.82,
+  "end": 15.614,
+  "file": "film5b/takes/am_fenrir/f_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.16,
+   0.13
+  ]
+ },
+ {
+  "id": "g",
+  "key": "g",
+  "start": 15.807,
+  "end": 20.287,
+  "file": "film5b/takes/am_fenrir/g_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "h",
+  "key": "h",
+  "start": 20.8,
+  "end": 23.928,
+  "file": "film5b/takes/am_fenrir/h_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.17,
+   0.17
+  ]
+ },
+ {
+  "id": "i",
+  "key": "i",
+  "start": 24.12,
+  "end": 25.666,
+  "file": "film5b/takes/am_fenrir/i_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "j",
+  "key": "j",
+  "start": 25.946,
+  "end": 27.025,
+  "file": "film5b/takes/am_fenrir/j_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "k",
+  "key": "k",
+  "start": 27.25,
+  "end": 29.062,
+  "file": "film5b/takes/am_fenrir/k_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.15
+  ]
+ },
+ {
+  "id": "z",
+  "key": "z",
+  "start": 30.5,
+  "end": 32.748,
+  "file": "film5b/takes/af_heart/z_0.wav",
+  "deess_max_db": 0.5,
+  "pauses": [
+   0.3,
+   0.2
+  ]
+ }
+]

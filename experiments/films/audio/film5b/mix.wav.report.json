@@ -1,0 +1,451 @@
+{
+ "out": "film5b/mix.wav",
+ "extra_low_duck_db_mean": 3.5,
+ "extra_duck_db_mean_max": [
+  7.7,
+  13.0
+ ],
+ "fx_auto_gain_db": {
+  "whoosh": 5.3,
+  "stamp": 0.0,
+  "impact": -0.6,
+  "land": 0.0,
+  "pop": -9.0,
+  "press": 0.0,
+  "swell": 1.0,
+  "key": -3.1,
+  "sub": 0.0,
+  "lens": 7.8,
+  "wrench": 9.0,
+  "tick": 1.9,
+  "boat": -1.7,
+  "state": 5.6
+ },
+ "aac_192k_sample_peak_db": -1.81,
+ "lufs": -14.04,
+ "true_peak_db": -2.0,
+ "max_limiter_gr_db": -2.4,
+ "clip_max_db": 3.0,
+ "clip_time_percent": 0.27,
+ "dur": 33.6,
+ "cues": {
+  "whoosh": 23,
+  "stamp": 37,
+  "impact": 18,
+  "land": 17,
+  "pop": 16,
+  "press": 13,
+  "swell": 3,
+  "key": 23,
+  "sub": 5,
+  "lens": 4,
+  "wrench": 3,
+  "tick": 5,
+  "boat": 1,
+  "state": 8
+ },
+ "skipped": [
+  {
+   "t": 10.1191,
+   "kind": "key",
+   "strength": 0.629,
+   "x": 0.5,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 10.1535,
+   "kind": "key",
+   "strength": 0.631,
+   "x": 0.5,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 10.1699,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.5,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 10.2302,
+   "kind": "key",
+   "strength": 0.622,
+   "x": 0.5,
+   "char": "d",
+   "why": "too dense"
+  },
+  {
+   "t": 10.2676,
+   "kind": "key",
+   "strength": 0.596,
+   "x": 0.5,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 10.3004,
+   "kind": "key",
+   "strength": 0.478,
+   "x": 0.5,
+   "char": "e",
+   "why": "too dense"
+  },
+  {
+   "t": 10.3403,
+   "kind": "key",
+   "strength": 0.646,
+   "x": 0.5,
+   "char": "s",
+   "why": "too dense"
+  },
+  {
+   "t": 10.3723,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.5,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 10.4083,
+   "kind": "key",
+   "strength": 0.645,
+   "x": 0.5,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 10.4481,
+   "kind": "key",
+   "strength": 0.749,
+   "x": 0.5,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 10.4802,
+   "kind": "key",
+   "strength": 0.663,
+   "x": 0.5,
+   "char": "t",
+   "why": "too dense"
+  },
+  {
+   "t": 10.5116,
+   "kind": "key",
+   "strength": 0.491,
+   "x": 0.5,
+   "char": "h",
+   "why": "too dense"
+  },
+  {
+   "t": 10.5329,
+   "kind": "key",
+   "strength": 0.491,
+   "x": 0.5,
+   "char": "i",
+   "why": "too dense"
+  },
+  {
+   "t": 10.5878,
+   "kind": "key",
+   "strength": 0.742,
+   "x": 0.5,
+   "char": "g",
+   "why": "too dense"
+  },
+  {
+   "t": 10.6115,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.5,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 10.6469,
+   "kind": "key",
+   "strength": 0.553,
+   "x": 0.5,
+   "char": "o",
+   "why": "too dense"
+  },
+  {
+   "t": 10.6763,
+   "kind": "key",
+   "strength": 0.728,
+   "x": 0.5,
+   "char": "n",
+   "why": "too dense"
+  },
+  {
+   "t": 10.6975,
+   "kind": "key",
+   "strength": 0.9,
+   "x": 0.5,
+   "char": " ",
+   "why": "too dense"
+  },
+  {
+   "t": 28.15,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Megaphone",
+   "state": "working",
+   "why": "KeyError('megaphone')"
+  },
+  {
+   "t": 28.27,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Envelope",
+   "state": "working",
+   "why": "KeyError('envelope')"
+  },
+  {
+   "t": 28.39,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Suitcase",
+   "state": "working",
+   "why": "KeyError('suitcase')"
+  },
+  {
+   "t": 28.63,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Calendar",
+   "state": "working",
+   "why": "KeyError('calendar')"
+  },
+  {
+   "t": 28.68,
+   "kind": "pop",
+   "strength": 0.6,
+   "x": 0.889,
+   "why": "too dense"
+  },
+  {
+   "t": 28.75,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Book",
+   "state": "working",
+   "why": "KeyError('book')"
+  },
+  {
+   "t": 28.8,
+   "kind": "pop",
+   "strength": 0.6,
+   "x": 0.13,
+   "why": "too dense"
+  },
+  {
+   "t": 28.92,
+   "kind": "pop",
+   "strength": 0.6,
+   "x": 0.88,
+   "why": "too dense"
+  },
+  {
+   "t": 29.11,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Pen",
+   "state": "working",
+   "why": "KeyError('pen')"
+  },
+  {
+   "t": 29.23,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Heart",
+   "state": "working",
+   "why": "KeyError('heart')"
+  },
+  {
+   "t": 29.47,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Headset",
+   "state": "working",
+   "why": "KeyError('headset')"
+  },
+  {
+   "t": 29.59,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Chart",
+   "state": "working",
+   "why": "KeyError('chart')"
+  },
+  {
+   "t": 29.71,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Camera",
+   "state": "working",
+   "why": "KeyError('camera')"
+  },
+  {
+   "t": 29.95,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Coins",
+   "state": "working",
+   "why": "KeyError('coins')"
+  },
+  {
+   "t": 30.07,
+   "kind": "state",
+   "strength": 0.6,
+   "x": 0.5,
+   "agent": "Scissors",
+   "state": "working",
+   "why": "KeyError('scissors')"
+  },
+  {
+   "t": 30.1,
+   "kind": "swell",
+   "strength": 0.9,
+   "x": 0.5,
+   "dur": 0.3,
+   "why": "too dense"
+  }
+ ],
+ "silences": [
+  [
+   20.404999999999998,
+   20.788
+  ]
+ ],
+ "mono_drop_db": -0.3,
+ "lr_corr": 0.87,
+ "phone_rms_drop_db": -5.0,
+ "silence_peak": [
+  0.0
+ ],
+ "voice_minus_bed_300_1000_db": 11.2,
+ "voice_minus_bed_1000_4000_db": 8.9,
+ "voice_minus_bed_4000_8000_db": 2.3,
+ "voice_minus_bed_broadband_db": 4.1,
+ "speech_fraction": 0.96,
+ "phrase_voice_minus_bed_1k_4k_db": [
+  [
+   6.4,
+   "f",
+   12.82
+  ],
+  [
+   6.4,
+   "j",
+   25.946
+  ],
+  [
+   7.6,
+   "k",
+   27.25
+  ],
+  [
+   8.1,
+   "c",
+   4.316
+  ],
+  [
+   9.2,
+   "i",
+   24.12
+  ],
+  [
+   9.2,
+   "z",
+   30.5
+  ]
+ ],
+ "fx_minus_music_db": {
+  "whoosh": [
+   -6.8,
+   -13.8,
+   0.9
+  ],
+  "stamp": [
+   -8.9,
+   -22.2,
+   -0.3
+  ],
+  "impact": [
+   -4.7,
+   -11.3,
+   4.2
+  ],
+  "land": [
+   -7.1,
+   -25.6,
+   3.9
+  ],
+  "pop": [
+   -3.1,
+   -18.2,
+   6.2
+  ],
+  "press": [
+   -7.9,
+   -18.2,
+   1.3
+  ],
+  "swell": [
+   -10.6,
+   -13.6,
+   0.1
+  ],
+  "key": [
+   -10.8,
+   -36.0,
+   13.2
+  ],
+  "sub": [
+   -19.1,
+   -21.0,
+   -5.5
+  ],
+  "lens": [
+   3.2,
+   -7.3,
+   7.6
+  ],
+  "wrench": [
+   -5.7,
+   -13.9,
+   -2.3
+  ],
+  "tick": [
+   -12.5,
+   -17.9,
+   -5.5
+  ],
+  "boat": [
+   -10.8,
+   -10.8,
+   -10.8
+  ],
+  "state": [
+   -5.5,
+   -21.4,
+   4.2
+  ]
+ }
+}

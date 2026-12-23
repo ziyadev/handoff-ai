@@ -1,0 +1,6 @@
+const path=require('path');const http=require('http');const fs=require('fs');let pw;try{pw=require('playwright')}catch{pw=require('/opt/node-tools/node_modules/playwright')}
+const ROOT=path.resolve(__dirname,'..');const MIME={'.html':'text/html','.js':'text/javascript','.json':'application/json','.css':'text/css','.woff2':'font/woff2'};
+(async()=>{const s=http.createServer((q,r)=>{const p=path.join(ROOT,decodeURIComponent(q.url.split('?')[0]));if(!fs.existsSync(p)){r.writeHead(404);r.end();return;}r.writeHead(200,{'content-type':MIME[path.extname(p)]||'application/octet-stream'});fs.createReadStream(p).pipe(r)}).listen(0);const port=s.address().port;
+const b=await pw.chromium.launch();const pg=await b.newPage({viewport:{width:1080,height:1920}});await pg.goto(`http://127.0.0.1:${port}/studio/film.html?film=/film4ar/film.js`);await pg.waitForFunction('window.__ready||window.__error');
+for(const t of [0.8,3,4.5,7,9,10.3,13,14.5,17,19.8,20.5,21.5,22.2,22.7,23.2,23.8,24.2,33]){await pg.evaluate(`__film.seek(${t})`);const a=await pg.screenshot();const n=await pg.evaluate(`(()=>{let n=0;for(const e of document.querySelectorAll('*')){if(e.style&&e.style.clipPath&&e.style.clipPath.startsWith('inset')){e.style.clipPath='none';n++}}return n})()`);const c=await pg.screenshot();console.log(t,n,Buffer.compare(a,c)===0?'same':'DIFF');}
+await b.close();s.close();})();

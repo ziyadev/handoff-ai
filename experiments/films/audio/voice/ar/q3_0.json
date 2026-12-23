@@ -1,0 +1,236 @@
+[
+{
+"out": "voice/ar/takes/f3/a_0.wav",
+"text": "الثَّانِيَةُ وَسَبْعٌ وَأَرْبَعُون، لَيْلًا. شَيْءٌ مَا تَعَطَّل.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.5,
+"cfg": 0.45,
+"temp": 0.8,
+"seed": 3097
+},
+{
+"out": "voice/ar/takes/f3/a_1.wav",
+"text": "الثَّانِيَةُ وَسَبْعٌ وَأَرْبَعُون، لَيْلًا. شَيْءٌ مَا تَعَطَّل.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.9,
+"seed": 3104
+},
+{
+"out": "voice/ar/takes/f3/b_0.wav",
+"text": "لَا أَحَدَ مُسْتَيْقِظ.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.5,
+"cfg": 0.45,
+"temp": 0.8,
+"seed": 3098
+},
+{
+"out": "voice/ar/takes/f3/b_1.wav",
+"text": "لَا أَحَدَ مُسْتَيْقِظ.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.9,
+"seed": 3105
+},
+{
+"out": "voice/ar/takes/f3/c_0.wav",
+"text": "حَسَنًا... لَا أَحَدَ مِنَ البَشَر.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 3099
+},
+{
+"out": "voice/ar/takes/f3/c_1.wav",
+"text": "حَسَنًا... لَا أَحَدَ مِنَ البَشَر.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.9,
+"seed": 3106
+},
+{
+"out": "voice/ar/takes/f3/d_0.wav",
+"text": "هَانْد أُوف يَرَى الخَطَأ، وَيَفْتَحُ مُحَادَثَة.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.55,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3100
+},
+{
+"out": "voice/ar/takes/f3/d_1.wav",
+"text": "هَانْد أُوف يَرَى الخَطَأ، وَيَفْتَحُ مُحَادَثَة.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3107
+},
+{
+"out": "voice/ar/takes/f3/e_0.wav",
+"text": "المُحَقِّقُ يَتَتَبَّعُهُ إِلَى سَطْرٍ وَاحِد... تَغَيَّرَ يَوْمَ الثُّلَاثَاء.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.6,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3101
+},
+{
+"out": "voice/ar/takes/f3/e_1.wav",
+"text": "المُحَقِّقُ يَتَتَبَّعُهُ إِلَى سَطْرٍ وَاحِد... تَغَيَّرَ يَوْمَ الثُّلَاثَاء.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.75,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3108
+},
+{
+"out": "voice/ar/takes/f3/f_0.wav",
+"text": "المُصْلِحُ يَكْتُبُ إِصْلَاحًا. المُرَاجِعُ يُعِيدُه.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.6,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3102
+},
+{
+"out": "voice/ar/takes/f3/f_1.wav",
+"text": "المُصْلِحُ يَكْتُبُ إِصْلَاحًا. المُرَاجِعُ يُعِيدُه.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.75,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3109
+},
+{
+"out": "voice/ar/takes/f3/g_0.wav",
+"text": "المُصْلِحُ يَكْتُبُ إِصْلَاحًا أَفْضَل.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 3103
+},
+{
+"out": "voice/ar/takes/f3/g_1.wav",
+"text": "المُصْلِحُ يَكْتُبُ إِصْلَاحًا أَفْضَل.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.9,
+"seed": 3110
+},
+{
+"out": "voice/ar/takes/f3/h_0.wav",
+"text": "الرَّابِعَةُ وَعَشْر. الاِخْتِبَارَاتُ تَنْجَح.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.55,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3104
+},
+{
+"out": "voice/ar/takes/f3/h_1.wav",
+"text": "الرَّابِعَةُ وَعَشْر. الاِخْتِبَارَاتُ تَنْجَح.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3111
+},
+{
+"out": "voice/ar/takes/f3/i_0.wav",
+"text": "ثُمَّ... يَتَوَقَّفُ كُلُّ شَيْء.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.5,
+"cfg": 0.45,
+"temp": 0.8,
+"seed": 3105
+},
+{
+"out": "voice/ar/takes/f3/i_1.wav",
+"text": "ثُمَّ... يَتَوَقَّفُ كُلُّ شَيْء.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.65,
+"cfg": 0.4,
+"temp": 0.9,
+"seed": 3112
+},
+{
+"out": "voice/ar/takes/f3/j_0.wav",
+"text": "لِأَنَّ الإِطْلَاقَ، قَرَارُكَ أَنْت.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.6,
+"cfg": 0.4,
+"temp": 0.8,
+"seed": 3106
+},
+{
+"out": "voice/ar/takes/f3/j_1.wav",
+"text": "لِأَنَّ الإِطْلَاقَ، قَرَارُكَ أَنْت.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.75,
+"cfg": 0.35,
+"temp": 0.9,
+"seed": 3113
+},
+{
+"out": "voice/ar/takes/f3/k_0.wav",
+"text": "السَّابِعَةُ وَالنِّصْف. قَهْوَة. رِسَالَةٌ وَاحِدَة. زِرٌّ وَاحِد.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.7,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 3107
+},
+{
+"out": "voice/ar/takes/f3/k_1.wav",
+"text": "السَّابِعَةُ وَالنِّصْف. قَهْوَة. رِسَالَةٌ وَاحِدَة. زِرٌّ وَاحِد.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.85,
+"cfg": 0.3,
+"temp": 0.9,
+"seed": 3114
+},
+{
+"out": "voice/ar/takes/f3/l_0.wav",
+"text": "مَا تَعَطَّلَ لَيْلَةَ أَمْس... نِمْتَ وَلَمْ تَشْعُرْ بِه.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.75,
+"cfg": 0.35,
+"temp": 0.8,
+"seed": 3108
+},
+{
+"out": "voice/ar/takes/f3/l_1.wav",
+"text": "مَا تَعَطَّلَ لَيْلَةَ أَمْس... نِمْتَ وَلَمْ تَشْعُرْ بِه.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.9,
+"cfg": 0.3,
+"temp": 0.9,
+"seed": 3115
+},
+{
+"out": "voice/ar/takes/f3/m_0.wav",
+"text": "هَانْد أُوف.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.55,
+"cfg": 0.45,
+"temp": 0.8,
+"seed": 3109
+},
+{
+"out": "voice/ar/takes/f3/m_1.wav",
+"text": "هَانْد أُوف.",
+"ref": "voice/refs/am_onyx_low_fast.wav",
+"ex": 0.7,
+"cfg": 0.4,
+"temp": 0.9,
+"seed": 3116
+}
+]

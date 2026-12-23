@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>film</title><body><script type="module">
+import { runFilm } from './studio.js'; import './kit.js';
+const q = new URLSearchParams(location.search); const mod = await import(q.get('film'));
+try { await runFilm(mod.default); } catch (e) { window.__error = String(e.stack || e); console.error(e); }
+</script>

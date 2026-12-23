@@ -1,0 +1,791 @@
+[
+ {
+  "t": 1,
+  "kind": "pop",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 1.24,
+  "kind": "tick",
+  "strength": 0.4,
+  "x": 0.5
+ },
+ {
+  "t": 3.65,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 4.8,
+  "kind": "land",
+  "strength": 0.4,
+  "x": 0.7
+ },
+ {
+  "t": 5.02,
+  "kind": "land",
+  "strength": 0.4,
+  "x": 0.7
+ },
+ {
+  "t": 5.52,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.3
+ },
+ {
+  "t": 5.74,
+  "kind": "tick",
+  "strength": 0.6,
+  "x": 0.75
+ },
+ {
+  "t": 6.1,
+  "kind": "tick",
+  "strength": 0.6,
+  "x": 0.75
+ },
+ {
+  "t": 6.42,
+  "kind": "tick",
+  "strength": 0.6,
+  "x": 0.75
+ },
+ {
+  "t": 7.92,
+  "kind": "press",
+  "strength": 0.7,
+  "x": 0.3
+ },
+ {
+  "t": 8.24,
+  "kind": "press",
+  "strength": 0.7,
+  "x": 0.3
+ },
+ {
+  "t": 9.82,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.4
+ },
+ {
+  "t": 10.02,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 11.5,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 11.55,
+  "kind": "flyby",
+  "strength": 0.5,
+  "x": 0.2
+ },
+ {
+  "t": 11.7,
+  "kind": "stamp",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 12.11,
+  "kind": "flyby",
+  "strength": 0.5,
+  "x": 0.8
+ },
+ {
+  "t": 12.26,
+  "kind": "stamp",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 12.83,
+  "kind": "flyby",
+  "strength": 0.5,
+  "x": 0.2
+ },
+ {
+  "t": 12.98,
+  "kind": "stamp",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 18.95,
+  "kind": "key",
+  "strength": 0.54,
+  "x": 0.5,
+  "char": "C"
+ },
+ {
+  "t": 18.9985,
+  "kind": "key",
+  "strength": 0.572,
+  "x": 0.5,
+  "char": "h"
+ },
+ {
+  "t": 19.0554,
+  "kind": "key",
+  "strength": 0.487,
+  "x": 0.5,
+  "char": "e"
+ },
+ {
+  "t": 19.0854,
+  "kind": "key",
+  "strength": 0.474,
+  "x": 0.5,
+  "char": "c"
+ },
+ {
+  "t": 19.1339,
+  "kind": "key",
+  "strength": 0.674,
+  "x": 0.5,
+  "char": "k"
+ },
+ {
+  "t": 19.1779,
+  "kind": "key",
+  "strength": 0.613,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 19.2197,
+  "kind": "key",
+  "strength": 0.604,
+  "x": 0.5,
+  "char": "u"
+ },
+ {
+  "t": 19.2708,
+  "kind": "key",
+  "strength": 0.481,
+  "x": 0.5,
+  "char": "t"
+ },
+ {
+  "t": 19.2975,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 19.3565,
+  "kind": "key",
+  "strength": 0.618,
+  "x": 0.5,
+  "char": "b"
+ },
+ {
+  "t": 19.3882,
+  "kind": "key",
+  "strength": 0.637,
+  "x": 0.5,
+  "char": "u"
+ },
+ {
+  "t": 19.4355,
+  "kind": "key",
+  "strength": 0.715,
+  "x": 0.5,
+  "char": "t"
+ },
+ {
+  "t": 19.4923,
+  "kind": "key",
+  "strength": 0.738,
+  "x": 0.5,
+  "char": "t"
+ },
+ {
+  "t": 19.5464,
+  "kind": "key",
+  "strength": 0.629,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 19.5954,
+  "kind": "key",
+  "strength": 0.631,
+  "x": 0.5,
+  "char": "n"
+ },
+ {
+  "t": 19.6187,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 19.7046,
+  "kind": "key",
+  "strength": 0.622,
+  "x": 0.5,
+  "char": "d"
+ },
+ {
+  "t": 19.7578,
+  "kind": "key",
+  "strength": 0.596,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 19.8044,
+  "kind": "key",
+  "strength": 0.478,
+  "x": 0.5,
+  "char": "e"
+ },
+ {
+  "t": 19.8611,
+  "kind": "key",
+  "strength": 0.646,
+  "x": 0.5,
+  "char": "s"
+ },
+ {
+  "t": 19.9067,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 19.958,
+  "kind": "key",
+  "strength": 0.645,
+  "x": 0.5,
+  "char": "n"
+ },
+ {
+  "t": 20.0147,
+  "kind": "key",
+  "strength": 0.749,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 20.0603,
+  "kind": "key",
+  "strength": 0.663,
+  "x": 0.5,
+  "char": "t"
+ },
+ {
+  "t": 20.105,
+  "kind": "key",
+  "strength": 0.491,
+  "x": 0.5,
+  "char": "h"
+ },
+ {
+  "t": 20.1353,
+  "kind": "key",
+  "strength": 0.491,
+  "x": 0.5,
+  "char": "i"
+ },
+ {
+  "t": 20.164,
+  "kind": "key",
+  "strength": 0.644,
+  "x": 0.5,
+  "char": "n"
+ },
+ {
+  "t": 20.2134,
+  "kind": "key",
+  "strength": 0.742,
+  "x": 0.5,
+  "char": "g"
+ },
+ {
+  "t": 20.2472,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 20.2975,
+  "kind": "key",
+  "strength": 0.553,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 20.3394,
+  "kind": "key",
+  "strength": 0.728,
+  "x": 0.5,
+  "char": "n"
+ },
+ {
+  "t": 20.3695,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 20.4353,
+  "kind": "key",
+  "strength": 0.563,
+  "x": 0.5,
+  "char": "m"
+ },
+ {
+  "t": 20.4666,
+  "kind": "key",
+  "strength": 0.678,
+  "x": 0.5,
+  "char": "y"
+ },
+ {
+  "t": 20.5058,
+  "kind": "key",
+  "strength": 0.9,
+  "x": 0.5,
+  "char": " "
+ },
+ {
+  "t": 20.5635,
+  "kind": "key",
+  "strength": 0.646,
+  "x": 0.5,
+  "char": "p"
+ },
+ {
+  "t": 20.6206,
+  "kind": "key",
+  "strength": 0.471,
+  "x": 0.5,
+  "char": "h"
+ },
+ {
+  "t": 20.6621,
+  "kind": "key",
+  "strength": 0.536,
+  "x": 0.5,
+  "char": "o"
+ },
+ {
+  "t": 20.7099,
+  "kind": "key",
+  "strength": 0.649,
+  "x": 0.5,
+  "char": "n"
+ },
+ {
+  "t": 20.7478,
+  "kind": "key",
+  "strength": 0.598,
+  "x": 0.5,
+  "char": "e"
+ },
+ {
+  "t": 20.8,
+  "kind": "key",
+  "strength": 0.638,
+  "x": 0.5,
+  "char": "."
+ },
+ {
+  "t": 21.33,
+  "kind": "press",
+  "strength": 1,
+  "x": 0.8
+ },
+ {
+  "t": 21.35,
+  "kind": "sub",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 21.7,
+  "kind": "stamp",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 22.93,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.4
+ },
+ {
+  "t": 23.12,
+  "kind": "tick",
+  "strength": 0.4,
+  "x": 0.5
+ },
+ {
+  "t": 23.6,
+  "kind": "lens",
+  "strength": 0.8,
+  "x": 0.7,
+  "dur": 0.7
+ },
+ {
+  "t": 24.55,
+  "kind": "lens",
+  "strength": 0.6,
+  "x": 0.3,
+  "dur": 0.5
+ },
+ {
+  "t": 25.67,
+  "kind": "stamp",
+  "strength": 0.9,
+  "x": 0.55
+ },
+ {
+  "t": 27.2,
+  "kind": "whoosh",
+  "strength": 0.5,
+  "x": 0.6,
+  "dur": 0.4
+ },
+ {
+  "t": 27.55,
+  "kind": "whoosh",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 28.12,
+  "kind": "wrench",
+  "strength": 1,
+  "x": 0.6,
+  "dur": 0.25
+ },
+ {
+  "t": 28.12,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.6
+ },
+ {
+  "t": 28.46,
+  "kind": "wrench",
+  "strength": 1,
+  "x": 0.6,
+  "dur": 0.25
+ },
+ {
+  "t": 28.46,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.6
+ },
+ {
+  "t": 29.15,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.6
+ },
+ {
+  "t": 29.5,
+  "kind": "tick",
+  "strength": 0.4,
+  "x": 0.5
+ },
+ {
+  "t": 30.27,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 31.04,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 31.52,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 32.52,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 34.55,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 34.6,
+  "kind": "swell",
+  "strength": 0.6,
+  "x": 0.5,
+  "dur": 1
+ },
+ {
+  "t": 35.6,
+  "kind": "pop",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 36.33,
+  "kind": "impact",
+  "strength": 0.8,
+  "x": 0.65
+ },
+ {
+  "t": 36.33,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.667
+ },
+ {
+  "t": 36.36,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.667
+ },
+ {
+  "t": 36.4967,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.481
+ },
+ {
+  "t": 36.5267,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.481
+ },
+ {
+  "t": 36.6633,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.296
+ },
+ {
+  "t": 36.6933,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.296
+ },
+ {
+  "t": 36.83,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.12
+ },
+ {
+  "t": 36.86,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.12
+ },
+ {
+  "t": 36.9967,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.519
+ },
+ {
+  "t": 37.0267,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.519
+ },
+ {
+  "t": 37.1633,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.731
+ },
+ {
+  "t": 37.1933,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.731
+ },
+ {
+  "t": 37.33,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.898
+ },
+ {
+  "t": 37.36,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.898
+ },
+ {
+  "t": 37.4967,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.5
+ },
+ {
+  "t": 37.5267,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 37.6633,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.296
+ },
+ {
+  "t": 37.6933,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.296
+ },
+ {
+  "t": 37.83,
+  "kind": "press",
+  "strength": 0.8,
+  "x": 0.111
+ },
+ {
+  "t": 37.86,
+  "kind": "tick",
+  "strength": 0.7,
+  "x": 0.111
+ },
+ {
+  "t": 38.42,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.5
+ },
+ {
+  "t": 39,
+  "kind": "pop",
+  "strength": 0.7,
+  "x": 0.6
+ },
+ {
+  "t": 39.3,
+  "kind": "press",
+  "strength": 1,
+  "x": 0.4
+ },
+ {
+  "t": 39.32,
+  "kind": "sub",
+  "strength": 0.9,
+  "x": 0.5
+ },
+ {
+  "t": 39.85,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.6
+ },
+ {
+  "t": 40.3,
+  "kind": "land",
+  "strength": 0.5,
+  "x": 0.4
+ },
+ {
+  "t": 40.5,
+  "kind": "boat",
+  "strength": 0.8,
+  "x": 0.8,
+  "dur": 3
+ },
+ {
+  "t": 40.97,
+  "kind": "whoosh",
+  "strength": 0.7,
+  "x": 0.5,
+  "dur": 0.25
+ },
+ {
+  "t": 43.67,
+  "kind": "impact",
+  "strength": 0.7,
+  "x": 0.4
+ },
+ {
+  "t": 43.77,
+  "kind": "whoosh",
+  "strength": 0.8,
+  "x": 0.3,
+  "dur": 0.7
+ },
+ {
+  "t": 45,
+  "kind": "stamp",
+  "strength": 0.7,
+  "x": 0.5
+ },
+ {
+  "t": 47.36,
+  "kind": "land",
+  "strength": 0.6,
+  "x": 0.7
+ },
+ {
+  "t": 47.66,
+  "kind": "tick",
+  "strength": 0.5,
+  "x": 0.7
+ },
+ {
+  "t": 48,
+  "kind": "tick",
+  "strength": 0.4,
+  "x": 0.7
+ },
+ {
+  "t": 48.7,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.5,
+  "agent": "Handoff",
+  "state": "working"
+ },
+ {
+  "t": 49.25,
+  "kind": "state",
+  "strength": 0.6,
+  "x": 0.5,
+  "agent": "Handoff",
+  "state": "idle"
+ }
+]

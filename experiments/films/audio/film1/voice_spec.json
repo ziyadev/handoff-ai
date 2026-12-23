@@ -1,0 +1,128 @@
+{
+ "chain": "warm",
+ "dur": 53.07,
+ "phrases": [
+  {
+   "id": "a",
+   "key": "a",
+   "file": "voice/takes/f1_af_bella/a_cb_2.wav",
+   "start": 0.55
+  },
+  {
+   "id": "b",
+   "key": "b",
+   "file": "voice/takes/f1_af_bella/b_cb_0.wav",
+   "start": 2.55
+  },
+  {
+   "id": "c",
+   "key": "c",
+   "file": "voice/takes/f1_af_bella/c_cb_0.wav",
+   "start": 5.2,
+   "pauses": [
+    0.34,
+    0.26,
+    null
+   ]
+  },
+  {
+   "id": "d",
+   "key": "d",
+   "file": "voice/takes/f1_af_bella/d_cb_0.wav",
+   "start": 10.5
+  },
+  {
+   "id": "e",
+   "key": "e",
+   "file": "voice/takes/f1_af_bella/e_cb_1.wav",
+   "start": 15.1,
+   "pauses": [
+    0.45
+   ]
+  },
+  {
+   "id": "f",
+   "key": "f1",
+   "file": "voice/takes/f1_af_bella/f_cb_1.wav",
+   "start": 20.27,
+   "part": 0
+  },
+  {
+   "id": "f",
+   "key": "f2",
+   "file": "voice/takes/f1_af_bella/f_cb_1.wav",
+   "start": 21.0,
+   "part": 1
+  },
+  {
+   "id": "g",
+   "key": "g",
+   "file": "voice/takes/f1_af_bella/g_cb_0.wav",
+   "start": 25.2,
+   "pauses": [
+    0.42
+   ]
+  },
+  {
+   "id": "h",
+   "key": "h",
+   "file": "voice/takes/f1_af_bella/h_cb_2.wav",
+   "start": 30.2,
+   "pauses": [
+    0.38,
+    0.38
+   ]
+  },
+  {
+   "id": "i",
+   "key": "i",
+   "file": "voice/takes/f1_af_bella/i_cb_0.wav",
+   "start": 35.0,
+   "pauses": [
+    0.45
+   ]
+  },
+  {
+   "id": "j",
+   "key": "j",
+   "file": "voice/takes/f1_af_bella/j_cb_2.wav",
+   "start": 38.15
+  },
+  {
+   "id": "k",
+   "key": "k",
+   "file": "voice/takes/f1_af_bella/k_cb_2.wav",
+   "start": 41.1
+  },
+  {
+   "id": "l",
+   "key": "l",
+   "file": "voice/takes/f1_af_bella/lm_cb_1.wav",
+   "start": 42.95,
+   "words": [
+    0,
+    1
+   ]
+  },
+  {
+   "id": "m",
+   "key": "m",
+   "file": "voice/takes/f1_af_bella/lm_cb_1.wav",
+   "end": 44.42,
+   "words": [
+    2,
+    3
+   ],
+   "gain_db": 1.0
+  },
+  {
+   "id": "n",
+   "key": "n",
+   "file": "voice/takes/f1_af_bella/n_cb_0.wav",
+   "start": 46.65,
+   "pauses": [
+    0.5
+   ]
+  }
+ ]
+}

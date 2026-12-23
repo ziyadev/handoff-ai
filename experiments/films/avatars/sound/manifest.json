@@ -1,0 +1,846 @@
+{
+ "sampleRate": 48000,
+ "key": "D (D E F# A B)",
+ "sounds": {
+  "foley/stroke-short-slow-1": {
+   "seconds": 0.461,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2818,
+    "m4a": 5012
+   }
+  },
+  "foley/stroke-short-slow-2": {
+   "seconds": 0.448,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2726,
+    "m4a": 4858
+   }
+  },
+  "foley/stroke-short-slow-3": {
+   "seconds": 0.444,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2746,
+    "m4a": 4849
+   }
+  },
+  "foley/stroke-short-slow-4": {
+   "seconds": 0.444,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2702,
+    "m4a": 4815
+   }
+  },
+  "foley/stroke-short-fast-1": {
+   "seconds": 0.36,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2340,
+    "m4a": 4094
+   }
+  },
+  "foley/stroke-short-fast-2": {
+   "seconds": 0.352,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2276,
+    "m4a": 4130
+   }
+  },
+  "foley/stroke-short-fast-3": {
+   "seconds": 0.363,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2375,
+    "m4a": 4139
+   }
+  },
+  "foley/stroke-short-fast-4": {
+   "seconds": 0.357,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 2331,
+    "m4a": 4054
+   }
+  },
+  "foley/stroke-long-slow-1": {
+   "seconds": 0.825,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 4684,
+    "m4a": 7991
+   }
+  },
+  "foley/stroke-long-slow-2": {
+   "seconds": 0.836,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 4818,
+    "m4a": 7985
+   }
+  },
+  "foley/stroke-long-slow-3": {
+   "seconds": 0.859,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 4773,
+    "m4a": 8160
+   }
+  },
+  "foley/stroke-long-slow-4": {
+   "seconds": 0.837,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 4699,
+    "m4a": 8027
+   }
+  },
+  "foley/stroke-long-fast-1": {
+   "seconds": 0.632,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 3652,
+    "m4a": 6440
+   }
+  },
+  "foley/stroke-long-fast-2": {
+   "seconds": 0.63,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 3702,
+    "m4a": 6426
+   }
+  },
+  "foley/stroke-long-fast-3": {
+   "seconds": 0.609,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 3560,
+    "m4a": 6215
+   }
+  },
+  "foley/stroke-long-fast-4": {
+   "seconds": 0.605,
+   "gain": 0.55,
+   "bytes": {
+    "webm": 3524,
+    "m4a": 6145
+   }
+  },
+  "foley/lift-1": {
+   "seconds": 0.292,
+   "gain": 0.35,
+   "bytes": {
+    "webm": 1973,
+    "m4a": 3577
+   }
+  },
+  "foley/lift-2": {
+   "seconds": 0.305,
+   "gain": 0.35,
+   "bytes": {
+    "webm": 2090,
+    "m4a": 3668
+   }
+  },
+  "foley/lift-3": {
+   "seconds": 0.313,
+   "gain": 0.35,
+   "bytes": {
+    "webm": 2065,
+    "m4a": 3753
+   }
+  },
+  "foley/lift-4": {
+   "seconds": 0.304,
+   "gain": 0.35,
+   "bytes": {
+    "webm": 2049,
+    "m4a": 3602
+   }
+  },
+  "foley/dab-land-1": {
+   "seconds": 0.289,
+   "gain": 0.45,
+   "bytes": {
+    "webm": 1924,
+    "m4a": 3513
+   }
+  },
+  "foley/dab-land-2": {
+   "seconds": 0.27,
+   "gain": 0.45,
+   "bytes": {
+    "webm": 1798,
+    "m4a": 3395
+   }
+  },
+  "foley/dab-land-3": {
+   "seconds": 0.294,
+   "gain": 0.45,
+   "bytes": {
+    "webm": 1892,
+    "m4a": 3555
+   }
+  },
+  "foley/dab-land-4": {
+   "seconds": 0.29,
+   "gain": 0.45,
+   "bytes": {
+    "webm": 1919,
+    "m4a": 3575
+   }
+  },
+  "foley/dab-throw-1": {
+   "seconds": 0.376,
+   "gain": 0.4,
+   "bytes": {
+    "webm": 2408,
+    "m4a": 4251
+   }
+  },
+  "foley/dab-throw-2": {
+   "seconds": 0.384,
+   "gain": 0.4,
+   "bytes": {
+    "webm": 2428,
+    "m4a": 4305
+   }
+  },
+  "foley/dab-throw-3": {
+   "seconds": 0.379,
+   "gain": 0.4,
+   "bytes": {
+    "webm": 2492,
+    "m4a": 4290
+   }
+  },
+  "foley/dab-throw-4": {
+   "seconds": 0.388,
+   "gain": 0.4,
+   "bytes": {
+    "webm": 2482,
+    "m4a": 4304
+   }
+  },
+  "foley/dab-catch-1": {
+   "seconds": 0.276,
+   "gain": 0.5,
+   "bytes": {
+    "webm": 1876,
+    "m4a": 3389
+   }
+  },
+  "foley/dab-catch-2": {
+   "seconds": 0.273,
+   "gain": 0.5,
+   "bytes": {
+    "webm": 1809,
+    "m4a": 3364
+   }
+  },
+  "foley/dab-catch-3": {
+   "seconds": 0.262,
+   "gain": 0.5,
+   "bytes": {
+    "webm": 1807,
+    "m4a": 3226
+   }
+  },
+  "foley/dab-catch-4": {
+   "seconds": 0.271,
+   "gain": 0.5,
+   "bytes": {
+    "webm": 1809,
+    "m4a": 3356
+   }
+  },
+  "state/handoff/idle": {
+   "seconds": 0.706,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4141,
+    "m4a": 6970
+   }
+  },
+  "state/handoff/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 22902,
+    "m4a": 42885
+   }
+  },
+  "state/handoff/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 17529,
+    "m4a": 36559
+   }
+  },
+  "state/handoff/question": {
+   "seconds": 1.452,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 8514,
+    "m4a": 13140
+   }
+  },
+  "state/handoff/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 18029,
+    "m4a": 15292
+   }
+  },
+  "state/handoff/done": {
+   "seconds": 1.919,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 9837,
+    "m4a": 16917
+   }
+  },
+  "state/handoff/error": {
+   "seconds": 0.543,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3458,
+    "m4a": 5572
+   }
+  },
+  "state/handoff/paused": {
+   "seconds": 1.436,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 7906,
+    "m4a": 12963
+   }
+  },
+  "state/investigator/idle": {
+   "seconds": 0.715,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4280,
+    "m4a": 7028
+   }
+  },
+  "state/investigator/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 23059,
+    "m4a": 42857
+   }
+  },
+  "state/investigator/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 19486,
+    "m4a": 36836
+   }
+  },
+  "state/investigator/question": {
+   "seconds": 1.414,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 9334,
+    "m4a": 12657
+   }
+  },
+  "state/investigator/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 17941,
+    "m4a": 14452
+   }
+  },
+  "state/investigator/done": {
+   "seconds": 1.347,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 7533,
+    "m4a": 12101
+   }
+  },
+  "state/investigator/error": {
+   "seconds": 0.537,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3859,
+    "m4a": 5562
+   }
+  },
+  "state/investigator/paused": {
+   "seconds": 1.528,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 9689,
+    "m4a": 13777
+   }
+  },
+  "state/fixer/idle": {
+   "seconds": 0.764,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4396,
+    "m4a": 7497
+   }
+  },
+  "state/fixer/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 24228,
+    "m4a": 42864
+   }
+  },
+  "state/fixer/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 17422,
+    "m4a": 37524
+   }
+  },
+  "state/fixer/question": {
+   "seconds": 1.836,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 9845,
+    "m4a": 16273
+   }
+  },
+  "state/fixer/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 17919,
+    "m4a": 15249
+   }
+  },
+  "state/fixer/done": {
+   "seconds": 1.841,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 9542,
+    "m4a": 16258
+   }
+  },
+  "state/fixer/error": {
+   "seconds": 0.542,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3393,
+    "m4a": 5610
+   }
+  },
+  "state/fixer/paused": {
+   "seconds": 1.865,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 10010,
+    "m4a": 16507
+   }
+  },
+  "state/reviewer/idle": {
+   "seconds": 0.801,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4603,
+    "m4a": 7829
+   }
+  },
+  "state/reviewer/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 24131,
+    "m4a": 42986
+   }
+  },
+  "state/reviewer/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 16364,
+    "m4a": 29874
+   }
+  },
+  "state/reviewer/question": {
+   "seconds": 1.571,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 8713,
+    "m4a": 14079
+   }
+  },
+  "state/reviewer/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 17961,
+    "m4a": 15232
+   }
+  },
+  "state/reviewer/done": {
+   "seconds": 1.464,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 7721,
+    "m4a": 13255
+   }
+  },
+  "state/reviewer/error": {
+   "seconds": 0.59,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3748,
+    "m4a": 6079
+   }
+  },
+  "state/reviewer/paused": {
+   "seconds": 1.763,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 9438,
+    "m4a": 15696
+   }
+  },
+  "state/security/idle": {
+   "seconds": 0.904,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4756,
+    "m4a": 8590
+   }
+  },
+  "state/security/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 23504,
+    "m4a": 42862
+   }
+  },
+  "state/security/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 16472,
+    "m4a": 31179
+   }
+  },
+  "state/security/question": {
+   "seconds": 1.711,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 8693,
+    "m4a": 15251
+   }
+  },
+  "state/security/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 18034,
+    "m4a": 15377
+   }
+  },
+  "state/security/done": {
+   "seconds": 1.638,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 8379,
+    "m4a": 14656
+   }
+  },
+  "state/security/error": {
+   "seconds": 0.574,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3460,
+    "m4a": 5857
+   }
+  },
+  "state/security/paused": {
+   "seconds": 1.972,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 10238,
+    "m4a": 17422
+   }
+  },
+  "state/release/idle": {
+   "seconds": 0.676,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 3899,
+    "m4a": 6758
+   }
+  },
+  "state/release/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 23051,
+    "m4a": 42964
+   }
+  },
+  "state/release/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 20581,
+    "m4a": 37380
+   }
+  },
+  "state/release/question": {
+   "seconds": 1.309,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 8320,
+    "m4a": 11854
+   }
+  },
+  "state/release/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 17973,
+    "m4a": 14944
+   }
+  },
+  "state/release/done": {
+   "seconds": 1.386,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 8748,
+    "m4a": 12561
+   }
+  },
+  "state/release/error": {
+   "seconds": 0.568,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3673,
+    "m4a": 5800
+   }
+  },
+  "state/release/paused": {
+   "seconds": 1.647,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 9205,
+    "m4a": 14658
+   }
+  },
+  "state/qa/idle": {
+   "seconds": 0.707,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 4165,
+    "m4a": 6983
+   }
+  },
+  "state/qa/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 23518,
+    "m4a": 42784
+   }
+  },
+  "state/qa/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 16128,
+    "m4a": 25795
+   }
+  },
+  "state/qa/question": {
+   "seconds": 1.478,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 9390,
+    "m4a": 13293
+   }
+  },
+  "state/qa/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 18421,
+    "m4a": 16624
+   }
+  },
+  "state/qa/done": {
+   "seconds": 1.442,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 8111,
+    "m4a": 13088
+   }
+  },
+  "state/qa/error": {
+   "seconds": 0.641,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 4234,
+    "m4a": 6398
+   }
+  },
+  "state/qa/paused": {
+   "seconds": 1.602,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 9636,
+    "m4a": 14310
+   }
+  },
+  "state/test-writer/idle": {
+   "seconds": 0.676,
+   "gain": 0.22,
+   "bytes": {
+    "webm": 3913,
+    "m4a": 6774
+   }
+  },
+  "state/test-writer/thinking": {
+   "seconds": 4.667,
+   "gain": 0.8,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.866667,
+   "bytes": {
+    "webm": 23223,
+    "m4a": 42820
+   }
+  },
+  "state/test-writer/working": {
+   "seconds": 4.0,
+   "gain": 0.6,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 4.2,
+   "bytes": {
+    "webm": 19688,
+    "m4a": 35487
+   }
+  },
+  "state/test-writer/question": {
+   "seconds": 1.786,
+   "gain": 1.0,
+   "bytes": {
+    "webm": 10633,
+    "m4a": 15859
+   }
+  },
+  "state/test-writer/waiting": {
+   "seconds": 6.0,
+   "gain": 0.55,
+   "loop": true,
+   "loopStart": 0.2,
+   "loopEnd": 6.2,
+   "bytes": {
+    "webm": 17967,
+    "m4a": 14547
+   }
+  },
+  "state/test-writer/done": {
+   "seconds": 1.647,
+   "gain": 0.9,
+   "bytes": {
+    "webm": 9156,
+    "m4a": 14670
+   }
+  },
+  "state/test-writer/error": {
+   "seconds": 0.602,
+   "gain": 0.8,
+   "bytes": {
+    "webm": 3752,
+    "m4a": 6055
+   }
+  },
+  "state/test-writer/paused": {
+   "seconds": 1.558,
+   "gain": 0.6,
+   "bytes": {
+    "webm": 8549,
+    "m4a": 13911
+   }
+  }
+ }
+}

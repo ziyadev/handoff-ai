@@ -1,0 +1,612 @@
+{
+ "film": 3,
+ "script": "Two forty-seven, A M. Something breaks. Nobody's awake. Well. Nobody human. Handoff sees the error, and opens a thread. Investigator follows it back to one line, changed on Tuesday. Fixer writes a patch. Reviewer sends it back. Fixer writes a better one. Four ten. The tests pass. And then, everything stops. Because shipping is your call. Seven thirty. Coffee. One message. One button. Whatever broke last night, you slept through it. Handoff.",
+ "heard": "2 47 a .m. Something Breaks Nobody's awake. Well, nobody human. Handoff sees the error and opens a thread. The investigator follows it back to one line, changed on Tuesday. Fixer writes a patch. Reviewer sends it back. Fixer writes, a better one. 4 10 The tests pass. And then, everything stops. Because shipping is your call. 730, coffee, one message, one button. Whatever broke last night, you slept through it. Handoff",
+ "heard_in_one_pass": "2 47 a .m. Something breaks. Nobody's awake. Well, nobody human. Handoff sees the error and opens a thread. Investigator follows it back to one line, changed on Tuesday. Fixer writes a patch. Reviewer sends it back. Fixer writes a better one. 410. The tests pass. And then everything stops. Because shipping is your call. 730. Coffee. One message. One button. Whatever broke last night, you slept through it. Hand off. You",
+ "wer": 0.014,
+ "wer_one_pass": 0.014,
+ "phrases": [
+  {
+   "id": "a1",
+   "text": "Two forty-seven, A M. Something breaks.",
+   "t0": 1.5,
+   "t1": 2.71
+  },
+  {
+   "id": "a2",
+   "text": "Two forty-seven, A M. Something breaks.",
+   "t0": 3.3,
+   "t1": 4.19
+  },
+  {
+   "id": "b",
+   "text": "Nobody's awake.",
+   "t0": 7.0,
+   "t1": 8.086
+  },
+  {
+   "id": "c",
+   "text": "Well. Nobody human.",
+   "t0": 9.6,
+   "t1": 11.327
+  },
+  {
+   "id": "d",
+   "text": "Handoff sees the error, and opens a thread.",
+   "t0": 12.2,
+   "t1": 15.089
+  },
+  {
+   "id": "e",
+   "text": "Investigator follows it back to one line, changed on Tuesday.",
+   "t0": 16.2,
+   "t1": 20.124
+  },
+  {
+   "id": "f1",
+   "text": "Fixer writes a patch. Reviewer sends it back.",
+   "t0": 21.5,
+   "t1": 22.838
+  },
+  {
+   "id": "f2",
+   "text": "Fixer writes a patch. Reviewer sends it back.",
+   "t0": 23.5,
+   "t1": 24.83
+  },
+  {
+   "id": "g",
+   "text": "Fixer writes a better one.",
+   "t0": 26.2,
+   "t1": 27.765
+  },
+  {
+   "id": "h1",
+   "text": "Four ten. The tests pass.",
+   "t0": 29.0,
+   "t1": 29.628
+  },
+  {
+   "id": "h2",
+   "text": "Four ten. The tests pass.",
+   "t0": 30.7,
+   "t1": 31.803
+  },
+  {
+   "id": "i",
+   "text": "And then, everything stops.",
+   "t0": 32.679,
+   "t1": 34.7
+  },
+  {
+   "id": "j",
+   "text": "Because shipping is your call.",
+   "t0": 37.2,
+   "t1": 39.162
+  },
+  {
+   "id": "k",
+   "text": "Seven thirty. Coffee. One message. One button.",
+   "t0": 40.6,
+   "t1": 44.994
+  },
+  {
+   "id": "l",
+   "text": "Whatever broke last night, you slept through it.",
+   "t0": 48.0,
+   "t1": 51.183
+  },
+  {
+   "id": "m",
+   "text": "Handoff.",
+   "t0": 53.05,
+   "t1": 53.666
+  }
+ ],
+ "words": [
+  {
+   "w": "2",
+   "t0": 1.5,
+   "t1": 1.64,
+   "phrase": "a1",
+   "conf": 0.48
+  },
+  {
+   "w": "47",
+   "t0": 1.64,
+   "t1": 2.22,
+   "phrase": "a1",
+   "conf": 0.6
+  },
+  {
+   "w": "a",
+   "t0": 2.22,
+   "t1": 2.5,
+   "phrase": "a1",
+   "conf": 0.57
+  },
+  {
+   "w": ".m.",
+   "t0": 2.5,
+   "t1": 2.71,
+   "phrase": "a1",
+   "conf": 0.98
+  },
+  {
+   "w": "Something",
+   "t0": 3.3,
+   "t1": 3.64,
+   "phrase": "a2",
+   "conf": 0.64
+  },
+  {
+   "w": "Breaks",
+   "t0": 3.64,
+   "t1": 4.19,
+   "phrase": "a2",
+   "conf": 0.66
+  },
+  {
+   "w": "Nobody's",
+   "t0": 7.0,
+   "t1": 7.72,
+   "phrase": "b",
+   "conf": 0.82
+  },
+  {
+   "w": "awake.",
+   "t0": 7.72,
+   "t1": 8.086,
+   "phrase": "b",
+   "conf": 0.97
+  },
+  {
+   "w": "Well,",
+   "t0": 9.6,
+   "t1": 9.84,
+   "phrase": "c",
+   "conf": 0.89
+  },
+  {
+   "w": "nobody",
+   "t0": 10.62,
+   "t1": 10.84,
+   "phrase": "c",
+   "conf": 0.94
+  },
+  {
+   "w": "human.",
+   "t0": 10.84,
+   "t1": 11.327,
+   "phrase": "c",
+   "conf": 0.99
+  },
+  {
+   "w": "Handoff",
+   "t0": 12.2,
+   "t1": 12.86,
+   "phrase": "d",
+   "conf": 0.88
+  },
+  {
+   "w": "sees",
+   "t0": 12.86,
+   "t1": 13.14,
+   "phrase": "d",
+   "conf": 0.99
+  },
+  {
+   "w": "the",
+   "t0": 13.14,
+   "t1": 13.38,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "error",
+   "t0": 13.38,
+   "t1": 13.72,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "and",
+   "t0": 13.72,
+   "t1": 14.08,
+   "phrase": "d",
+   "conf": 0.96
+  },
+  {
+   "w": "opens",
+   "t0": 14.08,
+   "t1": 14.48,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "a",
+   "t0": 14.48,
+   "t1": 14.66,
+   "phrase": "d",
+   "conf": 0.98
+  },
+  {
+   "w": "thread.",
+   "t0": 14.66,
+   "t1": 15.089,
+   "phrase": "d",
+   "conf": 0.99
+  },
+  {
+   "w": "The",
+   "t0": 16.2,
+   "t1": 16.38,
+   "phrase": "e",
+   "conf": 0.12
+  },
+  {
+   "w": "investigator",
+   "t0": 16.38,
+   "t1": 16.82,
+   "phrase": "e",
+   "conf": 0.79
+  },
+  {
+   "w": "follows",
+   "t0": 16.82,
+   "t1": 17.2,
+   "phrase": "e",
+   "conf": 0.35
+  },
+  {
+   "w": "it",
+   "t0": 17.2,
+   "t1": 17.42,
+   "phrase": "e",
+   "conf": 0.97
+  },
+  {
+   "w": "back",
+   "t0": 17.42,
+   "t1": 17.72,
+   "phrase": "e",
+   "conf": 0.98
+  },
+  {
+   "w": "to",
+   "t0": 17.72,
+   "t1": 18.08,
+   "phrase": "e",
+   "conf": 0.97
+  },
+  {
+   "w": "one",
+   "t0": 18.08,
+   "t1": 18.36,
+   "phrase": "e",
+   "conf": 0.95
+  },
+  {
+   "w": "line,",
+   "t0": 18.36,
+   "t1": 18.74,
+   "phrase": "e",
+   "conf": 1.0
+  },
+  {
+   "w": "changed",
+   "t0": 18.96,
+   "t1": 19.34,
+   "phrase": "e",
+   "conf": 0.99
+  },
+  {
+   "w": "on",
+   "t0": 19.34,
+   "t1": 19.58,
+   "phrase": "e",
+   "conf": 0.98
+  },
+  {
+   "w": "Tuesday.",
+   "t0": 19.58,
+   "t1": 20.124,
+   "phrase": "e",
+   "conf": 1.0
+  },
+  {
+   "w": "Fixer",
+   "t0": 21.5,
+   "t1": 22.04,
+   "phrase": "f1",
+   "conf": 0.91
+  },
+  {
+   "w": "writes",
+   "t0": 22.04,
+   "t1": 22.24,
+   "phrase": "f1",
+   "conf": 0.99
+  },
+  {
+   "w": "a",
+   "t0": 22.24,
+   "t1": 22.42,
+   "phrase": "f1",
+   "conf": 1.0
+  },
+  {
+   "w": "patch.",
+   "t0": 22.42,
+   "t1": 22.838,
+   "phrase": "f1",
+   "conf": 1.0
+  },
+  {
+   "w": "Reviewer",
+   "t0": 23.5,
+   "t1": 24.06,
+   "phrase": "f2",
+   "conf": 0.85
+  },
+  {
+   "w": "sends",
+   "t0": 24.06,
+   "t1": 24.26,
+   "phrase": "f2",
+   "conf": 0.84
+  },
+  {
+   "w": "it",
+   "t0": 24.26,
+   "t1": 24.46,
+   "phrase": "f2",
+   "conf": 1.0
+  },
+  {
+   "w": "back.",
+   "t0": 24.46,
+   "t1": 24.83,
+   "phrase": "f2",
+   "conf": 1.0
+  },
+  {
+   "w": "Fixer",
+   "t0": 26.2,
+   "t1": 26.6,
+   "phrase": "g",
+   "conf": 0.9
+  },
+  {
+   "w": "writes,",
+   "t0": 26.6,
+   "t1": 26.84,
+   "phrase": "g",
+   "conf": 0.85
+  },
+  {
+   "w": "a",
+   "t0": 27.14,
+   "t1": 27.24,
+   "phrase": "g",
+   "conf": 0.76
+  },
+  {
+   "w": "better",
+   "t0": 27.24,
+   "t1": 27.48,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "one.",
+   "t0": 27.48,
+   "t1": 27.765,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "4",
+   "t0": 29.0,
+   "t1": 29.22,
+   "phrase": "h1",
+   "conf": 0.32
+  },
+  {
+   "w": "10",
+   "t0": 29.22,
+   "t1": 29.628,
+   "phrase": "h1",
+   "conf": 0.34
+  },
+  {
+   "w": "The",
+   "t0": 30.7,
+   "t1": 30.92,
+   "phrase": "h2",
+   "conf": 0.83
+  },
+  {
+   "w": "tests",
+   "t0": 30.92,
+   "t1": 31.2,
+   "phrase": "h2",
+   "conf": 0.87
+  },
+  {
+   "w": "pass.",
+   "t0": 31.2,
+   "t1": 31.803,
+   "phrase": "h2",
+   "conf": 0.99
+  },
+  {
+   "w": "And",
+   "t0": 32.679,
+   "t1": 32.839,
+   "phrase": "i",
+   "conf": 0.63
+  },
+  {
+   "w": "then,",
+   "t0": 32.839,
+   "t1": 33.199,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "everything",
+   "t0": 33.579,
+   "t1": 34.039,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "stops.",
+   "t0": 34.039,
+   "t1": 34.7,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "Because",
+   "t0": 37.2,
+   "t1": 37.62,
+   "phrase": "j",
+   "conf": 0.69
+  },
+  {
+   "w": "shipping",
+   "t0": 37.62,
+   "t1": 37.98,
+   "phrase": "j",
+   "conf": 0.83
+  },
+  {
+   "w": "is",
+   "t0": 37.98,
+   "t1": 38.54,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "your",
+   "t0": 38.54,
+   "t1": 38.76,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "call.",
+   "t0": 38.76,
+   "t1": 39.162,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "730,",
+   "t0": 40.6,
+   "t1": 41.32,
+   "phrase": "k",
+   "conf": 0.54
+  },
+  {
+   "w": "coffee,",
+   "t0": 42.14,
+   "t1": 42.3,
+   "phrase": "k",
+   "conf": 0.84
+  },
+  {
+   "w": "one",
+   "t0": 43.06,
+   "t1": 43.3,
+   "phrase": "k",
+   "conf": 0.94
+  },
+  {
+   "w": "message,",
+   "t0": 43.3,
+   "t1": 43.74,
+   "phrase": "k",
+   "conf": 1.0
+  },
+  {
+   "w": "one",
+   "t0": 44.42,
+   "t1": 44.62,
+   "phrase": "k",
+   "conf": 1.0
+  },
+  {
+   "w": "button.",
+   "t0": 44.62,
+   "t1": 44.994,
+   "phrase": "k",
+   "conf": 1.0
+  },
+  {
+   "w": "Whatever",
+   "t0": 48.0,
+   "t1": 48.36,
+   "phrase": "l",
+   "conf": 0.76
+  },
+  {
+   "w": "broke",
+   "t0": 48.36,
+   "t1": 48.74,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "last",
+   "t0": 48.74,
+   "t1": 49.1,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "night,",
+   "t0": 49.1,
+   "t1": 49.58,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "you",
+   "t0": 50.06,
+   "t1": 50.32,
+   "phrase": "l",
+   "conf": 0.91
+  },
+  {
+   "w": "slept",
+   "t0": 50.32,
+   "t1": 50.72,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "through",
+   "t0": 50.72,
+   "t1": 51.04,
+   "phrase": "l",
+   "conf": 0.99
+  },
+  {
+   "w": "it.",
+   "t0": 51.04,
+   "t1": 51.183,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "Handoff",
+   "t0": 53.05,
+   "t1": 53.666,
+   "phrase": "m",
+   "conf": 0.71
+  }
+ ]
+}

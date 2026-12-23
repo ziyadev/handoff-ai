@@ -1,0 +1,166 @@
+[
+ {
+  "id": "a",
+  "key": "a1",
+  "start": 1.5,
+  "end": 2.71,
+  "file": "voice/takes/f3_am_onyx/a_cb_0.wav",
+  "deess_max_db": 2.4,
+  "pauses": []
+ },
+ {
+  "id": "a",
+  "key": "a2",
+  "start": 3.3,
+  "end": 4.19,
+  "file": "voice/takes/f3_am_onyx/a_cb_0.wav",
+  "deess_max_db": 1.5,
+  "pauses": []
+ },
+ {
+  "id": "b",
+  "key": "b",
+  "start": 7.0,
+  "end": 8.086,
+  "file": "voice/takes/f3_am_onyx/b_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "c",
+  "key": "c",
+  "start": 9.6,
+  "end": 11.327,
+  "file": "voice/takes/f3_am_onyx/c_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.65
+  ]
+ },
+ {
+  "id": "d",
+  "key": "d",
+  "start": 12.2,
+  "end": 15.089,
+  "file": "voice/takes/f3_am_onyx/d_cb_2.wav",
+  "deess_max_db": 1.1,
+  "pauses": [
+   0.14
+  ]
+ },
+ {
+  "id": "e",
+  "key": "e",
+  "start": 16.2,
+  "end": 20.124,
+  "file": "voice/takes/f3_am_onyx/e_cb_0.wav",
+  "deess_max_db": 1.4,
+  "pauses": [
+   0.18,
+   0.1
+  ]
+ },
+ {
+  "id": "f",
+  "key": "f1",
+  "start": 21.5,
+  "end": 22.838,
+  "file": "voice/takes/f3_am_onyx/f_cb_0.wav",
+  "deess_max_db": 1.2,
+  "pauses": []
+ },
+ {
+  "id": "f",
+  "key": "f2",
+  "start": 23.5,
+  "end": 24.83,
+  "file": "voice/takes/f3_am_onyx/f_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "g",
+  "key": "g",
+  "start": 26.2,
+  "end": 27.765,
+  "file": "voice/takes/f3_am_onyx/g_cb_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.12
+  ]
+ },
+ {
+  "id": "h",
+  "key": "h1",
+  "start": 29.0,
+  "end": 29.628,
+  "file": "voice/takes/f3_am_onyx/h_cb_3.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ },
+ {
+  "id": "h",
+  "key": "h2",
+  "start": 30.7,
+  "end": 31.803,
+  "file": "voice/takes/f3_am_onyx/h_cb_3.wav",
+  "deess_max_db": 4.7,
+  "pauses": []
+ },
+ {
+  "id": "i",
+  "key": "i",
+  "start": 32.679,
+  "end": 34.7,
+  "file": "voice/takes/f3_am_onyx/i_cb_1.wav",
+  "deess_max_db": 2.0,
+  "pauses": [
+   0.45
+  ]
+ },
+ {
+  "id": "j",
+  "key": "j",
+  "start": 37.2,
+  "end": 39.162,
+  "file": "voice/takes/f3_am_onyx/j_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.12
+  ]
+ },
+ {
+  "id": "k",
+  "key": "k",
+  "start": 40.6,
+  "end": 44.994,
+  "file": "voice/takes/f3_am_onyx/k_cb_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.6,
+   0.65,
+   0.5
+  ]
+ },
+ {
+  "id": "l",
+  "key": "l",
+  "start": 48.0,
+  "end": 51.183,
+  "file": "voice/takes/f3_am_onyx/l_cb_1.wav",
+  "deess_max_db": 0.0,
+  "pauses": [
+   0.5,
+   0.12
+  ]
+ },
+ {
+  "id": "m",
+  "key": "m",
+  "start": 53.05,
+  "end": 53.666,
+  "file": "voice/takes/f3_am_onyx/m_cb_0.wav",
+  "deess_max_db": 0.0,
+  "pauses": []
+ }
+]

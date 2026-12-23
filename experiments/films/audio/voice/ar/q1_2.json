@@ -1,0 +1,128 @@
+[
+{
+"out": "voice/ar/takes/f1/a_2.wav",
+"text": "عِنْدَكَ خَمْسَةُ وُكَلَاءِ ذَكَاءٍ اصْطِنَاعِيّ.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.55,
+"cfg": 0.45,
+"temp": 0.7,
+"seed": 1111
+},
+{
+"out": "voice/ar/takes/f1/a_3.wav",
+"text": "عِنْدَكَ خَمْسَةُ وُكَلَاءِ ذَكَاءٍ اصْطِنَاعِيّ.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.9,
+"cfg": 0.25,
+"temp": 0.95,
+"seed": 1118
+},
+{
+"out": "voice/ar/takes/f1/c_2.wav",
+"text": "تَنْسَخ. تَلْصِق. وَتَشْرَحُ نَفْسَ الخَلَل، خَمْسَ مَرَّات!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.75,
+"cfg": 0.4,
+"temp": 0.7,
+"seed": 1113
+},
+{
+"out": "voice/ar/takes/f1/c_3.wav",
+"text": "تَنْسَخ. تَلْصِق. وَتَشْرَحُ نَفْسَ الخَلَل، خَمْسَ مَرَّات!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 1.1,
+"cfg": 0.2,
+"temp": 0.95,
+"seed": 1120
+},
+{
+"out": "voice/ar/takes/f1/d_2.wav",
+"text": "المَفْرُوضُ أَنَّكَ أَنْتَ المُهَنْدِس!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.75,
+"cfg": 0.4,
+"temp": 0.7,
+"seed": 1114
+},
+{
+"out": "voice/ar/takes/f1/d_3.wav",
+"text": "المَفْرُوضُ أَنَّكَ أَنْتَ المُهَنْدِس!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 1.1,
+"cfg": 0.2,
+"temp": 0.95,
+"seed": 1121
+},
+{
+"out": "voice/ar/takes/f1/e_2.wav",
+"text": "لَكِنَّكَ صِرْتَ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.5,
+"cfg": 0.45,
+"temp": 0.7,
+"seed": 1115
+},
+{
+"out": "voice/ar/takes/f1/e_3.wav",
+"text": "لَكِنَّكَ صِرْتَ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.85,
+"cfg": 0.25,
+"temp": 0.95,
+"seed": 1122
+},
+{
+"out": "voice/ar/takes/f1/f_2.wav",
+"text": "إِذَنْ. سَلِّمْهَا.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.45,
+"cfg": 0.5,
+"temp": 0.7,
+"seed": 1116
+},
+{
+"out": "voice/ar/takes/f1/f_3.wav",
+"text": "إِذَنْ. سَلِّمْهَا.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.8,
+"cfg": 0.3,
+"temp": 0.95,
+"seed": 1123
+},
+{
+"out": "voice/ar/takes/f1/lm_2.wav",
+"text": "نُطْلِقُه؟ أَطْلِقْه!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.75,
+"cfg": 0.4,
+"temp": 0.7,
+"seed": 1122
+},
+{
+"out": "voice/ar/takes/f1/lm_3.wav",
+"text": "نُطْلِقُه؟ أَطْلِقْه!",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 1.1,
+"cfg": 0.2,
+"temp": 0.95,
+"seed": 1129
+},
+{
+"out": "voice/ar/takes/f1/n_2.wav",
+"text": "هَانْد أُوف. لَا تَكُنْ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.6,
+"cfg": 0.45,
+"temp": 0.7,
+"seed": 1124
+},
+{
+"out": "voice/ar/takes/f1/n_3.wav",
+"text": "هَانْد أُوف. لَا تَكُنْ أَنْتَ النَّسْخَ وَاللَّصْق.",
+"ref": "voice/refs/af_bella_energetic_fast.wav",
+"ex": 0.95,
+"cfg": 0.25,
+"temp": 0.95,
+"seed": 1131
+}
+]

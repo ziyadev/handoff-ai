@@ -1,0 +1,164 @@
+[
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/a_0.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5297
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/f_0.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5302
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/i_0.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5305
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/a_0.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5297
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/f_0.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5302
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/i_0.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5305
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/a_0.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5297
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/f_0.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5302
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/i_0.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5305
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/a_1.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5328
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/f_1.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5333
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_puck/i_1.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_puck_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5336
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/a_1.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5328
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/f_1.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5333
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/bm_fable/i_1.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/bm_fable_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5336
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/a_1.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5328
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/f_1.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5333
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/i_1.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5336
+ }
+]

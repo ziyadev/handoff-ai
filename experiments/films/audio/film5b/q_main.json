@@ -1,0 +1,326 @@
+[
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/b_0.wav",
+  "text": "I live in your checkout button. Three weeks, rent free!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5298
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_0.wav",
+  "text": "Everybody's seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5299
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/d_0.wav",
+  "text": "Ha! I love that sentence!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5300
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/e_0.wav",
+  "text": "Then somebody types one line into Handoff. One!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5301
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/g_0.wav",
+  "text": "Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.85,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5303
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/h_0.wav",
+  "text": "They check all the screens! All of them! Twice!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5304
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/j_0.wav",
+  "text": "Why is there a boat?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.8,
+  "seed": 5306
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/b_1.wav",
+  "text": "I live in your checkout button. Three weeks, rent free!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5329
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_1.wav",
+  "text": "Everybody's seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5330
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/d_1.wav",
+  "text": "Ha! I love that sentence!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5331
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/e_1.wav",
+  "text": "Then somebody types one line into Handoff. One!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5332
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/g_1.wav",
+  "text": "Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.0,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5334
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/h_1.wav",
+  "text": "They check all the screens! All of them! Twice!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5335
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/j_1.wav",
+  "text": "Why is there a boat?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.15,
+  "cfg": 0.3,
+  "temp": 0.9,
+  "seed": 5337
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/af_heart/z_0.wav",
+  "text": "Handoff A I. Bugs hate it.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/af_heart_energetic.wav",
+  "ex": 0.6,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 7700
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/af_heart/z_1.wav",
+  "text": "Handoff A I. Bugs hate it.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/af_heart_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.35,
+  "temp": 0.8,
+  "seed": 7701
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/a_2.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5359
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/b_2.wav",
+  "text": "I live in your checkout button. Three weeks, rent free!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5360
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_2.wav",
+  "text": "Everybody's seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5361
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/d_2.wav",
+  "text": "Ha! I love that sentence!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5362
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/e_2.wav",
+  "text": "Then somebody types one line into Handoff. One!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5363
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/f_2.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5364
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/g_2.wav",
+  "text": "Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.75,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5365
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/h_2.wav",
+  "text": "They check all the screens! All of them! Twice!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.9,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5366
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/i_2.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.9,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5367
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/j_2.wav",
+  "text": "Why is there a boat?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 0.9,
+  "cfg": 0.4,
+  "temp": 0.8,
+  "seed": 5368
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/a_3.wav",
+  "text": "Hi! I'm a bug!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5390
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/b_3.wav",
+  "text": "I live in your checkout button. Three weeks, rent free!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5391
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/c_3.wav",
+  "text": "Everybody's seen me! They all say, we should really look at that.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5392
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/d_3.wav",
+  "text": "Ha! I love that sentence!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5393
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/e_3.wav",
+  "text": "Then somebody types one line into Handoff. One!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5394
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/f_3.wav",
+  "text": "Whoa, whoa, a magnifying glass! Is that a wrench?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5395
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/g_3.wav",
+  "text": "Okay, okay, small screens! I'll hide on the small screens. Nobody checks small screens.",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.1,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5396
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/h_3.wav",
+  "text": "They check all the screens! All of them! Twice!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.25,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5397
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/i_3.wav",
+  "text": "They didn't even have a meeting!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.25,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5398
+ },
+ {
+  "out": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/film5b/takes/am_fenrir/j_3.wav",
+  "text": "Why is there a boat?!",
+  "ref": "/tmp/claude-0/s/971888050800/scratchpad/films/audio/voice/refs/am_fenrir_energetic.wav",
+  "ex": 1.25,
+  "cfg": 0.25,
+  "temp": 0.9,
+  "seed": 5399
+ }
+]

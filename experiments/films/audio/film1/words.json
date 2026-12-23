@@ -1,0 +1,781 @@
+{
+ "film": 1,
+ "script": "You've got five AI agents. Which means you've got a new job. Copying. Pasting. Explaining the same bug, five times. You were supposed to be the engineer. Somehow, you're the clipboard. So. Hand it off. Say it once. Handoff splits it up, and puts the right agent on each piece. One finds the cause. One writes the fix. One tries to break it. And they pass the work to each other. Not through you. When it's a real decision, you get one question. Not forty notifications. Ship it? Ship it. Handoff. Stop being the clipboard.",
+ "heard": "You've got five AI agents. Which means you've got a new job. Copying, pasting, explaining the same bug five times. You were supposed to be the engineer. Somehow, you're the clipboard. so Hand it off. Say it once. Handoff splits it up and puts the right agent on each piece. One finds the cause. One writes the fix. One tries to break it. And they pass the work to each other, not through you. When it's a real decision, you get one question. Not 40 notifications. I ship it. Ship it! Hand off. Stop being the clipboard.",
+ "heard_in_one_pass": "You've got five AI agents, which means you've got a new job. Copying, pasting, explaining the same bug five times. You were supposed to be the engineer. Somehow, you're the clipboard. So, hand it off. Say it once. Handoff splits it up and puts the right agent on each piece. One finds the cause, one writes the fix, one tries to break it, and they pass the work to each other. Not through you. When it's a real decision, you get one question, not 40 notifications. Ship it. Ship it. Handoff. Stop being the clipboard. You",
+ "wer": 0.011,
+ "wer_one_pass": 0.011,
+ "phrases": [
+  {
+   "id": "a",
+   "text": "You've got five AI agents.",
+   "t0": 0.55,
+   "t1": 2.486
+  },
+  {
+   "id": "b",
+   "text": "Which means you've got a new job.",
+   "t0": 2.55,
+   "t1": 4.665
+  },
+  {
+   "id": "c",
+   "text": "Copying. Pasting. Explaining the same bug, five times.",
+   "t0": 5.2,
+   "t1": 9.052
+  },
+  {
+   "id": "d",
+   "text": "You were supposed to be the engineer.",
+   "t0": 10.5,
+   "t1": 12.494
+  },
+  {
+   "id": "e",
+   "text": "Somehow, you're the clipboard.",
+   "t0": 15.1,
+   "t1": 17.142
+  },
+  {
+   "id": "f1",
+   "text": "So. Hand it off.",
+   "t0": 20.27,
+   "t1": 20.78
+  },
+  {
+   "id": "f2",
+   "text": "So. Hand it off.",
+   "t0": 21.0,
+   "t1": 21.655
+  },
+  {
+   "id": "g",
+   "text": "Say it once. Handoff splits it up, and puts the right agent on each piece.",
+   "t0": 25.2,
+   "t1": 29.605
+  },
+  {
+   "id": "h",
+   "text": "One finds the cause. One writes the fix. One tries to break it.",
+   "t0": 30.2,
+   "t1": 34.496
+  },
+  {
+   "id": "i",
+   "text": "And they pass the work to each other. Not through you.",
+   "t0": 35.0,
+   "t1": 37.844
+  },
+  {
+   "id": "j",
+   "text": "When it's a real decision, you get one question.",
+   "t0": 38.15,
+   "t1": 41.027
+  },
+  {
+   "id": "k",
+   "text": "Not forty notifications.",
+   "t0": 41.1,
+   "t1": 42.589
+  },
+  {
+   "id": "l",
+   "text": "Ship it?",
+   "t0": 42.95,
+   "t1": 43.328
+  },
+  {
+   "id": "m",
+   "text": "Ship it.",
+   "t0": 43.934,
+   "t1": 44.42
+  },
+  {
+   "id": "n",
+   "text": "Handoff. Stop being the clipboard.",
+   "t0": 46.65,
+   "t1": 48.992
+  }
+ ],
+ "words": [
+  {
+   "w": "You've",
+   "t0": 0.55,
+   "t1": 0.79,
+   "phrase": "a",
+   "conf": 0.95
+  },
+  {
+   "w": "got",
+   "t0": 0.79,
+   "t1": 0.95,
+   "phrase": "a",
+   "conf": 1.0
+  },
+  {
+   "w": "five",
+   "t0": 0.95,
+   "t1": 1.37,
+   "phrase": "a",
+   "conf": 0.78
+  },
+  {
+   "w": "AI",
+   "t0": 1.37,
+   "t1": 1.83,
+   "phrase": "a",
+   "conf": 0.95
+  },
+  {
+   "w": "agents.",
+   "t0": 1.83,
+   "t1": 2.486,
+   "phrase": "a",
+   "conf": 0.95
+  },
+  {
+   "w": "Which",
+   "t0": 2.55,
+   "t1": 2.73,
+   "phrase": "b",
+   "conf": 0.58
+  },
+  {
+   "w": "means",
+   "t0": 2.73,
+   "t1": 3.07,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "you've",
+   "t0": 3.07,
+   "t1": 3.83,
+   "phrase": "b",
+   "conf": 0.82
+  },
+  {
+   "w": "got",
+   "t0": 3.83,
+   "t1": 3.95,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "a",
+   "t0": 3.95,
+   "t1": 4.07,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "new",
+   "t0": 4.07,
+   "t1": 4.17,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "job.",
+   "t0": 4.17,
+   "t1": 4.665,
+   "phrase": "b",
+   "conf": 1.0
+  },
+  {
+   "w": "Copying,",
+   "t0": 5.2,
+   "t1": 5.84,
+   "phrase": "c",
+   "conf": 0.79
+  },
+  {
+   "w": "pasting,",
+   "t0": 6.0,
+   "t1": 6.54,
+   "phrase": "c",
+   "conf": 0.98
+  },
+  {
+   "w": "explaining",
+   "t0": 6.64,
+   "t1": 7.06,
+   "phrase": "c",
+   "conf": 0.99
+  },
+  {
+   "w": "the",
+   "t0": 7.06,
+   "t1": 7.3,
+   "phrase": "c",
+   "conf": 0.99
+  },
+  {
+   "w": "same",
+   "t0": 7.3,
+   "t1": 7.56,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "bug",
+   "t0": 7.56,
+   "t1": 7.88,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "five",
+   "t0": 7.88,
+   "t1": 8.32,
+   "phrase": "c",
+   "conf": 0.86
+  },
+  {
+   "w": "times.",
+   "t0": 8.32,
+   "t1": 9.052,
+   "phrase": "c",
+   "conf": 1.0
+  },
+  {
+   "w": "You",
+   "t0": 10.5,
+   "t1": 10.72,
+   "phrase": "d",
+   "conf": 0.86
+  },
+  {
+   "w": "were",
+   "t0": 10.72,
+   "t1": 10.96,
+   "phrase": "d",
+   "conf": 0.99
+  },
+  {
+   "w": "supposed",
+   "t0": 10.96,
+   "t1": 11.28,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "to",
+   "t0": 11.28,
+   "t1": 11.52,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "be",
+   "t0": 11.52,
+   "t1": 11.64,
+   "phrase": "d",
+   "conf": 1.0
+  },
+  {
+   "w": "the",
+   "t0": 11.64,
+   "t1": 11.78,
+   "phrase": "d",
+   "conf": 0.99
+  },
+  {
+   "w": "engineer.",
+   "t0": 11.78,
+   "t1": 12.494,
+   "phrase": "d",
+   "conf": 0.94
+  },
+  {
+   "w": "Somehow,",
+   "t0": 15.1,
+   "t1": 15.54,
+   "phrase": "e",
+   "conf": 0.76
+  },
+  {
+   "w": "you're",
+   "t0": 16.12,
+   "t1": 16.44,
+   "phrase": "e",
+   "conf": 0.98
+  },
+  {
+   "w": "the",
+   "t0": 16.44,
+   "t1": 16.56,
+   "phrase": "e",
+   "conf": 1.0
+  },
+  {
+   "w": "clipboard.",
+   "t0": 16.56,
+   "t1": 17.142,
+   "phrase": "e",
+   "conf": 0.98
+  },
+  {
+   "w": "so",
+   "t0": 20.27,
+   "t1": 20.78,
+   "phrase": "f1",
+   "conf": 0.28
+  },
+  {
+   "w": "Hand",
+   "t0": 21.0,
+   "t1": 21.16,
+   "phrase": "f2",
+   "conf": 0.86
+  },
+  {
+   "w": "it",
+   "t0": 21.16,
+   "t1": 21.28,
+   "phrase": "f2",
+   "conf": 0.96
+  },
+  {
+   "w": "off.",
+   "t0": 21.28,
+   "t1": 21.655,
+   "phrase": "f2",
+   "conf": 1.0
+  },
+  {
+   "w": "Say",
+   "t0": 25.2,
+   "t1": 25.44,
+   "phrase": "g",
+   "conf": 0.95
+  },
+  {
+   "w": "it",
+   "t0": 25.44,
+   "t1": 25.56,
+   "phrase": "g",
+   "conf": 0.86
+  },
+  {
+   "w": "once.",
+   "t0": 25.56,
+   "t1": 25.88,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "Handoff",
+   "t0": 26.56,
+   "t1": 26.82,
+   "phrase": "g",
+   "conf": 0.95
+  },
+  {
+   "w": "splits",
+   "t0": 26.82,
+   "t1": 27.16,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "it",
+   "t0": 27.16,
+   "t1": 27.34,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "up",
+   "t0": 27.34,
+   "t1": 27.52,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "and",
+   "t0": 27.52,
+   "t1": 27.76,
+   "phrase": "g",
+   "conf": 0.97
+  },
+  {
+   "w": "puts",
+   "t0": 27.76,
+   "t1": 27.92,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "the",
+   "t0": 27.92,
+   "t1": 28.12,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "right",
+   "t0": 28.12,
+   "t1": 28.34,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "agent",
+   "t0": 28.34,
+   "t1": 28.7,
+   "phrase": "g",
+   "conf": 0.99
+  },
+  {
+   "w": "on",
+   "t0": 28.7,
+   "t1": 28.9,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "each",
+   "t0": 28.9,
+   "t1": 29.12,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "piece.",
+   "t0": 29.12,
+   "t1": 29.605,
+   "phrase": "g",
+   "conf": 1.0
+  },
+  {
+   "w": "One",
+   "t0": 30.2,
+   "t1": 30.46,
+   "phrase": "h",
+   "conf": 0.87
+  },
+  {
+   "w": "finds",
+   "t0": 30.46,
+   "t1": 30.78,
+   "phrase": "h",
+   "conf": 0.99
+  },
+  {
+   "w": "the",
+   "t0": 30.78,
+   "t1": 30.96,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "cause.",
+   "t0": 30.96,
+   "t1": 31.28,
+   "phrase": "h",
+   "conf": 0.98
+  },
+  {
+   "w": "One",
+   "t0": 31.94,
+   "t1": 32.02,
+   "phrase": "h",
+   "conf": 0.99
+  },
+  {
+   "w": "writes",
+   "t0": 32.02,
+   "t1": 32.32,
+   "phrase": "h",
+   "conf": 0.98
+  },
+  {
+   "w": "the",
+   "t0": 32.32,
+   "t1": 32.48,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "fix.",
+   "t0": 32.48,
+   "t1": 32.76,
+   "phrase": "h",
+   "conf": 0.99
+  },
+  {
+   "w": "One",
+   "t0": 33.34,
+   "t1": 33.58,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "tries",
+   "t0": 33.58,
+   "t1": 33.82,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "to",
+   "t0": 33.82,
+   "t1": 34.02,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "break",
+   "t0": 34.02,
+   "t1": 34.2,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "it.",
+   "t0": 34.2,
+   "t1": 34.496,
+   "phrase": "h",
+   "conf": 1.0
+  },
+  {
+   "w": "And",
+   "t0": 35.0,
+   "t1": 35.16,
+   "phrase": "i",
+   "conf": 0.67
+  },
+  {
+   "w": "they",
+   "t0": 35.16,
+   "t1": 35.32,
+   "phrase": "i",
+   "conf": 0.97
+  },
+  {
+   "w": "pass",
+   "t0": 35.32,
+   "t1": 35.54,
+   "phrase": "i",
+   "conf": 0.98
+  },
+  {
+   "w": "the",
+   "t0": 35.54,
+   "t1": 35.74,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "work",
+   "t0": 35.74,
+   "t1": 35.92,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "to",
+   "t0": 35.92,
+   "t1": 36.12,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "each",
+   "t0": 36.12,
+   "t1": 36.3,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "other,",
+   "t0": 36.3,
+   "t1": 36.62,
+   "phrase": "i",
+   "conf": 1.0
+  },
+  {
+   "w": "not",
+   "t0": 37.02,
+   "t1": 37.22,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "through",
+   "t0": 37.22,
+   "t1": 37.44,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "you.",
+   "t0": 37.44,
+   "t1": 37.844,
+   "phrase": "i",
+   "conf": 0.99
+  },
+  {
+   "w": "When",
+   "t0": 38.15,
+   "t1": 38.35,
+   "phrase": "j",
+   "conf": 0.95
+  },
+  {
+   "w": "it's",
+   "t0": 38.35,
+   "t1": 38.59,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "a",
+   "t0": 38.59,
+   "t1": 38.73,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "real",
+   "t0": 38.73,
+   "t1": 38.95,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "decision,",
+   "t0": 38.95,
+   "t1": 39.41,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "you",
+   "t0": 39.87,
+   "t1": 39.95,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "get",
+   "t0": 39.95,
+   "t1": 40.13,
+   "phrase": "j",
+   "conf": 0.97
+  },
+  {
+   "w": "one",
+   "t0": 40.13,
+   "t1": 40.41,
+   "phrase": "j",
+   "conf": 0.99
+  },
+  {
+   "w": "question.",
+   "t0": 40.41,
+   "t1": 41.027,
+   "phrase": "j",
+   "conf": 1.0
+  },
+  {
+   "w": "Not",
+   "t0": 41.1,
+   "t1": 41.36,
+   "phrase": "k",
+   "conf": 0.66
+  },
+  {
+   "w": "40",
+   "t0": 41.36,
+   "t1": 41.7,
+   "phrase": "k",
+   "conf": 0.83
+  },
+  {
+   "w": "notifications.",
+   "t0": 41.7,
+   "t1": 42.589,
+   "phrase": "k",
+   "conf": 0.72
+  },
+  {
+   "w": "I",
+   "t0": 42.95,
+   "t1": 43.03,
+   "phrase": "l",
+   "conf": 0.09
+  },
+  {
+   "w": "ship",
+   "t0": 43.03,
+   "t1": 43.17,
+   "phrase": "l",
+   "conf": 0.75
+  },
+  {
+   "w": "it.",
+   "t0": 43.17,
+   "t1": 43.328,
+   "phrase": "l",
+   "conf": 1.0
+  },
+  {
+   "w": "Ship",
+   "t0": 43.934,
+   "t1": 44.154,
+   "phrase": "m",
+   "conf": 0.53
+  },
+  {
+   "w": "it!",
+   "t0": 44.154,
+   "t1": 44.42,
+   "phrase": "m",
+   "conf": 0.93
+  },
+  {
+   "w": "Hand",
+   "t0": 46.65,
+   "t1": 46.87,
+   "phrase": "n",
+   "conf": 0.89
+  },
+  {
+   "w": "off.",
+   "t0": 46.87,
+   "t1": 47.19,
+   "phrase": "n",
+   "conf": 0.35
+  },
+  {
+   "w": "Stop",
+   "t0": 47.87,
+   "t1": 48.05,
+   "phrase": "n",
+   "conf": 0.99
+  },
+  {
+   "w": "being",
+   "t0": 48.05,
+   "t1": 48.29,
+   "phrase": "n",
+   "conf": 0.99
+  },
+  {
+   "w": "the",
+   "t0": 48.29,
+   "t1": 48.47,
+   "phrase": "n",
+   "conf": 1.0
+  },
+  {
+   "w": "clipboard.",
+   "t0": 48.47,
+   "t1": 48.992,
+   "phrase": "n",
+   "conf": 0.97
+  }
+ ]
+}
