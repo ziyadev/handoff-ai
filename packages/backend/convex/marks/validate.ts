@@ -2,22 +2,20 @@ import {
   areaOf,
   coverageOf,
   FIELD,
+  heartOf,
   outlines,
-  overlapOf,
+  roughestCrossing,
   similarity,
   stateDistances,
-  stillOf,
 } from "./field";
+import { posesOf } from "./figures";
 import type { Pt } from "./geometry";
 import { box, gap, inradius, toPolygon } from "./geometry";
-import type { Track } from "./motion";
-import { plan, poses, sample } from "./motion";
 import type { Issue } from "./schema";
 import { checkSchema } from "./schema";
 import { small } from "./small";
 import { tasteIssues } from "./taste";
 import type { MarkSpec } from "./types";
-import { STATES } from "./types";
 
 /** Decides whether a spec, from a person, a model or the composer, is a good mark. */
 
@@ -40,7 +38,7 @@ type Add = (rule: string, message: string, where?: string) => void;
 const percent = (part: number): string => `${Math.round(part * 100)}%`;
 
 const checkBounds = (mark: MarkSpec, add: Add): void => {
-  for (const [index, poly] of outlines(mark, stillOf(mark, "idle")).entries()) {
+  for (const [index, poly] of outlines(mark, "rest").entries()) {
     const b = box(poly);
     if (Math.min(b[0], b[1]) < 0.9 || Math.max(b[2], b[3]) > 23.1) {
       add(
@@ -123,11 +121,11 @@ const eachPair = (
 };
 
 const checkGaps = (mark: MarkSpec, add: Add): void => {
-  for (const [pose, state, need] of [
-    ["rest", "idle", REST_GAP],
-    ["end", "done", END_GAP],
+  for (const [pose, need] of [
+    ["rest", REST_GAP],
+    ["end", END_GAP],
   ] as const) {
-    eachPair(outlines(mark, stillOf(mark, state)), (space, i, j) => {
+    eachPair(outlines(mark, pose), (space, i, j) => {
       if (space < need) {
         add(
           "gap",
@@ -141,7 +139,7 @@ const checkGaps = (mark: MarkSpec, add: Add): void => {
 
 const checkMoves = (mark: MarkSpec, add: Add): void => {
   const isStill = mark.parts.every((part) => {
-    const { rest, end } = poses(part);
+    const { rest, end } = posesOf(part);
     return JSON.stringify(rest) === JSON.stringify(end);
   });
   if (isStill) {
@@ -149,48 +147,25 @@ const checkMoves = (mark: MarkSpec, add: Add): void => {
   }
 };
 
-/** Any state to any other, sampled on the way. Parts may brush past, not plough through. */
+/** Parts may brush past each other on their drawn lines, not plough through. */
 const checkCollisions = (mark: MarkSpec, add: Add): void => {
-  let worst = 0;
-  let during = "";
-  const look = (moving: Track[], time: number, label: string): void => {
-    const shared = overlapOf(
-      outlines(
-        mark,
-        moving.map((track) => sample(track, time))
-      )
-    );
-    if (shared > worst) {
-      worst = shared;
-      during = label;
-    }
-  };
-  for (const from of STATES) {
-    const start = stillOf(mark, from);
-    for (const to of STATES) {
-      if (from === to) {
-        continue;
-      }
-      const move = plan(mark, start, to, 0);
-      for (const share of [0.25, 0.5, 0.75]) {
-        look(move.tracks, share * move.dur, `${from} to ${to}`);
-      }
-    }
-  }
-  const { tracks } = plan(mark, null, "working", 0);
-  const period = Math.max(1, ...tracks.map((t) => t.loop?.period ?? 0));
-  for (let i = 0; i < 24; i += 1) {
-    look(tracks, (i / 24) * period, "the working stroke");
-  }
-  if (worst > MAX_OVERLAP) {
+  const shared = roughestCrossing(mark);
+  if (shared > MAX_OVERLAP) {
     add(
       "collision",
-      `Parts overlap by ${worst.toFixed(1)} square units during ${during}. Move them on clear lines, or set a route.`
+      `Parts overlap by ${shared.toFixed(1)} square units on their way between two poses. Move them on clear lines, or set a route.`
     );
   }
 };
 
 const checkStates = (mark: MarkSpec, add: Add): void => {
+  const heart = heartOf(mark);
+  if (heart < MIN_STATE_PIXELS) {
+    add(
+      "states",
+      `The work piece opens into a ring while thinking, and only ${heart.toFixed(1)} square units of it would open (needs ${MIN_STATE_PIXELS}). Use a bigger work piece.`
+    );
+  }
   const [nearest] = stateDistances(mark);
   if (nearest && nearest.px < MIN_STATE_PIXELS) {
     add(
@@ -202,11 +177,15 @@ const checkStates = (mark: MarkSpec, add: Add): void => {
 
 const checkSmall = (mark: MarkSpec, add: Add): void => {
   const { spec, grid, k } = small(mark);
-  const { tracks } = plan(spec, null, "idle", 0, { scale: k, still: true });
-  const polys = outlines(
-    { ...spec, mirror: undefined },
-    tracks.map((track) => track.to)
-  );
+  const scaled = spec.parts.map((part) => ({
+    ...part,
+    rest: {
+      ...part.rest,
+      x: (part.rest?.x ?? 0) * k,
+      y: (part.rest?.y ?? 0) * k,
+    },
+  }));
+  const polys = outlines({ ...spec, mirror: undefined, parts: scaled }, "rest");
   eachPair(polys, (space, i, j) => {
     if (space * (16 / grid) < SMALL_GAP) {
       add(

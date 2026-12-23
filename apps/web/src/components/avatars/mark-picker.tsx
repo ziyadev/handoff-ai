@@ -36,7 +36,7 @@ const STATES: readonly { label: string; state: MarkState }[] = [
 const STAGE_SIZE = 88;
 const CELL_SIZE = 36;
 /** How long the stage stays on each state while nobody picked one. */
-const TOUR_STEP_MS = 2400;
+const TOUR_STEP_MS = 1900;
 
 /** Walks through the states until someone picks one, then holds it. */
 const useTour = () => {

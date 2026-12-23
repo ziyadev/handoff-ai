@@ -1,8 +1,9 @@
-import { outlines, stillOf } from "./field";
+import type { DrawnPose } from "./field";
+import { outlines } from "./field";
 import type { Pt } from "./geometry";
 import { box, toPolygon } from "./geometry";
 import type { Issue } from "./schema";
-import type { MarkSpec, Shape, State } from "./types";
+import type { MarkSpec, Shape } from "./types";
 
 /** What a mark must never look like: a face, a body part, somebody else's logo. */
 
@@ -142,7 +143,7 @@ const isBarBetween = (a: Pt[], b: Pt[], others: Pt[][]): boolean => {
   );
 };
 
-const POSES_SEEN: State[] = ["idle", "done", "question", "error"];
+const POSES_SEEN: DrawnPose[] = ["rest", "end", "out", "mid"];
 
 /**
  * The obscene silhouette: a long centred bar between two alike round lobes,
@@ -150,8 +151,8 @@ const POSES_SEEN: State[] = ["idle", "done", "question", "error"];
  */
 const isLewd = (mark: MarkSpec): boolean => {
   const kinds = mark.parts.map((part) => ROUND_KINDS.has(part.shape.kind));
-  return POSES_SEEN.some((state) => {
-    const polys = outlines(mark, stillOf(mark, state));
+  return POSES_SEEN.some((pose) => {
+    const polys = outlines(mark, pose);
     return polys.some((a, i) =>
       polys.some(
         (b, j) =>

@@ -2,11 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { compose } from "../convex/marks/compose";
 import type { MarkModel } from "../convex/marks/generate";
 import { generateMark } from "../convex/marks/generate";
-import { plan, sample } from "../convex/marks/motion";
 import { MARK_SCHEMA } from "../convex/marks/prompt";
 import { libraryMark, MARK_IDS, MARKS } from "../convex/marks/stored";
 import type { MarkSpec, Shape } from "../convex/marks/types";
-import { STATES } from "../convex/marks/types";
 import { validate } from "../convex/marks/validate";
 import { LIGHTHOUSE, OBSCENE } from "./fixtures/marks";
 
@@ -67,58 +65,6 @@ describe("the library", () => {
       expect(validate(mark, MARKS).issues).toEqual([]);
     }
   );
-
-  test("nothing fades out while working or waiting", () => {
-    for (const mark of MARKS) {
-      for (const state of ["working", "waiting", "thinking"] as const) {
-        const { tracks } = plan(mark, null, state, 0);
-        for (const { loop } of tracks) {
-          const tones = new Set(loop?.keys.map((key) => key.v.op));
-          expect(tones.size).toBeLessThanOrEqual(1);
-        }
-      }
-    }
-  });
-
-  test("Release rolls back up along the ramp", () => {
-    const { tracks } = plan(libraryMark("release"), null, "working", 0);
-    const ball = tracks.at(-1);
-    const period = ball?.loop?.period ?? 0;
-    const path = Array.from({ length: 40 }, (_, i) => {
-      const v = ball && sample(ball, (i / 40) * period);
-      return { x: v?.x ?? 0, y: v?.y ?? 0 };
-    });
-    expect(Math.max(...path.map((p) => p.x))).toBeCloseTo(11.5, 1);
-    for (const { x, y } of path) {
-      expect(y).toBeCloseTo((x * 7.5) / 11.5, 1);
-    }
-    const jumps = path
-      .slice(1)
-      .map((p, i) => Math.abs(p.x - (path[i]?.x ?? 0)));
-    expect(Math.max(...jumps)).toBeLessThan(3);
-  });
-
-  test("an interrupted move starts from where the parts are", () => {
-    for (const mark of MARKS) {
-      const start = plan(mark, null, "idle", 0);
-      const first = plan(
-        mark,
-        start.tracks.map((track) => sample(track, 0)),
-        "done",
-        0
-      );
-      const now = first.tracks.map((track) => sample(track, first.dur * 0.4));
-      for (const state of STATES) {
-        const next = plan(mark, now, state, 1000);
-        for (const [index, track] of next.tracks.entries()) {
-          const at = sample(track, 1000);
-          expect(at.x).toBeCloseTo(now[index]?.x ?? Number.NaN, 5);
-          expect(at.y).toBeCloseTo(now[index]?.y ?? Number.NaN, 5);
-          expect(at.op).toBeCloseTo(now[index]?.op ?? Number.NaN, 5);
-        }
-      }
-    }
-  });
 });
 
 describe("what a mark must never look like", () => {

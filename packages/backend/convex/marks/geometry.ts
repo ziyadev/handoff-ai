@@ -230,8 +230,8 @@ export const toPath = (s: Shape): string =>
     )
     .join("")}Z`;
 
-/** Flattened outline, for the validator. */
-export const toPolygon = (s: Shape): Pt[] => {
+/** Flattened outline: arcs become a point every `step` radians. */
+export const toPolygon = (s: Shape, step = 0.16): Pt[] => {
   const out: Pt[] = [];
   for (const c of commands(s)) {
     if (c[0] !== "A") {
@@ -255,7 +255,7 @@ export const toPolygon = (s: Shape): Pt[] => {
     if (!sweep && da >= 0) {
       da -= 2 * Math.PI;
     }
-    const steps = Math.max(3, Math.ceil(Math.abs(da) / 0.16));
+    const steps = Math.max(3, Math.ceil(Math.abs(da) / step));
     for (let i = 1; i <= steps; i += 1) {
       const a = a0 + (da * i) / steps;
       out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);

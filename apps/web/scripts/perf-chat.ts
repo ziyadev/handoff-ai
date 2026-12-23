@@ -4,7 +4,7 @@
  *   cd apps/web && bun run build && PORT=4100 bun .output/server/index.mjs
  *   ORG=<organizationId> USER_ID=<userId> node scripts/perf-chat.ts [run ...]
  *
- * Runs: open switch stream7 stream40 scroll typing agents toggles burst tabs phone
+ * Runs: open switch stream7 stream40 scroll typing agents marks toggles burst tabs phone
  * leak latency (default: all; each takes up to about a minute). One line of
  * JSON per result.
  *
@@ -465,6 +465,54 @@ const agents = async () => {
   await view.context.close();
 };
 
+const CREW = 20;
+
+/** A reply streams while a crew of agents is on screen, all of them moving and changing state together. */
+const marks = async () => {
+  const thread = await seed(ITEMS);
+  const crew = (phase: "thinking" | "tool") =>
+    mutate("devSeed:live", {
+      threadId: thread.threadId,
+      agents: CREW,
+      label: phase === "tool" ? "Editing a file" : "Thinking",
+      phase,
+    });
+  await crew("thinking");
+  const view = await openThread(thread);
+  await view.page
+    .locator("button:has([data-mark-id])")
+    .first()
+    .waitFor({ timeout: 20 * S });
+  await view.page.evaluate(() => {
+    for (const button of document.querySelectorAll("button")) {
+      if (button.getAttribute("aria-label")?.includes("in this thread")) {
+        button.click();
+      }
+    }
+  });
+  await sleep(S);
+  const text = await replyOf(WORDS);
+  const result = await measure(view, async () => {
+    let step = 0;
+    const flips = setInterval(() => {
+      step += 1;
+      crew(step % 2 ? "tool" : "thinking");
+    }, 1500);
+    await stream(thread, text, { rate: 40, seconds: SECONDS });
+    clearInterval(flips);
+  });
+  const seen = await view.page.evaluate(
+    () =>
+      [...document.querySelectorAll("[data-mark-id]")].filter((mark) => {
+        const { bottom, top, width } = mark.getBoundingClientRect();
+        return width > 0 && bottom > 0 && top < window.innerHeight;
+      }).length
+  );
+  await mutate("devSeed:live", { threadId: thread.threadId, agents: CREW });
+  report("marks", { items: ITEMS, marks: seen, ...result });
+  await view.context.close();
+};
+
 const toggles = async () => {
   const thread = await seed(ITEMS);
   const view = await openThread(thread);
@@ -798,6 +846,7 @@ const RUNS: Record<string, () => Promise<void>> = {
   scroll,
   typing,
   agents,
+  marks,
   toggles,
   burst,
   tabs,
