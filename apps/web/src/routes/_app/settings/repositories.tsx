@@ -1,3 +1,5 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
 import {
   Add01Icon,
   FolderGitIcon,
@@ -87,7 +89,38 @@ const PageSkeleton = () => (
   </>
 );
 
-const NotConfigured = ({ canManage }: { canManage: boolean }) => (
+/** The desktop app's host serves the GitHub App manifest flow. */
+const DESKTOP_GITHUB_SETUP_URL = "http://127.0.0.1:14337/desktop/github/setup";
+
+const llmModeQuery = convexQuery(api.llmGateway.mode, {});
+
+const DesktopGithubSetup = () => (
+  <EmptyState
+    description="Handoff creates a private GitHub App on your account in your browser, then you install it on the repositories agents may work on. Come back here once it's installed."
+    icon={Settings01Icon}
+    title="Connect GitHub"
+  >
+    <Button asChild size="sm">
+      <a
+        href={DESKTOP_GITHUB_SETUP_URL}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        Create GitHub App
+      </a>
+    </Button>
+  </EmptyState>
+);
+
+const NotConfigured = ({ canManage }: { canManage: boolean }) => {
+  const { data: mode } = useQuery(llmModeQuery);
+  if (canManage && mode?.desktop) {
+    return <DesktopGithubSetup />;
+  }
+  return <NotConfiguredHint canManage={canManage} />;
+};
+
+const NotConfiguredHint = ({ canManage }: { canManage: boolean }) => (
   <EmptyState
     description={
       canManage ? (

@@ -16,6 +16,8 @@ export interface RuntimeOptions {
   convexSiteUrl: string;
   credKey: string;
   dataDir: string;
+  /** Routes served before the runtime's own (the desktop host's pages). */
+  extraRoutes?: (request: Request) => Promise<Response | undefined>;
   hostname?: string;
   /** Replaces the LLM gateway (tests). */
   llmGateway?: LlmGatewayHandler;
@@ -134,6 +136,10 @@ export const startRuntime = async (
       const { pathname } = new URL(request.url);
       if (pathname === "/health") {
         return Response.json({ ok: true });
+      }
+      const extra = await options.extraRoutes?.(request);
+      if (extra) {
+        return extra;
       }
       const fromGateway = await gateway.handle(request);
       if (fromGateway) {

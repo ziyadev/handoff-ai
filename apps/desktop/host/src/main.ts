@@ -27,6 +27,7 @@ import {
 import { pushFunctions, setDeploymentEnv } from "./convex-admin.ts";
 import type { ConvexBackend } from "./convex-backend.ts";
 import { startConvexBackend } from "./convex-backend.ts";
+import { githubSetupRoutes } from "./github-setup.ts";
 import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
 import type { LocalRuntime } from "./runtime.ts";
@@ -176,6 +177,7 @@ const start = async (): Promise<void> => {
     credKey: secrets.CRED_KEY,
     dataDir: paths.dataDir,
     serviceSecret: secrets.SERVICE_SECRET,
+    extraRoutes: githubSetupRoutes(backend.adminKey),
   });
 
   status("Starting the app");

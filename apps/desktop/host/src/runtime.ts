@@ -16,6 +16,7 @@ export interface LocalRuntime {
 export const startLocalRuntime = async (opts: {
   credKey: string;
   dataDir: string;
+  extraRoutes?: (request: Request) => Promise<Response | undefined>;
   serviceSecret: string;
 }): Promise<LocalRuntime | undefined> => {
   if (process.env.HANDOFF_WITHOUT_RUNTIME === "1") {
@@ -34,6 +35,7 @@ export const startLocalRuntime = async (opts: {
     credKey: opts.credKey,
     convexSiteUrl: CONVEX_SITE_URL,
     log: (message: string) => log("runtime", message),
+    ...(opts.extraRoutes ? { extraRoutes: opts.extraRoutes } : {}),
   });
   log("runtime", `ready on ${runtime.url}`);
   return runtime;

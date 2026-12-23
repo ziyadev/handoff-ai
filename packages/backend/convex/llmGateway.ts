@@ -294,8 +294,12 @@ const requireManager = async (ctx: ActionCtx) =>
 /** Whether this deployment runs models through the local gateway. */
 export const mode = query({
   args: {},
-  returns: v.object({ gateway: v.boolean() }),
-  handler: () => Promise.resolve({ gateway: isGatewayMode() }),
+  returns: v.object({ desktop: v.boolean(), gateway: v.boolean() }),
+  handler: () =>
+    Promise.resolve({
+      gateway: isGatewayMode(),
+      desktop: env.HANDOFF_DESKTOP === "1",
+    }),
 });
 
 /** Which subscriptions / API keys are signed in. */
