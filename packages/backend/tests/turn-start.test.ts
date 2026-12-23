@@ -45,6 +45,7 @@ describe("turn start", () => {
     });
     expect(asked.sort()).toEqual([
       "orchestratorContext:load",
+      "orchestratorMcp:turnTools",
       "orchestratorRuntime:pendingEvents",
     ]);
     events.resolve([EVENT]);

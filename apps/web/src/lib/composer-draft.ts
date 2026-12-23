@@ -1,12 +1,15 @@
 // The Home composer's text while the user is away at GitHub to connect a
-// repository: leaving the page would lose it.
+// repository: leaving the page would lose it. Kept per person, and dropped when
+// they sign out: the next person in this tab must not see it.
 
 const DRAFT_KEY = "handoff:composer-draft";
 
-export const saveComposerDraft = (text: string): void => {
+const draftKey = (userId: string) => `${DRAFT_KEY}:${userId}`;
+
+export const saveComposerDraft = (userId: string, text: string): void => {
   try {
     if (text.trim()) {
-      sessionStorage.setItem(DRAFT_KEY, text);
+      sessionStorage.setItem(draftKey(userId), text);
     }
   } catch {
     // Storage is off (private window): the text just isn't kept.
@@ -14,12 +17,25 @@ export const saveComposerDraft = (text: string): void => {
 };
 
 /** Reads the saved text once. */
-export const takeComposerDraft = (): string => {
+export const takeComposerDraft = (userId: string): string => {
   try {
-    const text = sessionStorage.getItem(DRAFT_KEY) ?? "";
-    sessionStorage.removeItem(DRAFT_KEY);
+    const text = sessionStorage.getItem(draftKey(userId)) ?? "";
+    sessionStorage.removeItem(draftKey(userId));
     return text;
   } catch {
     return "";
+  }
+};
+
+/** Drops every saved text in this tab (signing out, deleting the account). */
+export const clearComposerDrafts = (): void => {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(DRAFT_KEY)) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Storage is off: nothing was saved.
   }
 };

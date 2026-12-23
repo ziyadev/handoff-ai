@@ -2685,5 +2685,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         null | { activeOrganizationId: string | null; userId: string },
         Name
       >;
+      sessionUser: FunctionReference<
+        "query",
+        "internal",
+        { sessionId: string; userId: string },
+        null | { _id: string; email: string },
+        Name
+      >;
     };
   };

@@ -66,7 +66,7 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
     <>
       {hasLabels ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1 pr-7">
-          {needsYou ? <Badge variant="amber">Needs you</Badge> : null}
+          {needsYou ? <Badge variant="brand">Needs you</Badge> : null}
           {card.live ? <WorkingChip /> : null}
           {card.repoFullName ? <RepoChip fullName={card.repoFullName} /> : null}
         </span>

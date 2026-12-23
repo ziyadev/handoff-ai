@@ -93,7 +93,7 @@ const MockSidebar = () => (
           label={item.label}
         >
           {item.to === "/inbox" ? (
-            <span className="bg-primary text-2xs text-primary-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
+            <span className="bg-brand text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
               2
             </span>
           ) : null}

@@ -338,7 +338,7 @@ const turnToolsValidator = v.object({
   dropped: v.number(),
   ungranted: v.object({ canAsk: v.boolean(), names: v.array(v.string()) }),
 });
-type TurnTools = typeof turnToolsValidator.type;
+export type TurnTools = typeof turnToolsValidator.type;
 
 /** The bridged spec of one effective tool (description + schema as sent). */
 const toSpec = (
@@ -924,14 +924,13 @@ export const runMcpTool = async (
  */
 export const buildMcpTools = async (
   ctx: ActionCtx,
-  options: McpBridgeOptions
+  options: McpBridgeOptions,
+  /** Already loading (`loadTurnTools`). */
+  loading: Promise<TurnTools>
 ): Promise<{ instructions: string; tools: ToolSet }> => {
   let loaded: TurnTools;
   try {
-    loaded = await ctx.runQuery(internal.orchestratorMcp.turnTools, {
-      threadId: options.threadId,
-      agentKey: options.agentKey,
-    });
+    loaded = await loading;
   } catch (error) {
     console.warn(
       `orchestrator MCP tools not loaded: ${error instanceof Error ? error.message : String(error)}`

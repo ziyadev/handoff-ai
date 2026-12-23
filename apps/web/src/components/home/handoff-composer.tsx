@@ -73,6 +73,7 @@ import {
   threadParam,
   threadTimelineQuery,
 } from "#/lib/threads.ts";
+import { useViewer } from "#/lib/viewer.ts";
 import { useActiveWorkspace, useCan } from "#/lib/workspace.ts";
 
 /** A target picked from a link (`/dashboard?compose=1&orchestrator=<slug>`). */
@@ -459,13 +460,14 @@ export const HandoffComposer = ({ handle, preset }: HandoffComposerProps) => {
   // Back from connecting GitHub: the text that was here when they left, and
   // the link in it picks its repository again.
   const { missing, readPaste } = repository;
+  const { id: userId } = useViewer();
   useEffect(() => {
-    const draft = takeComposerDraft();
+    const draft = takeComposerDraft(userId);
     if (draft) {
       setText((current) => current || draft);
       readPaste(draft);
     }
-  }, [readPaste]);
+  }, [readPaste, userId]);
 
   const focus = useCallback(() => {
     if (window.matchMedia(PHONE_QUERY).matches) {

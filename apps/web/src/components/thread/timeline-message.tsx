@@ -66,6 +66,7 @@ const SendingHint = () => {
 export const Authored = ({
   author,
   at,
+  aside,
   avatar,
   byId,
   continued = false,
@@ -73,6 +74,8 @@ export const Authored = ({
   pending = false,
   children,
 }: {
+  /** A control over the top right corner. */
+  aside?: ReactNode;
   at: string;
   author: Participant | undefined;
   /** Stands in for the author's avatar (a streaming reply's orb). */
@@ -89,10 +92,11 @@ export const Authored = ({
   return (
     <div
       className={cn(
-        "group/copy relative flex gap-2.5 transition-opacity duration-150",
+        "group/copy flex gap-2.5 transition-opacity duration-150",
         continued ? "pb-2" : "pt-2.5 pb-2",
         pending && "opacity-70"
       )}
+      data-copy-group
     >
       <div className="w-6 shrink-0 pt-px">
         {continued
@@ -122,6 +126,7 @@ export const Authored = ({
         )}
         {children}
       </div>
+      {aside}
       {pending ? <SendingHint /> : null}
     </div>
   );
@@ -183,6 +188,17 @@ export const MessageRow = memo(
     const agent = asAgent(author);
     return (
       <Authored
+        aside={
+          item && !(item.pending || streaming) ? (
+            // Pulled over the text by a margin: hundreds of positioned rows
+            // would each be a layer to walk on every repaint.
+            <CopyButton
+              className="-mt-1 -ml-[34px] shrink-0"
+              label="Copy message"
+              text={item.body}
+            />
+          ) : null
+        }
         at={item?.at ?? formatClock(slot?.startedAt ?? Date.now())}
         author={author}
         avatar={
@@ -204,13 +220,6 @@ export const MessageRow = memo(
         ) : (
           <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />
         )}
-        {item && !(item.pending || streaming) ? (
-          <CopyButton
-            className={cn("absolute right-0", continued ? "-top-1" : "top-1.5")}
-            label="Copy message"
-            text={item.body}
-          />
-        ) : null}
         {item && !item.pending ? (
           <>
             <ThreadRefCards text={item.body} />

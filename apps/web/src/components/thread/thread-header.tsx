@@ -7,7 +7,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
@@ -18,6 +18,7 @@ import {
   ThreadCost,
 } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
 import { confirmsWhenLive } from "#/components/threads/board/board-model.ts";
 import type { PendingStatusMove } from "#/components/threads/confirm-status-dialog.tsx";
@@ -94,12 +95,19 @@ const stackOrder = (participants: Participant[]): Participant[] => {
  */
 const ParticipantStack = ({
   participants,
+  threadId,
   onOpen,
 }: {
   onOpen: () => void;
   participants: Participant[];
+  threadId: Id<"threads"> | undefined;
 }) => {
-  const ordered = stackOrder(participants);
+  const agents = useMemo(() => participants.filter(isAgent), [participants]);
+  const live = useLiveAgents(agents, threadId);
+  const ordered = stackOrder([
+    ...live,
+    ...participants.filter((item) => !isAgent(item)),
+  ]);
   const shown = ordered.slice(0, MAX_VISIBLE);
   const extra = ordered.length - shown.length;
   const label = `${ordered.length} in this thread`;
@@ -491,7 +499,11 @@ export const ThreadHeader = ({
         >
           {thread.title}
         </h1>
-        <ParticipantStack onOpen={onOpenPanel} participants={participants} />
+        <ParticipantStack
+          onOpen={onOpenPanel}
+          participants={participants}
+          threadId={threadId}
+        />
         <ThreadDetails
           participants={participants}
           thread={thread}

@@ -23,7 +23,8 @@
  *   PROFILE   where `switch` writes a CPU profile
  *   HEADLESS=0 shows the browser
  *
- * What it reports: `p95`/`max` are gaps between animation frames (ms); `long`
+ * What it reports: `p95`/`max` are gaps between animation frames (ms); `late`
+ * is the share of gaps that missed a frame (%, p95 reads 33 above 5); `long`
  * counts main-thread tasks over 50 ms; `script`, `style`, `layout` and `task`
  * are main-thread ms per second of the run (Chrome's Performance domain), the
  * numbers to compare across machines, since a headless browser paints in
@@ -95,6 +96,8 @@ const ITEMS = Number(env.ITEMS ?? 500);
 const WORDS = Number(env.WORDS ?? 4000);
 const SECONDS = Number(env.SECONDS ?? 20);
 const S = 1000;
+/** A frame gap over this means at least one 60 Hz frame was missed. */
+const LATE_MS = 20;
 const COMPOSER = 'textarea[data-slot="composer-textarea"]';
 const ROW = "[data-activity-id]";
 
@@ -279,6 +282,10 @@ const measure = async (
     p95: round(quantile(probe.frames, 0.95)),
     p99: round(quantile(probe.frames, 0.99)),
     max: round(Math.max(...probe.frames)),
+    late: round(
+      (100 * probe.frames.filter((gap) => gap > LATE_MS).length) /
+        probe.frames.length
+    ),
     long: probe.long.length,
     longest: round(Math.max(0, ...probe.long)),
     script: perSecond("ScriptDuration"),

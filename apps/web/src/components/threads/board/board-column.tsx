@@ -226,12 +226,12 @@ export const BoardColumn = ({
         </button>
       ) : null}
       {hasMore && limit >= COLUMN_MAX ? (
-        <p className="text-fg-4 px-3 pb-2.5 text-xs">
+        <p className="text-fg-3 px-3 pb-2.5 text-xs">
           Showing the first {COLUMN_MAX}. Narrow the filters to see others.
         </p>
       ) : null}
       {def.recentDays === undefined ? null : (
-        <p className="text-fg-4 px-3 pb-2.5 text-xs">
+        <p className="text-fg-3 px-3 pb-2.5 text-xs">
           Last {def.recentDays} days
         </p>
       )}

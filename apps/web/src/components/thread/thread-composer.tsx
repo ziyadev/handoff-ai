@@ -226,7 +226,7 @@ interface RecipientsProps {
  */
 const Recipients = ({ mentioned, onRemove }: RecipientsProps) => (
   <>
-    <span className="text-fg-4 shrink-0">To</span>
+    <span className="text-fg-3 shrink-0">To</span>
     <ul
       aria-label="Recipients"
       className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"

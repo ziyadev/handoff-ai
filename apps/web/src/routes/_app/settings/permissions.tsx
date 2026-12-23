@@ -184,7 +184,7 @@ const Matrix = ({
   return (
     <>
       <SettingsPanel className="overflow-x-auto">
-        <Table className="min-w-[480px] text-sm">
+        <Table className="min-w-[440px] text-sm">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="text-fg-2 h-auto py-[9px] pl-3.5 text-xs">
@@ -221,7 +221,7 @@ const Matrix = ({
                   className="border-divider hover:bg-surface-2"
                   key={id}
                 >
-                  <TableCell className="min-w-[180px] py-[9px] pl-3.5 whitespace-normal">
+                  <TableCell className="min-w-[160px] py-[9px] pl-3.5 whitespace-normal">
                     <div>{capability.label}</div>
                     <div className="text-fg-3 text-xs">
                       {capability.description}

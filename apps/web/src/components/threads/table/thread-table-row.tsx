@@ -215,7 +215,7 @@ const AssigneeCell = ({
   if (!userId) {
     return (
       <span className={cn(CELL_CLASS, COLUMN_HIDE.assignee)}>
-        <span className="text-fg-4 hidden truncate text-sm @4xl:block">
+        <span className="text-fg-3 hidden truncate text-sm @4xl:block">
           Unassigned
         </span>
         <span className="sr-only @4xl:hidden">Unassigned</span>

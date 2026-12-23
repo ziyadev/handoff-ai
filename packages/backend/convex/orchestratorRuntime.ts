@@ -9,13 +9,9 @@ import {
   internalQuery,
 } from "./_generated/server";
 import type { TurnResult } from "./orchestratorAgent";
-import {
-  causeOfThrown,
-  loadSetup,
-  runOrchestratorTurn,
-} from "./orchestratorAgent";
 import type { TurnSetup } from "./orchestratorContext";
-import { turnPaused } from "./orchestratorContext";
+import type { TurnTools } from "./orchestratorMcp";
+import { loadSetup, loadTurnTools, turnPaused } from "./orchestratorSetup";
 import type { TurnEnd } from "./orchestratorWake";
 import {
   endHold,
@@ -24,6 +20,7 @@ import {
   parkedTurnEventsQuery,
   pendingEventsQuery,
 } from "./orchestratorWake";
+import type { WakePayload } from "./threadModel";
 import {
   isParkedThread,
   MAX_PENDING_EVENTS,
@@ -44,6 +41,8 @@ const pendingEventValidator = v.object({
   kind: v.string(),
   text: v.string(),
   payload: v.optional(wakePayloadValidator),
+  /** Files came with the message. */
+  files: v.boolean(),
 });
 
 const pendingEventsValidator = v.object({
@@ -55,6 +54,24 @@ const pendingEventsValidator = v.object({
   ),
 });
 type PendingEvents = Infer<typeof pendingEventsValidator>;
+
+/** Whether files came with the message behind an event. */
+const hasFiles = async (
+  ctx: QueryCtx,
+  payload: WakePayload | undefined
+): Promise<boolean> => {
+  const id =
+    typeof payload?.activityId === "string"
+      ? ctx.db.normalizeId("threadActivities", payload.activityId)
+      : null;
+  return (
+    id !== null &&
+    (await ctx.db
+      .query("threadAttachments")
+      .withIndex("by_activityId", (q) => q.eq("activityId", id))
+      .first()) !== null
+  );
+};
 
 /**
  * Unconsumed events for one orchestrator's queue, oldest first (max 50).
@@ -74,14 +91,18 @@ const readPending = async (
   const rows = parked
     ? await parkedTurnEventsQuery(ctx, threadId, MAX_PENDING_EVENTS)
     : await pendingEventsQuery(ctx, threadId, agentKey, MAX_PENDING_EVENTS);
-  return {
-    events: rows.map(({ _id, at, kind, text, payload }) => ({
+  const events = await Promise.all(
+    rows.map(async ({ _id, at, kind, text, payload }) => ({
       _id,
       at,
       kind,
       text,
       payload,
-    })),
+      files: await hasFiles(ctx, payload),
+    }))
+  );
+  return {
+    events,
     thread: thread && {
       status: thread.status,
       paused: await turnPaused(ctx, thread, agentKey),
@@ -197,6 +218,39 @@ const currentSetup = async (
   return agrees ? setup : await reload();
 };
 
+interface Loading {
+  /** The agent, its tools and the model SDK: most of what a turn has to load. */
+  agent: Promise<typeof import("./orchestratorAgent")>;
+  granted: Promise<TurnTools>;
+  setup: Promise<TurnSetup | null>;
+}
+
+/** What the turn runs on, on its way: a failed load is handled where the turn awaits it. */
+const startLoading = (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Loading => {
+  const setup = loadSetup(ctx, threadId, agentKey);
+  const granted = loadTurnTools(ctx, threadId, agentKey);
+  // After the reads went out, so they don't wait for it.
+  const agent = import("./orchestratorAgent");
+  agent.catch(() => undefined);
+  setup.catch(() => undefined);
+  granted.catch(() => undefined);
+  return { agent, granted, setup };
+};
+
+/** Why a turn threw; "internal" when the agent itself couldn't be loaded. */
+const causeOf = async (agent: Loading["agent"], error: unknown) => {
+  try {
+    const { causeOfThrown } = await agent;
+    return causeOfThrown(error);
+  } catch {
+    return "internal";
+  }
+};
+
 interface TurnRef {
   agentKey?: string;
   threadId: Id<"threads">;
@@ -212,7 +266,7 @@ const playTurn = async (
   ctx: ActionCtx,
   { agentKey, threadId, turnSeq }: TurnRef,
   { events, thread }: PendingEvents,
-  setup: Promise<TurnSetup | null>
+  loading: Loading
 ) => {
   let result: TurnResult = {
     outcome: "done",
@@ -221,9 +275,11 @@ const playTurn = async (
   };
   try {
     if (events.length > 0) {
+      const { runOrchestratorTurn } = await loading.agent;
       result = await runOrchestratorTurn(ctx, threadId, events, {
         agentKey,
-        setup: currentSetup(setup, thread, () =>
+        granted: loading.granted,
+        setup: currentSetup(loading.setup, thread, () =>
           loadSetup(ctx, threadId, agentKey)
         ),
       });
@@ -234,7 +290,7 @@ const playTurn = async (
     );
     result = {
       outcome: "retry",
-      errorKind: causeOfThrown(error),
+      errorKind: await causeOf(loading.agent, error),
       acted: true,
       actedTools: [],
     };
@@ -254,17 +310,6 @@ const playTurn = async (
   }
 };
 
-/** The turn's context, on its way: a failed load is handled where the turn awaits it. */
-const startSetup = (
-  ctx: ActionCtx,
-  threadId: Id<"threads">,
-  agentKey: string | undefined
-): Promise<TurnSetup | null> => {
-  const setup = loadSetup(ctx, threadId, agentKey);
-  setup.catch(() => undefined);
-  return setup;
-};
-
 /** One orchestrator turn: the lead's, or the specialist's `agentKey`. */
 export const turn = internalAction({
   args: {
@@ -275,12 +320,12 @@ export const turn = internalAction({
   returns: v.null(),
   handler: async (ctx, ref) => {
     // Loaded while the events are read: people wait for the turn to start.
-    const setup = startSetup(ctx, ref.threadId, ref.agentKey);
+    const loading = startLoading(ctx, ref.threadId, ref.agentKey);
     const pending: PendingEvents = await ctx.runQuery(
       internal.orchestratorRuntime.pendingEvents,
       { threadId: ref.threadId, agentKey: ref.agentKey }
     );
-    await playTurn(ctx, ref, pending, setup);
+    await playTurn(ctx, ref, pending, loading);
     return null;
   },
 });
@@ -295,7 +340,7 @@ export const heldTurn = internalAction({
   args: { ...holdValidator, dueAt: v.number() },
   returns: v.null(),
   handler: async (ctx, { dueAt, ...hold }) => {
-    const setup = startSetup(ctx, hold.threadId, hold.agentKey);
+    const loading = startLoading(ctx, hold.threadId, hold.agentKey);
     const wait = dueAt - Date.now();
     if (wait > 0) {
       await new Promise<void>((resolve) => {
@@ -310,7 +355,7 @@ export const heldTurn = internalAction({
         ctx,
         { threadId, turnSeq: claimed.turnSeq, agentKey },
         claimed.pending,
-        setup
+        loading
       );
     }
     return null;

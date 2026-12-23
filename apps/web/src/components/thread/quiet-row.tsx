@@ -43,7 +43,7 @@ export const QuietLine = ({
       >
         {text}
       </span>
-      <time className="text-fg-4 shrink-0 text-xs tabular-nums">{at}</time>
+      <time className="text-fg-3 shrink-0 text-xs tabular-nums">{at}</time>
       {children ? (
         <Icon
           aria-hidden="true"

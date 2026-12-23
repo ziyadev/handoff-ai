@@ -3,6 +3,7 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { createContext, Fragment, useContext, useMemo } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
+import type { MarkState } from "#/components/avatars/agent-mark.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { FadingText } from "#/components/thread/fade-words.tsx";
@@ -254,6 +255,7 @@ export const ParticipantAvatar = ({
   participant,
   showState = false,
   size = 22,
+  state: heldState,
   className,
 }: {
   className?: string;
@@ -261,6 +263,8 @@ export const ParticipantAvatar = ({
   /** Let an agent's mark show what it is doing (live lists, not history). */
   showState?: boolean;
   size?: number;
+  /** A state to hold whatever the agent does now, such as an open question. */
+  state?: MarkState;
 }) => {
   const viewer = useViewer();
   if (!participant) {
@@ -278,7 +282,7 @@ export const ParticipantAvatar = ({
       />
     );
   }
-  const state = showState ? markStateOf(participant) : undefined;
+  const state = heldState ?? (showState ? markStateOf(participant) : undefined);
   if (participant.kind === "orchestrator" || !participant.harness) {
     const lead = participant.kind === "orchestrator" && participant.isLead;
     return (

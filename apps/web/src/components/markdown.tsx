@@ -399,7 +399,7 @@ const CodeBlock = ({ text }: { text: string }) => {
   const toggle = useCallback(() => setOpen((current) => !current), []);
   if (lineBreakAt(text, FOLDABLE_LINES) === -1) {
     return (
-      <div className="group/copy relative">
+      <div className="group/copy relative" data-copy-group>
         <pre
           className={cn(
             CODE_BLOCK,
@@ -418,7 +418,10 @@ const CodeBlock = ({ text }: { text: string }) => {
   }
   const cut = lineBreakAt(text, FOLDED_LINES);
   return (
-    <div className="group/copy bg-sunken relative overflow-hidden rounded-lg border">
+    <div
+      className="group/copy bg-sunken relative overflow-hidden rounded-lg border"
+      data-copy-group
+    >
       <CopyButton
         className="absolute top-1.5 right-1.5"
         label="Copy code"

@@ -24,7 +24,10 @@ import {
 } from "#/components/thread/agents-panel.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { TypingRows } from "#/components/thread/live-activity.tsx";
-import { OlderEntries } from "#/components/thread/older-entries.tsx";
+import {
+  OlderEntries,
+  useReadyEntries,
+} from "#/components/thread/older-entries.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import { PendingApprovalBar } from "#/components/thread/pending-approval-bar.tsx";
 import type { ThreadComposerHandle } from "#/components/thread/thread-composer.tsx";
@@ -55,6 +58,7 @@ import {
   useRememberPlace,
 } from "#/components/thread/use-reading-place.ts";
 import { useRememberPanels } from "#/components/thread/use-remember-panels.ts";
+import { useSteadyParticipants } from "#/components/thread/use-steady-participants.ts";
 import type {
   SessionDriverInfo,
   ThreadState,
@@ -340,6 +344,7 @@ export const ThreadPage = ({
   });
   const { clearNew } = place;
   const settled = useSettled(ready);
+  useReadyEntries(state, settled);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const scroll = useStickToBottom({
     // Older pages above aren't news.
@@ -879,6 +884,7 @@ export const ThreadView = ({
       }),
     [state.activities]
   );
+  const faces = useSteadyParticipants(state.byId);
   if (state.status === "loading") {
     return <ThreadPageSkeleton />;
   }
@@ -889,7 +895,7 @@ export const ThreadView = ({
     return missing;
   }
   return (
-    <MentionHandlesProvider participants={state.byId}>
+    <MentionHandlesProvider participants={faces}>
       <ThreadRefsProvider selfKey={threadKey} texts={refTexts}>
         <ThreadPage
           key={threadKey}

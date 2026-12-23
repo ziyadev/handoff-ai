@@ -37,6 +37,7 @@ import {
   QuietLine,
   runText,
 } from "#/components/thread/quiet-row.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import {
   briefSummary,
   HandoffCard,
@@ -49,6 +50,7 @@ import type { RunsFor } from "#/components/thread/timeline-runs.ts";
 import { timelineRuns } from "#/components/thread/timeline-runs.ts";
 import { useWritingAgents } from "#/components/thread/use-live-agents.ts";
 import { useRowsAbove } from "#/components/thread/use-opening-rows.ts";
+import { useSteadyParticipants } from "#/components/thread/use-steady-participants.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -441,7 +443,18 @@ const TimelineItem = memo(
         return <Update byId={byId} item={item} onOpenSession={onOpenSession} />;
       case "approval":
         return (
-          <Authored at={item.at} author={byId.get(item.authorId)} byId={byId}>
+          <Authored
+            at={item.at}
+            author={byId.get(item.authorId)}
+            avatar={
+              <ParticipantAvatar
+                participant={byId.get(item.authorId)}
+                size={24}
+                state={item.state === "pending" ? "question" : undefined}
+              />
+            }
+            byId={byId}
+          >
             <div className="mt-1">
               <ApprovalCard
                 approval={item}
@@ -649,6 +662,48 @@ const NewLine = () => (
   </div>
 );
 
+/** What a row holds: a folded run, a message (or a reply on its way), an entry. */
+const RowBody = ({
+  context,
+  planCard,
+  row: { continued, item, run, slot },
+  runs,
+  threadId,
+  ...actions
+}: TimelineActions & {
+  context: HandoffContext;
+  planCard: ReactNode;
+  row: TimelineRowData;
+  runs: ReturnType<typeof timelineRuns>;
+  threadId: Id<"threads"> | undefined;
+}) => {
+  if (run) {
+    return <QuietRun items={run} {...actions} />;
+  }
+  if (item === undefined || item.type === "message") {
+    return (
+      <MessageRow
+        byId={actions.byId}
+        continued={continued}
+        item={item}
+        slot={slot}
+        threadId={threadId}
+      />
+    );
+  }
+  return (
+    <TimelineItem
+      blockedRun={runs.blockedAfter.get(item.id)}
+      duration={context.reportDuration.get(item.id)}
+      item={item}
+      planCard={planCard}
+      reportedAt={context.reportedAt.get(item.id)}
+      reviewed={context.reviewed.has(item.id)}
+      {...actions}
+    />
+  );
+};
+
 export const ThreadTimeline = ({
   activities,
   newId,
@@ -658,12 +713,14 @@ export const ThreadTimeline = ({
   runsFor,
   scroller,
   threadId,
-  ...actions
+  byId,
+  onOpenSession,
+  onRecall,
 }: TimelineActions & {
   activities: Activity[];
   /** The first entry the reader hasn't seen: a line marks it. */
   newId?: string;
-  /** Loads what comes before; shown once every loaded entry is. */
+  /** Loads what comes before; shown once all it opened with is. */
   older?: ReactNode;
   /** The entry the first paint starts at (use-opening-rows.ts). */
   openId: string | undefined;
@@ -693,55 +750,69 @@ export const ThreadTimeline = ({
       ),
     [activities, newId, planId, runs, slots]
   );
-  const start = useRowsAbove(
+  const { hidden, opened, start } = useRowsAbove(
+    scroller,
     openId,
     (id) => rows.findIndex((row) => holdsEntry(row, id)),
-    (index) => firstEntry(rows[index])
+    (index) => firstEntry(rows[index]),
+    rows.length
   );
   useKeepPlace(scroller, firstEntry(rows[start]));
   const [entrances] = useState(createEntrances);
-  const entered = entrances(rows.map((row) => row.key));
+  const planCard = plan?.card;
+  const faces = useSteadyParticipants(byId);
+  // Kept between renders: adding rows above touches only the new ones.
+  const entries = useMemo(() => {
+    const entered = entrances(rows.map((row) => row.key));
+    const actions = { onOpenSession, onRecall };
+    return rows.map((row) => {
+      const { item, key, run, slot } = row;
+      return (
+        <li
+          className={cn(
+            "timeline-row rounded-lg",
+            // A reply starts where its "Thinking" row was: only its words move.
+            entered.get(key) && !slot && "animate-row-in"
+          )}
+          data-activity-id={item?.id}
+          data-entries={run?.map((entry) => entry.id).join(" ")}
+          key={key}
+        >
+          {newId !== undefined && newId === (item ?? run?.[0])?.id ? (
+            <NewLine />
+          ) : null}
+          <RowBody
+            // Only a hand-off says how its specialist is doing.
+            byId={item?.type === "handoff" ? byId : faces}
+            context={context}
+            planCard={item?.id === planId ? planCard : undefined}
+            row={row}
+            runs={runs}
+            threadId={threadId}
+            {...actions}
+          />
+        </li>
+      );
+    });
+  }, [
+    byId,
+    context,
+    entrances,
+    faces,
+    newId,
+    onOpenSession,
+    onRecall,
+    planCard,
+    planId,
+    rows,
+    runs,
+    threadId,
+  ]);
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
-      {start === 0 && openId !== undefined ? older : null}
-      <ol aria-label="Thread activity" className="flex flex-col">
-        {rows.slice(start).map(({ continued, item, key, run, slot }) => (
-          <li
-            className={cn(
-              "timeline-row rounded-lg",
-              // A reply starts where its "Thinking" row was: only its words move.
-              entered.get(key) && !slot && "animate-row-in"
-            )}
-            data-activity-id={item?.id}
-            data-entries={run?.map((entry) => entry.id).join(" ")}
-            key={key}
-          >
-            {newId !== undefined && newId === (item ?? run?.[0])?.id ? (
-              <NewLine />
-            ) : null}
-            {run ? <QuietRun items={run} {...actions} /> : null}
-            {!run && (item === undefined || item.type === "message") ? (
-              <MessageRow
-                byId={actions.byId}
-                continued={continued}
-                item={item}
-                slot={slot}
-                threadId={threadId}
-              />
-            ) : null}
-            {item && item.type !== "message" ? (
-              <TimelineItem
-                blockedRun={runs.blockedAfter.get(item.id)}
-                duration={context.reportDuration.get(item.id)}
-                item={item}
-                planCard={item.id === plan?.anchorId ? plan.card : undefined}
-                reportedAt={context.reportedAt.get(item.id)}
-                reviewed={context.reviewed.has(item.id)}
-                {...actions}
-              />
-            ) : null}
-          </li>
-        ))}
+      {opened ? older : null}
+      <ol aria-label="Thread activity">
+        {entries.slice(start, entries.length - hidden)}
       </ol>
     </ThreadAttachmentsProvider>
   );

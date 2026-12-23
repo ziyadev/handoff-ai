@@ -40,7 +40,7 @@ import {
   QUIET_TOOLS,
   turnShowsAtStart,
 } from "./orchestratorLive";
-import type { McpBridgeOptions } from "./orchestratorMcp";
+import type { McpBridgeOptions, TurnTools } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toOpenRouterSlug, toolChoiceFor } from "./orchestratorModels";
@@ -63,6 +63,7 @@ import {
   turnStateMessage,
 } from "./orchestratorPrompt";
 import { buildReviewTools } from "./orchestratorReviewTools";
+import { loadSetup } from "./orchestratorSetup";
 import type { ToolScope } from "./orchestratorTools";
 import {
   actedToolsOf,
@@ -70,6 +71,7 @@ import {
   guardRefusals,
   newTurnState,
 } from "./orchestratorTools";
+import { WAKE_TEXT_MAX } from "./orchestratorWake";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
 import {
   checkOrchestratorMessage,
@@ -401,18 +403,6 @@ const ensureAgentThread = async (
   return agentThreadId;
 };
 
-/** What a turn runs on (orchestratorContext.load); null = thread gone. */
-export const loadSetup = async (
-  ctx: ActionCtx,
-  threadId: Id<"threads">,
-  agentKey: string | undefined
-): Promise<TurnSetup | null> =>
-  await ctx.runQuery(internal.orchestratorContext.load, {
-    threadId,
-    now: Date.now(),
-    agentKey,
-  });
-
 /** Posts one message from the orchestrator taking the turn. */
 type PostReply = (text: string) => Promise<void>;
 
@@ -547,8 +537,9 @@ const expandEvents = async <
       ? id
       : null;
   };
+  // Text shorter than the cut is already the whole message.
   const ids = events.flatMap((event) => {
-    const id = activityIdOf(event);
+    const id = event.text.length < WAKE_TEXT_MAX ? null : activityIdOf(event);
     return id ? [id] : [];
   });
   if (ids.length === 0) {
@@ -716,12 +707,13 @@ const buildTurnTools = async (
   ctx: ActionCtx,
   input: {
     bridge: McpBridgeOptions;
+    granted: Promise<TurnTools>;
     parked: boolean;
     requestedBy: string | undefined;
     scope: ToolScope;
   }
 ): Promise<{ mcp: { instructions: string }; tools: ToolSet }> => {
-  const { bridge, parked, requestedBy, scope } = input;
+  const { bridge, granted, parked, requestedBy, scope } = input;
   const planning = buildPlanningTools(ctx, {
     ...bridge,
     parked,
@@ -742,7 +734,7 @@ const buildTurnTools = async (
       ),
     };
   }
-  const mcp = await buildMcpTools(ctx, bridge);
+  const mcp = await buildMcpTools(ctx, bridge, granted);
   return {
     mcp,
     // Every tool, merge_pull_request included: a call refused twice with
@@ -798,7 +790,11 @@ const turnState = (
   })}`;
 };
 
-type TurnEvents = readonly (TurnEvent & { payload?: WakePayload })[];
+type TurnEvents = readonly (TurnEvent & {
+  /** Files came with the message. */
+  files: boolean;
+  payload?: WakePayload;
+})[];
 
 /**
  * The turn's opening prompt: long briefs and messages whole, not their event
@@ -812,13 +808,11 @@ const turnPrompt = async (
   options: { now: number; slug: string }
 ): Promise<string | ModelMessage[]> => {
   const expanded = await expandEvents(ctx, threadId, events);
-  return await withAttachments(
-    ctx,
-    threadId,
-    expanded,
-    formatEvents(expanded, options.now),
-    options.slug
-  );
+  const text = formatEvents(expanded, options.now);
+  if (!events.some((event) => event.files)) {
+    return text;
+  }
+  return await withAttachments(ctx, threadId, expanded, text, options.slug);
 };
 
 /**
@@ -835,12 +829,14 @@ export const runOrchestratorTurn = async (
     agentKey?: string;
     /** Already loading (`loadSetup`). */
     setup: Promise<TurnSetup | null>;
+    /** Already loading (`loadTurnTools`). */
+    granted: Promise<TurnTools>;
   }
 ): Promise<TurnResult> => {
-  const { agentKey, setup } = options;
+  const { agentKey, granted, setup } = options;
   const turn = newTurnState();
   try {
-    return await runTurn(ctx, { threadId, events, setup, turn });
+    return await runTurn(ctx, { threadId, events, granted, setup, turn });
   } catch (error) {
     console.error(
       `orchestrator turn${agentKey ? ` (@${agentKey})` : ""} failed outside the model: ${error instanceof Error ? error.message : String(error)}`
@@ -853,6 +849,7 @@ const runTurn = async (
   ctx: ActionCtx,
   args: {
     events: TurnEvents;
+    granted: Promise<TurnTools>;
     setup: Promise<TurnSetup | null>;
     threadId: Id<"threads">;
     turn: ToolScope["turn"];
@@ -973,7 +970,13 @@ const runTurn = async (
   firstPrompt.catch(() => undefined);
   const [agentThreadId, { mcp, tools }] = await Promise.all([
     ensureAgentThread(ctx, threadId, setup),
-    buildTurnTools(ctx, { scope, bridge, parked, requestedBy }),
+    buildTurnTools(ctx, {
+      scope,
+      bridge,
+      granted: args.granted,
+      parked,
+      requestedBy,
+    }),
   ]);
   const post = replyPoster(ctx, scope, parked);
   // [token cost] history is sanitized and size-bounded before it is sent;

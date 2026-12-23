@@ -123,39 +123,53 @@ const readStored = (userId: string): Entries => {
 
 const createMemory = (userId: string) => {
   let entries = readStored(userId);
-  const changed = new Set<string>();
+  /** Only the fields set here since the last write, so other tabs keep theirs. */
+  const changed = new Map<string, StoredMemory>();
   let timer: number | undefined;
+  /** Another tab wrote since `entries` was read. */
+  let stale = false;
+  const readMerged = (): Entries => {
+    const merged = readStored(userId);
+    for (const [id, patch] of changed) {
+      merged[id] = { ...merged[id], ...patch };
+    }
+    return merged;
+  };
+  const current = (): Entries => {
+    if (stale) {
+      stale = false;
+      entries = readMerged();
+    }
+    return entries;
+  };
   const flush = () => {
     window.clearTimeout(timer);
     timer = undefined;
     if (changed.size === 0) {
       return;
     }
-    // Another tab may have written other threads since.
-    const merged = readStored(userId);
-    for (const id of changed) {
-      const entry = entries[id];
-      if (entry) {
-        merged[id] = entry;
-      }
-    }
-    changed.clear();
-    entries = trimMemory(merged);
+    const merged = trimMemory(readMerged());
     try {
-      localStorage.setItem(storageKey(userId), JSON.stringify(entries));
+      localStorage.setItem(storageKey(userId), JSON.stringify(merged));
+      entries = merged;
+      stale = false;
+      changed.clear();
     } catch {
-      // Full or off: kept in memory.
+      // Full or off: kept in memory, the next change tries again.
     }
   };
   window.addEventListener("pagehide", flush);
+  window.addEventListener("storage", ({ key }) => {
+    // A null key: the whole storage was cleared.
+    stale ||= key === null || key === storageKey(userId);
+  });
   return {
-    get: (threadId: string): ThreadMemory => entries[threadId] ?? {},
+    get: (threadId: string): ThreadMemory => current()[threadId] ?? {},
     set: (threadId: string, patch: ThreadMemory) => {
-      entries = {
-        ...entries,
-        [threadId]: { ...entries[threadId], ...patch, usedAt: Date.now() },
-      };
-      changed.add(threadId);
+      const known = current();
+      const used = { ...patch, usedAt: Date.now() };
+      entries = { ...known, [threadId]: { ...known[threadId], ...used } };
+      changed.set(threadId, { ...changed.get(threadId), ...used });
       timer ??= window.setTimeout(flush, WRITE_DELAY_MS);
     },
   };

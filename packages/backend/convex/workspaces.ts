@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { action, internalMutation, mutation, query } from "./_generated/server";
-import { authComponent, ensureDefaultWorkspace } from "./auth";
+import { currentAuthUser } from "./authUser";
 import { deleteWorkspaceGithub } from "./githubCleanup";
 import {
   deleteMemberHarnesses,
@@ -146,7 +146,7 @@ export const requirePermission = async (
 ) => {
   const [current, user] = await Promise.all([
     requireActive(ctx),
-    authComponent.safeGetAuthUser(ctx),
+    currentAuthUser(ctx),
   ]);
   if (user?._id !== current.userId) {
     throw new ConvexError("Your session has expired. Sign in again.");
@@ -435,7 +435,7 @@ export const isSlugAvailable = query({
   args: { slug: v.string() },
   returns: v.boolean(),
   handler: async (ctx, { slug }) => {
-    const user = await authComponent.safeGetAuthUser(ctx);
+    const user = await currentAuthUser(ctx);
     if (!(user && isValidSlug(slug))) {
       return false;
     }
@@ -469,7 +469,7 @@ export const invitation = query({
     })
   ),
   handler: async (ctx, { invitationId }) => {
-    const user = await authComponent.safeGetAuthUser(ctx);
+    const user = await currentAuthUser(ctx);
     if (!user) {
       return null;
     }
@@ -572,10 +572,11 @@ export const ensureDefault = action({
   args: {},
   returns: v.union(v.string(), v.null()),
   handler: async (ctx) => {
-    const user = await authComponent.safeGetAuthUser(ctx);
+    const user = await currentAuthUser(ctx);
     if (!user) {
       return null;
     }
+    const { ensureDefaultWorkspace } = await import("./auth");
     return await ensureDefaultWorkspace(ctx, user._id);
   },
 });

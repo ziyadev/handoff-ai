@@ -135,6 +135,22 @@ export const sessionContext = query({
   },
 });
 
+/** The account behind an unexpired session (convex/authUser.ts). */
+export const sessionUser = query({
+  args: { sessionId: v.string(), userId: v.string() },
+  returns: v.union(v.null(), v.object({ _id: v.string(), email: v.string() })),
+  handler: async (ctx, { sessionId, userId }) => {
+    const id = ctx.db.normalizeId("session", sessionId);
+    const session = id ? await ctx.db.get(id) : null;
+    if (!session || session.expiresAt <= Date.now()) {
+      return null;
+    }
+    const accountId = ctx.db.normalizeId("user", userId);
+    const user = accountId ? await ctx.db.get(accountId) : null;
+    return user ? { _id: user._id as string, email: user.email } : null;
+  },
+});
+
 export const listUserOrganizations = query({
   args: { userId: v.string() },
   returns: v.array(

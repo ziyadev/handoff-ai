@@ -16,6 +16,7 @@ import {
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { deleteAccountSchema } from "#/lib/auth-schemas.ts";
+import { clearComposerDrafts } from "#/lib/composer-draft.ts";
 
 const selectConfirmEmail = (state: { values: { confirmEmail: string } }) =>
   state.values.confirmEmail;
@@ -56,6 +57,7 @@ export const DeleteAccountDialog = ({ email }: { email: string }) => {
         setFormError(authErrorMessage(error));
         return;
       }
+      clearComposerDrafts();
       // Full reload resets the Convex client (same as signOut()).
       window.location.assign("/sign-in");
     },

@@ -12,6 +12,7 @@ import {
   foldQuiet,
   nextDraftSlots,
   openingStart,
+  sameFaces,
   sentMessage,
   unseenCount,
 } from "../src/lib/timeline-rows";
@@ -298,6 +299,21 @@ describe("thread memory", () => {
     const place = { at: 0, id: "a", offset: 4, window: { before: [] } };
     expect(freshPlace({ place }, 1000)).toBe(place);
     expect(freshPlace({ place }, 2 * 86_400_000)).toBeUndefined();
+  });
+});
+
+describe("steady participants", () => {
+  const agent = { id: "lead", name: "Handoff", status: "idle" };
+  const people = (value: object) => new Map([["lead", value]]);
+
+  test("what an agent does changes nothing; who it is does", () => {
+    const before = people(agent);
+    expect(
+      sameFaces(before, people({ ...agent, live: {}, status: "working" }))
+    ).toBe(true);
+    expect(sameFaces(before, people({ ...agent, name: "Lead" }))).toBe(false);
+    expect(sameFaces(before, people({ ...agent, slug: "lead" }))).toBe(false);
+    expect(sameFaces(before, new Map())).toBe(false);
   });
 });
 

@@ -895,7 +895,7 @@ export const clipMarked = (text: string, max: number): string =>
 
 /**
  * An event's text with the message it quotes made whole again: the event row
- * keeps only its first characters (orchestratorWake TEXT_MAX), `body` is the
+ * keeps only its first characters (orchestratorWake WAKE_TEXT_MAX), `body` is the
  * full message (orchestratorContext.expandEvents). The prefix ("Dana: ",
  * `Dana opened HND-3 "Title": `) is kept; unchanged when the body can't be
  * found in it.

@@ -63,7 +63,8 @@ import { lastTypedAt } from "./threadPresence";
 // start work again (threadOps refuses delegate / message_worker / hand_off
 // while parked).
 
-const TEXT_MAX = 2000;
+/** An event keeps this much of its text; a longer message is read whole by the turn. */
+export const WAKE_TEXT_MAX = 2000;
 const THINKING = "Thinking";
 const WAITING_ON = "Waiting on ";
 const IDLE_STATE: OrchestratorState = { running: false, pendingWakes: 0 };
@@ -764,7 +765,7 @@ export const wakeOrchestrator = async (
     organizationId: owner.thread.organizationId,
     at: now,
     kind: input.kind,
-    text: input.text.slice(0, TEXT_MAX),
+    text: input.text.slice(0, WAKE_TEXT_MAX),
     payload: input.payload,
     ...(agentKey ? { agentKey } : {}),
   });
@@ -879,7 +880,7 @@ const queueEvent = async (
     organizationId: owner.thread.organizationId,
     at: Date.now(),
     kind: event.kind,
-    text: event.text.slice(0, TEXT_MAX),
+    text: event.text.slice(0, WAKE_TEXT_MAX),
     ...(agentKey ? { agentKey } : {}),
   });
 };

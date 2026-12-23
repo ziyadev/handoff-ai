@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { ConvexError } from "convex/values";
-import { MARKS } from "../convex/marks/stored";
+import { MARKS, markSpecValidator } from "../convex/marks/stored";
 import { validate } from "../convex/marks/validate";
 import { FakeDb } from "./fake-db";
 import { LIGHTHOUSE, OBSCENE } from "./fixtures/marks";
@@ -70,7 +70,11 @@ const generate = (variant = 0, avoid: unknown[] = []) =>
   });
 
 const realFetch = globalThis.fetch;
-const sent: { model: string; response_format: { type: string } }[] = [];
+const sent: {
+  messages: { content: string }[];
+  model: string;
+  response_format: { type: string };
+}[] = [];
 /** OpenRouter answering `answers` in turn. */
 const answering = (...answers: string[]) => {
   globalThis.fetch = ((_url: string, init: RequestInit) => {
@@ -204,6 +208,32 @@ describe("agentMarks.generate", () => {
     expect(validate(first.spec, MARKS).ok).toBe(true);
     const second = await generate(1, [first.spec]);
     expect(second.spec).not.toEqual(first.spec);
+  });
+
+  test("an answer with small shapes comes back without them", async () => {
+    const small = MARKS.find((mark) => mark.small)?.small;
+    expect(small).toBeDefined();
+    answering(JSON.stringify({ ...LIGHTHOUSE, small }));
+    const { from, spec } = await generate();
+    expect(from).toBe("model");
+    // Convex refuses to return a field that isn't in the validator.
+    const allowed = Object.keys(markSpecValidator.fields);
+    expect(allowed).toEqual(
+      expect.arrayContaining(Object.keys(spec as object))
+    );
+  });
+
+  test("earlier tries that aren't real marks never reach the prompt", async () => {
+    answering(JSON.stringify(LIGHTHOUSE));
+    const long = { ...LIGHTHOUSE, name: "LONGNAME".repeat(100_000) };
+    const empty = { ...LIGHTHOUSE, name: "NOPARTS", parts: [] };
+    const real = { ...LIGHTHOUSE, name: "Earlier try", verb: "beams" };
+    const { rounds } = await generate(1, [long, empty, real]);
+    expect(rounds).toBeGreaterThan(0);
+    const prompt = JSON.stringify(sent[0]?.messages);
+    expect(prompt).not.toContain("LONGNAME");
+    expect(prompt).not.toContain("NOPARTS");
+    expect(prompt).toContain("Earlier try beams");
   });
 
   test("an error or no key still gives a mark", async () => {

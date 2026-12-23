@@ -29,6 +29,7 @@ import {
   SPECIALIST_INSTRUCTIONS,
   turnStateMessage,
 } from "./orchestratorPrompt";
+import { loadTurnTools } from "./orchestratorSetup";
 import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
 import { ownsThread, threadReader } from "./threadAccess";
 
@@ -202,7 +203,11 @@ export const previewPrompt = internalAction({
       turn,
       report: () => undefined,
     };
-    const mcp = await buildMcpTools(ctx, bridge);
+    const mcp = await buildMcpTools(
+      ctx,
+      bridge,
+      loadTurnTools(ctx, threadId, setup?.specialistKey)
+    );
     const builtin = toolSizes({
       ...buildOrchestratorTools(ctx, {
         threadId,

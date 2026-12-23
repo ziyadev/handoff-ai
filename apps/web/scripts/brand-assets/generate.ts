@@ -3,7 +3,8 @@
  * og-image.png (1200x630), icon-192/512.png, icon-maskable-512.png,
  * apple-touch-icon.png, favicon.ico (16/32/48) and favicon.svg.
  *
- * Run from apps/web:  bun run brand-assets
+ * Run from apps/web:  bun run brand-assets      (or `bun run brand-assets og`
+ * for og-image.png alone, which needs no ImageMagick)
  * Needs a Chromium on PATH (or $CHROMIUM_BIN) and ImageMagick (`magick`).
  * The output is committed; rerun only when the brand or the OG copy changes.
  * Palette: DESIGN.md cool Handoff neutrals (tile #0d0f15, mark #ffffff).
@@ -14,7 +15,13 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { libraryMark } from "@handoff/backend/convex/marks/stored";
+import type { MarkSpec } from "@handoff/backend/convex/marks/types";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AgentMark } from "../../src/components/avatars/agent-mark.tsx";
 import { LOGO_MARK_PATH } from "../../src/components/brand/logo.tsx";
+import { LEAD_MARK } from "../../src/lib/agent-marks.ts";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = resolve(SCRIPT_DIR, "../..");
@@ -84,9 +91,17 @@ const faviconSvg = `<svg
 </svg>
 `;
 
+const OG_MARK_PX = 34;
+
+const ogMark = (spec: MarkSpec, state: "idle" | "working"): string =>
+  renderToStaticMarkup(
+    createElement(AgentMark, { size: OG_MARK_PX, spec, state })
+  );
+
 const main = (): void => {
   const browser = findBrowser();
-  if (!which("magick")) {
+  const ogOnly = process.argv.includes("og");
+  if (!(ogOnly || which("magick"))) {
     fail("ImageMagick `magick` not found on PATH.");
   }
   const tmp = mkdtempSync(join(tmpdir(), "handoff-brand-"));
@@ -123,6 +138,8 @@ const main = (): void => {
   const template = readFileSync(join(SCRIPT_DIR, "og-image.html"), "utf8");
   const ogHtml = template
     .replaceAll("{{LOGO_MARK_PATH}}", LOGO_MARK_PATH)
+    .replaceAll("{{LEAD_MARK}}", ogMark(LEAD_MARK, "idle"))
+    .replaceAll("{{FIXER_MARK}}", ogMark(libraryMark("fixer"), "working"))
     .replaceAll(
       "{{GEIST_URL}}",
       pathToFileURL(join(FONT_DIR, "geist/files/geist-latin-wght-normal.woff2"))
@@ -135,6 +152,10 @@ const main = (): void => {
       ).href
     );
   shoot(ogHtml, "og", 1200, 630, join(PUBLIC_DIR, "og-image.png"));
+  if (ogOnly) {
+    console.log("brand-assets: og-image.png done");
+    return;
+  }
 
   const icons: [string, number, boolean][] = [
     ["icon-512.png", 512, true],

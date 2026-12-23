@@ -319,3 +319,41 @@ export const openingStart = (
   }
   return Math.max(0, start);
 };
+
+/** What changes while an agent works, and no entry of the timeline shows. */
+const LIVE_FIELDS: ReadonlySet<string> = new Set([
+  "activity",
+  "activityElapsed",
+  "activityStartedAt",
+  "cost",
+  "lastActive",
+  "live",
+  "status",
+]);
+
+const sameFace = (a: object, b: object): boolean => {
+  const before = Object.entries(a).filter(([key]) => !LIVE_FIELDS.has(key));
+  const after = new Map(
+    Object.entries(b).filter(([key]) => !LIVE_FIELDS.has(key))
+  );
+  return (
+    before.length === after.size &&
+    before.every(
+      ([key, value]) => after.has(key) && Object.is(after.get(key), value)
+    )
+  );
+};
+
+/** Whether two participant maps hold the same people and agents, whatever they do now. */
+export const sameFaces = (
+  a: ReadonlyMap<string, object>,
+  b: ReadonlyMap<string, object>
+): boolean =>
+  a.size === b.size &&
+  [...a].every(([id, participant]) => {
+    const other = b.get(id);
+    return (
+      other !== undefined &&
+      (other === participant || sameFace(participant, other))
+    );
+  });

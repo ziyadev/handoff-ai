@@ -46,13 +46,16 @@ const readMark = (text: string, name: string): unknown => {
     .slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   try {
     const raw: unknown = JSON.parse(json);
-    return typeof raw === "object" && raw !== null
-      ? {
-          ...raw,
-          id: markSlug(name),
-          name: name.trim().slice(0, TEXT_MAX.name) || "Agent",
-        }
-      : null;
+    if (typeof raw !== "object" || raw === null) {
+      return null;
+    }
+    // Library only: a stored spec has no hand-drawn small shapes (stored.ts).
+    const { small: _small, ...mark } = raw as Record<string, unknown>;
+    return {
+      ...mark,
+      id: markSlug(name),
+      name: name.trim().slice(0, TEXT_MAX.name) || "Agent",
+    };
   } catch {
     return null;
   }

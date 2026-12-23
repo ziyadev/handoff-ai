@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { action, env, internalMutation } from "./_generated/server";
 import type { MarkModel } from "./marks/generate";
 import { generateMark } from "./marks/generate";
+import { checkSchema } from "./marks/schema";
 import type { StoredMarkSpec } from "./marks/stored";
 import { MARKS, markSpecValidator } from "./marks/stored";
 import type { MarkSpec } from "./marks/types";
@@ -147,6 +148,10 @@ export const generate = action({
     const begun: Begun = await ctx.runMutation(internal.agentMarks.begin, {});
     const apiKey = env.OPENROUTER_API_KEY;
     const meter: Meter = { costUsd: 0 };
+    // From the client and quoted in the prompt: only well-formed, short ones.
+    const earlier = avoid
+      .slice(-MAX_AVOID)
+      .filter((spec) => checkSchema(spec).length === 0);
     const { from, mark, rounds } = await generateMark(
       {
         name: name.trim().slice(0, NAME_MAX) || "Agent",
@@ -154,7 +159,7 @@ export const generate = action({
         taken: [
           ...MARKS,
           ...(begun.taken as MarkSpec[]),
-          ...(avoid.slice(-MAX_AVOID) as MarkSpec[]),
+          ...(earlier as MarkSpec[]),
         ],
         variant: Math.min(MAX_VARIANT, Math.max(0, Math.floor(variant) || 0)),
       },

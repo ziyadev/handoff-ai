@@ -145,6 +145,11 @@ export const useStickToBottom = <
       lastTop.current = position;
       let last = performance.now();
       const step = (now: number) => {
+        // Entries added above moved everything down, the view with it.
+        const shifted = node.scrollTop;
+        if (shifted > position + SETTLED_PX) {
+          position = shifted;
+        }
         position = followStep(position, lastEnd.current, now - last);
         last = now;
         lastTop.current = position;
@@ -256,7 +261,8 @@ export const useStickToBottom = <
         setIsAtBottom(gapOf(node) <= NEAR_BOTTOM_PX);
         return;
       }
-      if (performance.now() - readyAt.current < LOADING_MS) {
+      const settled = end - node.scrollTop <= SETTLED_PX;
+      if (settled || performance.now() - readyAt.current < LOADING_MS) {
         jumpInstantly(node);
         return;
       }

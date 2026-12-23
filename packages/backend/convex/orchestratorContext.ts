@@ -27,6 +27,7 @@ import {
   formatActivity,
   TIMELINE_TAIL,
 } from "./orchestratorPrompt";
+import { isPausedTurn } from "./orchestratorSetup";
 import { recordWait } from "./orchestratorWake";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import type { TeamMember } from "./teamWorkload";
@@ -538,32 +539,6 @@ const originalAskOf = async (
   return signal
     ? clipMarked(formatActivity(signal, []), ORIGINAL_ASK_MAX)
     : undefined;
-};
-
-const isPausedTurn = (
-  self: Doc<"orchestrators"> | null,
-  agent: Doc<"threadAgents"> | null
-): boolean => self?.status === "paused" || agent?.status === "paused";
-
-/** `TurnSetup.orchestratorPaused`, read on its own (orchestratorRuntime). */
-export const turnPaused = async (
-  ctx: QueryCtx,
-  thread: Doc<"threads">,
-  agentKey: string | undefined
-): Promise<boolean> => {
-  const agent = agentKey
-    ? await ctx.db
-        .query("threadAgents")
-        .withIndex("by_threadId_and_key", (q) =>
-          q.eq("threadId", thread._id).eq("key", agentKey)
-        )
-        .unique()
-    : null;
-  const self = await ctx.db.get(
-    "orchestrators",
-    agent?.orchestratorId ?? thread.leadOrchestratorId
-  );
-  return isPausedTurn(self, agent);
 };
 
 /**

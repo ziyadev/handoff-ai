@@ -13,6 +13,7 @@ import { Button } from "#/components/ui/button.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { saveComposerDraft } from "#/lib/composer-draft.ts";
 import type { Repository } from "#/lib/repositories.ts";
+import { useViewer } from "#/lib/viewer.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 /** Picker value for "let Handoff pick a repository". */
@@ -66,7 +67,11 @@ export const RepositoryChip = ({
   value,
 }: RepositoryChipProps) => {
   const canConnect = useCan("integration:manage");
-  const keepText = useCallback(() => saveComposerDraft(text), [text]);
+  const { id: userId } = useViewer();
+  const keepText = useCallback(
+    () => saveComposerDraft(userId, text),
+    [text, userId]
+  );
   const { connect, dialog, pending } = useConnectGithub({
     beforeLeave: keepText,
   });
@@ -149,7 +154,11 @@ export const ConnectRepositoryNote = ({
   text,
 }: ConnectRepositoryNoteProps) => {
   const canConnect = useCan("integration:manage");
-  const keepText = useCallback(() => saveComposerDraft(text), [text]);
+  const { id: userId } = useViewer();
+  const keepText = useCallback(
+    () => saveComposerDraft(userId, text),
+    [text, userId]
+  );
   const { connect, dialog, pending } = useConnectGithub({
     beforeLeave: keepText,
     installed,

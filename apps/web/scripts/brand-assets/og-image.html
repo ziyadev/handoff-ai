@@ -31,7 +31,7 @@
       font-optical-sizing: auto;
       font-feature-settings: "cv11";
       -webkit-font-smoothing: antialiased;
-      color: #0d0f15;
+      color: #1d1c1a;
     }
     .lockup {
       position: absolute;
@@ -46,7 +46,7 @@
       place-items: center;
       width: 44px;
       height: 44px;
-      background: #0d0f15;
+      background: #1d1c1a;
       border-radius: 28%;
     }
     .wordmark {
@@ -71,7 +71,7 @@
       width: 540px;
       font-size: 26px;
       line-height: 1.4;
-      color: #494d55;
+      color: #57544e;
     }
     .runs {
       position: absolute;
@@ -80,7 +80,7 @@
       display: flex;
       gap: 14px;
       align-items: baseline;
-      color: #656971;
+      color: #6f6b64;
     }
     .runs b {
       font-size: 15px;
@@ -98,8 +98,8 @@
       width: 508px;
       height: 700px;
       padding: 18px 16px;
-      background: #f5f7f9;
-      border: 1px solid #e9ebee;
+      background: #f6f5f1;
+      border: 1px solid #eceae5;
       border-radius: 20px;
     }
     .head {
@@ -113,7 +113,7 @@
     .head i {
       font-style: normal;
       font-weight: 500;
-      color: #656971;
+      color: #6f6b64;
     }
     .card {
       padding: 18px 20px;
@@ -121,8 +121,8 @@
       background: #fff;
       border-radius: 12px;
       box-shadow:
-        0 0 0 1px #dbdee2,
-        0 1px 2px rgba(13, 15, 21, 0.06);
+        0 0 0 1px #dedbd4,
+        0 1px 2px rgba(29, 28, 26, 0.06);
     }
     .row {
       display: flex;
@@ -135,7 +135,7 @@
       align-items: center;
       font-size: 17px;
       font-weight: 500;
-      color: #494d55;
+      color: #57544e;
     }
     .dot {
       width: 6px;
@@ -147,8 +147,8 @@
       padding: 2px 9px;
       font-size: 15px;
       font-weight: 500;
-      color: #494d55;
-      border: 1px solid #dbdee2;
+      color: #57544e;
+      border: 1px solid #dedbd4;
       border-radius: 6px;
     }
     .title {
@@ -163,12 +163,12 @@
       align-items: center;
       margin-bottom: 16px;
       font-size: 16px;
-      color: #494d55;
+      color: #57544e;
     }
     .track {
       height: 4px;
       overflow: hidden;
-      background: #e5e8eb;
+      background: #e8e5de;
       border-radius: 2px;
     }
     .track b {
@@ -184,12 +184,12 @@
       gap: 12px;
       align-items: center;
       font-size: 16px;
-      color: #494d55;
+      color: #57544e;
     }
     .key {
       font-family: "Geist Mono", monospace;
       font-size: 15px;
-      color: #656971;
+      color: #6f6b64;
     }
     .cost .track {
       width: 56px;
@@ -200,16 +200,12 @@
       align-items: center;
     }
     .av {
+      --mark-ink: #1d1c1a;
+      --mark-accent: #e2401f;
+
       display: flex;
-      gap: 6px;
+      gap: 10px;
       margin-left: auto;
-    }
-    .av span {
-      display: grid;
-      place-items: center;
-      width: 26px;
-      height: 26px;
-      border-radius: 7px;
     }
     </style>
   </head>
@@ -263,7 +259,7 @@
           <svg
             fill="none"
             height="16"
-            stroke="#656971"
+            stroke="#6f6b64"
             stroke-linecap="round"
             stroke-width="1.5"
             viewBox="0 0 16 16"
@@ -279,7 +275,7 @@
           <span class="key">HND-244</span>
           <svg height="16" viewBox="0 0 16 16" width="16">
             <title>Urgent</title>
-            <rect fill="#ba3630" height="14" rx="4" width="14" x="1" y="1" />
+            <rect fill="#b3123f" height="14" rx="4" width="14" x="1" y="1" />
             <rect
               fill="#fff"
               height="5.2"
@@ -294,40 +290,7 @@
             $1.84 · 36% of $5.00
             <div class="track"><b style="width:36%"></b></div>
           </div>
-          <div class="av">
-            <span style="background:#0d0f15"
-              ><svg
-                fill="none"
-                height="19"
-                stroke="#fff"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="3.2"
-                viewBox="0 0 24 24"
-                width="19"
-              >
-                <title>Handoff mark</title>
-                <path d="{{LOGO_MARK_PATH}}" />
-              </svg></span
-            >
-            <span style="background:#f6ecd5"
-              ><svg
-                fill="none"
-                height="16"
-                stroke="#9c6400"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2.2"
-                viewBox="0 0 24 24"
-                width="16"
-              >
-                <title>Wrench</title>
-                <path
-                  d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.1-3.1a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"
-                />
-              </svg></span
-            >
-          </div>
+          <div class="av">{{LEAD_MARK}}{{FIXER_MARK}}</div>
         </div>
       </div>
 
@@ -337,9 +300,9 @@
           <span class="key">HND-241</span>
           <svg height="16" viewBox="0 0 16 16" width="16">
             <title>Priority</title>
-            <rect fill="#494d55" height="5" rx="1" width="3" x="2" y="9" />
-            <rect fill="#494d55" height="8" rx="1" width="3" x="6.5" y="6" />
-            <rect fill="#c3c8cc" height="12" rx="1" width="3" x="11" y="2" />
+            <rect fill="#57544e" height="5" rx="1" width="3" x="2" y="9" />
+            <rect fill="#57544e" height="8" rx="1" width="3" x="6.5" y="6" />
+            <rect fill="#c9c5bc" height="12" rx="1" width="3" x="11" y="2" />
           </svg>
           <span>$0.96</span>
         </div>

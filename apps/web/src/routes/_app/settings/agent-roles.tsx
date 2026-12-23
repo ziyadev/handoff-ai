@@ -110,7 +110,7 @@ const TeamGroup = ({
     <section aria-labelledby={headingId} className="mb-7 last:mb-0">
       <div className="group mb-2.5 flex items-center gap-2">
         <TeamAvatar orchestrator={orchestrator} size={18} />
-        <h2 className="text-sm font-semibold" id={headingId}>
+        <h2 className="text-sm font-semibold whitespace-nowrap" id={headingId}>
           {orchestrator.name}'s team
         </h2>
         <span className="text-fg-3 text-xs tabular-nums">{roles.length}</span>
@@ -124,11 +124,11 @@ const TeamGroup = ({
           </span>
         ) : null}
         {orchestrator.isLead ? (
-          <span className="text-fg-3 text-xs max-sm:hidden">
+          <span className="text-fg-3 truncate text-xs max-sm:hidden">
             · Lead, on every thread
           </span>
         ) : null}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           {canManage ? (
             <Button
               asChild

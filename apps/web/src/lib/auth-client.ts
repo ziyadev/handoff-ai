@@ -2,6 +2,7 @@ import { convexClient } from "@convex-dev/better-auth/client/plugins";
 import { ac, roles } from "@handoff/backend/convex/permissions";
 import { organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
+import { clearComposerDrafts } from "#/lib/composer-draft.ts";
 
 // Same-origin client: requests go to /api/auth/* on the web app, which proxies
 // them to Convex (routes/api/auth/$.ts). No crossDomain plugin with Start.
@@ -24,6 +25,7 @@ export const signOut = async (redirectTo = "/sign-in") => {
   await authClient.signOut({
     fetchOptions: {
       onSuccess: () => {
+        clearComposerDrafts();
         window.location.assign(redirectTo);
       },
     },
