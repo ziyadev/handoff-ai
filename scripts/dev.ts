@@ -3,7 +3,9 @@
  *
  *   convex  packages/backend  `convex dev` on the local deployment (:3210 / :3211)
  *   web     apps/web          `vite dev` (:4000)
- *   worker  packages/runtime  `alchemy dev` harness Worker (:1337, containers in Docker)
+ *   worker  packages/runtime  local harness runtime (:1337; runs harness CLIs on this
+ *           machine, serves the /llm gateway; `--cloudflare`: `alchemy dev`,
+ *           containers in Docker)
  *
  * Output is prefixed per process. Ctrl-C (or SIGTERM) stops all three; if one
  * of them exits on its own, the others are stopped too. `convex dev` is
@@ -15,8 +17,9 @@
  * the Convex HTTP actions (:3211) and sets SIGNALS_PUBLIC_URL and
  * MCP_PUBLIC_URL on the local deployment, so vendors (PostHog, Vercel,
  * Linear, GitHub, ...) can deliver signals and external MCP clients can reach
- * /mcp; both are removed again on exit. Needs `cloudflared` on PATH. (Worker
- * containers reach /mcp without a tunnel: http://host.docker.internal:3211.)
+ * /mcp; both are removed again on exit. Needs `cloudflared` on PATH. (Workers
+ * reach /mcp without a tunnel: http://127.0.0.1:3211 with the local runtime,
+ * http://host.docker.internal:3211 from `--cloudflare` containers.)
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
@@ -34,7 +37,7 @@ const PORTS = [
   { port: 4000, owner: "web (vite)" },
   { port: 3210, owner: "local Convex backend" },
   { port: 3211, owner: "local Convex HTTP actions" },
-  { port: 1337, owner: "harness Worker (alchemy dev)" },
+  { port: 1337, owner: "harness runtime" },
 ] as const;
 
 /** A `convex dev` that exits within this window counts as a startup crash. */
@@ -53,6 +56,12 @@ const BACKEND_WAIT_ATTEMPTS = 40;
 const ENV_SET_RETRY_MS = 3000;
 const ENV_REMOVE_TIMEOUT_MS = 8000;
 const useTunnel = process.argv.slice(2).includes("--tunnel");
+const useCloudflare = process.argv.slice(2).includes("--cloudflare");
+/** Deployment env for the local runtime (workers on this machine). */
+const LOCAL_RUNTIME_ENV = {
+  HANDOFF_MCP_INTERNAL_URL: CONVEX_SITE_ORIGIN,
+  LLM_GATEWAY_URL: "http://127.0.0.1:1337/llm/v1",
+} as const;
 
 interface ProcessSpec {
   args: string[];
@@ -88,7 +97,9 @@ const SPECS: ProcessSpec[] = [
     name: "worker",
     color: "\u001B[33m",
     cwd: join(ROOT, "packages/runtime"),
-    args: ["run", "dev"],
+    args: useCloudflare
+      ? ["run", "dev"]
+      : ["--env-file=.env", "src/local/main.ts"],
   },
 ];
 
@@ -139,6 +150,28 @@ const setPublicUrl = async (url: string): Promise<void> => {
   say(
     `Couldn't set ${TUNNEL_ENV_VARS.join(" / ")} on the local deployment (convex env set failed).`
   );
+};
+
+/** Points the deployment at the local runtime (or back at containers). */
+const setRuntimeEnv = async (): Promise<void> => {
+  for (let attempt = 1; attempt <= BACKEND_WAIT_ATTEMPTS; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling
+    if (shuttingDown || (await portInUse(3210, "127.0.0.1"))) {
+      break;
+    }
+    await sleep(ENV_SET_RETRY_MS);
+  }
+  for (const [name, value] of Object.entries(LOCAL_RUNTIME_ENV)) {
+    const ok = useCloudflare
+      ? spawnSync("bunx", ["convex", "env", "remove", name], {
+          cwd: backendDir,
+          stdio: "ignore",
+        }).status === 0
+      : setEnv(name, value);
+    if (!ok) {
+      say(`Couldn't update ${name} on the local deployment.`);
+    }
+  }
 };
 
 /** Drops the tunnel URL so a stale one doesn't outlive the tunnel. */
@@ -228,7 +261,10 @@ const preflight = async (): Promise<void> => {
       "--tunnel needs cloudflared on PATH (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)."
     );
   }
-  if (spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0) {
+  if (
+    useCloudflare &&
+    spawnSync("docker", ["info"], { stdio: "ignore" }).status !== 0
+  ) {
     fail(
       "Docker isn't reachable (`docker info` failed). Start the Docker daemon: the harness Worker runs its containers there."
     );
@@ -364,6 +400,7 @@ process.on("SIGHUP", () => shutdown(0));
 for (const spec of SPECS) {
   start(spec);
 }
+setRuntimeEnv().catch(() => undefined);
 say(
   `Web http://localhost:4000 | Convex http://127.0.0.1:3210 (site :3211) | Worker http://localhost:1337${useTunnel ? " | tunnel: waiting for URL" : ""} | Ctrl-C stops all`
 );
