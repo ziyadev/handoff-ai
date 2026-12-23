@@ -28,7 +28,10 @@ export interface MarkSource {
 
 /** What an agent does, read from its name: first match wins. */
 const JOB_MARKS: readonly (readonly [RegExp, MarkId])[] = [
-  [/secur|vuln|guard|complian|secret|credential|leak|pentest/u, "security"],
+  [
+    /secur|appsec|infosec|vuln|guard|complian|secret|credential|leak|pentest/u,
+    "security",
+  ],
   [/triag|\bsort|intake/u, "triage"],
   [/research|explor|scout/u, "research"],
   [/investigat|diagnos|debug|\bscan/u, "investigator"],
@@ -154,6 +157,10 @@ export const markStateOf = (
   const { activity, live, status } = agent;
   if (status === "needs-you") {
     return "question";
+  }
+  // The lead rests as "done" while the agents it handed work to still run.
+  if (status === "done" && WAITING.test(activity ?? "")) {
+    return "waiting";
   }
   if (status !== "working") {
     return status;

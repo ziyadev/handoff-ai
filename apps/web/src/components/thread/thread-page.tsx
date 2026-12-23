@@ -24,10 +24,7 @@ import {
 } from "#/components/thread/agents-panel.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { TypingRows } from "#/components/thread/live-activity.tsx";
-import {
-  OlderEntries,
-  useKeepPlace,
-} from "#/components/thread/older-entries.tsx";
+import { OlderEntries } from "#/components/thread/older-entries.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import { PendingApprovalBar } from "#/components/thread/pending-approval-bar.tsx";
 import type { ThreadComposerHandle } from "#/components/thread/thread-composer.tsx";
@@ -48,7 +45,10 @@ import {
 import { useAskedAgents } from "#/components/thread/use-asked-agents.ts";
 import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { useOffscreenCards } from "#/components/thread/use-offscreen-cards.ts";
-import { useOpeningRows } from "#/components/thread/use-opening-rows.ts";
+import {
+  useOpeningEntry,
+  useSettled,
+} from "#/components/thread/use-opening-rows.ts";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
 import {
   useReadingPlace,
@@ -339,12 +339,8 @@ export const ThreadPage = ({
     window: timelineWindow,
   });
   const { clearNew } = place;
-  const { rows, settled } = useOpeningRows({
-    activities,
-    ready,
-    threadId,
-    viewerId,
-  });
+  const settled = useSettled(ready);
+  const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const scroll = useStickToBottom({
     // Older pages above aren't news.
     itemCount: state.activities.length - state.olderCount,
@@ -374,7 +370,6 @@ export const ThreadPage = ({
     },
     [scrollRef]
   );
-  useKeepPlace(scrollEl, rows[0]?.id);
   useRememberPlace({
     activities,
     isAtBottom: scroll.isAtBottom,
@@ -396,7 +391,7 @@ export const ThreadPage = ({
     () => state.pendingApprovals.map((approval) => approval.id),
     [state.pendingApprovals]
   );
-  const offscreen = useOffscreenCards(scrollEl, pendingIds, rows);
+  const offscreen = useOffscreenCards(scrollEl, pendingIds, activities);
   const pinnedApprovals = state.pendingApprovals.filter((approval) =>
     offscreen.has(approval.id)
   );
@@ -727,20 +722,24 @@ export const ThreadPage = ({
                 className="max-nav:px-4 mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-end px-6 pt-3 pb-4"
                 ref={scroll.contentRef}
               >
-                {settled && state.hasOlder ? (
-                  <OlderEntries
-                    loading={state.loadingOlder}
-                    onLoad={state.loadOlder}
-                    scroller={scrollEl}
-                  />
-                ) : null}
                 <ThreadTimeline
-                  activities={rows}
+                  activities={activities}
                   byId={state.byId}
                   newId={place.newId}
+                  older={
+                    state.hasOlder ? (
+                      <OlderEntries
+                        loading={state.loadingOlder}
+                        onLoad={state.loadOlder}
+                        scroller={scrollEl}
+                      />
+                    ) : null
+                  }
                   onOpenSession={onOpenSession}
+                  openId={openId}
                   plan={{ anchorId: planAnchorId, card: planCard }}
                   runsFor={state.runsFor}
+                  scroller={scrollEl}
                   threadId={state.threadId}
                 />
                 {state.timelinePending ? (

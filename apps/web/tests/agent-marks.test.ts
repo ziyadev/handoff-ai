@@ -60,6 +60,12 @@ describe("which state a mark shows", () => {
     expect(markStateOf({ status: "paused" })).toBe("paused");
   });
 
+  test("the lead waits while its workers run", () => {
+    expect(markStateOf({ status: "done", activity: "Waiting on @fixer" })).toBe(
+      "waiting"
+    );
+  });
+
   test("a working agent shows its step", () => {
     const status = "working";
     expect(markStateOf({ status, activity: "Editing auth.ts" })).toBe(

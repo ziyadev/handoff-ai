@@ -16,8 +16,9 @@ export const useOffscreenCards = (
   rendered: unknown
 ): ReadonlySet<string> => {
   const [seen, setSeen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [found, setFound] = useState(0);
   const key = ids.join(",");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `rendered` stands for the entries in the DOM
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rendered` and `found` stand for the entries in the DOM
   useEffect(() => {
     if (!(root && key)) {
       return;
@@ -36,10 +37,21 @@ export const useOffscreenCards = (
           ? current
           : new Map([...current, ...changes])
       );
-    const found = new Set(nodes.values());
-    const missing = wanted.filter((id) => !found.has(id));
+    const present = new Set(nodes.values());
+    const missing = wanted.filter((id) => !present.has(id));
     if (missing.length > 0) {
       update(missing.map((id) => [id, false]));
+    }
+    // Rows above are added after the first paint: look again once a missing
+    // card is among them.
+    const list = missing.length > 0 ? root.querySelector("ol") : null;
+    const arrivals = new MutationObserver(() => {
+      if (missing.some((id) => entryNode(root, id))) {
+        setFound((count) => count + 1);
+      }
+    });
+    if (list) {
+      arrivals.observe(list, { childList: true });
     }
     const observer = new IntersectionObserver(
       (entries) =>
@@ -54,8 +66,11 @@ export const useOffscreenCards = (
     for (const node of nodes.keys()) {
       observer.observe(node);
     }
-    return () => observer.disconnect();
-  }, [key, rendered, root]);
+    return () => {
+      observer.disconnect();
+      arrivals.disconnect();
+    };
+  }, [found, key, rendered, root]);
   return useMemo(() => {
     const away = key.split(",").filter((id) => id && seen.get(id) === false);
     return away.length > 0 ? new Set(away) : NONE;

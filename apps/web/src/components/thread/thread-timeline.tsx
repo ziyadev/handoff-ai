@@ -31,6 +31,7 @@ import { ApprovalCard } from "#/components/thread/approval-card.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
+import { useKeepPlace } from "#/components/thread/older-entries.tsx";
 import {
   DelegationText,
   QuietLine,
@@ -47,6 +48,7 @@ import { Authored, MessageRow } from "#/components/thread/timeline-message.tsx";
 import type { RunsFor } from "#/components/thread/timeline-runs.ts";
 import { timelineRuns } from "#/components/thread/timeline-runs.ts";
 import { useWritingAgents } from "#/components/thread/use-live-agents.ts";
+import { useRowsAbove } from "#/components/thread/use-opening-rows.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -604,6 +606,12 @@ const timelineRows = (
   return rows;
 };
 
+const firstEntry = (row: TimelineRowData | undefined) =>
+  (row?.item ?? row?.run?.[0])?.id;
+
+const holdsEntry = ({ item, run }: TimelineRowData, id: string) =>
+  item?.id === id || (run?.some((entry) => entry.id === id) ?? false);
+
 const sameItems = (a: readonly QuietActivity[], b: readonly QuietActivity[]) =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
@@ -644,18 +652,26 @@ const NewLine = () => (
 export const ThreadTimeline = ({
   activities,
   newId,
+  older,
+  openId,
   plan,
   runsFor,
+  scroller,
   threadId,
   ...actions
 }: TimelineActions & {
   activities: Activity[];
   /** The first entry the reader hasn't seen: a line marks it. */
   newId?: string;
+  /** Loads what comes before; shown once every loaded entry is. */
+  older?: ReactNode;
+  /** The entry the first paint starts at (use-opening-rows.ts). */
+  openId: string | undefined;
   /** The live plan card, rendered in place of the `anchorId` plan-started event. */
   plan?: { anchorId: string | undefined; card: ReactNode };
   /** A worker's runs, oldest first (the timeline's run labels and blocked cards). */
   runsFor: RunsFor;
+  scroller: HTMLElement | null;
   /** Loads the messages' attachments (message-attachments.tsx). */
   threadId?: Id<"threads">;
 }) => {
@@ -677,12 +693,19 @@ export const ThreadTimeline = ({
       ),
     [activities, newId, planId, runs, slots]
   );
+  const start = useRowsAbove(
+    openId,
+    (id) => rows.findIndex((row) => holdsEntry(row, id)),
+    (index) => firstEntry(rows[index])
+  );
+  useKeepPlace(scroller, firstEntry(rows[start]));
   const [entrances] = useState(createEntrances);
   const entered = entrances(rows.map((row) => row.key));
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
+      {start === 0 && openId !== undefined ? older : null}
       <ol aria-label="Thread activity" className="flex flex-col">
-        {rows.map(({ continued, item, key, run, slot }) => (
+        {rows.slice(start).map(({ continued, item, key, run, slot }) => (
           <li
             className={cn(
               "timeline-row rounded-lg",

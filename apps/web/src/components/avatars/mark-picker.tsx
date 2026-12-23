@@ -6,7 +6,7 @@ import {
   specOf,
 } from "@handoff/backend/convex/marks/stored";
 import type { MarkSpec } from "@handoff/backend/convex/marks/types";
-import { SparklesIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, SparklesIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -102,7 +102,7 @@ const MarkStage = ({
   const { hold, state } = useTour();
   const shown = heldState ?? state;
   return (
-    <div className="bg-surface-2 overflow-hidden rounded-xl border">
+    <div className="bg-surface-2 relative overflow-hidden rounded-xl border">
       <div className="flex items-center gap-5 p-5">
         <AgentMark size={STAGE_SIZE} spec={spec} state={shown} />
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
@@ -251,7 +251,7 @@ const Generated = ({
     key={result.key}
     spec={result.spec as MarkSpec}
   >
-    <p className="text-md font-semibold">
+    <p className="text-md pr-6 font-semibold">
       {isDrawing ? "Drawing another one…" : result.spec.name}
     </p>
     <p className="text-fg-2 text-sm">
@@ -261,7 +261,7 @@ const Generated = ({
     </p>
     <div className="mt-1 flex flex-wrap gap-2">
       <Button disabled={isDrawing} onClick={onAccept} type="button">
-        Use this one
+        Use it
       </Button>
       <Button
         disabled={isDrawing}
@@ -271,10 +271,17 @@ const Generated = ({
       >
         Try again
       </Button>
-      <Button onClick={onDiscard} type="button" variant="ghost">
-        Cancel
-      </Button>
     </div>
+    <Button
+      aria-label="Discard"
+      className="absolute top-1.5 right-1.5"
+      onClick={onDiscard}
+      size="icon"
+      type="button"
+      variant="ghost"
+    >
+      <Icon icon={Cancel01Icon} />
+    </Button>
   </MarkStage>
 );
 

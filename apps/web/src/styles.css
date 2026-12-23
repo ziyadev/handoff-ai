@@ -1554,12 +1554,8 @@
   animation: stream-word 180ms ease-out;
 }
 
-/* Timeline entries out of sight are neither laid out nor painted; the browser
-   remembers their height once seen. Only where scroll anchoring keeps the
-   view still while an estimate is corrected. */
-@supports (overflow-anchor: auto) {
-  .timeline-row {
-    contain-intrinsic-size: auto 72px;
-    content-visibility: auto;
-  }
+/* A change inside one timeline entry lays out that entry alone. Not
+   `content-visibility`: laying entries out as they scroll in costs frames. */
+.timeline-row {
+  contain: layout style;
 }

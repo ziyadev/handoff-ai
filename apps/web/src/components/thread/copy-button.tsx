@@ -9,6 +9,8 @@ const COPIED_MS = 1500;
 /**
  * Quiet copy control for text in the thread. It shows while its `group/copy`
  * is hovered or focused, and always where there is no hover (touch).
+ * No fade, and `isolate`: rows pass under a resting pointer while the thread
+ * scrolls, and showing the button must not cost a layer or a layout.
  */
 export const CopyButton = ({
   className,
@@ -38,7 +40,7 @@ export const CopyButton = ({
     <button
       aria-label={copied ? "Copied" : label}
       className={cn(
-        "text-fg-3 hover:text-foreground bg-background grid size-6 place-items-center rounded-md border opacity-0 transition-[opacity,color] duration-140 outline-none group-hover/copy:opacity-100 focus-visible:opacity-100 focus-visible:shadow-[0_0_0_2px_var(--ring)] [@media(hover:none)]:opacity-100",
+        "text-fg-3 hover:text-foreground bg-background isolate grid size-6 place-items-center rounded-md border opacity-0 outline-none group-hover/copy:opacity-100 focus-visible:opacity-100 focus-visible:shadow-[0_0_0_2px_var(--ring)] [@media(hover:none)]:opacity-100",
         copied && "opacity-100",
         className
       )}

@@ -4,7 +4,7 @@ import { Button } from "#/components/ui/button.tsx";
 import { entryNode } from "#/lib/timeline-dom.ts";
 
 /** Older entries load this far before the reader gets to them. */
-const AHEAD = "1200px 0px 0px 0px";
+const AHEAD = "4000px 0px 0px 0px";
 
 /**
  * Keeps what the reader sees in place when entries are added above it.
