@@ -3,6 +3,8 @@ import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import type { StoredMark } from "./marks/stored";
+import { agentMarkValidator } from "./marks/stored";
 import { checkMcpGrants } from "./mcpGrants";
 import { checkOrchestratorModelId } from "./orchestratorModels";
 import { effectivePermissions, hasCapability } from "./permissions";
@@ -15,6 +17,7 @@ import {
   activeRoles,
   checkEscalations,
   checkLongText,
+  checkMark,
   checkName,
   checkRevision,
   checkScope,
@@ -164,6 +167,7 @@ export interface NewSpecialist {
   charter: string;
   copyRoleIds: Id<"agentRoles">[];
   icon: Doc<"orchestrators">["icon"];
+  mark?: StoredMark;
   name: string;
   scope: string[];
 }
@@ -205,6 +209,7 @@ export const createOrchestrator = async (
     slug,
     name,
     icon: args.icon,
+    ...(args.mark && { mark: checkMark(args.mark) }),
     isLead: false,
     position,
     charter: checkLongText("Charter", args.charter),
@@ -220,6 +225,7 @@ export const create = mutation({
   args: {
     name: v.string(),
     icon: orchestratorIconValidator,
+    mark: v.optional(agentMarkValidator),
     charter: v.string(),
     scope: v.array(v.string()),
     copyRoleIds: v.array(v.id("agentRoles")),
@@ -323,6 +329,12 @@ const leadAwareFields = (
   const fields: OrchestratorFields = {};
   if (patch.icon !== undefined) {
     fields.icon = checkIcon(doc, patch.icon);
+  }
+  if (patch.mark !== undefined) {
+    if (doc.isLead) {
+      throw teamError("invalid", "The lead keeps the Handoff mark.");
+    }
+    fields.mark = checkMark(patch.mark);
   }
   if (patch.escalateTo !== undefined) {
     if (doc.isLead && patch.escalateTo === "lead") {

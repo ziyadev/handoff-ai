@@ -9,8 +9,10 @@ import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { plural } from "#/components/teammates/teammate-data.ts";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { markStateOf } from "#/lib/agent-marks.ts";
 import { agentRolesQuery, orchestratorsQuery } from "#/lib/team.ts";
 import type { AgentRoleView, OrchestratorView } from "#/lib/team-types.ts";
+import type { LiveState } from "#/lib/thread-types.ts";
 import type { LiveRow } from "#/lib/threads.ts";
 import { threadParam, workspaceLiveQuery } from "#/lib/threads.ts";
 
@@ -25,23 +27,33 @@ const EMPTY_ROLES: AgentRoleView[] = [];
 
 const AgentGlyph = ({
   agent,
+  live,
   orchestrators,
   roles,
 }: {
   agent: WorkingAgent;
+  live: LiveState | undefined;
   orchestrators: ReadonlyMap<string, OrchestratorView>;
   roles: ReadonlyMap<string, AgentRoleView>;
 }) => {
+  const state = markStateOf({
+    activity: agent.activity,
+    live,
+    status: "working",
+  });
   const role = agent.roleId ? roles.get(agent.roleId) : undefined;
   if (agent.kind === "worker" && role) {
-    return <RoleAvatar badge={false} role={role} size={20} />;
+    return <RoleAvatar role={role} size={20} state={state} />;
   }
   const orchestrator = orchestrators.get(agent.orchestratorId);
   return (
     <OrchestratorAvatar
       icon={orchestrator?.icon}
       isLead={orchestrator?.isLead}
+      mark={orchestrator?.mark}
+      name={agent.name}
       size={20}
+      state={state}
     />
   );
 };
@@ -111,6 +123,7 @@ export const WorkingNowList = ({
                   <span className="mt-px shrink-0">
                     <AgentGlyph
                       agent={agent}
+                      live={step}
                       orchestrators={orchestrators}
                       roles={roles}
                     />

@@ -1,5 +1,4 @@
 import {
-  ArrowRight01Icon,
   ArrowRight02Icon,
   ArrowTurnBackwardIcon,
   CheckmarkCircle02Icon,
@@ -17,8 +16,7 @@ import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
-import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
-import { RememberCard } from "#/components/thread/remember-card.tsx";
+import { Disclosure } from "#/components/thread/disclosure.tsx";
 import {
   AgentStateChip,
   formatUsd,
@@ -27,15 +25,9 @@ import {
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "#/components/ui/collapsible.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type {
   AgentParticipant,
-  ApprovalActivity,
   ApprovalChange,
   ChecksState,
   FindingSeverity,
@@ -101,50 +93,6 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
   </article>
 );
 
-const resolvedCopy: Record<
-  "approved" | "denied",
-  { label: string; variant: "green" | "red" }
-> = {
-  approved: { label: "Approved", variant: "green" },
-  denied: { label: "Denied", variant: "red" },
-};
-
-/** The badge under an answered or replaced approval. */
-const ResolvedApproval = ({
-  approval,
-  resolver,
-}: {
-  approval: ApprovalActivity;
-  resolver: Participant | undefined;
-}) => {
-  if (approval.state === "superseded") {
-    return (
-      <span className="text-fg-3 text-xs">
-        {approval.supersededReason === "bypass"
-          ? "No longer needed: this thread stopped asking"
-          : "Replaced by a newer request below"}
-      </span>
-    );
-  }
-  if (approval.state === "pending" || approval.state === "suggested") {
-    return null;
-  }
-  const resolved = resolvedCopy[approval.state];
-  return (
-    <>
-      <Badge aria-live="polite" variant={resolved.variant}>
-        {resolved.label} by {resolver?.name ?? "a teammate"}
-      </Badge>
-      {approval.used ? (
-        <span className="text-fg-3 inline-flex items-center gap-1 text-xs">
-          <Icon aria-hidden="true" className="size-3" icon={Tick02Icon} />
-          Used
-        </span>
-      ) : null}
-    </>
-  );
-};
-
 /**
  * A workspace change's diff (server-computed): what it touches, then one
  * row per field, `old -> new`. Shared by the timeline card and the inbox.
@@ -178,70 +126,6 @@ export const ChangeDiff = ({ change }: { change: ApprovalChange }) => (
   </div>
 );
 
-interface ApprovalCardProps {
-  approval: ApprovalActivity;
-  author: Participant | undefined;
-  resolver: Participant | undefined;
-}
-
-/** An agent asks a human to approve a step before it continues. */
-export const ApprovalCard = ({
-  approval,
-  author,
-  resolver,
-}: ApprovalCardProps) => {
-  if (approval.note !== undefined) {
-    return <RememberCard approval={approval} note={approval.note} />;
-  }
-  const pending = approval.state === "pending";
-  const questionId = `${approval.id}-question`;
-
-  return (
-    <section
-      aria-labelledby={questionId}
-      className={cn(
-        "rounded-xl border px-3.5 py-3",
-        pending
-          ? "border-brand-line bg-[color-mix(in_srgb,var(--brand)_3.5%,transparent)]"
-          : "bg-card"
-      )}
-    >
-      <p className="text-fg-3 text-2xs mb-1 font-semibold tracking-[0.06em] uppercase">
-        {pending ? "Approval needed" : "Approval"}
-        {approval.purpose ? (
-          <span className="font-normal tracking-normal normal-case">
-            {" "}
-            · {approval.purpose}
-          </span>
-        ) : null}
-      </p>
-      <h3 className="text-base font-semibold" id={questionId}>
-        <InlineMarkdown text={approval.question} />
-      </h3>
-      <p className="text-fg-2 mt-0.5 text-sm leading-[1.55]">
-        <InlineMarkdown text={approval.detail} />
-      </p>
-      {approval.change ? <ChangeDiff change={approval.change} /> : null}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        {pending ? (
-          <ApprovalActions
-            approvalId={approval.id}
-            canAlways={approval.canAlways}
-            change={approval.change}
-            note={
-              <span className="text-fg-3 ml-1 text-xs">
-                {author?.name ?? "The agent"} is waiting on you
-              </span>
-            }
-          />
-        ) : (
-          <ResolvedApproval approval={approval} resolver={resolver} />
-        )}
-      </div>
-    </section>
-  );
-};
-
 const checksTone: Record<ChecksState, { dot: string; label: string }> = {
   passing: { dot: "bg-green", label: "passing" },
   running: { dot: "bg-st-progress animate-pulse", label: "running" },
@@ -253,18 +137,18 @@ const NO_CHECKS_TONE = { dot: "bg-fg-4" } as const;
 
 const prBadge: Record<
   PullRequestActivity["state"],
-  { label: string; variant: "default" | "green" | "violet" }
+  { label: string; variant: "default" | "green" | "blue" }
 > = {
   draft: { label: "Draft", variant: "default" },
   open: { label: "Ready for review", variant: "green" },
-  merged: { label: "Merged", variant: "violet" },
+  merged: { label: "Merged", variant: "blue" },
   closed: { label: "Closed", variant: "default" },
 };
 
 const prIconTone: Record<PullRequestActivity["state"], string> = {
   draft: "text-fg-3",
   open: "text-green",
-  merged: "text-violet",
+  merged: "text-blue",
   closed: "text-fg-3",
 };
 
@@ -526,32 +410,12 @@ export const BriefDisclosure = ({
   before?: ReactNode;
   task: string;
 }) => (
-  <Collapsible className="flex flex-wrap items-center gap-1">
-    {before}
-    <CollapsibleTrigger asChild>
-      <Button
-        className={cn("group/brief text-fg-2", before ? null : "-ml-2")}
-        size="sm"
-        variant="ghost"
-      >
-        <Icon
-          aria-hidden="true"
-          className="transition-transform duration-200 group-data-[state=open]/brief:rotate-90"
-          icon={ArrowRight01Icon}
-        />
-        <span className="group-data-[state=open]/brief:hidden">Show brief</span>
-        <span className="hidden group-data-[state=open]/brief:inline">
-          Hide brief
-        </span>
-      </Button>
-    </CollapsibleTrigger>
-    <CollapsibleContent className="basis-full">
-      <Markdown
-        className="bg-sunken text-fg-2 max-h-80 overflow-y-auto rounded-lg border px-3 py-2 text-sm leading-[1.55] [overflow-wrap:anywhere]"
-        text={task}
-      />
-    </CollapsibleContent>
-  </Collapsible>
+  <Disclosure before={before} closeLabel="Hide brief" openLabel="Show brief">
+    <Markdown
+      className="bg-sunken text-fg-2 max-h-80 overflow-y-auto rounded-lg border px-3 py-2 text-sm leading-[1.55] [overflow-wrap:anywhere]"
+      text={task}
+    />
+  </Disclosure>
 );
 
 const severityDot: Record<FindingSeverity, string> = {

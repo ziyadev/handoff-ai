@@ -51,14 +51,14 @@ export interface LinkActions {
   onUnlink: (id: string) => Promise<boolean>;
 }
 
-type ChipVariant = "default" | "green" | "amber" | "violet";
+type ChipVariant = "default" | "green" | "amber" | "blue";
 
 const providerStateVariant: Record<string, ChipVariant> = {
   Open: "green",
   "In progress": "amber",
-  "In review": "violet",
+  "In review": "blue",
   Done: "green",
-  Merged: "violet",
+  Merged: "blue",
 };
 
 /** The chip on a row: live PR state, else whatever the provider reported. */
@@ -80,7 +80,7 @@ const prStateChip: Record<
 > = {
   draft: { label: "Draft", variant: "default" },
   open: { label: "Ready for review", variant: "green" },
-  merged: { label: "Merged", variant: "violet" },
+  merged: { label: "Merged", variant: "blue" },
   closed: { label: "Closed", variant: "default" },
 };
 

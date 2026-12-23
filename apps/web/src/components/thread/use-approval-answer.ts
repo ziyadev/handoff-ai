@@ -4,6 +4,7 @@ import type { OptimisticLocalStore } from "convex/browser";
 import { useMutation } from "convex/react";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
+import type { TimelineRow } from "#/lib/threads.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 
 export interface ApprovalAnswerInput {
@@ -28,22 +29,33 @@ const applyAnswer = (
         value ? [[value.thread._id, value.viewerKey] as const] : []
       )
   );
-  for (const { args, value } of store.getAllQueries(api.threads.timeline)) {
-    if (value?.some((row) => row._id === activityId)) {
-      store.setQuery(
-        api.threads.timeline,
-        args,
-        value.map((row) =>
+  const answered = (
+    rows: TimelineRow[] | undefined,
+    threadId: Id<"threads">
+  ): TimelineRow[] | undefined =>
+    rows?.some((row) => row._id === activityId)
+      ? rows.map((row) =>
           row._id === activityId && row.type === "approval"
             ? {
                 ...row,
                 canAlways: false,
-                resolvedBy: viewerKeys.get(args.threadId),
+                resolvedBy: viewerKeys.get(threadId),
                 state,
               }
             : row
         )
-      );
+      : undefined;
+  // Every query that can hold the entry (use-timeline.ts, use-thread-state.ts).
+  for (const query of [
+    api.threads.timeline,
+    api.threads.timelineBefore,
+    api.threads.timelineCards,
+  ] as (typeof api.threads.timeline)[]) {
+    for (const { args, value } of store.getAllQueries(query)) {
+      const rows = answered(value, args.threadId);
+      if (rows) {
+        store.setQuery(query, args, rows);
+      }
     }
   }
   for (const { args, value } of store.getAllQueries(api.inbox.list)) {

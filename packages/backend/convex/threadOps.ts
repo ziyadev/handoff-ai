@@ -6,6 +6,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import {
   clearAgentDraft,
   clearAgentLive,
+  patchAgentLive,
   writeAgentDraft,
   writeAgentLive,
 } from "./agentLive";
@@ -47,6 +48,7 @@ import {
   wakeOrchestrator,
   wakeOwner,
 } from "./orchestratorWake";
+import { settleWorkerQuestion } from "./threadAttention";
 import { activeAutoApprove } from "./threadAutoApprove";
 import type { ForwardResult } from "./threadCore";
 import {
@@ -1077,6 +1079,7 @@ export const messageWorkerSession = async (
   // The worker works again (a follow-up, or resuming one the parking paused
   // once the thread left Backlog): like delegating, the thread is in progress.
   await moveToProgress(ctx, thread, fromKey);
+  await settleWorkerQuestion(ctx, thread._id, agent.key);
   await postEvent(ctx, thread, {
     actorId: fromKey,
     kind: "routed",
@@ -1124,6 +1127,7 @@ export const stopSession = async (
   if (agent && agent.status !== "error") {
     await setAgentStatus(ctx, agent, "done", "Stopped");
   }
+  await settleWorkerQuestion(ctx, thread._id, session.agentKey);
   if (session.runnerName && session.runAsUserId) {
     await ctx.scheduler.runAfter(0, internal.threadRuns.stopRun, {
       sessionId: session._id,
@@ -2640,6 +2644,19 @@ export const setLive = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { threadId, agentKey, live, visible }) => {
+    // With its key known, an update or the clear touches only the live row.
+    if (agentKey !== undefined && !live) {
+      await clearAgentLive(ctx, threadId, agentKey);
+      return null;
+    }
+    if (
+      agentKey !== undefined &&
+      live &&
+      !visible &&
+      (await patchAgentLive(ctx, threadId, agentKey, { live }))
+    ) {
+      return null;
+    }
     const thread = await ctx.db.get("threads", threadId);
     if (!thread) {
       return null;
@@ -2676,6 +2693,12 @@ export const setDraft = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { threadId, agentKey, draft }) => {
+    if (
+      agentKey !== undefined &&
+      (await patchAgentLive(ctx, threadId, agentKey, { draft }))
+    ) {
+      return null;
+    }
     const thread = await ctx.db.get("threads", threadId);
     if (!thread) {
       return null;

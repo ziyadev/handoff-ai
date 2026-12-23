@@ -1,6 +1,5 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
-  ArrowRight02Icon,
   ArrowTurnBackwardIcon,
   CheckListIcon,
   CheckmarkCircle02Icon,
@@ -16,7 +15,7 @@ import {
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import {
   Fragment,
   memo,
@@ -28,29 +27,26 @@ import {
 } from "react";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
-import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import { ApprovalCard } from "#/components/thread/approval-card.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
-import { liveOf } from "#/components/thread/live-activity.tsx";
+import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
 import {
-  MessageAttachments,
-  ThreadAttachmentsProvider,
-} from "#/components/thread/message-attachments.tsx";
-import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
-import { ThreadRefCards } from "#/components/thread/thread-refs.tsx";
+  DelegationText,
+  QuietLine,
+  runText,
+} from "#/components/thread/quiet-row.tsx";
 import {
-  ApprovalCard,
-  BriefDisclosure,
   briefSummary,
   HandoffCard,
   PullRequestCard,
   ReportCard,
   SignalCard,
 } from "#/components/thread/timeline-cards.tsx";
+import { Authored, MessageRow } from "#/components/thread/timeline-message.tsx";
 import type { RunsFor } from "#/components/thread/timeline-runs.ts";
 import { timelineRuns } from "#/components/thread/timeline-runs.ts";
-import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
-import { useSmoothText } from "#/components/thread/use-smooth-text.ts";
+import { useWritingAgents } from "#/components/thread/use-live-agents.ts";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -62,111 +58,25 @@ import type {
   EventKind,
   Fact,
   HandoffActivity,
+  MessageActivity,
   Participant,
   ReportActivity,
   UpdateActivity,
 } from "#/lib/thread-types.ts";
-import { formatClock } from "#/lib/threads.ts";
+import type { DraftSlot, QuietActivity } from "#/lib/timeline-rows.ts";
+import {
+  activityKey,
+  continuesMessage,
+  createEntrances,
+  DRAFT_HOLD_MS,
+  foldQuiet,
+  nextDraftSlots,
+} from "#/lib/timeline-rows.ts";
 
 type ById = Map<string, Participant>;
 
 const asAgent = (participant: Participant | undefined) =>
   participant && participant.kind !== "human" ? participant : undefined;
-
-/** Lead, specialist (via the lead), lead worker, or specialist worker (via its owner). */
-const roleTag = (participant: Participant | undefined, byId: ById) => {
-  const agent = asAgent(participant);
-  if (!agent) {
-    return null;
-  }
-  const owner = asAgent(byId.get(agent.orchestratorId));
-  if (agent.kind === "orchestrator") {
-    if (agent.isLead) {
-      return "Orchestrator · Lead";
-    }
-    const lead = agent.delegatedById
-      ? byId.get(agent.delegatedById)?.name
-      : undefined;
-    return `Orchestrator · via ${lead ?? "Handoff"}`;
-  }
-  const harness = agent.harness ?? "Custom";
-  if (!owner || owner.isLead) {
-    return `Agent · ${harness}`;
-  }
-  return `Agent · ${harness} · via ${owner.name}`;
-};
-
-const isSpecialist = (participant: Participant | undefined) => {
-  const agent = asAgent(participant);
-  return agent?.kind === "orchestrator" && !agent.isLead;
-};
-
-const SENDING_HINT_DELAY_MS = 800;
-
-/** "Sending…", but only once a send is slow enough to notice. */
-const SendingHint = () => {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSlow(true), SENDING_HINT_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
-  return slow ? (
-    <span className="text-fg-3 text-xs" role="status">
-      · Sending…
-    </span>
-  ) : null;
-};
-
-/** Avatar column + name/time header, the shared shape of every authored item. */
-const Authored = ({
-  author,
-  at,
-  avatar,
-  byId,
-  label,
-  pending = false,
-  children,
-}: {
-  at: string;
-  author: Participant | undefined;
-  /** Stands in for the author's avatar (a streaming reply's orb). */
-  avatar?: ReactNode;
-  byId: ById;
-  children: ReactNode;
-  label?: string;
-  /** Optimistic: muted until the real activity replaces it. */
-  pending?: boolean;
-}) => {
-  const tag = roleTag(author, byId);
-  return (
-    <div
-      className={cn(
-        "flex gap-2.5 py-2.5 transition-opacity duration-150",
-        pending && "opacity-70"
-      )}
-    >
-      <div className="pt-px">
-        {avatar ?? <ParticipantAvatar participant={author} size={24} />}
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-baseline gap-x-1.5">
-          <span className="text-sm font-semibold">
-            {author?.name ?? "Unknown"}
-          </span>
-          {tag ? <span className="text-fg-3 text-xs">{tag}</span> : null}
-          {label ? (
-            <span className="text-fg-3 text-xs">
-              · <InlineMarkdown text={label} />
-            </span>
-          ) : null}
-          <time className="text-fg-3 text-xs tabular-nums">{at}</time>
-          {pending ? <SendingHint /> : null}
-        </p>
-        <div className="mt-0.5">{children}</div>
-      </div>
-    </div>
-  );
-};
 
 const eventIcon: Record<EventKind, AppIcon> = {
   opened: MessageAdd01Icon,
@@ -215,75 +125,42 @@ const planFinishedText = (event: EventActivity): string => {
   return `Plan finished · ${plan.done} done${cancelled}`;
 };
 
-const PlanEventLine = ({ event }: { event: EventActivity }) => {
-  const glyph = eventIcon[event.kind];
-  const text =
-    event.kind === "plan-finished" ? planFinishedText(event) : event.text;
-  return (
-    <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
-      <span className="grid w-6 shrink-0 place-items-center">
-        <Icon
-          aria-hidden="true"
-          className={cn(
-            "size-3.5",
-            event.kind === "plan-finished" ? "text-green" : "text-fg-4"
-          )}
-          icon={glyph}
-        />
-      </span>
-      <p className="min-w-0 flex-1">
-        {text}
-        <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
-          {event.at}
-        </time>
-      </p>
-    </div>
-  );
-};
-
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
-  if (event.kind === "plan-started" || event.kind === "plan-finished") {
-    return <PlanEventLine event={event} />;
+  const icon = eventIcon[event.kind];
+  if (event.kind === "plan-started") {
+    return <QuietLine at={event.at} icon={icon} text={event.text} />;
   }
-  const glyph = eventIcon[event.kind];
-  const legacyRouted =
-    event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT;
+  if (event.kind === "plan-finished") {
+    return (
+      <QuietLine at={event.at} icon={icon} text={planFinishedText(event)} />
+    );
+  }
   const actor = event.actorId ? byId.get(event.actorId) : undefined;
-  const subject = actor ? (
-    <span className="text-foreground font-medium">
-      {legacyRouted ? `@${actor.name}` : actor.name}
-    </span>
-  ) : (
-    <span className="text-foreground font-medium">Handoff</span>
-  );
-  const routed = legacyRouted;
-  const { previous, text: eventText } = splitPreviousBrief(event.text);
-
+  const name = actor?.name ?? "Handoff";
+  if (event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT) {
+    return <QuietLine at={event.at} icon={icon} text={`Routed to @${name}`} />;
+  }
+  const { previous, text } = splitPreviousBrief(event.text);
   return (
-    <div className="text-fg-2 flex items-center gap-2.5 py-1.5 text-sm">
-      <span className="grid w-6 shrink-0 place-items-center">
-        <Icon aria-hidden="true" className="text-fg-4 size-3.5" icon={glyph} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p>
-          {routed ? "Routed to " : null}
-          {subject} {routed ? null : <InlineMarkdown text={eventText} />}
-          <time className="text-fg-3 ml-1.5 text-xs tabular-nums">
-            {event.at}
-          </time>
-        </p>
-        {previous ? (
-          <details className="text-fg-3 mt-1 text-xs">
-            <summary className="cursor-pointer select-none">
-              Show previous brief
-            </summary>
-            <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap">
-              {previous}
-            </p>
-          </details>
-        ) : null}
-      </div>
-    </div>
+    <QuietLine
+      at={event.at}
+      icon={icon}
+      text={
+        <>
+          <span className="text-fg-2 font-medium">{name}</span>{" "}
+          <InlineMarkdown text={text} />
+        </>
+      }
+    >
+      {previous ? (
+        <>
+          <p className="text-fg-3 text-xs">Previous brief</p>
+          <p className="text-fg-2 max-h-40 overflow-y-auto text-xs whitespace-pre-wrap">
+            {previous}
+          </p>
+        </>
+      ) : null}
+    </QuietLine>
   );
 };
 
@@ -320,40 +197,29 @@ const Delegation = ({
   byId: ById;
   item: DelegationActivity;
   onOpenSession: OpenSession;
-}) => {
-  const target = byId.get(item.toId);
-  const source = byId.get(item.fromId);
-  return (
-    <Authored at={item.at} author={source} byId={byId}>
-      <p className="text-fg-2 flex flex-wrap items-center gap-1.5 text-sm">
-        {isSpecialist(source) ? "Spun up a worker" : "Delegated to"}
-        <Icon
-          aria-hidden="true"
-          className="text-fg-4 size-3"
-          icon={ArrowRight02Icon}
-        />
-        <span className="text-foreground inline-flex items-center gap-1.5 font-medium">
-          <ParticipantAvatar participant={target} size={16} />
-          {target?.name}
-        </span>
-      </p>
-      <p className="mt-1 text-base leading-[1.55] [overflow-wrap:anywhere]">
-        <InlineMarkdown text={briefSummary(item.summary, item.task)} />
-      </p>
-      <div className="mt-1">
-        <BriefDisclosure
-          before={
-            <OpenSessionButton
-              agentId={item.toId}
-              onOpenSession={onOpenSession}
-            />
-          }
-          task={item.task}
-        />
-      </div>
-    </Authored>
-  );
-};
+}) => (
+  <QuietLine
+    at={item.at}
+    icon={UserAdd01Icon}
+    text={
+      <DelegationText
+        from={byId.get(item.fromId)?.name ?? "Handoff"}
+        summary={
+          <InlineMarkdown text={briefSummary(item.summary, item.task)} />
+        }
+        to={byId.get(item.toId)?.name ?? "a worker"}
+      />
+    }
+  >
+    <Markdown
+      className="bg-sunken text-fg-2 max-h-80 overflow-y-auto rounded-lg border px-3 py-2 text-sm leading-[1.55] [overflow-wrap:anywhere]"
+      text={item.task}
+    />
+    <div className="mt-1">
+      <OpenSessionButton agentId={item.toId} onOpenSession={onOpenSession} />
+    </div>
+  </QuietLine>
+);
 
 const PATH_SEPARATOR = /,\s*/u;
 
@@ -533,7 +399,7 @@ interface TimelineItemProps extends TimelineActions {
   blockedRun?: BlockedRun;
   /** Reports: time since the hand-off. */
   duration?: string;
-  item: Activity;
+  item: Exclude<Activity, MessageActivity>;
   /** The live plan card, in place of its plan-started event. */
   planCard?: ReactNode;
   /** Hand-offs: when the specialist reported back. */
@@ -564,22 +430,6 @@ const TimelineItem = memo(
           <div className="py-2.5">
             <SignalCard signal={item} />
           </div>
-        );
-      case "message":
-        return (
-          <Authored
-            at={item.at}
-            author={byId.get(item.authorId)}
-            byId={byId}
-            pending={item.pending}
-          >
-            <Markdown
-              className="text-base leading-[1.55] [overflow-wrap:anywhere]"
-              text={item.body}
-            />
-            {item.pending ? null : <ThreadRefCards text={item.body} />}
-            <MessageAttachments activityId={item.id} />
-          </Authored>
         );
       case "delegation":
         return (
@@ -673,235 +523,135 @@ const TimelineItem = memo(
 );
 TimelineItem.displayName = "TimelineItem";
 
-/** A gone draft stays this long, so a message landing a moment later replaces it in place. */
-const DRAFT_HOLD_MS = 800;
-/** Keeps a one-line body (and its caret) before the first characters land. */
-const EMPTY_LINE = "\u200B";
-
-interface DraftReply {
-  agent: AgentParticipant;
-  /** When the reply started streaming (epoch ms), for its time label. */
-  startedAt: number;
-  text: string;
-}
-
-interface HeldDraft extends DraftReply {
-  /** The last activity's key when the draft started; its message comes after. */
-  afterKey: string | undefined;
-  /** When the draft disappeared; unset while it streams. */
-  goneAt?: number;
-}
-
-/** Orchestrators' replies streaming in right now (their live row's `draft`). */
-const liveDrafts = (agents: readonly AgentParticipant[]) => {
-  const drafts = new Map<string, { agent: AgentParticipant; text: string }>();
-  for (const agent of agents) {
-    const text = liveOf(agent)?.draft;
-    if (text) {
-      drafts.set(agent.id, { agent, text });
-    }
-  }
-  return drafts;
-};
-
-/** An activity's stable key: an optimistic send keeps it when its real row replaces it. */
-const activityKey = (item: Activity) => item.clientKey ?? item.id;
-
-/**
- * A message by `authorId` after the activity keyed `afterKey`, if one landed.
- * When that activity is gone from the window, nothing counts as landed (an
- * older message of the same author must never take the draft's place).
- */
-const settledMessage = (
+/** The replies being written and the messages they became (timeline-rows.ts). */
+const useDraftSlots = (
   activities: readonly Activity[],
-  authorId: string,
-  afterKey: string | undefined
-) => {
-  const after = afterKey
-    ? activities.findIndex((item) => activityKey(item) === afterKey)
-    : -1;
-  if (afterKey && after === -1) {
-    return;
-  }
-  return activities
-    .slice(after + 1)
-    .find((item) => item.type === "message" && item.authorId === authorId);
-};
-
-type HeldDrafts = Map<string, HeldDraft>;
-
-/**
- * The draft replies to show at the end of the timeline. A draft that
- * disappears is held DRAFT_HOLD_MS for its message, so the bubble never
- * blinks out before the message renders.
- */
-const useDraftReplies = (
-  agents: readonly AgentParticipant[],
-  activities: readonly Activity[],
-  held: RefObject<HeldDrafts>
-) => {
-  const [, rerender] = useState(0);
-  const now = Date.now();
-  const current = liveDrafts(agents);
-  const last = activities.at(-1);
-  const lastKey = last ? activityKey(last) : undefined;
-  for (const [id, { agent, text }] of current) {
-    const previous = held.current.get(id);
-    held.current.set(id, {
-      agent,
-      text,
-      afterKey: previous ? previous.afterKey : lastKey,
-      startedAt: previous ? previous.startedAt : now,
-    });
-  }
-  let waitMs: number | undefined;
-  for (const [id, draft] of held.current) {
-    if (settledMessage(activities, id, draft.afterKey)) {
-      held.current.delete(id);
-    } else if (!current.has(id)) {
-      draft.goneAt ??= now;
-      const left = draft.goneAt + DRAFT_HOLD_MS - now;
-      if (left <= 0) {
-        held.current.delete(id);
-      } else {
-        waitMs = Math.min(waitMs ?? left, left);
-      }
-    }
-  }
+  threadId: Id<"threads"> | undefined
+): readonly DraftSlot[] => {
+  const writing = useWritingAgents(threadId);
+  const slots = useRef<readonly DraftSlot[]>([]);
+  const [, recheck] = useState(0);
+  slots.current = nextDraftSlots(slots.current, {
+    activities,
+    now: Date.now(),
+    writing,
+  });
+  const waiting = slots.current.some((slot) => slot.goneAt !== undefined);
+  // A reply that ended without its message goes away after a moment.
   useEffect(() => {
-    if (waitMs === undefined) {
-      return;
+    if (waiting) {
+      const timer = window.setInterval(
+        () => recheck((count) => count + 1),
+        DRAFT_HOLD_MS / 2
+      );
+      return () => window.clearInterval(timer);
     }
-    const timer = window.setTimeout(() => rerender((n) => n + 1), waitMs);
-    return () => window.clearTimeout(timer);
-  }, [waitMs]);
-  return [...held.current.values()];
+  }, [waiting]);
+  return slots.current;
 };
 
-/** One finished block of a draft. Its text no longer changes. */
-const DraftBlock = memo(({ text }: { text: string }) => (
-  <Markdown text={text} />
-));
-DraftBlock.displayName = "DraftBlock";
+interface TimelineRowData {
+  continued: boolean;
+  /** Absent while a reply is still being written. */
+  item?: Activity;
+  key: string;
+  /** Quiet entries folded into this row, instead of `item`. */
+  run?: QuietActivity[];
+  slot?: DraftSlot;
+}
 
-const FENCE = /^\s*```/u;
-
-/**
- * Splits a growing draft at its blank lines: every part but the last is
- * finished. A blank line inside a code fence doesn't end the block.
- */
-const draftBlocks = (text: string) => {
-  const blocks: string[] = [];
-  let lines: string[] = [];
-  let fenced = false;
-  for (const line of text.split("\n")) {
-    if (FENCE.test(line)) {
-      fenced = !fenced;
-    }
-    if (line.trim() === "" && !fenced) {
-      if (lines.length > 0) {
-        blocks.push(lines.join("\n"));
-        lines = [];
+/** One row per entry or folded run, then one per reply still being written. */
+const timelineRows = (
+  activities: readonly Activity[],
+  slots: readonly DraftSlot[],
+  stands: (item: Activity) => boolean,
+  newId: string | undefined
+): TimelineRowData[] => {
+  const slotOf = new Map(slots.map((slot) => [slot.messageId, slot]));
+  let previous: Activity | undefined;
+  const rows = foldQuiet(activities, stands, newId).map(
+    (entry): TimelineRowData => {
+      if (Array.isArray(entry)) {
+        previous = undefined;
+        return { continued: false, key: `run:${entry[0]?.id}`, run: entry };
       }
-    } else {
-      lines.push(line);
+      const slot = slotOf.get(entry.id);
+      const continued =
+        entry.type === "message" &&
+        entry.id !== newId &&
+        continuesMessage(previous, entry);
+      previous = entry;
+      return {
+        continued,
+        item: entry,
+        key: slot?.key ?? activityKey(entry),
+        slot,
+      };
+    }
+  );
+  for (const slot of slots) {
+    if (slot.messageId === undefined) {
+      rows.push({
+        continued: continuesMessage(previous, {
+          authorId: slot.agentId,
+          time: slot.startedAt,
+        }),
+        key: slot.key,
+        slot,
+      });
     }
   }
-  // Between blocks the caret stays at the end of the last one.
-  const tail = lines.length > 0 ? lines.join("\n") : blocks.pop();
-  return { finished: blocks, tail: tail ?? EMPTY_LINE };
+  return rows;
 };
 
-const DRAFT_TEXT = "text-base leading-[1.55] [overflow-wrap:anywhere]";
+const sameItems = (a: readonly QuietActivity[], b: readonly QuietActivity[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
 
-/**
- * The draft's text, a few characters further on each tick. Only the last
- * block is parsed again; the ones above are done.
- */
-const DraftText = ({ text }: { text: string }) => {
-  const { finished, tail } = draftBlocks(useSmoothText(text));
-  return (
-    <div className={cn("flex flex-col gap-1.5", DRAFT_TEXT)}>
-      {finished.map((block, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: finished blocks never move
-        <DraftBlock key={index} text={block} />
-      ))}
-      <Markdown className="draft-caret" text={tail} />
-    </div>
-  );
-};
-
-/**
- * An orchestrator's reply as it streams in: laid out exactly like its
- * message will be (which replaces it in place), revealed smoothly, with a
- * caret at the end. Screen readers get the finished message instead.
- */
-const DraftMessage = ({ byId, draft }: { byId: ById; draft: DraftReply }) => (
-  <div aria-hidden="true">
-    <Authored
-      at={formatClock(draft.startedAt)}
-      author={draft.agent}
-      avatar={<AgentOrb agent={draft.agent} mode="composing" />}
-      byId={byId}
+/** A run of quiet entries as one line; opening it shows each on its own. */
+const QuietRun = memo(
+  ({ items, ...actions }: TimelineActions & { items: QuietActivity[] }) => (
+    <QuietLine
+      at={items.at(-1)?.at ?? ""}
+      icon={CircleDotIcon}
+      text={runText(items, actions.byId)}
     >
-      <DraftText text={draft.text} />
-    </Authored>
+      <div className="-ml-[34px]">
+        {items.map((item) => (
+          <div className="rounded-lg" data-activity-id={item.id} key={item.id}>
+            <TimelineItem item={item} {...actions} />
+          </div>
+        ))}
+      </div>
+    </QuietLine>
+  ),
+  (before, after) =>
+    before.byId === after.byId &&
+    before.onOpenSession === after.onOpenSession &&
+    before.onRecall === after.onRecall &&
+    sameItems(before.items, after.items)
+);
+QuietRun.displayName = "QuietRun";
+
+/** Marks where the entries the reader hasn't seen begin. */
+const NewLine = () => (
+  <div className="text-brand flex items-center gap-2 py-1.5 text-xs font-medium">
+    <span className="bg-brand-line h-px flex-1" />
+    New since you left
+    <span className="bg-brand-line h-px flex-1" />
   </div>
 );
 
-/**
- * The replies streaming in. The only part of the timeline that reads the live
- * row, so each piece of a reply re-renders this and nothing above it.
- */
-const DraftReplies = ({
-  activities,
-  agents,
-  byId,
-  held,
-  threadId,
-}: {
-  activities: readonly Activity[];
-  agents: AgentParticipant[];
-  byId: ById;
-  held: RefObject<HeldDrafts>;
-  threadId?: Id<"threads">;
-}) => {
-  const live = useLiveAgents(agents, threadId);
-  return useDraftReplies(live, activities, held).map((draft) => (
-    <li className="animate-rise-in rounded-lg" key={`draft:${draft.agent.id}`}>
-      <DraftMessage byId={byId} draft={draft} />
-    </li>
-  ));
-};
-
-/**
- * Messages that took a draft's place: they appear where it was, without
- * rising in. Runs before DraftReplies lets go of the draft.
- */
-const useSettled = (
-  activities: readonly Activity[],
-  held: RefObject<HeldDrafts>
-) => {
-  const settled = useRef(new Set<string>());
-  for (const [id, draft] of held.current) {
-    const message = settledMessage(activities, id, draft.afterKey);
-    if (message) {
-      settled.current.add(message.id);
-    }
-  }
-  return settled.current;
-};
-
 export const ThreadTimeline = ({
   activities,
-  agents,
+  newId,
   plan,
   runsFor,
   threadId,
   ...actions
 }: TimelineActions & {
   activities: Activity[];
-  agents: AgentParticipant[];
+  /** The first entry the reader hasn't seen: a line marks it. */
+  newId?: string;
   /** The live plan card, rendered in place of the `anchorId` plan-started event. */
   plan?: { anchorId: string | undefined; card: ReactNode };
   /** A worker's runs, oldest first (the timeline's run labels and blocked cards). */
@@ -914,38 +664,61 @@ export const ThreadTimeline = ({
     () => timelineRuns(activities, runsFor),
     [activities, runsFor]
   );
-  const held = useRef<HeldDrafts>(new Map());
-  const settled = useSettled(activities, held);
+  const slots = useDraftSlots(activities, threadId);
+  const planId = plan?.anchorId;
+  const rows = useMemo(
+    () =>
+      timelineRows(
+        activities,
+        slots,
+        // The plan card, and a run that couldn't start, keep their own row.
+        (item) => item.id === planId || runs.blockedAfter.has(item.id),
+        newId
+      ),
+    [activities, newId, planId, runs, slots]
+  );
+  const [entrances] = useState(createEntrances);
+  const entered = entrances(rows.map((row) => row.key));
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
       <ol aria-label="Thread activity" className="flex flex-col">
-        {activities.map((item) => (
+        {rows.map(({ continued, item, key, run, slot }) => (
           <li
             className={cn(
-              "rounded-lg",
-              !settled.has(item.id) && "animate-rise-in"
+              "timeline-row rounded-lg",
+              // A reply starts where its "Thinking" row was: only its words move.
+              entered.get(key) && !slot && "animate-row-in"
             )}
-            data-activity-id={item.id}
-            key={item.clientKey ?? item.id}
+            data-activity-id={item?.id}
+            data-entries={run?.map((entry) => entry.id).join(" ")}
+            key={key}
           >
-            <TimelineItem
-              blockedRun={runs.blockedAfter.get(item.id)}
-              duration={context.reportDuration.get(item.id)}
-              item={item}
-              planCard={item.id === plan?.anchorId ? plan.card : undefined}
-              reportedAt={context.reportedAt.get(item.id)}
-              reviewed={context.reviewed.has(item.id)}
-              {...actions}
-            />
+            {newId !== undefined && newId === (item ?? run?.[0])?.id ? (
+              <NewLine />
+            ) : null}
+            {run ? <QuietRun items={run} {...actions} /> : null}
+            {!run && (item === undefined || item.type === "message") ? (
+              <MessageRow
+                byId={actions.byId}
+                continued={continued}
+                item={item}
+                slot={slot}
+                threadId={threadId}
+              />
+            ) : null}
+            {item && item.type !== "message" ? (
+              <TimelineItem
+                blockedRun={runs.blockedAfter.get(item.id)}
+                duration={context.reportDuration.get(item.id)}
+                item={item}
+                planCard={item.id === plan?.anchorId ? plan.card : undefined}
+                reportedAt={context.reportedAt.get(item.id)}
+                reviewed={context.reviewed.has(item.id)}
+                {...actions}
+              />
+            ) : null}
           </li>
         ))}
-        <DraftReplies
-          activities={activities}
-          agents={agents}
-          byId={actions.byId}
-          held={held}
-          threadId={threadId}
-        />
       </ol>
     </ThreadAttachmentsProvider>
   );

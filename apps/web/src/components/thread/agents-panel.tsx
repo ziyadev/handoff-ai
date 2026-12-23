@@ -36,6 +36,7 @@ import {
 import type { ResolvedLink } from "#/components/thread/use-thread-state.ts";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -761,14 +762,9 @@ const WorkersDisclosure = ({
       {open ? (
         workers.length
       ) : (
-        <span className="flex items-center -space-x-1">
+        <span className="flex items-center gap-0.5">
           {workers.slice(0, MAX_STACKED).map((worker) => (
-            <ParticipantAvatar
-              className="[--face-ring:var(--pip-ring,var(--background))]"
-              key={worker.id}
-              participant={worker}
-              size={14}
-            />
+            <ParticipantAvatar key={worker.id} participant={worker} size={14} />
           ))}
         </span>
       )}
@@ -854,24 +850,26 @@ const AgentGroupItem = ({
           showGuideBelow={hasWorkers && open}
         />
         {hasWorkers ? (
-          <CollapsibleContent asChild>
-            <ul
-              aria-label={`${orchestrator.name}’s workers`}
-              className="flex flex-col gap-px pt-px"
-            >
-              {workers.map((worker, index) => (
-                <AgentRow
-                  {...row}
-                  agent={worker}
-                  driving={drivingId === worker.id}
-                  guide={index === workers.length - 1 ? "last" : "middle"}
-                  key={worker.id}
-                  meta={workerMeta(worker)}
-                  runs={runsFor?.(worker.id)}
-                  selected={selectedId === worker.id}
-                />
-              ))}
-            </ul>
+          <CollapsibleContent asChild forceMount>
+            <Collapse open={open}>
+              <ul
+                aria-label={`${orchestrator.name}’s workers`}
+                className="flex flex-col gap-px pt-px"
+              >
+                {workers.map((worker, index) => (
+                  <AgentRow
+                    {...row}
+                    agent={worker}
+                    driving={drivingId === worker.id}
+                    guide={index === workers.length - 1 ? "last" : "middle"}
+                    key={worker.id}
+                    meta={workerMeta(worker)}
+                    runs={runsFor?.(worker.id)}
+                    selected={selectedId === worker.id}
+                  />
+                ))}
+              </ul>
+            </Collapse>
           </CollapsibleContent>
         ) : null}
       </li>

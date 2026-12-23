@@ -23,14 +23,13 @@ const badgeVariants = cva(
         amber:
           "bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] text-amber",
         red: "bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red",
-        violet:
-          "bg-[color-mix(in_srgb,var(--violet)_11%,transparent)] text-violet",
+        blue: "bg-[color-mix(in_srgb,var(--blue)_11%,transparent)] text-blue",
         destructive:
           "bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red",
         unread:
-          "h-4 min-w-4 rounded-full bg-primary px-1 font-semibold text-2xs text-primary-foreground tabular-nums",
+          "h-4 min-w-4 rounded-full bg-brand px-1 font-semibold text-2xs text-brand-foreground tabular-nums",
         ghost: "text-fg-2 [a&]:hover:bg-surface-2",
-        link: "text-primary underline-offset-3 [a&]:hover:underline",
+        link: "text-brand underline-offset-3 [a&]:hover:underline",
       },
     },
     defaultVariants: {

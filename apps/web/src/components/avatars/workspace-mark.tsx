@@ -1,9 +1,8 @@
 import { cn } from "cn";
-import type { CSSProperties } from "react";
 import { stableHash } from "#/lib/person-color.ts";
 
 // The mark a workspace gets until it has a real logo: two geometric cells
-// mirrored through the centre, on a tile in the workspace's colour. It is
+// mirrored through the centre, one of them orange, on an ink tile. It is
 // derived from the workspace id, so it is stable across renames.
 
 /** Cells on a 7-unit square; each is turned by quarter steps. */
@@ -23,8 +22,6 @@ const cellOf = (hash: number) => ({
 
 interface WorkspaceMarkProps {
   className?: string;
-  /** Any CSS colour. */
-  color: string;
   /** Workspace id. */
   seed: string;
   size: number;
@@ -32,7 +29,6 @@ interface WorkspaceMarkProps {
 
 export const WorkspaceMark = ({
   className,
-  color,
   seed,
   size,
 }: WorkspaceMarkProps) => {
@@ -47,7 +43,7 @@ export const WorkspaceMark = ({
       />
       <path
         d={soft.path}
-        opacity={0.62}
+        fill="var(--mark-accent)"
         transform={`translate(12.25 4.75) rotate(${soft.turn} 3.5 3.5)`}
       />
     </>
@@ -56,20 +52,12 @@ export const WorkspaceMark = ({
     <span
       aria-hidden="true"
       className={cn("inline-block shrink-0 rounded-md", className)}
-      style={
-        {
-          "--c": color,
-          background:
-            "linear-gradient(160deg, oklch(from var(--c) 0.64 calc(c * 1.15) h), oklch(from var(--c) 0.44 calc(c * 1.1) calc(h + 14)))",
-          height: size,
-          width: size,
-        } as CSSProperties
-      }
+      style={{ background: "var(--mark-ink)", height: size, width: size }}
     >
       <svg
         aria-hidden="true"
         className="block size-full"
-        fill="white"
+        fill="var(--background)"
         focusable="false"
         viewBox="0 0 24 24"
       >

@@ -3,9 +3,9 @@ import { v } from "convex/values";
 // How an agent role looks: the icon and colour of its avatar tile. Pure
 // constants (no server imports) so the web app can import the lists too.
 // Both are optional on a role; the web derives a stable fallback from the
-// role's name and slug (apps/web/src/lib/role-look.ts).
+// role's name and slug.
 
-/** Curated icons a role can pick (lucide names, see the web's role-look.ts). */
+/** Curated icons a role can pick. */
 export const ROLE_ICONS = [
   "bot",
   "search",

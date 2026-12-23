@@ -97,9 +97,10 @@ export const OrchestratorPageHeader = ({
     <header className={HEADER}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <OrchestratorAvatar
-          corner
           icon={orchestrator.icon}
           isLead={orchestrator.isLead}
+          mark={orchestrator.mark}
+          name={orchestrator.name}
           size={36}
         />
         <div className="flex min-w-0 items-center gap-2">

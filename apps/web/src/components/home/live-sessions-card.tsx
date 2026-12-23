@@ -10,8 +10,10 @@ import {
   RowsSkeleton,
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
-import { AgentFace } from "#/components/home/home-avatars.tsx";
-import { PipDot } from "#/components/thread/thread-parts.tsx";
+import {
+  ParticipantAvatar,
+  PipDot,
+} from "#/components/thread/thread-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
   Card,
@@ -64,7 +66,11 @@ const SessionRow = ({ session }: { session: LiveSession }) => (
       params={{ sessionId: session.id }}
       to="/sessions/$sessionId"
     >
-      <AgentFace agent={session.participant} size={22} />
+      <ParticipantAvatar
+        participant={session.participant}
+        showState
+        size={22}
+      />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5 text-base">
           <span className="truncate font-[450]">{session.agent}</span>

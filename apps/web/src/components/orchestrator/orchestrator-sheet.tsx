@@ -1,7 +1,6 @@
 import { PauseIcon, PlayIcon, ViewIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { cn } from "cn";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import {
   useCallback,
@@ -13,6 +12,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { EditSheet, FormField } from "#/components/agent-roles/edit-sheet.tsx";
+import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
 import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
 import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker.tsx";
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
@@ -40,6 +40,9 @@ import { Input } from "#/components/ui/input.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { useDraftMark } from "#/hooks/use-draft-mark.ts";
+import type { StoredMark } from "#/lib/agent-marks.ts";
+import { resolveMark, specialistIcon } from "#/lib/agent-marks.ts";
 import {
   isConflict,
   toastTeamError,
@@ -55,7 +58,6 @@ import type {
   OrchestratorView,
   SpecialistIcon,
 } from "#/lib/team-types.ts";
-import { specialistIcons } from "#/lib/team-types.ts";
 import { membersQuery } from "#/lib/workspace.ts";
 
 // The orchestrator's edit drawer: the same right-side sheet the agent-role
@@ -474,13 +476,20 @@ const SpecialistSections = ({
 }: SectionProps) => {
   const { targets, team, members } = useTeamContext(orchestrator);
   const name = draft.name || "this orchestrator";
+  const mark = useDraftMark({
+    icon: specialistIcon(orchestrator.icon),
+    mark: draft.mark,
+    name: draft.name,
+  });
   return (
     <>
-      <EditorSection id="icon" title="Face">
-        <IconPicker
-          onChange={set("icon")}
+      <EditorSection id="avatar" title="Avatar">
+        <MarkPicker
+          description={draft.charter}
+          name={draft.name}
+          onChange={set("mark")}
           readOnly={readOnly}
-          value={draft.icon}
+          value={mark}
         />
       </EditorSection>
 
@@ -665,6 +674,11 @@ export const OrchestratorSheet = ({
 }: OrchestratorSheetProps) => {
   const formId = useId();
   const readOnly = !canManage;
+  const mark = useDraftMark({
+    icon: specialistIcon(orchestrator.icon),
+    mark: draft.mark,
+    name: draft.name,
+  });
   // The footer's Save submits an empty form, so no button or Enter key inside
   // the sections (rule editors, escalation lists, …) can ever save the draft.
   const nameError = useNameError();
@@ -730,6 +744,8 @@ export const OrchestratorSheet = ({
         <OrchestratorAvatar
           icon={orchestrator.icon}
           isLead={orchestrator.isLead}
+          mark={orchestrator.mark}
+          name={orchestrator.name}
           size={16}
         />
       }
@@ -757,9 +773,8 @@ export const OrchestratorSheet = ({
         <NameHeader
           avatar={
             <OrchestratorAvatar
-              corner
-              icon={draft.icon}
               isLead={orchestrator.isLead}
+              mark={mark}
               size={48}
             />
           }
@@ -790,7 +805,10 @@ export const OrchestratorSheet = ({
 
 interface CreateDraft {
   charter: string;
+  /** Stored for the schema only; the mark is what shows. */
   icon: SpecialistIcon;
+  /** Unset = follows the name. */
+  mark?: StoredMark;
   name: string;
   roleIds: AgentRoleId[];
   scope: string[];
@@ -816,70 +834,6 @@ const createDraftFrom = (
 
 const isTemplate = (value: string): value is OrchestratorTemplate =>
   orchestratorTemplateIds.some((template) => template === value);
-
-const IconOption = ({
-  icon,
-  checked,
-  name,
-  onSelect,
-}: {
-  checked: boolean;
-  icon: SpecialistIcon;
-  name: string;
-  onSelect: (icon: SpecialistIcon) => void;
-}) => {
-  const select = useCallback(() => onSelect(icon), [icon, onSelect]);
-  return (
-    <label
-      className={cn(
-        "grid size-12 cursor-pointer place-items-center rounded-lg border transition-colors",
-        "has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
-        checked
-          ? "border-brand-line bg-brand-soft"
-          : "hover:bg-surface-2 hover:border-border-strong border-transparent"
-      )}
-      title={icon}
-    >
-      <input
-        aria-label={icon}
-        checked={checked}
-        className="sr-only"
-        name={name}
-        onChange={select}
-        type="radio"
-        value={icon}
-      />
-      <OrchestratorAvatar icon={icon} isLead={false} size={36} />
-    </label>
-  );
-};
-
-/** The specialist face grid, in create and edit mode alike. */
-const IconPicker = ({
-  value,
-  onChange,
-  readOnly = false,
-}: {
-  onChange: (icon: SpecialistIcon) => void;
-  readOnly?: boolean;
-  value: OrchestratorDetail["icon"];
-}) => {
-  const id = useId();
-  return (
-    <fieldset className="flex flex-wrap gap-1 border-0 p-0" disabled={readOnly}>
-      <legend className="sr-only">Face</legend>
-      {specialistIcons.map((icon) => (
-        <IconOption
-          checked={value === icon}
-          icon={icon}
-          key={icon}
-          name={`${id}-icon`}
-          onSelect={onChange}
-        />
-      ))}
-    </fieldset>
-  );
-};
 
 const TeamOption = ({
   role,
@@ -935,10 +889,11 @@ const CreateSections = ({
     [update]
   );
   const onScope = useCallback((scope: string[]) => update({ scope }), [update]);
-  const onIcon = useCallback(
-    (icon: SpecialistIcon) => update({ icon }),
+  const onMark = useCallback(
+    (next: StoredMark) => update({ mark: next }),
     [update]
   );
+  const mark = useDraftMark({ mark: draft.mark, name: draft.name });
   const onToggleRole = useCallback(
     (roleId: AgentRoleId, on: boolean) =>
       update({
@@ -955,14 +910,7 @@ const CreateSections = ({
     <>
       <NameHeader
         autoFocus
-        avatar={
-          <OrchestratorAvatar
-            corner
-            icon={draft.icon}
-            isLead={false}
-            size={48}
-          />
-        }
+        avatar={<OrchestratorAvatar isLead={false} mark={mark} size={48} />}
         name={draft.name}
         nameError={nameError}
         onName={onName}
@@ -971,7 +919,7 @@ const CreateSections = ({
       />
 
       <EditorSection
-        description="Fills in the name, icon, charter, scope and team. Change any of it below."
+        description="Fills in the name, avatar, charter, scope and team. Change any of it below."
         id="template"
         title="Start from"
       >
@@ -990,8 +938,13 @@ const CreateSections = ({
         </ToggleGroup>
       </EditorSection>
 
-      <EditorSection id="icon" title="Face">
-        <IconPicker onChange={onIcon} value={draft.icon} />
+      <EditorSection id="avatar" title="Avatar">
+        <MarkPicker
+          description={draft.charter}
+          name={draft.name}
+          onChange={onMark}
+          value={mark}
+        />
       </EditorSection>
 
       <EditorSection
@@ -1088,6 +1041,7 @@ const CreateForm = ({
         const { slug } = await create({
           name,
           icon: draft.icon,
+          mark: resolveMark({ mark: draft.mark, name }),
           charter: draft.charter.trim(),
           scope: draft.scope,
           copyRoleIds: roles
@@ -1152,7 +1106,7 @@ export const NewOrchestratorSheet = ({
   return (
     <EditSheet
       crumb="Orchestrators"
-      description="Create a specialist orchestrator: name, icon, charter, scope and starting team."
+      description="Create a specialist orchestrator: name, avatar, charter, scope and starting team."
       formId={formId}
       icon={<OrchestratorAvatar isLead={false} size={16} />}
       onClose={onClose}

@@ -4,6 +4,7 @@ import type { Doc, Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   agentDisplayName,
   changeRows,
+  TIMELINE_PAGE,
 } from "@handoff/backend/convex/threadModel";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -66,8 +67,22 @@ export const threadLiveQuery = (threadId: ThreadId) =>
   convexQuery(api.threads.liveFor, { threadId });
 /** Orchestrators mid-turn anywhere in the workspace (list typing dots). */
 export const workspaceLiveQuery = convexQuery(api.threads.liveForWorkspace, {});
+const KEEP_OPEN_MS = 15 * 60 * 1000;
+
+/**
+ * A thread page's query, kept live for a while after leaving it: going back to
+ * a recent thread paints it at once, already up to date.
+ */
+export const keepOpen = <Q extends object>(
+  query: Q
+): Q & { gcTime: number } => ({ ...query, gcTime: KEEP_OPEN_MS });
+
+/** The newest page of the timeline, as the thread page opens it (use-timeline.ts). */
 export const threadTimelineQuery = (threadId: ThreadId) =>
-  convexQuery(api.threads.timeline, { threadId });
+  convexQuery(api.threads.timeline, { threadId, limit: TIMELINE_PAGE });
+/** Approvals still waiting and PRs, wherever they sit in the timeline. */
+export const threadCardsQuery = (threadId: ThreadId) =>
+  convexQuery(api.threads.timelineCards, { threadId });
 export const threadLinksQuery = (threadId: ThreadId) =>
   convexQuery(api.threads.links, { threadId });
 export const threadSessionsQuery = (threadId: ThreadId) =>
@@ -439,7 +454,11 @@ export const toActivity = (
   map: IdMap,
   now: number
 ): Activity => {
-  const base = { id: row._id, at: formatClock(row.at, now) };
+  const base = {
+    id: row._id,
+    at: formatClock(row.at, now),
+    time: row.at,
+  };
   switch (row.type) {
     case "signal":
       return {

@@ -113,6 +113,7 @@ beforeEach(() => {
   scheduled = [];
   ctx = {
     db,
+    auth: { getUserIdentity: () => Promise.resolve(null) },
     runQuery: callRef,
     runMutation: callRef,
     scheduler: {
@@ -136,7 +137,12 @@ const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
   (await (fn as { _handler: Handler })._handler(ctx, args)) as T;
 const named = (name: string) => scheduled.filter((job) => job.name === name);
 const turns = () => named("orchestratorRuntime:turn");
-const holds = () => named("orchestratorWake:releaseHold");
+/** Pending holds at the moment they are due (releaseHold is HOLD_GRACE_MS behind). */
+const holds = () =>
+  named("orchestratorWake:releaseHold").map((job) => ({
+    ...job,
+    at: job.at - orchestratorWake.HOLD_GRACE_MS,
+  }));
 const lastHold = () => holds().at(-1);
 const stateOf = (threadId: string) =>
   (
@@ -153,7 +159,7 @@ const pendingKinds = async (threadId: string) =>
     )
   ).events.map((event) => event.kind);
 
-/** Runs a scheduled releaseHold at its due time. */
+/** Runs a scheduled releaseHold as if it were due with its hold. */
 const release = async (job: Job | undefined) => {
   if (!job) {
     throw new Error("no releaseHold scheduled");
@@ -239,7 +245,7 @@ describe("human-message debounce", () => {
 
 describe("hold times", () => {
   test("a reply starts in well under a second, and typing can't stall it", () => {
-    expect(orchestratorWake.HUMAN_WAKE_DEBOUNCE_MS).toBe(400);
+    expect(orchestratorWake.HUMAN_WAKE_DEBOUNCE_MS).toBe(150);
     expect(orchestratorWake.HOLD_MAX_MS).toBe(5000);
   });
 });
@@ -304,7 +310,7 @@ describe("no double turns", () => {
       orchestratorRuntime.pendingEvents,
       { threadId }
     );
-    at(1200);
+    at(1100);
     const result = await run(orchestratorRuntime.finishTurn, {
       threadId,
       turnSeq: job?.args.turnSeq,

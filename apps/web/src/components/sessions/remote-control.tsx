@@ -343,7 +343,7 @@ export const RemoteBadge = ({
     return null;
   }
   return (
-    <Badge variant="violet">
+    <Badge variant="blue">
       <Icon aria-hidden="true" icon={ComputerPhoneSyncIcon} />
       Remote
     </Badge>

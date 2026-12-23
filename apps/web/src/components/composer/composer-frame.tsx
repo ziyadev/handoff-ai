@@ -7,7 +7,13 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { ContextRing } from "#/components/composer/context-ring.tsx";
 import type { ComposerAttachment } from "#/components/composer/use-attachments.ts";
@@ -22,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { prefersReducedMotion } from "#/hooks/use-stick-to-bottom.ts";
 
 // The rich composer (DESIGN.md 12 Composer): one elevated `popover` card with
 // a hairline ring and a soft drop (textarea, tools, send), optionally docked
@@ -224,7 +231,7 @@ export const ComposerFrame = ({
       {dragging ? (
         <div
           aria-hidden="true"
-          className="border-brand-line bg-brand-soft text-primary animate-pop-in pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-[1.5px] border-dashed backdrop-blur-[1px]"
+          className="border-brand-line bg-brand-soft text-brand animate-pop-in pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-[1.5px] border-dashed backdrop-blur-[1px]"
         >
           <span className="bg-background flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium">
             <Icon className="size-3.5" icon={Attachment01Icon} />
@@ -280,20 +287,75 @@ export const ComposerHeader = ({
   </div>
 );
 
+const GROW_MS = 140;
+
+/**
+ * Eases the textarea between heights as lines come and go (it sizes itself to
+ * its text, which CSS can't transition). A new height starts from wherever
+ * the last change had got to.
+ */
+const useGrowth = (value: ComponentProps<"textarea">["value"]) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const height = useRef<number | undefined>(undefined);
+  const growth = useRef<Animation | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the text decides the height
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) {
+      return;
+    }
+    const running = growth.current?.playState === "running";
+    const from = running ? node.offsetHeight : height.current;
+    if (running) {
+      growth.current?.cancel();
+    }
+    const to = node.offsetHeight;
+    const target = height.current;
+    height.current = to;
+    if (from === undefined || from === to || prefersReducedMotion()) {
+      return;
+    }
+    growth.current = node.animate(
+      [{ height: `${from}px` }, { height: `${to}px` }],
+      {
+        duration: running && target === to ? GROW_MS / 2 : GROW_MS,
+        easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+      }
+    );
+  }, [value]);
+  return ref;
+};
+
 /** Borderless auto-growing textarea: 3 lines minimum, 10 then it scrolls. */
 export const ComposerTextarea = ({
   className,
+  ref,
   ...props
-}: ComponentProps<"textarea">) => (
-  <textarea
-    className={cn(
-      "text-md placeholder:text-fg-3 block field-sizing-content max-h-[calc(10lh+12px+8px)] min-h-[calc(3lh+12px+8px)] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 leading-[1.45] outline-none",
-      className
-    )}
-    data-slot="composer-textarea"
-    {...props}
-  />
-);
+}: ComponentProps<"textarea">) => {
+  const growthRef = useGrowth(props.value);
+  const attach = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      growthRef.current = node;
+      if (typeof ref === "function") {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    },
+    [growthRef, ref]
+  );
+  return (
+    <textarea
+      className={cn(
+        "text-md placeholder:text-fg-3 block field-sizing-content max-h-[calc(10lh+12px+8px)] min-h-[calc(3lh+12px+8px)] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 leading-[1.45] outline-none",
+        className
+      )}
+      data-slot="composer-textarea"
+      ref={attach}
+      {...props}
+    />
+  );
+};
 
 export const ComposerFooter = ({
   className,
@@ -546,7 +608,8 @@ export const SendButton = ({
         aria-busy={loading || undefined}
         aria-label={label}
         className={cn(
-          "relative size-8 rounded-full p-0 duration-140 active:scale-[0.92] motion-reduce:active:scale-100 [&_svg]:size-4 [&_svg]:opacity-100",
+          "ease-out-quint [&_svg]:ease-out-quint relative size-8 rounded-full p-0 transition-[background-color,color,scale,box-shadow] duration-180 active:scale-[0.92] motion-reduce:scale-100 [&_svg]:size-4 [&_svg]:opacity-100 [&_svg]:transition-transform [&_svg]:duration-180",
+          disabled && !loading && "scale-[0.94] [&_svg]:translate-y-px",
           sendState(disabled, loading)
         )}
         disabled={disabled || loading}

@@ -1,73 +1,97 @@
+import { useCallback } from "react";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
+import { PresenceRow, ROW_EXIT_MS } from "#/components/thread/presence-row.tsx";
+import type { PresenceTiming } from "#/components/thread/use-presence-transition.ts";
+import { usePresenceTransition } from "#/components/thread/use-presence-transition.ts";
 import type { ApprovalActivity, Participant } from "#/lib/thread-types.ts";
 
-// The approvals an agent is waiting on, pinned above the thread composer so
-// an ask is always where people are, however far up the timeline its card
-// sits. Same brand tint as the timeline's ApprovalCard (DESIGN.md 5.6).
+// The approvals an agent is waiting on whose cards are out of sight, pinned
+// above the thread composer so an ask is always where people are. While a
+// card can be seen it is the only place to answer (use-offscreen-cards.ts).
+// Same brand tint as the timeline's ApprovalCard (DESIGN.md 5.6).
 
 interface PendingApprovalRowProps {
   approval: ApprovalActivity;
   author: Participant | undefined;
+  onShow: (id: string) => void;
 }
 
-const PendingApprovalRow = ({ approval, author }: PendingApprovalRowProps) => {
+const PendingApprovalRow = ({
+  approval,
+  author,
+  onShow,
+}: PendingApprovalRowProps) => {
   const labelId = `${approval.id}-pinned`;
-  const who = author?.name ?? "The agent";
+  const show = useCallback(() => onShow(approval.id), [approval.id, onShow]);
 
   return (
-    <li
+    <fieldset
       aria-labelledby={labelId}
-      className="border-brand-line flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border bg-[color-mix(in_srgb,var(--brand)_3.5%,var(--background))] px-3 py-2"
+      className="border-brand-line mb-2 flex items-center gap-x-3 gap-y-1.5 rounded-xl border bg-[color-mix(in_srgb,var(--brand)_3.5%,var(--background))] py-1.5 pr-2 pl-3 max-sm:flex-wrap"
     >
-      <div className="min-w-0 flex-1 max-sm:basis-full">
-        <p className="text-fg-3 text-2xs font-semibold tracking-[0.06em] uppercase">
-          {who} is waiting for your approval
-          {approval.purpose ? (
-            <span className="font-normal tracking-normal normal-case">
-              {" "}
-              · {approval.purpose}
-            </span>
-          ) : null}
-        </p>
-        <p className="truncate text-sm font-medium" id={labelId}>
+      <button
+        className="min-w-0 flex-1 truncate rounded-sm text-left text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)] max-sm:basis-full"
+        id={labelId}
+        onClick={show}
+        title="Show in the thread"
+        type="button"
+      >
+        <span className="text-fg-3">{author?.name ?? "The agent"} asks: </span>
+        <span className="font-medium">
           <InlineMarkdown text={approval.question} />
-        </p>
-      </div>
+        </span>
+      </button>
       <ApprovalActions
         approvalId={approval.id}
         canAlways={approval.canAlways}
         change={approval.change}
         compact
       />
-    </li>
+    </fieldset>
   );
+};
+
+const timing: PresenceTiming<ApprovalActivity> = {
+  exitMs: ROW_EXIT_MS,
+  minVisibleMs: 0,
+  showAfterMs: 0,
 };
 
 interface PendingApprovalBarProps {
   approvals: readonly ApprovalActivity[];
   byId: ReadonlyMap<string, Participant>;
+  /** Scrolls to the approval's card. */
+  onShow: (id: string) => void;
 }
 
-/** Every pending approval of the thread, newest last, above the composer. */
+/** Pending approvals whose cards can't be seen, newest last. */
 export const PendingApprovalBar = ({
   approvals,
   byId,
+  onShow,
 }: PendingApprovalBarProps) => {
-  if (approvals.length === 0) {
+  const rows = usePresenceTransition(
+    approvals.map((approval) => ({ key: approval.id, value: approval })),
+    approvals
+      .map(({ canAlways, id, question }) => `${id}|${canAlways}|${question}`)
+      .join(),
+    timing
+  );
+  if (rows.length === 0) {
     return null;
   }
   return (
-    <section aria-label="Waiting for your approval" className="mb-2">
-      <ul className="flex flex-col gap-1.5">
-        {approvals.map((approval) => (
+    <section aria-label="Waiting for your approval">
+      {rows.map((row) => (
+        <PresenceRow key={row.key} state={row.state}>
           <PendingApprovalRow
-            approval={approval}
-            author={byId.get(approval.authorId)}
-            key={approval.id}
+            approval={row.value}
+            author={byId.get(row.value.authorId)}
+            onShow={onShow}
           />
-        ))}
-      </ul>
+        </PresenceRow>
+      ))}
     </section>
   );
 };

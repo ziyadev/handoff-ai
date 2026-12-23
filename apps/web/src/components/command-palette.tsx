@@ -27,25 +27,27 @@ import {
   goTargets,
   isAppIcon,
 } from "#/components/nav-items.ts";
-import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
-import { orchestratorIconMap } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { CommandShortcut } from "#/components/ui/command.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
+import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
   useCanManageTeam,
   useOrchestrators,
   useSetOrchestratorStatus,
 } from "#/lib/team.ts";
+import type { OrchestratorView } from "#/lib/team-types.ts";
 import { NEW_ROLE_ID } from "#/lib/team-types.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import { THEME_PRESETS, THEMES } from "#/lib/themes.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
-import { threadListQuery, threadParam } from "#/lib/threads.ts";
+import { threadParam } from "#/lib/threads.ts";
 import { setActiveWorkspace, workspacesQuery } from "#/lib/workspace.ts";
 
 // The palette's entries live in one source (DESIGN.md 8.7) so the global ⌘K
@@ -62,6 +64,8 @@ export type PaletteGroupId =
   | "help";
 
 export interface PaletteItem {
+  /** The orchestrator an entry opens; its mark is the glyph. */
+  agent?: OrchestratorView;
   icon?: NavIcon;
   id: string;
   /** Kbd chips on the right (`G I`, `C`). */
@@ -85,14 +89,46 @@ export interface PaletteGroup {
 interface PaletteActions {
   onNewThread: () => void;
   onOpenShortcuts: () => void;
+  /** What is typed in the palette. */
+  text: string;
 }
 
-/** Every palette entry, grouped. Item `run` handlers don't close anything. */
-const RECENT_THREADS = 8;
+const MAX_THREADS = 8;
+const WORD_GAP = /\s+/u;
+/** Ids of thread entries; they are already matched, so they rank first. */
+export const THREAD_ITEM_PREFIX = "thread:";
 
+/**
+ * Threads for the palette: the sidebar's (without the open one, which is
+ * where you already are) until something is typed, then the ones whose title
+ * or key matches, the sidebar's at once and the rest of the workspace's after.
+ */
+const usePaletteThreads = (text: string) => {
+  const { activeKey, sections } = useRecentThreads();
+  const found = useThreadSearch(text);
+  return useMemo(() => {
+    const recent = sections ? flattenSections(sections) : [];
+    const words = text.toLowerCase().split(WORD_GAP).filter(Boolean);
+    if (words.length === 0) {
+      return recent
+        .filter((row) => row.key !== activeKey)
+        .slice(0, MAX_THREADS);
+    }
+    const near = recent.filter((row) => {
+      const name = `${row.key} ${row.title}`.toLowerCase();
+      return words.every((word) => name.includes(word));
+    });
+    const shown = new Set(near.map((row) => row.key));
+    const rest = (found ?? []).filter((row) => !shown.has(row.key));
+    return [...near, ...rest].slice(0, MAX_THREADS);
+  }, [activeKey, found, sections, text]);
+};
+
+/** Every palette entry, grouped. Item `run` handlers don't close anything. */
 export const usePaletteGroups = ({
   onNewThread,
   onOpenShortcuts,
+  text,
 }: PaletteActions): PaletteGroup[] => {
   const navigate = useNavigate();
   const { setPreference } = useThemePreference();
@@ -103,7 +139,8 @@ export const usePaletteGroups = ({
   const setOrchestratorStatus = useSetOrchestratorStatus();
   const { data: workspaces } = useQuery(workspacesQuery);
   const { sessions } = useWorkspaceSessions();
-  const { data: threads } = useQuery(threadListQuery);
+  const threads = usePaletteThreads(text);
+  const searching = text.trim().length > 0;
   const activeOrchestrators = useMemo(
     () => orchestrators.filter((item) => item.status === "online"),
     [orchestrators]
@@ -133,6 +170,21 @@ export const usePaletteGroups = ({
 
   return useMemo(
     () => [
+      {
+        id: "threads",
+        heading: searching ? "Threads" : "Recent threads",
+        items: threads.map((thread) => ({
+          id: `${THREAD_ITEM_PREFIX}${thread.key}`,
+          label: thread.title,
+          meta: thread.key,
+          status: thread.status,
+          run: () =>
+            navigate({
+              to: "/threads/$threadId",
+              params: { threadId: threadParam(thread.key) },
+            }),
+        })),
+      },
       {
         id: "suggestions",
         heading: "Suggestions",
@@ -203,11 +255,7 @@ export const usePaletteGroups = ({
           ...orchestrators.map((orchestrator) => ({
             id: `orchestrator-${orchestrator._id}`,
             label: `Go to ${orchestrator.name}`,
-            icon: orchestrator.isLead
-              ? LeadMark
-              : orchestratorIconMap[
-                  orchestrator.icon === "logo" ? "shield" : orchestrator.icon
-                ],
+            agent: orchestrator,
             search: orchestrator.scope.join(" "),
             run: () =>
               navigate({
@@ -251,22 +299,6 @@ export const usePaletteGroups = ({
                 params: { sessionId: session.id },
               }),
           })),
-      },
-      {
-        id: "threads",
-        heading: "Recent threads",
-        items: (threads ?? []).slice(0, RECENT_THREADS).map((thread) => ({
-          id: `thread-${thread.key}`,
-          label: thread.title,
-          meta: thread.key,
-          status: thread.status,
-          search: `${thread.key} ${thread.repoFullName ?? ""}`,
-          run: () =>
-            navigate({
-              to: "/threads/$threadId",
-              params: { threadId: threadParam(thread.key) },
-            }),
-        })),
       },
       {
         id: "workspace",
@@ -365,6 +397,7 @@ export const usePaletteGroups = ({
       orchestrators,
       onOpenShortcuts,
       pauseAll,
+      searching,
       selectTheme,
       sessions,
       setPreference,
@@ -379,6 +412,18 @@ export const usePaletteGroups = ({
 export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
   if (item.status) {
     return <StatusIcon status={item.status} />;
+  }
+  if (item.agent) {
+    const { icon, isLead, mark, name } = item.agent;
+    return (
+      <OrchestratorAvatar
+        icon={icon}
+        isLead={isLead}
+        mark={mark}
+        name={name}
+        size={16}
+      />
+    );
   }
   if (item.icon) {
     if (isAppIcon(item.icon)) {

@@ -82,7 +82,7 @@ const RecentRow = ({
         </div>
       </div>
       {unread ? (
-        <span className="bg-primary mt-1.5 size-1.5 shrink-0 rounded-full">
+        <span className="bg-brand mt-1.5 size-1.5 shrink-0 rounded-full">
           <span className="sr-only">Unread</span>
         </span>
       ) : null}
@@ -196,7 +196,7 @@ export const InboxBell = () => {
             >
               <Icon className="size-4" icon={Notification01Icon} />
               {unread > 0 && (
-                <span className="bg-primary text-2xs text-primary-foreground ring-background absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-[3px] leading-none font-semibold tabular-nums ring-2">
+                <span className="bg-brand text-2xs text-brand-foreground ring-background absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-[3px] leading-none font-semibold tabular-nums ring-2">
                   {badgeText(unread)}
                 </span>
               )}

@@ -32,12 +32,14 @@ export const TeamAvatar = ({
   orchestrator,
   size = 18,
 }: {
-  orchestrator: Pick<OrchestratorView, "icon" | "isLead">;
+  orchestrator: Pick<OrchestratorView, "icon" | "isLead" | "mark" | "name">;
   size?: number;
 }) => (
   <OrchestratorAvatar
     icon={orchestrator.icon}
     isLead={orchestrator.isLead}
+    mark={orchestrator.mark}
+    name={orchestrator.name}
     size={size}
   />
 );

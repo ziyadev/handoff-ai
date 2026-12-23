@@ -82,7 +82,7 @@ const DisconnectButton = ({
             Its repositories are removed from this workspace and agents can no
             longer work in them. The Handoff app stays installed on GitHub;{" "}
             <a
-              className="text-primary underline-offset-3 hover:underline"
+              className="text-brand underline-offset-3 hover:underline"
               href={installation.manageUrl}
               rel="noopener noreferrer"
               target="_blank"

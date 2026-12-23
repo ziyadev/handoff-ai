@@ -14,6 +14,7 @@ import {
   agentRoleViewValidator,
   checkIntegrationIds,
   checkLongText,
+  checkMark,
   checkModelId,
   checkName,
   checkRevision,
@@ -100,6 +101,9 @@ const roleFields = async (
       "Budget per session",
       patch.budgetPerSessionUsd
     );
+  }
+  if (patch.mark !== undefined) {
+    fields.mark = checkMark(patch.mark);
   }
   if (patch.icon !== undefined) {
     fields.icon = patch.icon;

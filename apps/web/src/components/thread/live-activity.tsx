@@ -3,19 +3,16 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   AgentOrb,
   ORB_MODE_LABELS,
   orbModeFor,
 } from "#/components/thread/agent-orb.tsx";
+import { PresenceRow, ROW_EXIT_MS } from "#/components/thread/presence-row.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import type { Typer } from "#/components/thread/typing-presence.ts";
-import type {
-  PresenceState,
-  PresenceTiming,
-} from "#/components/thread/use-presence-transition.ts";
+import type { PresenceTiming } from "#/components/thread/use-presence-transition.ts";
 import {
   useHeldValue,
   usePresenceTransition,
@@ -33,8 +30,6 @@ const MAX_COMMAND_CHARS = 48;
 const ROW_SHOW_AFTER_MS = 450;
 /** Once shown, a row stays at least this long. */
 const ROW_MIN_VISIBLE_MS = 700;
-/** Exit fade + collapse; matches `duration-180` on PresenceRow. */
-const ROW_EXIT_MS = 180;
 /** Each step label stays at least this long before the next replaces it. */
 const LABEL_HOLD_MS = 600;
 /** Human typing shows at once, but doesn't blink out between keystrokes. */
@@ -44,6 +39,8 @@ const WRAPPING_UP = /^Wrapping up/u;
 
 interface LiveRow {
   agent: AgentParticipant;
+  /** The viewer just asked it something: shown at once. */
+  asked: boolean;
   live: LiveState;
 }
 
@@ -51,7 +48,7 @@ const agentTiming: PresenceTiming<LiveRow> = {
   canShow: ({ live }) => !WRAPPING_UP.test(live.label),
   exitMs: ROW_EXIT_MS,
   minVisibleMs: ROW_MIN_VISIBLE_MS,
-  showAfterMs: ROW_SHOW_AFTER_MS,
+  showAfterMs: ({ asked }) => (asked ? 0 : ROW_SHOW_AFTER_MS),
 };
 
 const typerTiming: PresenceTiming<Typer> = {
@@ -59,6 +56,8 @@ const typerTiming: PresenceTiming<Typer> = {
   minVisibleMs: TYPER_MIN_VISIBLE_MS,
   showAfterMs: 0,
 };
+
+const NOBODY: ReadonlyMap<string, number> = new Map();
 
 const labelKey = (live: LiveState) => `${live.phase}:${live.label}`;
 
@@ -206,31 +205,6 @@ export const LiveStatus = ({ live }: { live: LiveState }) => (
 const sentence = (agent: AgentParticipant, live: LiveState) =>
   `${agent.name}: ${ORB_MODE_LABELS[orbModeFor(live)].toLowerCase()}`;
 
-/**
- * Fades and grows a row in on mount, and fades and collapses it while
- * exiting, so rows coming and going never snap the layout. Reduced motion
- * shortens the transition globally (styles.css).
- */
-const PresenceRow = ({
-  children,
-  state,
-}: {
-  children: ReactNode;
-  state: PresenceState;
-}) => (
-  <div
-    aria-hidden="true"
-    className={cn(
-      "grid transition-[grid-template-rows,opacity] duration-180 ease-(--ease-out-quint) starting:grid-rows-[0fr] starting:opacity-0",
-      state === "exiting"
-        ? "grid-rows-[0fr] opacity-0"
-        : "grid-rows-[1fr] opacity-100"
-    )}
-  >
-    <div className="min-h-0 overflow-hidden">{children}</div>
-  </div>
-);
-
 const modeOf = (live: LiveState) => orbModeFor(live);
 
 /** An orchestrator mid-turn: its orb in the avatar's place and one steady word. */
@@ -244,7 +218,11 @@ const TypingRow = ({
   const live = useHeldValue(latest, modeOf, LABEL_HOLD_MS);
   const mode = orbModeFor(live);
   return (
-    <div className="flex h-8 items-center gap-2.5">
+    <div
+      aria-hidden="true"
+      className="flex h-8 items-center gap-2.5"
+      data-slot="agent-typing"
+    >
       <AgentOrb agent={agent} mode={mode} />
       <span className="text-sm font-semibold">{agent.name}</span>
       <span className="text-fg-2 min-w-0 truncate text-sm">
@@ -256,7 +234,7 @@ const TypingRow = ({
 
 /** "Dana is typing…": another member writing in the composer. */
 const HumanTypingRow = ({ typer }: { typer: Typer }) => (
-  <div className="flex h-8 items-center gap-2.5">
+  <div aria-hidden="true" className="flex h-8 items-center gap-2.5">
     <ParticipantAvatar participant={typer.person} size={24} />
     <span className="text-sm font-semibold">{typer.person.name}</span>
     <span className="text-fg-2 flex min-w-0 items-center gap-1.5 text-sm">
@@ -266,13 +244,29 @@ const HumanTypingRow = ({ typer }: { typer: Typer }) => (
   </div>
 );
 
-const agentItems = (agents: readonly AgentParticipant[]) => {
+const agentItems = (
+  agents: readonly AgentParticipant[],
+  asked: ReadonlyMap<string, number>
+) => {
   const items: { key: string; value: LiveRow }[] = [];
   for (const agent of agents) {
-    const live = liveOf(agent);
-    // A reply streaming in shows as its own bubble in the timeline instead.
+    const askedAt = asked.get(agent.id);
+    const live =
+      liveOf(agent) ??
+      (askedAt === undefined
+        ? undefined
+        : {
+            at: askedAt,
+            label: ORB_MODE_LABELS.working,
+            phase: "thinking" as const,
+            step: 0,
+          });
+    // A reply streaming in shows as its own row in the timeline instead.
     if (live && !live.draft) {
-      items.push({ key: agent.id, value: { agent, live } });
+      items.push({
+        key: agent.id,
+        value: { agent, asked: askedAt !== undefined, live },
+      });
     }
   }
   return items;
@@ -283,24 +277,32 @@ const agentItems = (agents: readonly AgentParticipant[]) => {
  * orchestrator mid-turn, like a chat typing indicator. The slot is always one
  * row tall, so the first row appearing or clearing never moves the timeline
  * above it. An orchestrator row waits ROW_SHOW_AFTER_MS before appearing (so
- * a blip never renders), stays ROW_MIN_VISIBLE_MS, and fades out with its
- * last label; human typing rows appear at once.
+ * a blip never renders), unless the viewer just wrote to it, stays
+ * ROW_MIN_VISIBLE_MS, and fades out with its last label; human typing rows
+ * appear at once. When its reply starts, the row leaves at once: the reply
+ * begins in the same place (thread-timeline.tsx).
  */
 export const TypingRows = ({
   agents,
+  asked = NOBODY,
   typers = [],
 }: {
   agents: readonly AgentParticipant[];
+  /** Agents the viewer just wrote to, with when (use-asked-agents.ts). */
+  asked?: ReadonlyMap<string, number>;
   /** Other members typing now (never the viewer). */
   typers?: readonly Typer[];
 }) => {
-  const liveItems = agentItems(agents);
+  const liveItems = agentItems(agents, asked);
   const agentRows = usePresenceTransition(
     liveItems,
     liveItems
       .map(({ key, value: { live } }) => `${key}|${labelKey(live)}|${live.at}`)
       .join(","),
     agentTiming
+  );
+  const writing = new Set(
+    agents.filter((agent) => liveOf(agent)?.draft).map((agent) => agent.id)
   );
   const typerItems = typers.map((typer) => ({
     key: typer.person.id,
@@ -335,11 +337,13 @@ export const TypingRows = ({
           <HumanTypingRow typer={row.value} />
         </PresenceRow>
       ))}
-      {agentRows.map((row) => (
-        <PresenceRow key={row.key} state={row.state}>
-          <TypingRow agent={row.value.agent} live={row.value.live} />
-        </PresenceRow>
-      ))}
+      {agentRows
+        .filter((row) => !writing.has(row.key))
+        .map((row) => (
+          <PresenceRow key={row.key} state={row.state}>
+            <TypingRow agent={row.value.agent} live={row.value.live} />
+          </PresenceRow>
+        ))}
       <p aria-atomic="true" aria-live="polite" className="sr-only">
         {spoken}
       </p>

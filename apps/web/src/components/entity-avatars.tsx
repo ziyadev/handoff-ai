@@ -1,38 +1,28 @@
 import { cn } from "cn";
 import type { CSSProperties, SyntheticEvent } from "react";
-import { RoleTile } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
 import type { EntityColor } from "#/lib/mock-data.ts";
 import { entityColor, initialsOf } from "#/lib/mock-data.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
-import { colorFor, stableHash } from "#/lib/person-color.ts";
+import { stableHash } from "#/lib/person-color.ts";
 
-/** Under this edge initials are noise; the gradient alone tells people apart. */
+/** Under this edge there is room for one letter. */
 const INITIALS_FROM = 22;
-/** How far the second hue of a person's gradient may drift from the first. */
-const HUE_DRIFT = [-58, -42, 42, 58] as const;
 
-/**
- * A person without a photo: a soft two-hue mesh in their colour. The second
- * hue and the light's corner come from the name, so two people who share a
- * colour still differ.
- */
-const meshStyle = (color: string, seed: string): CSSProperties => {
-  const hash = stableHash(seed);
-  const drift = HUE_DRIFT[hash % HUE_DRIFT.length] ?? HUE_DRIFT[0];
-  const x = 12 + (Math.floor(hash / 7) % 5) * 9;
-  return {
-    "--c": color,
-    background: [
-      `radial-gradient(circle at ${x}% 8%, oklch(from var(--c) 0.93 calc(c * 0.5) calc(h + ${drift})), transparent 62%)`,
-      `radial-gradient(circle at ${100 - x}% 100%, oklch(from var(--c) 0.7 calc(c * 0.85) calc(h - ${drift / 2})), transparent 72%)`,
-      "oklch(from var(--c) 0.8 calc(c * 0.85) h)",
-    ].join(", "),
-    color: "oklch(from var(--c) 0.3 calc(c * 0.7) h)",
-  } as CSSProperties;
-};
+/** A person without a photo: ink, stone, sand or clay, by their name. */
+const PERSON_TONES: readonly CSSProperties[] = [
+  { background: "#2b2a27", color: "#f6f5f2" },
+  { background: "#6b6760", color: "#ffffff" },
+  { background: "#dcd7cb", color: "#2b2a27" },
+  { background: "#f2cdb9", color: "#4a2210" },
+  { background: "#b7ae9c", color: "#1d1c1a" },
+  { background: "#8b4a30", color: "#ffffff" },
+];
 
-/** A photo that fails to load steps aside for the gradient under it. */
+const toneFor = (seed: string): CSSProperties =>
+  PERSON_TONES[stableHash(seed) % PERSON_TONES.length] ?? {};
+
+/** A photo that fails to load steps aside for the initials under it. */
 const hideBroken = (event: SyntheticEvent<HTMLImageElement>) => {
   event.currentTarget.style.display = "none";
 };
@@ -48,27 +38,26 @@ const presenceColor: Record<Presence, string> = {
 
 interface UserAvatarProps {
   className?: string;
-  /** Entity colour; derived from `userId` when missing. */
+  /** Ignored; people are told apart by neutral tones, never by a hue. */
   color?: EntityColor;
-  /** Profile picture URL; a generated gradient shows when it is missing. */
+  /** Profile picture URL; initials show when it is missing. */
   image?: string | null;
   name: string;
   presence?: Presence;
   /** Ring colour behind the presence dot (matches the parent surface). */
   ringClassName?: string;
   size?: number;
+  /** Ignored; the name picks the tone. */
   userId?: string;
 }
 
 export const UserAvatar = ({
   name,
-  color,
   image,
   size = 22,
   presence,
   className,
   ringClassName = "ring-background",
-  userId,
 }: UserAvatarProps) => (
   <span
     aria-hidden="true"
@@ -77,13 +66,13 @@ export const UserAvatar = ({
       className
     )}
     style={{
-      ...meshStyle(entityColor[color ?? colorFor(userId ?? name)], name),
+      ...toneFor(name),
       width: size,
       height: size,
-      fontSize: Math.round(size * 0.38),
+      fontSize: Math.round(size * (size >= INITIALS_FROM ? 0.38 : 0.5)),
     }}
   >
-    {size >= INITIALS_FROM ? initialsOf(name) : null}
+    {size >= INITIALS_FROM ? initialsOf(name) : initialsOf(name).slice(0, 1)}
     {image ? (
       // biome-ignore lint/a11y/noNoninteractiveElementInteractions: a load error is not an interaction.
       <img
@@ -104,50 +93,6 @@ export const UserAvatar = ({
           ringClassName
         )}
         style={{ width: size * 0.3, height: size * 0.3 }}
-      />
-    ) : null}
-  </span>
-);
-
-export type AgentStatus = "running" | "idle" | "error" | "offline";
-
-const agentDot: Record<AgentStatus, string> = {
-  running: "bg-st-progress animate-pulse",
-  idle: "bg-green",
-  error: "bg-red",
-  offline: "bg-gray",
-};
-
-interface AgentAvatarProps {
-  className?: string;
-  /** Harness display name; its brand icon becomes the corner badge. */
-  harness?: string;
-  /** Ignored; kept so callers can still pass the harness hue token. */
-  hue?: string;
-  size?: number;
-  status?: AgentStatus;
-}
-
-/** An agent known only by its harness: the generic face with the harness badge. */
-export const AgentAvatar = ({
-  harness,
-  size = 18,
-  status,
-  className,
-}: AgentAvatarProps) => (
-  <span className={cn("relative inline-grid shrink-0", className)}>
-    <RoleTile
-      color="slate"
-      harnessIcon={harness ? harnessIdFromName(harness) : undefined}
-      icon="bot"
-      size={size}
-    />
-    {status ? (
-      <span
-        className={cn(
-          "ring-sidebar absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2",
-          agentDot[status]
-        )}
       />
     ) : null}
   </span>

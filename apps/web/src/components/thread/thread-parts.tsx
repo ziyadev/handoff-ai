@@ -5,11 +5,13 @@ import { createContext, Fragment, useContext, useMemo } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { FadingText } from "#/components/thread/fade-words.tsx";
 import {
   THREAD_REF,
   ThreadRefInline,
 } from "#/components/thread/thread-refs.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { markStateOf } from "#/lib/agent-marks.ts";
 import { useAgentRoles } from "#/lib/team.ts";
 import type {
   AgentParticipant,
@@ -218,8 +220,6 @@ export const pipBadgeVariant = {
 /**
  * An avatar with an 8px status pip at the bottom-right, ringed by the surface
  * behind it (`--pip-ring`, defaults to the background) so it reads as cut out.
- * Avatars that carry a corner badge there (a role's harness, a specialist's
- * logo mark) push the pip to the top-right instead.
  */
 export const AvatarWithPip = ({
   children,
@@ -239,8 +239,8 @@ export const AvatarWithPip = ({
       <span
         aria-hidden="true"
         className={cn(
-          "absolute -right-[3px] -bottom-[3px] size-2 rounded-full shadow-[0_0_0_2px_var(--pip-ring,var(--background))] transition-[box-shadow]",
-          "group-has-[[data-avatar-badge]]/pip:-top-[3px] group-has-[[data-avatar-badge]]/pip:bottom-auto",
+          // Clear of the mark, so it never covers the part that moves.
+          "absolute -right-[5px] -bottom-[5px] size-2 rounded-full shadow-[0_0_0_2px_var(--pip-ring,var(--background))] transition-[box-shadow]",
           pipColor[tone]
         )}
       />
@@ -249,7 +249,7 @@ export const AvatarWithPip = ({
   </span>
 );
 
-/** People are round photos or gradients, agents are faces. */
+/** People are round photos or gradients, agents are marks. */
 export const ParticipantAvatar = ({
   participant,
   showState = false,
@@ -258,7 +258,7 @@ export const ParticipantAvatar = ({
 }: {
   className?: string;
   participant: Participant | undefined;
-  /** Let an agent's face show what it is doing (live lists, not history). */
+  /** Let an agent's mark show what it is doing (live lists, not history). */
   showState?: boolean;
   size?: number;
 }) => {
@@ -278,16 +278,17 @@ export const ParticipantAvatar = ({
       />
     );
   }
-  const state = showState ? participant.status : undefined;
+  const state = showState ? markStateOf(participant) : undefined;
   if (participant.kind === "orchestrator" || !participant.harness) {
     const lead = participant.kind === "orchestrator" && participant.isLead;
     return (
       <OrchestratorAvatar
         className={className}
-        corner={!lead}
-        icon={participant.icon ?? "shield"}
+        icon={participant.icon}
         isLead={lead === true}
+        name={participant.name}
         size={size}
+        slug={participant.slug ?? participant.handle}
         state={state}
       />
     );
@@ -295,7 +296,6 @@ export const ParticipantAvatar = ({
   return (
     <WorkerAvatar
       className={className}
-      harness={participant.harness}
       name={participant.name}
       roleId={participant.roleId}
       roleLabel={participant.role}
@@ -308,11 +308,14 @@ export const ParticipantAvatar = ({
 /** Plain text with `HND-12` thread keys as links (plain when unresolved). */
 const withThreadRefs = (text: string, keyPrefix: string): ReactNode[] => {
   const parts: ReactNode[] = [];
+  const plain = (from: number, to: number) => (
+    <FadingText key={`${keyPrefix}-text-${from}`} text={text.slice(from, to)} />
+  );
   let cursor = 0;
   for (const match of text.matchAll(THREAD_REF)) {
     const start = match.index ?? 0;
     if (start > cursor) {
-      parts.push(text.slice(cursor, start));
+      parts.push(plain(cursor, start));
     }
     parts.push(
       <ThreadRefInline
@@ -324,7 +327,7 @@ const withThreadRefs = (text: string, keyPrefix: string): ReactNode[] => {
     cursor = start + match[0].length;
   }
   if (cursor < text.length) {
-    parts.push(text.slice(cursor));
+    parts.push(plain(cursor, text.length));
   }
   return parts;
 };

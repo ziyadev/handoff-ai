@@ -135,6 +135,8 @@ interface ActivityBase {
    */
   clientKey?: string;
   id: string;
+  /** When it was posted (epoch ms). */
+  time: number;
 }
 
 /** Tools that can open a thread; each maps to an `IntegrationIcon` brand mark. */

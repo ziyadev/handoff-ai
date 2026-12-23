@@ -2,10 +2,18 @@ import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { query } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { INBOX_COUNT_CAP } from "./inboxModel";
+import {
+  findRecentThreads,
+  findThreadsByTitle,
+  markThreadRead,
+  recentThreadsValidator,
+  setThreadPinned,
+  threadHitValidator,
+} from "./navRecent";
 import type { ThreadActor } from "./threadAccess";
-import { threadReader } from "./threadAccess";
+import { requireThread, threadReader } from "./threadAccess";
 import type { SessionState, ThreadStatus } from "./threadModel";
 import { WORKSPACE_RUN_AS } from "./threadModel";
 
@@ -183,5 +191,58 @@ export const counts = query({
       openSignals: signals,
       needsReconnect: reconnect,
     };
+  },
+});
+
+/**
+ * The sidebar's threads: the viewer's pinned threads, the ones that need
+ * them, and the open ones they started, own or took part in, newest activity
+ * first (navRecent.ts).
+ */
+export const recentThreads = query({
+  args: {},
+  returns: recentThreadsValidator,
+  handler: async (ctx) => {
+    const actor = await threadReader(ctx);
+    return actor ? await findRecentThreads(ctx, actor) : [];
+  },
+});
+
+/** Threads of the active workspace by title or key (command palette). */
+export const searchThreads = query({
+  args: { text: v.string() },
+  returns: v.array(threadHitValidator),
+  handler: async (ctx, { text }) => {
+    const actor = await threadReader(ctx);
+    return actor
+      ? await findThreadsByTitle(ctx, actor.organizationId, text)
+      : [];
+  },
+});
+
+/** The viewer has read the thread up to now. Nothing without a workspace. */
+export const markRead = mutation({
+  args: { key: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { key }) => {
+    const actor = await threadReader(ctx);
+    if (actor) {
+      await markThreadRead(ctx, actor, key);
+    }
+    return null;
+  },
+});
+
+/** Pins the thread to the top of the viewer's own sidebar, or unpins it. */
+export const setPinned = mutation({
+  args: { threadId: v.id("threads"), pinned: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, pinned }) => {
+    const actor = await threadReader(ctx);
+    if (actor) {
+      await requireThread(ctx, threadId, actor.organizationId);
+      await setThreadPinned(ctx, actor, threadId, pinned);
+    }
+    return null;
   },
 });

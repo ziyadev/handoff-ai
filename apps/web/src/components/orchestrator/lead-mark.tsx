@@ -1,11 +1,11 @@
-import type { AvatarSize } from "#/components/avatars/avatar-tile.tsx";
-import { avatarPx } from "#/components/avatars/avatar-tile.tsx";
-import type { BotState } from "#/components/avatars/bot-face.tsx";
-import { BotFace } from "#/components/avatars/bot-face.tsx";
+import type { MarkState } from "#/components/avatars/agent-mark.tsx";
+import { AgentMark } from "#/components/avatars/agent-mark.tsx";
+import type { AvatarSize } from "#/components/avatars/avatar-size.ts";
+import { avatarPx } from "#/components/avatars/avatar-size.ts";
+import { LEAD_MARK } from "#/lib/agent-marks.ts";
 
-// The lead orchestrator (Handoff): the hero of the face family. A brand-lit
-// sphere with a bite taken out and a small orb riding in it, the one it hands
-// work to. While it works, the orb travels around it.
+// The lead orchestrator (Handoff): two halves passing one piece between them.
+// No other agent can wear this mark.
 
 interface LeadMarkProps {
   className?: string;
@@ -13,16 +13,16 @@ interface LeadMarkProps {
   size?: number;
 }
 
-/** The lead's face for icon slots such as nav rows and menus. */
+/** The lead's mark for icon slots such as nav rows and menus. */
 export const LeadMark = ({ className, size = 16 }: LeadMarkProps) => (
-  <BotFace className={className} face="lead" size={size} />
+  <AgentMark className={className} size={size} spec={LEAD_MARK} />
 );
 
 interface LeadAvatarProps {
   className?: string;
   /** Edge: a named size or px. Defaults to 22. */
   size?: AvatarSize;
-  state?: BotState;
+  state?: MarkState;
 }
 
 /** The lead's avatar. */
@@ -31,10 +31,10 @@ export const LeadAvatar = ({
   size = 22,
   state,
 }: LeadAvatarProps) => (
-  <BotFace
+  <AgentMark
     className={className}
-    face="lead"
     size={avatarPx(size)}
+    spec={LEAD_MARK}
     state={state}
   />
 );

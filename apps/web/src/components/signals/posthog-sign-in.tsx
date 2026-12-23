@@ -199,7 +199,7 @@ const ProjectPicker = ({
         Signed in as {accountName} ({region} cloud). Handoff adds an error
         tracking destination to this project.{" "}
         <button
-          className="text-primary underline-offset-3 hover:underline"
+          className="text-brand underline-offset-3 hover:underline"
           onClick={onSignInAgain}
           type="button"
         >

@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { TONE_MARK_STATE } from "#/lib/agent-marks.ts";
 import { harnessIconId } from "#/lib/models.ts";
 import type { SessionSummary } from "#/lib/sessions.ts";
 import { sessionDisplay } from "#/lib/sessions.ts";
@@ -39,7 +40,6 @@ export const SessionSwitcher = ({
         variant="ghost"
       >
         <WorkerAvatar
-          harnessId={session.harnessId}
           name={session.agent}
           roleId={session.roleId}
           roleLabel={session.role}
@@ -73,11 +73,11 @@ export const SessionSwitcher = ({
             >
               <AvatarWithPip label={display.label} tone={display.tone}>
                 <WorkerAvatar
-                  harnessId={item.harnessId}
                   name={item.agent}
                   roleId={item.roleId}
                   roleLabel={item.role}
                   size={20}
+                  state={TONE_MARK_STATE[display.tone]}
                 />
               </AvatarWithPip>
               <span className="min-w-0 flex-1">

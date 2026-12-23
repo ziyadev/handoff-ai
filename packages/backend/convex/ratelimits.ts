@@ -61,6 +61,13 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 30,
   },
+  // Avatars drawn by the model ("Generate"), per user + workspace.
+  markGenerate: {
+    kind: "token bucket",
+    rate: 30,
+    period: HOUR,
+    capacity: 8,
+  },
   // Signal events ingested, per source (docs/signals-design.md).
   signalIngest: {
     kind: "token bucket",

@@ -24,7 +24,7 @@ import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
 
 const DEFAULT_CLIENT: McpClientId = "claude-code";
-const LINK = "text-primary underline-offset-3 hover:underline";
+const LINK = "text-brand underline-offset-3 hover:underline";
 
 const PAGE_QUERIES = [apiTokensQuery, mcpEndpointQuery, mcpToolsQuery];
 

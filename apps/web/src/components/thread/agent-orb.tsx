@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { BotState } from "#/components/avatars/bot-face.tsx";
+import type { MarkState } from "#/components/avatars/agent-mark.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import type { AgentParticipant, LiveState } from "#/lib/thread-types.ts";
 
@@ -14,7 +14,7 @@ const IDLE_LABEL = /^Waiting on the model/u;
 
 export type AgentOrbMode = "composing" | "paused" | "searching" | "working";
 
-/** What the face shows for an orchestrator's live step. */
+/** What the mark shows for an orchestrator's live step. */
 export const orbModeFor = (live: LiveState): AgentOrbMode => {
   if (live.draft || live.phase === "writing") {
     return "composing";
@@ -28,7 +28,7 @@ export const orbModeFor = (live: LiveState): AgentOrbMode => {
   return "working";
 };
 
-/** One steady word for each mode, read next to the face and by screen readers. */
+/** One steady word for each mode, read next to the mark and by screen readers. */
 export const ORB_MODE_LABELS: Record<AgentOrbMode, string> = {
   composing: "Writing",
   paused: "Waiting on the model",
@@ -36,23 +36,23 @@ export const ORB_MODE_LABELS: Record<AgentOrbMode, string> = {
   working: "Thinking",
 };
 
-const faceState: Record<AgentOrbMode, BotState> = {
+const markState: Record<AgentOrbMode, MarkState> = {
   composing: "working",
-  paused: "idle",
-  searching: "thinking",
+  paused: "waiting",
+  searching: "working",
   working: "thinking",
 };
 
 /**
- * An orchestrator mid-turn: its own face, alive, in the avatar's place. The
- * eyes look around while it thinks and the lead's orb travels around it.
+ * An orchestrator mid-turn: its own mark, alive, in the avatar's place. The
+ * orange part does the job while the agent does.
  */
 export const AgentOrb = ({
   agent,
   className,
   mode,
 }: {
-  agent: Pick<AgentParticipant, "icon" | "isLead" | "name">;
+  agent: Pick<AgentParticipant, "icon" | "isLead" | "name" | "slug">;
   className?: string;
   mode: AgentOrbMode;
 }) => (
@@ -62,11 +62,12 @@ export const AgentOrb = ({
     role="img"
   >
     <OrchestratorAvatar
-      corner={!agent.isLead}
       icon={agent.icon}
       isLead={agent.isLead}
+      name={agent.name}
       size={SLOT_SIZE}
-      state={faceState[mode]}
+      slug={agent.slug ?? agent.name}
+      state={markState[mode]}
     />
   </span>
 );

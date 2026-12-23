@@ -11,21 +11,20 @@ import {
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
 import { MachinePicker } from "#/components/agent-roles/machine-picker.tsx";
-import { RoleAvatar, RoleTile } from "#/components/agent-roles/role-avatar.tsx";
+import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import {
   harnessName,
   modelsFor,
   PermissionIcon,
   TeamAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
+import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
 import {
   HarnessIcon,
   IntegrationIcon,
   ProviderIcon,
 } from "#/components/brand-icons/brand-icon.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
-import type { SwatchOption } from "#/components/settings/color-swatches.tsx";
-import { ColorSwatches } from "#/components/settings/color-swatches.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Input } from "#/components/ui/input.tsx";
@@ -38,21 +37,13 @@ import {
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
-import { entityColor } from "#/lib/mock-data.ts";
+import { useDraftMark } from "#/hooks/use-draft-mark.ts";
+import type { StoredMark } from "#/lib/agent-marks.ts";
+import { resolveMark } from "#/lib/agent-marks.ts";
 import { harnessIconId } from "#/lib/models.ts";
-import type { RoleColor, RoleIcon } from "#/lib/role-look.ts";
-import {
-  leastUsedRoleColor,
-  roleColorLabel,
-  roleColors,
-  roleIconLabel,
-  roleIcons,
-  roleLook,
-} from "#/lib/role-look.ts";
 import {
   isConflict,
   messageOf,
-  useAgentRoles,
   useArchiveAgentRole,
   useCreateAgentRole,
   useUpdateAgentRole,
@@ -97,8 +88,7 @@ const inputOf = (role: AgentRoleView): AgentRoleInput => ({
   permission: role.permission,
   budgetPerSessionUsd: role.budgetPerSessionUsd,
   approvals: role.approvals,
-  icon: role.icon,
-  color: role.color,
+  mark: role.mark,
   containerSize: role.containerSize ?? DEFAULT_CONTAINER_SIZE,
 });
 
@@ -204,96 +194,6 @@ const PermissionPicker = ({
 
 type UpdateDraft = (patch: Partial<AgentRoleInput>) => void;
 
-const colorOptions: SwatchOption<RoleColor>[] = roleColors.map((color) => ({
-  value: color,
-  label: roleColorLabel[color],
-  color: entityColor[color],
-}));
-
-const RoleIconOption = ({
-  icon,
-  color,
-  checked,
-  name,
-  onSelect,
-}: {
-  checked: boolean;
-  color: RoleColor;
-  icon: RoleIcon;
-  name: string;
-  onSelect: (icon: RoleIcon) => void;
-}) => {
-  const select = useCallback(() => onSelect(icon), [icon, onSelect]);
-  return (
-    <label
-      className={cn(
-        "grid size-11 cursor-pointer place-items-center rounded-lg border transition-colors",
-        "has-[:disabled]:cursor-default has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
-        checked
-          ? "border-brand-line bg-brand-soft"
-          : "hover:bg-surface-2 hover:border-border-strong border-transparent has-[:disabled]:hover:border-transparent has-[:disabled]:hover:bg-transparent"
-      )}
-      title={roleIconLabel[icon]}
-    >
-      <input
-        aria-label={roleIconLabel[icon]}
-        checked={checked}
-        className="sr-only"
-        name={name}
-        onChange={select}
-        type="radio"
-        value={icon}
-      />
-      <RoleTile badge={false} color={color} icon={icon} size={34} />
-    </label>
-  );
-};
-
-/** Face and colour of the role's avatar; the header previews both. */
-const LookFields = ({
-  color,
-  icon,
-  update,
-}: {
-  color: RoleColor;
-  icon: RoleIcon;
-  update: UpdateDraft;
-}) => {
-  const name = useId();
-  const setIcon = useCallback(
-    (next: RoleIcon) => update({ icon: next }),
-    [update]
-  );
-  const setColor = useCallback(
-    (next: RoleColor) => update({ color: next }),
-    [update]
-  );
-  return (
-    <div className="flex flex-col gap-3">
-      <fieldset className="m-0 -ml-1.5 grid w-fit grid-cols-9 gap-1 border-0 p-0 max-sm:grid-cols-6">
-        <legend className="sr-only">Face</legend>
-        {roleIcons.map((option) => (
-          <RoleIconOption
-            checked={option === icon}
-            color={color}
-            icon={option}
-            key={option}
-            name={name}
-            onSelect={setIcon}
-          />
-        ))}
-      </fieldset>
-      <ColorSwatches
-        label="Colour"
-        onChange={setColor}
-        options={colorOptions}
-        size={22}
-        value={color}
-      />
-    </div>
-  );
-};
-
 const RunsOnFields = ({
   draft,
   update,
@@ -396,17 +296,21 @@ const OwnerField = ({
 const RoleForm = ({
   draft,
   orchestrators,
-  slug,
+  icon,
   update,
 }: {
   draft: AgentRoleInput;
   orchestrators: readonly OrchestratorView[];
-  /** The saved role's slug: the stable seed of its derived look. */
-  slug: string | undefined;
+  /** The icon the saved role had before marks. */
+  icon: AgentRoleView["icon"];
   update: UpdateDraft;
 }) => {
   const id = useId();
-  const look = roleLook({ ...draft, slug });
+  const mark = useDraftMark({ icon, mark: draft.mark, name: draft.name });
+  const setMark = useCallback(
+    (next: StoredMark) => update({ mark: next }),
+    [update]
+  );
   const setText =
     (key: "name" | "purpose" | "instructions") =>
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -437,7 +341,7 @@ const RoleForm = ({
   return (
     <>
       <header className="flex items-start gap-3.5">
-        <RoleAvatar role={{ ...look, harnessId: draft.harnessId }} size={48} />
+        <RoleAvatar role={{ mark }} size={48} />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <Input
             aria-label="Role name"
@@ -457,8 +361,13 @@ const RoleForm = ({
         </div>
       </header>
 
-      <SheetSection title="Face and colour">
-        <LookFields color={look.color} icon={look.icon} update={update} />
+      <SheetSection title="Avatar">
+        <MarkPicker
+          description={`${draft.purpose}\n${draft.instructions}`}
+          name={draft.name}
+          onChange={setMark}
+          value={mark}
+        />
       </SheetSection>
 
       <SheetSection title="Team">
@@ -617,13 +526,8 @@ const RoleEditor = ({
   // The role as it was when editing started: saves send its revision and
   // only the fields that differ from it.
   const [base] = useState(() => role);
-  const { roles } = useAgentRoles();
-  // A new role starts on the colour its teammates use least; its icon
-  // follows the name until someone picks one.
   const [draft, setDraft] = useState<AgentRoleInput>(() =>
-    role
-      ? inputOf(role)
-      : { ...emptyRoleInput(defaultOwnerId), color: leastUsedRoleColor(roles) }
+    role ? inputOf(role) : emptyRoleInput(defaultOwnerId)
   );
   const createRole = useCreateAgentRole();
   const updateRole = useUpdateAgentRole();
@@ -636,8 +540,8 @@ const RoleEditor = ({
     const name = draft.name.trim();
     const next = { ...draft, name };
     if (!base) {
-      // Store the look the sheet showed, so it never shifts with a rename.
-      await createRole({ ...next, ...roleLook(next) });
+      // Store the mark the sheet showed, so it never shifts with a rename.
+      await createRole({ ...next, mark: resolveMark(next) });
       toast.success(`Created ${name}`);
       return;
     }
@@ -683,8 +587,8 @@ const RoleEditor = ({
     <SheetForm disabled={!canManage} id={formId} onSubmit={submit}>
       <RoleForm
         draft={draft}
+        icon={base?.icon}
         orchestrators={orchestrators}
-        slug={base?.slug}
         update={update}
       />
     </SheetForm>

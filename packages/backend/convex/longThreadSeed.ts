@@ -171,6 +171,8 @@ export const seededActivity = (
 
 const WORDS = PARAGRAPH.replaceAll(/[*`]/gu, "").split(" ");
 
+const SPACES = /\s+/u;
+
 /** A markdown reply of about `words` words, for the streaming runs. */
 export const longReply = (words: number): string => {
   const parts: string[] = [];
@@ -184,7 +186,7 @@ export const longReply = (words: number): string => {
       WORDS.join(" "),
     ].join("\n\n");
     parts.push(text);
-    count += text.split(/\s+/u).length;
+    count += text.split(SPACES).length;
   }
   return parts.join("\n\n");
 };

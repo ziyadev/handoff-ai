@@ -18,7 +18,7 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useNow } from "#/lib/signals.ts";
-import type { AgentParticipant, AgentState } from "#/lib/thread-types.ts";
+import type { AgentParticipant } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
 import {
   formatAgoAt,
@@ -29,14 +29,6 @@ import {
 import { membersQuery } from "#/lib/workspace.ts";
 
 const MAX_AGENTS = 4;
-
-const agentDot: Record<AgentState, string> = {
-  working: "bg-st-progress animate-pulse",
-  "needs-you": "bg-brand",
-  done: "bg-green",
-  error: "bg-red",
-  paused: "bg-gray",
-};
 
 /** Brand glyph for the signal source; manual threads get a pencil. */
 export const SourceIcon = ({
@@ -62,34 +54,21 @@ export const SourceIcon = ({
   );
 };
 
-/** Agent avatar with a 6px state dot (DESIGN.md 5.11 presence placement). */
-const AgentWithDot = ({ agent }: { agent: AgentParticipant }) => (
-  <span className="relative inline-flex shrink-0">
-    <ParticipantAvatar
-      className="[--face-ring:var(--background)]"
-      participant={agent}
-      showState
-      size={20}
-    />
-    <span
-      className={cn(
-        "ring-background absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2",
-        agentDot[agent.status]
-      )}
-    />
-  </span>
-);
-
 export const AgentStack = ({ agents }: { agents: AgentParticipant[] }) => {
   const shown = agents.slice(0, MAX_AGENTS);
   const label = agents
     .map((item) => `${item.name}: ${agentStateLabel[item.status]}`)
     .join(", ");
   return (
-    <span className="inline-flex items-center [&>*+*]:-ml-1" title={label}>
+    <span className="inline-flex items-center gap-1" title={label}>
       <span className="sr-only">{label}</span>
       {shown.map((item) => (
-        <AgentWithDot agent={item} key={item.id} />
+        <ParticipantAvatar
+          key={item.id}
+          participant={item}
+          showState
+          size={20}
+        />
       ))}
     </span>
   );
@@ -103,7 +82,7 @@ const StatusBadge = ({ thread }: { thread: ThreadListItem }) => {
     return <Badge variant="red">Failed</Badge>;
   }
   if (thread.status === "review") {
-    return <Badge variant="violet">In review</Badge>;
+    return <Badge variant="blue">In review</Badge>;
   }
   return null;
 };

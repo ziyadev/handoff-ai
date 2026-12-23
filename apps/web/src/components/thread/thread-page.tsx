@@ -24,6 +24,10 @@ import {
 } from "#/components/thread/agents-panel.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { TypingRows } from "#/components/thread/live-activity.tsx";
+import {
+  OlderEntries,
+  useKeepPlace,
+} from "#/components/thread/older-entries.tsx";
 import { PanelResizeHandle } from "#/components/thread/panel-resize-handle.tsx";
 import { PendingApprovalBar } from "#/components/thread/pending-approval-bar.tsx";
 import type { ThreadComposerHandle } from "#/components/thread/thread-composer.tsx";
@@ -41,8 +45,16 @@ import {
   useTypers,
   useTypingReporter,
 } from "#/components/thread/typing-presence.ts";
+import { useAskedAgents } from "#/components/thread/use-asked-agents.ts";
 import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
+import { useOffscreenCards } from "#/components/thread/use-offscreen-cards.ts";
+import { useOpeningRows } from "#/components/thread/use-opening-rows.ts";
 import { usePanelWidth } from "#/components/thread/use-panel-width.ts";
+import {
+  useReadingPlace,
+  useRememberPlace,
+} from "#/components/thread/use-reading-place.ts";
+import { useRememberPanels } from "#/components/thread/use-remember-panels.ts";
 import type {
   SessionDriverInfo,
   ThreadState,
@@ -73,6 +85,8 @@ import type {
 } from "#/lib/thread-types.ts";
 import type { SessionView } from "#/lib/threads.ts";
 import { harnessName, modelLabel } from "#/lib/threads.ts";
+import { entryNode } from "#/lib/timeline-dom.ts";
+import { sentMessage } from "#/lib/timeline-rows.ts";
 
 // The transcript sheet opens from a click; its code follows the thread's.
 const SessionSheet = lazy(() =>
@@ -83,6 +97,15 @@ const SessionSheet = lazy(() =>
 
 const WIDE_QUERY = "(min-width: 1100px)";
 const FLASH_MS = 1400;
+const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
+
+/** Whether nothing the person is using (a dialog, a field) would lose focus. */
+const canTakeFocus = () =>
+  !(
+    isTypingTarget(document.activeElement) ||
+    document.activeElement?.matches("[data-thread-row]") ||
+    window.location.hash
+  );
 
 const authorOf = (item: Activity) => ("authorId" in item ? item.authorId : "");
 
@@ -245,10 +268,11 @@ interface LiveAgentsProps {
 const LiveTypingRows = ({
   agents,
   threadId,
-  typers,
-}: LiveAgentsProps & {
-  typers: ComponentProps<typeof TypingRows>["typers"];
-}) => <TypingRows agents={useLiveAgents(agents, threadId)} typers={typers} />;
+  ...props
+}: LiveAgentsProps &
+  Pick<ComponentProps<typeof TypingRows>, "asked" | "typers">) => (
+  <TypingRows agents={useLiveAgents(agents, threadId)} {...props} />
+);
 
 const LiveAgentsPanel = ({
   agents,
@@ -270,10 +294,6 @@ type ReadyState = ThreadState & {
   thread: NonNullable<ThreadState["thread"]>;
 };
 
-/**
- * Thread detail: header, timeline + composer in the centre, and a resizable
- * "In this thread" panel on the right (a sheet below 1100px).
- */
 /** Whether `target` intersects the scroll viewport; undefined until first measured. */
 const useInViewport = (
   root: HTMLElement | null,
@@ -297,6 +317,10 @@ const useInViewport = (
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
+/**
+ * Thread detail: header, timeline + composer in the centre, and a resizable
+ * "In this thread" panel on the right (a sheet below 1100px).
+ */
 export const ThreadPage = ({
   state,
   runId,
@@ -305,9 +329,27 @@ export const ThreadPage = ({
   onCloseSession,
 }: ThreadPageProps & { state: ReadyState }) => {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const { activities, threadId, timelineWindow, viewerId } = state;
+  const ready = !state.timelinePending;
+  const place = useReadingPlace({
+    activities,
+    ready,
+    threadId,
+    viewerId,
+    window: timelineWindow,
+  });
+  const { clearNew } = place;
+  const { rows, settled } = useOpeningRows({
+    activities,
+    ready,
+    threadId,
+    viewerId,
+  });
   const scroll = useStickToBottom({
-    itemCount: state.activities.length,
-    ready: !state.timelinePending,
+    // Older pages above aren't news.
+    itemCount: state.activities.length - state.olderCount,
+    open: place.open,
+    ready,
   });
   const { release, scrollToBottom } = scroll;
   const jumpToLatest = useCallback(
@@ -331,6 +373,32 @@ export const ThreadPage = ({
       setScrollEl(node);
     },
     [scrollRef]
+  );
+  useKeepPlace(scrollEl, rows[0]?.id);
+  useRememberPlace({
+    activities,
+    isAtBottom: scroll.isAtBottom,
+    ready,
+    scroller: scrollEl,
+    setNewId: place.setNewId,
+    threadId,
+    viewerId,
+    window: timelineWindow,
+  });
+  const { holdTimeline } = state;
+  const { isAtBottom } = scroll;
+  useEffect(() => {
+    if (!isAtBottom) {
+      holdTimeline();
+    }
+  }, [holdTimeline, isAtBottom]);
+  const pendingIds = useMemo(
+    () => state.pendingApprovals.map((approval) => approval.id),
+    [state.pendingApprovals]
+  );
+  const offscreen = useOffscreenCards(scrollEl, pendingIds, rows);
+  const pinnedApprovals = state.pendingApprovals.filter((approval) =>
+    offscreen.has(approval.id)
   );
   const planInView = useInViewport(scrollEl, planEl);
   const planOpen = hasOpenTodos(state.todos);
@@ -357,16 +425,27 @@ export const ThreadPage = ({
   const typers = useTypers(state.threadId);
   const typing = useTypingReporter(state.threadId);
   useViewingPresence(state.threadId); // inbox: auto-read + no pings while open
+  const { ask, asked, cancel } = useAskedAgents({
+    activities: state.activities,
+    agents: state.agents,
+    parked: state.thread.status === "backlog",
+  });
   const { sendMessage } = state;
   const { onSent } = typing;
   const send = useCallback(
     async (text: string) => {
       onSent();
+      clearNew();
+      ask(text);
       // Your own message always brings you back to the bottom.
       scrollToBottom({ behavior: "smooth" });
-      return await sendMessage(text);
+      const sent = await sendMessage(text);
+      if (!sent) {
+        cancel();
+      }
+      return sent;
     },
-    [onSent, scrollToBottom, sendMessage]
+    [ask, cancel, clearNew, onSent, scrollToBottom, sendMessage]
   );
   /** A mention to insert once the narrow-screen sheet has closed. */
   const pendingMention = useRef<string | null>(null);
@@ -379,6 +458,19 @@ export const ThreadPage = ({
     snapWidth: 200,
   });
   const { toggle: togglePanel, setCollapsed } = panel;
+  useRememberPanels({
+    collapsed: panel.collapsed,
+    onOpenSession,
+    sessionId,
+    setCollapsed,
+    threadId,
+  });
+  // Ready to type on opening (not on touch, where it would raise the keyboard).
+  useEffect(() => {
+    if (window.matchMedia(FINE_POINTER_QUERY).matches && canTakeFocus()) {
+      composerRef.current?.focus();
+    }
+  }, []);
 
   const humans = useMemo(
     () =>
@@ -429,17 +521,10 @@ export const ThreadPage = ({
     }
   }, []);
 
-  /** Scrolls to and briefly highlights an agent's latest timeline entry. */
-  const revealLatest = useCallback(
-    (agentId: string) => {
-      const latest = [...state.activities]
-        .reverse()
-        .find((item) => authorOf(item) === agentId);
-      const node = latest
-        ? document.querySelector<HTMLElement>(
-            `[data-activity-id="${CSS.escape(latest.id)}"]`
-          )
-        : null;
+  /** Scrolls to and briefly highlights a timeline entry. */
+  const revealEntry = useCallback(
+    (id: string) => {
+      const node = entryNode(document, id);
       if (!node) {
         return;
       }
@@ -457,7 +542,18 @@ export const ThreadPage = ({
         { duration: FLASH_MS, easing: "ease-out" }
       );
     },
-    [release, state.activities]
+    [release]
+  );
+  const revealLatest = useCallback(
+    (agentId: string) => {
+      const latest = [...state.activities]
+        .reverse()
+        .find((item) => authorOf(item) === agentId);
+      if (latest) {
+        revealEntry(latest.id);
+      }
+    },
+    [revealEntry, state.activities]
   );
 
   const openAgent = useCallback(
@@ -471,6 +567,27 @@ export const ThreadPage = ({
     },
     [onOpenSession, revealLatest]
   );
+
+  const recallMessage = useCallback(
+    (back: number) => sentMessage(activities, viewerId, back),
+    [activities, viewerId]
+  );
+  const leaveComposer = useCallback(
+    () => scrollEl?.focus({ preventScroll: true }),
+    [scrollEl]
+  );
+  // Escape leaves the composer for the timeline (arrow keys scroll it) and
+  // Enter goes back.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Enter" && event.target === scrollEl) {
+        event.preventDefault();
+        composerRef.current?.focus();
+      }
+    };
+    scrollEl?.addEventListener("keydown", onKeyDown);
+    return () => scrollEl?.removeEventListener("keydown", onKeyDown);
+  }, [scrollEl]);
 
   // `]` toggles the panel (the sheet below 1100px); `[` is the sidebar.
   useEffect(() => {
@@ -578,6 +695,16 @@ export const ThreadPage = ({
     threadId: state.threadId,
   };
 
+  const aside = panel.collapsed ? (
+    <LiveAgentsRail {...panelProps} onExpand={expandPanel} />
+  ) : (
+    <LiveAgentsPanel
+      {...panelProps}
+      onCollapse={collapsePanel}
+      variant="aside"
+    />
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden max-sm:pb-12">
       <ThreadHeader
@@ -591,18 +718,26 @@ export const ThreadPage = ({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
             <div
-              className="relative min-h-0 flex-1 overflow-y-auto"
+              className="relative min-h-0 flex-1 overflow-y-auto outline-none"
               ref={attachScroll}
+              tabIndex={-1}
             >
               {/* min-h-full + justify-end: a short thread sits on the composer like a chat. */}
               <div
                 className="max-nav:px-4 mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-end px-6 pt-3 pb-4"
                 ref={scroll.contentRef}
               >
+                {settled && state.hasOlder ? (
+                  <OlderEntries
+                    loading={state.loadingOlder}
+                    onLoad={state.loadOlder}
+                    scroller={scrollEl}
+                  />
+                ) : null}
                 <ThreadTimeline
-                  activities={state.activities}
-                  agents={state.agents}
+                  activities={rows}
                   byId={state.byId}
+                  newId={place.newId}
                   onOpenSession={onOpenSession}
                   plan={{ anchorId: planAnchorId, card: planCard }}
                   runsFor={state.runsFor}
@@ -615,6 +750,7 @@ export const ThreadPage = ({
                 ) : (
                   <LiveTypingRows
                     agents={state.agents}
+                    asked={asked}
                     threadId={state.threadId}
                     typers={typers}
                   />
@@ -639,12 +775,14 @@ export const ThreadPage = ({
               />
             ) : null}
             <PendingApprovalBar
-              approvals={state.pendingApprovals}
+              approvals={pinnedApprovals}
               byId={state.byId}
+              onShow={revealEntry}
             />
             <ThreadComposer
               agents={state.agents}
               handle={composerRef}
+              onLeave={leaveComposer}
               onPermissionModeChange={state.setPermissionMode}
               onSend={send}
               onTyping={typing.onTyping}
@@ -653,6 +791,7 @@ export const ThreadPage = ({
               permissionMode={state.permissionMode}
               permissionModeDefault={state.permissionModeDefault}
               permissionModeOverridden={state.permissionModeOverridden}
+              recallMessage={recallMessage}
               threadId={state.threadId}
             />
           </div>
@@ -670,15 +809,7 @@ export const ThreadPage = ({
         >
           <PanelResizeHandle handleProps={panel.handleProps} />
           <div className="min-h-0 flex-1 overflow-hidden">
-            {panel.collapsed ? (
-              <LiveAgentsRail {...panelProps} onExpand={expandPanel} />
-            ) : (
-              <LiveAgentsPanel
-                {...panelProps}
-                onCollapse={collapsePanel}
-                variant="aside"
-              />
-            )}
+            {settled ? aside : null}
           </div>
         </aside>
       </div>

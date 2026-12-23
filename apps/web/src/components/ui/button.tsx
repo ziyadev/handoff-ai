@@ -15,7 +15,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--foreground))] active:bg-[color-mix(in_srgb,var(--primary)_78%,var(--foreground))]",
+          "bg-primary text-primary-foreground shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--background))] active:bg-[color-mix(in_srgb,var(--primary)_78%,var(--background))]",
         secondary,
         outline: secondary,
         ghost:
@@ -24,7 +24,7 @@ const buttonVariants = cva(
           "bg-destructive text-destructive-foreground hover:bg-[color-mix(in_oklch,var(--destructive)_88%,var(--foreground))]",
         "destructive-ghost":
           "text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]",
-        link: "text-primary underline-offset-3 hover:underline",
+        link: "text-brand underline-offset-3 hover:underline",
       },
       size: {
         default: "h-7.5 px-[11px]",

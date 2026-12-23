@@ -13,8 +13,12 @@ export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /** Rounding slack: a gap this small is the very end. */
 const SETTLED_PX = 2;
-/** A smooth scroll that hasn't reached the end by now stops forcing the pin. */
-const FORCE_TIMEOUT_MS = 1200;
+/** The view closes the gap to a moving end by 1/e in about this long. */
+const FOLLOW_MS = 70;
+/** After loading, late layout (images, estimated rows) is followed at once. */
+const LOADING_MS = 600;
+/** Longest time step, so a janky frame doesn't become a leap. */
+const MAX_STEP_MS = 50;
 const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 
 export const prefersReducedMotion = () =>
@@ -30,9 +34,30 @@ const endOf = (node: HTMLElement) => node.scrollHeight - node.clientHeight;
 const canScrollUp = (node: HTMLElement) =>
   node.scrollTop > 0 && node.scrollHeight > node.clientHeight;
 
+/**
+ * One frame of following a moving end: the distance left shrinks by the same
+ * share every `FOLLOW_MS`, so growth of any size reads as one motion.
+ */
+export const followStep = (
+  position: number,
+  end: number,
+  elapsedMs: number
+): number => {
+  const left = end - position;
+  const next =
+    position +
+    left * (1 - Math.exp(-Math.min(elapsedMs, MAX_STEP_MS) / FOLLOW_MS));
+  return Math.abs(end - next) < 0.5 ? end : next;
+};
+
 interface StickToBottomOptions {
   /** Items in the list; ones added while the reader is scrolled up count as unread. */
   itemCount: number;
+  /**
+   * Places the view when the list is ready, somewhere other than the end
+   * (where the reader left off). Undefined opens at the end.
+   */
+  open?: (node: HTMLElement) => { unread: number } | undefined;
   /** False while the list is loading; turning true starts at the bottom. */
   ready?: boolean;
 }
@@ -51,15 +76,16 @@ export const useStickToBottom = <
   C extends HTMLElement = HTMLDivElement,
 >({
   itemCount,
+  open,
   ready = true,
 }: StickToBottomOptions) => {
   // Callback refs (as state) so the effects re-attach when the list mounts later.
   const [scrollNode, scrollRef] = useState<S | null>(null);
   const [contentNode, contentRef] = useState<C | null>(null);
   const pinned = useRef<boolean>(true);
-  /** A smooth scroll to the end is in flight; its scroll events don't unpin. */
-  const forcing = useRef<boolean>(false);
-  const forceTimer = useRef<number | undefined>(undefined);
+  /** The frame that moves the view towards the end, while it follows. */
+  const following = useRef<number | undefined>(undefined);
+  const readyAt = useRef<number>(0);
   const lastTop = useRef<number>(0);
   const lastEnd = useRef<number>(0);
   const prevCount = useRef<number>(itemCount);
@@ -73,35 +99,65 @@ export const useStickToBottom = <
     setUnreadCount(0);
   }, []);
 
-  const stopForcing = useCallback(() => {
-    forcing.current = false;
-    window.clearTimeout(forceTimer.current);
+  const stopFollowing = useCallback(() => {
+    if (following.current !== undefined) {
+      window.cancelAnimationFrame(following.current);
+      following.current = undefined;
+    }
   }, []);
 
   /** Stop following (before a programmatic jump away from the bottom). */
   const release = useCallback(() => {
     pinned.current = false;
-    stopForcing();
-  }, [stopForcing]);
+    stopFollowing();
+  }, [stopFollowing]);
 
-  const jumpInstantly = useCallback((node: HTMLElement) => {
-    node.scrollTop = node.scrollHeight;
-    lastTop.current = node.scrollTop;
-    lastEnd.current = endOf(node);
-  }, []);
+  const jumpInstantly = useCallback(
+    (node: HTMLElement) => {
+      stopFollowing();
+      node.scrollTop = node.scrollHeight;
+      lastTop.current = node.scrollTop;
+      lastEnd.current = endOf(node);
+    },
+    [stopFollowing]
+  );
 
-  /** Re-derive pinned / isAtBottom from where the scroller actually is. */
-  const sync = useCallback(() => {
-    if (!scrollNode) {
-      return;
-    }
-    const near = gapOf(scrollNode) <= NEAR_BOTTOM_PX;
-    pinned.current = near;
-    setIsAtBottom(near);
-    if (near) {
-      setUnreadCount(0);
-    }
-  }, [scrollNode]);
+  /**
+   * Glides to the end and keeps after it while it moves (`lastEnd`, kept by
+   * the resize observer, so a frame never forces layout). The reader's own
+   * scrolling stops it at once.
+   */
+  const follow = useCallback(
+    (node: HTMLElement) => {
+      const far = lastEnd.current - node.scrollTop > node.clientHeight;
+      if (prefersReducedMotion()) {
+        jumpInstantly(node);
+        return;
+      }
+      if (far) {
+        // Only the last screen is travelled.
+        node.scrollTop = lastEnd.current - node.clientHeight;
+      }
+      if (following.current !== undefined) {
+        return;
+      }
+      let position = node.scrollTop;
+      lastTop.current = position;
+      let last = performance.now();
+      const step = (now: number) => {
+        position = followStep(position, lastEnd.current, now - last);
+        last = now;
+        lastTop.current = position;
+        node.scrollTop = position;
+        following.current =
+          position === lastEnd.current
+            ? undefined
+            : window.requestAnimationFrame(step);
+      };
+      following.current = window.requestAnimationFrame(step);
+    },
+    [jumpInstantly]
+  );
 
   const scrollToBottom = useCallback(
     ({ behavior = "smooth" }: ScrollToBottomOptions = {}) => {
@@ -110,19 +166,14 @@ export const useStickToBottom = <
         return;
       }
       pin();
-      stopForcing();
-      if (behavior === "instant" || prefersReducedMotion()) {
+      if (behavior === "instant") {
         jumpInstantly(node);
         return;
       }
-      forcing.current = true;
-      forceTimer.current = window.setTimeout(() => {
-        forcing.current = false;
-        sync();
-      }, FORCE_TIMEOUT_MS);
-      node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
+      lastEnd.current = endOf(node);
+      follow(node);
     },
-    [jumpInstantly, pin, scrollNode, stopForcing, sync]
+    [follow, jumpInstantly, pin, scrollNode]
   );
 
   // Scroll position + user intent (wheel, touch, keys) decide whether to follow.
@@ -135,16 +186,13 @@ export const useStickToBottom = <
     const onScroll = () => {
       const top = node.scrollTop;
       const gap = gapOf(node);
-      const movedUp = top < lastTop.current - 1;
-      lastTop.current = top;
-      if (forcing.current) {
-        if (gap <= SETTLED_PX) {
-          stopForcing();
-        }
+      const movedUp = top < lastTop.current - SETTLED_PX;
+      if (following.current !== undefined && !movedUp) {
         return;
       }
+      lastTop.current = top;
       if (movedUp && gap > SETTLED_PX) {
-        pinned.current = false;
+        release();
       } else if (gap <= NEAR_BOTTOM_PX) {
         pinned.current = true;
         setUnreadCount(0);
@@ -188,7 +236,7 @@ export const useStickToBottom = <
       node.removeEventListener("touchmove", onTouchMove);
       node.removeEventListener("keydown", onKeyDown);
     };
-  }, [release, scrollNode, stopForcing]);
+  }, [release, scrollNode]);
 
   // Content or viewport resized (new item, streaming text, a card expanding,
   // a typing row, the composer growing): keep the end in view while pinned.
@@ -208,27 +256,39 @@ export const useStickToBottom = <
         setIsAtBottom(gapOf(node) <= NEAR_BOTTOM_PX);
         return;
       }
-      if (forcing.current) {
-        node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
+      if (performance.now() - readyAt.current < LOADING_MS) {
+        jumpInstantly(node);
         return;
       }
-      jumpInstantly(node);
+      follow(node);
     });
     observer.observe(content);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [contentNode, jumpInstantly, scrollNode]);
+  }, [contentNode, follow, jumpInstantly, scrollNode]);
 
-  // Loaded (first time, or after switching lists): start at the newest item.
+  // Loaded (first time, or after switching lists): start at the newest item,
+  // or where `open` says.
   useLayoutEffect(() => {
     if (!ready) {
       return;
     }
     pin();
-    if (scrollNode) {
-      jumpInstantly(scrollNode);
+    readyAt.current = performance.now();
+    if (!scrollNode) {
+      return;
     }
-  }, [ready, jumpInstantly, pin, scrollNode]);
+    const placed = open?.(scrollNode);
+    if (!placed) {
+      jumpInstantly(scrollNode);
+      return;
+    }
+    pinned.current = false;
+    lastTop.current = scrollNode.scrollTop;
+    lastEnd.current = endOf(scrollNode);
+    setIsAtBottom(gapOf(scrollNode) <= NEAR_BOTTOM_PX);
+    setUnreadCount(placed.unread);
+  }, [ready, jumpInstantly, open, pin, scrollNode]);
 
   // Count items that arrive while the reader is scrolled up.
   useEffect(() => {
@@ -241,7 +301,7 @@ export const useStickToBottom = <
     }
   }, [itemCount, ready]);
 
-  useEffect(() => stopForcing, [stopForcing]);
+  useEffect(() => stopFollowing, [stopFollowing]);
 
   return {
     contentRef,

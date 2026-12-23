@@ -128,6 +128,8 @@ const OrchestratorLink = ({
       <OrchestratorAvatar
         icon={orchestrator.icon}
         isLead={orchestrator.isLead}
+        mark={orchestrator.mark}
+        name={orchestrator.name}
         size={16}
       />
       {orchestrator.name}
@@ -302,8 +304,10 @@ const RoutingDecision = ({
   return (
     <div className="flex gap-2.5">
       <OrchestratorAvatar
-        icon={owner?.icon ?? "logo"}
+        icon={owner?.icon}
         isLead={owner?.isLead ?? true}
+        mark={owner?.mark}
+        name={owner?.name}
         size={22}
       />
       <div className="min-w-0 flex-1">

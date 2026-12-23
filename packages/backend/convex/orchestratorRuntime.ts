@@ -2,6 +2,7 @@ import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
 import {
   internalAction,
   internalMutation,
@@ -17,11 +18,12 @@ import type { TurnSetup } from "./orchestratorContext";
 import { turnPaused } from "./orchestratorContext";
 import type { TurnEnd } from "./orchestratorWake";
 import {
+  endHold,
   endTurn,
+  holdValidator,
   parkedTurnEventsQuery,
   pendingEventsQuery,
 } from "./orchestratorWake";
-import type { ThreadStatus } from "./threadModel";
 import {
   isParkedThread,
   MAX_PENDING_EVENTS,
@@ -44,43 +46,75 @@ const pendingEventValidator = v.object({
   payload: v.optional(wakePayloadValidator),
 });
 
+const pendingEventsValidator = v.object({
+  events: v.array(pendingEventValidator),
+  /** What the turn's context must agree on (null = thread gone). */
+  thread: v.union(
+    v.object({ paused: v.boolean(), status: threadStatusValidator }),
+    v.null()
+  ),
+});
+type PendingEvents = Infer<typeof pendingEventsValidator>;
+
 /**
  * Unconsumed events for one orchestrator's queue, oldest first (max 50).
  * On a thread parked in Backlog the lead's turn is a parked turn: it reads
  * only the human messages (PARKED_TURN_KINDS); the rest stays queued until
  * the thread leaves Backlog.
  */
+const readPending = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Promise<PendingEvents> => {
+  const thread = await ctx.db.get("threads", threadId);
+  const parked =
+    agentKey === undefined && thread !== null && isParkedThread(thread);
+  // Read by kind while parked: queued reports can't crowd them out.
+  const rows = parked
+    ? await parkedTurnEventsQuery(ctx, threadId, MAX_PENDING_EVENTS)
+    : await pendingEventsQuery(ctx, threadId, agentKey, MAX_PENDING_EVENTS);
+  return {
+    events: rows.map(({ _id, at, kind, text, payload }) => ({
+      _id,
+      at,
+      kind,
+      text,
+      payload,
+    })),
+    thread: thread && {
+      status: thread.status,
+      paused: await turnPaused(ctx, thread, agentKey),
+    },
+  };
+};
+
 export const pendingEvents = internalQuery({
   args: { threadId: v.id("threads"), agentKey: v.optional(v.string()) },
-  returns: v.object({
-    events: v.array(pendingEventValidator),
-    /** What the turn's context must agree on (null = thread gone). */
-    thread: v.union(
-      v.object({ paused: v.boolean(), status: threadStatusValidator }),
-      v.null()
-    ),
-  }),
-  handler: async (ctx, { threadId, agentKey }) => {
-    const thread = await ctx.db.get("threads", threadId);
-    const parked =
-      agentKey === undefined && thread !== null && isParkedThread(thread);
-    // Read by kind while parked: queued reports can't crowd them out.
-    const rows = parked
-      ? await parkedTurnEventsQuery(ctx, threadId, MAX_PENDING_EVENTS)
-      : await pendingEventsQuery(ctx, threadId, agentKey, MAX_PENDING_EVENTS);
-    return {
-      events: rows.map(({ _id, at, kind, text, payload }) => ({
-        _id,
-        at,
-        kind,
-        text,
-        payload,
-      })),
-      thread: thread && {
-        status: thread.status,
-        paused: await turnPaused(ctx, thread, agentKey),
-      },
-    };
+  returns: pendingEventsValidator,
+  handler: async (ctx, { threadId, agentKey }) =>
+    await readPending(ctx, threadId, agentKey),
+});
+
+/**
+ * Ends a hold for the action that waited for it (`heldTurn`): starts the
+ * turn and hands over its events in one step. Null when there is nothing to
+ * play (a newer message, still typing, already started).
+ */
+export const claimHeldTurn = internalMutation({
+  args: holdValidator,
+  returns: v.union(
+    v.object({ pending: pendingEventsValidator, turnSeq: v.number() }),
+    v.null()
+  ),
+  handler: async (ctx, hold) => {
+    const turnSeq = await endHold(ctx, hold, { inline: true });
+    return turnSeq === null
+      ? null
+      : {
+          pending: await readPending(ctx, hold.threadId, hold.agentKey),
+          turnSeq,
+        };
   },
 });
 
@@ -145,11 +179,6 @@ export const turnEndFor = (
   return { consumedIds: [...eventIds] };
 };
 
-interface PendingEvents {
-  events: Infer<typeof pendingEventValidator>[];
-  thread: { paused: boolean; status: ThreadStatus } | null;
-}
-
 /**
  * The turn's context, loaded again when the thread moved between its read
  * and the events' (parked, started, paused): the two run in parallel, and
@@ -168,12 +197,75 @@ const currentSetup = async (
   return agrees ? setup : await reload();
 };
 
+interface TurnRef {
+  agentKey?: string;
+  threadId: Id<"threads">;
+  turnSeq: number;
+}
+
 /**
- * One orchestrator turn: runs the lead's (or the specialist's) model on the
- * pending events (orchestratorAgent.ts) and always finishes the turn, also
- * on failure, so it doesn't stay "running" until the watchdog. A throw is a
- * failed turn that may have acted.
+ * Runs the model on the pending events (orchestratorAgent.ts) and always
+ * finishes the turn, also on failure, so it doesn't stay "running" until the
+ * watchdog. A throw is a failed turn that may have acted.
  */
+const playTurn = async (
+  ctx: ActionCtx,
+  { agentKey, threadId, turnSeq }: TurnRef,
+  { events, thread }: PendingEvents,
+  setup: Promise<TurnSetup | null>
+) => {
+  let result: TurnResult = {
+    outcome: "done",
+    acted: false,
+    actedTools: [],
+  };
+  try {
+    if (events.length > 0) {
+      result = await runOrchestratorTurn(ctx, threadId, events, {
+        agentKey,
+        setup: currentSetup(setup, thread, () =>
+          loadSetup(ctx, threadId, agentKey)
+        ),
+      });
+    }
+  } catch (error) {
+    console.error(
+      `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+    result = {
+      outcome: "retry",
+      errorKind: causeOfThrown(error),
+      acted: true,
+      actedTools: [],
+    };
+  } finally {
+    const end = turnEndFor(
+      result,
+      events.map((event) => event._id)
+    );
+    const { interrupted, ...rest } = end;
+    await ctx.runMutation(internal.orchestratorRuntime.finishTurn, {
+      threadId,
+      turnSeq,
+      agentKey,
+      ...rest,
+      ...(interrupted ? { interrupted: [...interrupted] } : {}),
+    });
+  }
+};
+
+/** The turn's context, on its way: a failed load is handled where the turn awaits it. */
+const startSetup = (
+  ctx: ActionCtx,
+  threadId: Id<"threads">,
+  agentKey: string | undefined
+): Promise<TurnSetup | null> => {
+  const setup = loadSetup(ctx, threadId, agentKey);
+  setup.catch(() => undefined);
+  return setup;
+};
+
+/** One orchestrator turn: the lead's, or the specialist's `agentKey`. */
 export const turn = internalAction({
   args: {
     threadId: v.id("threads"),
@@ -181,53 +273,45 @@ export const turn = internalAction({
     agentKey: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, turnSeq, agentKey }) => {
+  handler: async (ctx, ref) => {
     // Loaded while the events are read: people wait for the turn to start.
-    const setup = loadSetup(ctx, threadId, agentKey);
-    // A failed load is handled where the turn awaits it (or not at all, when
-    // there is nothing to do).
-    setup.catch(() => undefined);
-    const { events, thread }: PendingEvents = await ctx.runQuery(
+    const setup = startSetup(ctx, ref.threadId, ref.agentKey);
+    const pending: PendingEvents = await ctx.runQuery(
       internal.orchestratorRuntime.pendingEvents,
-      { threadId, agentKey }
+      { threadId: ref.threadId, agentKey: ref.agentKey }
     );
-    let result: TurnResult = {
-      outcome: "done",
-      acted: false,
-      actedTools: [],
-    };
-    try {
-      if (events.length > 0) {
-        result = await runOrchestratorTurn(ctx, threadId, events, {
-          agentKey,
-          setup: currentSetup(setup, thread, () =>
-            loadSetup(ctx, threadId, agentKey)
-          ),
-        });
-      }
-    } catch (error) {
-      console.error(
-        `orchestrator turn ${turnSeq}${agentKey ? ` (@${agentKey})` : ""} failed: ${error instanceof Error ? error.message : String(error)}`
-      );
-      result = {
-        outcome: "retry",
-        errorKind: causeOfThrown(error),
-        acted: true,
-        actedTools: [],
-      };
-    } finally {
-      const end = turnEndFor(
-        result,
-        events.map((event) => event._id)
-      );
-      const { interrupted, ...rest } = end;
-      await ctx.runMutation(internal.orchestratorRuntime.finishTurn, {
-        threadId,
-        turnSeq,
-        agentKey,
-        ...rest,
-        ...(interrupted ? { interrupted: [...interrupted] } : {}),
+    await playTurn(ctx, ref, pending, setup);
+    return null;
+  },
+});
+
+/**
+ * Plays the turn a person's message is held for (orchestratorWake.ts
+ * `startOrHold`). It starts before the hold is due and reads the thread
+ * while it waits; a message sent meanwhile replaces the hold, and with it
+ * this action and what it read.
+ */
+export const heldTurn = internalAction({
+  args: { ...holdValidator, dueAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { dueAt, ...hold }) => {
+    const setup = startSetup(ctx, hold.threadId, hold.agentKey);
+    const wait = dueAt - Date.now();
+    if (wait > 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, wait);
       });
+    }
+    const claimed: { pending: PendingEvents; turnSeq: number } | null =
+      await ctx.runMutation(internal.orchestratorRuntime.claimHeldTurn, hold);
+    if (claimed) {
+      const { threadId, agentKey } = hold;
+      await playTurn(
+        ctx,
+        { threadId, turnSeq: claimed.turnSeq, agentKey },
+        claimed.pending,
+        setup
+      );
     }
     return null;
   },

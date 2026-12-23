@@ -1199,6 +1199,36 @@ export const notifyHumanRequest = async (
   });
 };
 
+/** The orchestrator answered `actorKey`'s question: its open rows are done. */
+export const resolveRequestsBy = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  actorKey: string
+): Promise<boolean> => {
+  const open = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_threadId_and_kind_and_resolvedAt", (q) =>
+      q
+        .eq("threadId", threadId)
+        .eq("kind", "request")
+        .eq("resolvedAt", undefined)
+    )
+    .take(INBOX_BULK_MAX);
+  const now = Date.now();
+  let resolved = false;
+  for (const row of open) {
+    if (row.actorKey === actorKey) {
+      // biome-ignore lint/performance/noAwaitInLoops: one patch per open row.
+      await ctx.db.patch("inboxItems", row._id, {
+        resolvedAt: now,
+        readAt: row.readAt ?? now,
+      });
+      resolved = true;
+    }
+  }
+  return resolved;
+};
+
 /** Whether the thread has an open (unresolved) request for input. */
 export const hasOpenRequest = async (
   ctx: MutationCtx,

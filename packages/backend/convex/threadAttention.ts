@@ -10,6 +10,7 @@ import {
   notifyHumanRequest,
   requestRecipients,
   resolveRequestRows,
+  resolveRequestsBy,
 } from "./inboxNotify";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
@@ -34,7 +35,10 @@ import { checkOrchestratorMessage, clipLine } from "./threadModel";
 // inboxNotify.notifyThreadStatus run in the same transaction as the close).
 
 /** Statuses that end the work: nothing on the thread waits for anyone. */
-const FINISHED: ReadonlySet<string> = new Set(["done", "cancelled"]);
+export const FINISHED_THREAD: ReadonlySet<string> = new Set([
+  "done",
+  "cancelled",
+]);
 /** Approvals read to find one still pending. */
 const MAX_APPROVALS_READ = 50;
 /** People @mentioned in the question itself; more are only notified. */
@@ -70,7 +74,7 @@ export const settleAttention = async (
     return;
   }
   const needed =
-    !FINISHED.has(thread.status) &&
+    !FINISHED_THREAD.has(thread.status) &&
     (isOverCap(thread.costUsd, thread.budgetLimitUsd) ||
       (await hasOpenRequest(ctx, threadId)) ||
       (await hasPendingApproval(ctx, threadId)));
@@ -94,6 +98,17 @@ export const answerHumanRequests = async (
     await settleAttention(ctx, threadId);
   }
   return askers;
+};
+
+/** A worker's question is settled (answered, or its session stopped). */
+export const settleWorkerQuestion = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  workerKey: string
+): Promise<void> => {
+  if (await resolveRequestsBy(ctx, threadId, workerKey)) {
+    await settleAttention(ctx, threadId);
+  }
 };
 
 const waitingLine = (names: readonly string[]): string => {
@@ -130,7 +145,7 @@ export const requestHuman = internalMutation({
   ),
   handler: async (ctx, { threadId, question, user, authorKey }) => {
     const thread = await reloadThread(ctx, threadId);
-    if (FINISHED.has(thread.status)) {
+    if (FINISHED_THREAD.has(thread.status)) {
       return {
         ok: false as const,
         error:

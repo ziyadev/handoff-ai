@@ -71,7 +71,7 @@ function SignUpPage() {
         <>
           Already have an account?{" "}
           <Link
-            className="text-primary font-medium underline-offset-3 hover:underline"
+            className="text-brand font-medium underline-offset-3 hover:underline"
             search={{ redirect: search.redirect }}
             to="/sign-in"
           >

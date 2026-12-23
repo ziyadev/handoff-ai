@@ -40,6 +40,7 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { recallThread, rememberThread } from "#/lib/thread-memory.ts";
 import type {
   AgentParticipant,
   HumanParticipant,
@@ -51,6 +52,7 @@ import {
   QUEUED_IN_BACKLOG,
   threadErrorMessage,
 } from "#/lib/threads.ts";
+import { useViewer } from "#/lib/viewer.ts";
 
 // The partial `@handle` right before the caret, if any.
 const MENTION_AT_CARET = /(?:^|\s)@(?<query>[\w-]*)$/u;
@@ -247,6 +249,8 @@ interface ThreadComposerProps {
   /** Context-window usage for the ring; by default the lead's latest turn (threadId). */
   contextUsage?: ContextUsage;
   handle?: Ref<ThreadComposerHandle>;
+  /** Escape left the composer; the caller moves focus on. */
+  onLeave?: () => void;
   onPermissionModeChange?: (mode: PermissionMode | null) => void;
   /** Resolves false when the send failed, so the text can be restored. */
   onSend: (text: string) => Promise<boolean>;
@@ -262,6 +266,8 @@ interface ThreadComposerProps {
   permissionModeDefault?: PermissionMode;
   /** True when the mode was picked on this thread. */
   permissionModeOverridden?: boolean;
+  /** The viewer's own message `back` steps from the latest (Up brings it back). */
+  recallMessage?: (back: number) => string | undefined;
   /** Enables attachments and the lead's context ring. */
   threadId?: Id<"threads">;
 }
@@ -309,6 +315,7 @@ export const ThreadComposer = ({
   agents,
   contextUsage,
   handle,
+  onLeave,
   onPermissionModeChange,
   onSend,
   onTyping,
@@ -317,9 +324,20 @@ export const ThreadComposer = ({
   permissionModeDefault,
   permissionModeOverridden,
   parked,
+  recallMessage,
   threadId,
 }: ThreadComposerProps) => {
-  const [text, setText] = useState("");
+  const { id: userId } = useViewer();
+  const [text, setText] = useState(
+    () => recallThread(userId, threadId).draft ?? ""
+  );
+  useEffect(() => {
+    if ((recallThread(userId, threadId).draft ?? "") !== text) {
+      rememberThread(userId, threadId, { draft: text || undefined });
+    }
+  }, [text, threadId, userId]);
+  /** Which own message Up has brought back; null while writing a new one. */
+  const recalled = useRef<number | null>(null);
   const files = useAttachments();
   const postWithFiles = useMutation(api.threads.sendMessage);
   const leadUsage = useLeadContextUsage(threadId);
@@ -414,6 +432,7 @@ export const ThreadComposer = ({
 
   const onChange = useCallback(
     (value: string, caret: number) => {
+      recalled.current = null;
       setText(value);
       setMention(mentionAt(value, caret));
       setActiveIndex(0);
@@ -490,6 +509,7 @@ export const ThreadComposer = ({
       return;
     }
     // Clear at once; the message is already in the timeline as pending.
+    recalled.current = null;
     setText("");
     setMention(null);
     const sent = await onSend(body);
@@ -500,10 +520,45 @@ export const ThreadComposer = ({
     }
   }, [files.attachments.length, onSend, sendWithFiles, text]);
 
+  /**
+   * Up in an empty composer brings back the last message sent, further Ups the
+   * ones before it, Down the way back. Editing one makes it a new message.
+   */
+  const stepRecall = useCallback(
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      const at = recalled.current;
+      const plain = !(event.shiftKey || event.altKey || event.metaKey);
+      const up = event.key === "ArrowUp" && (text === "" || at !== null);
+      const down = event.key === "ArrowDown" && at !== null;
+      if (!(plain && (up || down) && recallMessage)) {
+        return false;
+      }
+      const next = up ? (at ?? -1) + 1 : (at ?? 0) - 1;
+      const message = next < 0 ? "" : recallMessage(next);
+      event.preventDefault();
+      if (message === undefined) {
+        return true;
+      }
+      recalled.current = next < 0 ? null : next;
+      setText(message);
+      const node = event.currentTarget;
+      window.requestAnimationFrame(() =>
+        node.setSelectionRange(message.length, message.length)
+      );
+      return true;
+    },
+    [recallMessage, text]
+  );
+
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (!(open && active)) {
-        return false;
+        if (event.key === "Escape" && onLeave) {
+          event.preventDefault();
+          onLeave();
+          return true;
+        }
+        return stepRecall(event);
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -525,7 +580,7 @@ export const ThreadComposer = ({
       }
       return false;
     },
-    [active, open, options.length, pick]
+    [active, onLeave, open, options.length, pick, stepRecall]
   );
 
   const closeMention = useCallback(() => setMention(null), []);

@@ -6,7 +6,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
   CONNECTIONS_PATH,
@@ -15,6 +15,8 @@ import {
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
+import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
+import { RecentThreads } from "#/components/sidebar/recent-threads.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
@@ -45,6 +47,7 @@ import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
+import { flattenSections } from "#/lib/recent-threads.ts";
 
 interface AppSidebarProps extends UserMenuProps {
   onNewThread: () => void;
@@ -89,7 +92,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
   switch (badge.kind) {
     case "unread":
       return (
-        <span className="bg-primary text-2xs text-primary-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
+        <span className="bg-brand text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
           {badgeText(badge.value)}
         </span>
       );
@@ -121,7 +124,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
 };
 
 const railDotColor: Record<Badge["kind"], string> = {
-  unread: "bg-primary",
+  unread: "bg-brand",
   count: "",
   live: "bg-st-progress",
   alert: "bg-red",
@@ -172,12 +175,21 @@ const isAt = (pathname: string, to: string) =>
 
 const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   const { pathname } = useLocation();
+  const { state } = useSidebar();
+  const { activeKey, sections } = useRecentThreads();
+  // An open thread listed below is highlighted there instead.
+  const isListedBelow =
+    item.to === "/threads" &&
+    state === "expanded" &&
+    activeKey !== null &&
+    sections !== undefined &&
+    flattenSections(sections).some((row) => row.key === activeKey);
 
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
-        isActive={isAt(pathname, item.to)}
+        isActive={isAt(pathname, item.to) && !isListedBelow}
         tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>
@@ -218,7 +230,7 @@ const MoreEntry = ({ badges }: { badges: Badges }) => {
           isActive={open || isMorePage(pathname)}
           tooltip={{ children: "More" }}
         >
-          <PopoverTrigger>
+          <PopoverTrigger aria-label="More">
             <Icon icon={MoreHorizontalIcon} />
             <span>More</span>
             {live ? <NavBadge badge={live} /> : null}
@@ -281,16 +293,23 @@ const SettingsEntry = ({ badge }: { badge?: Badge }) => {
 };
 
 // DESIGN.md 8.3: header, Home / Inbox / Threads / More, footer with Settings and
-// the user menu (8.4).
+// the user menu (8.4), with the viewer's threads under the navigation.
 export const AppSidebar = ({
   user,
   onSignOut,
   onOpenPalette,
   onNewThread,
 }: AppSidebarProps) => {
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const { pathname } = useLocation();
   const counts = useNavCounts();
   const badges = useMemo(() => toBadges(counts), [counts]);
+
+  // The mobile drawer covers the page it just opened.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every page change.
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, setOpenMobile]);
 
   return (
     <Sidebar className="select-none" collapsible="icon">
@@ -336,7 +355,7 @@ export const AppSidebar = ({
         </div>
       </SidebarHeader>
 
-      <SidebarContent className="scrollbar-none gap-0 pt-1 pb-3">
+      <SidebarContent className="scroll-pb-10 scrollbar-none gap-3 pt-1 pb-0">
         <SidebarGroup>
           <SidebarMenu>
             {primaryNav.map((item) => (
@@ -345,6 +364,7 @@ export const AppSidebar = ({
             <MoreEntry badges={badges} />
           </SidebarMenu>
         </SidebarGroup>
+        <RecentThreads />
       </SidebarContent>
 
       <SidebarFooter className="border-sidebar-border gap-0 border-t px-2 pt-1.5 pb-2">

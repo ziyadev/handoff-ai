@@ -11,6 +11,7 @@ import { MATCH_FIELDS } from "@handoff/backend/convex/signalModel";
 import type {
   AgentRoleView,
   ApprovalGate,
+  OrchestratorIcon,
   RecallPolicy,
   RolePermission,
   RuleAction,
@@ -56,11 +57,10 @@ export type AgentRoleInput = Pick<
   AgentRoleView,
   | "approvals"
   | "budgetPerSessionUsd"
-  | "color"
   | "harnessId"
-  | "icon"
   | "instructions"
   | "integrationIds"
+  | "mark"
   | "modelId"
   | "name"
   | "orchestratorId"
@@ -267,16 +267,8 @@ export const recallPolicyLabel: Record<RecallPolicy, string> = {
 
 export const recallPolicies = Object.keys(recallPolicyLabel) as RecallPolicy[];
 
-/** Icons a specialist can pick ("logo" is reserved for the lead). */
-export const specialistIcons = [
-  "shield",
-  "rocket",
-  "flask",
-  "radar",
-  "wrench",
-  "database",
-] as const;
-export type SpecialistIcon = (typeof specialistIcons)[number];
+/** Icons a specialist can store ("logo" is the lead's). Marks replaced them. */
+export type SpecialistIcon = Exclude<OrchestratorIcon, "logo">;
 
 export const orchestratorStatusLabel: Record<OrchestratorStatus, string> = {
   online: "Online",

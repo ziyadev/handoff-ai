@@ -97,6 +97,20 @@ export default defineSchema({
       "assigneeUserId",
       "status",
     ])
+    // The sidebar's recent threads (navRecent.ts): what one member started or
+    // is assigned to, newest activity first within a status.
+    .index("by_organizationId_and_createdBy_and_status_and_updatedAt", [
+      "organizationId",
+      "createdBy",
+      "status",
+      "updatedAt",
+    ])
+    .index("by_organizationId_and_assigneeUserId_and_status_and_updatedAt", [
+      "organizationId",
+      "assigneeUserId",
+      "status",
+      "updatedAt",
+    ])
     // Overdue scheduled starts (routines.sweep). Unscheduled threads sit
     // under `scheduledStartAt: undefined`, before every number.
     .index("by_scheduledStartAt", ["scheduledStartAt"])
@@ -353,6 +367,8 @@ export default defineSchema({
     organizationId: v.string(),
     userId: v.string(),
     lastTypedAt: v.number(),
+    /** When the member's access was last checked (threadPresence.typing). */
+    checkedAt: v.optional(v.number()),
   })
     .index("by_threadId_and_userId", ["threadId", "userId"])
     .index("by_threadId_and_lastTypedAt", ["threadId", "lastTypedAt"])
@@ -368,6 +384,32 @@ export default defineSchema({
   })
     .index("by_threadId_and_userId", ["threadId", "userId"])
     .index("by_lastViewedAt", ["lastViewedAt"]),
+  // One member's own marks on a thread: when they last read it and whether
+  // they pinned it in their sidebar (navRecent.ts).
+  threadMarks: defineTable({
+    organizationId: v.string(),
+    userId: v.string(),
+    threadId: v.id("threads"),
+    /** 0 = pinned before it was ever opened. */
+    readAt: v.number(),
+    pinnedAt: v.optional(v.number()),
+  })
+    .index("by_organizationId_and_userId_and_threadId", [
+      "organizationId",
+      "userId",
+      "threadId",
+    ])
+    .index("by_organizationId_and_userId_and_readAt", [
+      "organizationId",
+      "userId",
+      "readAt",
+    ])
+    .index("by_organizationId_and_userId_and_pinnedAt", [
+      "organizationId",
+      "userId",
+      "pinnedAt",
+    ])
+    .index("by_threadId", ["threadId"]),
   // Inbox rows per recipient (inboxModel.ts / inboxNotify.ts / inbox.ts).
   inboxItems: defineTable(inboxItemFields)
     .index("by_organizationId_and_userId_and_archivedAt_and_createdAt", [

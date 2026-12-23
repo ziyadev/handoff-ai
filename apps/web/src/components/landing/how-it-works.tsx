@@ -22,24 +22,10 @@ const PlanChip = () => (
 );
 
 const Team = () => (
-  <span className="inline-flex items-center [&>*+*]:-ml-[5px]">
-    <OrchestratorAvatar
-      className="[--face-ring:var(--card)]"
-      isLead
-      size={20}
-    />
-    <RoleAvatar
-      badge={false}
-      className="[--face-ring:var(--card)]"
-      role={ROLES.fixer}
-      size={20}
-    />
-    <RoleAvatar
-      badge={false}
-      className="[--face-ring:var(--card)]"
-      role={ROLES.tester}
-      size={20}
-    />
+  <span className="inline-flex items-center gap-1">
+    <OrchestratorAvatar isLead size={20} />
+    <RoleAvatar role={ROLES.fixer} size={20} />
+    <RoleAvatar role={ROLES.tester} size={20} />
   </span>
 );
 

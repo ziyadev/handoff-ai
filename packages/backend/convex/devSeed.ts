@@ -573,7 +573,17 @@ export const live = internalMutation({
       step: 0,
     } as const;
     const { _creationTime: _time, _id: _leadId, ...fields } = lead;
-    const busy = args.post === undefined && (args.draft ?? args.label);
+    const busy = args.post === undefined && Boolean(args.draft ?? args.label);
+    const status = busy ? ("working" as const) : ("done" as const);
+    const writeRow = async (key: string) => {
+      if (!busy) {
+        await clearAgentLive(ctx, thread._id, key);
+      } else if (args.draft === undefined) {
+        await writeAgentLive(ctx, thread, key, step);
+      } else {
+        await writeAgentDraft(ctx, thread, key, args.draft, step);
+      }
+    };
     for (let index = 0; index < (args.agents ?? 1); index += 1) {
       const key = index === 0 ? lead.key : `helper-${index}`;
       // biome-ignore lint/performance/noAwaitInLoops: a handful of agents
@@ -585,20 +595,13 @@ export const live = internalMutation({
           key,
           name: `Helper ${index}`,
         }));
-      const status = busy ? ("working" as const) : ("done" as const);
       if (known?.status !== status) {
         await ctx.db.patch("threadAgents", id, {
           status,
           activity: busy ? "Thinking" : undefined,
         });
       }
-      if (!busy) {
-        await clearAgentLive(ctx, thread._id, key);
-      } else if (args.draft === undefined) {
-        await writeAgentLive(ctx, thread, key, step);
-      } else {
-        await writeAgentDraft(ctx, thread, key, args.draft, step);
-      }
+      await writeRow(key);
     }
     if (args.post !== undefined) {
       await insertActivity(ctx, thread, {

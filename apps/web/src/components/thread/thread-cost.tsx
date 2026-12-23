@@ -2,17 +2,12 @@ import { cn } from "cn";
 import { orderAgents } from "#/components/thread/agents-panel.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "#/components/ui/tooltip.tsx";
 import type { Participant, ThreadDetail } from "#/lib/thread-types.ts";
 
-// The thread's running cost in the header (DESIGN.md 8.6 run cost, 5.10
-// progress): `$1.24`, or `$1.24 · 25% of $5.00` with a bar when the thread
-// has a cap. Amber from the lead's warn-at percent, red at the cap. The
-// tooltip (context-ring recipe) splits the spend by agent. Everything comes
+// The thread's running cost (DESIGN.md 8.6 run cost, 5.10 progress), in the
+// header's details: `$1.24`, or `$1.24 · 25% of $5.00` with a bar when the
+// thread has a cap, split by agent. Amber from the lead's warn-at percent, red
+// at the cap; from then on the header itself shows it too. Everything comes
 // from threads.get, so it moves as sessions report cost.
 
 const PERCENT = 100;
@@ -117,78 +112,59 @@ interface ThreadCostProps {
   participants: Participant[];
 }
 
+/** Whether the spend needs a look: close to the cap, or past it. */
+export const costNeedsLook = (budget: ThreadDetail["budget"]): boolean =>
+  toneOf(budget) !== "normal";
+
+/** `$1.24`, or `$1.24 · 25% of $5.00` when the thread has a cap. */
+const costSummary = ({ limit, used }: ThreadDetail["budget"]) =>
+  limit > 0
+    ? `${formatUsd(used)} · ${Math.floor((used / limit) * PERCENT)}% of ${formatUsd(limit)}`
+    : `${formatUsd(used)} spent`;
+
+/** The thread's spend by agent and how much of the cap is gone. */
 export const ThreadCost = ({ budget, participants }: ThreadCostProps) => {
   const { limit, used } = budget;
   const capped = limit > 0;
-  const ratio = capped ? Math.min(used / limit, 1) : 0;
-  const percent = capped ? Math.floor((used / limit) * PERCENT) : 0;
   const tone = toneOf(budget);
-  const capText = capped ? `${percent}% of ${formatUsd(limit)}` : "";
-  const summary = capped
-    ? `${formatUsd(used)} · ${capText}`
-    : `${formatUsd(used)} spent`;
   const rows = costRows(participants, used);
-
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          aria-label={`Thread cost: ${summary}`}
-          className="text-fg-3 hover:bg-surface-2 -mx-1 -my-0.5 flex items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
-          type="button"
+    <section aria-label="Thread cost">
+      <div className="flex items-baseline justify-between gap-2 text-sm">
+        <h3 className="font-medium">Cost</h3>
+        <span className={cn("text-xs tabular-nums", TEXT_TONE[tone])}>
+          {costSummary(budget)}
+        </span>
+      </div>
+      {capped ? (
+        <span
+          aria-hidden="true"
+          className="bg-surface-3 mt-1.5 block h-1 overflow-hidden rounded-full"
         >
-          <span className="tabular-nums">
-            <span className="text-fg-2">{formatUsd(used)}</span>
-            {capped ? (
-              <>
-                {" · "}
-                <span className={cn(tone !== "normal" && TEXT_TONE[tone])}>
-                  {capText}
-                </span>
-              </>
-            ) : null}
-          </span>
-          {capped ? (
-            <span
-              aria-hidden="true"
-              className="bg-surface-3 h-1 w-14 overflow-hidden rounded-full"
-            >
-              <span
-                className={cn(
-                  "animate-grow-x block h-full origin-left rounded-full transition-transform duration-300",
-                  FILL_TONE[tone]
-                )}
-                style={{ transform: `scaleX(${ratio})` }}
-              />
-            </span>
-          ) : null}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent
-        className="bg-popover text-popover-foreground shadow-pop w-72 rounded-xl p-3 text-left text-sm leading-normal font-normal text-pretty"
-        side="bottom"
-      >
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="font-medium">Thread cost</span>
           <span
-            className={cn("font-mono text-xs tabular-nums", TEXT_TONE[tone])}
-          >
-            {summary}
-          </span>
-        </div>
-        {rows.length > 0 ? (
-          <dl className="mt-2 flex flex-col gap-1 text-xs">
-            {rows.map((row) => (
-              <CostRowItem key={row.id} row={row} total={used} />
-            ))}
-          </dl>
-        ) : (
-          <p className="text-fg-3 mt-2 text-xs">No spend yet.</p>
-        )}
-        <p className="border-divider text-fg-3 mt-2.5 border-t pt-2 text-xs">
-          {capNote(budget, tone)}
-        </p>
-      </TooltipContent>
-    </Tooltip>
+            className={cn(
+              "block h-full origin-left rounded-full transition-transform duration-300",
+              FILL_TONE[tone]
+            )}
+            style={{ transform: `scaleX(${Math.min(used / limit, 1)})` }}
+          />
+        </span>
+      ) : null}
+      {rows.length > 0 ? (
+        <dl className="mt-2 flex flex-col gap-1 text-xs">
+          {rows.map((row) => (
+            <CostRowItem key={row.id} row={row} total={used} />
+          ))}
+        </dl>
+      ) : null}
+      <p className="text-fg-3 mt-2 text-xs">{capNote(budget, tone)}</p>
+    </section>
   );
 };
+
+/** The cost in the header itself, only once it needs a look. */
+export const CostWarning = ({ budget }: Pick<ThreadCostProps, "budget">) => (
+  <span className={cn("text-xs tabular-nums", TEXT_TONE[toneOf(budget)])}>
+    {costSummary(budget)}
+  </span>
+);

@@ -30,29 +30,47 @@ export const teamReader = async (
   };
 };
 
-const enforceTeamWriteLimit = async (ctx: MutationCtx, actor: TeamActor) => {
-  const status = await rateLimiter.limit(ctx, "teamWrite", {
+const enforceTeamLimit = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  limit: "markGenerate" | "teamWrite",
+  what: string
+) => {
+  const status = await rateLimiter.limit(ctx, limit, {
     key: `${actor.organizationId}:${actor.userId}`,
   });
   if (!status.ok) {
     const seconds = Math.max(1, Math.ceil(status.retryAfter / 1000));
     throw teamError(
       "rate_limited",
-      `Too many changes. Try again in ${seconds} seconds.`
+      `Too many ${what}. Try again in ${seconds} seconds.`
     );
   }
+};
+
+const requireManager = async (ctx: MutationCtx): Promise<TeamActor> => {
+  const current = await requirePermission(ctx, AGENT_MANAGE);
+  return {
+    organizationId: current.access.organization.id,
+    userId: current.userId,
+  };
 };
 
 /** Writes: `agent:manage` in the active workspace, rate limited per member. */
 export const requireTeamWriter = async (
   ctx: MutationCtx
 ): Promise<TeamActor> => {
-  const current = await requirePermission(ctx, AGENT_MANAGE);
-  const actor = {
-    organizationId: current.access.organization.id,
-    userId: current.userId,
-  };
-  await enforceTeamWriteLimit(ctx, actor);
+  const actor = await requireManager(ctx);
+  await enforceTeamLimit(ctx, actor, "teamWrite", "changes");
+  return actor;
+};
+
+/** Generating an avatar: the same permission, with its own (model-cost) limit. */
+export const requireMarkMaker = async (
+  ctx: MutationCtx
+): Promise<TeamActor> => {
+  const actor = await requireManager(ctx);
+  await enforceTeamLimit(ctx, actor, "markGenerate", "avatars");
   return actor;
 };
 
@@ -65,6 +83,6 @@ export const requireTeamMember = async (
     organizationId: current.access.organization.id,
     userId: current.userId,
   };
-  await enforceTeamWriteLimit(ctx, actor);
+  await enforceTeamLimit(ctx, actor, "teamWrite", "changes");
   return actor;
 };

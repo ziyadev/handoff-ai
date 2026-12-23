@@ -4,8 +4,10 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
+import { notifyHumanRequest, requestRecipients } from "./inboxNotify";
 import { wakeOwner } from "./orchestratorWake";
 import { rateLimiter } from "./ratelimits";
+import { FINISHED_THREAD, settleAttention } from "./threadAttention";
 import {
   insertActivity,
   markSessionReported,
@@ -156,6 +158,37 @@ export const postProgress = internalMutation({
 export const QUESTION_SENT =
   "Sent. End your turn with report_result status needs_input; the answer arrives as your next message.";
 
+/**
+ * The question shows in the thread and waits in the inbox of whoever answers
+ * for it (inboxNotify.requestRecipients), so it isn't lost when the
+ * orchestrator can't settle it. It leaves To-do when a person replies in the
+ * thread or the orchestrator answers the worker (threadOps.messageWorker).
+ */
+const askPeople = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  question: string
+): Promise<void> => {
+  const thread = await ctx.db.get("threads", session.threadId);
+  if (!thread || FINISHED_THREAD.has(thread.status)) {
+    return;
+  }
+  const actorKey = session.agentKey;
+  const activityId = await insertActivity(ctx, thread, {
+    type: "message",
+    authorKey: actorKey,
+    authorId: actorKey,
+    body: question,
+  });
+  await notifyHumanRequest(ctx, thread, {
+    activityId,
+    actorKey,
+    question,
+    recipients: await requestRecipients(ctx, thread, actorKey, undefined),
+  });
+  await settleAttention(ctx, thread._id);
+};
+
 /** ask_orchestrator: wakes the orchestrator that owns this worker. */
 export const askOrchestrator = internalMutation({
   args: { actor: actorValidator, question: v.string() },
@@ -176,6 +209,7 @@ export const askOrchestrator = internalMutation({
     if (agent) {
       await setAgentStatus(ctx, agent, "needs-you", `Waiting on @${owner}`);
     }
+    await askPeople(ctx, session, clipLine(question, QUESTION_MAX));
     await wakeOwner(ctx, session.threadId, session.agentKey, {
       kind: "worker-question",
       text: `@${session.agentKey} asks: ${clipLine(question, QUESTION_MAX)} (answer with message_worker)`,

@@ -30,7 +30,7 @@ import {
   turnStateMessage,
 } from "./orchestratorPrompt";
 import { buildOrchestratorTools, newTurnState } from "./orchestratorTools";
-import { threadReader } from "./threadAccess";
+import { ownsThread, threadReader } from "./threadAccess";
 
 // Orchestrator cost observability and upkeep (orchestratorHistory.ts):
 // `record` keeps the last TURN_STATS_KEEP turns' usage per thread;
@@ -88,8 +88,7 @@ export const contextUsage = query({
   returns: v.union(contextUsageValidator, v.null()),
   handler: async (ctx, { threadId }) => {
     const actor = await threadReader(ctx);
-    const thread = actor ? await ctx.db.get("threads", threadId) : null;
-    if (!(actor && thread?.organizationId === actor.organizationId)) {
+    if (!(await ownsThread(ctx, actor, threadId))) {
       return null;
     }
     const rows = await ctx.db

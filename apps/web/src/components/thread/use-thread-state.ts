@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useTimeline } from "#/components/thread/use-timeline.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
@@ -24,10 +25,11 @@ import type {
   ThreadStatus,
   ThreadTodo,
 } from "#/lib/thread-types.ts";
-import type { SessionView, ThreadBundle } from "#/lib/threads.ts";
+import type { SessionView, ThreadBundle, TimelineRow } from "#/lib/threads.ts";
 import {
   formatClock,
   formatOpened,
+  keepOpen,
   NO_REPO,
   orchestratorKeys,
   orchestratorModelsQuery,
@@ -349,6 +351,19 @@ interface PendingMessage {
   threadId: Id<"threads">;
 }
 
+const keyed = new WeakMap<Activity, Activity>();
+
+/** The real row under its optimistic one's key; the same object every time. */
+const withClientKey = (activity: Activity, clientKey: string): Activity => {
+  const known = keyed.get(activity);
+  if (known?.clientKey === clientKey) {
+    return known;
+  }
+  const next = { ...activity, clientKey };
+  keyed.set(activity, next);
+  return next;
+};
+
 /**
  * Optimistic sends: a pending message sits at the end of the timeline until
  * the real activity arrives, which then inherits its React key (no remount, no
@@ -385,7 +400,7 @@ const withPendingMessages = (
   }
   const merged = activities.map((activity) => {
     const clientKey = claimed.get(activity.id);
-    return clientKey ? { ...activity, clientKey } : activity;
+    return clientKey ? withClientKey(activity, clientKey) : activity;
   });
   for (const item of waiting) {
     merged.push({
@@ -394,6 +409,7 @@ const withPendingMessages = (
       body: item.body,
       id: item.key,
       pending: true,
+      time: item.at,
       type: "message",
     });
   }
@@ -406,7 +422,9 @@ const withPendingMessages = (
  */
 const useThreadSessions = (threadId: Id<"threads"> | undefined) => {
   const { data } = useQuery(
-    convexQuery(api.sessions.listForThread, threadId ? { threadId } : "skip")
+    keepOpen(
+      convexQuery(api.sessions.listForThread, threadId ? { threadId } : "skip")
+    )
   );
   return useMemo(() => {
     const runs = new Map<string, SessionView[]>();
@@ -442,8 +460,6 @@ const useToday = (): number => {
   }, []);
   return today;
 };
-
-type TimelineRow = Parameters<typeof toActivity>[0];
 
 /**
  * `toActivity` that returns the same object for the same row. Convex sends the
@@ -493,17 +509,28 @@ export const useDriverInfo = () => {
 export const useThreadState = (key: string) => {
   const now = useNow();
   const { data: bundle, isError } = useQuery(
-    convexQuery(api.threads.get, { key })
+    keepOpen(convexQuery(api.threads.get, { key }))
   );
   const threadId = bundle?.thread._id;
-  const { data: timeline } = useQuery(
-    convexQuery(api.threads.timeline, threadId ? { threadId } : "skip")
+  const {
+    hold: holdTimeline,
+    pending: timelinePending,
+    rows: timeline,
+    window: timelineWindow,
+    ...older
+  } = useTimeline(threadId);
+  const { data: cardRows } = useQuery(
+    keepOpen(
+      convexQuery(api.threads.timelineCards, threadId ? { threadId } : "skip")
+    )
   );
   const { data: linkRows } = useQuery(
-    convexQuery(api.threads.links, threadId ? { threadId } : "skip")
+    keepOpen(convexQuery(api.threads.links, threadId ? { threadId } : "skip"))
   );
   const { data: todoRows } = useQuery(
-    convexQuery(api.threadTodos.list, threadId ? { threadId } : "skip")
+    keepOpen(
+      convexQuery(api.threadTodos.list, threadId ? { threadId } : "skip")
+    )
   );
   const { data: orchestrators } = useQuery(orchestratorsQuery);
   const { data: models } = useQuery(orchestratorModelsQuery);
@@ -571,34 +598,38 @@ export const useThreadState = (key: string) => {
 
   const today = useToday();
   const toItem = useMemo(() => activityMapper(mapId, today), [mapId, today]);
-  const activities = useMemo(
-    () =>
-      (timeline ?? EMPTY_ROWS).map((row) => {
-        const activity = toItem(row);
-        if (activity.type !== "pr" || !activity.sessionId) {
-          return activity;
-        }
-        const ciNone =
-          threadSessions.byId.get(activity.sessionId)?.ci?.state === "none";
-        return ciNone ? { ...activity, ciNone } : activity;
-      }),
-    [threadSessions, timeline, toItem]
+  const toEntry = useCallback(
+    (row: TimelineRow) => {
+      const activity = toItem(row);
+      if (activity.type !== "pr" || !activity.sessionId) {
+        return activity;
+      }
+      const ciNone =
+        threadSessions.byId.get(activity.sessionId)?.ci?.state === "none";
+      return ciNone ? { ...activity, ciNone } : activity;
+    },
+    [threadSessions, toItem]
+  );
+  const activities = useMemo(() => timeline.map(toEntry), [timeline, toEntry]);
+  // Read apart from the timeline: they count even when it hasn't loaded far
+  // enough up to show them.
+  const cards = useMemo(
+    () => (cardRows ?? EMPTY_ROWS).map(toEntry),
+    [cardRows, toEntry]
   );
   const prs = useMemo(
     () =>
-      activities.filter(
-        (item): item is PullRequestActivity => item.type === "pr"
-      ),
-    [activities]
+      cards.filter((item): item is PullRequestActivity => item.type === "pr"),
+    [cards]
   );
   /** Approvals still waiting on a person, oldest first (pinned above the composer). */
   const pendingApprovals = useMemo(
     () =>
-      activities.filter(
+      cards.filter(
         (item): item is ApprovalActivity =>
           item.type === "approval" && item.state === "pending"
       ),
-    [activities]
+    [cards]
   );
   const links = useMemo(() => {
     const visible = (linkRows ?? EMPTY_ROWS)
@@ -747,8 +778,13 @@ export const useThreadState = (key: string) => {
     /** True when the mode was picked on this thread. */
     permissionModeOverridden: bundle?.permissionModeOverridden,
     pendingApprovals,
+    viewerId,
     /** Timeline still loading (the header can already render). */
-    timelinePending: timeline === undefined,
+    timelinePending,
+    timelineWindow,
+    /** Fixes where the timeline starts, for a reader who scrolled up. */
+    holdTimeline,
+    ...older,
     runsFor,
     sessionById,
     sessionFor,

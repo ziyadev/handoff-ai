@@ -1,0 +1,224 @@
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
+import { cn } from "cn";
+import type { ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
+import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import { CopyButton } from "#/components/thread/copy-button.tsx";
+import { MessageAttachments } from "#/components/thread/message-attachments.tsx";
+import { StreamingText } from "#/components/thread/streaming-text.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
+import { ThreadRefCards } from "#/components/thread/thread-refs.tsx";
+import { useDraftText } from "#/components/thread/use-live-agents.ts";
+import type { MessageActivity, Participant } from "#/lib/thread-types.ts";
+import { formatClock } from "#/lib/threads.ts";
+import type { DraftSlot } from "#/lib/timeline-rows.ts";
+
+type ById = Map<string, Participant>;
+
+const asAgent = (participant: Participant | undefined) =>
+  participant && participant.kind !== "human" ? participant : undefined;
+
+/** Lead, specialist (via the lead), lead worker, or specialist worker (via its owner). */
+const roleTag = (participant: Participant | undefined, byId: ById) => {
+  const agent = asAgent(participant);
+  if (!agent) {
+    return null;
+  }
+  const owner = asAgent(byId.get(agent.orchestratorId));
+  if (agent.kind === "orchestrator") {
+    if (agent.isLead) {
+      return "Orchestrator · Lead";
+    }
+    const lead = agent.delegatedById
+      ? byId.get(agent.delegatedById)?.name
+      : undefined;
+    return `Orchestrator · via ${lead ?? "Handoff"}`;
+  }
+  const harness = agent.harness ?? "Custom";
+  if (!owner || owner.isLead) {
+    return `Agent · ${harness}`;
+  }
+  return `Agent · ${harness} · via ${owner.name}`;
+};
+
+const SENDING_HINT_DELAY_MS = 800;
+
+/** "Sending…", but only once a send is slow enough to notice. */
+const SendingHint = () => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), SENDING_HINT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return slow ? (
+    <span className="text-fg-3 animate-in fade-in-0 text-xs" role="status">
+      Sending…
+    </span>
+  ) : null;
+};
+
+/**
+ * Avatar column + name/time header, the shared shape of every authored item.
+ * An item that continues the one above it (`continued`) has neither: its time
+ * shows in the avatar's place on hover.
+ */
+export const Authored = ({
+  author,
+  at,
+  avatar,
+  byId,
+  continued = false,
+  label,
+  pending = false,
+  children,
+}: {
+  at: string;
+  author: Participant | undefined;
+  /** Stands in for the author's avatar (a streaming reply's orb). */
+  avatar?: ReactNode;
+  byId: ById;
+  children: ReactNode;
+  /** The same author's message sits right above. */
+  continued?: boolean;
+  label?: string;
+  /** Optimistic: muted until the real activity replaces it. */
+  pending?: boolean;
+}) => {
+  const tag = roleTag(author, byId);
+  return (
+    <div
+      className={cn(
+        "group/copy relative flex gap-2.5 transition-opacity duration-150",
+        continued ? "pb-2" : "pt-2.5 pb-2",
+        pending && "opacity-70"
+      )}
+    >
+      <div className="w-6 shrink-0 pt-px">
+        {continued
+          ? null
+          : (avatar ?? <ParticipantAvatar participant={author} size={24} />)}
+      </div>
+      <div className="min-w-0 flex-1">
+        {continued ? (
+          <p className="sr-only">
+            {author?.name ?? "Unknown"}, <time>{at}</time>
+          </p>
+        ) : (
+          <p className="mb-0.5 flex flex-wrap items-baseline gap-x-1.5">
+            <span className="text-sm font-semibold">
+              {author?.name ?? "Unknown"}
+            </span>
+            {tag ? (
+              <span className="text-fg-3 text-xs max-sm:hidden">{tag}</span>
+            ) : null}
+            {label ? (
+              <span className="text-fg-3 text-xs">
+                · <InlineMarkdown text={label} />
+              </span>
+            ) : null}
+            <time className="text-fg-3 text-xs tabular-nums">{at}</time>
+          </p>
+        )}
+        {children}
+      </div>
+      {pending ? <SendingHint /> : null}
+    </div>
+  );
+};
+
+const MESSAGE_TEXT = "text-base leading-[1.55] [overflow-wrap:anywhere]";
+
+/**
+ * A reply being written, and then the message it became, in one element from
+ * start to end: its text runs on to the end and the finished message takes
+ * over in place. Screen readers get the finished message only.
+ */
+const StreamedBody = ({
+  agentId,
+  body,
+  onSettled,
+  threadId,
+}: {
+  agentId: string;
+  /** The posted message's text, once it has landed. */
+  body: string | undefined;
+  onSettled: () => void;
+  threadId: Id<"threads"> | undefined;
+}) => {
+  const draft = useDraftText(threadId, agentId);
+  const latest = useRef("");
+  if (draft !== undefined) {
+    latest.current = draft;
+  }
+  return (
+    <div aria-hidden={body === undefined || undefined}>
+      <StreamingText
+        className={MESSAGE_TEXT}
+        ended={body !== undefined}
+        onSettled={onSettled}
+        text={body ?? latest.current}
+      />
+    </div>
+  );
+};
+
+interface MessageRowProps {
+  byId: ById;
+  continued: boolean;
+  /** The message; absent while it is still being written. */
+  item?: MessageActivity;
+  /** Set when the row began as a reply streaming in. */
+  slot?: DraftSlot;
+  threadId?: Id<"threads">;
+}
+
+/** One message, or the reply that is about to be one. */
+export const MessageRow = memo(
+  ({ byId, continued, item, slot, threadId }: MessageRowProps) => {
+    const [streaming, setStreaming] = useState(slot !== undefined);
+    const onSettled = useCallback(() => setStreaming(false), []);
+    const authorId = item?.authorId ?? slot?.agentId ?? "";
+    const author = byId.get(authorId);
+    const agent = asAgent(author);
+    return (
+      <Authored
+        at={item?.at ?? formatClock(slot?.startedAt ?? Date.now())}
+        author={author}
+        avatar={
+          streaming && agent ? (
+            <AgentOrb agent={agent} mode="composing" />
+          ) : undefined
+        }
+        byId={byId}
+        continued={continued}
+        pending={item?.pending}
+      >
+        {streaming ? (
+          <StreamedBody
+            agentId={authorId}
+            body={item?.body}
+            onSettled={onSettled}
+            threadId={threadId}
+          />
+        ) : (
+          <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />
+        )}
+        {item && !(item.pending || streaming) ? (
+          <CopyButton
+            className={cn("absolute right-0", continued ? "-top-1" : "top-1.5")}
+            label="Copy message"
+            text={item.body}
+          />
+        ) : null}
+        {item && !item.pending ? (
+          <>
+            <ThreadRefCards text={item.body} />
+            <MessageAttachments activityId={item.id} />
+          </>
+        ) : null}
+      </Authored>
+    );
+  }
+);
+MessageRow.displayName = "MessageRow";

@@ -1,17 +1,22 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowDown01Icon,
-  BotIcon,
   Clock01Icon,
+  InformationCircleIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { useCallback, useRef, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { AssigneePicker } from "#/components/thread/assignee-picker.tsx";
-import { ThreadCost } from "#/components/thread/thread-cost.tsx";
+import {
+  CostWarning,
+  costNeedsLook,
+  ThreadCost,
+} from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
 import { confirmsWhenLive } from "#/components/threads/board/board-model.ts";
@@ -41,6 +46,11 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "#/components/ui/popover.tsx";
 import {
   Tooltip,
   TooltipContent,
@@ -79,11 +89,8 @@ const stackOrder = (participants: Participant[]): Participant[] => {
 };
 
 /**
- * Overlapping avatars in one 22px box each. Every item gets its own stacking
- * slot, highest first: each avatar sits above the one after it, so its corner
- * badge (which hangs over the next avatar) is never covered. The +N chip is
- * lowest. The ring follows the avatar's own shape: round for people, the
- * silhouette (`--face-ring`) for agents. `--stack-ring` matches whatever sits behind the stack (hover fill included).
+ * Avatars side by side in one 22px box each, agents showing what they are
+ * doing. Nothing overlaps, so every mark stays readable.
  */
 const ParticipantStack = ({
   participants,
@@ -101,29 +108,21 @@ const ParticipantStack = ({
       <TooltipTrigger asChild>
         <button
           aria-label={`${label}: ${ordered.map((item) => item.name).join(", ")}`}
-          className="group/stack hover:bg-surface-2 -my-0.5 flex items-center rounded-md p-0.5 transition-colors outline-none [--stack-ring:var(--background)] hover:[--stack-ring:var(--surface-2)] focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          className="group/stack hover:bg-surface-2 -my-0.5 flex items-center rounded-md p-0.5 transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
           onClick={onOpen}
           type="button"
         >
-          <span aria-hidden="true" className="flex items-center -space-x-1.5">
-            {shown.map((item, index) => (
-              <span
-                className="relative grid shrink-0"
+          <span aria-hidden="true" className="flex items-center gap-1">
+            {shown.map((item) => (
+              <ParticipantAvatar
                 key={item.id}
-                style={{ zIndex: shown.length - index + 1 }}
-              >
-                <ParticipantAvatar
-                  className="ring-2 ring-(--stack-ring) transition-[box-shadow] [--face-ring:var(--stack-ring)]"
-                  participant={item}
-                  size={STACK_SIZE}
-                />
-              </span>
+                participant={item}
+                showState
+                size={STACK_SIZE}
+              />
             ))}
             {extra > 0 ? (
-              <span
-                className="bg-surface-2 group-hover/stack:bg-surface-3 text-fg-2 text-2xs relative grid size-[22px] shrink-0 place-items-center rounded-full font-semibold tabular-nums ring-2 ring-(--stack-ring) transition-[box-shadow]"
-                style={{ zIndex: 1 }}
-              >
+              <span className="bg-surface-2 group-hover/stack:bg-surface-3 text-fg-2 text-2xs relative grid size-[22px] shrink-0 place-items-center rounded-full font-semibold tabular-nums">
                 +{extra}
               </span>
             ) : null}
@@ -380,6 +379,69 @@ const threadAttention = (
     : "none";
 };
 
+const DetailRow = ({
+  children,
+  label,
+}: {
+  children: ReactNode;
+  label: string;
+}) => (
+  <div className="flex min-h-8 items-center gap-3">
+    <dt className="text-fg-3 w-20 shrink-0 text-sm">{label}</dt>
+    <dd className="flex min-w-0 flex-1 items-center text-sm">{children}</dd>
+  </div>
+);
+
+/** Everything about the thread that isn't needed at a glance. */
+const ThreadDetails = ({
+  participants,
+  thread,
+  threadId,
+}: Pick<ThreadHeaderProps, "participants" | "thread" | "threadId">) => (
+  <Popover>
+    <PopoverTrigger asChild>
+      <Button
+        aria-label="Thread details: priority, assignee, cost"
+        className="text-fg-3 data-[state=open]:bg-surface-2 data-[state=open]:text-foreground size-7 shrink-0"
+        size="icon-sm"
+        variant="ghost"
+      >
+        <Icon className="size-4" icon={InformationCircleIcon} />
+      </Button>
+    </PopoverTrigger>
+    <PopoverContent align="end" className="w-80 p-3">
+      <dl className="flex flex-col">
+        <DetailRow label="Thread">
+          <span className="font-mono text-xs">{thread.key}</span>
+          <span className="text-fg-3 ml-auto text-xs">
+            Opened {thread.opened}
+          </span>
+        </DetailRow>
+        <DetailRow label="Priority">
+          <span className="-ml-2">
+            <PriorityControl priority={thread.priority} threadId={threadId} />
+          </span>
+        </DetailRow>
+        {threadId ? (
+          <DetailRow label="Assignee">
+            <span className="-ml-1.5">
+              <AssigneePicker threadId={threadId} />
+            </span>
+          </DetailRow>
+        ) : null}
+        {thread.source.icon === "manual" ? null : (
+          <DetailRow label="Source">
+            <SourceBadge source={thread.source} />
+          </DetailRow>
+        )}
+      </dl>
+      <div className="border-divider mt-2 border-t pt-3">
+        <ThreadCost budget={thread.budget} participants={participants} />
+      </div>
+    </PopoverContent>
+  </Popover>
+);
+
 interface ThreadHeaderProps {
   onOpenPanel: () => void;
   onSetStatus: (status: ThreadStatus) => void;
@@ -388,6 +450,10 @@ interface ThreadHeaderProps {
   threadId?: Id<"threads">;
 }
 
+/**
+ * Title, status, repository and who is in the thread; the rest is one click
+ * away in the details. The key is in the breadcrumb above.
+ */
 export const ThreadHeader = ({
   thread,
   participants,
@@ -417,25 +483,22 @@ export const ThreadHeader = ({
     />
   );
   return (
-    <header className="max-nav:px-4 max-nav:pt-4 flex shrink-0 flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-fg-3 mb-1 font-mono text-[11px]">{thread.key}</p>
-          <h1 className="text-xl leading-[1.3] font-semibold tracking-[-0.018em] text-balance">
-            {thread.title}
-          </h1>
-        </div>
-        <Button
-          className="wide:hidden shrink-0"
-          onClick={onOpenPanel}
-          size="sm"
-          variant="secondary"
+    <header className="max-nav:px-4 flex shrink-0 flex-col gap-1 border-b px-6 pt-3 pb-2 max-sm:pt-2 max-sm:pb-1.5">
+      <div className="flex items-center gap-2">
+        <h1
+          className="min-w-0 flex-1 truncate text-lg leading-[1.3] font-semibold tracking-[-0.014em] max-sm:text-base"
+          title={thread.title}
         >
-          <Icon icon={BotIcon} />
-          Agents
-        </Button>
+          {thread.title}
+        </h1>
+        <ParticipantStack onOpen={onOpenPanel} participants={participants} />
+        <ThreadDetails
+          participants={participants}
+          thread={thread}
+          threadId={threadId}
+        />
       </div>
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
+      <div className="-ml-2 flex min-w-0 items-center gap-x-2">
         {schedulable ? (
           <ScheduledStartControl
             at={scheduledAt}
@@ -453,20 +516,13 @@ export const ThreadHeader = ({
             )}
           </>
         )}
-        <PriorityControl priority={thread.priority} threadId={threadId} />
-        {threadId ? <AssigneePicker threadId={threadId} /> : null}
-        <SourceBadge source={thread.source} />
-        <span className="text-fg-2 flex items-center gap-1.5 text-xs">
+        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
           <IntegrationIcon name="github" size={12} />
-          <span className="font-mono text-[11px]">{thread.repo}</span>
+          <span className="truncate font-mono text-[11px]">{thread.repo}</span>
         </span>
-        <ThreadCost budget={thread.budget} participants={participants} />
-        <span className="text-fg-3 text-xs max-sm:hidden">
-          Opened {thread.opened}
-        </span>
-        <span className="ml-auto">
-          <ParticipantStack onOpen={onOpenPanel} participants={participants} />
-        </span>
+        {costNeedsLook(thread.budget) ? (
+          <CostWarning budget={thread.budget} />
+        ) : null}
       </div>
     </header>
   );

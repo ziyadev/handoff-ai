@@ -254,6 +254,19 @@ export const createLiveReporter = (options: {
   };
 };
 
+/**
+ * Runs async writes one after another, in call order. A failed write
+ * rejects for its own caller only.
+ */
+export const createSerial = () => {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(write: () => Promise<T>): Promise<T> => {
+    const next = last.then(write, write);
+    last = next.catch(() => undefined);
+    return next;
+  };
+};
+
 /** No model step for this long: the live line says so. */
 export const LIVE_IDLE_MS = 60_000;
 export const LIVE_IDLE_LABEL = "Waiting on the model…";

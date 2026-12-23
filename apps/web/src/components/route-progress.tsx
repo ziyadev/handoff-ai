@@ -14,7 +14,7 @@ export const RouteProgress = () => {
       aria-hidden="true"
       className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden opacity-100 transition-opacity delay-150 duration-150 starting:opacity-0"
     >
-      <div className="bg-primary ease-out-quint h-full origin-left scale-x-90 transition-transform delay-150 duration-[6s] motion-reduce:transition-none starting:scale-x-0" />
+      <div className="bg-brand ease-out-quint h-full origin-left scale-x-90 transition-transform delay-150 duration-[6s] motion-reduce:transition-none starting:scale-x-0" />
     </div>
   );
 };

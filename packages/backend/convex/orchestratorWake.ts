@@ -42,7 +42,8 @@ import { lastTypedAt } from "./threadPresence";
 // HUMAN_WAKE_DEBOUNCE_MS after the latest one (a burst is read in one turn),
 // longer while someone in the thread is typing (threadPresence.ts), but never
 // past HOLD_MAX_MS after the first held message. A held orchestrator is not
-// running (no watchdog); `releaseHold` checks again when the hold is due. Any
+// running (no watchdog); `orchestratorRuntime.heldTurn` checks again when the
+// hold is due and plays the turn itself (`releaseHold` if it died). Any
 // other event starts the turn at once, with the held messages in it.
 //
 // Only a turn someone expects an answer to (orchestratorLive.ts
@@ -68,14 +69,26 @@ const WAITING_ON = "Waiting on ";
 const IDLE_STATE: OrchestratorState = { running: false, pendingWakes: 0 };
 /** Event kinds that wait for a pause in the conversation. */
 const HELD_KINDS: ReadonlySet<string> = new Set(["human-message"]);
-/** Quiet time after the latest human message before the turn starts. */
-export const HUMAN_WAKE_DEBOUNCE_MS = 400;
+/**
+ * Quiet time after the latest human message before the turn starts. Short:
+ * someone waits for the answer, a longer thought is covered by the typing
+ * hold, and a message sent mid-turn is read by the next one.
+ */
+export const HUMAN_WAKE_DEBOUNCE_MS = 150;
 /**
  * A typing report holds the turn for this long. Composers report every 2 s
  * while keys are pressed (shorter than the 5 s others see "typing" for, so
  * one stray key doesn't use up the whole hold).
  */
 export const HOLD_TYPING_MS = 3000;
+/**
+ * How long before a hold is due its action starts (orchestratorRuntime.heldTurn):
+ * about what starting one and reading the thread takes, so a turn begins the
+ * moment the hold ends instead of a second later.
+ */
+export const HOLD_WARM_MS = 600;
+/** `releaseHold` steps in this long after a hold was due, if that action died. */
+export const HOLD_GRACE_MS = 2000;
 /** Longest hold after the first held message, typing or not. */
 export const HOLD_MAX_MS = 5000;
 /** Event kinds that start a lead turn on a thread parked in Backlog. */
@@ -514,7 +527,9 @@ const clearStall = async (ctx: MutationCtx, thread: Doc<"threads">) => {
 const startTurn = async (
   ctx: MutationCtx,
   owner: TurnOwner,
-  pendingWakes: number
+  pendingWakes: number,
+  /** The caller, an action already running, plays the turn itself. */
+  inline = false
 ) => {
   const now = Date.now();
   const turnSeq = (owner.state.turnSeq ?? 0) + 1;
@@ -535,7 +550,9 @@ const startTurn = async (
     turnSeq,
     ...(agentKey ? { agentKey } : {}),
   };
-  await ctx.scheduler.runAfter(0, internal.orchestratorRuntime.turn, args);
+  if (!inline) {
+    await ctx.scheduler.runAfter(0, internal.orchestratorRuntime.turn, args);
+  }
   await ctx.scheduler.runAfter(
     STALE_TURN_MS,
     internal.orchestratorWake.recover,
@@ -622,14 +639,16 @@ const holdForLimit = async (
 /**
  * Starts a turn for the queued events, unless they are all held human
  * messages whose hold isn't over: then the orchestrator stays (or goes) idle
- * and `releaseHold` checks again at `heldUntil`. "idle" = nothing queued
- * (the caller writes the idle state).
+ * and `orchestratorRuntime.heldTurn` checks again at `heldUntil`, with
+ * `releaseHold` behind it. "idle" = nothing queued (the caller writes the
+ * idle state).
  */
 const startOrHold = async (
   ctx: MutationCtx,
   owner: TurnOwner,
   state: OrchestratorState,
-  now: number
+  now: number,
+  inline = false
 ): Promise<"held" | "idle" | "started"> => {
   const agentKey = ownerKey(owner);
   const pending = await pendingEventsQuery(
@@ -674,7 +693,7 @@ const startOrHold = async (
       });
       return "held";
     }
-    await startTurn(ctx, { ...owner, state }, pending.length);
+    await startTurn(ctx, { ...owner, state }, pending.length, inline);
     return "started";
   }
   const heldSeq = (state.heldSeq ?? 0) + 1;
@@ -686,10 +705,21 @@ const startOrHold = async (
     heldUntil: checkAt,
     heldSeq,
   });
+  const hold = {
+    threadId: owner.thread._id,
+    heldSeq,
+    ...(agentKey ? { agentKey } : {}),
+  };
+  const wait = Math.max(0, checkAt - now);
   await ctx.scheduler.runAfter(
-    Math.max(0, checkAt - now),
+    Math.max(0, wait - HOLD_WARM_MS),
+    internal.orchestratorRuntime.heldTurn,
+    { ...hold, dueAt: checkAt }
+  );
+  await ctx.scheduler.runAfter(
+    wait + HOLD_GRACE_MS,
     internal.orchestratorWake.releaseHold,
-    { threadId: owner.thread._id, heldSeq, ...(agentKey ? { agentKey } : {}) }
+    hold
   );
   return "held";
 };
@@ -1301,36 +1331,49 @@ export const waitTimeout = internalMutation({
 });
 
 /**
- * A held wake is due (orchestratorWake `startOrHold`): starts the turn, or
- * holds again while someone types. A check that isn't the latest (`heldSeq`),
- * or runs while a turn is already running, does nothing.
+ * A held wake is due (`startOrHold`): starts the turn, or holds again while
+ * someone types. A check that isn't the latest (`heldSeq`), or runs while a
+ * turn is already running, does nothing. Returns the started turn's
+ * `turnSeq`; with `inline` the caller plays it.
  */
+export const endHold = async (
+  ctx: MutationCtx,
+  hold: { agentKey?: string; heldSeq: number; threadId: Id<"threads"> },
+  { inline }: { inline: boolean }
+): Promise<number | null> => {
+  const owner = await loadOwner(ctx, hold.threadId, hold.agentKey);
+  if (
+    !owner ||
+    owner.state.running ||
+    owner.state.heldSeq !== hold.heldSeq ||
+    owner.state.heldSince === undefined
+  ) {
+    return null;
+  }
+  const next = await startOrHold(ctx, owner, owner.state, Date.now(), inline);
+  if (next === "idle") {
+    // The held events were dropped (e.g. the specialist was recalled).
+    await writeState(ctx, owner, {
+      ...unheld(owner.state),
+      running: false,
+      pendingWakes: 0,
+    });
+  }
+  return next === "started" ? (owner.state.turnSeq ?? 0) + 1 : null;
+};
+
+export const holdValidator = {
+  threadId: v.id("threads"),
+  heldSeq: v.number(),
+  agentKey: v.optional(v.string()),
+};
+
+/** `endHold` for a hold whose action died, or a limiter's retry time. */
 export const releaseHold = internalMutation({
-  args: {
-    threadId: v.id("threads"),
-    heldSeq: v.number(),
-    agentKey: v.optional(v.string()),
-  },
+  args: holdValidator,
   returns: v.null(),
-  handler: async (ctx, { threadId, heldSeq, agentKey }) => {
-    const owner = await loadOwner(ctx, threadId, agentKey);
-    if (
-      !owner ||
-      owner.state.running ||
-      owner.state.heldSeq !== heldSeq ||
-      owner.state.heldSince === undefined
-    ) {
-      return null;
-    }
-    const next = await startOrHold(ctx, owner, owner.state, Date.now());
-    if (next === "idle") {
-      // The held events were dropped (e.g. the specialist was recalled).
-      await writeState(ctx, owner, {
-        ...unheld(owner.state),
-        running: false,
-        pendingWakes: 0,
-      });
-    }
+  handler: async (ctx, hold) => {
+    await endHold(ctx, hold, { inline: false });
     return null;
   },
 });

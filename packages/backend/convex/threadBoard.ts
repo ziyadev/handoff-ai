@@ -5,7 +5,8 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { threadIsLive } from "./agentActivity";
 import { harnessIdValidator } from "./harnessProtocol";
-import { roleColorValidator, roleIconValidator } from "./roleLook";
+import { agentMarkValidator } from "./marks/stored";
+import { roleIconValidator } from "./roleLook";
 import { orchestratorIconValidator } from "./teamModel";
 import { threadReader } from "./threadAccess";
 import type { StoredPriority, ThreadStatus } from "./threadModel";
@@ -53,8 +54,8 @@ const boardAgentValidator = v.object({
   /** Workers: their role, with its avatar look (unset = the web derives it). */
   roleId: v.optional(v.id("agentRoles")),
   roleSlug: v.optional(v.string()),
+  roleMark: v.optional(agentMarkValidator),
   roleIcon: v.optional(roleIconValidator),
-  roleColor: v.optional(roleColorValidator),
 });
 
 const boardLeadValidator = v.object({
@@ -334,8 +335,8 @@ export const column = query({
               orchestratorId: agent.orchestratorId,
               roleId: agent.roleId,
               roleSlug: role?.slug,
+              roleMark: role?.mark,
               roleIcon: role?.icon,
-              roleColor: role?.color,
             };
           })
         );

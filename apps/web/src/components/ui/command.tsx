@@ -35,12 +35,15 @@ function CommandDialog({
   description = "Search for a command to run…",
   children,
   className,
+  filter,
   showCloseButton = false,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string;
   description?: string;
   className?: string;
+  /** Scores an entry against what is typed (cmdk's own scoring by default). */
+  filter?: React.ComponentProps<typeof CommandPrimitive>["filter"];
   showCloseButton?: boolean;
 }) {
   return (
@@ -56,7 +59,7 @@ function CommandDialog({
         )}
         showCloseButton={showCloseButton}
       >
-        <Command>{children}</Command>
+        <Command filter={filter}>{children}</Command>
       </DialogContent>
     </Dialog>
   );

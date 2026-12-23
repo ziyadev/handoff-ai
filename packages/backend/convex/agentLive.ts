@@ -21,6 +21,31 @@ const liveRow = async (
     )
     .first();
 
+/**
+ * Updates an agent's existing live row and reads nothing else, so progress
+ * written many times a turn never conflicts with the thread's other writes.
+ * False when there is no row yet (the caller creates it).
+ */
+export const patchAgentLive = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  agentKey: string,
+  change: { draft: string } | { live: Live }
+): Promise<boolean> => {
+  const row = await liveRow(ctx, threadId, agentKey);
+  if (!row) {
+    return false;
+  }
+  if ("live" in change) {
+    await ctx.db.patch("agentLive", row._id, { live: change.live });
+  } else if ((row.draft ?? "") !== change.draft) {
+    await ctx.db.patch("agentLive", row._id, {
+      draft: change.draft || undefined,
+    });
+  }
+  return true;
+};
+
 /** Sets (upserts) one orchestrator agent's live step. */
 export const writeAgentLive = async (
   ctx: MutationCtx,

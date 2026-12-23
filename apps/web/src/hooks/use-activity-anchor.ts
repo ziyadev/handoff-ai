@@ -1,5 +1,6 @@
 import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { entryNode } from "#/lib/timeline-dom.ts";
 
 // Inbox deep links open a thread at `#activity-<id>`. The timeline renders
 // later (live query), so wait for `[data-activity-id]` to appear, then scroll
@@ -31,14 +32,14 @@ export const useActivityAnchor = () => {
     if (!hash.startsWith(PREFIX)) {
       return;
     }
-    const selector = `[data-activity-id="${CSS.escape(hash.slice(PREFIX.length))}"]`;
-    const found = document.querySelector<HTMLElement>(selector);
+    const id = hash.slice(PREFIX.length);
+    const found = entryNode(document, id);
     if (found) {
       reveal(found);
       return;
     }
     const observer = new MutationObserver(() => {
-      const node = document.querySelector<HTMLElement>(selector);
+      const node = entryNode(document, id);
       if (node) {
         observer.disconnect();
         reveal(node);

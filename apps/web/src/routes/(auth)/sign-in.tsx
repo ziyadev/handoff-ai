@@ -77,7 +77,7 @@ function SignInPage() {
         <>
           New to Handoff?{" "}
           <Link
-            className="text-primary font-medium underline-offset-3 hover:underline"
+            className="text-brand font-medium underline-offset-3 hover:underline"
             search={{ redirect: search.redirect }}
             to="/sign-up"
           >

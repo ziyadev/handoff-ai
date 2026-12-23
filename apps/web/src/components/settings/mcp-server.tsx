@@ -182,7 +182,7 @@ export const McpTokenPicker = ({
             Create a token to fill it in, or paste one you saved.{" "}
             {activeTokensLabel(active)}{" "}
             <Link
-              className="text-primary underline-offset-3 hover:underline"
+              className="text-brand underline-offset-3 hover:underline"
               to="/settings/api-tokens"
             >
               Manage tokens

@@ -37,6 +37,29 @@ export const threadReader = async (
   };
 };
 
+/**
+ * Whether the thread is in the actor's workspace, read from its first entry
+ * rather than the thread itself. The thread row changes several times a turn
+ * (status, cost, the orchestrator's state) and every query that has read it
+ * runs again each time; the first entry never changes. For queries that need
+ * nothing else from the thread.
+ */
+export const ownsThread = async (
+  ctx: QueryCtx,
+  actor: ThreadActor | null,
+  threadId: Id<"threads">
+): Promise<boolean> => {
+  if (!actor) {
+    return false;
+  }
+  const first = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
+    .first();
+  const row = first ?? (await ctx.db.get("threads", threadId));
+  return row?.organizationId === actor.organizationId;
+};
+
 const enforce = async (
   ctx: MutationCtx,
   name: LimitName,

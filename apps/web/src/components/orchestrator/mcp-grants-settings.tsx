@@ -115,7 +115,7 @@ const ToolRow = ({
           <p className="text-fg-3 text-xs">
             Disabled for the workspace on the{" "}
             <Link
-              className="text-primary underline-offset-3 hover:underline"
+              className="text-brand underline-offset-3 hover:underline"
               search={{ mcp: integrationId }}
               to="/settings/connections"
             >
@@ -570,7 +570,7 @@ export const McpGrantsSettings = ({
       <p className="text-fg-2 rounded-xl border px-3.5 py-3 text-sm">
         No workspace MCPs yet.{" "}
         <Link
-          className="text-primary underline-offset-3 hover:underline"
+          className="text-brand underline-offset-3 hover:underline"
           hash="tools"
           to="/settings/connections"
         >

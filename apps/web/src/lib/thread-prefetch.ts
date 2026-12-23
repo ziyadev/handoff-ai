@@ -8,6 +8,7 @@ import type { ThreadId } from "#/lib/threads.ts";
 import {
   orchestratorModelsQuery,
   threadByKeyQuery,
+  threadCardsQuery,
   threadLinksQuery,
   threadListQuery,
   threadLiveQuery,
@@ -46,6 +47,7 @@ export const prefetchThread = (
     if (!hover) {
       prefetchOnClient(
         queryClient,
+        threadCardsQuery(threadId),
         threadLinksQuery(threadId),
         threadLiveQuery(threadId),
         threadSessionsQuery(threadId),

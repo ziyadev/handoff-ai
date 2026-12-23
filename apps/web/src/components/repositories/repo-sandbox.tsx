@@ -62,7 +62,7 @@ const stateSummary: Record<RepoSetup["state"], string> = {
 
 const CommitLink = ({ repo, sha }: { repo: Repository; sha: string }) => (
   <a
-    className="text-primary font-mono text-xs underline-offset-3 hover:underline"
+    className="text-brand font-mono text-xs underline-offset-3 hover:underline"
     href={`${repo.htmlUrl}/commit/${sha}`}
     rel="noopener noreferrer"
     target="_blank"

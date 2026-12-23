@@ -1,112 +1,89 @@
-import { ROLE_LIFT, roleHue } from "#/components/agent-roles/role-hue.ts";
-import type { AvatarSize } from "#/components/avatars/avatar-tile.tsx";
-import {
-  AvatarBadgeFrame,
-  avatarGeometry,
-  avatarPx,
-} from "#/components/avatars/avatar-tile.tsx";
-import type { BotState } from "#/components/avatars/bot-face.tsx";
-import { BotFace } from "#/components/avatars/bot-face.tsx";
+import { useQuery } from "@tanstack/react-query";
+import type { MarkState } from "#/components/avatars/agent-mark.tsx";
+import { AgentMark } from "#/components/avatars/agent-mark.tsx";
+import type { AvatarSize } from "#/components/avatars/avatar-size.ts";
+import { avatarPx } from "#/components/avatars/avatar-size.ts";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
-import type { RoleColor } from "#/lib/role-look.ts";
+import type { StoredMark } from "#/lib/agent-marks.ts";
+import { markSpecFor, specialistIcon } from "#/lib/agent-marks.ts";
+import { orchestratorsQuery } from "#/lib/team.ts";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
-export type SpecialistFace = Exclude<OrchestratorIcon, "logo">;
-
-/** Specialists store only an icon; it picks the face and its colour. */
-const SPECIALIST_COLOR: Record<SpecialistFace, RoleColor> = {
-  shield: "green",
-  rocket: "rose",
-  flask: "violet",
-  radar: "blue",
-  wrench: "orange",
-  database: "amber",
-};
-
-/** `logo` is the lead's icon; on a specialist it falls back to the shield. */
-const specialistFace = (icon: OrchestratorIcon | undefined): SpecialistFace =>
-  icon === undefined || icon === "logo" ? "shield" : icon;
-
-interface OrchestratorAvatarProps {
+interface SpecialistAvatarProps {
   className?: string;
-  /** Show the tiny lead face that tags a specialist as part of Handoff's team. */
-  corner?: boolean;
+  /** The icon stored before marks existed. */
   icon?: OrchestratorIcon;
-  isLead?: boolean;
+  /** The specialist's stored mark, when the caller has its row. */
+  mark?: StoredMark;
+  name?: string;
   /** Edge: a named size or px. */
   size?: AvatarSize;
-  state?: BotState;
+  state?: MarkState;
 }
 
-/**
- * An orchestrator's face: the lead's own artwork, or a specialist's
- * silhouette and colour with an optional corner chip (the lead in miniature)
- * that says "on Handoff's team". Agent roles wear the same family of faces
- * with a harness badge (`RoleAvatar`).
- */
-export const OrchestratorAvatar = ({
+interface OrchestratorAvatarProps extends SpecialistAvatarProps {
+  isLead?: boolean;
+  /** Looks the stored mark up, for callers that only know who it is. */
+  slug?: string;
+}
+
+const DEFAULT_SIZE = 22;
+
+const SpecialistAvatar = ({
   className,
-  corner = false,
   icon,
-  isLead = false,
-  size: sizeProp = 22,
+  mark,
+  name,
+  size = DEFAULT_SIZE,
   state,
-}: OrchestratorAvatarProps) => {
-  const size = avatarPx(sizeProp);
-  if (isLead) {
-    return <LeadAvatar className={className} size={size} state={state} />;
-  }
-  const face = specialistFace(icon);
+}: SpecialistAvatarProps) => (
+  <AgentMark
+    className={className}
+    size={avatarPx(size)}
+    spec={markSpecFor({ icon: specialistIcon(icon), mark, name })}
+    state={state}
+  />
+);
+
+const SpecialistBySlug = ({
+  slug,
+  ...props
+}: SpecialistAvatarProps & { slug: string }) => {
+  const { data } = useQuery(orchestratorsQuery);
+  const row = data?.find(
+    (item) => item.slug === slug || item.name === props.name
+  );
   return (
-    <AvatarBadgeFrame
-      badge={
-        corner ? <LeadAvatar size={avatarGeometry(size).badge} /> : undefined
-      }
-      badgeClassName="bg-background rounded-full"
-      className={className}
-      size={size}
-    >
-      <BotFace
-        accent={roleHue[SPECIALIST_COLOR[face]]}
-        face={face}
-        lift={ROLE_LIFT[SPECIALIST_COLOR[face]]}
-        size={size}
-        state={state}
-      />
-    </AvatarBadgeFrame>
+    <SpecialistAvatar
+      {...props}
+      icon={row?.icon ?? props.icon}
+      mark={row?.mark}
+      name={row?.name ?? props.name}
+    />
   );
 };
 
-interface FaceMarkProps {
-  className?: string;
-}
-
-const MARK_SIZE = 16;
-const ShieldMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="shield" size={MARK_SIZE} />
-);
-const RocketMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="rocket" size={MARK_SIZE} />
-);
-const FlaskMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="flask" size={MARK_SIZE} />
-);
-const RadarMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="radar" size={MARK_SIZE} />
-);
-const WrenchMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="wrench" size={MARK_SIZE} />
-);
-const DatabaseMark = ({ className }: FaceMarkProps) => (
-  <OrchestratorAvatar className={className} icon="database" size={MARK_SIZE} />
-);
-
-/** Each specialist's face as a component, for icon slots (command palette). */
-export const orchestratorIconMap = {
-  shield: ShieldMark,
-  rocket: RocketMark,
-  flask: FlaskMark,
-  radar: RadarMark,
-  wrench: WrenchMark,
-  database: DatabaseMark,
-} satisfies Record<SpecialistFace, unknown>;
+/**
+ * An orchestrator's mark: the lead's own, or a specialist's. Agent roles wear
+ * the same kind of marks (`RoleAvatar`).
+ */
+export const OrchestratorAvatar = ({
+  isLead = false,
+  slug,
+  ...props
+}: OrchestratorAvatarProps) => {
+  if (isLead) {
+    return (
+      <LeadAvatar
+        className={props.className}
+        size={props.size}
+        state={props.state}
+      />
+    );
+  }
+  return slug && !props.mark ? (
+    <SpecialistBySlug {...props} slug={slug} />
+  ) : (
+    <SpecialistAvatar {...props} />
+  );
+};

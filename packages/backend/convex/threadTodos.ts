@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, query } from "./_generated/server";
-import { threadReader } from "./threadAccess";
+import { ownsThread, threadReader } from "./threadAccess";
 import { insertActivity } from "./threadCore";
 import type { PlanCounts, ThreadStatus } from "./threadModel";
 import { threadError } from "./threadModel";
@@ -126,11 +126,7 @@ export const list = query({
   returns: v.array(threadTodoValidator),
   handler: async (ctx, { threadId }) => {
     const actor = await threadReader(ctx);
-    if (!actor) {
-      return [];
-    }
-    const thread = await ctx.db.get("threads", threadId);
-    if (thread?.organizationId !== actor.organizationId) {
+    if (!(await ownsThread(ctx, actor, threadId))) {
       return [];
     }
     const rows = await listTodoRows(ctx, threadId);

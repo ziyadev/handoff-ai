@@ -5,6 +5,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { containerSizeValidator } from "./containerSizes";
 import { liveHarnessIdValidator } from "./harnessProtocol";
+import type { StoredMark } from "./marks/stored";
+import { agentMarkValidator, markProblem } from "./marks/stored";
 import { mcpGrantValidator } from "./mcpGrants";
 import { slugify } from "./permissions";
 import { roleColorValidator, roleIconValidator } from "./roleLook";
@@ -126,7 +128,10 @@ const auditFields = {
 /** Editable orchestrator fields (everything `update` can patch). */
 export const orchestratorEditableFields = {
   name: v.string(),
+  /** Before marks. Still read: it picks the mark when `mark` is unset. */
   icon: orchestratorIconValidator,
+  /** Avatar (marks/stored.ts). Unset: the web picks one. Never on the lead. */
+  mark: v.optional(agentMarkValidator),
   charter: v.string(),
   scope: v.array(v.string()),
   /**
@@ -174,7 +179,9 @@ export const agentRoleEditableFields = {
   permission: rolePermissionValidator,
   approvals: v.array(approvalGateValidator),
   budgetPerSessionUsd: v.number(),
-  /** Avatar icon and colour (roleLook.ts). Unset: the web derives them. */
+  /** Avatar (marks/stored.ts). Unset: the web picks one from the name. */
+  mark: v.optional(agentMarkValidator),
+  /** The avatar before marks (roleLook.ts). Kept readable, no longer edited. */
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
   /** Container size of its sessions (containerSizes.ts). Absent: `basic`. */
@@ -219,6 +226,7 @@ const nullable = <T extends Parameters<typeof v.optional>[0]>(validator: T) =>
 export const orchestratorPatchValidator = v.object({
   name: v.optional(v.string()),
   icon: v.optional(orchestratorIconValidator),
+  mark: v.optional(agentMarkValidator),
   charter: v.optional(v.string()),
   scope: v.optional(v.array(v.string())),
   defaultPermissionMode: v.optional(permissionModeValidator),
@@ -256,6 +264,7 @@ export const agentRolePatchValidator = v.object({
   permission: v.optional(rolePermissionValidator),
   approvals: v.optional(v.array(approvalGateValidator)),
   budgetPerSessionUsd: v.optional(v.number()),
+  mark: v.optional(agentMarkValidator),
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
   containerSize: v.optional(containerSizeValidator),
@@ -478,6 +487,15 @@ export const checkLongText = (label: string, value: string) =>
 export const checkModelId = (value: string) =>
   checkText("Model", value, { max: MODEL_ID_MAX, required: true });
 export { checkUsd };
+
+/** An avatar as stored: a custom one passes every drawing rule again here. */
+export const checkMark = (mark: StoredMark): StoredMark => {
+  const problem = markProblem(mark);
+  if (problem) {
+    throw teamError("invalid", problem);
+  }
+  return mark;
+};
 
 export const checkScope = (scope: readonly string[]): string[] => {
   if (scope.length > MAX_SCOPE_ITEMS) {

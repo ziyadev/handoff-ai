@@ -28,6 +28,10 @@ import {
   primaryNav,
 } from "#/components/nav-items.ts";
 import { RouteProgress } from "#/components/route-progress.tsx";
+import {
+  RecentThreadsProvider,
+  useRecentThreads,
+} from "#/components/sidebar/recent-context.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import { ThreadPeekProvider } from "#/components/thread/thread-peek.tsx";
 import {
@@ -92,10 +96,12 @@ const ShellHotkeys = ({
   onOpenShortcuts,
 }: ShellActions) => {
   const { toggleSidebar } = useSidebar();
+  const { step } = useRecentThreads();
   useShellShortcuts({
     onNewThread,
     onOpenPalette,
     onOpenShortcuts,
+    onStepThread: step,
     onToggleSidebar: toggleSidebar,
   });
   return null;
@@ -373,7 +379,7 @@ const MobileTabBar = () => {
   const itemClass =
     "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] text-fg-3 [&>svg]:size-4";
   const dot = (
-    <span className="bg-primary ring-background absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2" />
+    <span className="bg-brand ring-background absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2" />
   );
 
   return (
@@ -482,48 +488,50 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   return (
     <ShortcutHintsProvider visible={showShortcutHints}>
       <ThreadPeekProvider>
-        <SidebarProvider className="h-dvh min-h-0">
-          <ShellHotkeys
-            onNewThread={newThread}
-            onOpenPalette={openPalette}
-            onOpenShortcuts={openShortcuts}
-          />
-          <AppSidebar
-            onNewThread={newThread}
-            onOpenPalette={openPalette}
-            onSignOut={onSignOut}
-            user={user}
-          />
-          <SidebarInset className="min-h-0 min-w-0">
-            <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
-            <ConnectionBar />
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              <RouteProgress />
-              <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
-                {children}
+        <RecentThreadsProvider>
+          <SidebarProvider className="h-dvh min-h-0">
+            <ShellHotkeys
+              onNewThread={newThread}
+              onOpenPalette={openPalette}
+              onOpenShortcuts={openShortcuts}
+            />
+            <AppSidebar
+              onNewThread={newThread}
+              onOpenPalette={openPalette}
+              onSignOut={onSignOut}
+              user={user}
+            />
+            <SidebarInset className="min-h-0 min-w-0">
+              <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+              <ConnectionBar />
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <RouteProgress />
+                <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
+                  {children}
+                </div>
               </div>
-            </div>
-            <MobileTabBar />
-          </SidebarInset>
-          <Suspense>
-            {paletteOpened ? (
-              <CommandPalette
-                onNewThread={newThread}
-                onOpenChange={setPaletteOpen}
-                onOpenShortcuts={openShortcuts}
-                open={paletteOpen}
-              />
-            ) : null}
-          </Suspense>
-          <Suspense>
-            {shortcutsOpened ? (
-              <KeyboardShortcutsDialog
-                onOpenChange={setShortcutsOpen}
-                open={shortcutsOpen}
-              />
-            ) : null}
-          </Suspense>
-        </SidebarProvider>
+              <MobileTabBar />
+            </SidebarInset>
+            <Suspense>
+              {paletteOpened ? (
+                <CommandPalette
+                  onNewThread={newThread}
+                  onOpenChange={setPaletteOpen}
+                  onOpenShortcuts={openShortcuts}
+                  open={paletteOpen}
+                />
+              ) : null}
+            </Suspense>
+            <Suspense>
+              {shortcutsOpened ? (
+                <KeyboardShortcutsDialog
+                  onOpenChange={setShortcutsOpen}
+                  open={shortcutsOpen}
+                />
+              ) : null}
+            </Suspense>
+          </SidebarProvider>
+        </RecentThreadsProvider>
       </ThreadPeekProvider>
     </ShortcutHintsProvider>
   );

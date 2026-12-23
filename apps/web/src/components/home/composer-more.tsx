@@ -46,6 +46,8 @@ const orchestratorGroups = (
       <OrchestratorAvatar
         icon={item.icon}
         isLead={item.isLead}
+        mark={item.mark}
+        name={item.name}
         size={AVATAR_SIZE}
       />
     ),

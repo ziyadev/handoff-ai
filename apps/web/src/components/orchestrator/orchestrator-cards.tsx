@@ -49,7 +49,7 @@ export const LeadCard = ({
     >
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex min-w-0 flex-1 basis-[300px] items-center gap-3">
-          <OrchestratorAvatar icon={lead.icon} isLead size={36} />
+          <OrchestratorAvatar isLead size={36} />
           <div className="min-w-0">
             <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
               {lead.name}
@@ -81,6 +81,8 @@ export const LeadCard = ({
                   <OrchestratorAvatar
                     icon={item.icon}
                     isLead={item.isLead}
+                    mark={item.mark}
+                    name={item.name}
                     size={16}
                   />
                   {item.name}
@@ -145,9 +147,10 @@ export const SpecialistCard = ({
     <div className="flex items-start gap-3">
       <OrchestratorAvatar
         className={cn(orchestrator.status === "paused" && "opacity-60")}
-        corner
         icon={orchestrator.icon}
         isLead={false}
+        mark={orchestrator.mark}
+        name={orchestrator.name}
         size={36}
       />
       <div className="min-w-0 flex-1">

@@ -1,6 +1,9 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
+import { CopyButton } from "#/components/thread/copy-button.tsx";
 import { MessageBody } from "#/components/thread/thread-parts.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 
 // A small, safe Markdown renderer for agent messages. It builds React
 // elements only (never HTML strings), so text can't inject markup, and links
@@ -249,13 +252,13 @@ const parseBlocks = (source: string): MarkdownBlock[] => {
 const CODE_CLASS =
   "bg-surface-2 rounded-sm px-1 font-mono text-[0.92em] tracking-[-0.01em]";
 
-const LINK_CLASS = "text-primary underline-offset-3 hover:underline";
+const LINK_CLASS = "text-brand underline-offset-3 hover:underline";
 
 /**
  * Inline Markdown (`code`, **bold**, *italic*, [links](…), bare URLs) with
  * @mentions, for one-line text such as card summaries.
  */
-export const InlineMarkdown = ({ text }: { text: string }) => {
+export const InlineMarkdown = memo(({ text }: { text: string }) => {
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
@@ -317,7 +320,8 @@ export const InlineMarkdown = ({ text }: { text: string }) => {
     nodes.push(<MessageBody body={text.slice(last)} key={last} />);
   }
   return <>{nodes}</>;
-};
+});
+InlineMarkdown.displayName = "InlineMarkdown";
 
 const ALIGN_CLASS: Record<TableAlign, string> = {
   left: "text-left",
@@ -372,16 +376,78 @@ const Table = ({
   </div>
 );
 
+const CODE_BLOCK =
+  "bg-sunken overflow-x-auto border px-3 font-mono text-xs leading-[1.6] whitespace-pre";
+/** Longer code can be folded down to its first FOLDED_LINES. */
+const FOLDABLE_LINES = 24;
+const FOLDED_LINES = 12;
+
+const lineBreakAt = (text: string, lines: number) => {
+  let at = -1;
+  for (let line = 0; line < lines; line += 1) {
+    at = text.indexOf("\n", at + 1);
+    if (at === -1) {
+      return -1;
+    }
+  }
+  return at;
+};
+
+/** Fenced code. Long code shows in full and can be folded away. */
+const CodeBlock = ({ text }: { text: string }) => {
+  const [open, setOpen] = useState(true);
+  const toggle = useCallback(() => setOpen((current) => !current), []);
+  if (lineBreakAt(text, FOLDABLE_LINES) === -1) {
+    return (
+      <div className="group/copy relative">
+        <pre
+          className={cn(
+            CODE_BLOCK,
+            "rounded-lg py-2 [@media(hover:none)]:pr-10"
+          )}
+        >
+          {text}
+        </pre>
+        <CopyButton
+          className="absolute top-1.5 right-1.5"
+          label="Copy code"
+          text={text}
+        />
+      </div>
+    );
+  }
+  const cut = lineBreakAt(text, FOLDED_LINES);
+  return (
+    <div className="group/copy bg-sunken relative overflow-hidden rounded-lg border">
+      <CopyButton
+        className="absolute top-1.5 right-1.5"
+        label="Copy code"
+        text={text}
+      />
+      <pre className={cn(CODE_BLOCK, "border-0 pt-2")}>
+        {text.slice(0, cut)}
+      </pre>
+      <Collapse open={open}>
+        <pre className={cn(CODE_BLOCK, "border-0")}>{text.slice(cut + 1)}</pre>
+      </Collapse>
+      <button
+        aria-expanded={open}
+        className="text-fg-3 hover:text-foreground border-divider mt-1.5 flex h-7 w-full items-center border-t px-3 text-xs transition-colors outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)]"
+        onClick={toggle}
+        type="button"
+      >
+        {open ? "Show less" : "Show all"}
+      </button>
+    </div>
+  );
+};
+
 const Block = ({ block }: { block: MarkdownBlock }) => {
   if (block.type === "table") {
     return <Table block={block} />;
   }
   if (block.type === "code") {
-    return (
-      <pre className="bg-sunken overflow-x-auto rounded-lg border px-3 py-2 font-mono text-xs leading-[1.6] whitespace-pre">
-        {block.text}
-      </pre>
-    );
+    return <CodeBlock text={block.text} />;
   }
   if (block.type === "heading") {
     return (
@@ -423,17 +489,17 @@ const Block = ({ block }: { block: MarkdownBlock }) => {
 };
 
 /** Renders Markdown text as safe React elements. Block-level: place in a div. */
-export const Markdown = ({
-  className,
-  text,
-}: {
-  className?: string;
-  text: string;
-}) => (
-  <div className={cn("flex flex-col gap-1.5", className)}>
-    {parseBlocks(text).map((block, index) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: blocks of a static string never reorder
-      <Block block={block} key={index} />
-    ))}
-  </div>
+export const Markdown = memo(
+  ({ className, text }: { className?: string; text: string }) => {
+    const blocks = useMemo(() => parseBlocks(text), [text]);
+    return (
+      <div className={cn("flex flex-col gap-1.5", className)}>
+        {blocks.map((block, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: blocks of a static string never reorder
+          <Block block={block} key={index} />
+        ))}
+      </div>
+    );
+  }
 );
+Markdown.displayName = "Markdown";

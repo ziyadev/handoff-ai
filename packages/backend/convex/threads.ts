@@ -30,6 +30,7 @@ import schema from "./schema";
 import { findLead, orchestratorIconValidator } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
+  ownsThread,
   requirePermissionModeSetter,
   requireThread,
   requireThreadWriter,
@@ -466,16 +467,8 @@ export const refs = query({
   },
 });
 
-const readableThread = async (
-  ctx: QueryCtx,
-  threadId: Id<"threads">
-): Promise<Doc<"threads"> | null> => {
-  const actor = await threadReader(ctx);
-  const thread = actor ? await ctx.db.get("threads", threadId) : null;
-  return actor && thread?.organizationId === actor.organizationId
-    ? thread
-    : null;
-};
+const canRead = async (ctx: QueryCtx, threadId: Id<"threads">) =>
+  await ownsThread(ctx, await threadReader(ctx), threadId);
 
 const liveRowValidator = v.object({
   threadId: v.id("threads"),
@@ -493,7 +486,7 @@ export const liveFor = query({
   args: { threadId: v.id("threads") },
   returns: v.array(liveRowValidator),
   handler: async (ctx, { threadId }) => {
-    if (!(await readableThread(ctx, threadId))) {
+    if (!(await canRead(ctx, threadId))) {
       return [];
     }
     const rows = await threadLiveRows(ctx, threadId);
@@ -562,43 +555,160 @@ const timelineRowValidator = v.union(
   reportActivityValidator.extend(activitySystemFields)
 );
 
-/** The thread's timeline, oldest first (latest 500 entries). */
+type ActivityRow = Doc<"threadActivities">;
+
+/** Entries one held timeline returns at most (`timeline` with `from`). */
+const MAX_TIMELINE_HELD = 2000;
+
+const clampLimit = (limit: number) =>
+  Math.min(Math.max(1, Math.floor(limit)), MAX_TIMELINE);
+
+/** Rows as the timeline shows them: a pending ask says if "Always" is offered. */
+const toTimelineRows = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">,
+  rows: readonly ActivityRow[]
+) => {
+  // Only a pending ask can be answered, so most reads skip the lookups.
+  const askable = rows.some(
+    (row) =>
+      row.type === "approval" &&
+      row.state === "pending" &&
+      autoApproveEligible(row.purpose)
+  );
+  const viewer = askable ? await resolveActive(ctx) : null;
+  const manages =
+    viewer?.access !== undefined &&
+    viewer.access !== null &&
+    hasCapability(viewer.permissions, "agent:manage");
+  return await Promise.all(
+    rows.map(async (row) =>
+      row.type === "approval"
+        ? {
+            ...row,
+            canAlways:
+              manages &&
+              row.state === "pending" &&
+              (await alwaysAllowable(ctx, threadId, row.purpose)),
+          }
+        : row
+    )
+  );
+};
+
+/**
+ * The `limit` newest entries before `before` (all of them when unset), oldest
+ * first, plus any that share the oldest one's moment: one write can post
+ * several entries at the same `at`, and a page must never end between them.
+ */
+const newestRows = async (
+  ctx: QueryCtx,
+  threadId: Id<"threads">,
+  limit: number,
+  before = Number.POSITIVE_INFINITY
+): Promise<ActivityRow[]> => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_at", (q) =>
+      q.eq("threadId", threadId).lt("at", before)
+    )
+    .order("desc")
+    .take(limit);
+  const oldest = rows.at(-1);
+  if (!oldest || rows.length < limit) {
+    return rows.reverse();
+  }
+  const sameMoment = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_at", (q) =>
+      q.eq("threadId", threadId).eq("at", oldest.at)
+    )
+    .take(MAX_TIMELINE);
+  const known = new Set(rows.map((row) => row._id));
+  return [
+    ...sameMoment.filter((row) => !known.has(row._id)),
+    ...rows.reverse(),
+  ];
+};
+
+/**
+ * The thread's timeline, oldest first: the latest `limit` entries (500), or
+ * with `from` everything since that moment. The open thread page reads the
+ * latest TIMELINE_PAGE, then holds its start with `from` so entries never
+ * slide out of a growing thread; older ones come from `timelineBefore`.
+ */
 export const timeline = query({
+  args: {
+    threadId: v.id("threads"),
+    limit: v.optional(v.number()),
+    from: v.optional(v.number()),
+  },
+  returns: v.array(timelineRowValidator),
+  handler: async (ctx, { threadId, limit = MAX_TIMELINE, from }) => {
+    if (!(await canRead(ctx, threadId))) {
+      return [];
+    }
+    const rows =
+      from === undefined
+        ? await newestRows(ctx, threadId, clampLimit(limit))
+        : (
+            await ctx.db
+              .query("threadActivities")
+              .withIndex("by_threadId_and_at", (q) =>
+                q.eq("threadId", threadId).gte("at", from)
+              )
+              .order("desc")
+              .take(MAX_TIMELINE_HELD)
+          ).reverse();
+    return await toTimelineRows(ctx, threadId, rows);
+  },
+});
+
+/** The entries right before `before`, oldest first (scrolling up). */
+export const timelineBefore = query({
+  args: { threadId: v.id("threads"), before: v.number(), limit: v.number() },
+  returns: v.array(timelineRowValidator),
+  handler: async (ctx, { threadId, before, limit }) =>
+    (await canRead(ctx, threadId))
+      ? await toTimelineRows(
+          ctx,
+          threadId,
+          await newestRows(ctx, threadId, clampLimit(limit), before)
+        )
+      : [],
+});
+
+/**
+ * What the page needs whether or not its part of the timeline is loaded: the
+ * approvals still waiting on a person and the thread's pull requests, oldest
+ * first.
+ */
+export const timelineCards = query({
   args: { threadId: v.id("threads") },
   returns: v.array(timelineRowValidator),
   handler: async (ctx, { threadId }) => {
-    if (!(await readableThread(ctx, threadId))) {
+    if (!(await canRead(ctx, threadId))) {
       return [];
     }
-    const rows = await ctx.db
-      .query("threadActivities")
-      .withIndex("by_threadId_and_at", (q) => q.eq("threadId", threadId))
-      .order("desc")
-      .take(MAX_TIMELINE);
-    // Only a pending ask can be answered, so most reads skip the lookups.
-    const askable = rows.some(
-      (row) =>
-        row.type === "approval" &&
-        row.state === "pending" &&
-        autoApproveEligible(row.purpose)
+    const ofType = (type: "approval" | "pr") =>
+      ctx.db
+        .query("threadActivities")
+        .withIndex("by_threadId_and_type_and_at", (q) =>
+          q.eq("threadId", threadId).eq("type", type)
+        )
+        .order("desc")
+        .take(MAX_APPROVALS);
+    const [approvals, prs] = await Promise.all([
+      ofType("approval"),
+      ofType("pr"),
+    ]);
+    const pending = approvals.filter(
+      (row) => row.type === "approval" && row.state === "pending"
     );
-    const viewer = askable ? await resolveActive(ctx) : null;
-    const manages =
-      viewer?.access !== undefined &&
-      viewer.access !== null &&
-      hasCapability(viewer.permissions, "agent:manage");
-    return await Promise.all(
-      rows.reverse().map(async (row) =>
-        row.type === "approval"
-          ? {
-              ...row,
-              canAlways:
-                manages &&
-                row.state === "pending" &&
-                (await alwaysAllowable(ctx, threadId, row.purpose)),
-            }
-          : row
-      )
+    return await toTimelineRows(
+      ctx,
+      threadId,
+      [...pending, ...prs].sort((a, b) => a.at - b.at)
     );
   },
 });
@@ -608,9 +718,7 @@ export const links = query({
   args: { threadId: v.id("threads") },
   returns: v.array(schema.doc("threadLinks")),
   handler: async (ctx, { threadId }) =>
-    (await readableThread(ctx, threadId))
-      ? await threadLinks(ctx, threadId)
-      : [],
+    (await canRead(ctx, threadId)) ? await threadLinks(ctx, threadId) : [],
 });
 
 // ---- Writes ------------------------------------------------------------------------------
@@ -952,30 +1060,29 @@ const wakeTargets = (
     }
     targets.set(agentKey, workers);
   };
+  // A specialist that can take the wake, else the lead.
+  const activeSpecialist = (agent: Doc<"threadAgents"> | undefined) =>
+    agent && isSpecialistAgent(agent, thread) && agent.status !== "paused"
+      ? agent.key
+      : undefined;
+  const ownerOf = (worker: Doc<"threadAgents">) =>
+    activeSpecialist(
+      worker.delegatedByKey ? byKey.get(worker.delegatedByKey) : undefined
+    );
   for (const agent of mentioned) {
     if (agent.kind === "worker") {
-      const owner = agent.delegatedByKey
-        ? byKey.get(agent.delegatedByKey)
-        : undefined;
-      const ownerKey =
-        isSpecialistAgent(owner, thread) && owner.status !== "paused"
-          ? owner.key
-          : undefined;
-      add(ownerKey, agent.key);
+      add(ownerOf(agent), agent.key);
     } else if (isSpecialistAgent(agent, thread)) {
       add(agent.key);
     } else {
       add(undefined);
     }
   }
-  // Orchestrators whose request for input this reply answered (request_human).
+  // Agents whose request for input this reply answered (request_human, or a
+  // worker's ask_orchestrator: the orchestrator that owns it passes it on).
   for (const key of askers) {
     const asker = byKey.get(key);
-    add(
-      isSpecialistAgent(asker, thread) && asker.status !== "paused"
-        ? asker.key
-        : undefined
-    );
+    add(asker?.kind === "worker" ? ownerOf(asker) : activeSpecialist(asker));
   }
   const mentionsOnlyHumans = handles.length > 0 && mentioned.length === 0;
   if (targets.size === 0 && !mentionsOnlyHumans) {

@@ -110,7 +110,7 @@ export const IntegrationStatusBadge = ({
     );
   }
   if (status === "coming-soon") {
-    return <Badge variant="violet">Coming soon</Badge>;
+    return <Badge variant="blue">Coming soon</Badge>;
   }
   return null;
 };

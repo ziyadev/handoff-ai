@@ -3,6 +3,7 @@ import {
   createDraftCapture,
   createDraftReporter,
   createLiveReporter,
+  createSerial,
   createTurnClock,
   DRAFT_THROTTLE_MS,
   LIVE_LABEL_MAX,
@@ -473,5 +474,27 @@ describe("draft reply", () => {
     // The pure cut also never lands inside a scheme that is still arriving.
     expect(shownDraft(`${lead} htt`)).toBe(frozen);
     expect(shownDraft(`${lead} https:/`)).toBe(frozen);
+  });
+});
+
+describe("createSerial", () => {
+  test("writes run one at a time in call order, past a failed one", async () => {
+    const order: string[] = [];
+    const gate = Promise.withResolvers<void>();
+    const inTurn = createSerial();
+    const first = inTurn(async () => {
+      await gate.promise;
+      order.push("first");
+      throw new Error("lost");
+    });
+    const second = inTurn(() => {
+      order.push("second");
+      return Promise.resolve(2);
+    });
+    expect(order).toEqual([]);
+    gate.resolve();
+    await expect(first).rejects.toThrow("lost");
+    expect(await second).toBe(2);
+    expect(order).toEqual(["first", "second"]);
   });
 });

@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { TONE_MARK_STATE } from "#/lib/agent-marks.ts";
 import { harnessIconId } from "#/lib/models.ts";
 import { workspaceNote } from "#/lib/retention.ts";
 import type { SessionSummary, SuspendedInfo } from "#/lib/sessions.ts";
@@ -120,11 +121,11 @@ export const SessionRow = ({
       <span className="row-span-3 mt-0.5 @3xl:row-span-1 @3xl:mt-0">
         <AvatarWithPip label={display.label} tone={display.tone}>
           <WorkerAvatar
-            harnessId={session.harnessId}
             name={session.agent}
             roleId={session.roleId}
             roleLabel={session.role}
             size={26}
+            state={TONE_MARK_STATE[display.tone]}
           />
         </AvatarWithPip>
       </span>

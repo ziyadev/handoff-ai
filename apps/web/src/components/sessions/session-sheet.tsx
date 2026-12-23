@@ -116,12 +116,7 @@ const SessionAvatar = ({
   size: number;
 }) =>
   session.harness ? (
-    <WorkerAvatar
-      harness={session.harness}
-      name={session.agent}
-      roleLabel={session.role}
-      size={size}
-    />
+    <WorkerAvatar name={session.agent} roleLabel={session.role} size={size} />
   ) : (
     <OrchestratorAvatar isLead size={size} />
   );

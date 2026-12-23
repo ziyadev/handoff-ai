@@ -6,7 +6,7 @@ import { internalMutation } from "./_generated/server";
 
 // Removes a deleted workspace's threads and everything under them (agents,
 // timeline, links, sessions with their transcripts and CI runs, orchestrator
-// events, inbox rows, plan items, attachments with their files), then the workspace's
+// events, inbox rows, read marks, plan items, attachments with their files), then the workspace's
 // unsent uploads, upload tickets, orchestrator spend and the counter, BATCH rows per run, rescheduling until done.
 // Separate module so workspaces.ts doesn't import threads.ts.
 
@@ -73,6 +73,7 @@ const deleteThreadChildren = async (
     attachments,
     todos,
     approvalHeads,
+    marks,
   ] = await Promise.all([
     ctx.db
       .query("threadActivities")
@@ -122,6 +123,10 @@ const deleteThreadChildren = async (
       .query("approvalHeads")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .take(budget),
+    ctx.db
+      .query("threadMarks")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .take(budget),
   ]);
   const room = Math.max(0, budget - deleted);
   const deletions = [
@@ -143,6 +148,7 @@ const deleteThreadChildren = async (
     ...approvalHeads.map(
       (row) => () => ctx.db.delete("approvalHeads", row._id)
     ),
+    ...marks.map((row) => () => ctx.db.delete("threadMarks", row._id)),
     // The file goes too, so its download URL stops working.
     ...attachments.map((row) => async () => {
       await ctx.storage.delete(row.storageId);

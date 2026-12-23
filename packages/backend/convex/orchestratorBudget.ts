@@ -74,6 +74,38 @@ export const monthSpendUsd = async (
   (await spendRow(ctx, orchestratorId, month))?.spentUsd ?? 0;
 
 /**
+ * Adds a cost that belongs to no thread (a generated avatar) to an
+ * orchestrator's month. The next thread cost sends any cap notice.
+ */
+export const addMonthSpend = async (
+  ctx: MutationCtx,
+  orchestratorId: Id<"orchestrators">,
+  deltaUsd: number
+): Promise<void> => {
+  const orchestrator = await ctx.db.get("orchestrators", orchestratorId);
+  if (!(orchestrator && Number.isFinite(deltaUsd) && deltaUsd > 0)) {
+    return;
+  }
+  const updatedAt = Date.now();
+  const month = monthKey(updatedAt);
+  const row = await spendRow(ctx, orchestratorId, month);
+  if (row) {
+    await ctx.db.patch("orchestratorSpend", row._id, {
+      spentUsd: row.spentUsd + deltaUsd,
+      updatedAt,
+    });
+    return;
+  }
+  await ctx.db.insert("orchestratorSpend", {
+    organizationId: orchestrator.organizationId,
+    orchestratorId,
+    month,
+    spentUsd: deltaUsd,
+    updatedAt,
+  });
+};
+
+/**
  * Why `orchestratorId` may not start worker turns (at or over its monthly
  * cap), or null. Lifted by the next month or a higher cap.
  */

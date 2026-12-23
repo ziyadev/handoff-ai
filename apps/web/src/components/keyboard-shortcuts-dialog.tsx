@@ -17,6 +17,11 @@ const general: Shortcut[] = [
   { label: "Command palette", keys: ["⌘", "K"] },
   { label: "Search", keys: ["/"] },
   { label: "New thread", keys: ["C"] },
+  { label: "Next thread", keys: ["J"] },
+  { label: "Previous thread", keys: ["K"] },
+  { label: "Reply in the open thread", keys: ["R"] },
+  { label: "Next thread, while typing", keys: ["Alt", "↓"] },
+  { label: "Previous thread, while typing", keys: ["Alt", "↑"] },
   { label: "Toggle sidebar", keys: ["["] },
   { label: "Toggle thread panel", keys: ["]"] },
   { label: "Keyboard shortcuts", keys: ["?"] },
@@ -47,8 +52,10 @@ const ShortcutRows = ({ title, rows }: { title: string; rows: Shortcut[] }) => (
         >
           <span className="text-fg-2 flex-1">{row.label}</span>
           <span className="flex gap-1">
-            {row.keys.map((key) => (
-              <Kbd key={key}>{key}</Kbd>
+            {row.keys.map((key, index) => (
+              // `G G` repeats a key.
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list.
+              <Kbd key={`${index}-${key}`}>{key}</Kbd>
             ))}
           </span>
         </li>

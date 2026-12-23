@@ -3485,6 +3485,28 @@ describe("worker reports (handoff MCP worker tools)", () => {
     const wake = rows("orchestratorEvents").at(-1);
     expect(wake?.kind).toBe("worker-question");
     expect(String(wake?.text)).toContain("Should EUR round half-even?");
+    // The question also shows in the thread and waits for a person.
+    const [item] = rows("inboxItems").filter((row) => row.kind === "request");
+    expect(item).toMatchObject({
+      actorKey: "fixer",
+      title: "Should EUR round half-even?",
+    });
+    expect(item?.resolvedAt).toBeUndefined();
+    expect(rows("threads").find((row) => row._id === threadId)?.attention).toBe(
+      "needs-you"
+    );
+    // The orchestrator answers the worker: nobody has to any more.
+    await run(threadOps.messageWorker, {
+      threadId,
+      agentKey: "fixer",
+      text: "Yes, half-even.",
+    });
+    expect(
+      rows("inboxItems").find((row) => row.kind === "request")?.resolvedAt
+    ).toBeDefined();
+    expect(rows("threads").find((row) => row._id === threadId)?.attention).toBe(
+      "none"
+    );
   });
 
   test("worker tools only work for the caller's own live session", async () => {

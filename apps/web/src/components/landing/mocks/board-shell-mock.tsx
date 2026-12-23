@@ -73,7 +73,7 @@ const MockSidebar = () => (
   <div className="bg-sidebar max-nav:hidden flex min-h-0 flex-col border-r">
     <div className="flex items-center gap-0.5 p-2 pb-1">
       <span className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-[5px]">
-        <WorkspaceMark color="var(--brand)" seed="Acme" size={22} />
+        <WorkspaceMark seed="Acme" size={22} />
         <span className="truncate text-base font-semibold">Acme</span>
         <Icon className="text-fg-4 size-3.5 shrink-0" icon={UnfoldMoreIcon} />
       </span>

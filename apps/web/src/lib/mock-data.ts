@@ -28,11 +28,14 @@ export const harnessHue: Record<HarnessName, string> = {
   Custom: "var(--gray)",
 };
 
-/** Entity colours (projects, teams, workspaces, people) from DESIGN.md 2.3. */
+/**
+ * Entity colours (projects, teams, workspaces, people). The keys are stored,
+ * so `indigo` and `violet` stay as names; they draw as stone and bronze.
+ */
 export const entityColor = {
-  indigo: "#5A67D8",
+  indigo: "#6E675B",
   blue: "#3B82C4",
-  violet: "#8662C9",
+  violet: "#8A6A3B",
   teal: "#23918A",
   rose: "#C54B78",
   amber: "#C48A1E",

@@ -4,7 +4,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { VIEW_THROTTLE_MS } from "./inboxModel";
 import { markThreadItemsRead } from "./inboxNotify";
-import { requireThread, threadReader } from "./threadAccess";
+import { ownsThread, requireThread, threadReader } from "./threadAccess";
 import { withAvatars, workspaceMembers } from "./threadCore";
 import { requirePermission } from "./workspaces";
 
@@ -65,24 +65,50 @@ export const clearTyping = async (
   }
 };
 
+/**
+ * How long a checked typing row stands in for the full permission check.
+ * Reports come every 2 s while keys are pressed and the check reads five
+ * auth rows, so it runs on the first one and then about once a minute.
+ */
+const TYPING_CHECK_MS = 60 * 1000;
+/** A report this soon after the last one changes nothing readers would see. */
+const TYPING_MIN_GAP_MS = 1000;
+
 /** The caller is typing in the thread (writers only; not rate limited). */
 export const typing = mutation({
   args: { threadId: v.id("threads") },
   returns: v.null(),
   handler: async (ctx, { threadId }) => {
+    const now = Date.now();
+    const identity = await ctx.auth.getUserIdentity();
+    const known = identity
+      ? await typingRow(ctx, threadId, identity.subject)
+      : null;
+    if (known?.checkedAt && now - known.checkedAt < TYPING_CHECK_MS) {
+      if (now - known.lastTypedAt >= TYPING_MIN_GAP_MS) {
+        await ctx.db.patch("threadPresence", known._id, { lastTypedAt: now });
+      }
+      return null;
+    }
     const current = await requirePermission(ctx, { thread: ["create"] });
     const organizationId = current.access.organization.id;
     await requireThread(ctx, threadId, organizationId);
-    const now = Date.now();
-    const row = await typingRow(ctx, threadId, current.userId);
+    const row =
+      known?.userId === current.userId
+        ? known
+        : await typingRow(ctx, threadId, current.userId);
     if (row) {
-      await ctx.db.patch("threadPresence", row._id, { lastTypedAt: now });
+      await ctx.db.patch("threadPresence", row._id, {
+        lastTypedAt: now,
+        checkedAt: now,
+      });
     } else {
       await ctx.db.insert("threadPresence", {
         threadId,
         organizationId,
         userId: current.userId,
         lastTypedAt: now,
+        checkedAt: now,
       });
     }
     return null;
@@ -146,8 +172,7 @@ export const typingIn = query({
     if (!actor) {
       return [];
     }
-    const thread = await ctx.db.get("threads", threadId);
-    if (thread?.organizationId !== actor.organizationId) {
+    if (!(await ownsThread(ctx, actor, threadId))) {
       return [];
     }
     const since = Date.now() - TYPING_FRESH_MS;

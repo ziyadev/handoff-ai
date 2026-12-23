@@ -57,9 +57,12 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "The signed-in member's own MCP API tokens; create returns a secret (shown once).",
   attachments:
     "Uploading files the member then sends with their own thread messages.",
+  agentMarks:
+    "Draws an avatar for the picker and stores nothing; saving it goes through roles and orchestrators.",
   avatars: "The signed-in user's own profile picture.",
   workspaceLogo: "Looks up the workspace's own logo on the web.",
   preferences: "The signed-in user's own UI preferences.",
+  nav: "The signed-in user's own read marks and sidebar pins.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
 };
 

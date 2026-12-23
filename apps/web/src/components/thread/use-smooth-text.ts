@@ -1,77 +1,82 @@
 import { useEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "#/hooks/use-stick-to-bottom.ts";
+import type { Reveal } from "#/lib/streaming-markdown.ts";
+import {
+  commonPrefixLength,
+  stepReveal,
+  wordEnd,
+} from "#/lib/streaming-markdown.ts";
 
-/** Slowest reveal, in characters per second. */
-const MIN_CHARS_PER_S = 45;
-/** The reveal catches up with what has arrived in about 1 / this seconds. */
-const CATCH_UP_PER_S = 5;
-const MS_PER_S = 1000;
 /**
  * Reveal tick. A timer, not requestAnimationFrame: frames stop entirely in a
  * pane or tab the browser doesn't paint (still "visible" to the page), which
  * left the bubble empty until the message replaced it. Timers keep running
  * (throttled, and each tick catches up by the time that passed).
  */
-const TICK_MS = 32;
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+const TICK_MS = 33;
+/** With nothing new for this long, the last word counts as whole. */
+const PAUSE_MS = 300;
+/** A reply this far along when the page opens shows at once. */
+const SHOW_AT_ONCE = 80;
 
-const prefersReducedMotion = () =>
-  typeof window !== "undefined" &&
-  (window.matchMedia(REDUCED_MOTION).matches ||
-    document.documentElement.dataset.motion === "reduce");
-
-const commonPrefix = (a: string, b: string) => {
-  let index = 0;
-  while (index < a.length && index < b.length && a[index] === b[index]) {
-    index += 1;
-  }
-  return index;
-};
+const isReduced = () =>
+  prefersReducedMotion() ||
+  document.documentElement.dataset.motion === "reduce";
 
 /**
- * Reveals `target` a few characters at a time, so text that arrives in
- * bursts (a streaming draft) reads as typed. Falls behind by at most a
- * fraction of a second; a target that changes earlier text restarts from
- * the shared prefix. Reduced motion shows `target` as is.
+ * Reveals `target` word by word at an even speed, so text that arrives in
+ * bursts (a streaming reply) reads as written. It runs a fraction of a second
+ * behind; a target that changes earlier text goes on from the shared start.
+ * `ended`: no more text is coming. Reduced motion shows `target` as is.
  */
-export const useSmoothText = (target: string): string => {
-  const [shown, setShown] = useState("");
-  const shownRef = useRef("");
+export const useSmoothText = (target: string, ended: boolean): string => {
+  const [end, setEnd] = useState(() =>
+    target.length > SHOW_AT_ONCE ? target.length : 0
+  );
+  const latest = useRef({ changedAt: 0, ended, target });
+  const reveal = useRef<Reveal>({ length: end });
+  const timer = useRef<number | undefined>(undefined);
+
   useEffect(() => {
-    if (prefersReducedMotion()) {
-      shownRef.current = target;
-      setShown(target);
+    const now = performance.now();
+    const shared = commonPrefixLength(latest.current.target, target);
+    latest.current = { changedAt: now, ended, target };
+    if (isReduced()) {
+      reveal.current = { length: target.length };
+      setEnd(target.length);
       return;
     }
-    const keep = commonPrefix(shownRef.current, target);
-    if (keep < shownRef.current.length) {
-      shownRef.current = target.slice(0, keep);
-      setShown(shownRef.current);
+    if (reveal.current.length > shared) {
+      reveal.current = { ...reveal.current, length: shared };
     }
-    let last = performance.now();
-    let carry = 0;
+    if (timer.current !== undefined) {
+      return;
+    }
+    let last = now;
     const tick = () => {
-      const remaining = target.length - shownRef.current.length;
-      if (remaining <= 0) {
-        window.clearInterval(timer);
-        return;
-      }
       const time = performance.now();
-      const elapsed = (time - last) / MS_PER_S;
+      const { changedAt, ended: isEnded, target: text } = latest.current;
+      reveal.current = stepReveal(reveal.current, text.length, time - last);
       last = time;
-      const rate = Math.max(MIN_CHARS_PER_S, remaining * CATCH_UP_PER_S);
-      carry += rate * elapsed;
-      const step = Math.floor(carry);
-      if (step > 0) {
-        carry -= step;
-        shownRef.current = target.slice(
-          0,
-          Math.min(target.length, shownRef.current.length + step)
-        );
-        setShown(shownRef.current);
+      const whole = isEnded || time - changedAt > PAUSE_MS;
+      const { length } = reveal.current;
+      setEnd(wordEnd(text, length, whole));
+      if (whole && length >= text.length) {
+        window.clearInterval(timer.current);
+        timer.current = undefined;
+        // The next words start at their own speed.
+        reveal.current = { length };
       }
     };
-    const timer = window.setInterval(tick, TICK_MS);
-    return () => window.clearInterval(timer);
-  }, [target]);
-  return shown;
+    timer.current = window.setInterval(tick, TICK_MS);
+  }, [ended, target]);
+
+  useEffect(
+    () => () => {
+      window.clearInterval(timer.current);
+      timer.current = undefined;
+    },
+    []
+  );
+  return target.slice(0, end);
 };

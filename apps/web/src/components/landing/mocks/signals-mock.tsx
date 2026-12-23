@@ -70,7 +70,7 @@ const RULES: Rule[] = [
     conditions: ["Sentry", "Critical"],
     action: (
       <>
-        <OrchestratorAvatar icon="database" size={16} />
+        <OrchestratorAvatar name="Platform" size={16} />
         Hand off to Platform
       </>
     ),

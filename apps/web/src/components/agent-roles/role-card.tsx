@@ -48,7 +48,10 @@ export const RoleCard = ({
     to="/agents/$roleSlug"
   >
     <div className="flex items-start gap-3">
-      <RoleAvatar role={role} />
+      <RoleAvatar
+        role={role}
+        state={working && working.length > 0 ? "working" : undefined}
+      />
       <div className="min-w-0 flex-1">
         <h3 className="truncate text-base font-semibold">{role.name}</h3>
         <p className="text-fg-3 truncate text-xs">

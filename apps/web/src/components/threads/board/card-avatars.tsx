@@ -1,10 +1,11 @@
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import type { BoardCard } from "#/components/threads/board/board-model.ts";
+import { markStateOf } from "#/lib/agent-marks.ts";
 
 // The assignee slot of a board card (DESIGN.md 5.7 Handoff extension): the
-// lead orchestrator, then the workers on the thread as role faces (each
-// role's own shape and colour), overlapping, max 3 then +N.
+// lead orchestrator, then the workers on the thread as their roles'
+// marks, each showing what its agent is doing, max 3 then +N.
 
 const AVATAR_PX = 20;
 const MAX_WORKERS = 3;
@@ -12,19 +13,16 @@ const LEAD_ICON = "logo";
 
 type CardAgent = BoardCard["agents"][number];
 
-/** A worker's face: the role's stored look, else derived from its name. */
+/** A worker's mark: the role's stored one, else derived from its name. */
 export const CardWorkerAvatar = ({ agent }: { agent: CardAgent }) => (
   <RoleAvatar
-    badge={false}
-    className="[--face-ring:var(--card)]"
     role={{
-      color: agent.roleColor,
-      harnessId: agent.harnessId,
       icon: agent.roleIcon,
+      mark: agent.roleMark,
       name: agent.name,
-      slug: agent.roleSlug,
     }}
     size={AVATAR_PX}
+    state={markStateOf(agent)}
   />
 );
 
@@ -40,18 +38,23 @@ export const CardAvatars = ({ card }: { card: BoardCard }) => {
     return null;
   }
   const label = names.join(", ");
+  const lead = card.agents.find(
+    (agent) => agent.kind === "orchestrator" && agent.name === card.lead?.name
+  );
   return (
     <span
-      className="ml-auto inline-flex shrink-0 items-center [&>*+*]:-ml-[5px]"
+      className="ml-auto inline-flex shrink-0 items-center gap-1"
       title={label}
     >
       <span className="sr-only">{label}</span>
       {card.lead ? (
         <OrchestratorAvatar
-          className="z-1 [--face-ring:var(--card)]"
           icon={card.lead.icon}
           isLead={card.lead.icon === LEAD_ICON}
+          name={card.lead.name}
           size={AVATAR_PX}
+          slug={card.lead.slug}
+          state={lead ? markStateOf(lead) : undefined}
         />
       ) : null}
       {shown.map((agent) => (
@@ -60,7 +63,7 @@ export const CardAvatars = ({ card }: { card: BoardCard }) => {
       {extra > 0 ? (
         <span
           aria-hidden="true"
-          className="bg-surface-3 text-fg-2 text-2xs grid size-5 place-items-center rounded-md font-semibold tabular-nums shadow-[0_0_0_1.5px_var(--card)]"
+          className="bg-surface-3 text-fg-2 text-2xs grid size-5 place-items-center rounded-md font-semibold tabular-nums"
         >
           +{extra}
         </span>

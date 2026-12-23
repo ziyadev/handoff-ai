@@ -32,6 +32,7 @@ import {
   createDraftCapture,
   createDraftReporter,
   createLiveReporter,
+  createSerial,
   createTurnClock,
   LIVE_IDLE_LABEL,
   LIVE_START_LABEL,
@@ -889,16 +890,22 @@ const runTurn = async (
   // shows nothing (orchestratorWake.ts).
   let visible = turnShowsAtStart(events.map((event) => event.kind));
   let markOnWrite = !visible;
+  // Both reporters write the agent's one live row: in turn, so they never
+  // conflict with each other.
+  const agentKey = setup.context.lead.key;
+  const inTurn = createSerial();
   const live = createLiveReporter({
     write: async (progress) => {
       const mark = markOnWrite;
       markOnWrite = false;
-      await ctx.runMutation(internal.threadOps.setLive, {
-        threadId,
-        agentKey: setup.specialistKey,
-        live: progress,
-        ...(mark ? { visible: true } : {}),
-      });
+      await inTurn(() =>
+        ctx.runMutation(internal.threadOps.setLive, {
+          threadId,
+          agentKey,
+          live: progress,
+          ...(mark ? { visible: true } : {}),
+        })
+      );
     },
   });
   const showStep = (phase: "thinking" | "tool", line: string) => {
@@ -910,11 +917,13 @@ const runTurn = async (
   // to the agent's live row so people watch it being written.
   const drafts = createDraftReporter({
     write: async (draft) => {
-      await ctx.runMutation(internal.threadOps.setDraft, {
-        threadId,
-        agentKey: setup.specialistKey,
-        draft,
-      });
+      await inTurn(() =>
+        ctx.runMutation(internal.threadOps.setDraft, {
+          threadId,
+          agentKey,
+          draft,
+        })
+      );
     },
   });
   const clock = createTurnClock({
@@ -1132,10 +1141,7 @@ const runTurn = async (
       failed: !finished,
     });
     await live.stop();
-    await ctx.runMutation(internal.threadOps.setLive, {
-      threadId,
-      agentKey: setup.specialistKey,
-    });
+    await ctx.runMutation(internal.threadOps.setLive, { threadId, agentKey });
     if (costUsd > 0) {
       await ctx.runMutation(internal.threadOps.recordCost, {
         threadId,

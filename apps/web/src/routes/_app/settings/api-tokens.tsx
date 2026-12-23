@@ -33,7 +33,7 @@ function ApiTokensPage() {
           Personal tokens for Handoff's MCP server. Each one acts as you, within
           what your role allows. To use one, see{" "}
           <Link
-            className="text-primary underline-offset-3 hover:underline"
+            className="text-brand underline-offset-3 hover:underline"
             to="/settings/mcp-server"
           >
             Connect AI clients

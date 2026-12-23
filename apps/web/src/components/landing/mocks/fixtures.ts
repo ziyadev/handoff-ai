@@ -3,7 +3,6 @@ import type {
   TableNames,
 } from "@handoff/backend/convex/_generated/dataModel";
 import type { BoardCard } from "#/components/threads/board/board-model.ts";
-import type { RoleColor, RoleIcon } from "#/lib/role-look.ts";
 
 // One fictional workspace for every landing mock: Acme, repos acme/web and
 // acme/api, the lead orchestrator Handoff, a Platform specialist and four
@@ -18,9 +17,7 @@ const mockId = <T extends TableNames>(value: string) => value as Id<T>;
 const FIXED_AT = 1_793_610_000_000;
 
 export interface MockRole {
-  color: RoleColor;
   harnessId: string;
-  icon: RoleIcon;
   name: string;
   slug: string;
 }
@@ -29,29 +26,21 @@ export const ROLES = {
   fixer: {
     name: "Fixer",
     slug: "fixer",
-    icon: "wrench",
-    color: "amber",
     harnessId: "claude-code",
   },
   tester: {
     name: "Tester",
     slug: "tester",
-    icon: "flask",
-    color: "teal",
     harnessId: "cursor",
   },
   reviewer: {
     name: "Reviewer",
     slug: "reviewer",
-    icon: "eye",
-    color: "violet",
     harnessId: "claude-code",
   },
   researcher: {
     name: "Researcher",
     slug: "researcher",
-    icon: "search",
-    color: "blue",
     harnessId: "github-copilot",
   },
 } as const satisfies Record<string, MockRole>;
@@ -91,8 +80,8 @@ const worker = (
     orchestratorId: LEADS[lead].orchestratorId,
     roleId: mockId<"agentRoles">(`role-${look.slug}`),
     roleSlug: look.slug,
-    roleIcon: look.icon,
-    roleColor: look.color,
+    roleMark: undefined,
+    roleIcon: undefined,
   };
 };
 

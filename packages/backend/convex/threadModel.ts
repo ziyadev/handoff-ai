@@ -35,6 +35,10 @@ export const FINDING_REF_MAX = 300;
 export const MAX_THREAD_AGENTS = 50;
 export const MAX_THREAD_LINKS = 100;
 export const MAX_TIMELINE = 500;
+/** Entries the thread page loads at a time. */
+export const TIMELINE_PAGE = 100;
+/** Entries added at a time while scrolling up: few enough to render in a frame or two. */
+export const OLDER_PAGE = 40;
 export const MAX_SESSION_ITEMS_READ = 1000;
 export const MAX_LIST_THREADS = 100;
 export const MAX_LIST_SESSIONS = 100;

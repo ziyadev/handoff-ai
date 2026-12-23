@@ -20,7 +20,7 @@ export interface PresenceTiming<T> {
   /** Once shown, keep a row at least this long. */
   minVisibleMs: number;
   /** A row appears only once its item has been present this long. */
-  showAfterMs: number;
+  showAfterMs: number | ((value: T) => number);
 }
 
 interface Entry<T> {
@@ -69,7 +69,12 @@ const stepPresent = <T>(
   if (entry.shownAt !== undefined) {
     return NO_DEADLINE;
   }
-  const showAt = entry.firstSeenAt + timing.showAfterMs;
+  const { showAfterMs } = timing;
+  const showAt =
+    entry.firstSeenAt +
+    (typeof showAfterMs === "function"
+      ? showAfterMs(entry.value)
+      : showAfterMs);
   if (now < showAt) {
     return showAt;
   }

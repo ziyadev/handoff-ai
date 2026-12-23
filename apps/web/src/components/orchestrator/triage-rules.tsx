@@ -146,7 +146,13 @@ const HandOffTarget = ({
   return (
     <span className="inline-flex items-center gap-1">
       to
-      <OrchestratorAvatar icon={target.icon} isLead={target.isLead} size={14} />
+      <OrchestratorAvatar
+        icon={target.icon}
+        isLead={target.isLead}
+        mark={target.mark}
+        name={target.name}
+        size={14}
+      />
       <span className="text-foreground font-medium">{target.name}</span>
       {target.status === "paused" ? (
         <span className="text-fg-3">(paused, Handoff keeps it)</span>
@@ -497,6 +503,8 @@ const RuleForm = ({
                     <OrchestratorAvatar
                       icon={item.icon}
                       isLead={item.isLead}
+                      mark={item.mark}
+                      name={item.name}
                       size={14}
                     />
                     to {item.name}

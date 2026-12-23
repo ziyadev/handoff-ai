@@ -14,6 +14,7 @@ import { StatusIcon } from "#/components/status-icon.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import type { OpenSession } from "#/components/thread/thread-timeline.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -118,7 +119,7 @@ const PLANNED_RING =
 
 const PlannedAvatar = ({ role }: { role: AgentRole | undefined }) => (
   <span aria-hidden="true" className={cn("inline-flex", PLANNED_RING)}>
-    <RoleAvatar badge={false} role={role ?? { name: GENERIC_ROLE }} size={20} />
+    <RoleAvatar role={role ?? { name: GENERIC_ROLE }} size={20} />
   </span>
 );
 
@@ -154,7 +155,6 @@ const AssigneeButton = ({
           type="button"
         >
           <WorkerAvatar
-            harness={worker.harness}
             name={worker.name}
             roleId={worker.roleId}
             roleLabel={worker.role}
@@ -262,17 +262,9 @@ const OwnerStack = ({ owners }: { owners: StackOwner[] }) => {
   const shown = owners.slice(0, MAX_STACK);
   const extra = owners.length - shown.length;
   return (
-    <span
-      aria-hidden="true"
-      className="inline-flex items-center [&>*+*]:-ml-[5px]"
-    >
-      {shown.map((owner, index) => (
-        <span
-          className="relative inline-flex rounded-md shadow-[0_0_0_1.5px_var(--card)]"
-          key={owner.key}
-          // Earlier avatars sit above later ones so their corner badges aren't covered.
-          style={{ zIndex: shown.length - index + 1 }}
-        >
+    <span aria-hidden="true" className="inline-flex items-center gap-1">
+      {shown.map((owner) => (
+        <span className="inline-flex" key={owner.key}>
           {owner.node}
         </span>
       ))}
@@ -478,19 +470,21 @@ export const ThreadPlan = ({
             </Button>
           ) : null}
         </div>
-        <CollapsibleContent>
-          <ol className="max-h-[min(264px,40vh)] overflow-y-auto">
-            {todos.map((todo) => (
-              <PlanRow
-                byId={byId}
-                justDone={justDone.has(todo.id)}
-                key={todo.id}
-                onOpenSession={onOpenSession}
-                roles={roles}
-                todo={todo}
-              />
-            ))}
-          </ol>
+        <CollapsibleContent asChild forceMount>
+          <Collapse open={open}>
+            <ol className="max-h-[min(264px,40vh)] overflow-y-auto">
+              {todos.map((todo) => (
+                <PlanRow
+                  byId={byId}
+                  justDone={justDone.has(todo.id)}
+                  key={todo.id}
+                  onOpenSession={onOpenSession}
+                  roles={roles}
+                  todo={todo}
+                />
+              ))}
+            </ol>
+          </Collapse>
         </CollapsibleContent>
       </Collapsible>
     </section>

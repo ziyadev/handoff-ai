@@ -599,7 +599,7 @@ const DeviceCodeHint = ({ className }: { className?: string }) => (
   <p className={cn("text-fg-3 text-xs", className)}>
     Code not accepted?{" "}
     <a
-      className="text-primary underline-offset-3 hover:underline"
+      className="text-brand underline-offset-3 hover:underline"
       href={CHATGPT_SECURITY_URL}
       rel="noopener noreferrer"
       target="_blank"
@@ -640,7 +640,7 @@ export const DeviceCodeStep = ({
               <AlertDescription className="text-foreground">
                 {DEVICE_CODE_HINT} first.{" "}
                 <a
-                  className="text-primary underline-offset-3 hover:underline"
+                  className="text-brand underline-offset-3 hover:underline"
                   href={CHATGPT_SECURITY_URL}
                   rel="noopener noreferrer"
                   target="_blank"

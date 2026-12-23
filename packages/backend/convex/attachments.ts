@@ -19,7 +19,7 @@ import {
   MAX_MESSAGE_ATTACHMENTS,
 } from "./attachmentModel";
 import type { ThreadActor } from "./threadAccess";
-import { requireThreadWriter, threadReader } from "./threadAccess";
+import { ownsThread, requireThreadWriter, threadReader } from "./threadAccess";
 import type { WakePayload } from "./threadModel";
 import { threadError } from "./threadModel";
 
@@ -260,8 +260,7 @@ export const forThread = query({
   returns: v.array(attachmentViewValidator),
   handler: async (ctx, { threadId }) => {
     const actor = await threadReader(ctx);
-    const thread = actor ? await ctx.db.get("threads", threadId) : null;
-    if (!(actor && thread?.organizationId === actor.organizationId)) {
+    if (!(await ownsThread(ctx, actor, threadId))) {
       return [];
     }
     const rows = await ctx.db

@@ -45,9 +45,10 @@ const SpecialistRow = ({
     >
       <OrchestratorAvatar
         className="specialist-body"
-        corner
         icon={specialist.icon}
         isLead={false}
+        mark={specialist.mark}
+        name={specialist.name}
         size={28}
       />
       <div className="specialist-body min-w-0 flex-1">

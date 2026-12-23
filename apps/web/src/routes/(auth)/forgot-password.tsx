@@ -46,7 +46,7 @@ function ForgotPasswordPage() {
 
   const footer = (
     <Link
-      className="text-primary font-medium underline-offset-3 hover:underline"
+      className="text-brand font-medium underline-offset-3 hover:underline"
       to="/sign-in"
     >
       Back to sign in

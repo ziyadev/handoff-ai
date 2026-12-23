@@ -39,7 +39,7 @@ const renderEmail = ({
 <div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e7e6e2;border-radius:10px;padding:28px">
 <p style="margin:0 0 6px;font-size:15px;font-weight:600">${heading}</p>
 <p style="margin:0 0 20px;font-size:13.5px;line-height:1.55;color:#5f5e5a">${body}</p>
-<a href="${href}" style="display:inline-block;background:#4b5bd6;color:#ffffff;text-decoration:none;font-size:13px;font-weight:500;padding:8px 14px;border-radius:6px">${cta}</a>
+<a href="${href}" style="display:inline-block;background:#1d1c1a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:500;padding:8px 14px;border-radius:6px">${cta}</a>
 <p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#8a8984">Or paste this link into your browser:<br><span style="word-break:break-all">${href}</span></p>
 </div></body></html>`;
 };

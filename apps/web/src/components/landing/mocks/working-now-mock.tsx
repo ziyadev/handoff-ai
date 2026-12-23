@@ -67,7 +67,7 @@ export const WorkingNowMock = ({ className }: { className?: string }) => (
           key={`${row.role.slug}-${row.key}`}
         >
           <span className="mt-px shrink-0">
-            <RoleAvatar badge={false} role={row.role} size={20} />
+            <RoleAvatar role={row.role} size={20} state="working" />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-center gap-1.5 text-sm">

@@ -4,7 +4,7 @@
  *   cd apps/web && bun run build && PORT=4100 bun .output/server/index.mjs
  *   ORG=<organizationId> USER_ID=<userId> node scripts/perf-chat.ts [run ...]
  *
- * Runs: open stream7 stream40 scroll typing agents toggles burst tabs phone
+ * Runs: open switch stream7 stream40 scroll typing agents toggles burst tabs phone
  * leak latency (default: all; each takes up to about a minute). One line of
  * JSON per result.
  *
@@ -20,6 +20,7 @@
  *   CPU       CPU throttle rate             1
  *   ITEMS     entries in the seeded thread  500
  *   WORDS, SECONDS                          reply length and stream time: 4000, 20
+ *   PROFILE   where `switch` writes a CPU profile
  *   HEADLESS=0 shows the browser
  *
  * What it reports: `p95`/`max` are gaps between animation frames (ms); `long`
@@ -28,7 +29,7 @@
  * numbers to compare across machines, since a headless browser paints in
  * software. `rows` is how many timeline rows changed in the DOM.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
@@ -94,7 +95,6 @@ const ITEMS = Number(env.ITEMS ?? 500);
 const WORDS = Number(env.WORDS ?? 4000);
 const SECONDS = Number(env.SECONDS ?? 20);
 const S = 1000;
-const LONG_TASK_MS = 50;
 const COMPOSER = 'textarea[data-slot="composer-textarea"]';
 const ROW = "[data-activity-id]";
 
@@ -138,10 +138,10 @@ const report = (run: string, result: Record<string, unknown>) =>
 
 /** Runs in the page: frame gaps, long tasks, changed rows, on `window.perf`. */
 const installProbe = () => {
-  const state = {
-    frames: [] as number[],
-    long: [] as number[],
-    rows: new Set<Element>(),
+  const state: Probe = {
+    frames: [],
+    long: [],
+    rows: new Set(),
     last: 0,
     on: false,
   };
@@ -189,11 +189,11 @@ let signedIn: unknown;
 const DESKTOP = { width: 1360, height: 850 };
 const PHONE = { width: 390, height: 844 };
 
-const newContext = async (phone = false) => {
+const newContext = async (small = false) => {
   const context = await browser.newContext({
-    viewport: phone ? PHONE : DESKTOP,
-    isMobile: phone,
-    hasTouch: phone,
+    viewport: small ? PHONE : DESKTOP,
+    isMobile: small,
+    hasTouch: small,
     storageState: signedIn,
   });
   await context.addInitScript(installProbe);
@@ -215,8 +215,8 @@ const newContext = async (phone = false) => {
 
 const keyOf = (thread: Thread) => thread.key.toLowerCase();
 
-const openThread = async (thread: Thread, phone = false) => {
-  const context = await newContext(phone);
+const openThread = async (thread: Thread, small = false) => {
+  const context = await newContext(small);
   const page = await context.newPage();
   page.on("pageerror", (error) =>
     process.stderr.write(`page error: ${error.message}\n`)
@@ -225,7 +225,10 @@ const openThread = async (thread: Thread, phone = false) => {
   await cdp.send("Performance.enable");
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU });
   await page.goto(`${BASE}/threads/${keyOf(thread)}`);
-  await page.locator(ROW).first().waitFor({ timeout: 60 * S });
+  await page
+    .locator(ROW)
+    .first()
+    .waitFor({ timeout: 60 * S });
   await page.waitForTimeout(2 * S);
   return { cdp, context, page };
 };
@@ -241,6 +244,11 @@ const quantile = (values: readonly number[], at: number) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * at))];
 };
+const median = (values: readonly (number | undefined)[]) =>
+  quantile(
+    values.filter((value) => value !== undefined),
+    0.5
+  );
 const round = (value: number | undefined, digits = 1) =>
   value === undefined ? undefined : Number(value.toFixed(digits));
 
@@ -532,6 +540,87 @@ const phone = async () => {
   await view.context.close();
 };
 
+/** Clicks a sidebar thread; when its header and its first messages are painted. */
+const switchTo = async (key: string) => {
+  const known = new Set(document.querySelectorAll("[data-activity-id]"));
+  const painted = (ready: () => boolean) =>
+    new Promise<number>((resolve) => {
+      const check = () => {
+        if (ready() || performance.now() - start > 8000) {
+          // The frame after this one's paint.
+          window.requestAnimationFrame(() =>
+            resolve(Math.round(performance.now() - start))
+          );
+        } else {
+          window.requestAnimationFrame(check);
+        }
+      };
+      window.requestAnimationFrame(check);
+    });
+  const link = document.querySelector<HTMLElement>(
+    `a[data-thread-row="${key}"]`
+  );
+  const title = link?.getAttribute("title") ?? "";
+  const start = performance.now();
+  link?.click();
+  const [header, messages] = await Promise.all([
+    painted(
+      () => document.querySelector("h1")?.textContent?.includes(title) ?? false
+    ),
+    painted(() =>
+      [...document.querySelectorAll("[data-activity-id]")].some(
+        (row) => !known.has(row)
+      )
+    ),
+  ]);
+  return { header, messages };
+};
+
+/** Sidebar clicks between threads: first visit after a hover, then again. */
+const switching = async () => {
+  const view = await openThread(await seed(Math.min(ITEMS, 500)));
+  const { cdp, page } = view;
+  const keys = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("a[data-thread-row]")]
+      .filter((row) => row.getAttribute("aria-current") !== "page")
+      .slice(0, 5)
+      .map((row) => row.dataset.threadRow ?? "")
+  );
+  const visits: { header: number; key: string; messages: number }[][] = [];
+  if (env.PROFILE) {
+    await cdp.send("Profiler.enable");
+    await cdp.send("Profiler.start");
+  }
+  for (let pass = 0; pass < 3; pass += 1) {
+    visits[pass] = [];
+    for (const key of keys) {
+      const row = page.locator(`a[data-thread-row="${key}"]`).first();
+      // biome-ignore lint/performance/noAwaitInLoops: one switch at a time
+      const box = await row.boundingBox();
+      await page.mouse.move((box?.x ?? 0) + 40, (box?.y ?? 0) + 10);
+      await sleep(700);
+      visits[pass]?.push({ key, ...(await page.evaluate(switchTo, key)) });
+      await sleep(S);
+    }
+  }
+  if (env.PROFILE) {
+    const { profile } = (await cdp.send("Profiler.stop")) as {
+      profile: unknown;
+    };
+    writeFileSync(env.PROFILE, JSON.stringify(profile));
+  }
+  const middle = (rounds: typeof visits, what: "header" | "messages") =>
+    median(rounds.flat().map((visit) => visit[what]));
+  report("switch", {
+    hoverHeaderMs: middle(visits.slice(0, 1), "header"),
+    hoverMessagesMs: middle(visits.slice(0, 1), "messages"),
+    againHeaderMs: middle(visits.slice(1), "header"),
+    againMessagesMs: middle(visits.slice(1), "messages"),
+    visits,
+  });
+  await view.context.close();
+};
+
 const settled = async (cdp: Cdp) => {
   await cdp.send("HeapProfiler.collectGarbage");
   await cdp.send("HeapProfiler.collectGarbage");
@@ -588,14 +677,17 @@ const timeSend = async (text: string) => {
     thinking: () =>
       document.querySelector('[data-slot="agent-typing"]') !== null ||
       [...document.querySelectorAll("main div.h-8")].some((row) =>
-        /Thinking|Reading|Writing|Working|Composing/u.test(
+        // biome-ignore lint/performance/useTopLevelRegex: this function runs in the page, without this module
+        /Thinking|Looking|Reading|Writing|Working|Composing|Running|Waiting/u.test(
           row.textContent ?? ""
         )
       ),
     firstToken: () =>
-      document.querySelector(
-        '[data-slot="draft"], .draft-caret, [data-streaming]'
-      ) !== null,
+      [
+        ...document.querySelectorAll(
+          '[data-slot="draft"], .draft-caret, [data-streaming]'
+        ),
+      ].some((draft) => draft.textContent !== ""),
   };
   return await new Promise<Record<string, number>>((resolve) => {
     const check = () => {
@@ -656,12 +748,6 @@ const approveOnce = async (thread: Thread, page: Page) => {
   });
 };
 
-const median = (values: readonly (number | undefined)[]) =>
-  quantile(
-    values.filter((value) => value !== undefined),
-    0.5
-  );
-
 const latency = async () => {
   const thread = await seed(Math.min(ITEMS, 500));
   const view = await openThread(thread);
@@ -699,6 +785,7 @@ const latency = async () => {
 
 const RUNS: Record<string, () => Promise<void>> = {
   open,
+  switch: switching,
   stream7: () => streaming(7),
   stream40: () => streaming(40),
   scroll,

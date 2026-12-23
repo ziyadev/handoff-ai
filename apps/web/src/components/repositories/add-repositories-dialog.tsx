@@ -205,7 +205,7 @@ const ManageLinks = ({ accounts }: { accounts: AvailableAccount[] }) => {
       <p className="text-fg-3 flex flex-wrap items-center gap-1.5 text-xs">
         Missing a repository?
         <a
-          className="text-primary inline-flex items-center gap-1 underline-offset-3 hover:underline"
+          className="text-brand inline-flex items-center gap-1 underline-offset-3 hover:underline"
           href={single.manageUrl}
           rel="noopener noreferrer"
           target="_blank"
@@ -221,7 +221,7 @@ const ManageLinks = ({ accounts }: { accounts: AvailableAccount[] }) => {
       Missing a repository? Configure access on GitHub:
       {accounts.map((account) => (
         <a
-          className="text-primary inline-flex items-center gap-1 underline-offset-3 hover:underline"
+          className="text-brand inline-flex items-center gap-1 underline-offset-3 hover:underline"
           href={account.manageUrl}
           key={account.installationId}
           rel="noopener noreferrer"

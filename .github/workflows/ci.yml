@@ -24,4 +24,5 @@ jobs:
         env:
           SKIP_ENV_VALIDATION: "1"
       - run: bun run --filter @handoff/backend test
+      - run: bun run --filter @handoff/web test
       - run: bun run --filter @handoff/runtime test

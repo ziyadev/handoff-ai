@@ -1,7 +1,7 @@
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import type { RoleLookSource } from "#/lib/role-look.ts";
+import type { MarkSource } from "#/lib/agent-marks.ts";
 import type { AgentRoleView, OrchestratorStatus } from "#/lib/team-types.ts";
 import { orchestratorStatusLabel } from "#/lib/team-types.ts";
 
@@ -23,14 +23,12 @@ export const LeadBadge = () => <Badge variant="brand">Lead</Badge>;
 
 /** A role's avatar in team lists (`RoleAvatar` at list sizes). */
 export const TeamRoleAvatar = ({
-  badge,
   role,
   size = 20,
 }: {
-  badge?: boolean;
-  role: RoleLookSource & { harnessId?: string };
+  role: MarkSource;
   size?: number;
-}) => <RoleAvatar badge={badge} role={role} size={size} />;
+}) => <RoleAvatar role={role} size={size} />;
 
 /** DESIGN.md 5.11 avatar stack for a team of roles: max 4, then +N. */
 export const RoleStack = ({
@@ -49,17 +47,17 @@ export const RoleStack = ({
   return (
     <ul
       aria-label={`Team: ${names}`}
-      className="inline-flex items-center [&>*+*]:-ml-[5px]"
+      className="inline-flex items-center gap-1"
       title={names}
     >
       {shown.map((role) => (
-        <li className="[--face-ring:var(--card)]" key={role._id}>
-          <TeamRoleAvatar badge={false} role={role} size={size} />
+        <li key={role._id}>
+          <TeamRoleAvatar role={role} size={size} />
         </li>
       ))}
       {extra > 0 ? (
         <li
-          className="bg-surface-2 text-fg-2 ring-card text-2xs grid place-items-center rounded-full border font-semibold tabular-nums ring-[1.5px]"
+          className="bg-surface-2 text-fg-2 text-2xs grid place-items-center rounded-full border font-semibold tabular-nums"
           style={{ height: size, width: size }}
         >
           +{extra}
