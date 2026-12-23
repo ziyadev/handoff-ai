@@ -1,0 +1,10 @@
+# Built by scripts/build-resources.ts
+src-tauri/resources/
+src-tauri/binaries/
+# Downloads cache (convex-local-backend, bun)
+.cache/
+# Local data dir of `bun run host`
+.data/
+# Rust / Tauri build output
+src-tauri/target/
+src-tauri/gen/

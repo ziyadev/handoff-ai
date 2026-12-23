@@ -25,11 +25,15 @@ export const cloudflareShimPlugin = {
   name: "handoff-cloudflare-shim",
   setup(build: PluginBuilder): void {
     if (build.module) {
-      build.module("cloudflare:workers", () => ({
-        exports: { DurableObject },
-        loader: "object",
-      }));
-      return;
+      try {
+        build.module("cloudflare:workers", () => ({
+          exports: { DurableObject },
+          loader: "object",
+        }));
+        return;
+      } catch {
+        // Bun.build has module() but refuses it: resolve to the file instead.
+      }
     }
     build.onResolve({ filter: CLOUDFLARE_WORKERS }, () => ({ path: SHIM }));
   },

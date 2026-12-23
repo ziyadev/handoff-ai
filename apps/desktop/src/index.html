@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <title>Handoff</title>
+    <style>
+    /* Tokens from DESIGN.md §2.1 (Handoff theme). */
+    :root {
+      --app-bg: #f5f7f9;
+      --background: #ffffff;
+      --foreground: #0d0f15;
+      --fg-2: #494d55;
+      --fg-3: #656971;
+      --border: #dbdee2;
+      --sunken: #f5f7f9;
+      --primary: #3855bf;
+      --primary-foreground: #ffffff;
+      --red: #ba3630;
+      --surface-3: #e5e8eb;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      color-scheme: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --app-bg: #0b0c0f;
+        --background: #121417;
+        --foreground: #e6e8eb;
+        --fg-2: #a7abb1;
+        --fg-3: #888c94;
+        --border: #25282c;
+        --sunken: #0e0f12;
+        --primary: #8097f5;
+        --primary-foreground: #06091c;
+        --red: #ef7f72;
+        --surface-3: #25282c;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      font:
+        13.5px / 1.5 "Geist Variable",
+        ui-sans-serif,
+        system-ui,
+        -apple-system,
+        "Segoe UI",
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+      color: var(--foreground);
+      background: var(--app-bg);
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      align-items: center;
+      width: min(560px, calc(100vw - 48px));
+      text-align: center;
+      animation: rise 280ms var(--ease) both;
+    }
+    @keyframes rise {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+    }
+    .logo .tile {
+      fill: var(--foreground);
+    }
+    .logo .mark {
+      stroke: var(--app-bg);
+    }
+    h1 {
+      margin: 4px 0 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.018em;
+    }
+    #status {
+      min-height: 20px;
+      margin: 0;
+      color: var(--fg-3);
+    }
+    .track {
+      width: 160px;
+      height: 3px;
+      overflow: hidden;
+      background: var(--surface-3);
+      border-radius: 999px;
+    }
+    .track span {
+      display: block;
+      width: 40%;
+      height: 100%;
+      background: var(--primary);
+      border-radius: inherit;
+      animation: slide 1.2s var(--ease) infinite;
+    }
+    @keyframes slide {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(250%);
+      }
+    }
+    #error {
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+    }
+    body.failed #error {
+      display: flex;
+    }
+    body.failed .track {
+      display: none;
+    }
+    #error-message {
+      margin: 0;
+      font-weight: 500;
+      color: var(--red);
+    }
+    pre {
+      max-height: 260px;
+      padding: 10px 12px;
+      margin: 0;
+      overflow: auto;
+      font:
+        11.5px / 1.5 "Geist Mono Variable",
+        ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        Consolas,
+        monospace;
+      color: var(--fg-2);
+      text-align: left;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      background: var(--sunken);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+    }
+    button {
+      height: 30px;
+      padding: 0 12px;
+      font: inherit;
+      font-weight: 500;
+      color: var(--foreground);
+      cursor: pointer;
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      transition: background-color 140ms var(--ease);
+    }
+    button.primary {
+      color: var(--primary-foreground);
+      background: var(--primary);
+      border-color: transparent;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      main,
+      .track span {
+        animation: none;
+      }
+    }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg
+        aria-hidden="true"
+        class="logo"
+        height="44"
+        viewBox="0 0 32 32"
+        width="44"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <rect class="tile" height="32" rx="9" width="32" />
+        <g transform="translate(3.5 3.5) scale(1.04)">
+          <path
+            class="mark"
+            d="M5 3.5v17M19 3.5v17M5 9h5c1.1 0 2 .9 2 2v2c0 1.1.9 2 2 2h5"
+            fill="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="3.2"
+          />
+        </g>
+      </svg>
+      <h1>Handoff</h1>
+      <p aria-live="polite" id="status">Starting…</p>
+      <div class="track"><span></span></div>
+      <section aria-live="assertive" id="error">
+        <p id="error-message"></p>
+        <pre id="log"></pre>
+        <div class="actions">
+          <button class="primary" id="retry" type="button">Try again</button>
+          <button id="logs" type="button">Open logs folder</button>
+        </div>
+      </section>
+    </main>
+    <script>
+    "use strict";
+    const invoke = (command) => window.__TAURI__?.core.invoke(command);
+    const statusEl = document.querySelector("#status");
+
+    window.handoff = {
+      setStatus(text) {
+        document.body.classList.remove("failed");
+        statusEl.textContent = `${text}…`;
+      },
+      showError(message, lines) {
+        document.body.classList.add("failed");
+        statusEl.textContent = "Handoff couldn't start.";
+        document.querySelector("#error-message").textContent = message;
+        document.querySelector("#log").textContent = (lines || []).join("\n");
+      },
+    };
+
+    document.querySelector("#retry").addEventListener("click", () => {
+      window.handoff.setStatus("Starting");
+      invoke("restart_host");
+    });
+    document.querySelector("#logs").addEventListener("click", () => {
+      invoke("open_logs");
+    });
+
+    // Updates sent before this page loaded (or after the app crashed and
+    // came back here) are picked up from the shell.
+    invoke("host_state")?.then((state) => {
+      if (state.error) {
+        window.handoff.showError(state.error, state.log);
+      } else if (state.status) {
+        window.handoff.setStatus(state.status);
+      }
+    });
+    </script>
+  </body>
+</html>

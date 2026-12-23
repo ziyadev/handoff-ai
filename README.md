@@ -239,6 +239,27 @@ Firewall: the Worker's containers need outbound internet (Claude / OpenAI logins
 
 Open http://localhost:4000/sign-up (use `localhost`, not `127.0.0.1`: it must match `SITE_URL`). The local database starts empty: sign up, then connect harnesses in Settings. Local http is fine everywhere: Convex calls the Worker at `http://localhost:1337` and the Worker posts its callbacks to `http://127.0.0.1:3211/harness/callback` (vendor URLs such as `verificationUrl`/`authorizeUrl` must still be https).
 
+## Desktop app
+
+Handoff also ships as a desktop app (`apps/desktop`, Tauri v2) that runs everything on your computer: a bundled Convex local backend, the agent runtime and the web app, with no cloud account, Docker or API key needed. Design: [docs/desktop-local-design.md](./docs/desktop-local-design.md).
+
+**Install:** download the installer for your OS from the GitHub release (`desktop-v*` tags, built by `.github/workflows/desktop-release.yml`): `.dmg` (macOS), `.msi` / `-setup.exe` (Windows), `.AppImage` / `.deb` (Linux). Open it, click through, launch Handoff. Builds are unsigned until the signing secrets are set: on macOS right-click the app > Open the first time; on Windows SmartScreen > More info > Run anyway.
+
+**Build it yourself** (needs Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)):
+
+```sh
+bun run desktop:build             # build:resources + tauri build; installers in apps/desktop/src-tauri/target/release/bundle/
+bun run desktop:dev               # tauri dev with the bundled stack (run `bun run --cwd apps/desktop build:resources` once first)
+cd apps/desktop && bun run dev:shell   # the desktop window on top of `bun run dev` (http://localhost:4000)
+cd apps/desktop && bun run host        # just the host (no window), data in apps/desktop/.data
+```
+
+`build:resources` (`apps/desktop/scripts/build-resources.ts`, `--target <rust triple>` to cross-build) builds the web app for the desktop ports, bundles the host (`apps/desktop/host`) into `host.js`, downloads the pinned `convex-local-backend` and bun for the target, and pre-bundles the Convex functions into `convex-push.json`.
+
+**Ports** (127.0.0.1 only): Convex 13210 / 13211, web 14000, runtime 14337. A second launch focuses the running app.
+
+**Where data lives** (the OS app data dir for `ai.handoff.desktop`): `~/Library/Application Support/ai.handoff.desktop` (macOS), `%APPDATA%\ai.handoff.desktop` (Windows), `~/.local/share/ai.handoff.desktop` (Linux). It holds `convex/` (database and files), `secrets.json` (generated once, 0600: keep it with the database, they only work together), `logs/host.log`, and the runtime's sandboxes and tools. Delete the folder to reset Handoff.
+
 ## Convex deployments (local for dev, cloud optional)
 
 - Dev uses the **local deployment** `local-<team>-handoff_ai` (above). Its dashboard: the link `convex dev` prints, or `bunx convex dashboard`. Reset it by stopping `bun run dev` and deleting `packages/backend/.convex/` (then redo step 3).
