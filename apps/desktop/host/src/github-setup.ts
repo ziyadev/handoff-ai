@@ -64,7 +64,7 @@ const escapeHtml = (value: string): string =>
 const page = (title: string, body: string, status = 200): Response =>
   new Response(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>body{font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:72px auto;padding:0 24px;color:#18181b}a{color:#2563eb}</style>
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:72px auto;padding:0 24px;color:#1c1b19;background:#fbfaf8}a{color:#be310f}</style>
 </head><body><h1 style="font-size:20px">${escapeHtml(title)}</h1>${body}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } }
   );

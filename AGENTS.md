@@ -17,7 +17,7 @@ Read README.md for what Handoff is and docs/development.md for setup/run instruc
 
 - `apps/web` (`@handoff/web`): TanStack Start + shadcn/ui + TanStack Query, wired to Convex.
 - `packages/backend` (`@handoff/backend`): Convex functions in `packages/backend/convex/`. The web app imports `@handoff/backend/convex/_generated/api`.
-- `DESIGN.md`: the UI design system (tokens, layout, component recipes). Follow it for any UI work; don't edit it.
+- `DESIGN.md`: the UI design system (tokens, layout, component recipes). Follow it for any UI work. Change it only when the owner asks for a design change, together with `styles.css`.
 
 ## Convex
 

@@ -43,7 +43,7 @@ export const PlanProgress = ({
       <span
         className={cn(
           "block h-full origin-left rounded-full transition-transform duration-300",
-          done === total ? "bg-green" : "bg-primary"
+          done === total ? "bg-green" : "bg-brand"
         )}
         style={{ transform: `scaleX(${total > 0 ? done / total : 0})` }}
       />

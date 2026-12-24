@@ -39,7 +39,7 @@ interface PublicHeaderProps {
 export const PublicHeader = ({ minimal = false }: PublicHeaderProps) => (
   <header className="bg-background/80 sticky top-0 z-20 border-b backdrop-blur">
     <div className="max-nav:px-4 mx-auto flex h-14 w-full max-w-[1160px] items-center gap-6 px-6">
-      <Link aria-label="Handoff AI home" to="/">
+      <Link aria-label="Handoff AI home" className="flex" to="/">
         <Logo />
       </Link>
       {minimal ? null : (

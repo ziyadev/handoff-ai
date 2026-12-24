@@ -5,7 +5,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { useCallback, useEffect, useState } from "react";
-import { LogoTile } from "#/components/brand/logo.tsx";
+import { LogoMark } from "#/components/brand/logo.tsx";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { AuthMethodIcon } from "#/components/harnesses/harness-ui.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -88,7 +88,7 @@ export const HandshakeArt = ({
   waiting: boolean;
 }) => (
   <div aria-hidden="true" className="flex items-center justify-center gap-3">
-    <LogoTile size={40} />
+    <LogoMark className="text-foreground" size={38} />
     <span className="flex gap-1">
       {[0, 1, 2].map((dot) => (
         <span

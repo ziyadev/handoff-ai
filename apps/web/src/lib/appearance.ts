@@ -61,7 +61,7 @@ export const accentSwatch: Record<
 };
 
 export interface Appearance {
-  /** `theme` keeps the preset's own primary. */
+  /** `theme` keeps the preset's own accent (Handoff: orange, black buttons). */
   accent: Accent;
   /** Row height in lists and card padding on boards. */
   density: Density;

@@ -42,7 +42,7 @@ export const MemorySettings = ({
         />
       </div>
       <Link
-        className="text-primary inline-flex w-fit items-center gap-1 text-sm underline-offset-3 hover:underline"
+        className="text-brand inline-flex w-fit items-center gap-1 text-sm underline-offset-3 hover:underline"
         params={{ orchestratorId: slug }}
         search={{ tab: "memory" }}
         to="/orchestrators/$orchestratorId"

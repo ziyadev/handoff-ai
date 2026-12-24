@@ -167,7 +167,7 @@ const escapeHtml = (value: string) =>
 /** Tiny page shown in the popup; it closes itself when it can. */
 const page = (title: string, message: string, status = 200) =>
   new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>body{font:14px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#fafafa;color:#18181b}@media (prefers-color-scheme:dark){body{background:#111113;color:#ededef}}main{max-width:340px;padding:24px;text-align:center}h1{font-size:16px;margin:0 0 6px}p{margin:0;opacity:.7}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)} You can close this window.</p></main><script>setTimeout(function(){window.close()},600)</script></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>body{font:14px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#fbfaf8;color:#1c1b19}@media (prefers-color-scheme:dark){body{background:#1a1a19;color:#eceae5}}main{max-width:340px;padding:24px;text-align:center}h1{font-size:16px;margin:0 0 6px}p{margin:0;opacity:.7}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)} You can close this window.</p></main><script>setTimeout(function(){window.close()},600)</script></body></html>`,
     {
       status,
       headers: {

@@ -266,7 +266,7 @@ const StatusRow = ({
       role="status"
     >
       <span className="bg-surface-3 relative h-1 w-14 shrink-0 overflow-hidden rounded-full">
-        <span className="bg-primary absolute inset-y-0 left-0 w-1/3 animate-[cli-scan_1.4s_ease-in-out_infinite] rounded-full motion-reduce:animate-none" />
+        <span className="bg-brand absolute inset-y-0 left-0 w-1/3 animate-[cli-scan_1.4s_ease-in-out_infinite] rounded-full motion-reduce:animate-none" />
       </span>
       <span className="min-w-0 flex-1 text-sm">{label}</span>
       {expiresAt === null ? null : (

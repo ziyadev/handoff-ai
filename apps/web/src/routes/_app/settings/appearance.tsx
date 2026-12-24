@@ -101,7 +101,7 @@ const ThemePreview = ({
   >
     <div className="bg-sidebar flex flex-col gap-1.5 border-r px-1.5 py-2 [&>i]:block [&>i]:h-[5px] [&>i]:rounded-xs">
       <i className="bg-fg-4 w-[70%]" />
-      <i className="bg-primary w-[55%]" />
+      <i className="bg-brand w-[55%]" />
       <i className="bg-sidebar-accent w-[80%]" />
       <i className="bg-sidebar-accent w-[60%]" />
     </div>
@@ -377,16 +377,16 @@ function AppearancePage() {
   );
 
   const swatchMode: Theme = darkOnly ? "dark" : mode;
-  const themePrimary = preset.primary[swatchMode] ?? preset.primary.dark ?? "";
+  const themeAccent = preset.accent[swatchMode] ?? preset.accent.dark ?? "";
   const accentOptions: SwatchOption<Accent>[] = ACCENTS.map((accent) => {
     if (accent === "theme") {
-      const light = preset.primary.light ?? themePrimary;
-      const dark = preset.primary.dark ?? themePrimary;
+      const light = preset.accent.light ?? themeAccent;
+      const dark = preset.accent.dark ?? themeAccent;
       return {
         value: accent,
         label: `Theme default (${preset.name})`,
         color: `linear-gradient(135deg, ${light} 50%, ${dark} 50%)`,
-        ring: themePrimary,
+        ring: themeAccent,
       };
     }
     return {
@@ -522,7 +522,7 @@ function AppearancePage() {
             description={
               accentLocked
                 ? "High contrast keeps its own accent."
-                : "Used for primary buttons, focus rings, and selection."
+                : "Used for focus rings, links, unread marks and selection. Other colors also change primary buttons."
             }
             onReset={resetAccent}
             overridden={appearance.accent !== "theme"}

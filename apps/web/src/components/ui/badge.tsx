@@ -27,7 +27,7 @@ const badgeVariants = cva(
         destructive:
           "bg-[color-mix(in_srgb,var(--red)_10%,transparent)] text-red",
         unread:
-          "h-4 min-w-4 rounded-full bg-brand px-1 font-semibold text-2xs text-brand-foreground tabular-nums",
+          "h-4 min-w-4 rounded-full bg-brand-strong px-1 font-semibold text-2xs text-brand-foreground tabular-nums",
         ghost: "text-fg-2 [a&]:hover:bg-surface-2",
         link: "text-brand underline-offset-3 [a&]:hover:underline",
       },
