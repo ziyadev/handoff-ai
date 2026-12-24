@@ -5,9 +5,10 @@
 //! icon, web app, host and backend); the host pushes the new Convex functions
 //! to the existing database on the next start.
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -22,7 +23,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 /// check, the tray menu and the page all move this one state, so a download
 /// started by one is seen (and never repeated) by the others.
 #[derive(Clone, Default, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Status {
     /// Not checked yet this launch.
     #[default]
@@ -90,6 +95,27 @@ fn published(update: &Update) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Appends a line to `<app data>/logs/updater.log` ("Show logs" in the tray).
+/// stderr is not visible on Windows (GUI subsystem), so this is the only
+/// record of why a background check found or installed nothing.
+fn log(app: &AppHandle, line: &str) {
+    eprintln!("{line}");
+    let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("logs")) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("updater.log"))
+    {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let _ = writeln!(file, "[{secs}] {line}");
+    }
+}
+
 fn message(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
     app.dialog()
         .message(text)
@@ -107,7 +133,7 @@ fn install_and_restart(app: &AppHandle) -> Result<(), String> {
     // replaced (Windows locks running executables).
     crate::stop_host(app);
     if let Err(error) = update.install(bytes) {
-        eprintln!("update install failed: {error}");
+        log(app, &format!("update install failed: {error}"));
         message(
             app,
             "Update failed",
@@ -180,7 +206,6 @@ pub async fn check(app: AppHandle, manual: bool) {
         ),
         Ok(false) => {}
         Err(error) => {
-            eprintln!("update check failed: {error}");
             if manual {
                 message(
                     &app,
@@ -201,6 +226,18 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
         updater.check().await.map_err(|error| error.to_string())
     }
     .await;
+    let current = app.package_info().version.to_string();
+    match &result {
+        Ok(Some(update)) => log(
+            app,
+            &format!(
+                "checked: {} is available (installed {current})",
+                update.version
+            ),
+        ),
+        Ok(None) => log(app, &format!("checked: {current} is the latest version")),
+        Err(error) => log(app, &format!("update check failed: {error}")),
+    }
     match &result {
         Ok(Some(update)) => set_status(
             app,
@@ -224,6 +261,7 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
 /// Downloads `update` (progress in the status) and keeps it for the restart.
 async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
     let version = update.version.clone();
+    log(app, &format!("downloading {version}"));
     set_status(
         app,
         Status::Downloading {
@@ -252,6 +290,10 @@ async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
         .await;
     match result {
         Ok(bytes) => {
+            log(
+                app,
+                &format!("downloaded {}, waiting for a restart", update.version),
+            );
             set_status(
                 app,
                 Status::Ready {
@@ -264,6 +306,7 @@ async fn fetch(app: &AppHandle, update: Update) -> Result<(), String> {
         }
         Err(error) => {
             let message = format!("Couldn't download the update: {error}");
+            log(app, &message);
             set_status(
                 app,
                 Status::Error {
@@ -369,6 +412,6 @@ pub fn install_on_exit(app: &AppHandle) {
         return;
     };
     if let Err(error) = update.install(bytes) {
-        eprintln!("update install on quit failed: {error}");
+        log(app, &format!("update install on quit failed: {error}"));
     }
 }
