@@ -24,7 +24,7 @@ import { orchestratorDefaultMode } from "./threadPermissions";
 import { listTodoRows, planCountFields } from "./threadTodos";
 
 // Data migrations for app tables (component tables, e.g. Better Auth's, are
-// owned by their components). Usage: README "Migrations".
+// owned by their components). Usage: docs/development.md "Migrations".
 export const migrations = new Migrations<DataModel, typeof schema>(
   components.migrations,
   { schema }

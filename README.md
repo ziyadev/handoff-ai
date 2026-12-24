@@ -1,603 +1,158 @@
-# Handoff AI
+<div align="center">
 
-Handoff AI is a Linear-like workspace for handing work off to AI agents. Each **thread** is a unit of work you hand to an agent running in one of several harnesses (Claude Code, Codex, Cursor, and others), track while it runs, and review when it comes back.
+![Handoff AI: hand off the work, keep the thread](apps/web/public/og-image.png)
 
-**Status: early development, working end to end in local dev.** What exists:
+**Download:** [macOS (Apple silicon)](https://github.com/ziyadev/handoff-ai/releases/latest/download/Handoff-macOS-arm64.dmg) · [macOS (Intel)](https://github.com/ziyadev/handoff-ai/releases/latest/download/Handoff-macOS-x64.dmg) · [Windows](https://github.com/ziyadev/handoff-ai/releases/latest/download/Handoff-Windows-x64-setup.exe) · [Linux AppImage](https://github.com/ziyadev/handoff-ai/releases/latest/download/Handoff-Linux-x64.AppImage) · [Linux .deb](https://github.com/ziyadev/handoff-ai/releases/latest/download/Handoff-Linux-x64.deb)
 
-- **Threads** (`HND-<n>`): a timeline of messages, delegations, worker updates, approvals, PRs and CI; opened by hand, from a matched signal, or over MCP. Lists, "my threads", live typing/progress lines.
-- **Orchestrators**: LLM agents that run inside Convex (`@convex-dev/agent` + OpenRouter, default `z-ai/glm-5.3`). The lead delegates to worker roles, hands off to specialist orchestrators, asks for approvals, opens/merges PRs and reacts to CI ([docs/threads-runtime-design.md](./docs/threads-runtime-design.md)).
-- **Harness runs**: each worker runs Claude Code, GitHub Copilot or Cursor CLI in its own container (`packages/runtime`, Cloudflare Containers; local Docker in dev) on a work branch; people can take over a session and hand it back.
-- **Inbox**: approvals, mentions, review requests and failures per member.
-- **Handoff MCP** (`/mcp`): one tool registry for the orchestrator (`handoff_search_tools` / `handoff_call`), external agents (API tokens, Settings > API tokens) and workers (`report_result`, `post_progress`, `ask_orchestrator`) ([docs/handoff-mcp-design.md](./docs/handoff-mcp-design.md)).
-- Signals from vendor webhooks, workspace MCP integrations, auth, workspaces with roles/invitations, settings.
+[All releases](https://github.com/ziyadev/handoff-ai/releases/latest) · [Development](docs/development.md) · [Design system](DESIGN.md)
 
-Required for the agent features (Convex env, see [Convex env vars](#convex-env-vars)): `OPENROUTER_API_KEY` (orchestrator), `HARNESS_WORKER_URL` + `SERVICE_SECRET` (harness runs), the GitHub App vars (repositories). Workers reach `/mcp` locally without a tunnel (`http://host.docker.internal:3211`, or `HANDOFF_MCP_INTERNAL_URL`); external MCP clients need a public https URL (`MCP_PUBLIC_URL`, set by `bun run dev --tunnel`).
+</div>
 
-### Connect Claude Code to Handoff MCP
+---
 
-Create a token in Settings > API tokens (shown once), then from your project:
+Handoff is a board for work you give to coding agents.
 
-```sh
-claude mcp add --transport http handoff <MCP_PUBLIC_URL or http://127.0.0.1:3211>/mcp \
-  --header "Authorization: Bearer hnd_..."
-claude mcp list   # handoff: ... (HTTP) - connected
-```
+You write what needs doing. An orchestrator plans it, splits it up, and hands
+each piece to an agent: Claude Code, Codex, Copilot or Cursor. Each agent works
+on its own branch. You get a pull request to review, and every thread shows
+what it cost so far.
 
-Ask it things like "list the roles in Handoff" or "let fixer work on acme/api" (only writes the token's member may do; always-ask tools aren't offered over MCP).
+It runs on your computer. The desktop app bundles the database, the agent
+runtime and the UI. The orchestrator thinks with your Claude or ChatGPT
+subscription, so there's no API key to buy and no cloud account to set up.
 
-## For AI agents (read this first)
+![The Threads board with Backlog, Todo and In progress columns](docs/images/board.png)
 
-Dev is fully local: a **local Convex deployment** (http://127.0.0.1:3210, HTTP actions on :3211), the web app (:4000) and the harness Worker (`alchemy dev`, :1337, containers in local Docker). Once the [first run](#first-run-step-by-step) is done, one command starts all three:
+## Install
 
-```sh
-bun run dev                                              # convex + web + worker, prefixed output; Ctrl-C stops all
-bun run check && bun run typecheck                       # verify before you finish
-```
+Download the installer for your computer from the links above, open it and
+click through.
 
-Auth (Better Auth on Convex) needs `SITE_URL` and `BETTER_AUTH_SECRET` set on the Convex deployment; see [Convex env vars](#convex-env-vars). Auth emails are logged by the `convex` process (and `bunx convex logs` in `packages/backend`) until Resend is configured.
+|         | File                   | Notes                                                                                                                          |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| macOS   | `.dmg`                 | macOS 11+. Unsigned for now: right-click the app, then **Open**, the first time.                                               |
+| Windows | `-setup.exe` or `.msi` | Windows 10+. SmartScreen: **More info**, then **Run anyway**. Agents need [Git for Windows](https://git-scm.com/download/win). |
+| Linux   | `.AppImage` or `.deb`  | x64. Needs `git`.                                                                                                              |
 
-Where the rules live:
+The first launch takes about a minute while the local database sets itself up.
+After that it opens in a few seconds.
 
-| What                                                                  | Where                                                                               |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Repo rules, Ultracite code standards, skill loading                   | [`AGENTS.md`](./AGENTS.md) (`CLAUDE.md` just imports it)                            |
-| Setup / run instructions                                              | this file                                                                           |
-| UI design system (tokens, layout, recipes). Follow it, do not edit it | [`DESIGN.md`](./DESIGN.md)                                                          |
-| Convex rules (read before touching `packages/backend`)                | `packages/backend/AGENTS.md`, `packages/backend/convex/_generated/ai/guidelines.md` |
-| TanStack skills                                                       | `bunx --no-install --package @tanstack/intent intent list`                          |
+Then, in the app:
 
-Do not hand-edit `packages/backend/convex/_generated/` (regenerated by Convex, committed). Do not format vendored skills (`.agents/skills`, `.claude/skills`); Biome ignores them.
+1. **Create an account.** It lives on your machine, not on a server.
+2. **Settings > AI subscription:** sign in with Claude Pro/Max, ChatGPT or
+   GitHub Copilot. API keys work too.
+3. **Settings > Repositories > Create GitHub App:** one click in your
+   browser, then pick the repos.
+4. Write your first thread on the home screen and press Enter.
 
-## Stack
+A new release goes out on every merge to `main`.
 
-| Layer                                | Tech                                                                           | Version (from the repo)                               |
-| ------------------------------------ | ------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Runtime / package manager            | Bun workspaces + dependency catalog                                            | bun 1.4.5 (`packageManager`), Devbox pins 1.4.4       |
-| Node (Convex CLI, `npx` MCP servers) | Node.js                                                                        | 24 (Devbox)                                           |
-| Web framework                        | TanStack Start (React 19, Vite 8, Nitro `bun` preset)                          | start 1.169.7, router 1.170.46, nitro 3.0.260610-beta |
-| Data fetching                        | TanStack Query + `@convex-dev/react-query`                                     | query 5.108.1                                         |
-| UI                                   | Tailwind CSS v4, shadcn/ui (new-york, zinc), Radix, lucide-react, Geist fonts  | tailwind ^4.1.18                                      |
-| Backend                              | Convex (+ components: better-auth, resend, migrations, rate-limiter)           | ^1.51.0 (catalog)                                     |
-| Auth                                 | Better Auth via `@convex-dev/better-auth` (local install, organization plugin) | better-auth 1.7.21 (pinned), component ^0.13.0        |
-| Env validation                       | `@handoff/env` (`@t3-oss/env-core` + zod v4)                                   | env-core ^0.13.11, zod ^4.6.7                         |
-| Forms                                | TanStack Form + zod                                                            | react-form ^1.33.5                                    |
-| Language                             | TypeScript                                                                     | ^6.0.2 (catalog)                                      |
-| Lint / format                        | Ultracite on Biome                                                             | ultracite 8.3.1, biome 2.6.8                          |
-| Dev environment                      | Devbox (Nix), optional direnv                                                  | `devbox.json`                                         |
+## What you get
 
-Shared versions (`convex`, `react`, `react-dom`, `@types/*`, `typescript`, `better-auth`, `@convex-dev/better-auth`, `convex-helpers`, `zod`, `@t3-oss/env-core`) live in the root `package.json` `workspaces.catalog`; packages reference them as `"catalog:"`.
+**Agents as teammates.** Roles like Fixer, Tester and Researcher, each on a
+harness you pick, with their own history, success rate and cost.
 
-## Repo structure
+![The Fixer role page: current threads, recent work and stats](docs/images/teammates.png)
 
-```
-.
-├── apps/
-│   └── web/                      @handoff/web: TanStack Start app
-│       ├── src/
-│       │   ├── routes/           file-based routes; (auth)/ = auth pages, _app/settings/* = settings pages, invite.$invitationId.tsx,
-│       │   │                     api/auth/$.ts = Better Auth proxy, robots[.]txt.ts + sitemap[.]xml.ts; routeTree.gen.ts is generated
-│       │   ├── components/       app shell, sidebar, command palette, workspace switcher, user menu
-│       │   │   ├── brand/        logo.tsx: LogoMark / LogoTile / Logo (DESIGN.md 11)
-│       │   │   ├── settings/     settings nav + page blocks, account/ and workspace/ forms and dialogs
-│       │   │   └── ui/           shadcn/ui components (vendored from the registry)
-│       │   ├── integrations/tanstack-query/   QueryClient + devtools providers
-│       │   ├── lib/              convex.ts, auth-*.ts (client, server, guard, user), workspace.ts, preferences.ts,
-│       │   │                     appearance.ts, theme.ts, local-store.ts, seo.ts, user-agent.ts, utils.ts
-│       ├── public/               favicon.svg/.ico, apple-touch-icon, icon-192/512, icon-maskable-512, og-image.png, site.webmanifest
-│       │   ├── hooks/            use-mobile.ts
-│       │   └── styles.css        Tailwind + design tokens (from DESIGN.md)
-│       ├── components.json       shadcn config (aliases use the `#/` import prefix)
-│       ├── vite.config.ts        Vite + Nitro(bun) + Tailwind + TanStack Start
-│       ├── .env.example          VITE_CONVEX_URL / VITE_CONVEX_SITE_URL template (copy to .env.local)
-│       └── biome.jsonc           web-specific lint overrides
-├── packages/
-│   ├── env/                      @handoff/env: validated env (web-client, web-server, schema entrypoints)
-│   ├── runtime/                  @handoff/runtime: harness Worker (Alchemy v2, Durable Objects + containers), see docs/
-│   │   └── .env                  (gitignored) SERVICE_SECRET, CRED_KEY, CONVEX_SITE_URL (from .env.example)
-│   └── backend/                  @handoff/backend: Convex backend
-│       ├── convex/               convex.config.ts (components + typed env), auth.ts, permissions.ts, workspaces.ts, preferences.ts, http.ts, email.ts, ratelimits.ts, migrations.ts, schema.ts, threads.ts
-│       │   └── betterAuth/       locally installed Better Auth component (generated schema, adapter, workspace queries)
-│       │   └── _generated/       generated API/types, COMMITTED (includes ai/guidelines.md)
-│       ├── .agents/skills/       Convex agent skills (installed by `convex ai-files`)
-│       ├── .claude/skills/       same skills for Claude Code
-│       ├── AGENTS.md, CLAUDE.md  Convex agent instructions
-│       ├── skills-lock.json      pins the Convex skills
-│       ├── .env.local            (gitignored) local deployment config written by `convex dev`
-│       └── .convex/              (gitignored) local deployment data
-├── scripts/dev.ts                `bun run dev`: local Convex + web + Worker in one terminal
-├── scripts/setup.ts              dev bootstrap (deps, env files, Convex env); Devbox init hook
-├── docs/                         harness auth plan + Worker/Convex/web contract
-├── .agents/skills/               ultracite skill (for non-Claude agents)
-├── .claude/
-│   ├── skills/                   shadcn and ultracite skills for Claude Code
-│   └── settings.json             PostToolUse hook: `ultracite fix` after Write/Edit
-├── .mcp.json                     project MCP servers: shadcn, convex
-├── AGENTS.md / CLAUDE.md         agent rules (CLAUDE.md imports AGENTS.md)
-├── DESIGN.md                     UI design system, source of truth for all UI work
-├── skills-lock.json              pins the root skills (shadcn, ultracite) by commit + hash
-├── biome.jsonc                   root Biome config (extends ultracite/biome/core)
-├── devbox.json, devbox.lock      reproducible toolchain + `devbox run` scripts (commit both)
-├── .envrc                        direnv hook that loads the Devbox environment
-├── .vscode/settings.json         shared editor settings (Biome)
-├── bun.lock                      lockfile (commit it)
-└── package.json                  workspaces, catalog, root scripts
-```
+**Cost you can see.** Every thread shows what it spent, split by agent.
+Set a monthly budget and a per-thread cap: you get a warning at 80%, and
+the orchestrator stops at the cap.
 
-The web app imports the generated Convex API directly: `import { api } from "@handoff/backend/convex/_generated/api"`.
+![Thread cost breakdown and a monthly budget](docs/images/cost.png)
 
-## Quick start
+**Signals.** Sentry errors, failed deploys and alerts come in, rules decide
+what happens, and a thread opens on its own when it should.
 
-Pick one. All of them end with `bun run dev` serving http://localhost:4000 (finish the [first run](#first-run-step-by-step) once to create the local Convex deployment and the env files). Docker must be running for the harness Worker.
+![Incoming signals, rules and the thread they open](docs/images/signals.png)
 
-### Dev environment (devbox)
+**Your own subscription.** The orchestrator runs on the Claude or ChatGPT
+plan you already pay for.
 
-Recommended on Linux, macOS, WSL2 and NixOS. Devbox (Nix) provides every tool the dev flow uses, pinned in `devbox.json` / `devbox.lock`: Bun 1.4.4 (the newest in nixpkgs; `packageManager` says 1.4.5), Node.js 24, git, gh, jq, openssl, lsof, cloudflared (for `--tunnel`) and the Docker CLI with buildx (Linux; on macOS use Docker Desktop's CLI). Inside the shell they take precedence over host installs, and a [mise](https://mise.jdx.dev) activated in your shell rc is switched off.
+![Settings > AI subscription](docs/images/app-ai-subscription.png)
 
-```sh
-curl -fsSL https://get.jetify.com/devbox | bash   # NixOS: add pkgs.devbox to your system packages
-git clone <repo-url> handoff-ai && cd handoff-ai
-devbox shell      # first run downloads the toolchain; every entry runs scripts/setup.ts
-bun dev
-```
+**It learns.** The orchestrator keeps notes: facts about your code,
+lessons from threads that went wrong, and skills it writes for itself. Tell it
+"improve yourself" or press **Improve now** on its Memory tab.
 
-On every `devbox shell` / `devbox run`, `scripts/setup.ts` runs `bun install` when `bun.lock` changed, creates `apps/web/.env.local` from its example and `packages/runtime/.env` with fresh `SERVICE_SECRET` / `CRED_KEY` if missing. Once per machine, before the first `bun dev`:
+**Live everywhere.** The board, threads, costs and agent progress update in
+real time, in every window.
 
-1. **Docker daemon on the host**, usable without sudo (Linux: `sudo systemctl enable --now docker` and `sudo usermod -aG docker $USER`, then log in again; macOS: Docker Desktop). The harness Worker runs its containers there.
-2. **Link the local Convex deployment** (needs a free Convex account; writes `packages/backend/.env.local`):
+<details>
+<summary><b>More: inbox, routines, MCP, permissions</b></summary>
 
-   ```sh
-   cd packages/backend
-   bunx convex login
-   bunx convex dev --once --configure existing --team <team-slug> --project handoff-ai --dev-deployment local
-   cd ../..
-   ```
+- **Inbox:** approvals, mentions, review requests and failures, per person.
+- **Routines:** threads that start on a schedule, or a backlog thread with a
+  start time.
+- **Handoff MCP:** the same tools the orchestrator uses, for your own agents.
+  Create a token in Settings > API tokens, then:
 
-   The push at the end fails with "BETTER_AUTH_SECRET, SITE_URL are declared as required": expected. No account: `CONVEX_AGENT_MODE=anonymous bunx convex dev --once` instead.
-3. **`devbox run setup`**: sets the Convex env vars a local deployment needs (`SITE_URL`, `HARNESS_WORKER_URL`, `BETTER_AUTH_SECRET`, `INTEGRATIONS_ENC_KEY`, and `SERVICE_SECRET` from `packages/runtime/.env`). Optional vendor secrets (GitHub App: `bun run setup:github-app`, Resend, ...) are in [Convex env vars](#convex-env-vars).
+  ```bash
+  claude mcp add --transport http handoff http://127.0.0.1:13211/mcp --header "Authorization: Bearer hnd_..."
+  ```
 
-Then `bun dev` serves http://localhost:4000. `devbox run <dev|setup|typecheck|check|fix|build>` works without entering the shell. Note that `devbox run -- <cmd>` always runs from the repo root.
+- **Take over:** jump into an agent's session, do it yourself, hand it back.
+- **Workspaces and roles:** invite people, decide who can hand off, merge
+  and change settings.
 
-Optional, auto-load on `cd` with [direnv](https://direnv.net) (hooked into your shell): `direnv allow` once. `.envrc` loads the devbox env and reruns the setup when `bun.lock` changes. If you also use mise, its prompt hook can put its own bun/node back in front under direnv: check `which bun node` (they should point into `.devbox/`), or use `devbox shell`.
+</details>
 
-### Without Devbox (manual toolchain)
+<details>
+<summary><b>How it works under the hood</b></summary>
 
-Install [Bun](https://bun.sh) 1.4+ (`curl -fsSL https://bun.sh/install | bash`), Node.js 24, Git and Docker (daemon running), then:
+| Piece              | What it is                                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/desktop`     | Tauri app. Starts the pieces below on `127.0.0.1` and opens the window.                                                                           |
+| `apps/web`         | The UI. TanStack Start, React 19, Tailwind, shadcn/ui.                                                                                            |
+| `packages/backend` | Convex: data, realtime, auth, the orchestrator. Runs as a local Convex backend inside the app.                                                    |
+| `packages/runtime` | Runs the agent CLIs on your machine, one sandbox folder per run. Also serves the LLM gateway that signs the orchestrator in to your subscription. |
 
-```sh
-git clone <repo-url> handoff-ai && cd handoff-ai
+App data lives in your OS app-data folder under `ai.handoff.desktop`.
+Delete that folder to start over.
+
+Design notes: [desktop](docs/desktop-local-design.md) ·
+[threads runtime](docs/threads-runtime-design.md) ·
+[Handoff MCP](docs/handoff-mcp-design.md) ·
+[signals](docs/signals-design.md)
+
+</details>
+
+## Run from source
+
+You need [Bun](https://bun.sh) 1.4+, Node.js 24 and Git.
+
+```bash
+git clone https://github.com/ziyadev/handoff-ai.git && cd handoff-ai
 bun install
 bun run dev
 ```
 
-Node is required because the Convex CLI and the MCP servers run via `npx`/node.
+That starts Convex, the web app on http://localhost:4000 and the agent runtime.
+The first run needs a couple of one-time steps (Convex login, env vars);
+[docs/development.md](docs/development.md) walks through them.
 
-### Windows
+<details>
+<summary><b>Build the desktop app</b></summary>
 
-WSL2 is recommended: install a distro (`wsl --install`), then follow the Devbox or manual instructions above inside WSL. Keep the repo on the WSL filesystem (`~/`), not `/mnt/c`, for speed.
+Needs Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-Native Windows also works with Bun, Node.js 24, and Git installed (winget: `Oven-sh.Bun`, `OpenJS.NodeJS`, `Git.Git`). In PowerShell, set env vars with `$env:NAME = "value"` instead of `NAME=value`. Make sure `%USERPROFILE%\.bun\bin`, Node and Git are on `PATH`; for a single session:
-
-```powershell
-$env:PATH = "$env:USERPROFILE\.bun\bin;$env:LOCALAPPDATA\Programs\Git\cmd;$env:LOCALAPPDATA\Programs\nodejs;$env:PATH"
+```bash
+bun run desktop:build
 ```
 
-## First run (step by step)
+Installers land in `apps/desktop/src-tauri/target/release/bundle/`.
 
-Prerequisites: [Bun](https://bun.sh) 1.4+, Node.js 24 (the Convex CLI runs on node), Git, and a running **Docker** daemon (the harness Worker starts its containers there). No tunnel and no cloud services are needed for dev.
+</details>
 
-Firewall: the Worker's containers need outbound internet (Claude / OpenAI logins and prompts). `alchemy dev` routes their egress through the host (`172.17.0.1:<port>` on `docker0`), so a host firewall that drops input from Docker breaks them. On ufw: `sudo ufw allow in on docker0`.
+<details>
+<summary><b>Before you push</b></summary>
 
-1. **Clone and install**
-
-   ```sh
-   git clone <repo-url> handoff-ai && cd handoff-ai
-   bun install
-   ```
-
-2. **Create the local Convex deployment** (writes `packages/backend/.env.local`, gitignored, with `CONVEX_DEPLOYMENT=local:...`, `CONVEX_URL=http://127.0.0.1:3210`, `CONVEX_SITE_URL=http://127.0.0.1:3211`; data lives in `packages/backend/.convex/`, also gitignored):
-
-   ```sh
-   cd packages/backend
-   bunx convex login     # once; a local deployment is still tied to a Convex project for its dashboard
-   bunx convex dev --once --configure existing --team <team-slug> --project handoff-ai --dev-deployment local
-   ```
-
-   The first push stops with "Environment variables BETTER_AUTH_SECRET, SITE_URL are declared as required": expected, set them in step 3 and the next `bun run dev` pushes. Without a Convex account, `CONVEX_AGENT_MODE=anonymous bunx convex dev --once` creates an anonymous local deployment on the same ports instead.
-
-3. **Generate the shared secrets and set the Convex env vars** (still in `packages/backend`; `convex env set` starts the local backend on demand). `SERVICE_SECRET` must be the same value on Convex and in the Worker's `.env`:
-
-   ```sh
-   cp ../runtime/.env.example ../runtime/.env
-   SERVICE_SECRET="$(openssl rand -base64 32)"
-   sed -i "s|^SERVICE_SECRET=.*|SERVICE_SECRET=$SERVICE_SECRET|; s|^CRED_KEY=.*|CRED_KEY=$(openssl rand -base64 32)|; s|^CONVEX_SITE_URL=.*|CONVEX_SITE_URL=http://127.0.0.1:3211|" ../runtime/.env
-   printf '%s' "$SERVICE_SECRET" | bunx convex env set SERVICE_SECRET
-   bunx convex env set SITE_URL http://localhost:4000
-   bunx convex env set HARNESS_WORKER_URL http://localhost:1337
-   openssl rand -base64 32 | tr -d '\n' | bunx convex env set BETTER_AUTH_SECRET
-   openssl rand -base64 32 | tr -d '\n' | bunx convex env set INTEGRATIONS_ENC_KEY   # optional: integrations
-   bunx convex env list --names-only
-   cd ../..
-   ```
-
-   (macOS: `sed -i ''`.) See [Convex env vars](#convex-env-vars) for the optional ones (Resend etc.).
-
-4. **Create the web env file** (the local URLs are the defaults in the example):
-
-   ```sh
-   cp apps/web/.env.example apps/web/.env.local
-   ```
-
-   `VITE_CONVEX_URL` = `CONVEX_URL`, `VITE_CONVEX_SITE_URL` = `CONVEX_SITE_URL` from `packages/backend/.env.local`. `vite dev`/`vite build` fail fast if they are missing.
-
-5. **Run everything**
-
-   ```sh
-   bun run dev
-   ```
-
-   `scripts/dev.ts` checks the env files, Docker and the ports (4000, 3210, 3211, 1337), then runs `convex dev` (pushes `convex/` on save, regenerates `convex/_generated/`, prints function logs), `vite dev` and `alchemy dev` with `convex |`, `web |`, `worker |` prefixes. Ctrl-C stops all three; if one exits, the others are stopped too. Run the parts separately with `bun run dev:backend`, `bun run dev:web`, `bun run dev:runtime`.
-
-Open http://localhost:4000/sign-up (use `localhost`, not `127.0.0.1`: it must match `SITE_URL`). The local database starts empty: sign up, then connect harnesses in Settings. Local http is fine everywhere: Convex calls the Worker at `http://localhost:1337` and the Worker posts its callbacks to `http://127.0.0.1:3211/harness/callback` (vendor URLs such as `verificationUrl`/`authorizeUrl` must still be https).
-
-## Desktop app
-
-Handoff also ships as a desktop app (`apps/desktop`, Tauri v2) that runs everything on your computer: a bundled Convex local backend, the agent runtime and the web app, with no cloud account, Docker or API key needed. Design: [docs/desktop-local-design.md](./docs/desktop-local-design.md).
-
-**Install:** download the installer for your OS from the GitHub release (`desktop-v*` tags, built by `.github/workflows/desktop-release.yml`): `.dmg` (macOS), `.msi` / `-setup.exe` (Windows), `.AppImage` / `.deb` (Linux). Open it, click through, launch Handoff. Builds are unsigned until the signing secrets are set: on macOS right-click the app > Open the first time; on Windows SmartScreen > More info > Run anyway.
-
-**Build it yourself** (needs Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)):
-
-```sh
-bun run desktop:build             # build:resources + tauri build; installers in apps/desktop/src-tauri/target/release/bundle/
-bun run desktop:dev               # tauri dev with the bundled stack (run `bun run --cwd apps/desktop build:resources` once first)
-cd apps/desktop && bun run dev:shell   # the desktop window on top of `bun run dev` (http://localhost:4000)
-cd apps/desktop && bun run host        # just the host (no window), data in apps/desktop/.data
+```bash
+bun run check && bun run typecheck
 ```
 
-`build:resources` (`apps/desktop/scripts/build-resources.ts`, `--target <rust triple>` to cross-build) builds the web app for the desktop ports, bundles the host (`apps/desktop/host`) into `host.js`, downloads the pinned `convex-local-backend` and bun for the target, and pre-bundles the Convex functions into `convex-push.json`.
-
-**Ports** (127.0.0.1 only): Convex 13210 / 13211, web 14000, runtime 14337. A second launch focuses the running app.
-
-**Where data lives** (the OS app data dir for `ai.handoff.desktop`): `~/Library/Application Support/ai.handoff.desktop` (macOS), `%APPDATA%\ai.handoff.desktop` (Windows), `~/.local/share/ai.handoff.desktop` (Linux). It holds `convex/` (database and files), `secrets.json` (generated once, 0600: keep it with the database, they only work together), `logs/host.log`, and the runtime's sandboxes and tools. Delete the folder to reset Handoff.
-
-## Convex deployments (local for dev, cloud optional)
-
-- Dev uses the **local deployment** `local-<team>-handoff_ai` (above). Its dashboard: the link `convex dev` prints, or `bunx convex dashboard`. Reset it by stopping `bun run dev` and deleting `packages/backend/.convex/` (then redo step 3).
-- The cloud dev deployment `canny-lark-311` (project `handoff-ai`, team `ziadr265`, https://dashboard.convex.dev/t/ziadr265/handoff-ai) is kept but no longer used for dev. Switching to it: restore the env files saved when moving to local (gitignored `*.cloud.bak`):
-
-  ```sh
-  cp packages/backend/.env.local.cloud.bak packages/backend/.env.local
-  cp apps/web/.env.local.cloud.bak apps/web/.env.local
-  cp packages/runtime/.env.cloud.bak packages/runtime/.env
-  ```
-
-  A cloud deployment can't reach `localhost`, so the harness Worker then needs a public URL (deploy it, or expose `:1337` with a tunnel) set as `HARNESS_WORKER_URL` on that deployment. Switch back to local with `bunx convex dev --once --configure existing --team <team-slug> --project handoff-ai --dev-deployment local` (data and env vars of the local deployment are kept) and the local URLs in the two other files.
-- Create a fresh project instead: `bunx convex dev --once --configure new --team <team-slug> --project <name> --dev-deployment local`. `bunx convex login status` lists your teams.
-- Deploying: see [Production](#production).
-
-## Production
-
-Spec and rationale: `docs/plans/team-launch.md` section 3. Pieces: Convex cloud (backend), a Cloudflare Worker + Containers (harness runtime), a Docker image on Fly.io (web). CI (`.github/workflows/ci.yml`) runs check, typecheck and tests on every push to `main` and on PRs; nothing deploys from CI. Deploy order every time: Worker, then Convex, then web.
-
-1. Commit the working tree. Create the accounts: Convex (Pro for Sentry exception reporting), Cloudflare Workers Paid with Containers, Fly.io, Resend, OpenRouter, Sentry.
-2. DNS: `handoff.<company-domain>` CNAME to the Fly app, then `fly certs add handoff.<company-domain>`. Add the Resend domain records (SPF, DKIM) for the sending domain.
-3. Runtime: in `packages/runtime/.env` set new prod values of `SERVICE_SECRET`, `CRED_KEY` and `CONVEX_SITE_URL=https://<prod>.convex.site`, then `cd packages/runtime && bunx alchemy deploy --stage prod`. Every stage that is not `dev*` keeps its Alchemy state in Alchemy's Cloudflare-hosted state store (created in your account on first deploy), so any teammate with Cloudflare access can deploy; `alchemy dev` keeps local state in `.alchemy/`. Store `CRED_KEY` in the company password manager: losing or rotating it makes every stored harness token unreadable and everyone must reconnect.
-4. GitHub App: `bun run setup:github-app` against the prod Convex site URL, so setup, callback and webhook URLs point at `https://<prod>.convex.site`. Install it on the company org.
-5. Convex production env (`cd packages/backend && bunx convex env set --prod NAME value`):
-
-   | Variable                                                                                                                                      | Value                                                                                                                                                                           |
-   | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `SITE_URL`                                                                                                                                    | `https://handoff.<company-domain>` (exact origin, no trailing slash)                                                                                                            |
-   | `BETTER_AUTH_SECRET`                                                                                                                          | new 32+ random bytes, base64                                                                                                                                                    |
-   | `REQUIRE_EMAIL_VERIFICATION`                                                                                                                  | `true`                                                                                                                                                                          |
-   | `SIGNUP_ALLOWED_DOMAINS`                                                                                                                      | the company email domain(s), comma-separated. Other addresses can only sign up with a pending workspace invitation. Unset = anyone can sign up and spend your OpenRouter credit |
-   | `RESEND_API_KEY`, `RESEND_TEST_MODE=false`, `EMAIL_FROM`                                                                                      | verified sender                                                                                                                                                                 |
-   | `INTEGRATIONS_ENC_KEY`                                                                                                                        | new base64 of 32 random bytes; store it, never rotate casually                                                                                                                  |
-   | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET` | from step 4                                                                                                                                                                     |
-   | `HARNESS_WORKER_URL`, `SERVICE_SECRET`                                                                                                        | from step 3                                                                                                                                                                     |
-   | `OPENROUTER_API_KEY`                                                                                                                          | a key with a monthly credit limit set in OpenRouter                                                                                                                             |
-   | `GITHUB_MCP_CLIENT_ID`, `GITHUB_MCP_CLIENT_SECRET`                                                                                            | only if the GitHub MCP integration is used                                                                                                                                      |
-
-   Leave `SIGNALS_PUBLIC_URL`, `MCP_PUBLIC_URL`, `HANDOFF_MCP_INTERNAL_URL` unset (they default to the Convex site URL).
-6. Convex: `cd packages/backend && bunx convex deploy` (needs a production deployment or `CONVEX_DEPLOY_KEY`; declared env vars are validated on push). Then run any pending migrations (`migrations.ts`) against prod.
-7. Web: the `Dockerfile` at the repo root builds the Nitro `bun` output; the three public `VITE_*` values are build args (set in `fly.toml`, replace the placeholders). `fly launch --no-deploy --copy-config` once, then `fly deploy`. Check locally with `docker build --build-arg VITE_CONVEX_URL=... --build-arg VITE_CONVEX_SITE_URL=... --build-arg VITE_SITE_URL=... -t handoff-web .` and `docker run -p 3000:3000 handoff-web`. Open the site, sign up with a company address and check the verification email arrives.
-8. Before launch: `bun run check:prod-env -- --prod` checks that the production Convex deployment has every env var that keeps it safe (it never prints a value and exits 1 when something is missing), and `bun scripts/setup-github-app.ts --check` that the GitHub App is subscribed to every event Handoff needs (see [GitHub App](#github-app-repositories)).
-9. In the app: create the company workspace, connect GitHub repositories, set orchestrator monthly caps, then invite the team. Connect the workspace's Claude subscription once on the Harnesses page: every thread's workers run on that one connection per harness (`packages/backend/convex/runAs.ts`); Anthropic API keys are refused.
-10. Monitoring: connect Sentry in the Convex dashboard (Integrations > Exception reporting), enable Workers Logs for the Worker, add an uptime check on the site URL, enable daily Convex backups.
-
-## Environment variables (`@handoff/env`)
-
-`packages/env` validates env with `@t3-oss/env-core` + zod v4. Schemas live in `packages/env/src/schema.ts`.
-
-| Import                    | Use it in                                    | Contains                                                                                                                                                  |
-| ------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@handoff/env/web-client` | anywhere in `apps/web` (components, loaders) | `VITE_CONVEX_URL`, `VITE_CONVEX_SITE_URL`, `VITE_SITE_URL` (public, inlined at build time)                                                                |
-| `@handoff/env/web-server` | server-only code (server functions/routes)   | the public vars plus server-only vars (`NODE_ENV`; add secrets here). Marked with `@tanstack/react-start/server-only`, so a client import fails the build |
-| `@handoff/env/schema`     | `vite.config.ts`                             | raw zod shapes; the config validates `loadEnv(...)` at dev/build start (skip with `SKIP_ENV_VALIDATION=1`)                                                |
-
-```ts
-import { env } from "@handoff/env/web-client";
-new ConvexQueryClient(env.VITE_CONVEX_URL);
-```
-
-`VITE_SITE_URL` is the public origin of the web app (default `http://localhost:4000`), used by `lib/seo.ts` for canonical, Open Graph and sitemap URLs. Set it to the real origin (e.g. `https://handoff.ai`) when building for production.
-
-Rules: don't read `import.meta.env`/`process.env` directly in the app; never put a secret in a `VITE_*` var. To add a var: add it to the right shape in `schema.ts` (and to `runtimeEnv` in `web-client.ts` for client vars), then document it in `apps/web/.env.example`.
-
-Convex functions don't use `@handoff/env`: their vars are declared and validated natively in `packages/backend/convex/convex.config.ts` (`defineApp({ env })`) and read as `import { env } from "./_generated/server"`.
-
-## Convex env vars
-
-Set per deployment from `packages/backend` with `bunx convex env set NAME value`; check with `bunx convex env list --names-only` (never print values). A push fails if a required one is missing or invalid.
-
-| Name                             | Required | Purpose                                                                                                                                                   |
-| -------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL`                       | yes      | Web app origin, Better Auth `baseURL` and base of email links. Dev: `http://localhost:4000`; prod: the real origin                                        |
-| `BETTER_AUTH_SECRET`             | yes      | 32+ random bytes, base64. Signs/encrypts sessions and tokens. Different per deployment                                                                    |
-| `REQUIRE_EMAIL_VERIFICATION`     | no       | `true` = users must verify their email before signing in (set on production). Unset/`false` (dev default) = sign-up signs straight in                     |
-| `RESEND_API_KEY`                 | no       | Enables real email via Resend. Unset = dev mode: emails are not sent, links are logged (`bunx convex logs`)                                               |
-| `RESEND_TEST_MODE`               | no       | `false` = deliver to real recipients. Unset/`true` = Resend test mode (only `delivered@resend.dev`-style test addresses)                                  |
-| `EMAIL_FROM`                     | no       | Sender, e.g. `Handoff <auth@yourdomain.com>` (verified Resend domain). Default `Handoff <onboarding@resend.dev>`                                          |
-| `RESEND_WEBHOOK_SECRET`          | no       | Only if you add the Resend webhook route for delivery events                                                                                              |
-| `HARNESS_WORKER_URL`             | no       | Harness Worker (`packages/runtime`) base URL. Dev: `http://localhost:1337` (`alchemy dev`). Unset = harness sign-in disabled                              |
-| `SERVICE_SECRET`                 | no       | Bearer secret shared with the Worker: same value as `SERVICE_SECRET` in `packages/runtime/.env`. Needed with `HARNESS_WORKER_URL`                         |
-| `INTEGRATIONS_ENC_KEY`           | no       | base64 of 32 random bytes; encrypts integration credentials. Needed to connect integrations                                                               |
-| `GITHUB_MCP_CLIENT_ID`/`_SECRET` | no       | GitHub OAuth app for the GitHub MCP integration (callback `<CONVEX_SITE_URL>/integrations/oauth/callback`)                                                |
-| `GITHUB_APP_ID`                  | no       | GitHub App id (string). Set by `bun run setup:github-app`; needed for repository access                                                                   |
-| `GITHUB_APP_SLUG`                | no       | GitHub App slug; builds the install URL `https://github.com/apps/<slug>/installations/new`                                                                |
-| `GITHUB_APP_CLIENT_ID`           | no       | GitHub App OAuth client id                                                                                                                                |
-| `GITHUB_APP_CLIENT_SECRET`       | no       | GitHub App OAuth client secret                                                                                                                            |
-| `GITHUB_APP_PRIVATE_KEY`         | no       | GitHub App private key, PEM or base64-encoded PEM                                                                                                         |
-| `GITHUB_APP_WEBHOOK_SECRET`      | no       | GitHub App webhook secret (`POST /signals/github`). Set by `bun run setup:github-app`; unset = GitHub signals disabled                                    |
-| `SIGNALS_PUBLIC_URL`             | no       | Public origin for signal ingest URLs (vendors can't reach localhost). Set by `bun run dev --tunnel`; prod: unset (`CONVEX_SITE_URL`)                      |
-| `OPENROUTER_API_KEY`             | no       | OpenRouter key for the thread orchestrator. Unset = the orchestrator posts that it isn't configured and does nothing                                      |
-| `MCP_PUBLIC_URL`                 | no       | Public https origin of `/mcp` (Settings > API tokens shows it). Set by `bun run dev --tunnel`; unset = `SIGNALS_PUBLIC_URL`, then `CONVEX_SITE_URL`       |
-| `HANDOFF_MCP_INTERNAL_URL`       | no       | Origin worker containers use for `/mcp` when there's no https URL (http is fine). Unset in local dev = `http://host.docker.internal:3211`; `off` disables |
-
-`CONVEX_URL`/`CONVEX_SITE_URL` are built in; don't set them. Copy env vars between deployments without printing them: `bunx convex env list --include-values > file` (keep the file private, delete it after), then `bunx convex env set --from-file file` against the other deployment.
-
-### GitHub App (repositories)
-
-One command creates a GitHub App through GitHub's [App Manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) and stores its credentials on the Convex deployment of `packages/backend` (run it with the local backend up):
-
-```sh
-bun run setup:github-app                   # personal account, local defaults
-bun run setup:github-app --org my-org      # create it under an organization
-bun run setup:github-app --print           # print `convex env set` commands (production); prints secrets
-```
-
-It starts a temporary server on `127.0.0.1`, opens it in your browser (the URL is also printed), and posts the manifest to GitHub. Log in to GitHub, confirm the app name, and the script receives the redirect, exchanges the code for credentials, sets `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` (values go through stdin, never printed), then prints the app URL and the install URL. It gives up after 10 minutes.
-
-Flags: `--site-url` (Convex HTTP actions origin, default `http://127.0.0.1:3211`; the callback/setup URL is `<site-url>/github/setup`), `--web-url` (default `http://localhost:4000`), `--org <login>`, `--name` (default `Handoff AI (dev xxxx)`; app names are globally unique), `--public-url <url>` (public origin for the App webhook, see [Signals](#signals-vendor-webhooks)), `--update-webhook`, `--print`, `--help`. For production pass the real `--site-url`/`--web-url`/`--public-url` and use `--print`, then run the printed commands in `packages/backend` with `--prod`. The private key is printed base64-encoded there; the backend accepts PEM or base64. The app is private, requests contents/pull requests/issues write, checks/actions/metadata read, and subscribes to the `workflow_run`, `issues`, `check_suite`, `check_run`, `pull_request`, `pull_request_review`, `pull_request_review_comment` and `issue_comment` webhook events (signals, CI and PR review feedback). The webhook (`<public-url>/signals/github`, secret stored as `GITHUB_APP_WEBHOOK_SECRET`) is only active when created with `--public-url`: GitHub can't reach localhost.
-
-An App created before signals existed has no webhook events: create a new one (`bun run setup:github-app --public-url <url>`), or in the App settings subscribe to "Workflow run" and "Issues", tick "Active" under Webhook, then run `bun run setup:github-app --update-webhook --public-url <url>` (sets the URL, JSON payloads and the secret).
-
-Review events: PR reviews, review comments and PR comments reach the lead through the webhook events `pull_request_review`, `pull_request_review_comment` and `issue_comment`, and CI through `check_run`. A new App subscribes to them; an App created before that change must have them added by hand under GitHub > Settings > Developer settings > GitHub Apps > the app > Permissions & events. `bun scripts/setup-github-app.ts --check` (or `bun run setup:github-app --check`) reads the existing App's subscriptions and lists the events that are missing. Until they are added, reviews still arrive, by polling every few minutes instead of at once.
-
-### Signals (vendor webhooks)
-
-Signals are inbound events (errors, failed CI and deploys, issues, alerts) delivered to `POST <public-url>/signals/in/<publicId>` (one URL + secret per source) or, for GitHub, to the App webhook `POST <public-url>/signals/github`. Design: [`docs/signals-design.md`](./docs/signals-design.md); adapters (verify + normalize + auto-setup) live in `packages/backend/convex/signalVendors/`.
-
-| Source  | Setup                                                                                                                         | Verification                                                                |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Webhook | Copy URL + secret                                                                                                             | `Authorization: Bearer` or `X-Handoff-Signature: t=..,v1=..`                |
-| PostHog | Auto: host + project id + personal API key (scope `hog_function:write`); creates one hog function                             | `Authorization: Bearer` (sent from the function's encrypted secret headers) |
-| Sentry  | Internal integration: paste our URL as Webhook URL, paste its Client Secret back                                              | `Sentry-Hook-Signature` (HMAC-SHA256)                                       |
-| GitHub  | The GitHub App (above), events `workflow_run` + `issues`                                                                      | `X-Hub-Signature-256` with `GITHUB_APP_WEBHOOK_SECRET`                      |
-| Vercel  | Auto: access token (+ team); Vercel returns the signing secret                                                                | `x-vercel-signature` (HMAC-SHA1)                                            |
-| Linear  | Auto: API key with workspace admin (+ team key); our secret goes to `webhookCreate`                                           | `Linear-Signature` (HMAC-SHA256) + `webhookTimestamp` within 60s            |
-| Grafana | Webhook contact point: our URL; secret as HMAC secret (timestamp header `X-Grafana-Alerting-Timestamp`) or Bearer credentials | `X-Grafana-Alerting-Signature` (HMAC-SHA256 of `ts:body`)                   |
-
-Vendors can't reach `127.0.0.1`, so locally the default stack is tunnel-free and auto-setup is disabled. For real vendor deliveries:
-
-```sh
-bun run dev --tunnel        # + cloudflared quick tunnel to :3211, sets SIGNALS_PUBLIC_URL (removed on exit); needs cloudflared on PATH
-bun run setup:github-app --update-webhook --public-url https://<name>.trycloudflare.com   # GitHub: re-point the App webhook (the URL changes every run)
-```
-
-Sources created while the tunnel is up keep that URL; after a restart reconnect them (auto-setup sources) or update the URL in the vendor.
-
-Tests: `bun test` in `packages/backend` (adapter signature vectors and fixtures in `tests/fixtures/signals`), and `bun scripts/signals-e2e.ts` with `bun run dev` running: it seeds a throwaway `e2e-signals` workspace through the localhost-only `signalVendors/devSeed:seed`, posts signed fixtures for all 7 kinds and checks 202 / duplicate / 401 / 413 / 429 and the stored decisions (`bunx convex data signals`). It sets a temporary `GITHUB_APP_WEBHOOK_SECRET` when none is set and removes it afterwards. No vendor is contacted.
-
-## Auth
-
-Email + password with [Better Auth](https://better-auth.com) on Convex via `@convex-dev/better-auth`, set up per the [Convex TanStack Start guide](https://labs.convex.dev/better-auth/framework-guides/tanstack-start).
-
-- **Backend** (`packages/backend/convex/`): `auth.config.ts` (Convex JWT provider), `auth.ts` (`createAuth`, `authComponent`, the `getCurrentUser` query), `http.ts` (Better Auth routes at `/api/auth/*` on the `.convex.site` URL), `email.ts` (verification + reset emails).
-- **Web**: `/api/auth/$` proxies same-origin requests to Convex (`lib/auth-server.ts`); `__root.tsx` reads the session token on the server in `beforeLoad` (`isAuthenticated`, `token` in route context) and wraps the app in `ConvexBetterAuthProvider`; the Convex client uses `expectAuth: true`.
-- **Pages**: `/sign-up`, `/sign-in` (`?redirect=` back to the original page, default `/dashboard`), `/verify-email` (check-inbox + resend, and the landing page of the emailed link), `/forgot-password`, `/reset-password` (token from the emailed link). Signed-in users visiting sign-in/sign-up/forgot-password go to `/dashboard`.
-- **Email verification**: controlled by `REQUIRE_EMAIL_VERIFICATION`. Off (dev default): sign-up signs in and lands on `/dashboard`, no email is sent. On: sign-up sends a verification link and shows `/verify-email`; sign-in for an unverified address re-sends the link and goes to `/verify-email`; the link verifies, signs in and lands on `/verify-email?verified=true`.
-- **For UI code**:
-
-  ```ts
-  import { requireAuth } from "#/lib/auth-guard.ts";          // beforeLoad guard: redirects to /sign-in?redirect=...
-  import { currentUserQuery } from "#/lib/auth-user.ts";       // useQuery(currentUserQuery) -> user | null (api.auth.getCurrentUser)
-  import { signOut } from "#/lib/auth-client.ts";              // await signOut() -> signs out, full reload to /sign-in
-  ```
-
-  Gate UI with `useConvexAuth()` / `<Authenticated>` from `convex/react`, not Better Auth's `useSession` (Convex needs the token validated first). Sign-in/up/out only work from the browser (`authClient`), not from Convex functions.
-- **Rate limiting**: Better Auth's limiter (database storage in the component, stricter rules on sign-in, sign-up, password reset and verification endpoints) plus `@convex-dev/rate-limiter` on email sends (per recipient and global, `convex/ratelimits.ts`; over-limit sends are dropped silently).
-- **Dev links**: without `RESEND_API_KEY`, verification and reset links appear in `bunx convex logs` (run in `packages/backend`) and in the dashboard Logs page as `[email:dev] ... link=...`.
-- **Version pin**: `better-auth` is pinned to `1.7.21` in the catalog. 1.7.22+ use a query the `@convex-dev/better-auth` 0.13.0 adapter rejects (`_id ne`), which breaks password reset ([get-convex/better-auth#479](https://github.com/get-convex/better-auth/issues/479)); move up once a component release includes the fix. Don't take 1.8.x (outside the component's peer range).
-
-### Better Auth schema (local install)
-
-Better Auth is installed as a **local** Convex component ([docs](https://labs.convex.dev/better-auth/local-install)) because the organization plugin needs tables the npm component doesn't ship. Files in `packages/backend/convex/betterAuth/`:
-
-| File                 | What                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `convex.config.ts`   | `defineComponent("betterAuth")`, mounted by `convex/convex.config.ts` (same name as before, data kept)        |
-| `auth.ts`            | static `auth` instance, only for the CLI                                                                      |
-| `generatedSchema.ts` | written by the Better Auth CLI, never edit by hand                                                            |
-| `schema.ts`          | spreads the generated tables and adds our extra indexes (survives regeneration)                               |
-| `adapter.ts`         | `createApi(schema, createAuthOptions)`: the adapter functions                                                 |
-| `workspace.ts`       | our reactive queries over organization/member/invitation/organizationRole (wrapped by `convex/workspaces.ts`) |
-
-Regenerate the schema after changing anything schema-affecting in `createAuthOptions` (plugins, `additionalFields`, dynamic access control, teams), with the CLI version matching the pinned `better-auth`:
-
-```sh
-cd packages/backend
-npx auth@1.7.21 generate --config convex/betterAuth/auth.ts --output convex/betterAuth/generatedSchema.ts --yes
-bun run fix   # the CLI writes an absolute path in the header comment; keep it relative
-```
-
-Switching from the npm component to the local one kept all existing users, sessions and accounts (same component name, compatible schema). Accounts that predate workspaces get their personal workspace on their next sign-in, or immediately when an older live session opens the app (`api.workspaces.ensureDefault`).
-
-## Workspaces, roles and permissions
-
-Workspaces are Better Auth **organizations** (`organization` plugin, teams disabled). Every account gets a **personal workspace** on sign-up (`databaseHooks.user.create.after`); each new session starts in the user's default workspace (`session.create.before` sets `activeOrganizationId`). The personal workspace can't be deleted, left, or given a second owner.
-
-- **Reads are reactive Convex queries** (`api.workspaces.active | list | members | roles | invitation`, `apps/web/src/lib/workspace.ts`): renames, role changes and permission edits show up everywhere at once. The active workspace comes from the session (`identity.sessionId` -> `session.activeOrganizationId`), falling back to the default workspace.
-- **Writes go through Better Auth** (`authClient.organization.*`: create, update, setActive, inviteMember, updateMemberRole, removeMember, leave, delete, updateRole, acceptInvitation...), so its own checks apply. The workspace icon is in Convex storage (`workspaceIcons`, `api.workspaces.saveIcon`), guarded by Better Auth's `auth.api.hasPermission`.
-- **Access control** (`packages/backend/convex/permissions.ts`, shared with the web app): `owner` is the only static role (all permissions, read-only in the UI). `admin`, `member` and `guest` are **dynamic roles** (Better Auth dynamic access control, `organizationRole` table) seeded per workspace on creation and editable in **Settings > Permissions** by members with `role:manage`. Capabilities: `workspace:update`, `member:invite`, `member:manage`, `role:manage`, `thread:create`, `thread:handoff`, `harness:manage`, `agent:manage`. Each capability also grants the Better Auth built-in statements its endpoints check (e.g. `member:invite` -> `invitation:create|cancel`, `workspace:update` -> `organization:update`, `role:manage` -> `ac:*`). Only owners can delete a workspace.
-- **In UI code**: `useActiveWorkspace()` and `useCan("thread:create")` from `#/lib/workspace.ts` (also re-exported by `components/workspace-switcher.tsx`). Hide or disable controls the member lacks; the server enforces the same rules. For new app tables, store `organizationId` and check membership + capability server-side (see `resolveActive` in `convex/workspaces.ts`).
-- **Invitations**: Settings > Members invites by email + role. The email links to `/invite/<id>` (sign-in or sign-up with the invited address, then Accept / Decline). In dev (no `RESEND_API_KEY`) the link is logged: run `bunx convex logs` in `packages/backend` and look for `[email:dev] invitationEmail ... link=http://localhost:4000/invite/...`. Invites expire after 7 days; resending extends them.
-- **Preferences + appearance** live in the Convex `userPreferences` table (`api.preferences.get / update`), keyed by Better Auth user id. Appearance is also cached in localStorage only so the `<head>` scripts paint the right theme/accent before hydration; the cache is tagged with the user id and replaced when a different account signs in.
-
-## Settings
-
-`/settings` (redirects to `/settings/profile`) renders an inner nav inside the app shell (DESIGN.md 10). Account pages: **Profile** (avatar upload via Convex storage `api.avatars.*`, name, change email, delete account), **Preferences**, **Appearance** (theme, accent, density, motion), **Security** (change password with optional "sign out other sessions", active sessions list + revoke, linked sign-in methods). Workspace pages: **General** (name, URL slug with live availability, icon, leave/delete), **Members** (list, role changes, remove, invite + pending invites), **Permissions** (role x capability matrix). All reads are reactive Convex queries; all writes are authorized server-side (Better Auth endpoints or Convex mutations that check session + membership + capability).
-
-## Routines and scheduled starts
-
-Design: `docs/plans/routines.md`. **Routines** (`/routines`, `convex/routines.ts`) are saved, scheduled agent runs: a prompt, an optional repository / orchestrator / priority / permission mode, and a schedule (hourly, daily, weekdays, weekly or a custom 5-field cron, at most once an hour) read in an IANA timezone by `croner` (`convex/routineSchedule.ts`, pure, also imported by the web app). Each fire (or **Run now**) opens a `todo` thread with source `routine` that runs on the **owner's** Claude subscription; overlapping runs are skipped by default, a run over the lead's monthly cap is skipped, and three failed runs in a row put the routine in `error`. Each routine reschedules itself with `ctx.scheduler.runAt`; the 10-minute `schedule sweep` cron re-fires anything overdue and prunes run history after 90 days. A routine pauses when its owner leaves or loses `thread:create`; someone with `agent:manage` can take it over. **Scheduled start**: a backlog thread can be given a time (`threads.scheduleStart`, or `startAt` on `threads.create`); at that time it moves to todo as the person who scheduled it, and any move out of backlog clears the schedule.
-
-## SEO and brand assets
-
-- `lib/seo.ts`: `seo({ title, description, image, noindex })` returns the `head().meta` entries (title, description, Open Graph, Twitter card); every route sets its own title ("Inbox · Handoff AI"). `canonicalLink(path)` adds the canonical URL. The signed-in app (`_app`) and auth-only pages are `noindex`.
-- `robots.txt` and `sitemap.xml` are server routes (`routes/robots[.]txt.ts`, `routes/sitemap[.]xml.ts`) built from `VITE_SITE_URL`.
-- Brand: `components/brand/logo.tsx` holds the mark geometry (`LOGO_MARK_PATH`) and the `LogoMark` / `LogoTile` / `Logo` components; the icons in `apps/web/public/` (favicon, apple-touch-icon, PWA icons, `og-image.png`, `site.webmanifest`) are generated from the same path. See DESIGN.md 11.
-
-## Brand icons
-
-Provider, harness and integration logos live in `apps/web/src/components/brand-icons/`. To add one: fetch the SVG from models.dev (`https://models.dev/logos/<provider>.svg`) or SVGL (`https://svgl.app/library/<name>.svg`), then add a `{ mono, viewBox, paths }` entry to `glyphs.tsx` (`mono: true` strips fills so it uses `currentColor`; keep brand colours otherwise). Add its model list to `apps/web/src/lib/models.ts` for harnesses.
-
-## Email (Resend)
-
-Emails go through the `@convex-dev/resend` component (durable queue, retries). To send real email:
-
-1. Create an API key at https://resend.com and verify your sending domain (Resend > Domains).
-2. On the deployment: `bunx convex env set RESEND_API_KEY re_...`, `bunx convex env set EMAIL_FROM "Handoff <auth@yourdomain.com>"`.
-3. Leave test mode for real recipients: `bunx convex env set RESEND_TEST_MODE false`. While test mode is on (the component's default), Resend only accepts its test addresses such as `delivered@resend.dev`.
-
-Remove `RESEND_API_KEY` to go back to logged links.
-
-## Migrations
-
-Data migrations use `@convex-dev/migrations` (`packages/backend/convex/migrations.ts`). Pattern: widen the schema (new field `v.optional`), deploy, update writers, run the migration, then narrow the schema.
-
-```ts
-export const backfillPriority = migrations.define({
-  table: "threads",
-  migrateOne: async (ctx, doc) => {
-    if (doc.priority === undefined)
-      await ctx.db.patch(doc._id, { priority: "none" });
-  },
-});
-// then add internal.migrations.backfillPriority to the runAll list
-```
-
-Run from `packages/backend` (`exampleNoop` is a no-op template):
-
-```sh
-bunx convex run migrations:exampleNoop '{dryRun: true}'          # dry run
-bunx convex run migrations:run '{fn: "migrations:exampleNoop"}'  # run one
-bunx convex run migrations:runAll                                # run all listed, in order
-bunx convex run --component migrations lib:getStatus --watch     # status
-bunx convex run migrations:runAll --prod                         # production, after deploy
-```
-
-## Scripts reference
-
-| Where   | Script                       | What it does                                                | Devbox equivalent        |
-| ------- | ---------------------------- | ----------------------------------------------------------- | ------------------------ |
-| root    | `bun run dev`                | `scripts/dev.ts`: local Convex + web + Worker, one terminal | `devbox run dev`         |
-| root    | `bun run dev --tunnel`       | same + cloudflared tunnel, sets `SIGNALS_PUBLIC_URL`        |                          |
-| root    | `bun scripts/signals-e2e.ts` | signal ingestion e2e against the running local stack        |                          |
-| root    | `bun run dev:web`            | web only                                                    |                          |
-| root    | `bun run dev:backend`        | Convex only                                                 | `devbox run dev:backend` |
-| root    | `bun run dev:runtime`        | Harness runtime (`alchemy dev`, needs Docker)               |                          |
-| root    | `bun run build`              | `build` in all workspaces (only web defines one)            | `devbox run build`       |
-| root    | `bun run typecheck`          | `tsc --noEmit` in web and backend                           | `devbox run typecheck`   |
-| root    | `bun run check`              | `ultracite check` (Biome lint + format check)               | `devbox run check`       |
-| root    | `bun run fix`                | `ultracite fix` (auto-fix)                                  | `devbox run fix`         |
-| web     | `dev`                        | `bun --bun vite dev --port 4000 --strictPort`               |                          |
-| web     | `build`                      | `bun --bun vite build` (output in `apps/web/.output`)       |                          |
-| web     | `generate-routes`            | `bun --bun vite build` (regenerates `routeTree.gen.ts`)     |                          |
-| web     | `preview`                    | `bun --bun vite preview`                                    |                          |
-| web     | `start`                      | `bun .output/server/index.mjs` (run the production build)   |                          |
-| web     | `typecheck`                  | `tsc --noEmit`                                              |                          |
-| backend | `dev`                        | `convex dev`                                                |                          |
-| backend | `setup`                      | `convex dev --until-success` (first run / account linking)  |                          |
-| backend | `typecheck`                  | `tsc --noEmit -p convex`                                    |                          |
-| devbox  | `setup`                      | `scripts/setup.ts --convex`: deps, env files, Convex env    | `devbox run setup`       |
-
-Run a workspace script from the root with `bun run --filter @handoff/web <script>`.
-
-## Code quality and production
-
-- **Check / fix:** `bun run check` and `bun run fix` (Ultracite on Biome). Also `bunx ultracite doctor` to diagnose setup. Root `biome.jsonc` ignores `_generated`, `.nitro`, `.tanstack`, `.convex`, vendored skills, `skills-lock.json` and `DESIGN.md`; shadcn `ui/` components are formatted but not linted.
-- **Claude Code hook:** `.claude/settings.json` runs `bunx ultracite fix --skip=correctness/noUnusedImports --hook` after every `Write|Edit`, so agent edits are auto-formatted. Still run `bun run check` before finishing.
-- **Typecheck:** `bun run typecheck`.
-- **Build:** `bun run build` produces `apps/web/.output/` (Nitro `bun` preset).
-- **Run the production build:**
-
-  ```sh
-  bun run build
-  bun run --filter @handoff/web start     # = bun apps/web/.output/server/index.mjs
-  ```
-
-  `VITE_CONVEX_URL` and `VITE_CONVEX_SITE_URL` are baked in at build time, so set them (in `apps/web/.env.local` or the environment) before building.
-
-## Agent tooling
-
-- **`AGENTS.md` / `CLAUDE.md`:** repo conventions; `CLAUDE.md` is a one-line `@AGENTS.md` import. A pointer to this README is in `AGENTS.md`.
-- **`DESIGN.md`:** source of truth for UI (sections: design principles, color tokens, typography/spacing/radius/shadows/motion, layout, component patterns, iconography, do's and don'ts). Read it before UI work; do not edit it.
-- **Skills installed:**
-
-  | Skill                               | Location                                                             | Source                    | Update / reinstall                                                                                                                                       |
-  | ----------------------------------- | -------------------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | shadcn                              | `.claude/skills/shadcn`                                              | `shadcn/ui`               | `bunx skills update`, or `bunx skills experimental_install` to restore exactly what `skills-lock.json` pins                                              |
-  | ultracite                           | `.agents/skills/ultracite`, `.claude/skills/ultracite`               | `haydenbleasel/ultracite` | same as above                                                                                                                                            |
-  | Convex (about 30 `convex-*` skills) | `packages/backend/.agents/skills`, `packages/backend/.claude/skills` | `convex/agent-skills`     | from `packages/backend`: `bunx convex ai-files update` (refresh) or `bunx convex ai-files install` (reinstall); `bunx convex ai-files status` to inspect |
-  | TanStack Intent                     | shipped inside `node_modules` (not copied into the repo)             | `@tanstack/*` packages    | `bun install`; list with `bunx --no-install --package @tanstack/intent intent list`, load with `intent load <package>#<skill>`                           |
-
-  Skills are vendored and hash-pinned by `skills-lock.json`; Biome ignores them, so never reformat them.
-- **MCP servers (`.mcp.json`, auto-loaded by Claude Code):**
-  - `shadcn`: `npx shadcn@latest mcp` (browse/add registry components).
-  - `convex`: `npx -y convex@latest mcp start --project-dir packages/backend` (tables, data, function specs, logs; needs the deployment linked in first run).
-  - `agentation`: `npx -y agentation-mcp server` (see below).
-    All need Node/`npx` on `PATH`.
-- **Agentation (dev only):** a visual feedback toolbar. In `bun dev`, a small toolbar appears at the bottom of the page; click elements, add notes, and the annotations (selectors, source hints, your comment) can be copied as markdown or sent straight to the agent. It is rendered by `apps/web/src/components/dev-agentation.tsx`, gated by `import.meta.env.DEV` and lazy-loaded, so it is not in production bundles. To send annotations to Claude Code, approve the `agentation` MCP server from `.mcp.json` (it runs a local server on port 4747 that the toolbar connects to), then ask the agent to handle pending annotations (e.g. `watch_annotations`). Check it with `npx agentation-mcp doctor`. Desktop only.
-
-## Conventions
-
-- **Bun workspaces and catalog:** workspaces are `apps/*` and `packages/*`. Shared dependency versions go in the root `workspaces.catalog`; reference them as `"catalog:"`. Internal packages use `"workspace:*"` (e.g. web depends on `@handoff/backend`).
-- **Imports:** inside `apps/web`, `#/*` maps to `src/*` (e.g. `#/components/ui/button`).
-- **Add a shadcn component** (run in `apps/web`, where `components.json` lives):
-
-  ```sh
-  cd apps/web
-  bunx shadcn@latest add <component>       # add -o / --overwrite to replace existing files
-  ```
-
-- **Add a Convex function:** create or edit a file in `packages/backend/convex/` (read `convex/_generated/ai/guidelines.md` first; use validators for `args` and `returns`, as `threads.ts` does). With `bun run dev:backend` running, it is pushed and `_generated/` is regenerated; commit the regenerated files. Call it from the web app via `api.<file>.<name>` from `@handoff/backend/convex/_generated/api`.
-- **Routes:** add files under `apps/web/src/routes/`; `routeTree.gen.ts` regenerates on `dev`/`build` and is Biome-ignored.
-
-## Troubleshooting
-
-- **`Invalid environment variables` when starting web:** `VITE_CONVEX_URL` / `VITE_CONVEX_SITE_URL` are missing or not URLs. Create `apps/web/.env.local` from `.env.example` (first run, step 4) and restart `bun run dev:web` (Vite reads env at startup).
-- **Push fails with an env var error:** a declared Convex env var (`SITE_URL`, `BETTER_AUTH_SECRET`) is missing on the deployment; see [Convex env vars](#convex-env-vars).
-- **Sign-in "works" but you stay signed out / origin errors:** open the app at exactly `SITE_URL` (`http://localhost:4000`, not `127.0.0.1`).
-- **Where is the verification / reset email?** Without `RESEND_API_KEY` (the dev default; no email leaves the machine), the `convex |` output of `bun run dev` (or `bunx convex logs` in `packages/backend`) shows the `[email:dev] ... link=` URL.
-- **`bun run dev` says a port is in use (4000, 3210, 3211, 1337):** an old dev process (web, `convex dev`, `alchemy dev`) is still running; stop it (`lsof -i :4000` on Linux/macOS, `netstat -ano | findstr :4000` on Windows). Web is hard-coded to `--port 4000` in `apps/web/package.json`.
-- **`convex dev` fails with `panicked at ... fastant ... tsc_now.rs ... attempt to subtract with overflow` or "Local backend did not start on port 3210":** the local backend binary sometimes panics while calibrating its clock on CPUs whose TSC the kernel doesn't trust (check `/sys/devices/system/clocksource/clocksource0/current_clocksource`: `hpet` instead of `tsc`). It only happens at startup and is random, so `bun run dev` restarts `convex dev` up to 3 times (backend startup timeout 20s via `CONVEX_LOCAL_BACKEND_STARTUP_TIMEOUT_SECS`). For one-off commands just rerun them.
-- **Harness login or connection test times out locally (`internal`/`timeout`):** the containers have no internet. Docker must be running and the host firewall must let the containers out (ufw: `sudo ufw allow in on docker0`).
-- **Convex prompts for login or hangs in a non-interactive shell:** run `bunx convex login` once interactively, then pass `--configure existing --team <slug> --project handoff-ai --dev-deployment local` (see first run, step 2). `CONVEX_AGENT_MODE=anonymous` works without an account.
-- **`convex/_generated` missing or stale:** run `bun run dev:backend` (or `cd packages/backend && bunx convex dev --once`). It needs a deployment configured. Do not hand-edit it.
-- **Web can't find `@handoff/backend/convex/_generated/api`:** run `bun install` from the root (workspace link) and make sure `_generated` exists.
-- **Windows: `bun`/`node`/`git` not found:** add them to `PATH` (see Windows section); reopen the terminal after installing.
-- **Why `bun --bun vite`:** the `--bun` flag makes Vite run on the Bun runtime instead of Node (required for the Nitro `bun` preset's dev/build); use the package scripts rather than calling `vite` directly.
-- **`vite dev` fails with `Failed to load url …/nitro/…/dev-entry.mjs … Does the file exist?` (build still works):** Vite couldn't detect the monorepo root, so `server.fs.allow` only covers `apps/web` and the packages under the root `node_modules/.bun` are denied. Usual cause: the root `package.json` was saved with a UTF-8 BOM (Windows PowerShell `Set-Content`/`Out-File -Encoding utf8` add one), which makes Vite's `JSON.parse` fail. Re-save it as UTF-8 without BOM (see [vitejs/vite#22237](https://github.blesdmm.dns-dynamic.net/vitejs/vite/issues/22237) for the same failure mode).
-- **Native Windows quirks:** if something path- or watcher-related misbehaves, switch to WSL2.
-- **Lint failures on generated or vendored files:** these should already be ignored; run `bunx ultracite doctor` and check `biome.jsonc`.
+Code style is [Ultracite](https://www.ultracite.ai) (Biome). UI follows
+[DESIGN.md](DESIGN.md). Agents working in this repo: read
+[AGENTS.md](AGENTS.md) first.
+
+</details>
