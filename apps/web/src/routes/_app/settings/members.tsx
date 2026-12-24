@@ -157,7 +157,7 @@ const OwnershipChips = ({ ownership }: { ownership: Ownership }) => {
     <>
       {shown.map((chip) => (
         <span
-          className="bg-surface-2 max-w-[180px] truncate rounded-md px-1.5 py-px font-mono text-[11px]"
+          className="bg-surface-2 max-w-[180px] truncate rounded-md px-1.5 py-px font-mono text-[12px]"
           key={chip}
           title={chip}
         >
@@ -253,7 +253,7 @@ const MemberRow = ({
   if (isOwner && !canEditThis) {
     rolePill = (
       <span className="text-fg-2 inline-flex h-6.5 items-center gap-1.5 px-[7px] text-sm">
-        <Icon className="text-amber size-[13px]" icon={CrownIcon} />
+        <Icon className="text-amber size-[14px]" icon={CrownIcon} />
         Owner
       </span>
     );
@@ -277,7 +277,7 @@ const MemberRow = ({
   );
 
   return (
-    <li className="group/member border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
+    <li className="group/member border-divider hover:bg-surface-2 flex min-h-[58px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
       <UserAvatar
         image={member.image}
         name={member.name}
@@ -389,8 +389,8 @@ const InviteRow = ({
   }, [invitation.email, invitation.id]);
 
   return (
-    <li className="border-divider flex min-h-[52px] flex-wrap items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
-      <span className="border-border-strong text-fg-4 grid size-[26px] place-items-center rounded-full border-[1.3px] border-dashed">
+    <li className="border-divider flex min-h-[58px] flex-wrap items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0">
+      <span className="border-border-strong text-fg-4 grid size-[28px] place-items-center rounded-full border-[1.3px] border-dashed">
         <Icon className="size-3" icon={Mail01Icon} />
       </span>
       <div className="min-w-0 flex-1">

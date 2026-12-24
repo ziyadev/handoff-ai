@@ -42,7 +42,7 @@ const StepText = ({ text }: { text: string }) => {
             // biome-ignore lint/suspicious/noArrayIndexKey: static text split.
             key={index}
           >
-            <code className="bg-surface-2 rounded-xs px-1 py-px font-mono text-[12px]">
+            <code className="bg-surface-2 rounded-xs px-1 py-px font-mono text-[13px]">
               {part}
             </code>
             <CopyButton compact label="Copy command" text={part} />
@@ -163,7 +163,7 @@ export const TokenStep = ({
             {method.label}
           </label>
           {method.envVar ? (
-            <code className="text-fg-3 font-mono text-[11px]">
+            <code className="text-fg-3 font-mono text-[12px]">
               {method.envVar}
             </code>
           ) : null}

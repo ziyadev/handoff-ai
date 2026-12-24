@@ -12,6 +12,8 @@ interface PublicShellProps {
 /**
  * Chrome for public pages. `body` is `overflow: hidden`, so the shell scrolls
  * itself; `data-public-scroll` is also the hook for overflow checks.
+ * `data-ui-scale="site"` keeps the public site on its own denser type and
+ * spacing scale (styles.css); the signed-in app reads larger.
  */
 export const PublicShell = ({
   children,
@@ -20,6 +22,7 @@ export const PublicShell = ({
   <div
     className="bg-background text-foreground h-dvh overflow-y-auto motion-safe:scroll-smooth"
     data-public-scroll
+    data-ui-scale="site"
   >
     <a
       className="bg-surface-2 text-foreground sr-only rounded-md border px-2 text-xs font-medium focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:inline-flex focus:h-6.5 focus:items-center"

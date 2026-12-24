@@ -384,7 +384,7 @@ const SourceRow = ({
             {source.secretHint ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+                <span className="inline-flex items-center gap-1 font-mono text-[12px]">
                   <Icon
                     aria-hidden="true"
                     className="size-3"
@@ -477,7 +477,7 @@ const SourcesSkeleton = () => (
         className="border-divider flex h-[68px] items-center gap-3 border-t px-3.5 first:border-t-0"
         key={key}
       >
-        <Skeleton className="size-[26px] rounded-md" />
+        <Skeleton className="size-[28px] rounded-md" />
         <div className="flex flex-1 flex-col gap-1.5">
           <Skeleton className="rounded-pill h-3.5 w-40" />
           <Skeleton className="rounded-pill h-3 w-64 max-w-[70%]" />

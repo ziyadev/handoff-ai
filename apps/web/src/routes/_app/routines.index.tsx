@@ -84,7 +84,7 @@ const NoRoutines = ({
     title="No routines yet"
   >
     {canCreate ? (
-      <div className="flex w-full max-w-[760px] flex-col items-center gap-3">
+      <div className="flex w-full max-w-[820px] flex-col items-center gap-3">
         <div className="grid w-full grid-cols-3 gap-3 max-md:grid-cols-1">
           {ROUTINE_TEMPLATE_IDS.map((id) => (
             <TemplateCard id={id} key={id} onPick={onTemplate} />

@@ -101,7 +101,7 @@ export const WorkingNowList = ({
         <div className="flex flex-col items-center gap-1.5 px-4 py-6 text-center">
           <Icon
             aria-hidden="true"
-            className="text-fg-4 size-[22px]"
+            className="text-fg-4 size-[24px]"
             icon={Pulse01Icon}
           />
           <p className="text-md font-semibold">Everyone is idle</p>

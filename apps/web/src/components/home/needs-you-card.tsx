@@ -114,7 +114,7 @@ const PrDelta = ({ pr }: { pr: NonNullable<NeedsYouItem["pr"]> }) => (
 const NeedsYouRow = ({ item }: { item: NeedsYouItem }) => {
   const meta = kindMeta[item.kind];
   return (
-    <li className="group border-divider hover:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
+    <li className="group border-divider hover:bg-surface-2 flex min-h-[58px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors">
       <ThreadLink
         className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
         hash={item.link.hash}

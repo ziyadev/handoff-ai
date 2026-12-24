@@ -123,7 +123,7 @@ const Stepper = ({
             >
               <span
                 className={cn(
-                  "grid size-4 shrink-0 place-items-center rounded-full border text-[10px] transition-colors",
+                  "grid size-4 shrink-0 place-items-center rounded-full border text-[11px] transition-colors",
                   done && "bg-foreground text-background border-transparent",
                   active && "border-foreground",
                   !(done || active) && "border-border-strong"
@@ -198,7 +198,7 @@ const ScopeOption = ({
       <span
         aria-hidden="true"
         className={cn(
-          "mt-0.5 grid size-[15px] shrink-0 place-items-center rounded-full border-[1.5px]",
+          "mt-0.5 grid size-[16px] shrink-0 place-items-center rounded-full border-[1.5px]",
           checked ? "border-primary" : "border-border-strong"
         )}
       >
@@ -602,7 +602,7 @@ const ErrorStep = ({
       role="alert"
     >
       <Icon
-        className={cn("size-[22px]", isCancel ? "text-fg-4" : "text-red")}
+        className={cn("size-[24px]", isCancel ? "text-fg-4" : "text-red")}
         icon={icon}
       />
       <div>

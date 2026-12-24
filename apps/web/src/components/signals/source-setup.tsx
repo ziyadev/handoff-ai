@@ -56,7 +56,7 @@ export const CopyField = ({
 };
 
 const Code = ({ children }: { children: ReactNode }) => (
-  <code className="bg-surface-2 rounded-[4px] px-1 font-mono text-[12px] [overflow-wrap:anywhere]">
+  <code className="bg-surface-2 rounded-[4px] px-1 font-mono text-[13px] [overflow-wrap:anywhere]">
     {children}
   </code>
 );

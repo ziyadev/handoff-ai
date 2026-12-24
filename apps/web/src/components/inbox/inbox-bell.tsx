@@ -75,7 +75,7 @@ const RecentRow = ({
           <InlineMarkdown text={item.title} />
         </p>
         <div className="text-fg-3 mt-0.5 flex items-center gap-2 text-xs">
-          <span className="font-mono text-[11px]">{subjectOf(item).key}</span>
+          <span className="font-mono text-[12px]">{subjectOf(item).key}</span>
           <span className="ml-auto">
             <StateBadge item={item} />
           </span>

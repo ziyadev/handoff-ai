@@ -21,7 +21,7 @@ export const EmptyState = ({
 }: EmptyStateProps) => (
   <div className="flex flex-col items-center gap-1.5 px-6 py-14 text-center">
     <Icon
-      className={cn("size-[22px]", tone === "error" ? "text-red" : "text-fg-4")}
+      className={cn("size-[24px]", tone === "error" ? "text-red" : "text-fg-4")}
       icon={icon}
     />
     <h2 className="text-md font-semibold tracking-[-0.01em]">{title}</h2>

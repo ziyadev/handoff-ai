@@ -28,7 +28,7 @@ const ScopeTag = ({
       {readOnly ? null : (
         <button
           aria-label={`Remove ${tag}`}
-          className="text-fg-3 hover:bg-surface-3 hover:text-foreground grid size-[18px] place-items-center rounded-full transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          className="text-fg-3 hover:bg-surface-3 hover:text-foreground grid size-[20px] place-items-center rounded-full transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
           onClick={remove}
           type="button"
         >

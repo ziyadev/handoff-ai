@@ -269,7 +269,7 @@ const OwnerStack = ({ owners }: { owners: StackOwner[] }) => {
         </span>
       ))}
       {extra > 0 ? (
-        <span className="bg-surface-3 text-fg-2 relative z-[1] grid size-5 place-items-center rounded-full text-[10px] font-semibold shadow-[0_0_0_1.5px_var(--card)]">
+        <span className="bg-surface-3 text-fg-2 relative z-[1] grid size-5 place-items-center rounded-full text-[11px] font-semibold shadow-[0_0_0_1.5px_var(--card)]">
           +{extra}
         </span>
       ) : null}
@@ -301,7 +301,7 @@ const PlanRow = ({
       ? agentSuffix[worker.status]
       : undefined;
   return (
-    <li className="border-divider flex min-h-[34px] items-center gap-2.5 border-t px-3.5">
+    <li className="border-divider flex min-h-[38px] items-center gap-2.5 border-t px-3.5">
       <span aria-hidden="true">
         <StatusIcon
           className={cn(

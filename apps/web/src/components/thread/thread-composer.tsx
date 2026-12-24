@@ -131,7 +131,7 @@ const MentionOption = ({
         <ParticipantAvatar participant={participant} size={20} />
       </AvatarWithPip>
       <span className="truncate font-[450]">{participant.name}</span>
-      <span className="text-fg-3 truncate font-mono text-[11px]">
+      <span className="text-fg-3 truncate font-mono text-[12px]">
         @{participant.handle}
       </span>
       {isAgent ? (

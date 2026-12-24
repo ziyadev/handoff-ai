@@ -121,7 +121,7 @@ const SnapshotDetails = ({
   return (
     <div className="border-divider mt-3 border-t pt-3">
       <p className="text-fg-3 mb-1 text-xs font-medium">{title}</p>
-      <dl className="grid grid-cols-[112px_1fr] gap-y-1 text-sm">
+      <dl className="grid grid-cols-[124px_1fr] gap-y-1 text-sm">
         <dt className="text-fg-2">Commit</dt>
         <dd>
           <CommitLink repo={repo} sha={snapshot.commitSha} />

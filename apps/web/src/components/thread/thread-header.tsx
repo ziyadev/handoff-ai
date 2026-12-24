@@ -131,7 +131,7 @@ const ParticipantStack = ({
               />
             ))}
             {extra > 0 ? (
-              <span className="bg-surface-2 group-hover/stack:bg-surface-3 text-fg-2 text-2xs relative grid size-[22px] shrink-0 place-items-center rounded-full font-semibold tabular-nums">
+              <span className="bg-surface-2 group-hover/stack:bg-surface-3 text-fg-2 text-2xs relative grid size-[24px] shrink-0 place-items-center rounded-full font-semibold tabular-nums">
                 +{extra}
               </span>
             ) : null}
@@ -334,7 +334,7 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
       )}
       {source.label}
       {source.issueKey ? (
-        <span className="text-fg-3 font-mono text-[11px] font-normal">
+        <span className="text-fg-3 font-mono text-[12px] font-normal">
           {source.issueKey}
         </span>
       ) : null}
@@ -531,7 +531,7 @@ export const ThreadHeader = ({
         )}
         <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
           <RepoKindIcon size={12} />
-          <span className="truncate font-mono text-[11px]">{thread.repo}</span>
+          <span className="truncate font-mono text-[12px]">{thread.repo}</span>
         </span>
         {costNeedsLook(thread.budget) ? (
           <CostWarning budget={thread.budget} />

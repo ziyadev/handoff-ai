@@ -421,7 +421,7 @@ export const AttachmentChip = ({
           width={32}
         />
       ) : (
-        <span className="bg-sunken text-fg-2 grid size-8 shrink-0 place-items-center rounded-md font-mono text-[9.5px] tracking-[-0.01em]">
+        <span className="bg-sunken text-fg-2 grid size-8 shrink-0 place-items-center rounded-md font-mono text-[10.5px] tracking-[-0.01em]">
           {fileExtension(file.name)}
         </span>
       )}

@@ -97,7 +97,7 @@ const Stepper = ({
             >
               <span
                 className={cn(
-                  "grid size-4 shrink-0 place-items-center rounded-full border text-[10px] transition-colors",
+                  "grid size-4 shrink-0 place-items-center rounded-full border text-[11px] transition-colors",
                   done && "bg-foreground text-background border-transparent",
                   active && "border-foreground",
                   !(done || active) && "border-border-strong"
@@ -231,7 +231,7 @@ const ErrorStep = ({
       role="alert"
     >
       <Icon
-        className={cn("size-[22px]", isCancel ? "text-fg-4" : "text-red")}
+        className={cn("size-[24px]", isCancel ? "text-fg-4" : "text-red")}
         icon={icon}
       />
       <div>

@@ -187,7 +187,7 @@ export const NewOrchestratorCard = ({ index }: { index: number }) => (
   >
     <Icon
       aria-hidden="true"
-      className="text-fg-4 size-[18px]"
+      className="text-fg-4 size-[20px]"
       icon={Add01Icon}
     />
     <span className="font-medium">New orchestrator</span>

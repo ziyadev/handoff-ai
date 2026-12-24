@@ -162,7 +162,7 @@ export const InboxRow = ({
         ) : null}
         <span className="text-fg-3 flex min-w-0 items-center gap-2 text-xs">
           <KindChip item={item} />
-          <span className="shrink-0 font-mono text-[11px]">{subject.key}</span>
+          <span className="shrink-0 font-mono text-[12px]">{subject.key}</span>
           <span className="truncate">{subject.title}</span>
           <span className="ml-auto shrink-0">
             <StateBadge item={item} />
@@ -184,7 +184,7 @@ export const InboxRowsSkeleton = () => (
         className="border-divider nav:pr-4 nav:pl-6 flex items-start gap-3 border-t px-3.5 py-[11px] first:border-t-0"
         key={key}
       >
-        <Skeleton className="size-[22px] shrink-0 rounded-full" />
+        <Skeleton className="size-[24px] shrink-0 rounded-full" />
         <div className="flex flex-1 flex-col gap-1.5">
           <Skeleton className="rounded-pill h-3 w-[min(200px,60%)]" />
           <Skeleton className="rounded-pill h-3.5 w-[min(300px,85%)]" />

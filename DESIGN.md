@@ -13,7 +13,7 @@
 
 ## 1. Design principles
 
-1. **Calm and dense.** The base font size is **13.5px**, controls are **30px** tall, and rows are **40px** tall. This is a Linear-class tool for people who live in it all day, so fit more on screen and keep the chrome quiet.
+1. **Calm and readable.** The base font size is **15px**, controls are **33px** tall, and rows are **44px** tall (one step up from the original 13.5 / 30 / 40 so text and buttons stay legible on a 1080p screen at 100% scaling). This is a Linear-class tool for people who live in it all day, so fit a lot on screen and keep the chrome quiet.
 2. **Ink, warm white, one orange.** In the default Handoff theme the greys are slightly warm (hue 85–107, very low chroma) and content stays plain white. **Buttons are black**: `primary` is ink (`#1c1b19`) with warm white text, and the reverse in dark mode. **Orange is the brand** (`brand`, `#e53e1e` light, `#f0512b` dark) and marks what is live or yours: focus, selection, unread, counts, links, mentions, progress, the caret. Use it once per view region, never as a large fill and never for a call to action. Status and label colours are muted and mid-saturation. Nothing is neon. Other looks are theme presets (§14), never one-off colours.
 3. **Dark mode is redefined, not inverted.** Dark mode is genuinely dark (content `#1d1d1c`, body `#1a1a19`, sidebar `#151514`) with small, clear steps between the three. Primary buttons turn warm white, the orange gets lighter and the semantic colours get brighter. Card shadows collapse into 1px rings.
 4. **Borders over shadows.** Surfaces are separated by 1px hairlines (`border`, plus a fainter `divider` between rows). Shadows are reserved for floating things: popovers, the command palette, dialogs, toasts and dragged cards.
@@ -89,12 +89,12 @@ Accent overrides (Settings → Appearance → Customize, §14.4): Theme (default
 
 `styles.css` implements this section and §14; never paste token values into components. Its layers, in order:
 
-1. **Theme-independent runtime tokens** on `:root`: the radius scale (`--radius-xs…2xl`, `--radius-pill`), font faces (`--font-sans-face`, `--font-mono-face`, `--font-features`, `--font-weight-book`) and layout (`--sidebar-width` 252px, `--sidebar-width-icon` 52px, `--sidebar-row` 30px, `--topbar-h` 46px, `--row-h` 40px, `--card-pad` 10px, `--gutter` 24px).
+1. **Theme-independent runtime tokens** on `:root`: the radius scale (`--radius-xs…2xl`, `--radius-pill`), font faces (`--font-sans-face`, `--font-mono-face`, `--font-features`, `--font-weight-book`) and layout (`--sidebar-width` 276px, `--sidebar-width-icon` 58px, `--sidebar-row` 34px, `--topbar-h` 52px, `--row-h` 44px, `--row-h-2` 60px, `--card-pad` 11px, `--gutter` 26px), plus the **UI scale**: Tailwind's spacing unit `--spacing` (0.275rem = 4.4px, so every `h-*`/`p-*`/`gap-*`/`size-*` step is 10% larger than stock Tailwind) and the type scale `--ui-text-2xs…2xl` that the `text-*` utilities read. `[data-ui-scale="site"]` (set by `PublicShell`) restores the public site's denser scale (`--spacing` 0.25rem, 11 / 12 / 12.5 / 13.5 / 14.5 / 16 / 19 / 23px).
 2. **Theme blocks**, one per preset × mode, each defining **every** colour, elevation and `color-scheme` token (the shadcn set, the extended neutrals above, the hues, status, `pc-mix`, `shadow-*`, `brand*`). Handoff is `:root, [data-theme="handoff"]` + `.dark, [data-theme="handoff"].dark`; other presets are `[data-theme="x"]` + `[data-theme="x"].dark`; dark-only presets use one block for both selectors. Selectors are attribute-only (not `:root`-only) so any `[data-theme]` subtree, such as the Appearance gallery previews, renders with that theme's real tokens. Derived tokens (`--ring`, `--chart-1`, `--sidebar-primary`, `--brand`, `--brand-soft`, `--st-*`, `--chart-2…5`) are written as `var()` inside each block so they follow the block and accent overrides.
 3. **`[data-radius]`** and **`[data-font]`** blocks (§3.1, §3.4).
 4. **`@theme inline`** maps every token to a Tailwind utility (`--color-surface-2: var(--surface-2)` → `bg-surface-2`, `--radius-md: var(--radius-md)` → `rounded-md`, `--radius-pill` → `rounded-pill`, `--shadow-card` → `shadow-card`, `--font-sans: var(--font-sans-face), ui-sans-serif, …` → `font-sans`), plus the dense type scale (§3.2), `--font-weight-book` (450), motion easings and the 640 / 900 / 1100 breakpoints (`sm`, `nav`, `wide`).
 5. **Base layer**: borders default to `border-border`; body is `bg-app-bg text-foreground font-sans text-base antialiased` with the rendering settings in §3.1 and `overflow: hidden` (the shell scrolls its own regions); `::selection` brand @ 22%; caret `--brand`; `:focus-visible` 2px `--ring` outline, offset 1px, `--radius-sm`; thin scrollbars with a `border-strong` thumb; `kbd` recipe. Utilities: `scrollbar-none`, `tabular`.
-6. **Appearance attributes** on `<html>` (§14.3): accent overrides, `[data-density="compact"]` (`--row-h` 34px, `--card-pad` 8px), `[data-sidebar-density="compact"]` (`--sidebar-row` 26px), `[data-motion="reduce"]`.
+6. **Appearance attributes** on `<html>` (§14.3): accent overrides, `[data-density="compact"]` (`--row-h` 38px, `--row-h-2` 50px, `--card-pad` 9px), `[data-sidebar-density="compact"]` (`--sidebar-row` 29px), `[data-motion="reduce"]`.
 
 Theme colours are authored in OKLCH and contrast-checked (§14.5). To change a value, change it here (or in §14) first, then update the block in `styles.css`.
 
@@ -144,30 +144,30 @@ Theme colours are authored in OKLCH and contrast-checked (§14.5). To change a v
 - Font features per pairing (`--font-features`, applied as `font-feature-settings` on body): Geist `"cv11"`; Inter `"cv11", "ss01"` (open digits); IBM Plex Sans, Public Sans, Manrope `normal`; JetBrains Mono `"zero", "liga" 0, "calt" 0` (slashed zero, no ligatures). Never enable `ss01` on Geist (it opens the friendly alternates).
 - **Rendering** (every theme, base layer): body `antialiased` (`-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale`), `text-rendering: optimizeLegibility`, `font-optical-sizing: auto`, `font-synthesis: none` (no faux bold or italic); html `text-size-adjust: 100%`.
 - **Tabular numbers** only through the `tabular` utility (`font-variant-numeric: tabular-nums`): counts, dates, percentages, stats, timers, table numbers. Never globally.
-- Mono text: `font-mono text-[11px] text-fg-3` (task key), or `0.92em` with `tracking-[-0.01em]` inline.
+- Mono text: `font-mono text-[12px] text-fg-3` (task key), or `0.92em` with `tracking-[-0.01em]` inline.
 
 ### 3.2 Type scale
 
 | Token | Size | Usage | Weight / tracking |
 |---|---|---|---|
-| `text-2xs` | 11px | Sidebar group headers, eyebrows, counts, kbd, tooltips | 600, `uppercase tracking-[0.06em]` for eyebrows |
-| `text-xs` | 12px | Badges, labels, meta rows, table headers, small buttons, due dates | 500 |
-| `text-sm` | 12.5px | Buttons, breadcrumbs, tabs, toolbar, column headers, table cells, descriptions in empty states | 500 for controls |
-| `text-base` | 13.5px | **Body default**: nav items, row titles, card titles, inputs, menu items | 400 / 450 (titles, nav) |
-| `text-md` | 14.5px | Section headings (`h2`), dialog titles, empty-state titles, palette input | 600, `tracking-[-0.01em]` |
-| `text-lg` | 16px | Rare (large inputs) | — |
-| `text-xl` | 19px | Project page title, task-detail title, settings H1, mobile page H1 | 600, `tracking-[-0.018em]` |
-| `text-2xl` | 23px | Page H1 (e.g. "Good evening, Tanjim") | 600, `tracking-[-0.022em] leading-[1.2] text-balance` |
-| stat value | 22px | Dashboard KPI numbers | 600, `tracking-[-0.02em] leading-[1.1] tabular-nums` |
+| `text-2xs` | 12px | Sidebar group headers, eyebrows, counts, kbd, tooltips | 600, `uppercase tracking-[0.06em]` for eyebrows |
+| `text-xs` | 13px | Badges, labels, meta rows, table headers, small buttons, due dates | 500 |
+| `text-sm` | 13.5px | Buttons, breadcrumbs, tabs, toolbar, column headers, table cells, descriptions in empty states | 500 for controls |
+| `text-base` | 15px | **Body default**: nav items, row titles, card titles, inputs, menu items | 400 / 450 (titles, nav) |
+| `text-md` | 16px | Section headings (`h2`), dialog titles, empty-state titles, palette input | 600, `tracking-[-0.01em]` |
+| `text-lg` | 17.5px | Rare (large inputs) | — |
+| `text-xl` | 21px | Project page title, task-detail title, settings H1, mobile page H1 | 600, `tracking-[-0.018em]` |
+| `text-2xl` | 26px | Page H1 (e.g. "Good evening, Tanjim") | 600, `tracking-[-0.022em] leading-[1.2] text-balance` |
+| stat value | 24px | Dashboard KPI numbers | 600, `tracking-[-0.02em] leading-[1.1] tabular-nums` |
 
 Body line-height is 1.45. Long-form text (descriptions, comments) uses 1.55–1.6.
 
 ### 3.3 Spacing & sizing
 
-- 4pt scale, which matches Tailwind's default spacing (`1` = 4px). Common values: 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 48.
-- **Control heights:** `h-[22px]` xs icon button, `h-6.5` (26px) small button / search / chip / segmented, `h-7.5` (30px) default button / input / icon button / nav row / menu item, `h-9` (36px) large button / tabs.
-- **Rows:** list row `min-h-10` (40px; 34px in compact density), list header 32px, table header 34px / cell 36px, dashboard mini row 38px, group header 36px, palette item 38px.
-- **Gutter:** `px-6` (24px) on desktop, `px-4` (16px) below 900px.
+- 4.4px scale (`--spacing: 0.275rem`, so `1` = 4.4px; the public site keeps 4px). Arbitrary `[Npx]` values do not scale, so prefer spacing steps. Common steps: 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 12.
+- **Control heights:** `h-[24px]` xs icon button, `h-6.5` (28.6px) small button / search / chip / segmented, `h-7.5` (33px) default button / input / icon button / nav row / menu item, `h-9` (39.6px) large button / tabs.
+- **Rows:** list row `--row-h` (44px; 38px in compact density), two-line row `--row-h-2` 60px, table header 38px, card list row `min-h-[58px]`, palette item 38px.
+- **Gutter:** `px-6` (26.4px) on desktop, `px-4` (17.6px) below 900px.
 - **Gaps:** icon + label 6px (`gap-1.5`) in buttons, 9px in nav/menu items, 8px default inline cluster, 12px between kanban columns, 16px between dashboard panels, 20px under the page header.
 
 ### 3.4 Radius
@@ -240,24 +240,24 @@ Shadows are theme tokens (each preset tints them; dark modes collapse cards to a
 ### 4.1 App shell
 
 ```
-┌──────────── 252px ────────────┬──────────────────────────────────────────────┐
-│ Sidebar (bg-sidebar)          │ Top bar 46px (bg-background, border-b)       │
+┌──────────── 276px ────────────┬──────────────────────────────────────────────┐
+│ Sidebar (bg-sidebar)          │ Top bar 52px (bg-background, border-b)       │
 │  workspace switcher           │  breadcrumbs ... search  activity  bell  +New │
 │  primary nav                  ├──────────────────────────────────────────────┤
 │  WORKSPACE group              │ Content (bg-background, overflow-auto)       │
-│  PROJECTS group (tree)        │  .page: max-w-[1160px] mx-auto               │
+│  PROJECTS group (tree)        │  .page: max-w-[1240px] mx-auto               │
 │  ─ border-t ─                 │         pt-7 px-6 pb-18                      │
 │  usage / help / USER MENU     │  or full-bleed (board/list/table): flex col  │
 └───────────────────────────────┴──────────────────────────────────────────────┘
 ```
 
-- Root: `grid h-dvh grid-cols-[252px_minmax(0,1fr)]`; collapsed to an icon rail: `grid-cols-[52px_minmax(0,1fr)]`.
+- Root: `grid h-dvh grid-cols-[276px_minmax(0,1fr)]`; collapsed to an icon rail: `grid-cols-[58px_minmax(0,1fr)]`.
 - **Sidebar:** `bg-sidebar border-r border-sidebar-border flex flex-col overflow-hidden select-none`.
   - Top: `p-2 pb-1`. The workspace switcher button is `flex items-center gap-2 w-full px-1.5 py-[5px] rounded-md hover:bg-surface-3`, with the 22px workspace tile + `font-semibold text-base` name + `ChevronsUpDown` 14px.
   - Scroll area: `flex-1 overflow-y-auto px-2 pt-1 pb-3 scrollbar-none` (no visible scrollbar).
   - Groups: `mt-3.5`. The header is `h-6 px-2 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`, with a hover-only `+` icon button on the right.
   - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding the Settings row and the user row (avatar with green presence dot, name, chevrons) that opens the **only** user menu (§8.4).
-- **Top bar:** `h-[46px] shrink-0 flex items-center gap-1.5 pl-6 pr-3 border-b bg-background relative z-[5]`.
+- **Top bar:** `h-(--topbar-h)` (52px) `shrink-0 flex items-center gap-1.5 pl-6 pr-3 border-b bg-background relative z-[5]`.
   - Breadcrumbs: `text-sm text-fg-2`, items `hover:text-foreground`, current `text-foreground font-medium`, separator `/` in `text-fg-4 text-xs`, gap 8px. The **first crumb starts exactly on the gutter**, with no padding or hover fill.
   - Right cluster: search trigger, run-activity indicator, notifications bell (accent dot badge), `+ New ▾` secondary small button. **No user avatar here** (removed, see §8.2): the single user menu lives in the sidebar footer row (§8.4), so workspace scope (top-left) and personal scope (bottom-left) never compete with a second menu in the top bar.
   - Search trigger (wide): `h-6.5 w-[220px] px-2 rounded-md border bg-sunken text-sm text-fg-3 hover:border-border-strong` with placeholder and `⌘K` kbd. At ≤1100px it collapses to an icon button.
@@ -265,7 +265,7 @@ Shadows are theme tokens (each preset tints them; dark modes collapse cards to a
 - **Page header** (`.ph`): `flex items-start gap-3 mb-5 flex-wrap`. H1 `text-2xl font-semibold tracking-[-0.022em]`. Subtitle `mt-1 text-base text-fg-2`. Actions `ml-auto flex gap-1.5`.
 - **Project/thread-collection header** (full-bleed views): `px-6 pt-5 flex flex-col gap-3`. Row 1 is a 36px project icon + `text-xl font-semibold` title + favourite star (`text-amber`) + status pill dropdown, then on the right an avatar stack, an invite icon, a Share secondary button, settings and a `…` button. Row 2 is the view tabs (Overview, Board, List, Table, Calendar, Timeline, Files, Activity), which bleed to the edges: `-mx-6 px-[14px]`.
 - **Toolbar** under tabs: `flex items-center gap-1 px-6 py-2 border-b min-h-11 flex-wrap`. It holds a small search input (`h-6.5 w-[200px]`), ghost small buttons (`Filter`, `Sort: Manual`, `Group: Status`) and a primary small `+ New task` on the right.
-- **Settings:** `grid grid-cols-[220px_1fr]`. The nav column is `border-r pt-8 pb-6 bg-background` and reuses the sidebar group/row components (§10.1). Content is `max-w-[720px] px-10 pt-8 pb-20`. Rows are `grid grid-cols-[1fr_auto] gap-6 py-3.5 border-b border-divider`.
+- **Settings:** `grid grid-cols-[240px_1fr]`. The nav column is `border-r pt-8 pb-6 bg-background` and reuses the sidebar group/row components (§10.1). Content is `max-w-[780px] px-10 pt-8 pb-20`. Rows are `grid grid-cols-[1fr_auto] gap-6 py-3.5 border-b border-divider`.
 
 ### 4.2 Responsive behaviour
 
@@ -274,20 +274,20 @@ Shadows are theme tokens (each preset tints them; dark modes collapse cards to a
 | ≥ 1100px | Full layout; dashboard is two columns `grid-cols-[1.55fr_1fr] gap-4` |
 | < 1100px | Dashboard goes to one column; top search becomes an icon button |
 | < 900px | Sidebar becomes an **off-canvas drawer** (280px, `fixed`, `shadow-pop`, slides in over 220ms) with an `overlay` scrim. A hamburger appears in the top bar. Gutter is 16px. Page padding is `pt-5 pb-24`. Stats go to 2×2. Settings nav becomes a horizontal scroll strip. Board gets `pb-[90px]` |
-| < 640px | Top bar height 50px; breadcrumbs show only the current page. **Bottom tab bar** (Home, My Tasks, Projects, Inbox, More): `fixed bottom-0 inset-x-0 bg-background border-t`, each item `flex-col gap-0.5 min-h-12 text-[11px] text-fg-3`, active `text-foreground`, unread `7px` brand dot. Page H1 is 19px. Header actions wrap to full width. List rows become **stacked bordered cards** (`rounded-lg border my-1.5 p-2.5`, header row hidden). Drawers go full-screen. Dialogs become **bottom sheets** (`items-end`, `rounded-t-[14px]`, `max-h-[92vh]`). Toasts span the width above the tab bar (`bottom-[76px] inset-x-4`). Tap targets are ≥ 40px |
+| < 640px | Top bar height 50px; breadcrumbs show only the current page. **Bottom tab bar** (Home, My Tasks, Projects, Inbox, More): `fixed bottom-0 inset-x-0 bg-background border-t`, each item `flex-col gap-0.5 min-h-12 text-[12px] text-fg-3`, active `text-foreground`, unread `7px` brand dot. Page H1 is 19px. Header actions wrap to full width. List rows become **stacked bordered cards** (`rounded-lg border my-1.5 p-2.5`, header row hidden). Drawers go full-screen. Dialogs become **bottom sheets** (`items-end`, `rounded-t-[14px]`, `max-h-[92vh]`). Toasts span the width above the tab bar (`bottom-[76px] inset-x-4`). Tap targets are ≥ 40px |
 
 Use `max-nav:` / `max-sm:` variants (Tailwind v4 supports `max-*` with custom breakpoints), or design mobile-first with `nav:` and `wide:` prefixes.
 
 ### 4.3 Key measurements
 
-Sidebar 252 / 52 (rail) / 280 (mobile drawer) · sidebar row 30 (26 compact) · top bar 46 (50 mobile) · gutter 24/16 · page max-width 1160 · kanban column 284 (collapsed 44) · side drawer `min(620px,100vw)` · full drawer `min(980px, 100vw-48px)` inset 24px · dialog 560 (sm 420, lg 720) at `pt-[10vh]` · command palette `min(640px, 100vw-32px)` at `top-[12vh]` · popover 200–320px, `max-h-[min(420px,70vh)]` · toast max 400 at bottom-right 20px · project-card grid `repeat(auto-fill,minmax(290px,1fr)) gap-3` · file grid `minmax(180px,1fr)`.
+Sidebar 276 / 58 (rail) / 300 (mobile drawer) · sidebar row 34 (29 compact) · top bar 52 (50 mobile) · gutter 26/18 · page max-width 1240 · thread column 820 · thread side panel 330 (260–480) · kanban column 284 (collapsed 44) · side drawer `min(620px,100vw)` · full drawer `min(980px, 100vw-48px)` inset 24px · dialog 560 (sm 420, lg 720) at `pt-[10vh]` · command palette `min(640px, 100vw-32px)` at `top-[12vh]` · popover 200–320px, `max-h-[min(420px,70vh)]` · toast max 400 at bottom-right 20px · project-card grid `repeat(auto-fill,minmax(290px,1fr)) gap-3` · file grid `minmax(180px,1fr)`.
 
 ---
 
 ## 5. Component patterns (shadcn mapping + recipes)
 
 Install: `button input textarea checkbox switch radio-group select dropdown-menu popover tooltip dialog sheet command tabs toggle-group badge avatar progress separator skeleton sidebar sonner scroll-area breadcrumb table`.
-After generating, **edit the shadcn component files** to match the recipes below. Do not leave shadcn defaults, which are 36px tall, use 14px text and have different radii.
+After generating, **edit the shadcn component files** to match the recipes below. Do not leave shadcn defaults, which use their own heights, text sizes and radii.
 
 ### 5.1 Buttons (`components/ui/button.tsx`)
 
@@ -305,11 +305,11 @@ Base: `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded
 | Size | Classes |
 |---|---|
 | `sm` | `h-6.5 px-2 text-xs` |
-| `default` | `h-7.5 px-[11px]` |
+| `default` | `h-7.5 px-3` |
 | `lg` | `h-9 px-3.5 text-base` |
 | `icon` | `size-7.5 text-fg-2 hover:bg-surface-2 hover:text-foreground` (ghost by default) |
 | `icon-sm` | `size-6.5` |
-| `icon-xs` | `size-[22px] rounded-xs` |
+| `icon-xs` | `size-[24px] rounded-xs` |
 
 Loading: make the text transparent and center a 14px spinner (border colour `primary-foreground` on primary, `fg-2` on secondary/ghost).
 On the dashboard header: `Invite member` (secondary + `UserPlus`), `New project` (secondary + `FolderPlus`) and `New task` (primary + `Plus`) sit in a row with `gap-1.5`.
@@ -320,8 +320,8 @@ On the dashboard header: `Invite member` (secondary + `UserPlus`), `New project`
 - With leading icon: wrap in `relative`, icon `absolute left-2.5 size-3.5 text-fg-4`, input `pl-[30px]`, optional trailing `kbd` at `right-[7px]`.
 - `Textarea`: same, but `min-h-[72px] py-2 leading-normal resize-y`.
 - Field: `flex flex-col gap-1.5`. Label `text-sm font-medium text-foreground`. Hint `text-xs text-fg-3`. Error `text-xs text-red flex items-center gap-1`.
-- `Checkbox`: `size-[15px] rounded-[4px] border-[1.5px] border-border-strong bg-background hover:border-fg-4 data-[state=checked]:bg-primary data-[state=checked]:border-primary` with a check mark in `primary-foreground`. Round variant (task completion) is `size-4 rounded-full`.
-- `Switch`: track `h-[18px] w-[30px] rounded-full bg-border-strong data-[state=checked]:bg-primary`. Thumb `size-3.5 bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)]`, translate 12px with the spring curve.
+- `Checkbox`: `size-[16px] rounded-[4px] border-[1.5px] border-border-strong bg-background hover:border-fg-4 data-[state=checked]:bg-primary data-[state=checked]:border-primary` with a check mark in `primary-foreground`. Round variant (task completion) is `size-4 rounded-full`.
+- `Switch`: track `h-4.5 w-7.5 rounded-full bg-border-strong data-[state=checked]:bg-primary`. Thumb `size-3.5 bg-white shadow-[0_1px_2px_rgba(0,0,0,.2)]`, translate `translate-x-3` with the spring curve.
 - `RadioGroupItem`: 15px ring `border-[1.5px] border-border-strong`, checked ring `border-primary` + 7px primary dot.
 - `Select` trigger looks like Input with a 12px chevron in `fg-4`. When open: `border-ring shadow-[0_0_0_3px_var(--brand-soft)]`. The content uses the popover recipe.
 - Inline property pickers (task detail, table cells): **"pill button"**: `inline-flex items-center gap-1.5 h-6.5 px-[7px] rounded-md text-sm text-foreground hover:bg-surface-2`, with an empty state in `text-fg-3`, overdue in `text-red`, and an optional `border` variant.
@@ -338,7 +338,7 @@ Item: `h-6 px-[9px] rounded-pill text-xs font-medium text-fg-2 hover:text-foregr
 
 ### 5.5 Sidebar (shadcn `Sidebar`)
 
-Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon"` on desktop and the built-in Sheet below 900px (override `useIsMobile` to 900px).
+Set `--sidebar-width: 276px; --sidebar-width-icon: 58px`. Use `collapsible="icon"` on desktop and the built-in Sheet below 900px (override `useIsMobile` to 900px).
 
 - `SidebarMenuButton`: `h-7.5 gap-[9px] px-2 rounded-md text-base font-[450] text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground [&>svg]:size-4 [&>svg]:text-fg-4 hover:[&>svg]:text-fg-2`.
 - Active (`data-[active=true]`):
@@ -375,7 +375,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
   1. Label pills row (`flex flex-wrap gap-1`).
   2. Title: `text-base font-[450] leading-[1.4]`. Done cards use `text-fg-3 line-through`.
   3. Optional sub-progress: `ListChecks` icon + "1/3" + a 4px progress bar (`text-2xs text-fg-3`).
-  4. Meta row: `flex items-center gap-2.5 text-xs text-fg-3`, in this order: key (`font-mono text-[11px]`, e.g. `WEB-118`), priority glyph, due (`Calendar` 12px + date, coloured by urgency), repeat icon if any, then the assignee avatar (`ml-auto`, 20px).
+  4. Meta row: `flex items-center gap-2.5 text-xs text-fg-3`, in this order: key (`font-mono text-[12px]`, e.g. `WEB-118`), priority glyph, due (`Calendar` 12px + date, coloured by urgency), repeat icon if any, then the assignee avatar (`ml-auto`, 20px).
 
   Container: `bg-card rounded-lg shadow-card px-3 py-2.5 flex flex-col gap-2 cursor-pointer transition hover:-translate-y-px hover:shadow-[0_2px_6px_-2px_rgba(0,0,0,.08),0_0_0_1px_var(--border-strong)]`.
   Hover quick actions sit `absolute top-1.5 right-1.5` in a mini toolbar `bg-card rounded-md shadow-[0_0_0_1px_var(--border)] p-px` (hidden until hover).
@@ -438,12 +438,12 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 
 ### 5.13 Tooltip
 
-`bg-foreground text-fg-inv text-[11px] font-medium leading-none px-[7px] py-[5px] rounded-pill`, no arrow, 6px offset below (right of the collapsed rail), `delayDuration={350}`, 120ms fade.
+`bg-foreground text-fg-inv text-[12px] font-medium leading-none px-[7px] py-[5px] rounded-pill`, no arrow, 6px offset below (right of the collapsed rail), `delayDuration={350}`, 120ms fade.
 
 ### 5.14 Command palette (shadcn `Command` in `CommandDialog`)
 
 - Container: `fixed top-[12vh] left-1/2 -translate-x-1/2 w-[min(640px,calc(100vw-32px))] max-h-[70vh] rounded-2xl bg-popover shadow-pop overflow-hidden`, scrim `bg-overlay`. On mobile it sits at `top-2`.
-- Input row: `h-[50px] px-3.5 gap-2.5 border-b` with a ⌘ glyph, a borderless input at `text-md` with the placeholder "Type a command or search…", and an `Esc` kbd on the right.
+- Input row: `h-[54px] px-3.5 gap-2.5 border-b` with a ⌘ glyph, a borderless input at `text-md` with the placeholder "Type a command or search…", and an `Esc` kbd on the right.
 - Optional scope pills row: `px-3 py-2 border-b border-divider gap-1`. Pills are `h-6 px-[9px] rounded-full border text-xs text-fg-2`. The active pill inverts to `bg-foreground text-fg-inv`.
 - List: `p-1.5`. Group heading: `px-2.5 pt-2.5 pb-1 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3` (SUGGESTIONS, RECENT TASKS, NAVIGATION). Groups are separated by `border-b border-divider`.
 - Item: `h-[38px] px-2.5 gap-2.5 rounded-md text-base data-[selected=true]:bg-surface-2 [&_svg]:text-fg-2`. Trailing kbd chips (`N`, `P`, `/`, `Ctrl ⇧ L`) or a mono task key in `text-xs text-fg-3`. Matched characters are `text-primary font-semibold` (no highlight background).
@@ -460,7 +460,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 ### 5.16 Task / thread detail — side drawer (`Sheet side="right"`)
 
 - `SheetContent`: `w-[min(620px,100vw)] bg-background border-l shadow-[-18px_0_40px_-24px_rgba(0,0,0,.25)] p-0`. **No dimming scrim**: the overlay is transparent but still catches clicks. Entrance is `drawerIn` 340ms with staggered `riseIn` children. The expanded/full mode is a centred 980px panel with `rounded-2xl`, a scrim and `px-12 pt-7`.
-- Header bar: `h-[46px] px-4 pr-2.5 gap-1 border-b`. It shows a breadcrumb (project dot + name / mono key) and, on the right, "◯ Mark complete" (ghost sm), star, link, expand and `…` icon buttons, plus close.
+- Header bar: `h-(--topbar-h)` (52px) `px-4 pr-2.5 gap-1 border-b`. It shows a breadcrumb (project dot + name / mono key) and, on the right, "◯ Mark complete" (ghost sm), star, link, expand and `…` icon buttons, plus close.
 - Body: `px-6 pt-5 pb-8 overflow-y-auto`.
   - Title: an editable textarea `text-xl font-semibold tracking-[-0.018em] leading-[1.3] px-1.5 -mx-1.5 py-1 rounded-md hover:bg-surface-2 focus:bg-surface-2 focus:shadow-[0_0_0_1px_var(--border-strong)]`.
   - Properties: a `<dl>` with `grid grid-cols-[112px_1fr] gap-y-0.5 text-sm`. Each `dt` is `h-7.5 text-fg-2 flex items-center gap-[7px]` with an icon in `text-fg-4`. Each `dd` holds a **pill button** picker. Properties are Status, Priority, Assignee, Due date, Start date, Project, Labels, Repeat, Estimate and Blocked by. **[Handoff extension]** adds Harness, Agent, Model, Branch/PR and Run cost.
@@ -526,7 +526,7 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 
 **Do**
 - Use the tokens (`bg-surface-2`, `text-fg-3`, `border-divider`, `bg-brand-soft`, `shadow-pop`…). Never use raw hex values or Tailwind palette colours (`gray-500`, `indigo-600`, `zinc-*`, `slate-*`) in components.
-- Keep everything **dense**: 13.5px body, 30px controls, 26px for toolbar controls, 40px rows. Edit generated shadcn components down to these sizes.
+- Keep everything **calm and compact, not tiny**: 15px body, 33px controls, ~29px for toolbar controls, 44px rows. Edit generated shadcn components to these sizes. Never go below `text-2xs` (12px) for readable text; 10–11px only inside tiny avatar/glyph tiles.
 - Align every view's leftmost content to `--gutter` (24px / 16px).
 - Separate rows with `border-divider` and containers with `border`. Use `shadow-card` only on kanban cards and `shadow-pop` only on floating layers.
 - Show status and priority with the **custom glyphs**, labels with **neutral pills plus a 6px colour square**, project identity with **tinted tiles** (`color-mix` 14–17%) and agents with **brush marks** (§5.11).
@@ -593,12 +593,12 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 | Workspace switcher | **Top-left** (Linear). It sits on the same row as the Search and New thread icon buttons | Workspace is the top-level scope, and this row anchors ⌘K and create |
 | User menu | **Bottom-left footer row** (Capy) | Splits the workspace scope from personal scope. Presence and status live with the user |
 | Top-bar avatar from §4.1 | **Removed.** Top-right is: search trigger · run-activity indicator · bell · `+ New ▾` | Avoids having two user menus |
-| Collapse | `[` toggles the 252px sidebar and the 52px rail (§5.5). `⌘[` hides it entirely (0px), with a hover-to-peek strip on the left 8px | Linear-style focus mode |
+| Collapse | `[` toggles the 276px sidebar and the 58px rail (§5.5). `⌘[` hides it entirely (0px), with a hover-to-peek strip on the left 8px | Linear-style focus mode |
 | Customization | A right-click context menu on items, plus a "Customize sidebar…" dialog | Linear's 2024 pattern |
 
-### 8.3 Sidebar spec (252px, `bg-sidebar`)
+### 8.3 Sidebar spec (276px, `bg-sidebar`)
 
-Row recipe: §5.5 `SidebarMenuButton` (30px tall, 16px icon in `text-fg-4`, `font-[450]`). Counts use `text-2xs text-fg-3 tabular-nums`. Unread counts use the accent pill. Shortcut hints are **not** shown on the rows. They appear in the tooltip (350ms delay) as `kbd` chips, e.g. tooltip "Inbox `G` `I`".
+Row recipe: §5.5 `SidebarMenuButton` (`--sidebar-row` 34px tall, `size-4` icon in `text-fg-4`, `font-[450]`). Counts use `text-2xs text-fg-3 tabular-nums`. Unread counts use the accent pill. Shortcut hints are **not** shown on the rows. They appear in the tooltip (350ms delay) as `kbd` chips, e.g. tooltip "Inbox `G` `I`".
 
 ```
 ┌ HEADER  p-2 pb-1 ───────────────────────────────┐
@@ -727,7 +727,7 @@ Log out of Acme Robotics               log-out
 - Each workspace row shows an unread dot on the right if that workspace has unread inbox items.
 - Switching: the sidebar crossfades (120ms opacity) and the route resets to that workspace's last-visited page.
 
-### 8.6 Top bar & breadcrumbs (46px, extends §4.1)
+### 8.6 Top bar & breadcrumbs (52px, extends §4.1)
 
 **Breadcrumbs** start on the gutter, e.g. `Platform / Web app / HND-42 Fix OAuth refresh loop`.
 - Each crumb that has siblings gets a hover `ChevronDown`. It opens a sibling switcher popover (other projects or threads) with search.
@@ -819,7 +819,7 @@ Body copy is 17px, never under 14px. No eyebrows, no numbered steps, no icons in
 - The **main app sidebar stays** exactly as it is (Settings is a normal route under the shell; the top-bar breadcrumb reads `Settings`, then `Settings / Members` on sub-pages). There is **no "back to app" nav** and the sidebar is not swapped out. Settings gets a **second, inner nav column inside the content area**.
 - Container: `grid h-full grid-cols-[220px_minmax(0,1fr)]` (§4.1).
 - **Settings nav column:** `border-r bg-background pt-8 pb-6 overflow-y-auto` (no side padding: the `SidebarGroup` brings its own `px-2`, so rows are inset 8px like the main sidebar). It is built from the **same components as the main sidebar** (`SidebarGroup`, `SidebarGroupLabel`, `SidebarMenu`, `SidebarMenuButton`), not a copy of their classes. Groups are `mt-3.5 first:mt-0` (14px apart); the header is the `SidebarGroupLabel` eyebrow (`h-6 px-2 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`). The `pt-8` equals the body's `pt-8`, so the first eyebrow sits on the page `h1`'s line. Items are the §5.5 `SidebarMenuButton` recipe exactly: 30px tall with a 1px row gap (31px pitch), `gap-[9px] px-2 rounded-md text-base font-[450]`, **16px** icon in `text-fg-4`, hover `bg-sidebar-accent text-foreground`, active = **raised white chip** in light (`bg-background font-medium shadow-[0_1px_2px_rgba(0,0,0,.05),0_0_0_1px_var(--border)]`) and `bg-sidebar-accent` with no shadow in dark. Items are `<Link>`s (one route per section) so each page is deep-linkable.
-- **Body column:** `overflow-y-auto`. Inner wrapper `.set-in`: `max-w-[720px] px-10 pt-8 pb-20` (not centred; it hugs the nav).
+- **Body column:** `overflow-y-auto`. Inner wrapper `.set-in`: `max-w-[780px] px-10 pt-8 pb-20` (not centred; it hugs the nav).
 - **Page header:** `h1 text-xl font-semibold tracking-[-0.015em] mb-1` + lead paragraph `text-fg-2 text-base mb-6`. No page-level actions row; actions sit inside sections.
 - **Responsive (< 900px):** the grid collapses to one column (`grid-rows-[auto_minmax(0,1fr)]`); the nav becomes a **horizontal scroll strip** `flex items-center gap-1 overflow-x-auto px-3 py-2 border-b border-r-0 scrollbar-none`; groups and menus become `contents`, group headers hidden, items `w-auto shrink-0`. Body padding becomes `px-4 pt-5 pb-24`.
 
@@ -838,7 +838,7 @@ Body copy is 17px, never under 14px. No eyebrows, no numbered steps, no icons in
 |---|---|
 | **Section** (`.sblock`) | `mt-7`; `h2 text-base font-semibold pb-2 mb-1 border-b border-border`. First section on a page has `mt-0`. A danger section titles its `h2` in `text-red`. |
 | **Row** (`.srow`) | `grid grid-cols-[minmax(0,1fr)_auto] gap-6 items-center py-3.5 border-b border-divider`. Left: title `text-base font-medium` + optional description `text-sm text-fg-2 mt-0.5`. Right: the control (`flex items-center gap-2`). Below 640px the grid stacks (`grid-cols-1 gap-2`) with the control left-aligned. |
-| **Form block** | Vertical fields `flex flex-col gap-3.5 max-w-[440px]`; field = label `text-sm font-medium` + 30px input + hint `text-xs text-fg-3`; a primary "Save changes" button at the end. Prefixed URL inputs join a `bg-surface-2 text-fg-2` prefix cell to the input (`rounded-r-none` / `rounded-l-none`, shared border). |
+| **Form block** | Vertical fields `flex flex-col gap-3.5 max-w-[440px]`; field = label `text-sm font-medium` + 33px input + hint `text-xs text-fg-3`; a primary "Save changes" button at the end. Prefixed URL inputs join a `bg-surface-2 text-fg-2` prefix cell to the input (`rounded-r-none` / `rounded-l-none`, shared border). |
 | **Toggle** | shadcn `Switch` per §5.2: 30×18 track `bg-border-strong`, checked `bg-primary`, 14px `bg-background` thumb (`bg-primary-foreground` when checked), 12px travel with the spring curve. |
 | **Select** | §5.2 Select trigger, `w-auto min-w-[180px]`, 12px chevron in `fg-4`. |
 | **Segmented** (`.seg`) | §5.3 track `p-0.5 gap-0.5 rounded-md bg-surface-3`; items `h-6 px-[9px] rounded-pill text-xs font-medium`; "on" item `bg-background shadow-card`. Used for 2-way choices (Comfortable / Compact). |

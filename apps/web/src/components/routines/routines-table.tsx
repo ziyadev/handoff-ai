@@ -18,7 +18,7 @@ import { formatAgoAt, threadParam } from "#/lib/threads.ts";
 // "…" menu sit above it.
 
 const ROUTINE_GRID =
-  "@3xl:grid @3xl:grid-cols-[minmax(0,1fr)_170px_130px_120px_76px_26px] @3xl:items-center @3xl:gap-3 @5xl:grid-cols-[minmax(0,1fr)_170px_110px_140px_130px_120px_76px_26px]";
+  "@3xl:grid @3xl:grid-cols-[minmax(0,1fr)_170px_130px_120px_76px_28px] @3xl:items-center @3xl:gap-3 @5xl:grid-cols-[minmax(0,1fr)_170px_110px_140px_130px_120px_76px_28px]";
 
 /** Stacks above the row's stretched name link. */
 const ABOVE_LINK = "relative z-[1]";
@@ -49,7 +49,7 @@ const LastRun = ({ routine, now }: { now: number; routine: RoutineRow }) => {
       <RunStatusBadge status={run.status} />
       {run.thread ? (
         <Link
-          className={`${ABOVE_LINK} text-fg-3 hover:text-foreground truncate font-mono text-[11px] underline-offset-3 hover:underline`}
+          className={`${ABOVE_LINK} text-fg-3 hover:text-foreground truncate font-mono text-[12px] underline-offset-3 hover:underline`}
           params={{ threadId: threadParam(run.thread.key) }}
           title={run.thread.title}
           to="/threads/$threadId"
@@ -177,7 +177,7 @@ export const RoutinesTableSkeleton = () => (
   >
     {SKELETON_ROWS.map((key) => (
       <li
-        className="border-divider flex min-h-[52px] items-center gap-4 border-b px-3.5 last:border-b-0"
+        className="border-divider flex min-h-[58px] items-center gap-4 border-b px-3.5 last:border-b-0"
         key={key}
       >
         <Skeleton className="rounded-pill h-3.5 w-[min(240px,40%)]" />

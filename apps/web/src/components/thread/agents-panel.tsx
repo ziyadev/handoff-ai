@@ -227,7 +227,7 @@ const AgentTooltip = ({ agent }: { agent: AgentParticipant }) => {
         {vm ? (
           <>
             {" · "}
-            <span className="font-mono text-[11px] font-normal">{vm}</span>
+            <span className="font-mono text-[12px] font-normal">{vm}</span>
           </>
         ) : null}
       </span>
@@ -627,7 +627,7 @@ const AgentRow = ({
       <TooltipTrigger asChild>
         <Root
           className={cn(
-            "group/row hover:bg-surface-2 relative mx-1 grid min-h-[52px] grid-cols-[26px_minmax(0,1fr)] content-start gap-x-2.5 rounded-md py-2 pr-3 transition-colors hover:[--pip-ring:var(--surface-2)]",
+            "group/row hover:bg-surface-2 relative mx-1 grid min-h-[58px] grid-cols-[28px_minmax(0,1fr)] content-start gap-x-2.5 rounded-md py-2 pr-3 transition-colors hover:[--pip-ring:var(--surface-2)]",
             guide ? "pl-[34px]" : "pl-3",
             selected &&
               "bg-surface-2 hover:bg-surface-2 shadow-[inset_2px_0_0_var(--brand)] [--pip-ring:var(--surface-2)]",
@@ -659,7 +659,7 @@ const AgentRow = ({
               {agent.name}
               <span className="sr-only">{srHint}</span>
             </button>
-            <span className="text-fg-3 min-w-0 shrink truncate font-mono text-[11px]">
+            <span className="text-fg-3 min-w-0 shrink truncate font-mono text-[12px]">
               @{agent.handle}
             </span>
             {disclosure}
@@ -955,7 +955,7 @@ interface PanelHeaderProps {
 const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
   const title = "In this thread";
   return (
-    <div className="flex h-[46px] shrink-0 items-center gap-2 border-b pr-2 pl-4">
+    <div className="flex h-(--topbar-h) shrink-0 items-center gap-2 border-b pr-2 pl-4">
       {variant === "sheet" ? (
         <>
           <SheetTitle className="text-sm font-medium">{title}</SheetTitle>
@@ -1208,7 +1208,7 @@ const RailPerson = ({
   );
 };
 
-/** 52px collapsed panel: agent faces with status pips, then people. */
+/** 58px collapsed panel: agent faces with status pips, then people. */
 export const AgentsRail = ({
   agents,
   drivingId,
@@ -1221,7 +1221,7 @@ export const AgentsRail = ({
   const viewer = useViewer();
   return (
     <div className="flex h-full min-h-0 flex-col items-center">
-      <div className="flex h-[46px] w-full shrink-0 items-center justify-center border-b">
+      <div className="flex h-(--topbar-h) w-full shrink-0 items-center justify-center border-b">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

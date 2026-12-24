@@ -129,7 +129,7 @@ const StatCell = ({ stat }: { stat: PulseStat }) => (
       <Icon className="text-fg-4 size-3.5 shrink-0" icon={stat.icon} />
       {stat.label}
     </span>
-    <span className="text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
+    <span className="text-[24px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
       {stat.value}
     </span>
     <span className="text-fg-3 truncate text-xs">{stat.delta}</span>
@@ -168,7 +168,7 @@ const CardMessage = ({
     role={tone === "error" ? "alert" : undefined}
   >
     <Icon
-      className={cn("size-[22px]", tone === "error" ? "text-red" : "text-fg-4")}
+      className={cn("size-[24px]", tone === "error" ? "text-red" : "text-fg-4")}
       icon={icon}
     />
     <h3 className="text-md font-semibold tracking-[-0.01em]">{title}</h3>

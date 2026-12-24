@@ -198,7 +198,7 @@ const WorkspaceMenu = ({
             >
               <Icon icon={MessageMultiple01Icon} />
               Open thread
-              <span className="text-fg-3 ml-auto font-mono text-[11px]">
+              <span className="text-fg-3 ml-auto font-mono text-[12px]">
                 {session.thread.key}
               </span>
             </Link>
@@ -269,7 +269,7 @@ interface WorkspaceHeaderProps {
 }
 
 /**
- * 46px bar under the app top bar: session switcher, branch, PR chip, then
+ * 52px bar under the app top bar: session switcher, branch, PR chip, then
  * drive control, cost and the … menu. Below 640px: switcher + drive only.
  */
 export const WorkspaceHeader = ({
@@ -284,7 +284,7 @@ export const WorkspaceHeader = ({
   const control = sessionControl(session.state);
   const onPowerToggle = control === "start" ? onResume : onSuspend;
   return (
-    <header className="bg-background flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-3 max-sm:px-2">
+    <header className="bg-background flex h-(--topbar-h) shrink-0 items-center gap-2 border-b pr-2.5 pl-3 max-sm:px-2">
       <SessionSwitcher session={session} siblings={siblings} />
       {session.branch ? (
         <span className="text-fg-3 max-wide:hidden flex min-w-0 items-center gap-1">
@@ -294,7 +294,7 @@ export const WorkspaceHeader = ({
             icon={GitBranchIcon}
           />
           <span className="sr-only">Branch </span>
-          <span className="truncate font-mono text-[11px]">
+          <span className="truncate font-mono text-[12px]">
             {session.branch}
           </span>
         </span>

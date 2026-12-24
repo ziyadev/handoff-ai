@@ -17,8 +17,8 @@ export const PagePending = () => {
       className={cn(
         "animate-in fade-in-0 fill-mode-both delay-150 duration-200",
         pathname.startsWith("/settings/")
-          ? "max-nav:px-4 max-nav:pt-5 max-w-[720px] px-10 pt-8"
-          : "max-nav:px-4 max-nav:pt-5 mx-auto max-w-[1160px] px-6 pt-7"
+          ? "max-nav:px-4 max-nav:pt-5 max-w-[780px] px-10 pt-8"
+          : "max-nav:px-4 max-nav:pt-5 mx-auto max-w-[1240px] px-6 pt-7"
       )}
     >
       <span className="sr-only">Loading page</span>

@@ -110,7 +110,7 @@ export const WorkspaceSwitcher = ({
           {workspace ? (
             <WorkspaceIcon logo={workspace.logo} name={workspace.name} />
           ) : (
-            <Skeleton className="size-[22px] shrink-0 rounded-md" />
+            <Skeleton className="size-[24px] shrink-0 rounded-md" />
           )}
           <span className="text-foreground min-w-0 flex-1 truncate text-base font-semibold group-data-[collapsible=icon]:hidden">
             {workspace?.name ?? ""}

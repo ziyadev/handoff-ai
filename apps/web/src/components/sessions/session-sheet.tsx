@@ -153,7 +153,7 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
           icon={ArrowRight01Icon}
         />
         Session details
-        <span className="text-fg-3 ml-auto truncate font-mono text-[11px] font-normal">
+        <span className="text-fg-3 ml-auto truncate font-mono text-[12px] font-normal">
           {summary}
         </span>
       </CollapsibleTrigger>
@@ -170,7 +170,7 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
               <dd
                 className={
                   fact.mono
-                    ? "truncate font-mono text-[11px] leading-[18px]"
+                    ? "truncate font-mono text-[12px] leading-[18px]"
                     : "truncate leading-[18px] tabular-nums"
                 }
               >
@@ -234,7 +234,7 @@ const SessionMenu = ({
                 >
                   <Icon icon={MessageMultiple01Icon} />
                   Open thread
-                  <span className="text-fg-3 ml-auto font-mono text-[11px]">
+                  <span className="text-fg-3 ml-auto font-mono text-[12px]">
                     {session.thread.key}
                   </span>
                 </Link>
@@ -370,7 +370,7 @@ const SessionHeader = ({
             <span className="sr-only"> session</span>
           </SheetTitle>
           {session.handle ? (
-            <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+            <span className="text-fg-3 shrink-0 font-mono text-[12px]">
               @{session.handle}
             </span>
           ) : null}
@@ -397,7 +397,7 @@ const SessionHeader = ({
               <span
                 className={
                   part === session.branch
-                    ? "font-mono text-[11px]"
+                    ? "font-mono text-[12px]"
                     : "tabular-nums"
                 }
               >

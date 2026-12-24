@@ -320,7 +320,7 @@ export const McpClientGuide = ({
           <li className="flex gap-3" key={step.title}>
             <span
               aria-hidden="true"
-              className="bg-surface-2 text-fg-2 tabular mt-px grid size-5 shrink-0 place-items-center rounded-full border text-[11px] font-semibold"
+              className="bg-surface-2 text-fg-2 tabular mt-px grid size-5 shrink-0 place-items-center rounded-full border text-[12px] font-semibold"
             >
               {index + 1}
             </span>

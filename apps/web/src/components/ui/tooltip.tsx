@@ -37,7 +37,7 @@ function TooltipContent({
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
         className={cn(
-          "animate-in fade-in-0 duration-120 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 z-50 w-fit origin-(--radix-tooltip-content-transform-origin) rounded-pill bg-foreground px-[7px] py-[5px] font-medium text-[11px] text-fg-inv leading-none text-balance",
+          "animate-in fade-in-0 duration-120 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 z-50 w-fit origin-(--radix-tooltip-content-transform-origin) rounded-pill bg-foreground px-[7px] py-[5px] font-medium text-[12px] text-fg-inv leading-none text-balance",
           className
         )}
         data-slot="tooltip-content"
