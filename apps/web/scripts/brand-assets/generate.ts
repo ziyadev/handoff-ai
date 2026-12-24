@@ -201,7 +201,7 @@ const main = (): void => {
     for (const [name, size] of DESKTOP_PNGS) {
       writeFileSync(join(dir, name), icon(size));
     }
-    writeFileSync(join(dir, "icon.ico"), icoOf([16, 24, 32, 48, 64, 256]));
+    writeFileSync(join(dir, "handoff.ico"), icoOf([16, 24, 32, 48, 64, 256]));
     const slots = ICNS_SLOTS.map(([type, size]) =>
       chunk(type, icon(size, { ...FULL_TILE, tile: MAC_TILE }))
     );

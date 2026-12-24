@@ -24,7 +24,7 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/handoff.icns",
-      "icons/icon.ico"
+      "icons/handoff.ico"
     ],
     "externalBin": ["binaries/handoff-bun"],
     "resources": ["resources/**/*"],
@@ -34,6 +34,17 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "headerImage": "windows/header.bmp",
+        "installerHooks": "windows/hooks.nsh",
+        "installerIcon": "icons/handoff.ico",
+        "sidebarImage": "windows/sidebar.bmp",
+        "uninstallerIcon": "icons/handoff.ico"
+      },
+      "wix": {
+        "bannerPath": "windows/banner.bmp",
+        "dialogImagePath": "windows/dialog.bmp"
       }
     },
     "linux": {
