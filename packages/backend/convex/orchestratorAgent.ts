@@ -6,10 +6,12 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { withAttachments } from "./attachments";
+import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
+import { buildFolderTools } from "./orchestratorFolders";
 import { buildGitTools } from "./orchestratorGitTools";
 import type { HandoffAccess } from "./orchestratorHandoff";
 import type { HistoryStats } from "./orchestratorHistory";
@@ -725,9 +727,12 @@ const turnHandoffAccess = (setup: TurnSetup): HandoffAccess | undefined => {
 const repoKindsOf = (
   repositories: readonly { local?: boolean }[]
 ): MergeToolKinds => {
-  const local = repositories.some((repo) => repo.local === true);
+  // The desktop app only has local folders, even before the first one.
+  const desktop = isDesktop();
+  const local = desktop || repositories.some((repo) => repo.local === true);
   const localOnly =
-    repositories.length > 0 && repositories.every((repo) => repo.local);
+    desktop ||
+    (repositories.length > 0 && repositories.every((repo) => repo.local));
   return { github: !localOnly, local };
 };
 
@@ -788,6 +793,7 @@ const buildTurnTools = async (
           ? buildOrchestratorTools(ctx, scope)
           : withoutPrTools(buildOrchestratorTools(ctx, scope))),
         ...buildMergeTools(ctx, bridge, repoKinds),
+        ...buildFolderTools(ctx, bridge),
         // Local folders only: no CI, no PR reviews, no GitHub branch update.
         ...(github ? buildCiTools(ctx, bridge) : {}),
         ...(github ? buildReviewTools(ctx, bridge) : {}),

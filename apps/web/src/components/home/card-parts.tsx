@@ -24,7 +24,7 @@ export const CompactEmpty = ({
   children,
 }: CompactEmptyProps) => (
   <div className="border-divider flex flex-col items-center gap-1.5 border-t px-4 py-7 text-center">
-    <Icon className={cn("text-fg-4 size-[22px]", iconClassName)} icon={icon} />
+    <Icon className={cn("text-fg-4 size-[24px]", iconClassName)} icon={icon} />
     <p className="text-md font-semibold tracking-[-0.01em]">{title}</p>
     <p className="text-fg-2 max-w-[340px] text-sm">{description}</p>
     {children}
@@ -55,7 +55,7 @@ export const CardCount = ({ value }: { value: number }) => (
 
 /** Thread key in mono (DESIGN.md 5.8). */
 export const ThreadKey = ({ value }: { value: string }) => (
-  <span className="text-fg-3 shrink-0 font-mono text-[11px] whitespace-nowrap">
+  <span className="text-fg-3 shrink-0 font-mono text-[12px] whitespace-nowrap">
     {value}
   </span>
 );
@@ -78,7 +78,7 @@ export const RowsSkeleton = ({ rows = 3 }: { rows?: number }) => (
     <span className="sr-only">Loading</span>
     {SKELETON_KEYS.slice(0, rows).map((key) => (
       <div
-        className="border-divider flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2"
+        className="border-divider flex min-h-[58px] items-center gap-2.5 border-t px-3.5 py-2"
         key={key}
       >
         <Skeleton className="size-5 shrink-0 rounded-md" />

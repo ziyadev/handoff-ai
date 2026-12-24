@@ -1,0 +1,112 @@
+/* Desktop app only (apps/desktop): `<html data-desktop="mac|windows|linux">`,
+   set before first paint by lib/desktop-shell.ts. Makes the web app feel like
+   a native app rather than a page in a browser. Sizes and the type scale stay
+   in styles.css; nothing here applies on the web. */
+
+/* Mac title bar: the traffic lights float over the app (TitleBarStyle::Overlay,
+   apps/desktop/src-tauri/src/lib.rs), centred on the top bar (--topbar-h). */
+:root {
+  --desktop-titlebar-h: var(--topbar-h);
+  --desktop-traffic-lights-w: 78px;
+}
+
+@layer base {
+  /* Chrome is not text: no selection, the arrow cursor, no callouts. */
+  html[data-desktop] body {
+    @apply select-none;
+    cursor: default;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* What people read, copy or type stays selectable. */
+  html[data-desktop]
+    :is(
+      input,
+      textarea,
+      select,
+      [contenteditable]:not([contenteditable="false"]),
+      [data-selectable],
+      pre,
+      code
+    ) {
+    @apply select-text;
+  }
+
+  /* App controls use the arrow, like native buttons; links inside message
+     text keep the hand. */
+  html[data-desktop] :is(a, button, summary, label, [role="button"]) {
+    cursor: default;
+  }
+  html[data-desktop] [data-selectable] a {
+    cursor: pointer;
+  }
+
+  /* Links and images don't drag out of the window. */
+  html[data-desktop] :is(a, img) {
+    -webkit-user-drag: none;
+  }
+
+  /* No rubber-band bounce or scroll chaining past an edge. */
+  html[data-desktop],
+  html[data-desktop] body,
+  html[data-desktop] * {
+    overscroll-behavior: none;
+  }
+
+  /* Overlay-style scrollbars: the thumb shows while the pointer is over the
+     region it scrolls. */
+  html[data-desktop] ::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+  html[data-desktop] :hover::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+  }
+  html[data-desktop] ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+/* `cursor-pointer` cards (pickers, radio cards) are app controls too. */
+html[data-desktop] .cursor-pointer {
+  cursor: default;
+}
+
+/* Pages without a title bar of their own still move the window by their top
+   edge on macOS (components/desktop/desktop-shell.tsx). */
+.desktop-drag-strip {
+  display: none;
+}
+html[data-desktop="mac"] .desktop-drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  display: block;
+  height: 28px;
+}
+html[data-desktop="mac"] body:has([data-desktop-titlebar]) .desktop-drag-strip {
+  display: none;
+}
+
+/* macOS: room for the traffic lights. The sidebar starts below them, level
+   with the top bar; with the sidebar folded to its rail, the top bar's first
+   control moves clear of them. */
+html[data-desktop="mac"] [data-slot="sidebar-header"][data-desktop-titlebar] {
+  padding-top: calc(var(--desktop-titlebar-h) + 2px);
+}
+html[data-desktop="mac"]
+  [data-slot="sidebar-wrapper"]:has(
+    [data-slot="sidebar"][data-state="collapsed"]
+  )
+  header[data-desktop-titlebar] {
+  padding-left: calc(
+    var(--desktop-traffic-lights-w) -
+    var(--sidebar-width-icon) +
+    12px
+  );
+}
+/* The sign-in pages' header, which already sits 2.5rem in. */
+html[data-desktop="mac"]
+  header[data-desktop-titlebar]:not([data-slot="sidebar-inset"] *) {
+  padding-left: calc(var(--desktop-traffic-lights-w) - 2.5rem);
+}

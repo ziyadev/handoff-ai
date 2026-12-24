@@ -35,8 +35,8 @@ export const Route = createFileRoute("/_app/sessions/$sessionId")({
 const WorkspaceSkeleton = () => (
   <div aria-busy="true" className="flex h-full min-h-0 flex-col">
     <span className="sr-only">Loading session</span>
-    <div className="flex h-[46px] items-center gap-2 border-b px-3">
-      <Skeleton className="size-[22px] rounded-md" />
+    <div className="flex h-(--topbar-h) items-center gap-2 border-b px-3">
+      <Skeleton className="size-[24px] rounded-md" />
       <Skeleton className="rounded-pill h-3.5 w-32" />
       <Skeleton className="rounded-pill h-5 w-16" />
     </div>

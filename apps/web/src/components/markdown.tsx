@@ -341,7 +341,7 @@ const Table = ({
           {block.header.map((cell, column) => (
             <th
               className={cn(
-                "text-fg-2 border-divider h-[34px] border-b px-2.5 text-xs font-medium",
+                "text-fg-2 border-divider h-[38px] border-b px-2.5 text-xs font-medium",
                 ALIGN_CLASS[block.align[column] ?? "left"]
               )}
               // biome-ignore lint/suspicious/noArrayIndexKey: cells of a static string never reorder
@@ -496,7 +496,8 @@ export const Markdown = memo(
   ({ className, text }: { className?: string; text: string }) => {
     const blocks = useMemo(() => parseBlocks(text), [text]);
     return (
-      <div className={cn("flex flex-col gap-1.5", className)}>
+      // data-selectable: message text stays selectable in the desktop app.
+      <div className={cn("flex flex-col gap-1.5", className)} data-selectable>
         {blocks.map((block, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: blocks of a static string never reorder
           <Block block={block} key={index} />

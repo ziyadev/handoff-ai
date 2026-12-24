@@ -106,7 +106,7 @@ const Property = ({
 
 const Details = ({ repo }: { repo: Repository }) => (
   <SheetSection title="Details">
-    <dl className="grid grid-cols-[112px_1fr] gap-y-0.5 text-sm">
+    <dl className="grid grid-cols-[124px_1fr] gap-y-0.5 text-sm">
       {repo.localPath === null ? null : (
         <Property icon={Folder01Icon} label="Folder">
           <code className="truncate font-mono text-xs" title={repo.localPath}>
@@ -561,7 +561,7 @@ export const RepoSheet = ({
         overlayClassName="bg-transparent"
         showCloseButton={false}
       >
-        <div className="flex h-[46px] shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
+        <div className="flex h-(--topbar-h) shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
           <nav
             aria-label="Breadcrumb"
             className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"

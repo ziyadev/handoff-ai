@@ -244,7 +244,7 @@ const useLoginAttempt = (
 // ---- Shared pieces ---------------------------------------------------------------
 
 export const StepNumber = ({ n }: { n: number }) => (
-  <span className="bg-surface-2 text-fg-2 grid size-5 shrink-0 place-items-center rounded-full border text-[11px] font-semibold">
+  <span className="bg-surface-2 text-fg-2 grid size-5 shrink-0 place-items-center rounded-full border text-[12px] font-semibold">
     {n}
   </span>
 );

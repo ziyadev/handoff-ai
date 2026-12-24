@@ -39,7 +39,7 @@ export const StatStrip = ({
           <Icon className="size-3.5" icon={icon} />
           <span className="truncate">{name}</span>
         </p>
-        <p className="text-[22px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
+        <p className="text-[24px] leading-[1.1] font-semibold tracking-[-0.02em] tabular-nums">
           {value}
         </p>
         <p className={cn("truncate text-xs", hintClass[hintTone])}>{hint}</p>

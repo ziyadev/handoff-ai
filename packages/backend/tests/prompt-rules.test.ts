@@ -2,11 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { RUN_SYSTEM_PROMPT } from "../../runtime/src/run-stream";
 import { WORKER_TOOL_NAMES } from "../convex/handoffTools/worker";
 import { buildCiTools } from "../convex/orchestratorCiTools";
+import {
+  ADD_FOLDER_TOOL_DESCRIPTION,
+  buildFolderTools,
+} from "../convex/orchestratorFolders";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
 import { buildMergeTools } from "../convex/orchestratorMerge";
 import {
   baseInstructions,
+  DESKTOP_GUIDANCE,
   LOCAL_REPOSITORIES_GUIDANCE,
 } from "../convex/orchestratorPrompt";
 import { buildReviewTools } from "../convex/orchestratorReviewTools";
@@ -364,5 +369,54 @@ describe("local folder repositories", () => {
         LEAD_TOOLS.has(word) || NOT_ORCHESTRATOR_TOOLS.has(word),
       ]).toEqual([word, true]);
     }
+  });
+});
+
+describe("desktop app", () => {
+  /** The lead's add_folder tool exists only when HANDOFF_DESKTOP is on. */
+  const desktopToolNames = (bridge: never): string[] => {
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      return Object.keys(buildFolderTools(ctx, bridge));
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  };
+
+  test("the lead gets add_folder, a specialist and the cloud don't", () => {
+    expect(desktopToolNames(leadBridge)).toEqual(["add_folder"]);
+    expect(desktopToolNames(specialistBridge)).toEqual([]);
+    const before = process.env.HANDOFF_DESKTOP;
+    delete process.env.HANDOFF_DESKTOP;
+    expect(Object.keys(buildFolderTools(ctx, leadBridge))).toEqual([]);
+    if (before !== undefined) {
+      process.env.HANDOFF_DESKTOP = before;
+    }
+  });
+
+  test("the guidance and add_folder name only tools that exist", () => {
+    const desktopLead = new Set([
+      ...LEAD_TOOLS,
+      ...desktopToolNames(leadBridge),
+    ]);
+    for (const text of [DESKTOP_GUIDANCE, ADD_FOLDER_TOOL_DESCRIPTION]) {
+      for (const word of snakeWords(text)) {
+        expect([
+          word,
+          desktopLead.has(word) || NOT_ORCHESTRATOR_TOOLS.has(word),
+        ]).toEqual([word, true]);
+      }
+    }
+  });
+
+  test("no GitHub, folders with add_folder, small talk gets closed", () => {
+    expect(DESKTOP_GUIDANCE).toContain("never tell anyone to connect GitHub");
+    expect(DESKTOP_GUIDANCE).toContain("call add_folder");
+    expect(DESKTOP_GUIDANCE).toContain("set_status done (no note)");
   });
 });

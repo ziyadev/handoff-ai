@@ -120,7 +120,7 @@ export const HostLoginPanel = ({
           </p>
         </div>
       </div>
-      <dl className="border-divider grid grid-cols-[132px_minmax(0,1fr)] gap-y-0.5 border-t px-3.5 py-2.5 text-sm max-sm:grid-cols-[112px_minmax(0,1fr)]">
+      <dl className="border-divider grid grid-cols-[144px_minmax(0,1fr)] gap-y-0.5 border-t px-3.5 py-2.5 text-sm max-sm:grid-cols-[124px_minmax(0,1fr)]">
         {harness.models.length > 0 ? (
           <>
             <dt className="text-fg-2 flex h-7.5 items-center">

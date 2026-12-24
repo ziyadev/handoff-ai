@@ -776,6 +776,35 @@ const malformed = (): WorkerError =>
     code: "internal",
   });
 
+/** How long the native folder dialog may stay open (runtime: 10 minutes). */
+const PICK_FOLDER_TIMEOUT_MS = 11 * 60_000;
+
+/** Opens the native "choose a folder" dialog on the user's computer. */
+export const pickLocalFolderRequest = async (
+  title?: string
+): Promise<
+  { ok: true; path: string } | { code: string; message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/pick",
+    title ? { title } : {},
+    PICK_FOLDER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  const path = stringField(json, "path");
+  if (!path) {
+    throw malformed();
+  }
+  return { ok: true, path };
+};
+
 /** Checks a folder on the computer (and optionally `git init`s it). */
 export const inspectLocalRepoRequest = async (input: {
   initGit: boolean;

@@ -58,7 +58,7 @@ export const SignalRow = ({
             <span className="max-w-[180px] truncate">
               {signal.sourceName || sourceLabel(signal.source)}
             </span>
-            <span className="font-mono text-[11px]">{signal.kind}</span>
+            <span className="font-mono text-[12px]">{signal.kind}</span>
             {signal.environment ? (
               <span className="max-sm:hidden">{signal.environment}</span>
             ) : null}
@@ -119,7 +119,7 @@ export const SignalRowsSkeleton = () => (
         className="border-divider flex min-h-(--row-h-2) items-center gap-3 border-b px-3.5 last:border-b-0"
         key={key}
       >
-        <Skeleton className="size-[26px] rounded-md" />
+        <Skeleton className="size-[28px] rounded-md" />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <Skeleton className="rounded-pill h-3.5 w-[min(360px,70%)]" />
           <Skeleton className="rounded-pill h-3 w-40" />

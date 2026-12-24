@@ -254,7 +254,7 @@ const HarnessDetail = ({
                 <p className="text-fg-2 text-xs">{method.description}</p>
               </div>
               {method.envVar ? (
-                <code className="text-fg-3 hidden font-mono text-[11px] sm:block">
+                <code className="text-fg-3 hidden font-mono text-[12px] sm:block">
                   {method.envVar}
                 </code>
               ) : null}
@@ -377,7 +377,7 @@ const SheetBody = ({
 
   return (
     <>
-      <div className="flex h-[46px] shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
+      <div className="flex h-(--topbar-h) shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
         <nav
           aria-label="Breadcrumb"
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"

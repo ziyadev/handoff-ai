@@ -7,6 +7,7 @@ import type { MarkState } from "#/components/avatars/agent-mark.tsx";
 import { Logo } from "#/components/brand/logo.tsx";
 import { Character } from "#/components/site/character.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
+import { titleBarProps } from "#/lib/desktop.ts";
 
 interface AuthLayoutProps {
   /** Who stands beside the form. */
@@ -60,7 +61,10 @@ export function AuthLayout({
     >
       <div className="nav:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] grid min-h-full">
         <div className="flex flex-col px-10 max-sm:px-5">
-          <header className="flex h-16 shrink-0 items-center">
+          <header
+            className="flex h-16 shrink-0 items-center"
+            {...titleBarProps}
+          >
             <Link
               aria-label="Handoff AI home"
               className="flex items-center rounded-md outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-soft)]"

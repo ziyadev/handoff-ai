@@ -129,7 +129,7 @@ const LinkGlyph = ({
 const LinkMeta = ({ item }: { item: ResolvedLink }) => {
   const { link, pr } = item;
   const parts: ReactNode[] = [
-    <span className="font-mono text-[11px]" key="ref">
+    <span className="font-mono text-[12px]" key="ref">
       {link.ref}
     </span>,
   ];
@@ -219,7 +219,7 @@ const LinkRow = ({
   const unlink = useCallback(() => onUnlink(link.id), [link.id, onUnlink]);
   const hasActions = Boolean(sessionId) || !link.source;
   return (
-    <li className="group/link hover:bg-surface-2 relative mx-1 grid grid-cols-[20px_minmax(0,1fr)] content-start gap-x-2.5 gap-y-0.5 rounded-md px-3 py-2 transition-colors">
+    <li className="group/link hover:bg-surface-2 relative mx-1 grid grid-cols-[22px_minmax(0,1fr)] content-start gap-x-2.5 gap-y-0.5 rounded-md px-3 py-2 transition-colors">
       <LinkGlyph className="row-span-3 mt-px" item={item} />
       <span className="flex h-5 min-w-0 items-center gap-2">
         <a
@@ -315,7 +315,7 @@ const DraftPreview = ({ link }: { link: ParsedLink }) => (
       <span className="truncate text-base font-[450]">{link.title}</span>
       <span className="text-fg-3 truncate text-xs">
         {linkLabel(link)} ·{" "}
-        <span className="font-mono text-[11px]">{link.ref}</span>
+        <span className="font-mono text-[12px]">{link.ref}</span>
       </span>
     </span>
   </span>

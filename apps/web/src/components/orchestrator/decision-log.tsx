@@ -56,7 +56,7 @@ const toneVariant = {
 } as const satisfies Record<DecisionOutcome["tone"], string>;
 
 const linkClass =
-  "text-fg-2 hover:text-foreground font-mono text-[11px] underline-offset-3 hover:underline";
+  "text-fg-2 hover:text-foreground font-mono text-[12px] underline-offset-3 hover:underline";
 
 const DecisionLinks = ({ decision }: { decision: Decision }) => {
   if (decision.thread) {
@@ -94,7 +94,7 @@ const DecisionItem = ({
 }) => (
   <li className="[&:not(:last-child)]:before:bg-border relative flex gap-2.5 py-2.5 [&:not(:last-child)]:before:absolute [&:not(:last-child)]:before:top-[34px] [&:not(:last-child)]:before:bottom-0 [&:not(:last-child)]:before:left-[11px] [&:not(:last-child)]:before:w-px">
     <span
-      className="bg-background text-fg-3 grid size-[22px] shrink-0 place-items-center rounded-full border"
+      className="bg-background text-fg-3 grid size-[24px] shrink-0 place-items-center rounded-full border"
       title={kindLabel[decision.kind]}
     >
       <Icon className="size-3" icon={kindIcon[decision.kind]} />

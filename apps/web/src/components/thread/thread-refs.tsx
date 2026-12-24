@@ -146,7 +146,7 @@ export const ThreadRefCards = ({ text }: { text: string }) => {
                 className="size-3.5 shrink-0"
                 status={listStatusGlyph[status]}
               />
-              <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+              <span className="text-fg-3 shrink-0 font-mono text-[12px]">
                 {ref.key}
               </span>
               <span className="min-w-0 flex-1 truncate text-sm">

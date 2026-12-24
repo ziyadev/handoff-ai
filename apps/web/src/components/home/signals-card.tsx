@@ -64,7 +64,7 @@ const SignalBody = ({ signal }: { signal: HomeSignal }) => (
 );
 
 const rowClass =
-  "border-divider flex min-h-[52px] items-start gap-2.5 border-t px-3.5 py-2";
+  "border-divider flex min-h-[58px] items-start gap-2.5 border-t px-3.5 py-2";
 
 /** Signals tied to a thread open it; ignored ones are plain rows. */
 const SignalRow = ({ signal }: { signal: HomeSignal }) => {

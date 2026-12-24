@@ -21,7 +21,7 @@ const THREAD_LINK =
 
 const ThreadKeyLink = ({ threadKey }: { threadKey: string }) => (
   <Link
-    className={`${THREAD_LINK} font-mono text-[11px]`}
+    className={`${THREAD_LINK} font-mono text-[12px]`}
     params={{ threadId: threadParam(threadKey) }}
     to="/threads/$threadId"
   >
@@ -51,7 +51,7 @@ const RunSummary = ({ run }: { run: RoutineRunRow }) => {
       params={{ threadId: threadParam(run.thread.key) }}
       to="/threads/$threadId"
     >
-      <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+      <span className="text-fg-3 shrink-0 font-mono text-[12px]">
         {run.thread.key}
       </span>
       <span className="truncate">{run.thread.title}</span>

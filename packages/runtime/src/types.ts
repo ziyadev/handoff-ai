@@ -192,8 +192,20 @@ export const isTerminal = (status: AttemptStatus): boolean =>
 export const userKey = ({ organizationId, userId }: Owner): string =>
   `${organizationId}:${userId}`;
 
-export const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+export const errorMessage = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  // An AbortError nobody asked for (a pipe closed early, a request cut
+  // off) says only "The operation was aborted": add what it came from.
+  if (error.name === "AbortError") {
+    const cause = error.cause instanceof Error ? error.cause.message : "";
+    return cause
+      ? `${error.message} (${cause})`
+      : `${error.message} (a command or request stopped unexpectedly)`;
+  }
+  return error.message;
+};
 
 /** A harness login found on the user's own computer (`HOST_LOGINS`). */
 export interface HostLoginStatus {

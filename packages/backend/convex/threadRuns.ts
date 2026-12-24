@@ -585,7 +585,7 @@ export const startSessionRun = internalAction({
       ]);
       // ---- workerMcp: workspace MCP servers (fresh tokens) + prompt line ----
       const mcp = await workerMcpForSession(ctx, sessionId, { plan });
-      const mcpLine = mcpPromptLine(mcp.names);
+      const mcpLine = mcpPromptLine(mcp.names, mcp.warnings);
       const prompt = mcpLine ? `${target.prompt}\n\n${mcpLine}` : target.prompt;
       // ---- end workerMcp ----
       const { runnerName } = await startRunRequest(identity, {

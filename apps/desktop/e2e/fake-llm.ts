@@ -1,9 +1,14 @@
 /**
  * A scripted stand-in for the orchestrator's model, for the desktop
  * end-to-end test (run.ts). It speaks the OpenAI chat-completions API the
- * orchestrator uses (LLM_GATEWAY_URL), streamed or not, and plays one
- * hand-off: delegate to the fixer, wait for it, then post a message and wait
- * on the person. No real model is involved.
+ * orchestrator uses (LLM_GATEWAY_URL), streamed or not, and plays three
+ * threads, told apart by what the person wrote:
+ * - a hand-off: delegate to the fixer, wait for it, then post a message and
+ *   wait on the person;
+ * - "add the folder <folderPath>": add_folder with that path, then say so;
+ * - "pick a folder": add_folder without a path (the dialog), say so, wait on
+ *   the person, and once woken with "paste the folder's path" ask for it.
+ * No real model is involved.
  */
 
 interface ToolCall {
@@ -27,6 +32,8 @@ interface ChatRequest {
 }
 
 export interface FakeLlmOptions {
+  /** The path the "add the folder" thread names. */
+  folderPath: string;
   port: number;
   /** The role slug the orchestrator delegates to. */
   role: string;
@@ -68,8 +75,68 @@ const turnTools = (messages: ChatMessage[]): string[] => {
   return turn;
 };
 
+/** Everything people and wake-ups said (not the system prompt). */
+const conversationText = (messages: ChatMessage[]): string =>
+  messages
+    .filter((message) => message.role === "user" || message.role === "tool")
+    .map((message) =>
+      typeof message.content === "string"
+        ? message.content
+        : JSON.stringify(message.content ?? "")
+    )
+    .join("\n");
+
+export const PICK_FOLDER_ASK = "Pick a folder for me";
+export const PICKER_OPEN_REPLY =
+  "Opening the folder dialog on your computer: pick your project folder.";
+export const PICKER_FALLBACK_REPLY =
+  "The folder dialog can't open on this computer: type the folder's path here.";
+export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
+
+/** "add the folder <path>": add it, then say so. */
+const addFolderScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const turn = turnTools(request.messages);
+  if (!calledTools(request.messages).includes("add_folder")) {
+    return toolCall("add_folder", { path: options.folderPath });
+  }
+  if (turn.includes("add_folder") && !turn.includes("post_message")) {
+    return toolCall("post_message", { text: FOLDER_ADDED_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
+/** "pick a folder": open the dialog; with none, ask for the path. */
+const pickFolderScript = (request: ChatRequest): ToolCall => {
+  const turn = turnTools(request.messages);
+  const text = conversationText(request.messages);
+  if (!calledTools(request.messages).includes("add_folder")) {
+    return toolCall("add_folder", {});
+  }
+  if (turn.includes("add_folder") && !turn.includes("post_message")) {
+    return toolCall("post_message", { text: PICKER_OPEN_REPLY });
+  }
+  if (
+    text.includes("paste the folder's path") &&
+    !turn.includes("post_message") &&
+    !turn.includes("add_folder")
+  ) {
+    return toolCall("post_message", { text: PICKER_FALLBACK_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "the folder" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): ToolCall => {
+  const asked = conversationText(request.messages);
+  if (asked.includes(PICK_FOLDER_ASK)) {
+    return pickFolderScript(request);
+  }
+  if (asked.includes(options.folderPath)) {
+    return addFolderScript(request, options);
+  }
   const available = new Set(request.tools?.map((tool) => tool.function.name));
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);

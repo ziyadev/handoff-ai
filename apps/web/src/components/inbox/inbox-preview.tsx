@@ -213,7 +213,7 @@ const ReviewBody = ({ detail }: { detail: Detail<"review"> }) => {
         <Badge>
           {prStateLabel[detail.state]} · #{detail.number}
         </Badge>
-        <span className="max-w-full truncate font-mono text-[11px]">
+        <span className="max-w-full truncate font-mono text-[12px]">
           {detail.branch}
         </span>
         <span className="tabular-nums">
@@ -493,7 +493,7 @@ const SubjectLink = ({ item }: { item: InboxView }) => {
   const subject = subjectOf(item);
   const label = (
     <>
-      <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+      <span className="text-fg-3 shrink-0 font-mono text-[12px]">
         {subject.key}
       </span>
       <span className="truncate">{subject.title}</span>

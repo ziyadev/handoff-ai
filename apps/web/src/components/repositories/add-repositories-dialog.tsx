@@ -81,7 +81,7 @@ const RepoOption = ({
         <span
           aria-hidden="true"
           className={cn(
-            "grid size-[15px] shrink-0 place-items-center rounded-sm border-[1.5px]",
+            "grid size-[16px] shrink-0 place-items-center rounded-sm border-[1.5px]",
             checked
               ? "border-primary bg-primary text-primary-foreground"
               : "border-border-strong",
@@ -180,7 +180,7 @@ const AccountGroup = ({
 const ListSkeleton = () => (
   <div className="flex flex-col gap-1.5">
     <div className="flex items-center gap-2">
-      <Skeleton className="size-[18px] rounded-md" />
+      <Skeleton className="size-[20px] rounded-md" />
       <Skeleton className="rounded-pill h-3.5 w-24" />
     </div>
     <ul className="overflow-hidden rounded-xl border">
@@ -189,7 +189,7 @@ const ListSkeleton = () => (
           className="border-divider flex h-10 items-center gap-2.5 border-t px-3 first:border-t-0"
           key={row}
         >
-          <Skeleton className="size-[15px] rounded-sm" />
+          <Skeleton className="size-[16px] rounded-sm" />
           <Skeleton className="rounded-pill h-3.5 w-48 max-w-[60%]" />
           <Skeleton className="rounded-pill ml-auto h-3 w-16" />
         </li>

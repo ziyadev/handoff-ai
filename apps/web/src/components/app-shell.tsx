@@ -67,7 +67,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
@@ -334,7 +334,10 @@ const TopBar = ({
   onNewThread,
   onOpenPalette,
 }: Omit<ShellActions, "onOpenShortcuts">) => (
-  <header className="bg-background max-nav:pl-4 relative z-[5] flex h-[46px] shrink-0 items-center gap-1.5 border-b pr-3 pl-6 max-sm:h-[50px]">
+  <header
+    className="bg-background max-nav:pl-4 relative z-[5] flex h-(--topbar-h) shrink-0 items-center gap-1.5 border-b pr-3 pl-6 max-sm:h-[54px]"
+    {...titleBarProps}
+  >
     <Tooltip>
       <TooltipTrigger asChild>
         <SidebarTrigger className="-ml-1.5" />
@@ -379,7 +382,7 @@ const MobileTabBar = () => {
   const counts = useNavCounts();
   const openMore = useCallback(() => setOpenMobile(true), [setOpenMobile]);
   const itemClass =
-    "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] text-fg-3 [&>svg]:size-4";
+    "flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 text-[12px] text-fg-3 [&>svg]:size-4";
   const dot = (
     <span className="bg-brand ring-background absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2" />
   );
@@ -452,7 +455,7 @@ const useOpened = (open: boolean) => {
   return opened;
 };
 
-// DESIGN.md 4.1 / 8.x: 252px sidebar (52px rail), 46px top bar, content region.
+// DESIGN.md 4.1 / 8.x: 276px sidebar (58px rail), 52px top bar, content region.
 /**
  * Desktop: looks for the coding agents' logins on this computer as soon as
  * the app opens (and on focus), so the first visit already shows them.

@@ -28,7 +28,7 @@ export const SettingsPage = ({
   <div
     className={cn(
       "animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 px-10 pt-8 pb-20",
-      wide ? "max-w-[1080px]" : "max-w-[720px]"
+      wide ? "max-w-[1080px]" : "max-w-[780px]"
     )}
   >
     <h1 className="mb-1 text-xl font-semibold tracking-[-0.015em]">{title}</h1>

@@ -129,7 +129,7 @@ const PanelMessage = ({
   <div className="border-divider flex flex-col items-center gap-1.5 border-t px-4 py-7 text-center">
     <Icon
       aria-hidden="true"
-      className={cn("size-[22px]", tone === "error" ? "text-red" : "text-fg-4")}
+      className={cn("size-[24px]", tone === "error" ? "text-red" : "text-fg-4")}
       icon={icon}
     />
     <p className="text-md font-semibold tracking-[-0.01em]">{title}</p>
@@ -142,7 +142,7 @@ const RowsSkeleton = ({ rows }: { rows: number }) => (
     <span className="sr-only">Loading</span>
     {SKELETON_KEYS.slice(0, rows).map((key) => (
       <div
-        className="border-divider flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0"
+        className="border-divider flex min-h-[58px] items-center gap-2.5 border-t px-3.5 py-2 first:border-t-0"
         key={key}
       >
         <Skeleton className="rounded-pill size-1.5 shrink-0" />

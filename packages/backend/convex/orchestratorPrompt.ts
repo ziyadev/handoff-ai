@@ -1,3 +1,4 @@
+import { isDesktop } from "./harnessFallback";
 import { HARNESS_MODELS } from "./harnessModels";
 import type { HandoffGrant } from "./mcpGrants";
 import type { Availability } from "./memberProfileModel";
@@ -660,7 +661,11 @@ export const buildOrchestratorProfile = (context: TurnContext): string => {
     "Repositories:",
     ...(context.repositories.length > 0
       ? context.repositories.map(repositoryLine)
-      : ["- none connected"]),
+      : [
+          isDesktop()
+            ? "- none yet: add the person's project folder with add_folder when the work needs code"
+            : "- none connected",
+        ]),
   ];
   if (context.handoffCatalog) {
     lines.push("", context.handoffCatalog);
@@ -1069,14 +1074,24 @@ export const LOCAL_REPOSITORIES_GUIDANCE = `Local folder repositories (marked "l
 - Delivering: once the change is verified and people want it in, call merge_local_branch (needs an approval with purpose {kind: "merge", agent} unless the thread is in Never ask mode). It merges the branch into the default branch in the user's folder; it is refused while that branch is checked out with uncommitted changes (ask the person to commit or stash) or on conflicts (have the worker merge \`origin/<default branch>\` into its branch, then try again). If people would rather review it themselves, tell them the branch name and leave it unmerged.`;
 
 const hasLocalRepositories = (context: TurnContext): boolean =>
-  context.repositories.some((repo) => repo.local === true);
+  isDesktop() || context.repositories.some((repo) => repo.local === true);
+
+/**
+ * The desktop app: everything runs on the person's own computer; there is
+ * no GitHub, and project folders are added with add_folder.
+ */
+export const DESKTOP_GUIDANCE = `This is the Handoff desktop app: you, the workers and the repositories all live on the person's own computer. There is no GitHub here; never tell anyone to connect GitHub or push code there.
+- Repositories are project folders on this computer. When the work needs code and no folder fits (or none is connected), offer to add one: call add_folder with the path the person gives, or with no path to open the folder dialog on their computer (then tell them it's open and wait with on person). People can also use "Add a folder" next to the composer.
+- Small talk, a greeting or a question you fully answered in chat is not work: reply, then call set_status done (no note) so it doesn't sit in anyone's to-do. Keep a thread open only when there is something to do.`;
 
 export const buildInstructions = (context: TurnContext): string => {
   const memory = buildMemorySection(context);
   const local = hasLocalRepositories(context)
     ? `\n\n---\n${LOCAL_REPOSITORIES_GUIDANCE}`
     : "";
-  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${local}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
+  const desktop =
+    isDesktop() && !context.specialist ? `\n\n---\n${DESKTOP_GUIDANCE}` : "";
+  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${local}${desktop}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };
 
 /** The per-turn state message's text. */

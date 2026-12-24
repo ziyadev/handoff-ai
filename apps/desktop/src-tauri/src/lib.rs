@@ -19,6 +19,7 @@ use tauri::webview::{NewWindowFeatures, NewWindowResponse};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_window_state::StateFlags;
 
 const MAIN_WINDOW: &str = "main";
 const APP_HOST: &str = "127.0.0.1";
@@ -33,6 +34,10 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(6);
 /// `HANDOFF_DEV_URL=http://localhost:4000 tauri dev`: skip the host and load
 /// the dev stack (`bun run dev`) instead.
 const DEV_URL_ENV: &str = "HANDOFF_DEV_URL";
+/// macOS: where the traffic lights sit in the overlay title bar, centred on
+/// the web app's 52px top bar (--topbar-h, apps/web/src/styles.css).
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 26.0);
 
 #[derive(Default)]
 struct Host {
@@ -330,11 +335,26 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         || WebviewUrl::App("index.html".into()),
         WebviewUrl::External,
     );
-    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, start)
+    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, start)
         .title("Handoff")
+        // The first launch; after that tauri-plugin-window-state restores the
+        // size and position the window had when it was last closed.
         .inner_size(1280.0, 820.0)
-        .min_inner_size(900.0, 600.0)
+        .min_inner_size(960.0, 620.0)
         .center()
+        // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
+        // Ctrl+F find, Ctrl+U source). The web app handles zoom itself and
+        // keeps the level (apps/web/src/lib/desktop-shell.ts).
+        .browser_accelerator_keys(false)
+        .zoom_hotkeys_enabled(false);
+    // macOS: the app draws the title bar. The traffic lights float over the
+    // web app's top bar, which is the window's drag region.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+    let window = builder
         .on_navigation(|url| {
             if is_app_url(url) {
                 return true;
@@ -386,6 +406,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Size, position and maximized state of the main window, kept between
+        // launches (sign-in popups are never remembered).
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(
+                    StateFlags::SIZE
+                        | StateFlags::POSITION
+                        | StateFlags::MAXIMIZED
+                        | StateFlags::FULLSCREEN,
+                )
+                .with_filter(|label| label == MAIN_WINDOW)
+                .build(),
+        )
         .manage(Host::default())
         .manage(updater::Updates::default())
         .invoke_handler(tauri::generate_handler![host_state, restart_host, open_logs])

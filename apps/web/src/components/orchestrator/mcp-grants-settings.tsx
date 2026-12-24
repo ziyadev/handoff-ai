@@ -103,7 +103,7 @@ const ToolRow = ({
       <div className="min-w-0 flex-1">
         <label
           className={cn(
-            "flex items-center gap-1.5 font-mono text-[12px]",
+            "flex items-center gap-1.5 font-mono text-[13px]",
             disabledHere ? "text-fg-3" : "text-foreground"
           )}
           htmlFor={id}

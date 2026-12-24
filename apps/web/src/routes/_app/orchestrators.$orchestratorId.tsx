@@ -120,7 +120,7 @@ const FlushPage = ({ children }: { children: ReactNode }) => (
 /** Board and List sit in the gutters they have under `AppPage wide`. */
 const THREADS_BODY = "max-nav:px-4 max-nav:pb-24 px-6 pt-3 pb-18";
 const ACTIVITY_BODY =
-  "max-nav:px-4 max-nav:pb-24 mx-auto w-full max-w-[1160px] px-6 pt-5 pb-18";
+  "max-nav:px-4 max-nav:pb-24 mx-auto w-full max-w-[1240px] px-6 pt-5 pb-18";
 const TEAM_BODY = "max-nav:px-4 max-nav:pb-24 px-6 pt-5 pb-18";
 
 const DECISION_SKELETON_ROWS = 4;
@@ -133,7 +133,7 @@ const DecisionsSkeleton = () => (
         // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
         key={index}
       >
-        <Skeleton className="size-[22px] shrink-0 rounded-full" />
+        <Skeleton className="size-[24px] shrink-0 rounded-full" />
         <div className="flex flex-1 flex-col gap-1.5 pt-1">
           <Skeleton className="rounded-pill h-3 w-3/5" />
           <Skeleton className="rounded-pill h-2.5 w-4/5" />
@@ -156,7 +156,7 @@ const DecisionsBody = ({
       <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
         <Icon
           aria-hidden="true"
-          className="text-red size-[22px]"
+          className="text-red size-[24px]"
           icon={AlertCircleIcon}
         />
         <h3 className="text-md font-semibold">Couldn't load decisions</h3>
@@ -175,7 +175,7 @@ const DecisionsBody = ({
       <div className="flex flex-col items-center gap-1.5 px-4 py-7 text-center">
         <Icon
           aria-hidden="true"
-          className="text-fg-4 size-[22px]"
+          className="text-fg-4 size-[24px]"
           icon={Clock02Icon}
         />
         <h3 className="text-md font-semibold">No decisions yet</h3>

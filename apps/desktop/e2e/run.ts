@@ -4,7 +4,10 @@
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
  * Drives the real web app in Chromium: sign up, see the computer's Claude
  * login, add a local folder, hand off a task, and checks that the agent's
- * branch with its commit landed in the folder.
+ * branch with its commit landed in the folder. Then, in new threads, the
+ * orchestrator's add_folder tool adds a folder from a path the person typed,
+ * and without a path (no folder dialog here) asks for the path instead of
+ * hanging.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -19,12 +22,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
-import { startFakeLlm } from "./fake-llm.ts";
+import {
+  FOLDER_ADDED_REPLY,
+  PICK_FOLDER_ASK,
+  PICKER_FALLBACK_REPLY,
+  startFakeLlm,
+} from "./fake-llm.ts";
 
 const DESKTOP = resolve(import.meta.dir, "..");
 const RESOURCES = join(DESKTOP, "src-tauri", "resources");
@@ -59,6 +67,7 @@ const git = (cwd: string, ...args: string[]) =>
 const home = join(OUT, "home");
 const dataDir = join(OUT, "data");
 const project = join(OUT, "my-project");
+const secondProject = join(OUT, "second-project");
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
   join(home, ".claude", ".credentials.json"),
@@ -76,27 +85,84 @@ writeFileSync(
   join(home, ".claude.json"),
   JSON.stringify({ oauthAccount: { emailAddress: "e2e@example.com" } })
 );
-// The pinned CLIs count as installed; `claude` is the stand-in.
-const bin = join(dataDir, "tools", "node_modules", ".bin");
-mkdirSync(bin, { recursive: true });
-writeFileSync(
-  join(dataDir, "tools", "installed.json"),
-  JSON.stringify(PINNED_CLIS)
-);
+// Where the stand-in `claude` lives (E2E_CLI):
+// - "path" (default): on the computer's PATH, like a CLI the user installed
+//   themselves, with nothing pre-installed in <dataDir>/tools. The runtime
+//   must use it (and install nothing: codex/copilot stand-ins are on PATH
+//   too). On Windows it's an npm-style `claude.cmd` shim.
+// - "pinned": the pinned CLIs count as installed in <dataDir>/tools and
+//   `claude` is a native claude.exe there (a real `claude` on PATH would
+//   win over it, as on a user's computer: run this one without one).
+const CLI_SOURCE = process.env.E2E_CLI ?? "path";
 const stub = join(import.meta.dir, "stub-claude.mjs");
-if (IS_WINDOWS) {
-  // Like the real install: a native claude.exe, not a .cmd wrapper.
-  execFileSync(process.execPath, [
-    "build",
-    "--compile",
-    stub,
-    "--outfile",
-    join(bin, "claude.exe"),
-  ]);
+const bin =
+  CLI_SOURCE === "pinned"
+    ? join(dataDir, "tools", "node_modules", ".bin")
+    : join(OUT, "user-bin");
+mkdirSync(bin, { recursive: true });
+/** An npm global shim, as `npm install -g` writes it on Windows. */
+const npmShim = (script: string): string =>
+  [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    'SET "_prog=node"',
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
+    "",
+  ].join("\r\n");
+if (CLI_SOURCE === "pinned") {
+  writeFileSync(
+    join(dataDir, "tools", "installed.json"),
+    JSON.stringify(PINNED_CLIS)
+  );
+  if (IS_WINDOWS) {
+    // Like the real install: a native claude.exe, not a .cmd wrapper.
+    execFileSync(process.execPath, [
+      "build",
+      "--compile",
+      stub,
+      "--outfile",
+      join(bin, "claude.exe"),
+    ]);
+  } else {
+    copyFileSync(stub, join(bin, "claude"));
+    chmodSync(join(bin, "claude"), 0o755);
+  }
 } else {
-  copyFileSync(stub, join(bin, "claude"));
-  chmodSync(join(bin, "claude"), 0o755);
+  copyFileSync(stub, join(bin, "stub-claude.mjs"));
+  for (const name of ["claude", "codex", "copilot"]) {
+    if (IS_WINDOWS) {
+      writeFileSync(join(bin, `${name}.cmd`), npmShim("stub-claude.mjs"));
+    } else {
+      copyFileSync(stub, join(bin, name));
+      chmodSync(join(bin, name), 0o755);
+    }
+  }
 }
+/** The host's environment: the fake home, and `bin` on PATH for "path". */
+const hostEnvironment = (): Record<string, string | undefined> => {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    // No desktop session: the folder dialog can't open (and can't hang).
+    // No one clicks a dialog here (Windows and macOS always have one).
+    HANDOFF_FOLDER_DIALOG: "off",
+    DISPLAY: "",
+    WAYLAND_DISPLAY: "",
+  };
+  if (CLI_SOURCE !== "pinned") {
+    // Windows spells it `Path`: keep one key.
+    const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+    env[key ?? "PATH"] = [bin, env[key ?? "PATH"] ?? ""].join(delimiter);
+  }
+  return env;
+};
 
 mkdirSync(project, { recursive: true });
 git(project, "init", "-q", "-b", "main");
@@ -113,8 +179,24 @@ git(
   "init"
 );
 
+mkdirSync(secondProject, { recursive: true });
+git(secondProject, "init", "-q", "-b", "main");
+writeFileSync(join(secondProject, "README.md"), "# Second project\n");
+git(secondProject, "add", ".");
+git(
+  secondProject,
+  "-c",
+  "user.name=E2E",
+  "-c",
+  "user.email=e2e@example.com",
+  "commit",
+  "-qm",
+  "init"
+);
+
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
+  folderPath: secondProject,
   port: FAKE_LLM_PORT,
   role: ROLE,
   task: "Create HELLO.md in the repository root with a short greeting, commit it, and report.",
@@ -130,7 +212,7 @@ const host = spawn(
     `--resources-dir=${RESOURCES}`,
   ],
   {
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: hostEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],
   }
 );
@@ -231,6 +313,41 @@ try {
     `  checked out: ${git(project, "branch", "--show-current")}\n`
   );
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
+
+  const newThread = async (text: string) => {
+    await page.goto(`${WEB}/dashboard`);
+    await page.getByLabel("What should get done?").fill(text);
+    await page.getByRole("button", { name: "Hand off" }).click();
+    await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+      timeout: STEP_TIMEOUT_MS,
+    });
+    step(`thread open: ${page.url()}`);
+  };
+
+  step("a path typed in a thread: the orchestrator adds that folder");
+  await newThread(`Can you add the folder ${secondProject} to Handoff?`);
+  await page
+    .getByText(FOLDER_ADDED_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.goto(`${WEB}/settings/connections`);
+  await page.getByText("second-project").first().waitFor({ timeout: 30_000 });
+  await shot("05-folder-added-by-orchestrator");
+
+  step("pick a folder with no dialog: asked for the path, no hang");
+  await newThread(`${PICK_FOLDER_ASK}.`);
+  await page
+    .getByText(PICKER_FALLBACK_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("06-picker-fallback");
+  process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
+  const log = hostLog.join("");
+  if (CLI_SOURCE !== "pinned" && log.includes("tools: installing")) {
+    throw new Error(
+      `the runtime installed CLIs although they're on PATH:\n${log}`
+    );
+  }
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {

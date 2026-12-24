@@ -71,7 +71,7 @@ function CommandInput({
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
     <div
-      className="flex h-[50px] shrink-0 items-center gap-2.5 border-b px-3.5"
+      className="flex h-[54px] shrink-0 items-center gap-2.5 border-b px-3.5"
       data-slot="command-input-wrapper"
     >
       <Icon className="size-4 shrink-0 text-fg-4" icon={CommandIcon} />

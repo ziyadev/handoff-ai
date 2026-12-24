@@ -62,7 +62,7 @@ export const TeamSettings = ({
     )}
     {canManage ? (
       <Link
-        className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
+        className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[38px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
         search={{ role: NEW_ROLE_ID, owner: orchestratorSlug }}
         to="/settings/agent-roles"
       >

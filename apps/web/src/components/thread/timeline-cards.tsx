@@ -69,7 +69,7 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
     <header className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-2">
       <IntegrationIcon name={signal.source} size={14} />
       <span className="text-sm font-semibold">{signal.label}</span>
-      <span className="text-fg-3 font-mono text-[11px]">{signal.issueKey}</span>
+      <span className="text-fg-3 font-mono text-[12px]">{signal.issueKey}</span>
       <Badge className="ml-auto" variant="red">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
         {signal.environment}
@@ -79,7 +79,7 @@ export const SignalCard = ({ signal }: { signal: SignalActivity }) => (
       <p className="text-base leading-[1.45] font-[450] [overflow-wrap:anywhere]">
         {signal.title}
       </p>
-      <p className="text-fg-3 mt-1 font-mono text-[11px] [overflow-wrap:anywhere]">
+      <p className="text-fg-3 mt-1 font-mono text-[12px] [overflow-wrap:anywhere]">
         {signal.context}
       </p>
     </div>
@@ -189,7 +189,7 @@ export const PullRequestCard = ({
               className="size-3 shrink-0"
               icon={GitBranchIcon}
             />
-            <span className="truncate font-mono text-[11px]">{pr.branch}</span>
+            <span className="truncate font-mono text-[12px]">{pr.branch}</span>
           </p>
         </div>
         <Badge variant={badge.variant}>{badge.label}</Badge>
@@ -501,7 +501,7 @@ export const ReportCard = ({
         <ul aria-label="Findings" className="border-divider border-t">
           {report.findings.map((finding) => (
             <li
-              className="border-divider grid grid-cols-[72px_minmax(0,1fr)] gap-x-2 border-b px-3.5 py-2 last:border-b-0"
+              className="border-divider grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 border-b px-3.5 py-2 last:border-b-0"
               key={finding.id}
             >
               <span className="text-fg-2 flex h-5 items-center gap-1.5 text-xs font-medium">
@@ -524,7 +524,7 @@ export const ReportCard = ({
                   </span>
                 ) : null}
                 {finding.ref ? (
-                  <span className="text-fg-3 mt-0.5 block font-mono text-[11px] [overflow-wrap:anywhere]">
+                  <span className="text-fg-3 mt-0.5 block font-mono text-[12px] [overflow-wrap:anywhere]">
                     {finding.ref}
                   </span>
                 ) : null}

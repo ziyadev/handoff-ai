@@ -107,17 +107,17 @@ const ThemePreview = ({
     </div>
     <div className="bg-background m-1.5 flex min-w-0 flex-col gap-1.5 rounded-md p-2 shadow-(--shadow-card)">
       <div className="flex items-baseline gap-1.5">
-        <span className="text-[11px] leading-none font-semibold">Aa</span>
-        <span className="text-fg-3 font-mono text-[10px] leading-none">
+        <span className="text-[12px] leading-none font-semibold">Aa</span>
+        <span className="text-fg-3 font-mono text-[11px] leading-none">
           0x1F
         </span>
-        <span className="bg-green/15 text-green rounded-pill ml-auto px-1.5 text-[9px] leading-[14px] font-medium">
+        <span className="bg-green/15 text-green rounded-pill ml-auto px-1.5 text-[10px] leading-[14px] font-medium">
           Done
         </span>
       </div>
       <i className="bg-fg-2 block h-[5px] w-[75%] rounded-xs" />
       <i className="bg-border-strong block h-[5px] w-[55%] rounded-xs" />
-      <span className="bg-primary text-primary-foreground mt-auto w-fit rounded-md px-2 text-[9px] leading-[16px] font-medium">
+      <span className="bg-primary text-primary-foreground mt-auto w-fit rounded-md px-2 text-[10px] leading-[16px] font-medium">
         Hand off
       </span>
     </div>
@@ -168,7 +168,7 @@ const ThemeCard = ({
         {selected ? (
           <Icon
             aria-hidden
-            className="text-primary ml-auto size-[15px]"
+            className="text-primary ml-auto size-[16px]"
             icon={CheckmarkCircle02Icon}
           />
         ) : null}

@@ -247,7 +247,7 @@ export const ThreadPageSkeleton = () => (
         <Skeleton className="rounded-pill h-5 w-24" />
       </div>
     </div>
-    <div className="max-nav:px-4 mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 pt-5">
+    <div className="max-nav:px-4 mx-auto flex w-full max-w-[820px] flex-col gap-5 px-6 pt-5">
       {TIMELINE_SKELETON.map((item) => (
         <div className="flex gap-2.5" key={item}>
           <Skeleton className="size-6 shrink-0 rounded-md" />
@@ -451,10 +451,10 @@ export const ThreadPage = ({
   const pendingMention = useRef<string | null>(null);
   const panel = usePanelWidth<HTMLElement>({
     storageKey: "handoff:thread-panel",
-    defaultWidth: 300,
-    minWidth: 240,
-    maxWidth: (viewport) => Math.min(440, viewport * 0.4),
-    railWidth: 52,
+    defaultWidth: 330,
+    minWidth: 260,
+    maxWidth: (viewport) => Math.min(480, viewport * 0.4),
+    railWidth: 58,
     snapWidth: 200,
   });
   const { toggle: togglePanel, setCollapsed } = panel;
@@ -724,7 +724,7 @@ export const ThreadPage = ({
             >
               {/* min-h-full + justify-end: a short thread sits on the composer like a chat. */}
               <div
-                className="max-nav:px-4 mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-end px-6 pt-3 pb-4"
+                className="max-nav:px-4 mx-auto flex min-h-full w-full max-w-[820px] flex-col justify-end px-6 pt-3 pb-4"
                 ref={scroll.contentRef}
               >
                 <ThreadTimeline
@@ -767,7 +767,7 @@ export const ThreadPage = ({
               visible={!scroll.isAtBottom}
             />
           </div>
-          <div className="max-nav:px-4 mx-auto w-full max-w-[760px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
+          <div className="max-nav:px-4 mx-auto w-full max-w-[820px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
             {showPinned ? (
               <ThreadPlan
                 announce={planAnchorId === undefined}

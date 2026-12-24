@@ -524,7 +524,7 @@ export const OwnershipSheet = ({
         className="w-[min(620px,100vw)] gap-0 border-l p-0 sm:max-w-none"
         overlayClassName="bg-transparent"
       >
-        <div className="flex h-[46px] shrink-0 items-center border-b px-4">
+        <div className="flex h-(--topbar-h) shrink-0 items-center border-b px-4">
           <SheetTitle className="text-base font-semibold">{title}</SheetTitle>
         </div>
         <SheetDescription className="sr-only">

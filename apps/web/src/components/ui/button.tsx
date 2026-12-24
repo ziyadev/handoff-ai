@@ -27,14 +27,14 @@ const buttonVariants = cva(
         link: "text-brand underline-offset-3 hover:underline",
       },
       size: {
-        default: "h-7.5 px-[11px]",
+        default: "h-7.5 px-3",
         sm: "h-6.5 px-2 text-xs",
         lg: "h-9 px-3.5 text-base",
         icon: "size-7.5 text-fg-2 hover:bg-surface-2 hover:text-foreground",
         "icon-sm": "size-6.5",
-        "icon-xs": "size-[22px] rounded-xs",
+        "icon-xs": "size-[24px] rounded-xs",
         "icon-lg": "size-9",
-        xs: "h-[22px] gap-1 px-1.5 text-xs",
+        xs: "h-[24px] gap-1 px-1.5 text-xs",
       },
     },
     defaultVariants: {

@@ -134,7 +134,7 @@ const SessionListSkeleton = () => (
         className="border-divider flex items-center gap-3 border-b px-3.5 py-3 last:border-b-0"
         key={item}
       >
-        <Skeleton className="size-[26px] rounded-md" />
+        <Skeleton className="size-[28px] rounded-md" />
         <div className="flex flex-1 flex-col gap-1.5">
           <Skeleton className="rounded-pill h-3.5 w-48" />
           <Skeleton className="rounded-pill h-3 w-72 max-w-full" />

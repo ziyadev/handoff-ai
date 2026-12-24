@@ -45,7 +45,9 @@ const Window = ({
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--red)_70%,transparent)]" />
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--amber)_70%,transparent)]" />
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--green)_70%,transparent)]" />
-      <span className="mx-auto font-mono text-[9.5px] opacity-60">{title}</span>
+      <span className="mx-auto font-mono text-[10.5px] opacity-60">
+        {title}
+      </span>
     </div>
     <div className="min-h-0 flex-1 overflow-hidden p-3">{children}</div>
   </div>
@@ -68,15 +70,15 @@ const SPARK = [3, 5, 4, 7, 6, 9, 14, 22, 18, 26, 24, 30] as const;
 const ObservabilityResult = () => (
   <div className="flex flex-col gap-2 rounded-md border p-2.5">
     <div className="flex items-center gap-1.5">
-      <span className="text-red rounded-[4px] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-1 text-[9px] font-semibold">
+      <span className="text-red rounded-[4px] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-1 text-[10px] font-semibold">
         Error
       </span>
-      <span className="text-fg-3 font-mono text-[9px]">WEB-3F2</span>
+      <span className="text-fg-3 font-mono text-[10px]">WEB-3F2</span>
     </div>
-    <p className="font-mono text-[10.5px] leading-tight font-medium">
+    <p className="font-mono text-[11.5px] leading-tight font-medium">
       TypeError: Cannot read properties of undefined (reading 'total')
     </p>
-    <p className="text-fg-3 font-mono text-[9px]">src/checkout/cart.ts:118</p>
+    <p className="text-fg-3 font-mono text-[10px]">src/checkout/cart.ts:118</p>
     <div aria-hidden="true" className="flex items-end gap-[3px] pt-1">
       {SPARK.map((value, index) => (
         <span
@@ -91,7 +93,7 @@ const ObservabilityResult = () => (
           style={{ height: value }}
         />
       ))}
-      <span className="text-fg-3 ml-auto text-[9px]">
+      <span className="text-fg-3 ml-auto text-[10px]">
         1.2k events · 84 users · since v2.14.0
       </span>
     </div>
@@ -112,8 +114,8 @@ const TicketsResult = () => (
           className="size-2.5 shrink-0 rounded-full border-[1.5px]"
           style={{ borderColor: color }}
         />
-        <span className="text-fg-3 font-mono text-[9px]">{key}</span>
-        <span className="min-w-0 truncate text-[10.5px]">{title}</span>
+        <span className="text-fg-3 font-mono text-[10px]">{key}</span>
+        <span className="min-w-0 truncate text-[11.5px]">{title}</span>
       </Row>
     ))}
   </div>
@@ -126,7 +128,7 @@ const TABLE = [
 ] as const;
 
 const TableResult = () => (
-  <div className="overflow-hidden rounded-md border text-[10px]">
+  <div className="overflow-hidden rounded-md border text-[11px]">
     <div className="bg-sunken text-fg-3 grid grid-cols-[1.4fr_1fr_0.6fr_0.8fr] px-2 py-1 font-medium">
       <span>customer</span>
       <span>plan</span>
@@ -156,10 +158,10 @@ const MessagesResult = () => (
   <div className="flex flex-col gap-1.5 rounded-md border p-2">
     {MESSAGES.map(([author, text]) => (
       <div className="flex gap-1.5" key={author}>
-        <span className="bg-surface-3 text-fg-2 grid size-4 shrink-0 place-items-center rounded-full text-[8px] font-semibold">
+        <span className="bg-surface-3 text-fg-2 grid size-4 shrink-0 place-items-center rounded-full text-[9px] font-semibold">
           {author[0]}
         </span>
-        <p className="text-[10px] leading-snug">
+        <p className="text-[11px] leading-snug">
           <span className="font-semibold">{author}</span>{" "}
           <span className="text-fg-2">{text}</span>
         </p>
@@ -179,7 +181,7 @@ const DesignResult = () => (
         )}
         key={plan}
       >
-        <span className="text-[9px] font-semibold">{plan}</span>
+        <span className="text-[10px] font-semibold">{plan}</span>
         <Bar className="w-2/3" />
         <Bar className="w-1/2" />
         <span
@@ -207,11 +209,11 @@ const DeploysResult = () => (
           className="size-1.5 shrink-0 rounded-full"
           style={{ background: color }}
         />
-        <span className="min-w-0 flex-1 truncate font-mono text-[10px]">
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
           {branch}
         </span>
-        <span className="text-fg-2 text-[9.5px]">{state}</span>
-        <span className="text-fg-3 text-[9.5px] tabular-nums">{age}</span>
+        <span className="text-fg-2 text-[10.5px]">{state}</span>
+        <span className="text-fg-3 text-[10.5px] tabular-nums">{age}</span>
       </Row>
     ))}
   </div>
@@ -219,7 +221,7 @@ const DeploysResult = () => (
 
 const DocResult = () => (
   <div className="flex flex-col gap-1.5 rounded-md border p-2.5">
-    <span className="text-[11px] font-semibold">Billing v2 · Acceptance</span>
+    <span className="text-[12px] font-semibold">Billing v2 · Acceptance</span>
     {["w-full", "w-11/12", "w-4/5", "w-2/3"].map((width) => (
       <span className="flex items-center gap-1.5" key={width}>
         <Icon className="text-green size-2.5 shrink-0" icon={Tick02Icon} />
@@ -238,7 +240,7 @@ const ListResult = ({
     {integration.sampleTools.slice(0, 3).map((tool) => (
       <Row key={tool.name}>
         <IntegrationIcon name={integration.icon} size={10} />
-        <span className="min-w-0 flex-1 truncate font-mono text-[10px]">
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
           {tool.name}
         </span>
         <Bar className="w-10" />
@@ -278,13 +280,13 @@ const firstReadTool = (integration: IntegrationDefinition) =>
 const ChatSlide = ({ integration }: { integration: IntegrationDefinition }) => (
   <Window title="handoff.ai / HND-58">
     <div className="flex h-full flex-col gap-2.5">
-      <div className="bg-surface-2 ml-auto max-w-[82%] rounded-[10px] rounded-br-[3px] px-2.5 py-1.5 text-[11px] leading-snug">
+      <div className="bg-surface-2 ml-auto max-w-[82%] rounded-[10px] rounded-br-[3px] px-2.5 py-1.5 text-[12px] leading-snug">
         {integration.prompt}
       </div>
       <div className="flex gap-2">
         <LeadAvatar className="mt-0.5" size={18} />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="bg-sunken text-fg-2 inline-flex w-fit items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[9.5px]">
+          <span className="bg-sunken text-fg-2 inline-flex w-fit items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10.5px]">
             <IntegrationIcon name={integration.icon} size={10} />
             <span className="font-medium">{integration.name}</span>
             <span className="text-fg-3 font-mono">
@@ -313,17 +315,17 @@ const TraceSlide = ({
             className="bg-sunken flex items-center gap-2 rounded-md border px-2 py-1.5"
             key={tool.name}
           >
-            <span className="text-fg-3 w-3 font-mono text-[9px] tabular-nums">
+            <span className="text-fg-3 w-3 font-mono text-[10px] tabular-nums">
               {index + 1}
             </span>
             <IntegrationIcon name={integration.icon} size={11} />
-            <span className="min-w-0 flex-1 truncate font-mono text-[10px]">
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
               {tool.name}
               <span className="text-fg-3">({index === 0 ? "" : "{ … }"})</span>
             </span>
             <span
               className={cn(
-                "rounded-[3px] px-1 text-[8.5px] font-semibold uppercase",
+                "rounded-[3px] px-1 text-[9.5px] font-semibold uppercase",
                 tool.readOnly
                   ? "text-fg-3 bg-surface-3"
                   : "text-amber bg-[color-mix(in_srgb,var(--amber)_12%,transparent)]"
@@ -331,7 +333,7 @@ const TraceSlide = ({
             >
               {tool.readOnly ? "read" : "write"}
             </span>
-            <span className="text-fg-3 text-[9px] tabular-nums">
+            <span className="text-fg-3 text-[10px] tabular-nums">
               {120 + index * 85}ms
             </span>
             <Icon className="text-green size-3" icon={Tick02Icon} />
@@ -349,7 +351,7 @@ const ResultSlide = ({
 }) => (
   <Window title={`${integration.name} · result`}>
     <div className="flex h-full flex-col gap-2">
-      <p className="text-fg-2 flex items-center gap-1.5 text-[10.5px]">
+      <p className="text-fg-2 flex items-center gap-1.5 text-[11.5px]">
         <Icon className="text-fg-3 size-3" icon={SparklesIcon} />
         Summary for the thread
       </p>

@@ -56,7 +56,7 @@ const Swatch = <V extends string>({
       title={option.label}
       type="button"
     >
-      {selected ? <Icon className="size-[13px]" icon={Tick02Icon} /> : null}
+      {selected ? <Icon className="size-[14px]" icon={Tick02Icon} /> : null}
     </button>
   );
 };

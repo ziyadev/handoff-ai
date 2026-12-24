@@ -61,7 +61,7 @@ const ModeCard = ({
         <span
           aria-hidden="true"
           className={cn(
-            "grid size-[15px] place-items-center rounded-full border-[1.5px]",
+            "grid size-[16px] place-items-center rounded-full border-[1.5px]",
             checked ? "border-primary" : "border-border-strong"
           )}
         >

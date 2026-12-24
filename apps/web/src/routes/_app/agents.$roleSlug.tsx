@@ -62,7 +62,7 @@ export const Route = createFileRoute("/_app/agents/$roleSlug")({
 
 /** DESIGN.md 4.1 `.page` without the plain-title header. */
 const Page = ({ children }: { children: ReactNode }) => (
-  <div className="animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 mx-auto max-w-[1160px] px-6 pt-7 pb-18">
+  <div className="animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 mx-auto max-w-[1240px] px-6 pt-7 pb-18">
     {children}
   </div>
 );
