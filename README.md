@@ -46,7 +46,9 @@ Then, in the app:
    browser, then pick the repos.
 4. Write your first thread on the home screen and press Enter.
 
-A new release goes out on every merge to `main`.
+A new release goes out on every merge to `main`, and the app updates itself: it
+checks in the background, downloads the new version and asks to restart (or
+installs it when you quit). Tray menu > **Check for updates** checks right away.
 
 ## What you get
 

@@ -15,7 +15,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "msi", "nsis", "appimage", "deb"],
+    "targets": [
+      "app",
+      "dmg",
+      "msi",
+      "nsis",
+      "appimage",
+      "deb"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Hand work off to AI agents",
     "longDescription": "Handoff is a workspace for handing work off to AI agents (Claude Code, Codex, Copilot, Cursor) and reviewing what comes back. Everything runs on your computer.",
@@ -26,19 +33,38 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/handoff-bun"],
-    "resources": ["resources/**/*"],
+    "externalBin": [
+      "binaries/handoff-bun"
+    ],
+    "resources": [
+      "resources/**/*"
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0"
     },
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" }
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
     },
     "linux": {
       "deb": {
-        "depends": ["git"]
+        "depends": [
+          "git"
+        ]
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwNDFBOUQwNTJBNEYzQ0EKUldUSzg2UlMwS2xCNE0ya28wY0Z2TTFQQ1hKd2trNGMzWk9lc3BKOWJ2Qi9RN0xTVHNUbEVITzEK",
+      "endpoints": [
+        "https://github.com/ziyadev/handoff-ai/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
-  },
-  "plugins": {}
+  }
 }
