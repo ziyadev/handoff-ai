@@ -10,12 +10,14 @@ import {
   createRootRouteWithContext,
   HeadContent,
   Outlet,
+  redirect,
   Scripts,
   useRouteContext,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { ConvexProvider } from "convex/react";
 import type { ReactNode } from "react";
+import { DesktopShell } from "#/components/desktop/desktop-shell.tsx";
 import { DevAgentation } from "#/components/dev-agentation.tsx";
 import { RootErrorPage } from "#/components/public/error-page.tsx";
 import { NotFoundPage } from "#/components/public/not-found-page.tsx";
@@ -25,6 +27,8 @@ import TanStackQueryDevtools from "#/integrations/tanstack-query/devtools.tsx";
 import { appearanceInitScript } from "#/lib/appearance.ts";
 import { authClient } from "#/lib/auth-client.ts";
 import { getAuthToken } from "#/lib/auth-functions.ts";
+import { DESKTOP_HIDDEN_PATHS, IS_DESKTOP } from "#/lib/desktop.ts";
+import { desktopInitScript } from "#/lib/desktop-shell.ts";
 import { PUBLIC_PAGES, seo } from "#/lib/seo.ts";
 import { IS_STATIC_SITE, publicFile } from "#/lib/static-site.ts";
 import appCss from "#/styles.css?url";
@@ -71,7 +75,12 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     ],
     // Applies the cached theme preset, mode, radius, accent and density
     // before first paint (no flash). See lib/appearance.ts.
-    scripts: [{ children: appearanceInitScript }],
+    // Desktop app: marks <html data-desktop> (desktop.css) and restores the
+    // zoom level before first paint.
+    scripts: [
+      { children: appearanceInitScript },
+      ...(IS_DESKTOP ? [{ children: desktopInitScript }] : []),
+    ],
   }),
   // Per the Convex Better Auth TanStack Start guide: read the session token on
   // the server, use it for SSR Convex queries, and expose auth state to every
@@ -83,7 +92,11 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   // the first load ConvexBetterAuthProvider owns the token (it refreshes it
   // itself), and every auth transition (sign-in, sign-out, account deletion)
   // does a full page load, which resets this cache.
-  beforeLoad: async ({ context }): Promise<RootAuthContext> => {
+  beforeLoad: async ({ context, location }): Promise<RootAuthContext> => {
+    // The desktop app is the app, not the website.
+    if (IS_DESKTOP && DESKTOP_HIDDEN_PATHS.has(location.pathname)) {
+      throw redirect({ to: "/" });
+    }
     if (clientAuth) {
       return clientAuth;
     }
@@ -152,6 +165,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       <body>
         <TooltipProvider>{children}</TooltipProvider>
         <Toaster position="bottom-right" />
+        {IS_DESKTOP ? <DesktopShell /> : null}
         <DevAgentation />
         <TanStackDevtools
           config={{ position: "bottom-right" }}

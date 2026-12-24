@@ -67,7 +67,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
@@ -334,7 +334,10 @@ const TopBar = ({
   onNewThread,
   onOpenPalette,
 }: Omit<ShellActions, "onOpenShortcuts">) => (
-  <header className="bg-background max-nav:pl-4 relative z-[5] flex h-[46px] shrink-0 items-center gap-1.5 border-b pr-3 pl-6 max-sm:h-[50px]">
+  <header
+    className="bg-background max-nav:pl-4 relative z-[5] flex h-[46px] shrink-0 items-center gap-1.5 border-b pr-3 pl-6 max-sm:h-[50px]"
+    {...titleBarProps}
+  >
     <Tooltip>
       <TooltipTrigger asChild>
         <SidebarTrigger className="-ml-1.5" />

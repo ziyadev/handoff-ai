@@ -496,7 +496,8 @@ export const Markdown = memo(
   ({ className, text }: { className?: string; text: string }) => {
     const blocks = useMemo(() => parseBlocks(text), [text]);
     return (
-      <div className={cn("flex flex-col gap-1.5", className)}>
+      // data-selectable: message text stays selectable in the desktop app.
+      <div className={cn("flex flex-col gap-1.5", className)} data-selectable>
         {blocks.map((block, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: blocks of a static string never reorder
           <Block block={block} key={index} />
