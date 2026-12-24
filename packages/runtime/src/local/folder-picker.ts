@@ -28,7 +28,7 @@ const WINDOWS_SCRIPT = [
   "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) }",
 ].join("; ");
 
-interface PickerCommand {
+export interface PickerCommand {
   args: string[];
   program: string;
 }
@@ -41,7 +41,15 @@ const commandsFor = (
     return [
       {
         program: "powershell.exe",
-        args: ["-NoProfile", "-STA", "-NonInteractive", "-Command", WINDOWS_SCRIPT],
+        args: [
+          "-NoProfile",
+          "-STA",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-Command",
+          WINDOWS_SCRIPT,
+        ],
       },
     ];
   }
@@ -50,10 +58,7 @@ const commandsFor = (
     return [
       {
         program: "osascript",
-        args: [
-          "-e",
-          `POSIX path of (choose folder with prompt "${prompt}")`,
-        ],
+        args: ["-e", `POSIX path of (choose folder with prompt "${prompt}")`],
       },
     ];
   }
@@ -69,7 +74,7 @@ const commandsFor = (
   ];
 };
 
-interface Ran {
+export interface Ran {
   code: number;
   missing: boolean;
   stdout: string;
@@ -104,6 +109,9 @@ const runPicker = (command: PickerCommand, title: string): Promise<Ran> =>
     );
   });
 
+/** zenity, kdialog and osascript exit 1 when the person cancels. */
+const CANCEL_EXIT_CODE = 1;
+
 const TRAILING_SEPARATOR = /[\\/]+$/u;
 
 /** Strips the trailing separator macOS adds, but keeps a bare root. */
@@ -113,16 +121,45 @@ export const cleanPickedPath = (raw: string): string => {
   return stripped === "" || stripped.endsWith(":") ? path : stripped;
 };
 
+/** Linux and other Unixes need a desktop session to show a dialog. */
+const hasDisplay = (
+  platform: NodeJS.Platform,
+  environment: Record<string, string | undefined>
+): boolean =>
+  platform === "win32" ||
+  platform === "darwin" ||
+  Boolean(environment.DISPLAY || environment.WAYLAND_DISPLAY);
+
+const unavailable = (platform: NodeJS.Platform): PickResult => ({
+  ok: false,
+  code: "unavailable",
+  message:
+    platform === "win32" || platform === "darwin"
+      ? "The folder dialog couldn't open. Type the folder's path instead."
+      : "No folder dialog is available on this computer (install zenity). Type the folder's path instead.",
+});
+
+export interface PickOptions {
+  environment?: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
+  run?: (command: PickerCommand, title: string) => Promise<Ran>;
+}
+
 /** Opens the native folder dialog and waits for the person's choice. */
 export const pickFolder = async (
   title = "Choose a project folder for Handoff",
-  platform: NodeJS.Platform = process.platform,
-  run: (command: PickerCommand, title: string) => Promise<Ran> = runPicker
+  options: PickOptions = {}
 ): Promise<PickResult> => {
+  const platform = options.platform ?? process.platform;
+  const run = options.run ?? runPicker;
+  if (!hasDisplay(platform, options.environment ?? process.env)) {
+    return unavailable(platform);
+  }
   for (const command of commandsFor(platform, title)) {
     // biome-ignore lint/performance/noAwaitInLoops: fallbacks, in order.
     const ran = await run(command, title);
-    if (ran.missing) {
+    // Missing, or it crashed (no display, no GTK): try the next one.
+    if (ran.missing || ran.code > CANCEL_EXIT_CODE || ran.code < 0) {
       continue;
     }
     const path = cleanPickedPath(ran.stdout);
@@ -135,12 +172,5 @@ export const pickFolder = async (
       message: "No folder was chosen.",
     };
   }
-  return {
-    ok: false,
-    code: "unavailable",
-    message:
-      platform === "linux"
-        ? "No folder dialog is available on this computer (install zenity). Type the folder's path instead."
-        : "The folder dialog couldn't open. Type the folder's path instead.",
-  };
+  return unavailable(platform);
 };

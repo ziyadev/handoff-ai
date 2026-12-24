@@ -31,7 +31,15 @@ export interface PickerGroup {
   options: PickerOption[];
 }
 
+/** A command under the options (e.g. "Add a folder…"), shown while searching too. */
+export interface PickerAction {
+  icon: ReactNode;
+  label: string;
+  onSelect: () => void;
+}
+
 interface EntityPickerProps {
+  action?: PickerAction;
   /** Pill content when nothing is selected. */
   emptyLabel: string;
   groups: PickerGroup[];
@@ -44,6 +52,7 @@ interface EntityPickerProps {
 // DESIGN.md 5.2 pill button + 5.12 popover with a borderless search: a combobox
 // for the composer's project and agent. Esc closes it and returns focus.
 export const EntityPicker = ({
+  action,
   emptyLabel,
   groups,
   label,
@@ -63,6 +72,11 @@ export const EntityPicker = ({
     },
     [onChange]
   );
+
+  const runAction = useCallback(() => {
+    setOpen(false);
+    action?.onSelect();
+  }, [action]);
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
@@ -114,6 +128,19 @@ export const EntityPicker = ({
                 ))}
               </CommandGroup>
             ))}
+            {action ? (
+              <CommandGroup className="border-divider mt-1 border-t pt-1">
+                <CommandItem
+                  className="text-fg-2 h-7.5 gap-[9px] px-2"
+                  forceMount
+                  onSelect={runAction}
+                  value={action.label}
+                >
+                  {action.icon}
+                  <span className="truncate">{action.label}</span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
           </CommandList>
         </Command>
       </PopoverContent>

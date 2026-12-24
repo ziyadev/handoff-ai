@@ -114,6 +114,7 @@ import type * as orchestratorBudget from "../orchestratorBudget.js";
 import type * as orchestratorCiTools from "../orchestratorCiTools.js";
 import type * as orchestratorContext from "../orchestratorContext.js";
 import type * as orchestratorDecisions from "../orchestratorDecisions.js";
+import type * as orchestratorFolders from "../orchestratorFolders.js";
 import type * as orchestratorGitTools from "../orchestratorGitTools.js";
 import type * as orchestratorHandoff from "../orchestratorHandoff.js";
 import type * as orchestratorHistory from "../orchestratorHistory.js";
@@ -335,6 +336,7 @@ declare const fullApi: ApiFromModules<{
   orchestratorCiTools: typeof orchestratorCiTools;
   orchestratorContext: typeof orchestratorContext;
   orchestratorDecisions: typeof orchestratorDecisions;
+  orchestratorFolders: typeof orchestratorFolders;
   orchestratorGitTools: typeof orchestratorGitTools;
   orchestratorHandoff: typeof orchestratorHandoff;
   orchestratorHistory: typeof orchestratorHistory;

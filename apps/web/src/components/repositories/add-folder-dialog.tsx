@@ -22,10 +22,9 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
-  canPickFolder,
   folderName,
-  pickFolder,
   useAddLocalFolder,
+  useBrowseFolder,
 } from "#/lib/local-folders.ts";
 
 interface AddFolderDialogProps {
@@ -55,7 +54,8 @@ const AddFolderForm = ({
   const [error, setError] = useState<string | null>(null);
   const [needsGit, setNeedsGit] = useState<NeedsGit | null>(null);
   const { add, pending } = useAddLocalFolder(setError);
-  const picker = canPickFolder();
+  const picker = useBrowseFolder();
+  const [browsing, setBrowsing] = useState(false);
 
   const submit = useCallback(
     async (target: string, initGit: boolean) => {
@@ -96,17 +96,20 @@ const AddFolderForm = ({
   );
 
   const onBrowse = useCallback(async () => {
+    setBrowsing(true);
     try {
-      const picked = await pickFolder("Choose a project folder");
-      if (picked) {
-        setPath(picked);
+      const picked = await picker.browse("Choose a project folder");
+      if ("path" in picked) {
+        setPath(picked.path);
         setNeedsGit(null);
         setError(null);
+      } else if ("error" in picked) {
+        setError(picked.error);
       }
-    } catch {
-      setError("Couldn't open the folder picker. Type the path instead.");
+    } finally {
+      setBrowsing(false);
     }
-  }, []);
+  }, [picker]);
 
   const onChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setPath(event.target.value);
@@ -163,13 +166,14 @@ const AddFolderForm = ({
               spellCheck={false}
               value={path}
             />
-            {picker ? (
+            {picker.available ? (
               <Button
-                disabled={pending}
+                disabled={pending || browsing}
                 onClick={onBrowse}
                 type="button"
                 variant="secondary"
               >
+                {browsing ? <Spinner /> : null}
                 Browse…
               </Button>
             ) : null}

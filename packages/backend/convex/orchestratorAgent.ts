@@ -6,10 +6,12 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { withAttachments } from "./attachments";
+import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
+import { buildFolderTools } from "./orchestratorFolders";
 import { buildGitTools } from "./orchestratorGitTools";
 import type { HandoffAccess } from "./orchestratorHandoff";
 import type { HistoryStats } from "./orchestratorHistory";
@@ -44,8 +46,6 @@ import {
 import type { McpBridgeOptions, TurnTools } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
 import type { MergeToolKinds } from "./orchestratorMerge";
-import { isDesktop } from "./harnessFallback";
-import { buildFolderTools } from "./orchestratorFolders";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
 import {

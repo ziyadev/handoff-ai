@@ -77,7 +77,7 @@ const AddFolderChip = ({ onChange }: { onChange: (id: string) => void }) => {
   }
   return (
     <>
-      <Button className="text-fg-2" onClick={open} size="sm" variant="ghost">
+      <Button onClick={open} size="sm" variant="secondary">
         <Icon icon={Folder01Icon} />
         Add a folder
       </Button>
@@ -117,21 +117,39 @@ const GithubRepositoryChip = ({
     () => repositoryGroups(repositories ?? []),
     [repositories]
   );
+  // Desktop app: another folder is one click away from the picker.
+  const { dialog: addFolderDialog, open: openAddFolder } =
+    useAddFolderDialog(onChange);
+  const addFolderAction = useMemo(
+    () =>
+      IS_DESKTOP && canConnect
+        ? {
+            icon: <Icon className="size-4" icon={Folder01Icon} />,
+            label: "Add a folder…",
+            onSelect: openAddFolder,
+          }
+        : undefined,
+    [canConnect, openAddFolder]
+  );
   if (repositories === undefined) {
     return <Skeleton className="h-6.5 w-24 rounded-md" />;
   }
   if (repositories.length > 0) {
     return (
-      <EntityPicker
-        emptyLabel={IS_DESKTOP ? "No folder yet" : "No repo yet"}
-        groups={groups}
-        label={IS_DESKTOP ? "Folder" : "Repository"}
-        onChange={onChange}
-        searchPlaceholder={
-          IS_DESKTOP ? "Search folders…" : "Search repositories…"
-        }
-        value={unset ? NOTHING_PICKED : value}
-      />
+      <>
+        <EntityPicker
+          action={addFolderAction}
+          emptyLabel={IS_DESKTOP ? "No folder yet" : "No repo yet"}
+          groups={groups}
+          label={IS_DESKTOP ? "Folder" : "Repository"}
+          onChange={onChange}
+          searchPlaceholder={
+            IS_DESKTOP ? "Search folders…" : "Search repositories…"
+          }
+          value={unset ? NOTHING_PICKED : value}
+        />
+        {addFolderDialog}
+      </>
     );
   }
   if (!canConnect) {

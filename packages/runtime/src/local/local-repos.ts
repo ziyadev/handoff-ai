@@ -20,7 +20,7 @@
  * All need the `SERVICE_SECRET` bearer like every other runtime route.
  * Expected refusals answer 200 `{ ok: false, code, message }`.
  */
-import { pickFolder } from "./folder-picker.ts";
+
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +32,7 @@ import {
   normalizeLocalPath,
 } from "../local-repo-spec.ts";
 import { isSafeBranch } from "../repo-prep-spec.ts";
+import { pickFolder } from "./folder-picker.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;

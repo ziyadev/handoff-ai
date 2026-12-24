@@ -2,6 +2,7 @@ import { api } from "@handoff/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useState } from "react";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { errorMessage } from "#/lib/repositories.ts";
 
 // Local folders (desktop app): repositories that are git folders on the
@@ -27,8 +28,8 @@ const tauri = (): TauriGlobal | undefined =>
     ? undefined
     : (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
 
-/** Whether the desktop shell offers its native folder picker here. */
-export const canPickFolder = (): boolean => {
+/** Whether the desktop shell's window offers its own folder picker here. */
+export const hasWindowPicker = (): boolean => {
   const global = tauri();
   return (
     typeof global?.dialog?.open === "function" ||
@@ -46,8 +47,10 @@ const firstPath = (picked: unknown): string | null => {
   return null;
 };
 
-/** Opens the native folder picker; null when cancelled or unavailable. */
-export const pickFolder = async (title: string): Promise<string | null> => {
+/** Opens the window's own folder picker; null when cancelled or unavailable. */
+export const pickFolderInWindow = async (
+  title: string
+): Promise<string | null> => {
   const global = tauri();
   const options = { directory: true, multiple: false, title };
   if (typeof global?.dialog?.open === "function") {
@@ -97,4 +100,49 @@ export const useAddLocalFolder = (
     [addLocal, onError]
   );
   return { add, pending };
+};
+
+/** What Browse… gives back: a path, nothing (cancelled), or why it failed. */
+export type BrowseResult =
+  | { path: string }
+  | { cancelled: true }
+  | { error: string };
+
+/**
+ * Browse… in Add a folder (desktop app): the window's own picker when the
+ * shell injected it, else the local runtime opens the native dialog
+ * (`repositories.pickLocalFolder`). The page may be served to the window
+ * without the Tauri globals (Windows WebView2), so the second path matters.
+ */
+export const useBrowseFolder = (): {
+  available: boolean;
+  browse: (title: string) => Promise<BrowseResult>;
+} => {
+  const pickOnComputer = useAction(api.repositories.pickLocalFolder);
+  const browse = useCallback(
+    async (title: string): Promise<BrowseResult> => {
+      try {
+        if (hasWindowPicker()) {
+          const picked = await pickFolderInWindow(title);
+          return picked ? { path: picked } : { cancelled: true };
+        }
+        const result = await pickOnComputer({});
+        if (result.ok) {
+          return { path: result.path };
+        }
+        return result.code === "cancelled"
+          ? { cancelled: true }
+          : { error: result.message };
+      } catch (error) {
+        return {
+          error: errorMessage(
+            error,
+            "Couldn't open the folder picker. Type the path instead."
+          ),
+        };
+      }
+    },
+    [pickOnComputer]
+  );
+  return { available: IS_DESKTOP || hasWindowPicker(), browse };
 };

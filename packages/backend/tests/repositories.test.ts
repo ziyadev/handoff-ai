@@ -807,6 +807,12 @@ describe("local folders (desktop app)", () => {
     });
   });
 
+  test("pickLocalFolder is refused outside the desktop app", async () => {
+    expect(await message(run(repositories.pickLocalFolder, {}))).toContain(
+      "desktop app"
+    );
+  });
+
   test("addLocal is refused outside the desktop app", async () => {
     expect(
       await message(run(repositories.addLocal, { path: "/home/me/app" }))

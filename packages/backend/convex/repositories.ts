@@ -27,6 +27,7 @@ import {
 import {
   attemptErrorOf,
   inspectLocalRepoRequest,
+  pickLocalFolderRequest,
   workerConfigured,
 } from "./harnessWorker";
 import { encryptSecret, INTEGRATION_KEY_VERSION } from "./integrationCrypto";
@@ -546,6 +547,59 @@ export const addLocal = action({
         cloneUrl: inspected.cloneUrl,
       });
     return { ok: true as const, ...added };
+  },
+});
+
+const pickLocalFolderResult = v.union(
+  v.object({ ok: v.literal(true), path: v.string() }),
+  v.object({
+    ok: v.literal(false),
+    /** `cancelled` (closed the dialog) or `unavailable` (type the path). */
+    code: v.string(),
+    message: v.string(),
+  })
+);
+
+/**
+ * Opens the native "choose a folder" dialog on this computer (desktop app
+ * only) for Add a folder when the window has no picker of its own. Only
+ * returns the path; addLocal adds it.
+ */
+export const pickLocalFolder = action({
+  args: {},
+  returns: pickLocalFolderResult,
+  handler: async (ctx) => {
+    if (env.HANDOFF_DESKTOP !== "1") {
+      throw new ConvexError(
+        "Local folders are only available in the desktop app."
+      );
+    }
+    const viewer: { canManage: boolean } | null = await ctx.runQuery(
+      internal.repositories.viewer,
+      {}
+    );
+    if (!viewer) {
+      throw new ConvexError("No active workspace.");
+    }
+    if (!viewer.canManage) {
+      throw new ConvexError(
+        "You don't have permission to manage repositories."
+      );
+    }
+    if (!workerConfigured()) {
+      throw new ConvexError(
+        "The local runtime isn't running yet. Try again in a moment."
+      );
+    }
+    try {
+      return await pickLocalFolderRequest("Choose a project folder");
+    } catch (error) {
+      return {
+        ok: false as const,
+        code: "unavailable",
+        message: `${attemptErrorOf(error).message} Type the folder's path instead.`,
+      };
+    }
   },
 });
 

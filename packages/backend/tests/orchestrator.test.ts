@@ -637,6 +637,23 @@ describe("one message per turn", () => {
     ).toBe(true);
   });
 
+  test("small talk: a reply, then set_status done without a note", async () => {
+    const calls: FakeCalls = { mutations: [] };
+    const scope = scopeFor();
+    const ctx = fakeCtx(calls);
+    await runTool("post_message", ctx, scope, {
+      text: "Doing well, thanks! What can I help with?",
+    });
+    expect(
+      (await runTool("set_status", ctx, scope, { status: "done" })).ok
+    ).toBe(true);
+    expect(calls.mutations.map((call) => call.name)).toEqual([
+      "threadOps:postMessage",
+      "threadOps:setStatus",
+    ]);
+    expect(calls.mutations[1]?.args).toMatchObject({ status: "done" });
+  });
+
   test("a set_status note counts as the turn's message", async () => {
     const calls: FakeCalls = { mutations: [] };
     const scope = scopeFor();
