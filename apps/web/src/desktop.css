@@ -3,14 +3,15 @@
    a native app rather than a page in a browser. Sizes and the type scale stay
    in styles.css; nothing here applies on the web. */
 
-/* Mac title bar: the traffic lights float over the app (TitleBarStyle::Overlay,
-   apps/desktop/src-tauri/src/lib.rs), centred on the top bar (--topbar-h). */
+/* The desktop title bar (components/app-shell.tsx DesktopTitleBar). On macOS
+   the traffic lights float over it (TitleBarStyle::Overlay,
+   apps/desktop/src-tauri/src/lib.rs). */
 :root {
-  --desktop-titlebar-h: var(--topbar-h);
+  --desktop-titlebar-h: 40px;
   --desktop-traffic-lights-w: 78px;
-  /* Windows and Linux caption buttons: as tall as the top bar. */
+  /* Windows and Linux caption buttons: as tall as the title bar. */
   --desktop-caption-w: 46px;
-  --desktop-caption-h: var(--topbar-h);
+  --desktop-caption-h: var(--desktop-titlebar-h);
 }
 
 @layer base {
