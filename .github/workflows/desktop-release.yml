@@ -1,10 +1,12 @@
 name: Desktop release
 
-# Builds the Handoff desktop installers (apps/desktop, Tauri v2) and attaches
-# them to a draft GitHub release: .dmg (macOS arm64 + x64), .msi + setup .exe
+# Builds the Handoff desktop installers (apps/desktop, Tauri v2) and publishes
+# them as a GitHub release: .dmg (macOS arm64 + x64), .msi + setup .exe
 # (Windows x64), .AppImage + .deb (Linux x64).
 #
-# Push a tag `desktop-v<version>` (e.g. desktop-v0.1.0) or run it by hand.
+# Every merge to main releases desktop-v0.1.<run number>. Pushing a tag
+# desktop-v<version> releases that version. A manual run on any other branch
+# only keeps the installers as workflow artifacts.
 # Builds are unsigned unless these optional secrets are set:
 #   macOS signing:      APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
 #                       APPLE_SIGNING_IDENTITY ("Developer ID Application: ...")
@@ -13,19 +15,46 @@ name: Desktop release
 
 on:
   push:
+    branches: [ main ]
     tags: [ "desktop-v*" ]
+    paths-ignore: [ "**.md", "docs/**" ]
   workflow_dispatch:
 
+# One release at a time; a newer merge waits instead of cancelling a
+# half-published one.
 concurrency:
   group: desktop-release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            version="${GITHUB_REF_NAME#desktop-v}"
+            release=true
+          else
+            version="0.1.${GITHUB_RUN_NUMBER}"
+            [[ "$GITHUB_REF" == refs/heads/main ]] && release=true || release=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=desktop-v$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: version
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -124,9 +153,9 @@ jobs:
         with:
           projectPath: apps/desktop
           tauriScript: bunx tauri
-          args: --target ${{ matrix.target }} ${{ env.TAURI_SIGN_CONFIG && format('--config {0}', env.TAURI_SIGN_CONFIG) || '' }}
-          tagName: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_name || '' }}
-          releaseName: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && format('Handoff {0}', github.ref_name) || '' }}
+          args: --target ${{ matrix.target }} --config '{"version":"${{ needs.version.outputs.version }}"}' ${{ env.TAURI_SIGN_CONFIG && format('--config {0}', env.TAURI_SIGN_CONFIG) || '' }}
+          tagName: ${{ needs.version.outputs.release == 'true' && needs.version.outputs.tag || '' }}
+          releaseName: ${{ needs.version.outputs.release == 'true' && format('Handoff {0}', needs.version.outputs.version) || '' }}
           releaseBody: Download the installer for your computer, open it and follow the steps. See the README "Desktop app" section.
           releaseDraft: true
           prerelease: false
@@ -134,11 +163,12 @@ jobs:
       # Fixed names, so the landing page can link to
       # releases/latest/download/<name> (apps/web/src/components/landing/downloads.ts).
       - name: Upload installers under fixed names
-        if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+        if: ${{ needs.version.outputs.release == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ matrix.target }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           bundle="apps/desktop/src-tauri/target/$TARGET/release/bundle"
@@ -154,11 +184,11 @@ jobs:
               cp "$bundle"/appimage/*.AppImage "$out/Handoff-Linux-x64.AppImage"
               cp "$bundle"/deb/*.deb "$out/Handoff-Linux-x64.deb" ;;
           esac
-          gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$out"/* --clobber --repo "$GITHUB_REPOSITORY"
 
       # Manual runs (no tag) keep the installers as workflow artifacts.
       - name: Upload installers
-        if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+        if: ${{ needs.version.outputs.release != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: handoff-${{ matrix.target }}
@@ -174,11 +204,12 @@ jobs:
   # releases/latest/download/... serves it.
   publish:
     name: Publish release
-    needs: build
-    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+    needs: [ version, build ]
+    if: ${{ needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
