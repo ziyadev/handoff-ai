@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -530,5 +531,39 @@ describe("sign-in", () => {
       signedIn: true,
       kind: "oauth",
     });
+  });
+});
+
+describe("logins on this computer", () => {
+  test("uses a host login and sends a refresh back to it", async () => {
+    const saved: string[] = [];
+    let expires = Date.now() + OAUTH_TOKEN_EXPIRY_MS;
+    const gateway = createLlmGateway({
+      dataDir,
+      serviceSecret: SECRET,
+      models: buildModels,
+      providers: [{ id: "fake-sub", label: "Fake", defaultModel: "none" }],
+      hostCredentials: {
+        read: (providerId) =>
+          Promise.resolve(
+            providerId === "fake-sub"
+              ? { type: "oauth", access: "host", refresh: "r", expires }
+              : undefined
+          ),
+        save: (_providerId, credential) => {
+          saved.push(credential.access);
+        },
+      },
+    });
+    const status = (await (await call(gateway, "/llm/auth/status")).json()) as {
+      providers: { id: string; signedIn: boolean }[];
+    };
+    expect(status.providers.find((p) => p.id === "fake-sub")?.signedIn).toBe(
+      true
+    );
+    expect(saved).toEqual([]);
+    expires = Date.now();
+    await call(gateway, "/llm/auth/status");
+    expect(existsSync(join(dataDir, "llm", "auth.json"))).toBe(false);
   });
 });

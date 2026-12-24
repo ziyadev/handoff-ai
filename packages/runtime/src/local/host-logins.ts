@@ -19,7 +19,7 @@
  * logs a secret.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { checkGitHubToken } from "../token-probe.ts";
@@ -34,7 +34,9 @@ import type {
 import { resolveCommand } from "./platform/host-env.ts";
 
 /** Below this the Claude access token is refreshed before a run. */
-export const CLAUDE_REFRESH_BELOW_MS = 5 * 60 * 1000;
+// Above pi-ai's own 5-minute refresh window, so the orchestrator's gateway
+// never rotates the CLI's refresh token itself.
+export const CLAUDE_REFRESH_BELOW_MS = 10 * 60 * 1000;
 const REFRESH_TIMEOUT_MS = 120_000;
 const COMMAND_TIMEOUT_MS = 20_000;
 /** Spawned checks (`gh auth token`, `codex login status`) are cached this long. */
@@ -535,9 +537,72 @@ const isFresh = (login: ClaudeHostLogin, now: number): boolean =>
  * The logins on this computer as the runtime's `HOST_LOGIN_PROVIDER`
  * (`HostLogins`). One Claude refresh at a time.
  */
+export interface GatewayCredential {
+  access: string;
+  expires: number;
+  refresh: string;
+  type: "oauth";
+  [key: string]: unknown;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const MS_PER_S = 1000;
+
+/** The Codex CLI's ChatGPT login as a pi-ai `openai-codex` credential. */
+export const codexGatewayCredential = (
+  codexHome: string
+): GatewayCredential | undefined => {
+  const auth = readJsonFile(join(codexHome, "auth.json"));
+  const tokens = isRecord(auth) && isRecord(auth.tokens) ? auth.tokens : {};
+  const access = asString(tokens.access_token);
+  const refresh = asString(tokens.refresh_token);
+  if (!(access && refresh)) {
+    return;
+  }
+  const exp = jwtClaims(access)?.exp;
+  const accountId = asString(tokens.account_id);
+  return {
+    type: "oauth",
+    access,
+    refresh,
+    expires: typeof exp === "number" ? exp * MS_PER_S : Date.now() + HOUR_MS,
+    ...(accountId ? { accountId } : {}),
+  };
+};
+
+/** Writes a refreshed Codex login into `auth.json`, keeping its other fields. */
+export const saveCodexTokens = (
+  codexHome: string,
+  credential: GatewayCredential
+): void => {
+  const path = join(codexHome, "auth.json");
+  const auth = readJsonFile(path);
+  if (!(isRecord(auth) && isRecord(auth.tokens))) {
+    return;
+  }
+  const next = {
+    ...auth,
+    tokens: {
+      ...auth.tokens,
+      access_token: credential.access,
+      refresh_token: credential.refresh,
+    },
+    last_refresh: new Date().toISOString(),
+  };
+  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+};
+
 export const createHostLogins = (
   options: HostLoginOptions = {}
-): HostLogins => {
+): HostLogins & {
+  gatewayCredential: (
+    providerId: string
+  ) => Promise<GatewayCredential | undefined>;
+  saveGatewayCredential: (
+    providerId: string,
+    credential: GatewayCredential
+  ) => void;
+} => {
   const ctx = contextOf(options);
   const log = options.log ?? (() => undefined);
   const cache: CommandCache = new Map();
@@ -644,5 +709,45 @@ export const createHostLogins = (
     throw new Error(signInHint(harnessId));
   };
 
-  return { status, runCredential };
+  /**
+   * A pi-ai credential for the orchestrator's gateway from this computer's
+   * logins: Claude (kept fresh by the user's own CLI, never refreshed here)
+   * and Codex (`~/.codex/auth.json`; a refresh is written back there).
+   */
+  const gatewayCredential = async (
+    providerId: string
+  ): Promise<GatewayCredential | undefined> => {
+    if (providerId === "anthropic") {
+      const login = await claudeLogin(ctx);
+      if (!login) {
+        return;
+      }
+      const access = await claudeToken().catch(() => undefined);
+      if (!access) {
+        return;
+      }
+      const fresh = await claudeLogin(ctx);
+      return {
+        type: "oauth",
+        access,
+        refresh: "",
+        expires: fresh?.expiresAt ?? Date.now() + HOUR_MS,
+      };
+    }
+    if (providerId === "openai-codex") {
+      return codexGatewayCredential(codexHomeDir(ctx));
+    }
+  };
+
+  /** Saves a refreshed Codex login back where the Codex CLI reads it. */
+  const saveGatewayCredential = (
+    providerId: string,
+    credential: GatewayCredential
+  ): void => {
+    if (providerId === "openai-codex") {
+      saveCodexTokens(codexHomeDir(ctx), credential);
+    }
+  };
+
+  return { status, runCredential, gatewayCredential, saveGatewayCredential };
 };

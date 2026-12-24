@@ -1,15 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunHostCommand } from "../src/local/host-logins.ts";
 import {
   CLAUDE_REFRESH_BELOW_MS,
+  codexGatewayCredential,
   createHostLogins,
   detectClaude,
   detectCodex,
   detectCopilot,
   parseCodexAuth,
+  saveCodexTokens,
 } from "../src/local/host-logins.ts";
 import { startRuntime } from "../src/local/index.ts";
 
@@ -327,5 +335,37 @@ describe("local runtime with host logins", () => {
     } finally {
       await runtime.stop();
     }
+  });
+});
+
+describe("Codex login for the orchestrator", () => {
+  test("reads the ChatGPT tokens and writes a refresh back", () => {
+    const home = mkdtempSync(join(tmpdir(), "codex-gw-"));
+    const exp = 2_000_000_000;
+    const payload = Buffer.from(JSON.stringify({ exp })).toString("base64url");
+    const access = `h.${payload}.s`;
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        OPENAI_API_KEY: null,
+        tokens: { access_token: access, refresh_token: "r1", account_id: "acc" },
+      })
+    );
+    const credential = codexGatewayCredential(home);
+    expect(credential).toMatchObject({
+      type: "oauth",
+      access,
+      refresh: "r1",
+      expires: exp * 1000,
+      accountId: "acc",
+    });
+    saveCodexTokens(home, { ...credential!, access: "a2", refresh: "r2" });
+    const saved = JSON.parse(readFileSync(join(home, "auth.json"), "utf8"));
+    expect(saved.tokens).toMatchObject({
+      access_token: "a2",
+      refresh_token: "r2",
+      account_id: "acc",
+    });
+    expect(codexGatewayCredential(join(home, "missing"))).toBeUndefined();
   });
 });

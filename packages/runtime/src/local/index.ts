@@ -120,17 +120,20 @@ export const startRuntime = async (
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
   const hostLogins = options.hostLogins !== false;
+  const hostLoginProvider = hostLogins
+    ? createHostLogins({
+        ...options.hostLoginOptions,
+        pathBefore: tools.pathBefore,
+        pathAfter: tools.pathAfter,
+        log,
+      })
+    : undefined;
   const env = {
     ...namespaces,
     ...(hostLogins
       ? {
           HOST_LOGINS: "1",
-          HOST_LOGIN_PROVIDER: createHostLogins({
-            ...options.hostLoginOptions,
-            pathBefore: tools.pathBefore,
-            pathAfter: tools.pathAfter,
-            log,
-          }),
+          HOST_LOGIN_PROVIDER: hostLoginProvider,
         }
       : {}),
     CONVEX_SITE_URL: options.convexSiteUrl,
@@ -148,6 +151,14 @@ export const startRuntime = async (
     (await import("./llm-gateway.ts")).createLlmGateway({
       dataDir,
       serviceSecret: options.serviceSecret,
+      ...(hostLoginProvider
+        ? {
+            hostCredentials: {
+              read: hostLoginProvider.gatewayCredential,
+              save: hostLoginProvider.saveGatewayCredential,
+            },
+          }
+        : {}),
     });
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
