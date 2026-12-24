@@ -95,12 +95,7 @@ const WorkspaceItem = ({ workspace }: { workspace: WorkspaceListItem }) => {
   }, [workspace.id, workspace.isActive]);
   return (
     <DropdownMenuItem onSelect={select}>
-      <WorkspaceIcon
-        id={workspace.id}
-        logo={workspace.logo}
-        name={workspace.name}
-        size={18}
-      />
+      <WorkspaceIcon logo={workspace.logo} name={workspace.name} size={18} />
       <span className="truncate">{workspace.name}</span>
       {workspace.isActive ? (
         <DropdownMenuShortcut>Current</DropdownMenuShortcut>

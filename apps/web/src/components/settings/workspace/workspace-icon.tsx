@@ -1,19 +1,16 @@
 import { cn } from "cn";
-import { WorkspaceMark } from "#/components/avatars/workspace-mark.tsx";
+import { LogoMark } from "#/components/brand/logo.tsx";
 
 interface WorkspaceIconProps {
   className?: string;
-  /** Workspace id (seeds its mark). */
-  id: string;
-  /** Logo URL (uploaded or found); a generated mark shows when missing. */
+  /** Logo URL (uploaded or found); the Handoff mark shows when missing. */
   logo: string | null;
   name?: string;
   size?: number;
 }
 
-/** Workspace logo: the real one, else a mark derived from the workspace id. */
+/** Workspace logo: the real one, else the Handoff mark. */
 export const WorkspaceIcon = ({
-  id,
   logo,
   size = 22,
   className,
@@ -35,5 +32,11 @@ export const WorkspaceIcon = ({
       />
     );
   }
-  return <WorkspaceMark className={className} seed={id} size={size} />;
+  return (
+    <LogoMark
+      aria-hidden="true"
+      className={cn("shrink-0", className)}
+      size={size}
+    />
+  );
 };

@@ -67,11 +67,7 @@ const WorkspaceRow = ({ workspace }: { workspace: WorkspaceListItem }) => {
   }, [navigate, router, workspace.id, workspace.isActive]);
   return (
     <DropdownMenuItem onSelect={select}>
-      <WorkspaceIcon
-        id={workspace.id}
-        logo={workspace.logo}
-        name={workspace.name}
-      />
+      <WorkspaceIcon logo={workspace.logo} name={workspace.name} />
       <span className="truncate">{workspace.name}</span>
       {workspace.personal ? <Badge variant="outline">Personal</Badge> : null}
       <DropdownMenuShortcut>
@@ -112,11 +108,7 @@ export const WorkspaceSwitcher = ({
           className="hover:bg-surface-3 data-[state=open]:bg-surface-3 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
         >
           {workspace ? (
-            <WorkspaceIcon
-              id={workspace.id}
-              logo={workspace.logo}
-              name={workspace.name}
-            />
+            <WorkspaceIcon logo={workspace.logo} name={workspace.name} />
           ) : (
             <Skeleton className="size-[22px] shrink-0 rounded-md" />
           )}

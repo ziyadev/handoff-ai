@@ -219,7 +219,6 @@ function WorkspaceGeneralPage() {
       <SettingsSection title="Workspace">
         <WorkspaceIconField
           canEdit={canEdit}
-          id={workspace.id}
           logo={workspace.logo}
           name={workspace.name}
         />

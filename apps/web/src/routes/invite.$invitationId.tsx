@@ -166,7 +166,6 @@ function InvitePage() {
       <div className="flex flex-col gap-4">
         <div className="bg-surface-2 flex items-center gap-3 rounded-lg px-3 py-3">
           <WorkspaceIcon
-            id={workspace.id}
             logo={workspace.logo}
             name={workspace.name}
             size={36}

@@ -25,7 +25,6 @@ const errorText = (error: unknown) => {
 
 interface WorkspaceIconFieldProps {
   canEdit: boolean;
-  id: string;
   logo: string | null;
   name: string;
 }
@@ -35,7 +34,6 @@ interface WorkspaceIconFieldProps {
  * same flow as the profile picture). A generated mark shows without one.
  */
 export const WorkspaceIconField = ({
-  id,
   name,
   logo,
   canEdit,
@@ -124,7 +122,7 @@ export const WorkspaceIconField = ({
 
   return (
     <div className="mt-4 flex items-center gap-4">
-      <WorkspaceIcon id={id} logo={logo} name={name} size={52} />
+      <WorkspaceIcon logo={logo} name={name} size={52} />
       <div className="flex flex-col gap-2">
         <div className="text-sm font-medium">Workspace logo</div>
         {canEdit ? (

@@ -205,7 +205,12 @@ const main = (): void => {
     const slots = ICNS_SLOTS.map(([type, size]) =>
       chunk(type, icon(size, { ...FULL_TILE, tile: MAC_TILE }))
     );
-    writeFileSync(join(dir, "icon.icns"), chunk("icns", Buffer.concat(slots)));
+    // macOS caches app icons by file name: rename this file (here and in
+    // tauri.conf.json) when the drawing changes, or updates keep the old one.
+    writeFileSync(
+      join(dir, "handoff.icns"),
+      chunk("icns", Buffer.concat(slots))
+    );
     console.log(`brand-assets: desktop icons written to ${dir}`);
     return;
   }

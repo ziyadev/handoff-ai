@@ -3,7 +3,6 @@
 .site-band {
   --agent-ink: var(--site-ink);
   --agent-dab: var(--site-dab);
-  --mark-ink: var(--site-ink);
   color: var(--site-text);
   background: var(--site-ground);
 }
