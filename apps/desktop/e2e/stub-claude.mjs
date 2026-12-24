@@ -13,7 +13,7 @@ const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
-const COMPILED = /claude(\.exe)?$/iu.test(process.execPath);
+const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
 const LOG = join(
   dirname(COMPILED ? process.execPath : (process.argv[1] ?? process.execPath)),
   "stub-claude.log"
