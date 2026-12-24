@@ -6,6 +6,7 @@
 ; own file, and every shortcut points at it. When the drawing changes, raise
 ; the number in HANDOFF_ICON_FILE: a new name is never in the cache.
 
+!include "LogicLib.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
 
@@ -45,6 +46,15 @@
   Pop $1
   Pop $0
 !macroend
+
+; The last page of the installer makes the desktop shortcut anew, after the
+; hook above, so that one is set again when the window closes.
+Function .onGUIEnd
+  ${If} ${FileExists} "$INSTDIR\${HANDOFF_ICON_FILE}"
+    !insertmacro HANDOFF_SHORTCUT_ICON "$DESKTOP\${PRODUCTNAME}.lnk"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${EndIf}
+FunctionEnd
 
 !macro NSIS_HOOK_PREUNINSTALL
   Delete "$INSTDIR\handoff-*.ico"
