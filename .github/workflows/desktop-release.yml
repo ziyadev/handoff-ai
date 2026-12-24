@@ -232,7 +232,9 @@ jobs:
   publish:
     name: Publish release
     needs: [ version, build ]
-    if: ${{ needs.version.outputs.release == 'true' }}
+    # Publish what built: one platform's runner failing or never starting
+    # must not hold back the others (latest.json lists only signed builds).
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish
