@@ -387,6 +387,8 @@ const checkThread = async (
     !(thread && isScannedStatus(thread.status)) ||
     thread.updatedAt >= now - IDLE_MS ||
     isParkedThread(thread) ||
+    // A Home chat is a conversation, never stalled work.
+    thread.kind === "chat" ||
     (await leadPaused(ctx, thread))
   ) {
     return 0;
@@ -415,7 +417,9 @@ const scanPage = async (
     .take(STALL_PAGE);
   // Threads not woken yet go first: a capped run doesn't spend its turns
   // re-waking the same oldest threads while newer ones wait.
-  const open = page.filter((thread) => !isParkedThread(thread));
+  const open = page.filter(
+    (thread) => !isParkedThread(thread) && thread.kind !== "chat"
+  );
   return {
     ids: [
       ...open.filter((thread) => thread.stall === undefined),

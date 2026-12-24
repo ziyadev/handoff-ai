@@ -652,6 +652,7 @@ export const load = internalQuery({
       now,
       thread: {
         key: threadKey(thread.number),
+        ...(thread.kind === "chat" ? { kind: "chat" as const } : {}),
         title: thread.title,
         status: thread.status,
         attention: thread.attention,

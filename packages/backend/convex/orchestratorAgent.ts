@@ -9,6 +9,7 @@ import { withAttachments } from "./attachments";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
+import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
 import { buildFolderTools } from "./orchestratorFolders";
@@ -68,6 +69,7 @@ import {
 } from "./orchestratorPrompt";
 import { buildReviewTools } from "./orchestratorReviewTools";
 import { loadSetup } from "./orchestratorSetup";
+import { buildTaskTools } from "./orchestratorTasks";
 import type { ToolScope } from "./orchestratorTools";
 import {
   actedToolsOf,
@@ -441,11 +443,18 @@ const replyPoster =
     });
   };
 
+/** The message rules a reply must fit: a chat's (long, markdown) or a task's. */
+type CheckReply = (text: string) => string;
+
+const replyCheck = (chat: boolean): CheckReply =>
+  chat ? checkChatMessage : checkOrchestratorMessage;
+
 /** Posts the model's final plain text only when it fits the message rules. */
 const handleTrailingText = async (
   post: PostReply,
   text: string,
-  scope: ToolScope
+  scope: ToolScope,
+  check: CheckReply
 ) => {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -458,7 +467,7 @@ const handleTrailingText = async (
     return;
   }
   try {
-    await post(checkOrchestratorMessage(trimmed));
+    await post(check(trimmed));
     scope.turn.posted += 1;
   } catch {
     // Too long or a report: it stays in the agent thread and the logs only.
@@ -472,9 +481,10 @@ const handleTrailingText = async (
  */
 export const idleLeadOutcome = (
   text: string,
-  eventKinds: readonly string[]
+  eventKinds: readonly string[],
+  chat = false
 ): "post" | "retry" =>
-  text.trim().length > 0 && eventKinds.includes("human-message")
+  text.trim().length > 0 && (chat || eventKinds.includes("human-message"))
     ? "post"
     : "retry";
 
@@ -488,11 +498,16 @@ const finishWithText = async (
   ctx: ActionCtx,
   scope: ToolScope,
   text: string,
-  options: { eventKinds: readonly string[]; label: string; post: PostReply }
+  options: {
+    chat: boolean;
+    eventKinds: readonly string[];
+    label: string;
+    post: PostReply;
+  }
 ): Promise<TurnResult> => {
-  const { label, post } = options;
+  const { chat, label, post } = options;
   if (!isIdleTurn(scope.turn)) {
-    await handleTrailingText(post, text, scope);
+    await handleTrailingText(post, text, scope, replyCheck(chat));
     await postActionNote(post, scope);
     return DONE;
   }
@@ -500,9 +515,9 @@ const finishWithText = async (
     await reportStalled(ctx, scope, text);
     return DONE;
   }
-  if (idleLeadOutcome(text, options.eventKinds) === "post") {
+  if (idleLeadOutcome(text, options.eventKinds, chat) === "post") {
     try {
-      await post(clampSummary(text.trim(), ORCHESTRATOR_MESSAGE_MAX));
+      await post(clampSummary(text.trim(), messageMaxFor(chat)));
       scope.turn.posted += 1;
       return DONE;
     } catch (error) {
@@ -746,10 +761,43 @@ const withoutPrTools = (tools: ToolSet): ToolSet =>
     )
   );
 
+/**
+ * Task tools a Home chat's lead doesn't get: no status, plan, approvals,
+ * assignment, specialists or PR / CI / merge work in a conversation; real
+ * work goes through create_task (orchestratorTasks.ts).
+ */
+export const CHAT_DROPPED_TOOLS: ReadonlySet<string> = new Set([
+  "set_status",
+  "update_todos",
+  "request_approval",
+  "request_human",
+  "assign_thread",
+  "suggest_owner",
+  "hand_off",
+  "recall_specialist",
+  "update_role",
+  "note_decision",
+  "open_pull_request",
+  "mark_pr_ready",
+  "merge_pull_request",
+  "merge_local_branch",
+  "read_ci_failures",
+  "read_pr_feedback",
+  "update_branch",
+]);
+
+/** A chat's toolset: the task tools above dropped. */
+export const chatToolset = (tools: ToolSet): ToolSet =>
+  Object.fromEntries(
+    Object.entries(tools).filter(([name]) => !CHAT_DROPPED_TOOLS.has(name))
+  );
+
 const buildTurnTools = async (
   ctx: ActionCtx,
   input: {
     bridge: McpBridgeOptions;
+    /** A Home chat's lead (chatToolset + create_task). */
+    chat: boolean;
     granted: Promise<TurnTools>;
     parked: boolean;
     repoKinds: MergeToolKinds;
@@ -757,7 +805,8 @@ const buildTurnTools = async (
     scope: ToolScope;
   }
 ): Promise<{ mcp: { instructions: string }; tools: ToolSet }> => {
-  const { bridge, granted, parked, repoKinds, requestedBy, scope } = input;
+  const { bridge, chat, granted, parked, repoKinds, requestedBy, scope } =
+    input;
   const { github } = repoKinds;
   const planning = buildPlanningTools(ctx, {
     ...bridge,
@@ -782,29 +831,56 @@ const buildTurnTools = async (
     };
   }
   const mcp = await buildMcpTools(ctx, bridge, granted);
+  const all: ToolSet = {
+    ...mcp.tools,
+    ...(github
+      ? buildOrchestratorTools(ctx, scope)
+      : withoutPrTools(buildOrchestratorTools(ctx, scope))),
+    ...buildMergeTools(ctx, bridge, repoKinds),
+    ...buildFolderTools(ctx, bridge),
+    // Local folders only: no CI, no PR reviews, no GitHub branch update.
+    ...(github ? buildCiTools(ctx, bridge) : {}),
+    ...(github ? buildReviewTools(ctx, bridge) : {}),
+    ...(github ? buildGitTools(ctx, bridge) : {}),
+    ...buildInspectTools(ctx, bridge),
+    ...planning,
+  };
   return {
     mcp,
     // Every tool, merge_pull_request included: a call refused twice with
     // the same error isn't run a third time (orchestratorTools.guardRefusals).
     tools: guardRefusals(
-      guardToolInputs({
-        ...mcp.tools,
-        ...(github
-          ? buildOrchestratorTools(ctx, scope)
-          : withoutPrTools(buildOrchestratorTools(ctx, scope))),
-        ...buildMergeTools(ctx, bridge, repoKinds),
-        ...buildFolderTools(ctx, bridge),
-        // Local folders only: no CI, no PR reviews, no GitHub branch update.
-        ...(github ? buildCiTools(ctx, bridge) : {}),
-        ...(github ? buildReviewTools(ctx, bridge) : {}),
-        ...(github ? buildGitTools(ctx, bridge) : {}),
-        ...buildInspectTools(ctx, bridge),
-        ...planning,
-      }),
+      guardToolInputs(
+        chat
+          ? { ...chatToolset(all), ...buildTaskTools(ctx, bridge, chat) }
+          : all
+      ),
       scope.turn
     ),
   };
 };
+
+/** The longest reply a turn may post: a chat's or a task's. */
+const messageMaxFor = (chat: boolean): number =>
+  chat ? CHAT_MESSAGE_MAX : ORCHESTRATOR_MESSAGE_MAX;
+
+/** The longest streaming draft written: a chat's whole reply, else DRAFT_MAX. */
+const draftMaxFor = (chat: boolean): number | undefined =>
+  chat ? CHAT_MESSAGE_MAX : undefined;
+
+/**
+ * Whether a turn that called no tool gets the one nudge. A chat reply
+ * written as plain text is the turn's answer: no nudge.
+ */
+const needsNudge = (
+  turn: ToolScope["turn"],
+  text: string,
+  chat: boolean
+): boolean => isIdleTurn(turn) && !(chat && text.trim().length > 0);
+
+/** A lead turn in a Home chat (orchestratorChat.ts). */
+const isChatTurn = (setup: TurnSetup): boolean =>
+  setup.specialistKey === undefined && setup.context.thread.kind === "chat";
 
 /** A lead turn on a thread parked in Backlog (status read at turn start). */
 const isParkedTurn = (setup: TurnSetup): boolean =>
@@ -931,6 +1007,9 @@ const runTurn = async (
   // conversation (orchestratorParked.ts): an allowlisted toolset built here,
   // on the server, whatever the prompt says.
   const parked = isParkedTurn(setup);
+  // [Home chat] The lead in a chat: conversational prompt, long markdown
+  // replies, no task ceremony; real work goes to create_task.
+  const chat = isChatTurn(setup);
   // A turn someone expects an answer to is shown from the start (the wake
   // already marked the agent working). Any other turn writes no live row
   // until the model's first visible move (a tool call other than `wait`);
@@ -964,6 +1043,7 @@ const runTurn = async (
   // The reply streaming in (orchestratorLive.ts createDraftCapture), written
   // to the agent's live row so people watch it being written.
   const drafts = createDraftReporter({
+    max: draftMaxFor(chat),
     write: async (draft) => {
       await inTurn(() =>
         ctx.runMutation(internal.threadOps.setDraft, {
@@ -1024,6 +1104,7 @@ const runTurn = async (
     buildTurnTools(ctx, {
       scope,
       bridge,
+      chat,
       granted: args.granted,
       parked,
       requestedBy,
@@ -1055,6 +1136,7 @@ const runTurn = async (
   let modelFailed = false;
   const label = setup.specialistKey ? ` (@${setup.specialistKey})` : "";
   const captureDraft = createDraftCapture({
+    limit: messageMaxFor(chat),
     reporter: drafts,
     canShow: () => scope.turn.posted === 0 && !scope.turn.reportId,
     onWriting: () => {
@@ -1146,7 +1228,7 @@ const runTurn = async (
     const first = await generate(opening);
     const steps = [...first.steps];
     let { text } = first;
-    if (isIdleTurn(scope.turn)) {
+    if (needsNudge(scope.turn, text, chat)) {
       // No tool call at all ("1 steps, tools []"): nudge once in this turn.
       console.info(
         `orchestrator turn${label}: no tool call, nudging once: ${text.trim().slice(0, LOG_TEXT_MAX)}`
@@ -1157,6 +1239,7 @@ const runTurn = async (
     }
     costUsd = stepsCostUsd(steps);
     outcome = await finishWithText(ctx, scope, text, {
+      chat,
       eventKinds: events.map((event) => event.kind),
       label,
       post,

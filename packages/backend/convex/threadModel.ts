@@ -354,6 +354,10 @@ export const threadFields = {
   ),
   /** Worker sessions' summed usage cost (USD), kept apart from `costUsd`. */
   workerUsageUsd: v.optional(v.number()),
+  /** A task (the default when unset) or a Home chat with the orchestrator. */
+  kind: v.optional(v.union(v.literal("task"), v.literal("chat"))),
+  /** The chat this task was started from (orchestratorTasks.ts create_task). */
+  parentChatId: v.optional(v.id("threads")),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
