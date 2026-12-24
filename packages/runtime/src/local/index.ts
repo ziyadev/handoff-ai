@@ -8,6 +8,8 @@
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { HostLoginOptions } from "./host-logins.ts";
+import { createHostLogins } from "./host-logins.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { registerCloudflareShim } from "./plugin.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
@@ -18,6 +20,14 @@ export interface RuntimeOptions {
   dataDir: string;
   /** Routes served before the runtime's own (the desktop host's pages). */
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
+  /** Where host logins are looked up (tests); the real home otherwise. */
+  hostLoginOptions?: Pick<HostLoginOptions, "env" | "githubAccount" | "home">;
+  /**
+   * Run harnesses on the Claude Code / Codex / GitHub Copilot logins
+   * already on this computer (`HOST_LOGINS`, host-logins.ts) instead of
+   * connections stored in the vault. Default true.
+   */
+  hostLogins?: boolean;
   hostname?: string;
   /** Replaces the LLM gateway (tests). */
   llmGateway?: LlmGatewayHandler;
@@ -39,6 +49,8 @@ export interface RunningRuntime {
 }
 
 interface BunServer {
+  /** The bound port (the one picked when `port` was 0). */
+  port: number;
   stop: (closeActiveConnections?: boolean) => void;
 }
 
@@ -107,8 +119,20 @@ export const startRuntime = async (
     }),
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
+  const hostLogins = options.hostLogins !== false;
   const env = {
     ...namespaces,
+    ...(hostLogins
+      ? {
+          HOST_LOGINS: "1",
+          HOST_LOGIN_PROVIDER: createHostLogins({
+            ...options.hostLoginOptions,
+            pathBefore: tools.pathBefore,
+            pathAfter: tools.pathAfter,
+            log,
+          }),
+        }
+      : {}),
     CONVEX_SITE_URL: options.convexSiteUrl,
     CRED_KEY: options.credKey,
     SERVICE_SECRET: options.serviceSecret,
@@ -165,7 +189,7 @@ export const startRuntime = async (
   for (const namespace of Object.values(namespaces)) {
     woken += namespace.wakeScheduled();
   }
-  const url = `http://${hostname}:${options.port}`;
+  const url = `http://${hostname}:${server.port}`;
   log(`listening on ${url} (${woken} objects resumed)`);
   appendFileSync(
     join(dataDir, "logs", "runtime.log"),

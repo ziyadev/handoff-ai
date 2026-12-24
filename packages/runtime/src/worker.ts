@@ -8,6 +8,7 @@ import type { AdoptVault } from "./adopt.ts";
 import { adoptConnection, parseAdoptBody } from "./adopt.ts";
 import { connectWithToken, testConnection } from "./connections.ts";
 import type { Env } from "./env.ts";
+import { hostLoginsOf } from "./env.ts";
 import {
   badRequest,
   errorResponse,
@@ -37,10 +38,12 @@ import {
   RUN_CAPABILITIES,
   sessionRunnerName,
 } from "./run-spec.ts";
-import type { HarnessId, LoginMode, Owner } from "./types.ts";
+import type { HarnessId, HostLogins, LoginMode, Owner } from "./types.ts";
 import {
   errorMessage,
+  isRunHarnessId,
   isTokenHarnessId,
+  isWorkspaceOwner,
   ok,
   REMOTE_CONTROL_PROVIDER,
   userKey,
@@ -64,6 +67,62 @@ const parked = (harnessId: HarnessId): Response =>
     `${harnessId} can't be connected right now (coming soon).`
   );
 
+/** What the desktop app says when asked to connect a harness itself. */
+const HOST_LOGIN_ONLY =
+  "Handoff uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login` or `gh auth login`), then refresh.";
+
+const hostLoginOnly = (): Response =>
+  errorResponse(400, "bad_request", HOST_LOGIN_ONLY);
+
+/**
+ * `HOST_LOGINS`: `/connection/status | test | disconnect` for the
+ * workspace answer from the logins on this computer (no vault, no prompt).
+ */
+const hostConnection = async (
+  hostLogins: HostLogins,
+  harnessId: HarnessId,
+  action: string
+): Promise<Response> => {
+  if (action === "status") {
+    const status = await hostLogins.status(harnessId);
+    return respond(
+      ok({
+        ...status,
+        source: "host",
+        ...(harnessId === "claude-code" && status.connected
+          ? { kind: "full", needsReconnect: false }
+          : {}),
+      })
+    );
+  }
+  if (action === "test") {
+    const started = Date.now();
+    const status = await hostLogins.status(harnessId);
+    return respond(
+      ok({
+        ok: status.connected,
+        durationMs: Date.now() - started,
+        ...(status.account ? { account: status.account } : {}),
+        ...(status.connected
+          ? {}
+          : {
+              error: {
+                code: "not_logged_in",
+                message: isRunHarnessId(harnessId)
+                  ? `${harnessId} isn't signed in on this computer.`
+                  : HOST_LOGIN_ONLY,
+              },
+            }),
+      })
+    );
+  }
+  if (action === "disconnect") {
+    // The login belongs to the user's own CLI: nothing of ours to delete.
+    return respond(ok({ ok: true }));
+  }
+  return notFound();
+};
+
 /** `mode` of a login start: absent = setup-token; anything else is refused. */
 const loginModeOf = (value: unknown): LoginMode | undefined => {
   if (value === undefined || value === null || value === "setup-token") {
@@ -82,6 +141,9 @@ const startLogin = async (request: Request, env: Env): Promise<Response> => {
     return badRequest(body.message);
   }
   const { owner, harnessId, attemptId } = body.value;
+  if (hostLoginsOf(env)) {
+    return hostLoginOnly();
+  }
   if (harnessId !== "claude-code") {
     return harnessId === "codex"
       ? parked(harnessId)
@@ -104,6 +166,12 @@ const remoteControlLogin = async (
   env: Env,
   action: string
 ): Promise<Response> => {
+  if (hostLoginsOf(env)) {
+    // Continue in Claude needs a login of ours; host logins aren't one.
+    return respond(
+      ok(action === "status" ? { connected: false } : { ok: true })
+    );
+  }
   const body = await readBody(request, []);
   if (!body.ok) {
     return badRequest(body.message);
@@ -139,6 +207,9 @@ const tokenRoute = async (request: Request, env: Env): Promise<Response> => {
     return badRequest(body.message);
   }
   const { owner, harnessId, token } = body.value;
+  if (hostLoginsOf(env)) {
+    return hostLoginOnly();
+  }
   if (!isTokenHarnessId(harnessId)) {
     return parked(harnessId);
   }
@@ -203,6 +274,20 @@ const connection = async (
     return badRequest(body.message);
   }
   const { owner, harnessId } = body.value;
+  const hostLogins = hostLoginsOf(env);
+  if (hostLogins && isWorkspaceOwner(owner)) {
+    return hostConnection(hostLogins, harnessId, action);
+  }
+  return vaultConnection(env, owner, harnessId, action);
+};
+
+/** `/connection/status | test | disconnect` on the credential in the vault. */
+const vaultConnection = async (
+  env: Env,
+  owner: Owner,
+  harnessId: HarnessId,
+  action: string
+): Promise<Response> => {
   const vault = env.VAULT.getByName(userKey(owner));
   if (action === "status") {
     // Metadata only (no container): a stored token = connected. Claude
@@ -330,6 +415,23 @@ const remoteControlRun = async (
   return notFound();
 };
 
+/** Codex runs only on the computer's own Codex login (`HOST_LOGINS`). */
+const canRun = (env: Env, harnessId: string): boolean =>
+  harnessId !== "codex" || hostLoginsOf(env) !== undefined;
+
+/** POST /run/start: a new session's first turn (202). */
+const runStartRoute = async (json: unknown, env: Env): Promise<Response> => {
+  const body = parseRunStart(json);
+  if (!body.ok) {
+    return badRequest(body.message);
+  }
+  if (!canRun(env, body.value.harnessId)) {
+    return badRequest("Codex runs only on the desktop app for now.");
+  }
+  const runner = env.RUNNER.getByName(sessionRunnerName(body.value.sessionId));
+  return respond(await runner.runStart(body.value), 202);
+};
+
 /** POST /run/start | /message | /stop | /status | /suspend | /resume (docs/threads-runtime-design.md). */
 const run = async (
   request: Request,
@@ -344,14 +446,7 @@ const run = async (
     return respond(ok(RUN_CAPABILITIES));
   }
   if (action === "start") {
-    const body = parseRunStart(json);
-    if (!body.ok) {
-      return badRequest(body.message);
-    }
-    const runner = env.RUNNER.getByName(
-      sessionRunnerName(body.value.sessionId)
-    );
-    return respond(await runner.runStart(body.value), 202);
+    return runStartRoute(json, env);
   }
   if (action === "message") {
     const body = parseRunMessage(json);

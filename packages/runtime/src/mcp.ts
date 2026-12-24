@@ -18,10 +18,13 @@
  * - Cursor CLI: `~/.cursor/mcp.json` `{"mcpServers":{name:{url,headers}}}`
  *   and `--approve-mcps`; blocked tools as `Mcp(<name>:<tool>)` deny rules
  *   merged into `~/.cursor/cli-config.json`.
+ * - Codex CLI 0.171.0 (desktop app only): `-c mcp_servers.<name>.url=…`,
+ *   headers through `env_http_headers` (values in env vars, never on the
+ *   command line), `enabled_tools` / `disabled_tools`. No file.
  */
 import type { Parsed } from "./repo-prep-spec.ts";
 import { AGENT_HOME, WORKDIR } from "./repo-prep-spec.ts";
-import type { TokenHarnessId } from "./types.ts";
+import type { RunHarnessId } from "./types.ts";
 
 export interface McpServer {
   /** Tools the role may call (absent = every tool the server lists). */
@@ -234,6 +237,11 @@ export interface McpTurnSetup {
   args: string[];
   /** Cursor only: `Mcp(server:tool)` deny rules for its cli-config. */
   cursorDeny?: string[];
+  /**
+   * Codex only: header values the CLI reads from the environment
+   * (`env_http_headers`), so no secret is on its command line.
+   */
+  env?: Record<string, string>;
   files: McpFile[];
 }
 
@@ -335,12 +343,49 @@ const cursorSetup = (servers: readonly McpServer[]): McpTurnSetup => ({
   ),
 });
 
+/** A TOML basic string (JSON's escapes are valid TOML ones). */
+const toml = (value: string): string => JSON.stringify(value);
+
+const tomlList = (values: readonly string[]): string =>
+  `[${values.map(toml).join(", ")}]`;
+
+const codexSetup = (
+  servers: readonly McpServer[],
+  plan: boolean
+): McpTurnSetup => {
+  const env: Record<string, string> = {};
+  const args: string[] = [];
+  for (const [index, server] of servers.entries()) {
+    const key = `mcp_servers.${server.name}`;
+    const headers = Object.entries(server.headers).map(
+      ([name, value], headerIndex) => {
+        const variable = `HANDOFF_MCP_${index}_${headerIndex}`;
+        env[variable] = value;
+        return `${toml(name)} = ${toml(variable)}`;
+      }
+    );
+    const enabled = server.allowedTools ?? (plan ? [] : undefined);
+    args.push(
+      "-c",
+      `${key}.url=${toml(server.url)}`,
+      ...(headers.length > 0
+        ? ["-c", `${key}.env_http_headers={ ${headers.join(", ")} }`]
+        : []),
+      ...(enabled ? ["-c", `${key}.enabled_tools=${tomlList(enabled)}`] : []),
+      ...(server.deniedTools?.length
+        ? ["-c", `${key}.disabled_tools=${tomlList(server.deniedTools)}`]
+        : [])
+    );
+  }
+  return { files: [], args, env };
+};
+
 /**
  * Config files and CLI flags for one turn (none without servers). `plan`:
  * the turn runs in plan mode (see `planModeAllowedTools`).
  */
 export const mcpTurnSetup = (
-  harnessId: TokenHarnessId,
+  harnessId: RunHarnessId,
   servers: readonly McpServer[],
   plan = false
 ): McpTurnSetup | null => {
@@ -352,6 +397,9 @@ export const mcpTurnSetup = (
   }
   if (harnessId === "github-copilot") {
     return copilotSetup(servers, plan);
+  }
+  if (harnessId === "codex") {
+    return codexSetup(servers, plan);
   }
   return cursorSetup(servers);
 };

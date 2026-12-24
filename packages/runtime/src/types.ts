@@ -21,6 +21,17 @@ export const isTokenHarnessId = (id: string): id is TokenHarnessId =>
   (TOKEN_HARNESS_IDS as readonly string[]).includes(id);
 
 /**
+ * Harnesses a session can run on: the token harnesses, plus Codex where the
+ * runtime runs on the computer's own Codex login (the local runtime,
+ * `HOST_LOGINS`). The Cloudflare Worker refuses Codex runs.
+ */
+export const RUN_HARNESS_IDS = [...TOKEN_HARNESS_IDS, "codex"] as const;
+export type RunHarnessId = (typeof RUN_HARNESS_IDS)[number];
+
+export const isRunHarnessId = (id: string): id is RunHarnessId =>
+  (RUN_HARNESS_IDS as readonly string[]).includes(id);
+
+/**
  * `UserVault` entry of the full-scope claude.ai login (`claude auth login`)
  * Remote Control needs. Separate from the `claude-code` setup-token that
  * `-p` workers use (that one is never touched by Remote Control).
@@ -183,3 +194,30 @@ export const userKey = ({ organizationId, userId }: Owner): string =>
 
 export const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/** A harness login found on the user's own computer (`HOST_LOGINS`). */
+export interface HostLoginStatus {
+  account?: Account;
+  connected: boolean;
+}
+
+/**
+ * What a run on a host login gets: the token for its CLI's token variable
+ * (TOKEN_ENV; "" for Codex) and extra environment (Codex: `CODEX_HOME`).
+ * Never a refresh token.
+ */
+export interface HostRunCredential {
+  env: Record<string, string>;
+  token: string;
+}
+
+/**
+ * The local runtime's access to the harness logins already on the user's
+ * computer (`local/host-logins.ts`): the desktop app uses those instead of
+ * connecting harnesses itself.
+ */
+export interface HostLogins {
+  /** Throws an Error with a user-facing message when there is no login. */
+  runCredential: (harnessId: RunHarnessId) => Promise<HostRunCredential>;
+  status: (harnessId: HarnessId) => Promise<HostLoginStatus>;
+}
