@@ -62,6 +62,7 @@ function SignUpPage() {
 
   return (
     <AuthLayout
+      character="release"
       description={
         comesFromInvite(search.redirect)
           ? "Use the email your invite was sent to. You join the workspace next."

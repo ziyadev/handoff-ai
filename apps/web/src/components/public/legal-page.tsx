@@ -17,8 +17,8 @@ export const LegalSection = ({
   children: ReactNode;
 }) => (
   <section>
-    <h2 className="text-md mt-10 font-semibold">{title}</h2>
-    <div className="text-fg-2 mt-3 flex flex-col gap-3 text-base leading-[1.6]">
+    <h2 className="site-heading mt-14 text-balance">{title}</h2>
+    <div className="mt-4 flex flex-col gap-3 text-lg leading-[1.6] text-[var(--site-soft)]">
       {children}
     </div>
   </section>
@@ -26,27 +26,27 @@ export const LegalSection = ({
 
 export const LegalPage = ({ title, updated, children }: LegalPageProps) => (
   <PublicShell>
-    <article className="max-nav:px-4 mx-auto max-w-[680px] px-6 pt-16 pb-24 max-sm:pt-10">
-      <div
-        className="bg-amber-soft flex gap-2.5 rounded-lg px-3 py-2.5 text-sm"
-        role="note"
-      >
-        <Icon
-          aria-hidden="true"
-          className="text-amber mt-0.5 size-4 shrink-0"
-          icon={Alert02Icon}
-        />
-        <p>
-          <strong className="font-semibold">Draft.</strong> This page is a
-          placeholder and is not in effect. It will be replaced by reviewed
-          terms before Handoff AI is generally available.
-        </p>
+    <article className="site-band site-paper min-h-full">
+      <div className="max-nav:px-5 mx-auto max-w-[760px] px-8 pt-20 pb-28 max-sm:pt-12">
+        <div
+          className="bg-amber-soft flex gap-2.5 rounded-lg px-3 py-2.5 text-sm"
+          role="note"
+        >
+          <Icon
+            aria-hidden="true"
+            className="text-amber mt-0.5 size-4 shrink-0"
+            icon={Alert02Icon}
+          />
+          <p>
+            <strong className="font-semibold">Draft.</strong> This page is a
+            placeholder and is not in effect. It will be replaced by reviewed
+            terms before Handoff AI is generally available.
+          </p>
+        </div>
+        <h1 className="site-title mt-10 text-balance">{title}</h1>
+        <p className="mt-5 text-[var(--site-soft)]">Last updated: {updated}</p>
+        {children}
       </div>
-      <h1 className="mt-8 text-2xl font-semibold tracking-[-0.022em]">
-        {title}
-      </h1>
-      <p className="text-fg-3 mt-1 text-sm">Last updated: {updated}</p>
-      {children}
     </article>
   </PublicShell>
 );

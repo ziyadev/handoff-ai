@@ -767,41 +767,46 @@ Log out of Acme Robotics               log-out
 
 ---
 
-## 9. Landing hero (Handoff extension)
+## 9. Public site (Handoff extension)
 
-> **[Handoff extension]** A marketing page (`/`) that uses the app's tokens. It stays calm and dense like the product. There are no gradients, glows or illustrations (§6). The only "image" is a real product screenshot inside a frame.
+> **[Handoff extension]** The site (`/`, `/features`, `/how-it-works`, `/team`, `/download`, `/brand`, `/security`, `/changelog`, the sign-in pages, 404 and legal pages) is a **poster, not a dashboard**. It shares the app's ink, orange, paper, Geist and painted characters, but not its density: full-width colour fields, very large type and one large character per screen. Code: `apps/web/src/components/site`.
 
-**Nav bar**
-- Layout: `h-14 px-6 flex items-center border-b bg-background/80 backdrop-blur sticky top-0`, `max-w-[1160px] mx-auto`.
-- Left: Handoff mark (22px tile) + "Handoff" `font-semibold text-base`.
-- Centre: links `text-sm text-fg-2 hover:text-foreground` in a `gap-6` row: Product, Harnesses, Pricing, Docs, Changelog.
-- Right: **Sign in** (ghost, default size) and **Get started** (primary, default size).
+**Colour fields** (`Band`, `site.css`). A band sets its own ground, text and paint, so its content only uses the variables.
 
-**Hero block**
-- Container: `max-w-[1160px] mx-auto px-6 pt-24 pb-16 text-center flex flex-col items-center gap-5`. Mobile padding is `pt-14`.
-- **Eyebrow chip:** a neutral badge (§5.9) with a 6px `bg-green` dot. Copy: "New · Codex and Cursor harnesses" + `arrow-right` 12px. It links to the changelog.
-- **Headline (H1):** `text-[44px] sm:text-[56px] font-semibold tracking-[-0.03em] leading-[1.05] text-balance max-w-[820px]`.
-  - Copy: **"Hand off the work. Keep the thread."**
-  - Alternatives: "The issue tracker where agents do the work." / "Linear for your coding agents."
-- **Subheadline:** `text-md sm:text-lg text-fg-2 leading-[1.5] max-w-[600px] text-balance`.
-  - Copy: "Turn every task into a thread, hand it to Claude Code, Codex or Cursor, and review the result in one calm queue. Track runs, cost and pull requests across every harness."
-- **CTAs:** `flex gap-2 mt-2`.
-  - **Get started** (primary `lg`, h-9, `arrow-right` trailing icon).
-  - **Sign in** (secondary `lg`).
-  - Under the buttons: `text-xs text-fg-3 mt-1` "Free for small teams · No credit card".
-- **Harness strip:** "Works with" `text-2xs uppercase tracking-[0.06em] text-fg-3`. Below it, a row of harness label pills (§2.3 hues): Claude Code, Codex, Cursor, Devin, Gemini CLI, Any MCP agent. Pills use `gap-2 flex-wrap justify-center`.
+| Tone | Ground (light / dark) | Text | Character ink / part |
+|---|---|---|---|
+| `paper` | `#F5F3EF` / `#1C1B19` | ink / warm white | ink / orange |
+| `orange` | `#F04C27` in both | `#0F0E0D` (5:1) | black / warm white |
+| `ink` | `#141311` / `#0B0A09` | `#F5F3EF` | warm white / orange |
 
-**Product screenshot frame**
-- Container: `mt-14 w-full max-w-[1160px] mx-auto px-6`.
-- Frame: `rounded-2xl border bg-sunken p-1.5 shadow-pop` (the one allowed floating layer). Inside it, `rounded-xl overflow-hidden border bg-background aspect-[16/10]`.
-- Chrome strip: `h-8 border-b bg-surface-2 flex items-center gap-1.5 px-3`, holding three 8px `bg-border-strong` dots and a centred URL pill `h-5 px-2 rounded-md bg-background text-2xs text-fg-3 font-mono` showing "app.handoff.ai/acme/needs-review".
-- Content: a real app screenshot (light/dark via `<picture>` + `prefers-color-scheme`). It shows the full sidebar from §8.3 (Inbox 4, Needs review 3, Active runs 5 pulsing, Agents group expanded), a list of threads grouped by Running / Needs review / Done, and the thread side drawer open with the Agent run feed. Until a real screenshot exists, render a static scaled-down mock of the shell with the same tokens (no external images).
-- Fade-out: the bottom 18% of the frame fades into `bg-background` with a `mask-image: linear-gradient(to bottom, #000 82%, transparent)`. This is a mask, not a coloured gradient.
-- Motion: the frame `riseIn`s 360ms with 100ms delay, and headline, sub and CTAs stagger at 0 / 35 / 70ms. Reduced motion falls back to fade only.
+- Variables: `--site-ground`, `--site-text`, `--site-soft`, `--site-line`, `--site-ink`, `--site-dab`, `--site-link`. Never raw hex in a page, except the swatches on `/brand`.
+- Two neighbouring bands never share a tone. The page ends with `Closing` (orange), then the ink footer with the name across the whole width. Pages without `Closing` end in the footer.
+- Text on orange is always black. Poster orange is a little lighter than the brand orange so small text passes AA.
 
-**Below the fold (optional):** a 3-up feature row of §5.6 cards: "Threads, not tickets" `messages-square` · "Any harness" `terminal-square` · "Review queue" `git-pull-request`. Then a logo strip in `text-fg-4` monochrome.
+**Type** (Geist 600, sentence case, ends with a full stop):
 
-**Dark mode:** same structure. The frame uses `bg-sunken` and the ring-only `shadow-pop` (dark). The primary button is warm white with ink text (§2.1).
+| Class | Size | Use |
+|---|---|---|
+| `site-display` | 46–128px, leading .93, -0.058em | Home hero and closing |
+| `site-title` | 35–80px, leading .98, -0.048em | One per band, page titles |
+| `site-heading` | 24–36px, leading 1.08, -0.034em | Items inside a band |
+| `site-lead` | 17–21px, leading 1.45 | The paragraph beside a title |
+
+Body copy is 17px, never under 14px. No eyebrows, no numbered steps, no icons in tiles, no gradients, no glows.
+
+**Layout:** content up to 1320px (`WIDE`), gutters 32px (20px below 900px), bands `py-28` (`py-16` on phones). Separate items with a hairline (`--site-line`) or a 1.5px text-coloured rule, not with cards. Cards are for product drawings only (`MockFrame`, or a paper sheet).
+
+**Characters** (`Character`): fill their box. They rest until something happens: hover, focus, scrolling to them, or a form being filled in. The site has one idea: *work passes from one to the next*.
+- **Hero:** the visitor hands a job over; five characters take it in turn while a painted thread fills with orange and the cost counts up. It plays once by itself, then only on request. It is labelled as a demo.
+- **Story:** a sticky stage; the character changes with the paragraph being read. On phones each paragraph has its own.
+- **Team:** one set of buttons puts all twenty-four in the same state.
+- **Sign-in:** the character on the orange half thinks while a field has focus and works when the form is sent.
+
+**Buttons** (`site-button`): 48px pills in the band's text colour; `data-quiet` for the second one. They lift 2px on hover. Focus is a 3px ring in the character-part colour.
+
+**Motion:** 160–700ms, transform, opacity and clip-path only. Everything can be read before any script runs; nothing waits for a scroll to appear. Reduced motion stops the characters, the demo's autoplay and the swaps.
+
+**Copy:** short, spoken, exact. Say what happened, who did it and what it cost. Only name coding agents that work today. Say what is not perfect (unsigned installers, folders instead of locked sandboxes) on the page where it matters.
 
 ---
 

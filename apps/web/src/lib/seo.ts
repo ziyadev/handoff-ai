@@ -113,6 +113,47 @@ export const pageHead = (input: SeoInput & { path: string }) => ({
 /** Every public page's copy in one table. */
 export const PUBLIC_PAGES = {
   home: { path: "/", description: DEFAULT_DESCRIPTION },
+  features: {
+    path: "/features",
+    title: "Features",
+    description:
+      "Plans, agents, a live board, signals, budgets, approvals and memory: everything Handoff does with the work you hand it.",
+  },
+  howItWorks: {
+    path: "/how-it-works",
+    title: "How it works",
+    description:
+      "From one sentence to a pull request: how Handoff plans a job, runs coding agents in sandboxes and brings the result back.",
+  },
+  team: {
+    path: "/team",
+    title: "Meet the team",
+    description:
+      "Twenty-four hand-painted agents, from Investigator to Night shift, and how to add your own.",
+  },
+  download: {
+    path: "/download",
+    title: "Download",
+    description:
+      "Download Handoff for macOS, Windows and Linux. It runs on your computer, with the subscription you already have.",
+  },
+  brand: {
+    path: "/brand",
+    title: "Brand",
+    description:
+      "The Handoff logo, colours, type and painted characters, with files to download and rules for using them.",
+  },
+  changelog: {
+    path: "/changelog",
+    title: "Changelog",
+    description: "What's new in Handoff.",
+  },
+  security: {
+    path: "/security",
+    title: "Security",
+    description:
+      "Where your code runs, what agents may touch, and how Handoff keeps secrets away from them.",
+  },
   signIn: {
     path: "/sign-in",
     title: "Sign in",

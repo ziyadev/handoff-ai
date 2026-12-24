@@ -61,16 +61,21 @@ describe("the painted agents", () => {
     expect(worstPassage(CAST[id])).toBeLessThan(EDGE);
   });
 
-  test("marks drawn for one agent are painted too", () => {
-    for (const name of ["Wendy", "Otto", "Growth", "Bartholomew"]) {
+  test.each(["Wendy", "Otto", "Growth", "Bartholomew"])(
+    "the mark drawn for %s is painted too",
+    (name) => {
       const agent = customAgent(compose(name, "", MARKS, 0));
       expect(worstHeld(agent)).toBeLessThan(EDGE);
       expect(worstPassage(agent)).toBeLessThan(EDGE);
     }
-    for (const mark of MARKS) {
-      expect(worstHeld(customAgent(mark))).toBeLessThan(2 * EDGE);
+  );
+
+  test.each(MARKS.map((_, index) => index))(
+    "stored mark %d keeps its edges when painted",
+    (index) => {
+      expect(worstHeld(customAgent(MARKS[index]))).toBeLessThan(2 * EDGE);
     }
-  });
+  );
 
   test("the same moment always gives the same drawing", () => {
     const once = paint(hold(CAST.fixer, "working", 0.4));

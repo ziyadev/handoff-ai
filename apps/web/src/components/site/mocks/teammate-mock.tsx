@@ -10,12 +10,12 @@ import {
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { ThreadKey } from "#/components/home/card-parts.tsx";
+import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import {
   FIXER_DAILY_RUNS,
   FIXER_STATS,
   ROLES,
-} from "#/components/landing/mocks/fixtures.ts";
-import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+} from "#/components/site/mocks/fixtures.ts";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { formatUsd, PipDot } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
@@ -321,7 +321,7 @@ const Header = () => (
 );
 
 export const TeammatePageMock = () => (
-  <div className="max-nav:px-4 max-nav:pt-5 wide:pb-72 px-6 pt-7 pb-10">
+  <div className="max-nav:px-4 max-nav:pt-5 px-6 pt-7 pb-10">
     <Header />
     <div className="nav:grid-cols-[minmax(0,1fr)_300px] wide:grid-cols-[minmax(0,1fr)_320px] grid grid-cols-1 items-start gap-4">
       <div className="flex min-w-0 flex-col gap-4">

@@ -43,6 +43,7 @@ function ResetPasswordPage() {
   if (error || !token) {
     return (
       <AuthLayout
+        character="security"
         description={authErrorMessage({
           code: (error ?? "INVALID_TOKEN").toUpperCase(),
           status: 400,
@@ -94,6 +95,7 @@ function ResetPasswordForm({ token }: { token: string }) {
 
   return (
     <AuthLayout
+      character="security"
       description="Pick a new password for your account. You'll be signed out on other devices."
       title="Choose a new password"
     >

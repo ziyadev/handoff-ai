@@ -1,3 +1,4 @@
+import "#/components/site/site.css";
 import type { ReactNode } from "react";
 import { PublicFooter } from "#/components/public/public-footer.tsx";
 import { PublicHeader } from "#/components/public/public-header.tsx";

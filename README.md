@@ -13,7 +13,7 @@
 Handoff is a board for work you give to coding agents.
 
 You write what needs doing. An orchestrator plans it, splits it up, and hands
-each piece to an agent: Claude Code, Codex, Copilot or Cursor. Each agent works
+each piece to an agent: Claude Code, Copilot or Cursor. Each agent works
 on its own branch. You get a pull request to review, and every thread shows
 what it cost so far.
 

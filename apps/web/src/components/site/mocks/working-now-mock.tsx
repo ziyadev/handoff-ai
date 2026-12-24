@@ -1,8 +1,8 @@
 import { cn } from "cn";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { ThreadKey } from "#/components/home/card-parts.tsx";
-import type { MockRole } from "#/components/landing/mocks/fixtures.ts";
-import { ROLES } from "#/components/landing/mocks/fixtures.ts";
+import type { MockRole } from "#/components/site/mocks/fixtures.ts";
+import { ROLES } from "#/components/site/mocks/fixtures.ts";
 
 // The sidebar's Working now popover (working-now-popover.tsx) on the
 // DESIGN.md 5.12 popover surface: every agent mid-task, its live step and

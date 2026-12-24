@@ -57,6 +57,7 @@ function ForgotPasswordPage() {
     // Same answer whether or not the account exists (no enumeration).
     return (
       <AuthLayout
+        character="research"
         description={
           <>
             If an account exists for{" "}
@@ -76,6 +77,7 @@ function ForgotPasswordPage() {
 
   return (
     <AuthLayout
+      character="research"
       description="Enter your account's email and we'll send you a reset link."
       footer={footer}
       title="Forgot your password?"

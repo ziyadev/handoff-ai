@@ -2,9 +2,9 @@ import { ArrowDown02Icon, ArrowRight02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
-import { SIGNAL_CARD } from "#/components/landing/mocks/fixtures.ts";
-import { EYEBROW } from "#/components/landing/section.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
+import { EYEBROW } from "#/components/site/mock-frame.tsx";
+import { SIGNAL_CARD } from "#/components/site/mocks/fixtures.ts";
 import {
   CARD_CLASS,
   ThreadCardBody,

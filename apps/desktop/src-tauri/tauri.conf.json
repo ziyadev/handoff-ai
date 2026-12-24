@@ -15,14 +15,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "app",
-      "dmg",
-      "msi",
-      "nsis",
-      "appimage",
-      "deb"
-    ],
+    "targets": ["app", "dmg", "msi", "nsis", "appimage", "deb"],
     "category": "DeveloperTool",
     "shortDescription": "Hand work off to AI agents",
     "longDescription": "Handoff is a workspace for handing work off to AI agents (Claude Code, Codex, Copilot, Cursor) and reviewing what comes back. Everything runs on your computer.",
@@ -33,12 +26,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": [
-      "binaries/handoff-bun"
-    ],
-    "resources": [
-      "resources/**/*"
-    ],
+    "externalBin": ["binaries/handoff-bun"],
+    "resources": ["resources/**/*"],
     "macOS": {
       "minimumSystemVersion": "11.0"
     },
@@ -49,9 +38,7 @@
     },
     "linux": {
       "deb": {
-        "depends": [
-          "git"
-        ]
+        "depends": ["git"]
       }
     },
     "createUpdaterArtifacts": true

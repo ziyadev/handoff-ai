@@ -10,6 +10,10 @@ export const FRAME_OUTER = "bg-sunken rounded-2xl border p-1.5";
 export const FRAME_INNER =
   "bg-background relative overflow-hidden rounded-xl border";
 
+/** Small group label inside a drawing. */
+export const EYEBROW =
+  "text-2xs text-fg-3 font-semibold uppercase tracking-[0.06em]";
+
 interface MockFrameProps {
   children: ReactNode;
   className?: string;
@@ -35,6 +39,7 @@ export const MockFrame = ({
 }: MockFrameProps) => (
   <figure
     className={cn(
+      "site-app",
       FRAME_OUTER,
       "m-0",
       elevated && "shadow-pop",

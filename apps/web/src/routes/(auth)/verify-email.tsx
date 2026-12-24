@@ -46,6 +46,7 @@ function VerifyEmailPage() {
     // Better Auth redirects with lowercase codes (e.g. ?error=invalid_token).
     return (
       <AuthLayout
+        character="triage"
         description={authErrorMessage({
           code: search.error.toUpperCase(),
           status: 400,
@@ -63,6 +64,7 @@ function VerifyEmailPage() {
 
   return (
     <AuthLayout
+      character="triage"
       description={
         search.email ? (
           <>
@@ -105,6 +107,7 @@ function VerifyEmailPage() {
 function VerifiedState({ isAuthenticated }: { isAuthenticated: boolean }) {
   return (
     <AuthLayout
+      character="triage"
       description={
         isAuthenticated
           ? "Your email is confirmed and you're signed in."

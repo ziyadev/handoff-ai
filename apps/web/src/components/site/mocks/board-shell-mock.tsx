@@ -13,11 +13,11 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { WorkspaceMark } from "#/components/avatars/workspace-mark.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
-import type { MockColumn } from "#/components/landing/mocks/fixtures.ts";
-import { BOARD_COLUMNS } from "#/components/landing/mocks/fixtures.ts";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import { isAppIcon, primaryNav, workspaceNav } from "#/components/nav-items.ts";
 import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
+import type { MockColumn } from "#/components/site/mocks/fixtures.ts";
+import { BOARD_COLUMNS } from "#/components/site/mocks/fixtures.ts";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
   CARD_CLASS,
