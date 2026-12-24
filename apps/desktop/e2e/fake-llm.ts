@@ -6,8 +6,8 @@
  * - a hand-off: delegate to the fixer, wait for it, then post a message and
  *   wait on the person;
  * - "add the folder <folderPath>": add_folder with that path, then say so;
- * - "pick a folder": add_folder without a path (the dialog), wait on the
- *   person, and once woken with "paste the folder's path" ask for it.
+ * - "pick a folder": add_folder without a path (the dialog), say so, wait on
+ *   the person, and once woken with "paste the folder's path" ask for it.
  * No real model is involved.
  */
 
@@ -87,6 +87,8 @@ const conversationText = (messages: ChatMessage[]): string =>
     .join("\n");
 
 export const PICK_FOLDER_ASK = "Pick a folder for me";
+export const PICKER_OPEN_REPLY =
+  "Opening the folder dialog on your computer: pick your project folder.";
 export const PICKER_FALLBACK_REPLY =
   "The folder dialog can't open on this computer: type the folder's path here.";
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
@@ -112,6 +114,9 @@ const pickFolderScript = (request: ChatRequest): ToolCall => {
   const text = conversationText(request.messages);
   if (!calledTools(request.messages).includes("add_folder")) {
     return toolCall("add_folder", {});
+  }
+  if (turn.includes("add_folder") && !turn.includes("post_message")) {
+    return toolCall("post_message", { text: PICKER_OPEN_REPLY });
   }
   if (
     text.includes("paste the folder's path") &&
