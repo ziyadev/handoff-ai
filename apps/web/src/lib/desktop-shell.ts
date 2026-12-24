@@ -10,7 +10,8 @@
 const ZOOM_STORAGE_KEY = "handoff:desktop-zoom";
 /** Chrome's zoom steps. */
 const ZOOM_STEPS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
-const DEFAULT_ZOOM = 1;
+/** The desktop app opens zoomed in (125%): big, easy-to-read UI. Ctrl+0 comes back here. */
+const DEFAULT_ZOOM = 1.25;
 /** Pixels of Ctrl + wheel (or pinch) per zoom step. */
 const WHEEL_STEP_PX = 100;
 /** Mouse buttons 4 and 5 (back, forward). */
@@ -48,7 +49,7 @@ const tauri = (): TauriInternals | undefined =>
  * Runs before first paint: marks `<html data-desktop="mac|windows|linux">`
  * and puts the saved zoom level back.
  */
-export const desktopInitScript = `(function(){try{var u=navigator.userAgent;var r=document.documentElement;r.dataset.desktop=/Mac/.test(u)?"mac":/Windows/.test(u)?"windows":"linux";var z=parseFloat(localStorage.getItem("${ZOOM_STORAGE_KEY}")||"");var t=window.__TAURI_INTERNALS__;if(z>0&&z!==1&&t){t.invoke("${SET_ZOOM_COMMAND}",{value:z}).catch(function(){});}}catch(e){}})();`;
+export const desktopInitScript = `(function(){try{var u=navigator.userAgent;var r=document.documentElement;r.dataset.desktop=/Mac/.test(u)?"mac":/Windows/.test(u)?"windows":"linux";var z=parseFloat(localStorage.getItem("${ZOOM_STORAGE_KEY}")||"");if(!(z>0)){z=${DEFAULT_ZOOM};}var t=window.__TAURI_INTERNALS__;if(z!==1&&t){t.invoke("${SET_ZOOM_COMMAND}",{value:z}).catch(function(){});}}catch(e){}})();`;
 
 const platform = (): Platform => {
   const value = document.documentElement.dataset.desktop;
