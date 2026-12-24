@@ -29,7 +29,8 @@ export type SettingsPath =
   | "/settings/mcp-server"
   | "/settings/ai-subscription"
   | "/settings/orchestrators"
-  | "/settings/agent-roles";
+  | "/settings/agent-roles"
+  | "/settings/updates";
 
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
@@ -147,6 +148,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/ai-subscription": "AI subscription",
   "/settings/orchestrators": "Orchestrators",
   "/settings/agent-roles": "Agent roles",
+  "/settings/updates": "About & updates",
 };
 
 /** Placeholder action for things that don't exist yet. */

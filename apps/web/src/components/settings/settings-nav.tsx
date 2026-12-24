@@ -4,6 +4,7 @@ import {
   BotIcon,
   Building06Icon,
   CableIcon,
+  Download04Icon,
   FilterHorizontalIcon,
   Key01Icon,
   PaintBoardIcon,
@@ -29,6 +30,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "#/components/ui/sidebar.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
 
 export interface SettingsNavItem {
@@ -85,6 +87,20 @@ export const settingsNavGroups: SettingsNavGroup[] = [
       { label: "MCP server", icon: CableIcon, to: "/settings/mcp-server" },
     ],
   },
+  ...(IS_DESKTOP
+    ? [
+        {
+          label: "App",
+          items: [
+            {
+              label: "About & updates",
+              icon: Download04Icon,
+              to: "/settings/updates" as const,
+            },
+          ],
+        },
+      ]
+    : []),
 ];
 
 export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(

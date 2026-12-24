@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local loading page only (tauri://localhost). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json) and moving or zooming its window (desktop-window.json).",
+  "description": "The local loading page only (tauri://localhost): its host commands (state, restart, logs). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json), moving or zooming its window (desktop-window.json) and the update commands (app-updates.json).",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-host-state",
+    "allow-restart-host",
+    "allow-open-logs"
+  ]
 }
