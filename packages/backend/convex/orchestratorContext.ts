@@ -8,9 +8,11 @@ import { runErrorSummary } from "./harnessModels";
 import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
 import { profileBodyOf } from "./memberProfileModel";
+import type { MemoryContext } from "./memoryModel";
 import { handoffCatalog } from "./orchestratorHandoff";
 import type { WaitOn } from "./orchestratorLive";
 import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
+import { loadMemoryContext } from "./orchestratorMemory";
 import type {
   ContextAgent,
   ContextAssignee,
@@ -537,6 +539,24 @@ const originalAskOf = async (
 };
 
 /**
+ * The orchestrator's memory for the prompt (orchestratorMemory.ts), ranked
+ * against the thread's title and ask; none when its Handoff grant is off.
+ */
+const memoryOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">,
+  originalAsk: string | undefined
+): Promise<MemoryContext | undefined> =>
+  handoffGrantFor(self).mode === "off"
+    ? undefined
+    : await loadMemoryContext(ctx, {
+        organizationId: thread.organizationId,
+        orchestratorId: self._id,
+        queryText: `${thread.title}\n${originalAsk ?? ""}`,
+      });
+
+/**
  * Everything one turn needs (null when the thread or the orchestrator is
  * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
  */
@@ -622,6 +642,8 @@ export const load = internalQuery({
     const spentUsd = selfAgent ? specialistSpend(agents, selfAgent) : 0;
     const permission = await threadPermissionOf(ctx, thread);
     const escalation = await escalationRoute(ctx, thread, self, members);
+    const originalAsk = await originalAskOf(ctx, thread);
+    const memory = await memoryOf(ctx, thread, self, originalAsk);
     const context: TurnContext = {
       now,
       thread: {
@@ -675,7 +697,8 @@ export const load = internalQuery({
       ),
       people: await teamPeople(ctx, thread.organizationId, members, now),
       timeline: await loadTimelineTail(ctx, threadId),
-      originalAsk: await originalAskOf(ctx, thread),
+      originalAsk,
+      memory,
       todos: selfAgent
         ? undefined
         : (await listTodoRows(ctx, threadId)).map((row) => ({

@@ -38,6 +38,7 @@ import {
   threadBudgetNotices,
 } from "./orchestratorBudget";
 import { LIVE_WRITING_LABEL } from "./orchestratorLive";
+import { scheduleReflection } from "./orchestratorMemory";
 import {
   dropPendingEvents,
   isSpecialistAgent,
@@ -1826,6 +1827,10 @@ export const setThreadStatus = async (
   await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: resolve on close
   if (status === "done") {
     await followSignalStatus(ctx, thread, "resolved");
+  }
+  // Learn from it (orchestratorReflection.ts), once it settles.
+  if (status === "done" || status === "failed") {
+    await scheduleReflection(ctx, thread);
   }
   return true;
 };

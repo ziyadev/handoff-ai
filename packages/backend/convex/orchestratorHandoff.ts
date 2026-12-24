@@ -52,6 +52,9 @@ const RESULT_NOTE_MAX = 200;
 const WORD = /[a-z0-9]+/gu;
 const USER_KEY_PREFIX = "user:";
 
+/** The orchestrator's own notes (memory, skills): no approval, any grant but off, plan mode too. */
+const OWN_NOTE_AREAS: ReadonlySet<string> = new Set(["memory", "skill"]);
+
 /** A tool error the model should read and act on (not logged as a failure). */
 export class HandoffRefusal extends Error {}
 
@@ -82,7 +85,9 @@ export const handoffCatalog = (grant: HandoffGrant): string => {
       .map((tool) => tool.name);
     return names.length > 0 ? [`- ${area}: ${names.join(", ")}`] : [];
   });
-  const writes = tools.some((tool) => tool.kind !== "read");
+  const writes = tools.some(
+    (tool) => tool.kind !== "read" && !OWN_NOTE_AREAS.has(tool.area)
+  );
   return [
     "Workspace tools (call them with handoff_call; handoff_search_tools shows a tool's input schema):",
     ...lines,
@@ -356,7 +361,9 @@ export const runHandoffWrite = async (
   rawInput: unknown,
   options: { autonomous: boolean; legacyRole?: string }
 ): Promise<Record<string, unknown>> => {
-  if (scope.handoff.planMode) {
+  // Plan mode stops workspace changes; the orchestrator's own memory notes
+  // (handoffTools/memory.ts) aren't one.
+  if (scope.handoff.planMode && !OWN_NOTE_AREAS.has(tool.area)) {
     return refuse(planModeRefusal("changing the workspace"));
   }
   const input = parseInput(tool, rawInput);

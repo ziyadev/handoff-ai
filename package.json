@@ -5,6 +5,7 @@
   "workspaces": {
     "packages": [
       "apps/*",
+      "apps/desktop/host",
       "packages/*"
     ],
     "catalog": {
@@ -26,6 +27,8 @@
     "build": "bun run --filter '@handoff/*' build",
     "check": "ultracite check",
     "check:prod-env": "bun scripts/check-prod-env.ts",
+    "desktop:build": "bun run --cwd apps/desktop build:resources && bun run --cwd apps/desktop build",
+    "desktop:dev": "bun run --cwd apps/desktop dev",
     "dev": "bun scripts/dev.ts",
     "dev:backend": "bun run --filter @handoff/backend dev",
     "dev:runtime": "bun run --filter @handoff/runtime dev",

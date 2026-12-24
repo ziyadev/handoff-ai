@@ -1,5 +1,6 @@
 import {
   BotIcon,
+  Brain02Icon,
   Clock02Icon,
   KanbanIcon,
   LeftToRightListBulletIcon,
@@ -10,10 +11,16 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 
 // The orchestrator page's view tabs (DESIGN.md 5.4 recipe, as links so each
-// view has its own URL): Board, List, Activity, Team. The strip bleeds to the
+// view has its own URL): Board, List, Activity, Team, Memory. The strip bleeds to the
 // page edges so the first label still starts on the gutter.
 
-export const ORCHESTRATOR_TABS = ["board", "list", "activity", "team"] as const;
+export const ORCHESTRATOR_TABS = [
+  "board",
+  "list",
+  "activity",
+  "team",
+  "memory",
+] as const;
 export type OrchestratorTab = (typeof ORCHESTRATOR_TABS)[number];
 
 const TAB_META: Record<
@@ -24,6 +31,7 @@ const TAB_META: Record<
   list: { icon: LeftToRightListBulletIcon, label: "List" },
   activity: { icon: Clock02Icon, label: "Activity" },
   team: { icon: BotIcon, label: "Team" },
+  memory: { icon: Brain02Icon, label: "Memory" },
 };
 
 const STRIP =

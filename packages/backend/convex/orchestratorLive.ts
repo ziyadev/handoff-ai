@@ -1,3 +1,4 @@
+import { isGatewayMode } from "./llmGateway";
 import type { LivePhase } from "./threadModel";
 import {
   clipLine,
@@ -273,7 +274,7 @@ export const WAIT_MINUTES_MAX = 1440;
  * - `model_timeout`: the turn clock aborted while a model request was in flight;
  * - `backend`: a Convex call failed, or the clock aborted while a tool ran;
  * - `internal`: anything else; `no_action`: the turn did nothing;
- * - `not_configured`: no OPENROUTER_API_KEY.
+ * - `not_configured`: no OPENROUTER_API_KEY (nor LLM_GATEWAY_URL).
  */
 export type TurnFailureKind =
   | "auth"
@@ -314,11 +315,32 @@ export const BLOCKED_FAILURES: ReadonlySet<string> = new Set([
   "not_configured",
 ]);
 
+/**
+ * The desktop app's texts (llmGateway.ts): the models run on the user's own
+ * subscription, signed in under Settings, not on a deployment key.
+ */
+export const GATEWAY_FAILURE_TEXT: Partial<Record<TurnFailureKind, string>> = {
+  auth: "No AI subscription is signed in, or its sign-in expired (sign in under Settings > AI subscription)",
+  credits: "The AI subscription's usage limit is reached",
+  not_configured:
+    "No AI subscription is signed in (sign in under Settings > AI subscription)",
+  rate_limit: "The AI subscription is rate-limiting",
+};
+
 /** The cause sentence for a stored failure kind (unknown kinds: internal). */
-export const turnFailureText = (kind: string): string =>
-  Object.hasOwn(TURN_FAILURE_TEXT, kind)
-    ? TURN_FAILURE_TEXT[kind as TurnFailureKind]
-    : TURN_FAILURE_TEXT.internal;
+export const turnFailureText = (
+  kind: string,
+  gateway: boolean = isGatewayMode()
+): string => {
+  if (!Object.hasOwn(TURN_FAILURE_TEXT, kind)) {
+    return TURN_FAILURE_TEXT.internal;
+  }
+  const known = kind as TurnFailureKind;
+  return (
+    (gateway ? GATEWAY_FAILURE_TEXT[known] : undefined) ??
+    TURN_FAILURE_TEXT[known]
+  );
+};
 
 interface Timers {
   clear: (id: unknown) => void;

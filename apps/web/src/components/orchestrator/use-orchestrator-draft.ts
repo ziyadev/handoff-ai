@@ -35,6 +35,8 @@ export interface OrchestratorDraft {
   escalations: Escalation[];
   /** The tile icon; the lead keeps its logo (the server rejects a change). */
   icon: OrchestratorDetail["icon"];
+  /** Reflect on finished threads and keep what it learned (absent: on). */
+  learnFromThreads: boolean;
   /** MCP grants; undefined = the default (lead reads all, specialists none). */
   mcpGrants: McpGrant[] | undefined;
   modelId: string;
@@ -62,6 +64,7 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   onCallUserId: doc.onCallUserId,
   escalations: doc.escalations,
   acceptsHandoffs: doc.acceptsHandoffs,
+  learnFromThreads: doc.learnFromThreads ?? true,
   recallPolicy: doc.recallPolicy,
   mcpGrants: doc.mcpGrants,
   rules: doc.rules.map((rule) => ({
@@ -128,6 +131,7 @@ const PLAIN_FIELDS: readonly PlainField[] = [
   "escalateTo",
   "escalations",
   "acceptsHandoffs",
+  "learnFromThreads",
 ];
 
 /** The changed fields as an `orchestrators.update` patch (+ rules if changed). */

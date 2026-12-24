@@ -1,0 +1,20 @@
+{
+  "name": "handoff-desktop",
+  "private": true,
+  "description": "Handoff desktop app (Tauri v2). Not @handoff/* so the root build/typecheck filters skip the native build.",
+  "type": "module",
+  "scripts": {
+    "build": "tauri build",
+    "build:resources": "bun scripts/build-resources.ts",
+    "dev": "tauri dev",
+    "dev:shell": "HANDOFF_DEV_URL=http://localhost:4000 tauri dev",
+    "host": "bun src-tauri/resources/host.js --data-dir=.data --resources-dir=src-tauri/resources",
+    "icons": "tauri icon ../web/public/icon-512.png && rm -rf src-tauri/icons/android src-tauri/icons/ios",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@handoff/runtime": "workspace:*",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "catalog:"
+  }
+}

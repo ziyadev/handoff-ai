@@ -1,11 +1,17 @@
 import { v } from "convex/values";
 import { internalMutation, query } from "./_generated/server";
+import { GATEWAY_DEFAULT_MODEL, isGatewayMode } from "./llmGateway";
 import { teamError } from "./teamModel";
 
-// Orchestrator models (docs/threads-runtime-design.md, "Runtime choice"): the
-// orchestrator LLM is served by OpenRouter. `orchestrators.modelId` holds an
-// OpenRouter slug from this catalog; rows written before the catalog hold
-// legacy ids ("claude-opus-5-5"), which `toOpenRouterSlug` maps.
+// Orchestrator models (docs/threads-runtime-design.md, "Runtime choice";
+// docs/desktop-local-design.md, "LLM gateway"). On a server deployment the
+// orchestrator LLM is served by OpenRouter; in the desktop app (LLM_GATEWAY_URL)
+// by the local gateway on the user's Claude / ChatGPT subscription.
+// `orchestrators.modelId` holds an id from this catalog: an OpenRouter slug
+// ("anthropic/claude-opus-5.5") or a subscription model id
+// ("anthropic/claude-sonnet-5-6", "openai-codex/gpt-6.2-sol", pi-ai ids).
+// Rows written before the catalog hold legacy ids ("claude-opus-5-5"), which
+// `toOpenRouterSlug` maps. `toModelSlug` picks the slug for the current mode.
 
 export const DEFAULT_ORCHESTRATOR_MODEL = "z-ai/glm-5.3";
 
@@ -13,31 +19,86 @@ export interface OrchestratorModel {
   id: string;
   label: string;
   provider: string;
+  /** Served through OpenRouter, or by a subscription via the local gateway. */
+  via: "openrouter" | "subscription";
 }
 
-export const ORCHESTRATOR_MODELS: readonly OrchestratorModel[] = [
-  { id: DEFAULT_ORCHESTRATOR_MODEL, label: "GLM 5.3", provider: "Z.ai" },
-  { id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash", provider: "Z.ai" },
+const SUBSCRIPTION_MODELS: readonly OrchestratorModel[] = [
+  {
+    id: GATEWAY_DEFAULT_MODEL,
+    label: "Claude Sonnet 5.6",
+    provider: "Claude subscription",
+    via: "subscription",
+  },
+  {
+    id: "anthropic/claude-opus-5-6",
+    label: "Claude Opus 5.6",
+    provider: "Claude subscription",
+    via: "subscription",
+  },
+  {
+    id: "anthropic/claude-haiku-5-5",
+    label: "Claude Haiku 5.5",
+    provider: "Claude subscription",
+    via: "subscription",
+  },
+  {
+    id: "openai-codex/gpt-6.2-sol",
+    label: "GPT 6.2 Sol",
+    provider: "ChatGPT subscription",
+    via: "subscription",
+  },
+  {
+    id: "openai-codex/gpt-6.3-astra",
+    label: "GPT 6.3 Astra",
+    provider: "ChatGPT subscription",
+    via: "subscription",
+  },
+];
+
+const OPENROUTER_MODELS: readonly OrchestratorModel[] = [
+  {
+    id: DEFAULT_ORCHESTRATOR_MODEL,
+    label: "GLM 5.3",
+    provider: "Z.ai",
+    via: "openrouter",
+  },
+  {
+    id: "z-ai/glm-5.3-flash",
+    label: "GLM 5.3 Flash",
+    provider: "Z.ai",
+    via: "openrouter",
+  },
   {
     id: "anthropic/claude-opus-5.5",
     label: "Claude Opus 5.5",
     provider: "Anthropic",
+    via: "openrouter",
   },
   {
     id: "anthropic/claude-sonnet-5.5",
     label: "Claude Sonnet 5.5",
     provider: "Anthropic",
+    via: "openrouter",
   },
   {
     id: "anthropic/claude-haiku-5.5",
     label: "Claude Haiku 5.5",
     provider: "Anthropic",
+    via: "openrouter",
   },
   {
     id: "anthropic/claude-fable-5.2",
     label: "Claude Fable 5.2",
     provider: "Anthropic",
+    via: "openrouter",
   },
+];
+
+/** Every model id a row may hold (both modes). */
+export const ORCHESTRATOR_MODELS: readonly OrchestratorModel[] = [
+  ...OPENROUTER_MODELS,
+  ...SUBSCRIPTION_MODELS,
 ];
 
 /** Ids stored before the OpenRouter catalog -> their OpenRouter slug. */
@@ -50,6 +111,23 @@ const LEGACY_MODEL_IDS: Readonly<Record<string, string>> = {
 };
 
 const CATALOG_IDS = new Set(ORCHESTRATOR_MODELS.map((model) => model.id));
+const OPENROUTER_IDS = new Set(OPENROUTER_MODELS.map((model) => model.id));
+const SUBSCRIPTION_IDS = new Set(SUBSCRIPTION_MODELS.map((model) => model.id));
+
+/** Subscription model -> the same model on OpenRouter. */
+const SUBSCRIPTION_ON_OPENROUTER: Readonly<Record<string, string>> = {
+  [GATEWAY_DEFAULT_MODEL]: "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-opus-5-6": "anthropic/claude-opus-5.5",
+  "anthropic/claude-haiku-5-5": "anthropic/claude-haiku-5.5",
+};
+
+/** Providers the local gateway serves (pi-ai ids, plus OpenRouter-style Claude). */
+const GATEWAY_PREFIXES = [
+  "anthropic/",
+  "openai-codex/",
+  "openai/",
+  "github-copilot/",
+];
 
 export const isCatalogModel = (modelId: string) => CATALOG_IDS.has(modelId);
 
@@ -60,20 +138,57 @@ export const isKnownOrchestratorModel = (modelId: string) =>
 /** The OpenRouter slug for a stored model id (unknown -> the default). */
 export const toOpenRouterSlug = (modelId: string | undefined): string => {
   const id = modelId?.trim() ?? "";
-  if (CATALOG_IDS.has(id)) {
+  if (OPENROUTER_IDS.has(id)) {
     return id;
   }
-  return LEGACY_MODEL_IDS[id] ?? DEFAULT_ORCHESTRATOR_MODEL;
+  return (
+    LEGACY_MODEL_IDS[id] ??
+    SUBSCRIPTION_ON_OPENROUTER[id] ??
+    DEFAULT_ORCHESTRATOR_MODEL
+  );
 };
 
 /**
- * Whether a model takes an OpenRouter reasoning effort. GLM reasons by
- * default (effort low unless a thread picks another); Claude models keep
- * reasoning off, since an effort would turn extended thinking on, which
- * clashes with the turn's temperature (orchestratorHistory.ts).
+ * The model slug sent to the local gateway for a stored id: Claude and GPT
+ * ids pass (the gateway maps OpenRouter-style Claude versions itself);
+ * anything else (GLM, unknown) runs on the gateway's default model, so its
+ * model settings below match the model that answers.
  */
-export const supportsReasoningEffort = (modelId: string | undefined) =>
-  toOpenRouterSlug(modelId).startsWith("z-ai/");
+export const toGatewaySlug = (modelId: string | undefined): string => {
+  const id = modelId?.trim() ?? "";
+  const known = SUBSCRIPTION_IDS.has(id) ? id : (LEGACY_MODEL_IDS[id] ?? id);
+  return GATEWAY_PREFIXES.some((prefix) => known.startsWith(prefix))
+    ? known
+    : GATEWAY_DEFAULT_MODEL;
+};
+
+/** The slug for a stored model id in this deployment's mode. */
+export const toModelSlug = (
+  modelId: string | undefined,
+  gateway: boolean = isGatewayMode()
+): string => (gateway ? toGatewaySlug(modelId) : toOpenRouterSlug(modelId));
+
+/** The model a new orchestrator gets in this deployment's mode. */
+export const defaultOrchestratorModel = (
+  gateway: boolean = isGatewayMode()
+): string => (gateway ? GATEWAY_DEFAULT_MODEL : DEFAULT_ORCHESTRATOR_MODEL);
+
+/** Reasoning models that take an effort: GLM (OpenRouter) and GPT (Codex). */
+const takesEffort = (slug: string) =>
+  slug.startsWith("z-ai/") ||
+  slug.startsWith("openai-codex/") ||
+  slug.startsWith("openai/");
+
+/**
+ * Whether a model takes a reasoning effort. GLM reasons by default (effort
+ * low unless a thread picks another) and GPT models are reasoning models;
+ * Claude models keep reasoning off, since an effort would turn extended
+ * thinking on, which clashes with the turn's temperature (orchestratorHistory.ts).
+ */
+export const supportsReasoningEffort = (
+  modelId: string | undefined,
+  gateway: boolean = isGatewayMode()
+) => takesEffort(toModelSlug(modelId, gateway));
 
 /** Validates an orchestrator `modelId` on update (catalog or legacy id). */
 export const checkOrchestratorModelId = (value: string): string => {
@@ -96,24 +211,32 @@ const modelValidator = v.object({
   supportsEffort: v.boolean(),
 });
 
-/** The models an orchestrator can run on (static catalog, default first). */
+/** The models an orchestrator can run on in this mode (default first). */
 export const list = query({
   args: {},
   returns: v.array(modelValidator),
-  handler: () =>
-    Promise.resolve(
-      ORCHESTRATOR_MODELS.map((model) => ({
-        ...model,
-        isDefault: model.id === DEFAULT_ORCHESTRATOR_MODEL,
-        supportsEffort: supportsReasoningEffort(model.id),
+  handler: () => {
+    // The desktop app offers its subscription models; a server deployment
+    // its OpenRouter ones.
+    const gateway = isGatewayMode();
+    const models = gateway ? SUBSCRIPTION_MODELS : OPENROUTER_MODELS;
+    const defaultId = defaultOrchestratorModel(gateway);
+    return Promise.resolve(
+      models.map(({ id, label, provider }) => ({
+        id,
+        label,
+        provider,
+        isDefault: id === defaultId,
+        supportsEffort: supportsReasoningEffort(id, gateway),
       }))
-    ),
+    );
+  },
 });
 
 const MAX_ORCHESTRATORS_PER_RESET = 100;
 
 /**
- * One-off: moves every orchestrator of a workspace to the default model
+ * One-off: moves every orchestrator of a workspace to this mode's default model
  * (`bunx convex run orchestratorModels:resetToDefault '{"organizationId":"..."}'`).
  */
 export const resetToDefault = internalMutation({
@@ -127,14 +250,15 @@ export const resetToDefault = internalMutation({
       )
       .take(MAX_ORCHESTRATORS_PER_RESET);
     const now = Date.now();
+    const modelId = defaultOrchestratorModel();
     let changed = 0;
     for (const row of rows) {
-      if (row.modelId === DEFAULT_ORCHESTRATOR_MODEL) {
+      if (row.modelId === modelId) {
         continue;
       }
       // biome-ignore lint/performance/noAwaitInLoops: a handful of rows.
       await ctx.db.patch("orchestrators", row._id, {
-        modelId: DEFAULT_ORCHESTRATOR_MODEL,
+        modelId,
         updatedAt: now,
         revision: row.revision + 1,
       });
@@ -151,6 +275,7 @@ export const resetToDefault = internalMutation({
  * 'tool_choice' value"), so other models get "auto" and rely on the prompt.
  */
 export const toolChoiceFor = (
-  modelId: string | undefined
+  modelId: string | undefined,
+  gateway: boolean = isGatewayMode()
 ): "required" | "auto" =>
-  toOpenRouterSlug(modelId).startsWith("z-ai/") ? "required" : "auto";
+  toModelSlug(modelId, gateway).startsWith("z-ai/") ? "required" : "auto";
