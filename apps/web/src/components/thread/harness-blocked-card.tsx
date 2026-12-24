@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { HOST_SIGN_IN_COMMANDS, IS_DESKTOP } from "#/lib/desktop.ts";
 import type { HarnessBlockCode } from "#/lib/harness-blocks.ts";
 import {
   blockTitle,
@@ -33,12 +34,21 @@ export interface BlockedRun {
 const NONE: readonly string[] = [];
 const RETRY_FALLBACK = "Couldn't restart this run. Try again.";
 
+/** Desktop: sign in once in a terminal; Handoff notices it by itself. */
+const desktopSignInText = (harnessId: string): string => {
+  const command = HOST_SIGN_IN_COMMANDS[harnessId];
+  return command
+    ? `Sign in once in a terminal on this computer with \`${command}\`, then continue here.`
+    : "Sign in to Claude Code, Codex or GitHub Copilot in a terminal on this computer, then continue here.";
+};
+
 /** The line under the title: what happened and who can fix it. */
 const bodyText = (input: {
   /** A run could start now. */
   canContinue: boolean;
   canManage: boolean;
   code: HarnessBlockCode;
+  harnessId: string;
   resetsAt: number | undefined;
   waiting: boolean;
 }): string => {
@@ -54,6 +64,9 @@ const bodyText = (input: {
   if (canContinue) {
     return "A coding agent is connected now. Continue to start this run.";
   }
+  if (IS_DESKTOP) {
+    return desktopSignInText(input.harnessId);
+  }
   const verb = code === "needs_reconnect" ? "Reconnect" : "Connect";
   return canManage
     ? `${verb} it once and every agent in this workspace can use it.`
@@ -66,6 +79,13 @@ const couldRunNow = (run: BlockedRun, connected: readonly string[]): boolean =>
   connected.includes(run.harnessId) ||
   // A run that never started moves to another connected agent.
   (run.code === "needs_connection" && connected.length > 0);
+
+const connectVerb = (code: HarnessBlockCode): string => {
+  if (IS_DESKTOP) {
+    return "Set up";
+  }
+  return code === "needs_reconnect" ? "Reconnect" : "Connect";
+};
 
 /**
  * Opens the agent's connect steps. With `continues`, the run goes along: it
@@ -90,8 +110,7 @@ const ConnectButton = ({
         to="/settings/connections"
       >
         <Icon icon={PlugSocketIcon} />
-        {run.code === "needs_reconnect" ? "Reconnect" : "Connect"}{" "}
-        {harnessName(run.harnessId)}
+        {connectVerb(run.code)} {harnessName(run.harnessId)}
       </Link>
     </Button>
   );
@@ -135,10 +154,12 @@ export const HarnessBlockedCard = ({ run }: { run: BlockedRun }) => {
     canContinue,
     canManage,
     code: run.code,
+    harnessId: run.harnessId,
     resetsAt,
     waiting,
   });
-  const showConnect = canManage && !canContinue;
+  // Desktop: anyone at this computer can sign in there.
+  const showConnect = (canManage || IS_DESKTOP) && !canContinue;
   const showContinue = canRetry && canContinue;
 
   return (

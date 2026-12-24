@@ -32,6 +32,7 @@ import {
 } from "#/components/ui/card.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { NeedsYouItem, NeedsYouKind } from "#/lib/home-cards.ts";
 
 const MAX_ROWS = 5;
@@ -81,7 +82,7 @@ const kindMeta: Record<NeedsYouKind, KindMeta> = {
     action: "Open",
   },
   connection: {
-    label: "Connect Claude",
+    label: IS_DESKTOP ? "Sign in" : "Connect Claude",
     icon: PlugSocketIcon,
     variant: "brand",
     action: "Open",

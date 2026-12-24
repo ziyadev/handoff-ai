@@ -6,6 +6,7 @@ import { useConnectGithub } from "#/components/connections/use-connect-github.ts
 import { Button } from "#/components/ui/button.tsx";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { SetupStatus } from "#/lib/setup.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -74,14 +75,20 @@ export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
           action={
             <Button asChild size="sm">
               <Link hash="agents" to="/settings/connections">
-                Connect
+                {IS_DESKTOP ? "Set up" : "Connect"}
               </Link>
             </Button>
           }
-          allowed={canConnectAgent}
+          allowed={canConnectAgent || IS_DESKTOP}
           done={agentDone}
-          hint="Claude, Cursor or GitHub Copilot does the work, on your plan"
-          title="Connect a coding agent"
+          hint={
+            IS_DESKTOP
+              ? "Claude Code, Codex or GitHub Copilot, signed in on this computer"
+              : "Claude, Cursor or GitHub Copilot does the work, on your plan"
+          }
+          title={
+            IS_DESKTOP ? "Sign in to a coding agent" : "Connect a coding agent"
+          }
         />
         <StepRow
           action={

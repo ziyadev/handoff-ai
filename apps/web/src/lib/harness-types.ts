@@ -176,11 +176,12 @@ export interface AuthorizationRequest {
 
 // ---- Live sign-in (docs/harness-auth-plan.md, "Interfaces") -----------
 
-/** Harnesses that can be connected (each with one static token). */
+/** Harnesses that can run (Codex: on the desktop app only). */
 export const LIVE_HARNESS_IDS = [
   "claude-code",
   "github-copilot",
   "cursor",
+  "codex",
 ] as const;
 export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
 

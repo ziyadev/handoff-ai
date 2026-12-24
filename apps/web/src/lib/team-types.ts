@@ -17,6 +17,7 @@ import type {
   RuleAction,
   SignalSource,
 } from "@handoff/backend/convex/teamModel";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 // The team (orchestrators, agent roles, routing rules) as the web sees it:
 // view types straight from the backend (packages/backend/convex/teamModel.ts)
@@ -80,7 +81,10 @@ export type TeamErrorCode =
 
 /** Harnesses a role can run on: the live ones (Codex is parked). */
 export type RoleHarnessId = LiveHarnessId;
-export const roleHarnessIds: readonly RoleHarnessId[] = LIVE_HARNESS_IDS;
+/** Codex runs only on the desktop app (the Codex login on the computer). */
+export const roleHarnessIds: readonly RoleHarnessId[] = IS_DESKTOP
+  ? LIVE_HARNESS_IDS
+  : LIVE_HARNESS_IDS.filter((id) => id !== "codex");
 
 // ---- Roles ---------------------------------------------------------------------------
 

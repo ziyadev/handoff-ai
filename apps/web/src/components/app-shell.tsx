@@ -67,7 +67,9 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
+import { useReconcileConnections } from "#/lib/harnesses.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
 import { usePreferences } from "#/lib/preferences.ts";
 import { useRoutineName } from "#/lib/routines.ts";
@@ -451,6 +453,15 @@ const useOpened = (open: boolean) => {
 };
 
 // DESIGN.md 4.1 / 8.x: 252px sidebar (52px rail), 46px top bar, content region.
+/**
+ * Desktop: looks for the coding agents' logins on this computer as soon as
+ * the app opens (and on focus), so the first visit already shows them.
+ */
+const HostLoginsReconciler = () => {
+  useReconcileConnections();
+  return null;
+};
+
 export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -489,6 +500,7 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
     <ShortcutHintsProvider visible={showShortcutHints}>
       <ThreadPeekProvider>
         <RecentThreadsProvider>
+          {IS_DESKTOP ? <HostLoginsReconciler /> : null}
           <SidebarProvider className="h-dvh min-h-0">
             <ShellHotkeys
               onNewThread={newThread}

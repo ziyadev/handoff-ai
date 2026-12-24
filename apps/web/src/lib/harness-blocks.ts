@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { formatDateTimeValue, formatTimeValue } from "#/lib/format-date.ts";
 
 // A worker run stopped by the workspace's harness connection
@@ -84,6 +85,9 @@ export const blockTitle = (input: {
   resetsAt?: number;
 }): string => {
   const { code, harness, now, resetsAt } = input;
+  if (IS_DESKTOP && code !== "usage_limit") {
+    return `${harness} isn't signed in on this computer`;
+  }
   if (code === "needs_connection") {
     return `${harness} isn't connected`;
   }
@@ -99,7 +103,7 @@ export const blockTitle = (input: {
 
 /** Short state label for badges ("Not connected", ...). */
 export const blockBadge: Record<HarnessBlockCode, string> = {
-  needs_connection: "Not connected",
-  needs_reconnect: "Needs reconnect",
+  needs_connection: IS_DESKTOP ? "Not signed in" : "Not connected",
+  needs_reconnect: IS_DESKTOP ? "Not signed in" : "Needs reconnect",
   usage_limit: "Usage limit",
 };
