@@ -44,6 +44,8 @@ const config = defineConfig(({ mode }) => {
   }
 
   return {
+    // A sub-path for hosts that serve the site below one (export-site.ts).
+    base: process.env.SITE_BASE ?? "/",
     resolve: { tsconfigPaths: true },
     // Required by @convex-dev/better-auth (TanStack Start guide).
     ssr: { noExternal: ["@convex-dev/better-auth"] },

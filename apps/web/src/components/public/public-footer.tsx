@@ -8,6 +8,7 @@ import {
 import { FOOTER_GROUPS } from "#/components/public/site-links.ts";
 import { useIsAuthenticated } from "#/components/public/use-is-authenticated.ts";
 import { WIDE } from "#/components/site/band.tsx";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 const LINK_CLASS =
   "text-[17px] text-[var(--site-soft)] transition-colors hover:text-[var(--site-text)]";
@@ -73,13 +74,15 @@ export const PublicFooter = ({ minimal = false }: PublicFooterProps) => (
                 ))}
               </nav>
             ))}
-            <nav
-              aria-label="Account"
-              className="flex flex-col items-start gap-3"
-            >
-              <p className="text-[17px] font-semibold">Account</p>
-              <AccountLinks />
-            </nav>
+            {IS_STATIC_SITE ? null : (
+              <nav
+                aria-label="Account"
+                className="flex flex-col items-start gap-3"
+              >
+                <p className="text-[17px] font-semibold">Account</p>
+                <AccountLinks />
+              </nav>
+            )}
           </div>
           <Signature />
         </>

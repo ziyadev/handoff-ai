@@ -14,6 +14,7 @@ import {
   useRouteContext,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
+import { ConvexProvider } from "convex/react";
 import type { ReactNode } from "react";
 import { DevAgentation } from "#/components/dev-agentation.tsx";
 import { RootErrorPage } from "#/components/public/error-page.tsx";
@@ -25,6 +26,7 @@ import { appearanceInitScript } from "#/lib/appearance.ts";
 import { authClient } from "#/lib/auth-client.ts";
 import { getAuthToken } from "#/lib/auth-functions.ts";
 import { PUBLIC_PAGES, seo } from "#/lib/seo.ts";
+import { IS_STATIC_SITE, publicFile } from "#/lib/static-site.ts";
 import appCss from "#/styles.css?url";
 
 interface RouterContext {
@@ -59,10 +61,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
-      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
-      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
-      { rel: "manifest", href: "/site.webmanifest" },
+      { rel: "icon", href: publicFile("/favicon.svg"), type: "image/svg+xml" },
+      { rel: "icon", href: publicFile("/favicon.ico"), sizes: "48x48" },
+      { rel: "apple-touch-icon", href: publicFile("/apple-touch-icon.png") },
+      // The manifest opens the app, which a static export doesn't have.
+      ...(IS_STATIC_SITE
+        ? []
+        : [{ rel: "manifest", href: publicFile("/site.webmanifest") }]),
     ],
     // Applies the cached theme preset, mode, radius, accent and density
     // before first paint (no flash). See lib/appearance.ts.
@@ -82,7 +87,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     if (clientAuth) {
       return clientAuth;
     }
-    const token = await getAuthToken();
+    const token = IS_STATIC_SITE ? undefined : await getAuthToken();
     // serverHttpClient only exists during SSR.
     if (token) {
       context.convexQueryClient.serverHttpClient?.setAuth(token);
@@ -113,6 +118,15 @@ function RootComponent() {
       renderedAt: context.renderedAt,
       token: context.token,
     };
+  }
+  if (IS_STATIC_SITE) {
+    // No sign-in, so no auth provider. The client never opens a connection
+    // here: shared parts such as the theme button only expect it to exist.
+    return (
+      <ConvexProvider client={context.convexQueryClient.convexClient}>
+        <Outlet />
+      </ConvexProvider>
+    );
   }
   return (
     <ConvexBetterAuthProvider

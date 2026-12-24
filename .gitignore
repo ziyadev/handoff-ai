@@ -38,3 +38,4 @@ TEST_ACCOUNTS.local.md
 
 # alchemy local state and dev artifacts
 .alchemy
+dist-site

@@ -8,6 +8,7 @@ import { useIsAuthenticated } from "#/components/public/use-is-authenticated.ts"
 import { WIDE } from "#/components/site/band.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 const SMALL_BUTTON = "site-button !min-h-9 !px-4 !text-[15px]";
 const TEXT_LINK =
@@ -19,6 +20,13 @@ const AccountActions = () => {
     return (
       <Link className={SMALL_BUTTON} to="/dashboard">
         Open dashboard
+      </Link>
+    );
+  }
+  if (IS_STATIC_SITE) {
+    return (
+      <Link className={SMALL_BUTTON} to="/download">
+        Get started
       </Link>
     );
   }
@@ -50,13 +58,15 @@ const MenuPanel = ({ onClose }: { onClose: () => void }) => (
         {label}
       </Link>
     ))}
-    <Link
-      className="site-title block py-4 !text-4xl text-balance"
-      onClick={onClose}
-      to="/sign-in"
-    >
-      Sign in
-    </Link>
+    {IS_STATIC_SITE ? null : (
+      <Link
+        className="site-title block py-4 !text-4xl text-balance"
+        onClick={onClose}
+        to="/sign-in"
+      >
+        Sign in
+      </Link>
+    )}
   </nav>
 );
 

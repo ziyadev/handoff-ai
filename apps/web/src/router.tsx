@@ -53,6 +53,7 @@ export function getRouter() {
 
   const router = createTanStackRouter({
     routeTree,
+    basepath: import.meta.env.BASE_URL,
     context: { queryClient, convexQueryClient },
     scrollRestoration: true,
     defaultErrorComponent: RouteError,

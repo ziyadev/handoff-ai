@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { RecoveringConvexQueryClient } from "#/integrations/tanstack-query/recovering-query-client.ts";
 import { convexUrl } from "#/lib/convex.ts";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 // Per docs.convex.dev/quickstart/tanstack-start and the Convex Better Auth
 // TanStack Start guide: one ConvexQueryClient feeds TanStack Query's
@@ -20,12 +21,16 @@ export function getContext() {
   const queryClient: QueryClient = new QueryClient({
     defaultOptions: {
       queries: {
+        // A static export has no backend to ask.
+        enabled: !IS_STATIC_SITE,
         queryKeyHashFn: convexQueryClient.hashFn(),
         queryFn: convexQueryClient.queryFn(),
       },
     },
   });
-  convexQueryClient.connect(queryClient);
+  if (!IS_STATIC_SITE) {
+    convexQueryClient.connect(queryClient);
+  }
 
   return {
     queryClient,

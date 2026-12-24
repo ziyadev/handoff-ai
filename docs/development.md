@@ -279,6 +279,10 @@ Spec and rationale: `docs/plans/team-launch.md` section 3. Pieces: Convex cloud 
 6. Convex: `cd packages/backend && bunx convex deploy` (needs a production deployment or `CONVEX_DEPLOY_KEY`; declared env vars are validated on push). Then run any pending migrations (`migrations.ts`) against prod.
 7. Web: the `Dockerfile` at the repo root builds the Nitro `bun` output; the three public `VITE_*` values are build args (set in `fly.toml`, replace the placeholders). `fly launch --no-deploy --copy-config` once, then `fly deploy`. Check locally with `docker build --build-arg VITE_CONVEX_URL=... --build-arg VITE_CONVEX_SITE_URL=... --build-arg VITE_SITE_URL=... -t handoff-web .` and `docker run -p 3000:3000 handoff-web`. Open the site, sign up with a company address and check the verification email arrives.
 8. Before launch: `bun run check:prod-env -- --prod` checks that the production Convex deployment has every env var that keeps it safe (it never prints a value and exits 1 when something is missing), and `bun scripts/setup-github-app.ts --check` that the GitHub App is subscribed to every event Handoff needs (see [GitHub App](#github-app-repositories)).
+
+### The public site without a server
+
+`apps/web/scripts/export-site.ts` writes the public pages as plain files to `apps/web/dist-site` (`SITE_URL=https://<host>/<path> bun scripts/export-site.ts` in `apps/web`). Sign in is left out: those pages need Convex. The **Site** workflow publishes them on GitHub Pages on every merge to `main`, once Settings > Pages > Source is set to "GitHub Actions".
 9. In the app: create the company workspace, connect GitHub repositories, set orchestrator monthly caps, then invite the team. Connect the workspace's Claude subscription once on the Harnesses page: every thread's workers run on that one connection per harness (`packages/backend/convex/runAs.ts`); Anthropic API keys are refused.
 10. Monitoring: connect Sentry in the Convex dashboard (Integrations > Exception reporting), enable Workers Logs for the Worker, add an uptime check on the site URL, enable daily Convex backups.
 

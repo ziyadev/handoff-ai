@@ -8,6 +8,7 @@ import { Band, PageIntro, WIDE } from "#/components/site/band.tsx";
 import { Character } from "#/components/site/character.tsx";
 import { Closing } from "#/components/site/closing.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { publicFile } from "#/lib/static-site.ts";
 
 const FIELDS: Record<Tone, string> = {
   ink: "site-ink",
@@ -21,11 +22,11 @@ const LOGOS: readonly { file: string; name: string; tone: Tone }[] = [
   { tone: "orange", file: "on-orange", name: "On orange" },
 ];
 
-const FileLink = ({ file, label }: { file: string; label: string }) => (
+const FileLink = ({ file, label }: { file: `/${string}`; label: string }) => (
   <a
     className="inline-flex min-h-11 items-center gap-1.5 text-[17px] font-medium underline-offset-4 hover:underline"
     download
-    href={file}
+    href={publicFile(file)}
   >
     <Icon className="size-4.5" icon={Download04Icon} />
     {label}
@@ -49,7 +50,7 @@ const LogoFields = () => (
           alt={`Handoff logo ${name.toLowerCase()}`}
           className="mx-auto w-[min(78%,340px)]"
           height={88}
-          src={`/brand/handoff-logo-${file}.svg`}
+          src={publicFile(`/brand/handoff-logo-${file}.svg`)}
           width={380}
         />
         <div className="mt-20 flex flex-wrap items-center gap-x-5 max-sm:mt-12">

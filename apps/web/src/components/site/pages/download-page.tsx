@@ -20,6 +20,7 @@ import {
 } from "#/components/site/downloads.ts";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 const PLATFORM_ICONS: Record<DesktopPlatform, AppIcon> = {
   linux: ComputerTerminal01Icon,
@@ -127,14 +128,20 @@ export const DownloadPage = () => {
           >
             GitHub
           </a>
-          . Don't want to install anything?{" "}
-          <Link
-            className="font-medium text-[var(--site-text)] underline underline-offset-4"
-            to="/sign-up"
-          >
-            Use it in the browser
-          </Link>
           .
+          {IS_STATIC_SITE ? null : (
+            <>
+              {" "}
+              Don't want to install anything?{" "}
+              <Link
+                className="font-medium text-[var(--site-text)] underline underline-offset-4"
+                to="/sign-up"
+              >
+                Use it in the browser
+              </Link>
+              .
+            </>
+          )}
         </p>
       </Band>
       <Band labelledBy="after-title" tone="ink">

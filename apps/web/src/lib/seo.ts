@@ -1,4 +1,5 @@
 import { env } from "@handoff/env/web-client";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 export const SITE_NAME = "Handoff AI";
 export const SITE_TAGLINE = "Hand off the work. Keep the thread.";
@@ -209,7 +210,13 @@ export const PUBLIC_PAGES = {
   },
 } as const satisfies Record<string, SeoInput & { path: string }>;
 
+/** Pages that need a server, so a static export leaves them out. */
+const ACCOUNT_PATHS: ReadonlySet<string> = new Set([
+  PUBLIC_PAGES.signIn.path,
+  PUBLIC_PAGES.signUp.path,
+]);
+
 /** Indexable public paths, for the sitemap. */
-export const INDEXABLE_PATHS: readonly string[] = Object.values(
-  PUBLIC_PAGES
-).flatMap((page) => ("noindex" in page && page.noindex ? [] : [page.path]));
+export const INDEXABLE_PATHS: readonly string[] = Object.values(PUBLIC_PAGES)
+  .flatMap((page) => ("noindex" in page && page.noindex ? [] : [page.path]))
+  .filter((path) => !(IS_STATIC_SITE && ACCOUNT_PATHS.has(path)));

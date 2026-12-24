@@ -8,6 +8,7 @@ import {
   useDesktopPlatform,
 } from "#/components/site/downloads.ts";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_STATIC_SITE } from "#/lib/static-site.ts";
 
 /** The installer for the visitor's computer, or the download page. */
 export const DownloadButton = () => {
@@ -33,20 +34,32 @@ export const DownloadButton = () => {
   );
 };
 
-/** The two ways in: the installer, or the browser. */
-export const SiteActions = ({ className }: { className?: string }) => {
+/** The second way in: the browser, or how it works where nobody can sign in. */
+const SecondAction = () => {
   const isAuthenticated = useIsAuthenticated();
-  return (
-    <div className={cn("flex flex-wrap gap-2.5", className)}>
-      <DownloadButton />
-      <Link
-        className="site-button"
-        data-quiet=""
-        to={isAuthenticated ? "/dashboard" : "/sign-up"}
-      >
-        {isAuthenticated ? "Open dashboard" : "Use it in the browser"}
+  if (IS_STATIC_SITE) {
+    return (
+      <Link className="site-button" data-quiet="" to="/how-it-works">
+        See how it works
         <Icon className="size-4.5" icon={ArrowRight02Icon} />
       </Link>
-    </div>
+    );
+  }
+  return (
+    <Link
+      className="site-button"
+      data-quiet=""
+      to={isAuthenticated ? "/dashboard" : "/sign-up"}
+    >
+      {isAuthenticated ? "Open dashboard" : "Use it in the browser"}
+      <Icon className="size-4.5" icon={ArrowRight02Icon} />
+    </Link>
   );
 };
+
+export const SiteActions = ({ className }: { className?: string }) => (
+  <div className={cn("flex flex-wrap gap-2.5", className)}>
+    <DownloadButton />
+    <SecondAction />
+  </div>
+);
