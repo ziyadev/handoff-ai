@@ -158,6 +158,11 @@ export const orchestratorEditableFields = {
    * workspace connection, specialists get none.
    */
   mcpGrants: v.optional(v.array(mcpGrantValidator)),
+  /**
+   * Reflect on its finished threads (orchestratorReflection.ts) and keep
+   * what it learned in its memory. Absent: on.
+   */
+  learnFromThreads: v.optional(v.boolean()),
 };
 
 export const orchestratorFields = {
@@ -242,6 +247,7 @@ export const orchestratorPatchValidator = v.object({
   recallPolicy: nullable(recallPolicyValidator),
   /** `null` = back to the default (lead: read on every connection). */
   mcpGrants: nullable(v.array(mcpGrantValidator)),
+  learnFromThreads: v.optional(v.boolean()),
 });
 export type OrchestratorPatch = Infer<typeof orchestratorPatchValidator>;
 

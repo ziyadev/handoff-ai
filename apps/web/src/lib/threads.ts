@@ -432,8 +432,6 @@ const approvalPurposeText = (purpose: ApprovalPurpose): string => {
       return `use ${toolLabel(purpose.tool)}`;
     case "workspace_change":
       return "change the workspace";
-    case "remember":
-      return "save a team note";
     default:
       return "delegate work";
   }
@@ -509,7 +507,6 @@ export const toActivity = (
         resolvedBy: optionalId(map, row.resolvedBy),
         purpose: row.purpose ? approvalPurposeText(row.purpose) : undefined,
         canAlways: row.canAlways,
-        note: row.purpose?.kind === "remember" ? row.purpose.text : undefined,
         used: row.consumedAt !== undefined,
         change:
           row.change && row.purpose?.kind === "workspace_change"

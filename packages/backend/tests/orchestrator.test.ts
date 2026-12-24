@@ -3,6 +3,7 @@ import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Id } from "../convex/_generated/dataModel";
 import type { ActionCtx } from "../convex/_generated/server";
+import { GATEWAY_DEFAULT_MODEL } from "../convex/llmGateway";
 import {
   finalStepOverride,
   isIdleTurn,
@@ -14,7 +15,10 @@ import { liveLabelFor } from "../convex/orchestratorLive";
 import {
   checkOrchestratorModelId,
   DEFAULT_ORCHESTRATOR_MODEL,
+  defaultOrchestratorModel,
   ORCHESTRATOR_MODELS,
+  supportsReasoningEffort,
+  toModelSlug,
   toOpenRouterSlug,
   toolChoiceFor,
 } from "../convex/orchestratorModels";
@@ -50,8 +54,58 @@ const NOW = 1_000_000_000;
 describe("toOpenRouterSlug", () => {
   test("keeps catalog slugs", () => {
     for (const model of ORCHESTRATOR_MODELS) {
-      expect(toOpenRouterSlug(model.id)).toBe(model.id);
+      if (model.via === "openrouter") {
+        expect(toOpenRouterSlug(model.id)).toBe(model.id);
+      }
     }
+  });
+
+  test("maps subscription ids to OpenRouter models", () => {
+    expect(toOpenRouterSlug("anthropic/claude-sonnet-5-6")).toBe(
+      "anthropic/claude-sonnet-5.5"
+    );
+    expect(toOpenRouterSlug("openai-codex/gpt-6.2-sol")).toBe(
+      DEFAULT_ORCHESTRATOR_MODEL
+    );
+  });
+});
+
+describe("toModelSlug (desktop gateway)", () => {
+  test("Claude and GPT ids pass; GLM and unknown run on the default", () => {
+    expect(toModelSlug("anthropic/claude-opus-5-6", true)).toBe(
+      "anthropic/claude-opus-5-6"
+    );
+    expect(toModelSlug("anthropic/claude-opus-5.5", true)).toBe(
+      "anthropic/claude-opus-5.5"
+    );
+    expect(toModelSlug("claude-haiku-5-5", true)).toBe(
+      "anthropic/claude-haiku-5.5"
+    );
+    expect(toModelSlug("openai-codex/gpt-6.2-sol", true)).toBe(
+      "openai-codex/gpt-6.2-sol"
+    );
+    expect(toModelSlug(DEFAULT_ORCHESTRATOR_MODEL, true)).toBe(
+      GATEWAY_DEFAULT_MODEL
+    );
+    expect(toModelSlug(undefined, true)).toBe(GATEWAY_DEFAULT_MODEL);
+    expect(toModelSlug("anthropic/claude-sonnet-5-6", false)).toBe(
+      "anthropic/claude-sonnet-5.5"
+    );
+  });
+
+  test("effort, tool choice and default follow the mode", () => {
+    expect(supportsReasoningEffort("openai-codex/gpt-6.2-sol", true)).toBe(
+      true
+    );
+    expect(supportsReasoningEffort("anthropic/claude-sonnet-5-6", true)).toBe(
+      false
+    );
+    // GLM runs on the gateway default (Claude) there: no effort, "auto".
+    expect(supportsReasoningEffort("z-ai/glm-5.3", true)).toBe(false);
+    expect(toolChoiceFor("z-ai/glm-5.3", true)).toBe("auto");
+    expect(toolChoiceFor("z-ai/glm-5.3", false)).toBe("required");
+    expect(defaultOrchestratorModel(true)).toBe(GATEWAY_DEFAULT_MODEL);
+    expect(defaultOrchestratorModel(false)).toBe(DEFAULT_ORCHESTRATOR_MODEL);
   });
 
   test("maps legacy ids", () => {

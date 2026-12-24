@@ -40,9 +40,11 @@ type Env = {
   readonly GITHUB_APP_WEBHOOK_SECRET: string | undefined;
   readonly GITHUB_MCP_CLIENT_ID: string | undefined;
   readonly GITHUB_MCP_CLIENT_SECRET: string | undefined;
+  readonly HANDOFF_DESKTOP: string | undefined;
   readonly HANDOFF_MCP_INTERNAL_URL: string | undefined;
   readonly HARNESS_WORKER_URL: string | undefined;
   readonly INTEGRATIONS_ENC_KEY: string | undefined;
+  readonly LLM_GATEWAY_URL: string | undefined;
   readonly MCP_PUBLIC_URL: string | undefined;
   readonly OPENROUTER_API_KEY: string | undefined;
   readonly OPENROUTER_BASE_URL: string | undefined;

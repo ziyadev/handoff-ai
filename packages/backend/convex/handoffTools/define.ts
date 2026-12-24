@@ -138,6 +138,11 @@ const annotationsFor = (
 // ---- Reads -------------------------------------------------------------------------
 
 interface ReadSpec<I extends ToolInput> extends CommonSpec<I> {
+  /**
+   * Bookkeeping after a successful read (e.g. counting a skill load), in
+   * the calling action. Best effort: a failure is logged, never surfaced.
+   */
+  afterRead?: (ctx: ActionCtx, result: unknown) => Promise<void>;
   read: (
     ctx: QueryCtx,
     scope: ToolScope,
@@ -165,8 +170,9 @@ export const readTool = <I extends ToolInput>(
     },
     handler: async (ctx, actor, raw) => {
       const input = parseToolInput(tool, raw);
+      let result: unknown;
       try {
-        return await ctx.runQuery(internal.handoffTools.internals.read, {
+        result = await ctx.runQuery(internal.handoffTools.internals.read, {
           tool: tool.name,
           actor,
           input,
@@ -175,6 +181,14 @@ export const readTool = <I extends ToolInput>(
         await auditFailure(ctx, tool, actor, error);
         throw error;
       }
+      if (spec.afterRead) {
+        try {
+          await spec.afterRead(ctx, result);
+        } catch (error) {
+          console.error("handoffTools: afterRead failed", tool.name, error);
+        }
+      }
+      return result;
     },
   };
   return tool;

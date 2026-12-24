@@ -503,15 +503,12 @@ export const signalStatValidator = v.object({
  * `superseded`: the asker filed a newer request while this one was still
  * pending (threadOps.requestApproval), or the thread switched to Bypass
  * permissions (`supersededReason: "bypass"`), so it can no longer be answered.
- * `suggested`: a `remember` suggestion nobody answered yet. It is not
- * `pending`: it blocks nothing, needs nobody and reaches no inbox.
  */
 export const approvalStateValidator = v.union(
   v.literal("pending"),
   v.literal("approved"),
   v.literal("denied"),
-  v.literal("superseded"),
-  v.literal("suggested")
+  v.literal("superseded")
 );
 
 export const checksStateValidator = v.union(
@@ -662,13 +659,6 @@ export const approvalPurposeValidator = v.union(
     revision: v.optional(v.number()),
     /** The capability the approver must hold (permissions.ts). */
     capability: v.string(),
-  }),
-  // A team note the orchestrator suggests (threadOps.suggestMemory); a yes
-  // saves it (orchestratorMemory.ts).
-  v.object({
-    kind: v.literal("remember"),
-    text: v.string(),
-    repositoryId: v.optional(v.id("repositories")),
   })
 );
 export type ApprovalPurpose = Infer<typeof approvalPurposeValidator>;
@@ -825,55 +815,6 @@ export type ActivityInput = ThreadActivity extends infer A
     ? Omit<A, "at" | "organizationId" | "threadId">
     : never
   : never;
-
-// ---- Team notes ---------------------------------------------------------------------
-
-export const NOTE_TEXT_MAX = 300;
-/** Notes injected into a turn (newest first wins). */
-export const MAX_NOTES_IN_CONTEXT = 20;
-/** Active notes a workspace may keep. */
-export const MAX_ACTIVE_NOTES = 100;
-/** Notes an orchestrator may suggest on one thread. */
-export const MAX_NOTE_SUGGESTIONS = 3;
-
-/** A fact people saved for later threads (orchestratorMemory.ts). */
-export const orchestratorNoteFields = {
-  organizationId: v.string(),
-  /** Only for this orchestrator; unset = every orchestrator. */
-  orchestratorId: v.optional(v.id("orchestrators")),
-  /** Only on threads of this repository; unset = every thread. */
-  repositoryId: v.optional(v.id("repositories")),
-  text: v.string(),
-  sourceThreadId: v.optional(v.id("threads")),
-  /** The member who added or approved it. */
-  createdBy: v.string(),
-  at: v.number(),
-  archivedAt: v.optional(v.number()),
-};
-
-const NOTE_WHITESPACE = /\s+/gu;
-/**
- * Text people can't see on the card they approve: control and format
- * characters, bidi marks, tag characters, fillers, variation selectors.
- */
-const INVISIBLE_CHARACTERS =
-  /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/gu;
-
-/** A note's visible text on one line, or an error naming the limit. */
-export const checkNoteText = (text: string): string => {
-  const line = text
-    .replace(NOTE_WHITESPACE, " ")
-    .replace(INVISIBLE_CHARACTERS, "")
-    .replace(NOTE_WHITESPACE, " ")
-    .trim();
-  if (line.length === 0 || line.length > NOTE_TEXT_MAX) {
-    throw threadError(
-      "invalid",
-      `A note must be 1-${NOTE_TEXT_MAX} characters.`
-    );
-  }
-  return line;
-};
 
 // ---- Links ------------------------------------------------------------------------
 

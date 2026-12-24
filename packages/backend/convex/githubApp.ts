@@ -21,6 +21,9 @@ import {
 import { githubAccountTypeValidator } from "./githubModel";
 import { randomToken } from "./integrationCrypto";
 
+/** The desktop app's host serves the GitHub App manifest flow here. */
+const DESKTOP_GITHUB_SETUP_URL = "http://127.0.0.1:14337/desktop/github/setup";
+
 // Connecting GitHub (App install + verified setup callback) and picking
 // repositories. Data lives in repositories.ts.
 //
@@ -88,10 +91,17 @@ const accountFailure = (error: unknown, accountLogin: string) => {
 /** Returns GitHub's install URL for the active workspace. */
 export const startInstall = action({
   args: {},
-  returns: v.object({ url: v.string() }),
+  returns: v.object({
+    /** Open in the system browser and stay here (desktop first-time setup). */
+    external: v.optional(v.literal(true)),
+    url: v.string(),
+  }),
   handler: async (ctx) => {
-    const config = requireGithubAppConfig();
     const viewer = await requireManager(ctx);
+    if (env.HANDOFF_DESKTOP === "1" && !githubAppConfig()) {
+      return { external: true as const, url: DESKTOP_GITHUB_SETUP_URL };
+    }
+    const config = requireGithubAppConfig();
     const state = randomToken();
     await ctx.runMutation(internal.repositories.createSetupRequest, {
       state,

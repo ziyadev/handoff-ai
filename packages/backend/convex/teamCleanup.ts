@@ -45,13 +45,6 @@ export const deleteWorkspaceTeam = async (
     )) {
     await ctx.db.delete("memberProfiles", profile._id);
   }
-  for await (const note of ctx.db
-    .query("orchestratorNotes")
-    .withIndex("by_organizationId_and_archivedAt", (q) =>
-      q.eq("organizationId", organizationId)
-    )) {
-    await ctx.db.delete("orchestratorNotes", note._id);
-  }
 };
 
 /**

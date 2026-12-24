@@ -8,7 +8,6 @@ import { cn } from "cn";
 import { useCallback, useId, useState } from "react";
 import { InlineMarkdown } from "#/components/markdown.tsx";
 import { ApprovalActions } from "#/components/thread/approval-actions.tsx";
-import { RememberCard } from "#/components/thread/remember-card.tsx";
 import { ChangeDiff } from "#/components/thread/timeline-cards.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
@@ -68,9 +67,6 @@ export const ApprovalCard = ({
   const [reopened, setReopened] = useState(false);
   const toggle = useCallback(() => setReopened((current) => !current), []);
   const detailId = useId();
-  if (approval.note !== undefined) {
-    return <RememberCard approval={approval} note={approval.note} />;
-  }
   const outcome = outcomeOf(approval, resolver);
   const waiting = outcome === null;
 

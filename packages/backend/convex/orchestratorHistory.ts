@@ -606,6 +606,11 @@ export const orchestratorTurnStatFields = {
 export const MAX_OUTPUT_TOKENS = 4096;
 export const ORCHESTRATOR_TEMPERATURE = 0.3;
 
+const isAnthropic = (slug: string) => slug.startsWith("anthropic/");
+/** GPT reasoning models via the local gateway (ChatGPT subscription / API). */
+const isGpt = (slug: string) =>
+  slug.startsWith("openai-codex/") || slug.startsWith("openai/");
+
 /**
  * The turn's sampling temperature, or undefined to leave it out. OpenRouter's
  * Anthropic endpoints don't list `temperature` as supported, so with
@@ -613,16 +618,16 @@ export const ORCHESTRATOR_TEMPERATURE = 0.3;
  * can handle the requested parameters").
  */
 export const orchestratorTemperature = (slug: string): number | undefined =>
-  slug.startsWith("anthropic/") ? undefined : ORCHESTRATOR_TEMPERATURE;
-
-const isAnthropic = (slug: string) => slug.startsWith("anthropic/");
+  isAnthropic(slug) || isGpt(slug) ? undefined : ORCHESTRATOR_TEMPERATURE;
 
 /**
  * OpenRouter model settings per model. GLM reasons by default and can't turn
  * it off (flash rejects `none`), so it gets an effort (low unless the thread
  * picked one, threadAgents.reasoningEffort); Claude models leave
  * reasoning off (setting an effort would turn extended thinking on) and get
- * Anthropic automatic prompt caching (top-level `cache_control`).
+ * Anthropic automatic prompt caching (top-level `cache_control`). GPT
+ * models (local gateway) are reasoning models and take the effort too; they
+ * get no temperature (Responses-API reasoning models reject one).
  */
 export const openRouterModelSettings = (
   slug: string,
@@ -631,7 +636,7 @@ export const openRouterModelSettings = (
   cache_control?: { type: "ephemeral" };
   reasoning?: { effort: ReasoningEffort };
 } => {
-  if (slug.startsWith("z-ai/")) {
+  if (slug.startsWith("z-ai/") || isGpt(slug)) {
     return { reasoning: { effort } };
   }
   if (isAnthropic(slug)) {

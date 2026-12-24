@@ -1,4 +1,7 @@
+import { convexQuery } from "@convex-dev/react-query";
+import { api } from "@handoff/backend/convex/_generated/api";
 import { Add01Icon, ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -28,6 +31,8 @@ import {
   useRefreshRepositories,
   useStartGithubInstall,
 } from "#/lib/repositories.ts";
+
+const llmModeQuery = convexQuery(api.llmGateway.mode, {});
 
 const installErrors: Record<string, string> = {
   cancelled: "GitHub setup was cancelled. Nothing was connected.",
@@ -63,9 +68,15 @@ const Note = ({ children }: { children: string }) => (
   </p>
 );
 
-const emptyText = (overview: RepositoriesOverview | null): string => {
+const emptyText = (
+  overview: RepositoriesOverview | null,
+  desktop: boolean
+): string => {
   if (overview === null) {
     return "Pick or create a workspace first.";
+  }
+  if (!overview.configured && desktop && overview.canManage) {
+    return "Handoff creates a private GitHub App on your account in your browser. Install it on the repositories agents may work on, then come back here.";
   }
   if (!overview.configured) {
     return overview.canManage
@@ -109,7 +120,10 @@ export const GithubSection = ({
   const repositories = overview?.repositories ?? [];
   const installations = overview?.installations ?? [];
   const canManage = overview?.canManage ?? false;
-  const canInstall = canManage && overview?.configured === true;
+  const { data: mode } = useQuery(llmModeQuery);
+  // The desktop app sets its GitHub App up itself, from the same button.
+  const desktop = mode?.desktop === true;
+  const canInstall = canManage && (overview?.configured === true || desktop);
   const canAdd = canInstall && installations.length > 0;
   const selected = repositories.find((repo) => repo._id === repoId);
 
@@ -183,7 +197,7 @@ export const GithubSection = ({
           ))}
         </ConnectionRows>
       ) : (
-        <Note>{emptyText(overview)}</Note>
+        <Note>{emptyText(overview, desktop)}</Note>
       )}
       {installations.length > 0 ? (
         <Collapsible className="mt-2">

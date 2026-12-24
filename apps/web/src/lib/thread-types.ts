@@ -203,14 +203,8 @@ export interface UpdateActivity extends ActivityBase {
 /**
  * `superseded`: the asker filed a newer request before anyone answered, or
  * (`supersededReason: "bypass"`) the thread switched to Never ask mode.
- * `suggested`: a team note nobody answered yet; nothing waits for it.
  */
-export type ApprovalState =
-  | "pending"
-  | "approved"
-  | "denied"
-  | "superseded"
-  | "suggested";
+export type ApprovalState = "pending" | "approved" | "denied" | "superseded";
 
 /** A person's answer to a pending approval. */
 
@@ -232,8 +226,6 @@ export interface ApprovalActivity extends ActivityBase {
    */
   change?: ApprovalChange;
   detail: string;
-  /** Set on a suggested team note: the text a yes saves (RememberCard). */
-  note?: string;
   /** What the asking agent does once someone answers (mock fixtures only). */
   outcome?: {
     /** The agent's activity line right after approval. */

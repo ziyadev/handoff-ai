@@ -33,6 +33,8 @@ export interface OrchestratorDraft {
   defaultPermissionMode: PermissionMode;
   escalateTo: EscalateTo;
   escalations: Escalation[];
+  /** Reflect on finished threads and keep what it learned (absent: on). */
+  learnFromThreads: boolean;
   /** A specialist's picked mark; the lead's is fixed (the server rejects it). */
   mark: OrchestratorDetail["mark"];
   /** MCP grants; undefined = the default (lead reads all, specialists none). */
@@ -62,6 +64,7 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   onCallUserId: doc.onCallUserId,
   escalations: doc.escalations,
   acceptsHandoffs: doc.acceptsHandoffs,
+  learnFromThreads: doc.learnFromThreads ?? true,
   recallPolicy: doc.recallPolicy,
   mcpGrants: doc.mcpGrants,
   rules: doc.rules.map((rule) => ({
@@ -128,6 +131,7 @@ const PLAIN_FIELDS: readonly PlainField[] = [
   "escalateTo",
   "escalations",
   "acceptsHandoffs",
+  "learnFromThreads",
 ];
 
 /** The changed fields as an `orchestrators.update` patch (+ rules if changed). */

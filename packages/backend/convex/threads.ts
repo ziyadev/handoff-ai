@@ -14,7 +14,6 @@ import { recordAudit } from "./auditLog";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
 import { harnessIdValidator } from "./harnessProtocol";
 import { resolveInboxApproval } from "./inboxNotify";
-import { saveNote } from "./orchestratorMemory";
 import { isCatalogModel, supportsReasoningEffort } from "./orchestratorModels";
 import type { WakeInput } from "./orchestratorWake";
 import {
@@ -1335,53 +1334,6 @@ const alwaysAllow = async (
   });
 };
 
-/**
- * Answers a suggested team note: a yes (`agent:manage`: the note reaches
- * every later thread) saves it, a no drops the card. Nobody waited for it,
- * so nothing is woken. It is not a person stepping into the thread either:
- * `resolvedBy` and the acting user stay unset, because both lift the hold on
- * repository secrets of threads opened by outsiders (repoSecretScope.ts).
- */
-const answerSuggestion = async (
-  ctx: MutationCtx,
-  thread: Doc<"threads">,
-  activity: ApprovalRow,
-  suggestion: Extract<ApprovalPurpose, { kind: "remember" }>,
-  answer: { approve: boolean; userId: string }
-) => {
-  if (activity.state !== "suggested") {
-    throw threadError("conflict", "Someone already answered this.");
-  }
-  const { approve, userId } = answer;
-  if (approve) {
-    await requireApproverCapability(
-      ctx,
-      thread.organizationId,
-      userId,
-      "agent:manage"
-    );
-    await saveNote(ctx, {
-      organizationId: thread.organizationId,
-      text: suggestion.text,
-      repositoryId: suggestion.repositoryId,
-      sourceThreadId: thread._id,
-      approvalId: activity._id,
-      userId,
-    });
-  }
-  await ctx.db.patch("threadActivities", activity._id, {
-    state: approve ? "approved" : "denied",
-    resolvedAt: Date.now(),
-  });
-  if (approve) {
-    await postEvent(ctx, thread, {
-      actorId: userKey(userId),
-      kind: "status",
-      text: "saved a team note",
-    });
-  }
-};
-
 const requirePending = (activity: ApprovalRow) => {
   if (activity.state === "superseded") {
     throw threadError(
@@ -1416,9 +1368,6 @@ const requireApproval = async (
   if (input.always && !input.approve) {
     throw threadError("invalid", "Only an approval can be made permanent.");
   }
-  if (input.always && activity.purpose?.kind === "remember") {
-    throw threadError("forbidden", "A team note is saved once.");
-  }
   return activity;
 };
 
@@ -1439,16 +1388,6 @@ const answerApproval = async (
 ) => {
   const { always = false, approve, userId } = input;
   const activity = await requireApproval(ctx, organizationId, input);
-  if (activity.purpose?.kind === "remember") {
-    await answerSuggestion(
-      ctx,
-      await requireThread(ctx, activity.threadId, organizationId),
-      activity,
-      activity.purpose,
-      { approve, userId }
-    );
-    return;
-  }
   requirePending(activity);
   // [handoff tools] a workspace change runs as the approver, so only a
   // member holding the tool's capability may say yes (anyone may say no).

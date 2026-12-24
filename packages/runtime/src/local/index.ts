@@ -1,0 +1,185 @@
+/**
+ * The harness runtime on the user's computer (docs/desktop-local-design.md).
+ * Serves the same HTTP API as the Cloudflare Worker (`../worker.ts`) on
+ * 127.0.0.1, with Durable Objects, their storage and alarms, containers and
+ * R2 replaced by local stand-ins (`./platform`). Harness CLIs run as host
+ * processes in per-run sandbox directories. `/llm/*` is the LLM gateway that
+ * lets the orchestrator use the user's Claude / ChatGPT subscription.
+ */
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { installPolyfills } from "./platform/polyfills.ts";
+import { registerCloudflareShim } from "./plugin.ts";
+import { ensureClis, prepareTools } from "./tools.ts";
+
+export interface RuntimeOptions {
+  convexSiteUrl: string;
+  credKey: string;
+  dataDir: string;
+  /** Routes served before the runtime's own (the desktop host's pages). */
+  extraRoutes?: (request: Request) => Promise<Response | undefined>;
+  hostname?: string;
+  /** Replaces the LLM gateway (tests). */
+  llmGateway?: LlmGatewayHandler;
+  /** Extra log sink (the desktop host's log file); console otherwise. */
+  log?: (message: string) => void;
+  port: number;
+  serviceSecret: string;
+  /** Skip installing the pinned harness CLIs (tests). */
+  skipToolInstall?: boolean;
+}
+
+export interface LlmGatewayHandler {
+  handle: (request: Request) => Promise<Response | undefined>;
+}
+
+export interface RunningRuntime {
+  stop: () => Promise<void>;
+  url: string;
+}
+
+interface BunServer {
+  stop: (closeActiveConnections?: boolean) => void;
+}
+
+interface BunServe {
+  serve: (options: {
+    fetch: (request: Request) => Promise<Response> | Response;
+    hostname: string;
+    idleTimeout?: number;
+    port: number;
+  }) => BunServer;
+}
+
+/** Bun's max idle timeout (s): long-running harness requests stay open. */
+const IDLE_TIMEOUT_S = 255;
+
+const defaultLog = (message: string): void => {
+  console.log(`[runtime] ${message}`);
+};
+
+export const startRuntime = async (
+  options: RuntimeOptions
+): Promise<RunningRuntime> => {
+  const bun = (globalThis as { Bun?: BunServe }).Bun;
+  if (!bun) {
+    throw new Error("The local runtime needs Bun.");
+  }
+  registerCloudflareShim();
+  installPolyfills();
+  const log = options.log ?? defaultLog;
+  const hostname = options.hostname ?? "127.0.0.1";
+  const { dataDir } = options;
+  mkdirSync(join(dataDir, "logs"), { recursive: true });
+  const tools = prepareTools(dataDir);
+  const toolsReady = options.skipToolInstall
+    ? Promise.resolve()
+    : ensureClis(dataDir, log).catch((error: unknown) => {
+        log(`tools: ${String(error)}`);
+      });
+
+  const [classes, { LocalNamespace }, { FileBucket }] = await Promise.all([
+    import("../worker.ts"),
+    import("./platform/namespace.ts"),
+    import("./platform/file-bucket.ts"),
+  ]);
+  const worker = classes.default;
+
+  const container = {
+    sandboxesDir: join(dataDir, "sandboxes"),
+    pathBefore: tools.pathBefore,
+    pathAfter: tools.pathAfter,
+    ready: toolsReady,
+  };
+  const nsOptions = { dataDir, log };
+  const namespaces = {
+    LOGIN: new LocalNamespace("LoginSession", classes.LoginSession, {
+      ...nsOptions,
+      container,
+    }),
+    RUNNER: new LocalNamespace("TaskRunner", classes.TaskRunner, {
+      ...nsOptions,
+      container,
+    }),
+    REPO_PREP: new LocalNamespace("RepoPrep", classes.RepoPrep, {
+      ...nsOptions,
+      container,
+    }),
+    VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
+  };
+  const env = {
+    ...namespaces,
+    CONVEX_SITE_URL: options.convexSiteUrl,
+    CRED_KEY: options.credKey,
+    SERVICE_SECRET: options.serviceSecret,
+    REPO_SNAPSHOTS: new FileBucket(join(dataDir, "blobs", "repo-snapshots")),
+    CLAUDE_HOMES: new FileBucket(join(dataDir, "blobs", "claude-homes")),
+  };
+  for (const namespace of Object.values(namespaces)) {
+    namespace.bind(env);
+  }
+
+  const gateway =
+    options.llmGateway ??
+    (await import("./llm-gateway.ts")).createLlmGateway({
+      dataDir,
+      serviceSecret: options.serviceSecret,
+    });
+  const handler = worker as unknown as {
+    fetch: (request: Request, env: unknown) => Promise<Response>;
+  };
+  const server = bun.serve({
+    hostname,
+    port: options.port,
+    idleTimeout: IDLE_TIMEOUT_S,
+    fetch: async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/health") {
+        return Response.json({ ok: true });
+      }
+      const extra = await options.extraRoutes?.(request);
+      if (extra) {
+        return extra;
+      }
+      const fromGateway = await gateway.handle(request);
+      if (fromGateway) {
+        return fromGateway;
+      }
+      try {
+        return await handler.fetch(request, env);
+      } catch (error) {
+        log(`request failed: ${String(error)}`);
+        return Response.json(
+          {
+            ok: false,
+            error: { code: "internal", message: "Internal error." },
+          },
+          { status: 500 }
+        );
+      }
+    },
+  });
+
+  // Runs that were alive when the app last quit pick up where they left off.
+  let woken = 0;
+  for (const namespace of Object.values(namespaces)) {
+    woken += namespace.wakeScheduled();
+  }
+  const url = `http://${hostname}:${options.port}`;
+  log(`listening on ${url} (${woken} objects resumed)`);
+  appendFileSync(
+    join(dataDir, "logs", "runtime.log"),
+    `${new Date().toISOString()} started on ${url}\n`
+  );
+
+  return {
+    url,
+    stop: () => {
+      server.stop(true);
+      for (const namespace of Object.values(namespaces)) {
+        namespace.shutdown();
+      }
+      return Promise.resolve();
+    },
+  };
+};

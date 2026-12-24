@@ -1,0 +1,154 @@
+/**
+ * The Cloudflare `Container` API on the user's computer. A "container" is a
+ * sandbox directory; commands run as ordinary host processes. The paths the
+ * runtime hard-codes for its Linux image (`/home/agent`, `/home/claude`,
+ * `/home/codex`, `/tmp`) are rewritten into the sandbox in every argument,
+ * environment value and working directory, so the same shell scripts run
+ * unchanged. `destroy()` wipes the sandbox, like a container stop.
+ */
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { hostEnv, resolveCommand, toShellPath } from "./host-env.ts";
+import { pipeExec } from "./pipe-exec.ts";
+import { ptyExec } from "./pty-exec.ts";
+
+const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
+const PATH_PATTERN =
+  /(?<prefix>^|[\s"'=:(<>,;|&`[{])(?<root>\/home\/(?:agent|claude|codex)|\/tmp)(?=$|[/\s"'):;,|&`\]}])/gu;
+
+export interface HostContainerOptions {
+  /** Directories appended to PATH (fallback shims). */
+  pathAfter: string[];
+  /** Directories prepended to PATH (managed CLIs and shims). */
+  pathBefore: string[];
+  /** Resolves once the managed CLIs are installed (commands wait for it). */
+  ready?: Promise<void>;
+  root: string;
+}
+
+export type ExecHandle = ExecProcess & { done: Promise<number> };
+
+export class HostContainer {
+  readonly #options: HostContainerOptions;
+  readonly #live = new Set<ExecHandle>();
+  #running: boolean;
+  #stopped: (() => void) | undefined;
+
+  constructor(options: HostContainerOptions) {
+    this.#options = options;
+    this.#running = false;
+  }
+
+  get running(): boolean {
+    return this.#running;
+  }
+
+  get images(): Record<string, string> {
+    return this.#options.root ? { Harness: "host" } : {};
+  }
+
+  /** Host path of a container path (e.g. `/home/agent/work`). */
+  hostPath(containerPath: string): string {
+    return this.mapText(containerPath, false);
+  }
+
+  mapText(text: string, shell = true): string {
+    return text.replace(PATH_PATTERN, (...args) => {
+      const groups = args.at(-1) as { prefix: string; root: string };
+      const host = join(this.#options.root, groups.root);
+      return `${groups.prefix}${shell ? toShellPath(host) : host}`;
+    });
+  }
+
+  /** A fresh container: anything a previous run left behind is wiped. */
+  start(_options?: ContainerStartupOptions): void {
+    if (!this.#running) {
+      rmSync(this.#options.root, { recursive: true, force: true });
+    }
+    for (const dir of MAPPED_ROOTS) {
+      mkdirSync(join(this.#options.root, dir), { recursive: true });
+    }
+    this.#running = true;
+  }
+
+  monitor(): Promise<void> {
+    if (!this.#running) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const previous = this.#stopped;
+      this.#stopped = () => {
+        previous?.();
+        resolve();
+      };
+    });
+  }
+
+  /** Kills every live process (app shutdown); the sandbox stays. */
+  stopProcesses(): void {
+    for (const handle of this.#live) {
+      handle.kill();
+    }
+    this.#live.clear();
+  }
+
+  signal(signo: number): void {
+    for (const handle of this.#live) {
+      handle.kill(signo);
+    }
+  }
+
+  destroy(): Promise<void> {
+    this.stopProcesses();
+    this.#running = false;
+    rmSync(this.#options.root, { recursive: true, force: true });
+    const stopped = this.#stopped;
+    this.#stopped = undefined;
+    stopped?.();
+    return Promise.resolve();
+  }
+
+  async exec(
+    cmd: string[],
+    options: ContainerExecOptions = {}
+  ): Promise<ExecProcess> {
+    await this.#options.ready;
+    if (!this.#running) {
+      throw new Error("The container is not running.");
+    }
+    const env = hostEnv({
+      home: this.hostPath("/home/agent"),
+      tmp: this.hostPath("/tmp"),
+      pathBefore: this.#options.pathBefore,
+      pathAfter: this.#options.pathAfter,
+      extra: Object.fromEntries(
+        Object.entries(options.env ?? {}).map(([key, value]) => [
+          key,
+          this.mapText(value, false),
+        ])
+      ),
+    });
+    const [program, ...args] = cmd.map((part) => this.mapText(part));
+    if (!program) {
+      throw new Error("Empty command.");
+    }
+    const resolved = resolveCommand(program, env.PATH);
+    const cwd = options.cwd
+      ? this.hostPath(options.cwd)
+      : this.hostPath("/home/agent");
+    mkdirSync(cwd, { recursive: true });
+    const handle = options.pty
+      ? ptyExec(resolved, args, { cwd, env, options })
+      : pipeExec(resolved, args, { cwd, env, options });
+    this.#live.add(handle);
+    handle.done.finally(() => this.#live.delete(handle));
+    if (options.signal) {
+      const abort = () => handle.kill();
+      options.signal.addEventListener("abort", abort, { once: true });
+      if (options.signal.aborted) {
+        abort();
+      }
+    }
+    return handle;
+  }
+}

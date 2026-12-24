@@ -1,7 +1,9 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { action, env, internalMutation } from "./_generated/server";
+import { action, internalMutation } from "./_generated/server";
+import type { ModelEndpoint } from "./llmGateway";
+import { modelEndpoint, parseCompletion } from "./llmGateway";
 import type { MarkModel } from "./marks/generate";
 import { generateMark } from "./marks/generate";
 import { checkSchema } from "./marks/schema";
@@ -9,13 +11,9 @@ import type { StoredMarkSpec } from "./marks/stored";
 import { MARKS, markSpecValidator } from "./marks/stored";
 import type { MarkSpec } from "./marks/types";
 import { addMonthSpend } from "./orchestratorBudget";
-import {
-  supportsReasoningEffort,
-  toOpenRouterSlug,
-} from "./orchestratorModels";
+import { supportsReasoningEffort, toModelSlug } from "./orchestratorModels";
 import { requireMarkMaker } from "./teamAccess";
 import { activeOrchestrators, activeRoles, findLead } from "./teamModel";
-import { parseCompletion } from "./threadSummaries";
 
 // "Generate" in the avatar picker: the workspace's model draws a mark as a
 // JSON spec, the server checks it, asks for up to two repairs, and falls back
@@ -23,7 +21,6 @@ import { parseCompletion } from "./threadSummaries";
 // every rule. Nothing is stored here: the person accepts it and the agent's
 // own save writes (and checks) it again.
 
-const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 /** Includes reasoning tokens; a mark itself is under 1,000. */
 const MAX_TOKENS = 6000;
 /** All rounds together. Past this the composer answers. */
@@ -58,7 +55,7 @@ export const begin = internalMutation({
     }
     return {
       leadId: lead?._id ?? null,
-      modelId: toOpenRouterSlug(lead?.modelId),
+      modelId: toModelSlug(lead?.modelId),
       taken,
     };
   },
@@ -78,19 +75,18 @@ interface Meter {
   costUsd: number;
 }
 
-/** The workspace's model on OpenRouter; throws when it can't answer. */
-const openRouterModel = (
-  apiKey: string,
+/** The workspace's model; throws when it can't answer. */
+const workspaceModel = (
+  endpoint: ModelEndpoint,
   modelId: string,
   meter: Meter
 ): MarkModel => {
   const signal = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
-  const baseUrl = env.OPENROUTER_BASE_URL ?? OPENROUTER_BASE_URL;
   return async ({ messages, schema, system }) => {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    const response = await fetch(`${endpoint.baseURL}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${endpoint.apiKey}`,
         "Content-Type": "application/json",
         "X-Title": "Handoff",
       },
@@ -110,7 +106,7 @@ const openRouterModel = (
       signal,
     });
     if (!response.ok) {
-      throw new Error(`OpenRouter ${response.status}`);
+      throw new Error(`Model ${response.status}`);
     }
     const { costUsd, text } = parseCompletion(await response.json());
     meter.costUsd += costUsd;
@@ -146,7 +142,7 @@ export const generate = action({
   }),
   handler: async (ctx, { avoid, description, name, variant }) => {
     const begun: Begun = await ctx.runMutation(internal.agentMarks.begin, {});
-    const apiKey = env.OPENROUTER_API_KEY;
+    const endpoint = modelEndpoint();
     const meter: Meter = { costUsd: 0 };
     // From the client and quoted in the prompt: only well-formed, short ones.
     const earlier = avoid
@@ -163,7 +159,7 @@ export const generate = action({
         ],
         variant: Math.min(MAX_VARIANT, Math.max(0, Math.floor(variant) || 0)),
       },
-      apiKey ? openRouterModel(apiKey, begun.modelId, meter) : unreachable
+      endpoint ? workspaceModel(endpoint, begun.modelId, meter) : unreachable
     );
     if (begun.leadId && meter.costUsd > 0) {
       await ctx.runMutation(internal.agentMarks.recordCost, {
