@@ -121,7 +121,7 @@ const ToolRow = ({
   const name = (
     <span
       className={cn(
-        "min-w-0 truncate font-mono text-[12px] tracking-[-0.01em]",
+        "min-w-0 truncate font-mono text-[13px] tracking-[-0.01em]",
         enabled ? "text-foreground" : "text-fg-3"
       )}
     >

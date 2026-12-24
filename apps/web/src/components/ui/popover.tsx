@@ -29,7 +29,7 @@ function PopoverContent({
       <PopoverPrimitive.Content
         align={align}
         className={cn(
-          "z-50 max-h-[min(420px,70vh)] w-72 min-w-[200px] origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-160 ease-out-quint",
+          "z-50 max-h-[min(420px,70vh)] w-72 min-w-[220px] origin-(--radix-popover-content-transform-origin) overflow-y-auto rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-160 ease-out-quint",
           className
         )}
         data-slot="popover-content"

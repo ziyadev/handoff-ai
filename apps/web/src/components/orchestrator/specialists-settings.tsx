@@ -139,7 +139,7 @@ export const SpecialistsSettings = ({
         )}
         {readOnly ? null : (
           <Link
-            className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[34px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
+            className="border-divider text-fg-3 hover:bg-surface-2 hover:text-foreground focus-visible:bg-surface-2 flex h-[38px] w-full items-center gap-1.5 border-t px-3.5 text-sm transition-colors outline-none"
             search={{ new: true }}
             to="/settings/orchestrators"
           >

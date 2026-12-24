@@ -122,7 +122,7 @@ const LastUpdate = ({ thread }: { thread: ThreadListItem }) => {
           <>
             {sourceLabel[thread.source]}
             {thread.sourceRef ? (
-              <span className="font-mono text-[11px]"> {thread.sourceRef}</span>
+              <span className="font-mono text-[12px]"> {thread.sourceRef}</span>
             ) : null}
           </>
         )}
@@ -176,7 +176,7 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
               className="max-sm:mt-[3px]"
               status={listStatusGlyph[thread.status]}
             />
-            <span className="text-fg-3 shrink-0 font-mono text-[11px] max-sm:mt-[3px]">
+            <span className="text-fg-3 shrink-0 font-mono text-[12px] max-sm:mt-[3px]">
               {thread.key}
             </span>
             <span

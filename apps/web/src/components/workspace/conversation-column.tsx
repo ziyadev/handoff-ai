@@ -36,7 +36,7 @@ const PinnedTask = ({
     >
       <p className="text-fg-3 text-2xs mb-1 flex items-center gap-1.5 font-semibold tracking-[0.06em] uppercase">
         Task
-        <span className="text-fg-4 font-mono text-[11px] font-normal tracking-normal normal-case">
+        <span className="text-fg-4 font-mono text-[12px] font-normal tracking-normal normal-case">
           {threadKey}
         </span>
       </p>

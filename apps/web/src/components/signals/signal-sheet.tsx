@@ -191,7 +191,7 @@ const MatchedRule = ({ snapshot }: { snapshot: RuleSnapshot }) => (
       <ul className="mt-1.5 flex flex-wrap gap-1">
         {snapshot.match.all.map((clause, index) => (
           <li
-            className="bg-background rounded-pill text-fg-2 inline-flex h-5 items-center border px-1.5 font-mono text-[11px]"
+            className="bg-background rounded-pill text-fg-2 inline-flex h-5 items-center border px-1.5 font-mono text-[12px]"
             // biome-ignore lint/suspicious/noArrayIndexKey: a frozen snapshot
             key={index}
           >
@@ -502,7 +502,7 @@ const RelatedThread = ({
         to="/threads/$threadId"
       >
         <StatusIcon status={thread.status} />
-        <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+        <span className="text-fg-3 shrink-0 font-mono text-[12px]">
           {thread.key}
         </span>
         <span className="min-w-0 flex-1 truncate font-[450]">
@@ -542,7 +542,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
   const now = useNow();
   return (
     <>
-      <div className="flex h-[46px] shrink-0 items-center gap-2 border-b pr-2.5 pl-4">
+      <div className="flex h-(--topbar-h) shrink-0 items-center gap-2 border-b pr-2.5 pl-4">
         <SourceIcon kind={signal.source} size={20} />
         <span className="text-fg-2 min-w-0 truncate text-sm">
           {signal.sourceName || sourceLabel(signal.source)}
@@ -550,7 +550,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
         <span aria-hidden="true" className="text-fg-4 text-xs">
           /
         </span>
-        <span className="text-fg-3 min-w-0 truncate font-mono text-[11px]">
+        <span className="text-fg-3 min-w-0 truncate font-mono text-[12px]">
           {signal.externalId ?? signal.kind}
         </span>
         <SheetClose asChild>
@@ -575,7 +575,7 @@ const SignalBody = ({ signal }: { signal: SignalDetail }) => {
             `${sourceLabel(signal.source)} signal`}
         </SheetDescription>
 
-        <dl className="mt-4 grid grid-cols-[112px_minmax(0,1fr)] gap-y-0.5 text-sm">
+        <dl className="mt-4 grid grid-cols-[124px_minmax(0,1fr)] gap-y-0.5 text-sm">
           <Property icon={CheckmarkCircle02Icon} label="Status">
             <span className="flex flex-wrap items-baseline gap-x-2">
               <SignalStatusLabel status={signal.status} />

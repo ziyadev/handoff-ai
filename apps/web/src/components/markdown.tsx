@@ -341,7 +341,7 @@ const Table = ({
           {block.header.map((cell, column) => (
             <th
               className={cn(
-                "text-fg-2 border-divider h-[34px] border-b px-2.5 text-xs font-medium",
+                "text-fg-2 border-divider h-[38px] border-b px-2.5 text-xs font-medium",
                 ALIGN_CLASS[block.align[column] ?? "left"]
               )}
               // biome-ignore lint/suspicious/noArrayIndexKey: cells of a static string never reorder

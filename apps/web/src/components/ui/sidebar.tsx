@@ -28,9 +28,9 @@ import { useIsMobile } from "#/hooks/use-mobile.ts";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-const SIDEBAR_WIDTH = "252px";
-const SIDEBAR_WIDTH_MOBILE = "280px";
-const SIDEBAR_WIDTH_ICON = "52px";
+const SIDEBAR_WIDTH = "276px";
+const SIDEBAR_WIDTH_MOBILE = "300px";
+const SIDEBAR_WIDTH_ICON = "58px";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
 type SidebarContextProps = {

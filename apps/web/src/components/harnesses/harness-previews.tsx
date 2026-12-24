@@ -52,7 +52,9 @@ const Window = ({
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--red)_70%,transparent)]" />
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--amber)_70%,transparent)]" />
       <span className="size-[7px] rounded-full bg-[color-mix(in_srgb,var(--green)_70%,transparent)]" />
-      <span className="mx-auto font-mono text-[9.5px] opacity-60">{title}</span>
+      <span className="mx-auto font-mono text-[10.5px] opacity-60">
+        {title}
+      </span>
     </div>
     <div className="min-h-0 flex-1 p-3">{children}</div>
   </div>
@@ -71,7 +73,7 @@ const TerminalPreview = ({ harness }: { harness: HarnessDefinition }) => {
   const bin = cliName[harness.id] ?? "agent";
   return (
     <Window inverted title={`handoff-runner — ${bin}`}>
-      <div className="flex flex-col gap-[3px] font-mono text-[10.5px] leading-[1.5]">
+      <div className="flex flex-col gap-[3px] font-mono text-[11.5px] leading-[1.5]">
         <p>
           <span className="opacity-50">~/acme/web $</span> handoff run HND-42
           --harness {harness.id}
@@ -105,16 +107,16 @@ const ThreadPreview = ({ harness }: { harness: HarnessDefinition }) => (
     <div className="flex h-full gap-3">
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="text-fg-3 font-mono text-[9px]">HND-42</span>
-          <span className="text-amber inline-flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--st-progress)_12%,transparent)] px-1 text-[9px] font-medium">
+          <span className="text-fg-3 font-mono text-[10px]">HND-42</span>
+          <span className="text-amber inline-flex items-center gap-1 rounded-sm bg-[color-mix(in_srgb,var(--st-progress)_12%,transparent)] px-1 text-[10px] font-medium">
             <Icon className="size-2.5" icon={CircleDotIcon} />
             Running
           </span>
         </div>
-        <p className="text-[12px] leading-tight font-semibold">
+        <p className="text-[13px] leading-tight font-semibold">
           Fix flaky checkout test
         </p>
-        <div className="flex flex-col gap-1.5 text-[10px]">
+        <div className="flex flex-col gap-1.5 text-[11px]">
           {[
             "Read the thread and 3 linked files",
             "Found a race in cart total recalculation",
@@ -128,12 +130,12 @@ const ThreadPreview = ({ harness }: { harness: HarnessDefinition }) => (
             </div>
           ))}
         </div>
-        <div className="bg-sunken text-fg-3 mt-auto rounded-md border p-1.5 font-mono text-[9px] leading-[1.5]">
+        <div className="bg-sunken text-fg-3 mt-auto rounded-md border p-1.5 font-mono text-[10px] leading-[1.5]">
           <p>$ bun test checkout</p>
           <p className="text-green">14 pass</p>
         </div>
       </div>
-      <div className="border-divider hidden w-[34%] shrink-0 flex-col gap-1.5 border-l pl-3 text-[9.5px] min-[420px]:flex">
+      <div className="border-divider hidden w-[34%] shrink-0 flex-col gap-1.5 border-l pl-3 text-[10.5px] min-[420px]:flex">
         {[
           ["Harness", harness.name],
           ["Model", harness.models[0]?.name ?? "Default"],
@@ -173,12 +175,12 @@ const diffMark = { ctx: " ", add: "+", del: "−" } as const;
 const DiffPreview = () => (
   <Window title="src/checkout/cart.ts">
     <div className="flex h-full flex-col">
-      <div className="text-fg-3 mb-1.5 flex items-center gap-2 text-[9.5px]">
+      <div className="text-fg-3 mb-1.5 flex items-center gap-2 text-[10.5px]">
         <span className="font-mono">cart.ts</span>
         <span className="text-green">+4</span>
         <span className="text-red">−2</span>
       </div>
-      <div className="overflow-hidden rounded-md border font-mono text-[10px] leading-[1.65]">
+      <div className="overflow-hidden rounded-md border font-mono text-[11px] leading-[1.65]">
         {diffLines.map(([kind, text], index) => (
           <div
             className={cn("flex gap-2 px-1.5", diffTone[kind])}
@@ -201,21 +203,21 @@ const PullRequestPreview = ({ harness }: { harness: HarnessDefinition }) => (
   <Window title="github.com / acme/web / pull/318">
     <div className="flex h-full flex-col gap-2">
       <div className="flex items-center gap-1.5">
-        <span className="text-green inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 py-px text-[9px] font-medium">
+        <span className="text-green inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--green)_12%,transparent)] px-1.5 py-px text-[10px] font-medium">
           <Icon className="size-2.5" icon={GitPullRequestIcon} />
           Open
         </span>
-        <span className="text-fg-3 text-[9.5px]">#318</span>
+        <span className="text-fg-3 text-[10.5px]">#318</span>
       </div>
-      <p className="text-[12px] leading-tight font-semibold">
+      <p className="text-[13px] leading-tight font-semibold">
         Fix race in cart total recalculation
       </p>
-      <p className="text-fg-3 flex items-center gap-1 text-[9.5px]">
+      <p className="text-fg-3 flex items-center gap-1 text-[10.5px]">
         <Icon className="size-2.5" icon={GitBranchIcon} />
         <span className="font-mono">fix/cart-race</span> → main · by{" "}
         {harness.name} via Handoff
       </p>
-      <div className="mt-1 flex flex-col overflow-hidden rounded-md border text-[10px]">
+      <div className="mt-1 flex flex-col overflow-hidden rounded-md border text-[11px]">
         {["Typecheck", "Unit tests", "E2E (checkout)", "Lint"].map((check) => (
           <div
             className="border-divider flex items-center gap-1.5 border-t px-2 py-1 first:border-t-0"
@@ -227,7 +229,7 @@ const PullRequestPreview = ({ harness }: { harness: HarnessDefinition }) => (
           </div>
         ))}
       </div>
-      <p className="text-fg-2 mt-auto text-[10px]">
+      <p className="text-fg-2 mt-auto text-[11px]">
         All checks passed · Ready for review
       </p>
     </div>

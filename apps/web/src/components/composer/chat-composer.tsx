@@ -106,7 +106,7 @@ interface KeyHintProps {
 }
 
 // Small key pills (smaller than the 18px default) so "⇧ ↵" never runs together.
-const KEY = "h-4 min-w-4 px-1 text-[10px] border-b";
+const KEY = "h-4 min-w-4 px-1 text-[11px] border-b";
 
 /** Faint "↵ send · ⇧ ↵ new line" reminder; hidden on phones (the send tooltip has it). */
 export const ComposerKeyHint = ({ action, className }: KeyHintProps) => (

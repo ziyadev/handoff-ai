@@ -9,7 +9,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 // Recipes from DESIGN.md 5.12 (popover content, items, separators, labels).
 
 const contentClass =
-  "z-50 max-h-[min(420px,70vh)] min-w-[200px] max-w-[320px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-160 ease-out-quint";
+  "z-50 max-h-[min(420px,70vh)] min-w-[220px] max-w-[360px] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 duration-160 ease-out-quint";
 
 const itemClass =
   "relative flex min-h-7.5 cursor-default select-none items-center gap-[9px] rounded-md px-2 text-base text-foreground outline-hidden data-[highlighted]:bg-surface-2 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 data-[inset]:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-fg-2";

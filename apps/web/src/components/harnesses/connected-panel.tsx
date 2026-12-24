@@ -132,7 +132,7 @@ const TestResult = ({ result }: { result: ConnectionTestResult }) => {
           Passed{duration ? ` in ${duration}` : ""}
         </span>
         {result.reply ? (
-          <span className="text-fg-3 truncate font-mono text-[11px]">
+          <span className="text-fg-3 truncate font-mono text-[12px]">
             {result.reply}
           </span>
         ) : null}
@@ -325,7 +325,7 @@ export const ConnectedPanel = ({
         />
         <HealthPill health={connection.health} />
       </div>
-      <dl className="border-divider grid grid-cols-[132px_minmax(0,1fr)] gap-y-0.5 border-t px-3.5 py-2.5 text-sm max-sm:grid-cols-[112px_minmax(0,1fr)]">
+      <dl className="border-divider grid grid-cols-[144px_minmax(0,1fr)] gap-y-0.5 border-t px-3.5 py-2.5 text-sm max-sm:grid-cols-[124px_minmax(0,1fr)]">
         <dt className="text-fg-2 flex h-7.5 items-center">Used by</dt>
         <dd className="flex h-7.5 items-center">Every run in this workspace</dd>
         <dt className="text-fg-2 flex h-7.5 items-center">Signed in with</dt>

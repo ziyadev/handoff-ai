@@ -117,7 +117,7 @@ const AccountRow = ({
       ? "All repositories"
       : "Selected repositories";
   return (
-    <li className="border-divider flex min-h-[52px] flex-wrap items-center gap-x-2.5 gap-y-2 border-t px-3.5 py-2 first:border-t-0">
+    <li className="border-divider flex min-h-[58px] flex-wrap items-center gap-x-2.5 gap-y-2 border-t px-3.5 py-2 first:border-t-0">
       <AccountAvatar
         avatarUrl={installation.accountAvatarUrl}
         isOrg={isOrg}
@@ -197,8 +197,8 @@ export const GithubAccounts = ({
 export const GithubAccountsSkeleton = () => (
   <section className="mt-8">
     <Skeleton className="rounded-pill mb-2.5 h-3 w-28" />
-    <div className="bg-card flex min-h-[52px] items-center gap-2.5 rounded-xl border px-3.5">
-      <Skeleton className="size-[26px] rounded-md" />
+    <div className="bg-card flex min-h-[58px] items-center gap-2.5 rounded-xl border px-3.5">
+      <Skeleton className="size-[28px] rounded-md" />
       <div className="flex flex-col gap-1.5">
         <Skeleton className="rounded-pill h-3.5 w-28" />
         <Skeleton className="rounded-pill h-3 w-44" />

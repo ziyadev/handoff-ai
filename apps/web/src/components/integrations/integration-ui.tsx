@@ -132,7 +132,7 @@ export const AccessTag = ({
   const tag = (
     <span
       className={cn(
-        "inline-flex h-4 shrink-0 items-center rounded-[4px] px-1 text-[10px] font-semibold tracking-[0.04em] uppercase",
+        "inline-flex h-4 shrink-0 items-center rounded-[4px] px-1 text-[11px] font-semibold tracking-[0.04em] uppercase",
         readOnly
           ? "text-fg-3 bg-surface-3"
           : "text-amber bg-[color-mix(in_srgb,var(--amber)_12%,transparent)]",

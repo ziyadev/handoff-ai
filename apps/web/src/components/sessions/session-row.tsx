@@ -33,7 +33,7 @@ import { useNow } from "#/lib/signals.ts";
 
 /** Wide-table columns (container ≥ 3xl): avatar · agent/thread · state · harness/branch · cost · menu. */
 export const SESSION_COLUMNS =
-  "@3xl:grid-cols-[26px_minmax(0,1fr)_150px_minmax(150px,190px)_64px_26px] @3xl:gap-x-4";
+  "@3xl:grid-cols-[28px_minmax(0,1fr)_150px_minmax(150px,190px)_64px_28px] @3xl:gap-x-4";
 
 const RowMenu = ({
   onOpen,
@@ -69,7 +69,7 @@ const RowMenu = ({
         <Link params={{ threadId: session.thread.id }} to="/threads/$threadId">
           <Icon icon={MessageMultiple01Icon} />
           Open thread
-          <span className="text-fg-3 ml-auto font-mono text-[11px]">
+          <span className="text-fg-3 ml-auto font-mono text-[12px]">
             {session.thread.key}
           </span>
         </Link>
@@ -112,7 +112,7 @@ export const SessionRow = ({
   return (
     <li
       className={cn(
-        "hover:bg-surface-2 border-divider relative grid grid-cols-[26px_minmax(0,1fr)_auto_26px] items-start gap-x-3 gap-y-1.5 border-b px-3.5 py-2.5 transition-colors last:border-b-0 hover:[--pip-ring:var(--surface-2)] max-sm:px-3 @3xl:items-center",
+        "hover:bg-surface-2 border-divider relative grid grid-cols-[28px_minmax(0,1fr)_auto_28px] items-start gap-x-3 gap-y-1.5 border-b px-3.5 py-2.5 transition-colors last:border-b-0 hover:[--pip-ring:var(--surface-2)] max-sm:px-3 @3xl:items-center",
         SESSION_COLUMNS,
         selected &&
           "bg-surface-2 shadow-[inset_2px_0_0_var(--brand)] [--pip-ring:var(--surface-2)]"
@@ -147,7 +147,7 @@ export const SessionRow = ({
           params={{ threadId: thread.id }}
           to="/threads/$threadId"
         >
-          <span className="text-fg-3 shrink-0 font-mono text-[11px]">
+          <span className="text-fg-3 shrink-0 font-mono text-[12px]">
             {thread.key}
           </span>
           <span className="truncate underline-offset-3 hover:underline">
@@ -186,7 +186,7 @@ export const SessionRow = ({
         </p>
         <p className="truncate">
           {session.branch ? (
-            <span className="font-mono text-[11px]">{session.branch}</span>
+            <span className="font-mono text-[12px]">{session.branch}</span>
           ) : (
             "No branch yet"
           )}

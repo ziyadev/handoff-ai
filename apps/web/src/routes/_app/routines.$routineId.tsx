@@ -80,7 +80,7 @@ export const Route = createFileRoute("/_app/routines/$routineId")({
 
 /** DESIGN.md 4.1 `.page`. */
 const DetailPage = ({ children }: { children: ReactNode }) => (
-  <div className="animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 mx-auto max-w-[1160px] px-6 pt-7 pb-18">
+  <div className="animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 mx-auto max-w-[1240px] px-6 pt-7 pb-18">
     {children}
   </div>
 );
@@ -113,7 +113,7 @@ const DetailsCard = ({ routine }: { routine: RoutineRow }) => {
         <CardTitle>Details</CardTitle>
       </CardHeader>
       <CardContent>
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
+        <dl className="grid grid-cols-[124px_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-sm">
           <Property label="Owner">
             <span className="flex flex-col items-start gap-1.5">
               <span>

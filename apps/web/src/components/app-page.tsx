@@ -22,7 +22,7 @@ export const AppPage = ({
   <div
     className={cn(
       "animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 mx-auto px-6 pt-7 pb-18",
-      wide ? "max-w-none" : "max-w-[1160px]"
+      wide ? "max-w-none" : "max-w-[1240px]"
     )}
   >
     <div className="mb-5 flex flex-wrap items-start gap-3">

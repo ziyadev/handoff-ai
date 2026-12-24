@@ -280,7 +280,7 @@ const ReviewBlock = ({
                 key={`${comment.path}:${comment.line}:${comment.body}`}
               >
                 <WorkspaceFileLink
-                  className="text-fg-3 font-mono text-[11px]"
+                  className="text-fg-3 font-mono text-[12px]"
                   line={String(comment.line)}
                   path={comment.path}
                   sessionId={sessionId}

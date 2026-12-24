@@ -34,7 +34,7 @@ interface EditSheetProps {
 }
 
 /**
- * Right-side edit drawer (DESIGN.md 5.16): 46px breadcrumb bar, scrolling
+ * Right-side edit drawer (DESIGN.md 5.16): 52px breadcrumb bar, scrolling
  * body and a footer with Cancel / Save. Full-screen below 640px.
  */
 export const EditSheet = ({
@@ -67,7 +67,7 @@ export const EditSheet = ({
         overlayClassName="bg-transparent"
         showCloseButton={false}
       >
-        <div className="flex h-[46px] shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
+        <div className="flex h-(--topbar-h) shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
           <nav
             aria-label="Breadcrumb"
             className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"

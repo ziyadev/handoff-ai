@@ -84,7 +84,7 @@ export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
         <PlanProgress done={card.planDone} total={card.planTotal} />
       ) : null}
       <span className="text-fg-3 flex min-w-0 items-center gap-2.5 text-xs">
-        <span className="font-mono text-[11px]">{card.key}</span>
+        <span className="font-mono text-[12px]">{card.key}</span>
         <PriorityIcon priority={card.priority} />
         {card.scheduledStartAt === undefined ? null : (
           <ScheduledStartBadge

@@ -28,7 +28,7 @@ function ContextMenuContent({
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         className={cn(
-          "z-50 min-w-[180px] origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 duration-160 ease-out-quint",
+          "z-50 min-w-[200px] origin-(--radix-context-menu-content-transform-origin) overflow-hidden rounded-xl border-0 bg-popover p-1 text-base text-popover-foreground shadow-pop outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 duration-160 ease-out-quint",
           className
         )}
         data-slot="context-menu-content"

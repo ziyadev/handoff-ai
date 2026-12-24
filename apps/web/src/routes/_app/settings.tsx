@@ -11,7 +11,7 @@ export const Route = createFileRoute("/_app/settings")({
 
 function SettingsLayout() {
   return (
-    <div className="max-nav:grid-cols-[minmax(0,1fr)] max-nav:grid-rows-[auto_minmax(0,1fr)] grid h-full grid-cols-[220px_minmax(0,1fr)]">
+    <div className="max-nav:grid-cols-[minmax(0,1fr)] max-nav:grid-rows-[auto_minmax(0,1fr)] grid h-full grid-cols-[240px_minmax(0,1fr)]">
       <SettingsNav />
       <div className="min-w-0 overflow-y-auto">
         <Outlet />

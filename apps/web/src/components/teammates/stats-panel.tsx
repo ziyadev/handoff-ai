@@ -114,7 +114,7 @@ const KpiCell = ({ kpi }: { kpi: Kpi }) => {
         />
         {kpi.label}
       </dt>
-      <dd className="text-[22px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">
+      <dd className="text-[24px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">
         {kpi.value}
       </dd>
       <dd className="text-fg-3 truncate text-xs">{kpi.hint}</dd>
@@ -211,13 +211,13 @@ const StatsMessage = ({ isError }: { isError: boolean }) => (
     {isError ? (
       <Icon
         aria-hidden="true"
-        className="text-red size-[22px]"
+        className="text-red size-[24px]"
         icon={AlertCircleIcon}
       />
     ) : (
       <Icon
         aria-hidden="true"
-        className="text-fg-4 size-[22px]"
+        className="text-fg-4 size-[24px]"
         icon={Analytics01Icon}
       />
     )}

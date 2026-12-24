@@ -71,13 +71,13 @@ const Allowed = ({ allowed }: { allowed: boolean }) =>
   allowed ? (
     <Icon
       aria-label="Allowed"
-      className="text-green inline size-[15px]"
+      className="text-green inline size-[16px]"
       icon={Tick02Icon}
     />
   ) : (
     <Icon
       aria-label="Not allowed"
-      className="text-fg-4 inline size-[15px]"
+      className="text-fg-4 inline size-[16px]"
       icon={MinusSignIcon}
     />
   );

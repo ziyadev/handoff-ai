@@ -362,7 +362,7 @@ export const ConditionChips = ({ match }: { match: RuleMatch | undefined }) => {
         const text = clauseText(clause);
         return (
           <li
-            className="bg-background rounded-pill text-fg-2 inline-flex h-5 items-center border px-1.5 font-mono text-[11px]"
+            className="bg-background rounded-pill text-fg-2 inline-flex h-5 items-center border px-1.5 font-mono text-[12px]"
             key={text}
           >
             {text}

@@ -190,7 +190,7 @@ const TeamsSkeleton = () => (
       // biome-ignore lint/suspicious/noArrayIndexKey: static placeholders
       <div className="mb-7" key={group}>
         <div className="mb-2.5 flex h-7 items-center gap-2">
-          <Skeleton className="size-[18px] rounded-md" />
+          <Skeleton className="size-[20px] rounded-md" />
           <Skeleton className="rounded-pill h-3.5 w-32" />
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">

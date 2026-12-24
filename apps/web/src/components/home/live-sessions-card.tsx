@@ -53,7 +53,7 @@ const useSecondTick = (): number => {
 const SessionClock = ({ startedAt }: { startedAt: number }) => {
   const now = useSecondTick();
   return (
-    <span className="text-fg-3 font-mono text-[11px]">
+    <span className="text-fg-3 font-mono text-[12px]">
       {clockFrom(now - startedAt)}
     </span>
   );
@@ -62,7 +62,7 @@ const SessionClock = ({ startedAt }: { startedAt: number }) => {
 const SessionRow = ({ session }: { session: LiveSession }) => (
   <li>
     <Link
-      className="border-divider hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-[52px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors outline-none"
+      className="border-divider hover:bg-surface-2 focus-visible:bg-surface-2 flex min-h-[58px] items-center gap-2.5 border-t px-3.5 py-2 transition-colors outline-none"
       params={{ sessionId: session.id }}
       to="/sessions/$sessionId"
     >

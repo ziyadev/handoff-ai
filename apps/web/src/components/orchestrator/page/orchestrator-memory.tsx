@@ -96,7 +96,7 @@ const RowMeta = ({ entry, now }: { entry: MemoryEntry; now: number }) => (
   <div className="text-fg-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
     <span>{AUTHOR_LABEL[entry.author]}</span>
     {entry.sourceThreadKey ? (
-      <span className="font-mono text-[11px]">{entry.sourceThreadKey}</span>
+      <span className="font-mono text-[12px]">{entry.sourceThreadKey}</span>
     ) : null}
     <span>{entry.orchestratorSlug ? "Only this orchestrator" : "Shared"}</span>
     {entry.kind === "skill" ? (
@@ -226,7 +226,7 @@ const MemoryRow = ({ canManage, entry, now, onEdit }: RowProps) => {
             ) : null}
             <span className="truncate text-base font-[450]">{entry.title}</span>
             {isSkill ? (
-              <span className="text-fg-3 hidden font-mono text-[11px] sm:inline">
+              <span className="text-fg-3 hidden font-mono text-[12px] sm:inline">
                 {entry.key}
               </span>
             ) : null}
@@ -411,7 +411,7 @@ const ReflectionItem = ({
         <span className="text-fg-2">{source}</span>
         {reflection.threadKey ? (
           <Link
-            className="text-fg-3 font-mono text-[11px] hover:underline"
+            className="text-fg-3 font-mono text-[12px] hover:underline"
             params={{ threadId: threadParam(reflection.threadKey) }}
             to="/threads/$threadId"
           >

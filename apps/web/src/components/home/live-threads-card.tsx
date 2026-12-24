@@ -74,7 +74,7 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
           {thread.repo ? (
             <span className="flex min-w-0 items-center gap-1">
               <RepoKindIcon size={12} />
-              <span className="truncate font-mono text-[11px]">
+              <span className="truncate font-mono text-[12px]">
                 {thread.repo}
               </span>
             </span>

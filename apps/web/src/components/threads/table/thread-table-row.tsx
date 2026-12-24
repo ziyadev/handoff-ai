@@ -113,7 +113,7 @@ const SnippetText = ({
       <>
         {sourceLabel[thread.source]}
         {thread.sourceRef ? (
-          <span className="font-mono text-[11px]"> {thread.sourceRef}</span>
+          <span className="font-mono text-[12px]"> {thread.sourceRef}</span>
         ) : null}
       </>
     );
@@ -154,7 +154,7 @@ const ThreadCell = ({
         className="max-sm:mt-[3px] @xl:hidden"
         status={listStatusGlyph[thread.status]}
       />
-      <span className="text-fg-3 shrink-0 font-mono text-[11px] tabular-nums max-sm:mt-[3px]">
+      <span className="text-fg-3 shrink-0 font-mono text-[12px] tabular-nums max-sm:mt-[3px]">
         {thread.key}
       </span>
       <span

@@ -93,7 +93,7 @@ export const AccountAvatar = ({
     {avatarUrl ? <AvatarImage alt="" src={avatarUrl} /> : null}
     <AvatarFallback
       className={cn(
-        "bg-surface-3 text-fg-2 text-[10px] font-semibold uppercase",
+        "bg-surface-3 text-fg-2 text-[11px] font-semibold uppercase",
         isOrg ? "rounded-md" : "rounded-full"
       )}
     >

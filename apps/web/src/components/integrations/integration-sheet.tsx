@@ -177,7 +177,7 @@ const Metadata = ({
       </span>
     </MetaRow>
     <MetaRow label="Server URL">
-      <code className="bg-sunken text-fg-2 block rounded-md border px-1.5 py-1 font-mono text-[11px] leading-snug break-all">
+      <code className="bg-sunken text-fg-2 block rounded-md border px-1.5 py-1 font-mono text-[12px] leading-snug break-all">
         {integration.serverUrl}
       </code>
     </MetaRow>
@@ -387,7 +387,7 @@ const SheetBody = ({
 
   return (
     <>
-      <div className="flex h-[46px] shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
+      <div className="flex h-(--topbar-h) shrink-0 items-center gap-1 border-b pr-2.5 pl-4">
         <nav
           aria-label="Breadcrumb"
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"
