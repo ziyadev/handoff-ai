@@ -180,14 +180,15 @@ jobs:
           # latest.json is written once, by the publish job, from all platforms.
           includeUpdaterJson: false
 
-      # A release whose shortcuts keep an old logo is not published.
+      # Updates 0.1.7, the last version with the old logo. A release whose
+      # shortcuts keep that logo is not published.
       - name: Check the installed shortcuts
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern Handoff-Windows-x64-setup.exe --dir $env:RUNNER_TEMP/old
+          gh release download desktop-v0.1.7 --repo $env:GITHUB_REPOSITORY --pattern Handoff-Windows-x64-setup.exe --dir $env:RUNNER_TEMP/old
           $new = Get-ChildItem "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
           apps/desktop/scripts/check-windows-shortcuts.ps1 -Installer $new.FullName -Old "$env:RUNNER_TEMP/old/Handoff-Windows-x64-setup.exe" -Out "$env:RUNNER_TEMP/shortcuts"
 
