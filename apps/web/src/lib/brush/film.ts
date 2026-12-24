@@ -76,6 +76,16 @@ export class Film {
     return this.scene.state;
   }
 
+  /** When the state was gone to. */
+  get start(): number {
+    return this.scene.start;
+  }
+
+  /** Whether another state came before this one. */
+  get hasPassage(): boolean {
+    return this.scene.passage !== null;
+  }
+
   /** Whether the state is still being turned into. */
   isPassing(seconds: number): boolean {
     return this.scene.passage !== null && seconds - this.scene.start < PASS;
@@ -101,9 +111,9 @@ export class Film {
 
   at(seconds: number): Drawing {
     const { passage: passing, start, state } = this.scene;
-    const frame = frameOf(seconds - start) / FPS;
+    const frame = frameOf(Math.max(0, seconds - start)) / FPS;
     if (!passing || frame >= PASS) {
-      return hold(this.agent, state, this.heldFor(seconds));
+      return hold(this.agent, state, Math.max(0, this.heldFor(seconds)));
     }
     return {
       ...passing((frame + 1 / FPS) / (PASS + 1 / FPS)),

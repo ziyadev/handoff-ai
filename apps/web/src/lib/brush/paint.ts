@@ -37,3 +37,47 @@ export const paint = (drawing: Drawing, isSmall = false): Paint => {
     patch: drawing.s.map(patchOf).join(""),
   };
 };
+
+/** A paint sorted the way the svg of a mark stacks it (agent-mark.tsx). */
+export interface Layers {
+  cut: string;
+  gap: number;
+  over: string;
+  overFill: string;
+  overPatch: string;
+  /** The upper colour again: with a stroke, it bares the lower one around it. */
+  rim: string;
+  under: string;
+  underFill: string;
+  underPatch: string;
+}
+
+const INK = "var(--agent-ink)";
+const DAB = "var(--agent-dab)";
+
+export const layersOf = (drawn: Paint): Layers => {
+  const { cut, dab, gap, ink, isInkOnTop, patch } = drawn;
+  return isInkOnTop
+    ? {
+        cut,
+        gap,
+        over: ink,
+        overFill: INK,
+        overPatch: patch,
+        rim: ink,
+        under: dab,
+        underFill: DAB,
+        underPatch: "",
+      }
+    : {
+        cut,
+        gap,
+        over: dab,
+        overFill: DAB,
+        overPatch: "",
+        rim: dab,
+        under: ink,
+        underFill: INK,
+        underPatch: patch,
+      };
+};

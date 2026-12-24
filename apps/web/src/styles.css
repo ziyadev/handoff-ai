@@ -2,6 +2,7 @@
    Theme colour blocks are generated from OKLCH (see DESIGN.md "Themes"). */
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./components/avatars/agent-mark.css";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
