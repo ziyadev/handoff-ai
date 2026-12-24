@@ -175,6 +175,58 @@
       outline: 2px solid var(--brand);
       outline-offset: 1px;
     }
+    /* Windows and Linux: the window has no native title bar
+       (src-tauri/src/lib.rs), so the page draws one: a strip that moves the
+       window, with Windows 11 caption buttons. macOS keeps its traffic lights
+       over the strip. */
+    .titlebar {
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 1;
+      display: flex;
+      justify-content: flex-end;
+      height: 40px;
+    }
+    .titlebar .controls {
+      display: flex;
+    }
+    html.mac .titlebar .controls {
+      display: none;
+    }
+    .titlebar button {
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 100%;
+      padding: 0;
+      color: var(--foreground);
+      cursor: default;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      transition: background-color 120ms linear;
+    }
+    .titlebar button:hover {
+      background: color-mix(in oklab, var(--foreground) 6%, transparent);
+    }
+    .titlebar button:active {
+      background: color-mix(in oklab, var(--foreground) 4%, transparent);
+    }
+    .titlebar button.close:hover {
+      color: #fff;
+      background: #c42b1c;
+    }
+    .titlebar button.close:active {
+      color: rgb(255 255 255 / 0.8);
+      background: rgb(196 43 28 / 0.9);
+    }
+    .titlebar .restore,
+    html.maximized .titlebar .maximize {
+      display: none;
+    }
+    html.maximized .titlebar .restore {
+      display: block;
+    }
     @media (prefers-reduced-motion: reduce) {
       main,
       .track span {
@@ -184,6 +236,80 @@
     </style>
   </head>
   <body>
+    <div class="titlebar" data-tauri-drag-region>
+      <div class="controls">
+        <button
+          aria-label="Minimize"
+          data-action="minimize"
+          tabindex="-1"
+          title="Minimize"
+          type="button"
+        >
+          <svg aria-hidden="true" height="10" viewBox="0 0 10 10" width="10">
+            <path d="M0 5.5h10" stroke="currentColor" />
+          </svg>
+        </button>
+        <button
+          aria-label="Maximize"
+          data-action="toggle_maximize"
+          tabindex="-1"
+          title="Maximize"
+          type="button"
+        >
+          <svg
+            aria-hidden="true"
+            class="maximize"
+            height="10"
+            viewBox="0 0 10 10"
+            width="10"
+          >
+            <rect
+              fill="none"
+              height="9"
+              rx="1"
+              stroke="currentColor"
+              width="9"
+              x="0.5"
+              y="0.5"
+            />
+          </svg>
+          <svg
+            aria-hidden="true"
+            class="restore"
+            height="10"
+            viewBox="0 0 10 10"
+            width="10"
+          >
+            <rect
+              fill="none"
+              height="7"
+              rx="1"
+              stroke="currentColor"
+              width="7"
+              x="0.5"
+              y="2.5"
+            />
+            <path
+              d="M2.5 2.5v-.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-.5"
+              fill="none"
+              stroke="currentColor"
+            />
+          </svg>
+        </button>
+        <button
+          aria-label="Close"
+          class="close"
+          data-action="close"
+          tabindex="-1"
+          title="Close"
+          type="button"
+        >
+          <svg aria-hidden="true" height="10" viewBox="0 0 10 10" width="10">
+            <path d="M.5.5l9 9m0-9l-9 9" stroke="currentColor" />
+          </svg>
+        </button>
+      </div>
+    </div>
     <main>
       <!-- Paths from apps/web/src/components/brand/logo.tsx. -->
       <svg
@@ -240,6 +366,33 @@
     document.querySelector("#logs").addEventListener("click", () => {
       invoke("open_logs");
     });
+
+    // The title bar's buttons (Windows and Linux; macOS has traffic lights).
+    if (/Mac/u.test(navigator.userAgent)) {
+      document.documentElement.classList.add("mac");
+    }
+    const appWindow = window.__TAURI__?.window.getCurrentWindow();
+    const syncMaximized = async () => {
+      const maximized = (await appWindow?.isMaximized()) === true;
+      document.documentElement.classList.toggle("maximized", maximized);
+      const button = document.querySelector("[data-action=toggle_maximize]");
+      button.title = maximized ? "Restore Down" : "Maximize";
+      button.ariaLabel = maximized ? "Restore" : "Maximize";
+    };
+    for (const button of document.querySelectorAll(".titlebar button")) {
+      button.addEventListener("click", () => {
+        const { action } = button.dataset;
+        if (action === "minimize") {
+          appWindow?.minimize();
+        } else if (action === "toggle_maximize") {
+          appWindow?.toggleMaximize();
+        } else {
+          appWindow?.close();
+        }
+      });
+    }
+    window.addEventListener("resize", syncMaximized);
+    syncMaximized();
 
     // Updates sent before this page loaded (or after the app crashed and
     // came back here) are picked up from the shell.

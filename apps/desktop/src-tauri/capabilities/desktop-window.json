@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-window",
-  "description": "The web app on 127.0.0.1:14000 may move the main window by its title bar (data-tauri-drag-region), maximize it on a double click there, and set its zoom level (Ctrl/Cmd +/-/0, kept between launches). Nothing else.",
+  "description": "The web app on 127.0.0.1:14000 may move the main window by its title bar (data-tauri-drag-region), maximize it on a double click there, minimize, maximize, restore or close it from its own window buttons (Windows and Linux have no native title bar), and set its zoom level (Ctrl/Cmd +/-/0, kept between launches). Nothing else.",
   "windows": ["main"],
   "remote": {
     "urls": ["http://127.0.0.1:14000/*"]
@@ -9,6 +9,10 @@
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
     "core:webview:allow-set-webview-zoom"
   ]
 }
