@@ -85,8 +85,14 @@ writeFileSync(
 );
 const stub = join(import.meta.dir, "stub-claude.mjs");
 if (IS_WINDOWS) {
-  copyFileSync(stub, join(bin, "claude.mjs"));
-  writeFileSync(join(bin, "claude.cmd"), '@node "%~dp0claude.mjs" %*\r\n');
+  // Like the real install: a native claude.exe, not a .cmd wrapper.
+  execFileSync(process.execPath, [
+    "build",
+    "--compile",
+    stub,
+    "--outfile",
+    join(bin, "claude.exe"),
+  ]);
 } else {
   copyFileSync(stub, join(bin, "claude"));
   chmodSync(join(bin, "claude"), 0o755);
@@ -234,6 +240,13 @@ try {
   process.stdout.write(`model calls: ${llm.calls.join(", ")}\n`);
   writeFileSync(join(OUT, "host.log"), hostLog.join(""));
   process.stdout.write(`host log: ${join(OUT, "host.log")}\n`);
+  try {
+    process.stdout.write(
+      `stub claude log:\n${readFileSync(join(bin, "stub-claude.log"), "utf8")}\n`
+    );
+  } catch {
+    process.stdout.write("stub claude never ran\n");
+  }
   const [open] = browser.contexts().flatMap((context) => context.pages());
   await open?.screenshot({ path: join(OUT, "failure.png") }).catch(() => 0);
 } finally {
@@ -241,5 +254,10 @@ try {
   host.kill("SIGTERM");
   llm.stop();
   writeFileSync(join(OUT, "host.log"), hostLog.join(""));
+  try {
+    copyFileSync(join(bin, "stub-claude.log"), join(OUT, "stub-claude.log"));
+  } catch {
+    // The stub never ran.
+  }
 }
 process.exit(exitCode);

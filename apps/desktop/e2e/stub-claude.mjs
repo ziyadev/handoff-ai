@@ -6,11 +6,25 @@
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
 
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
+
+// Next to the binary (compiled on Windows) or the script: run.ts prints it.
+const COMPILED = /claude(\.exe)?$/iu.test(process.execPath);
+const LOG = join(
+  dirname(COMPILED ? process.execPath : (process.argv[1] ?? process.execPath)),
+  "stub-claude.log"
+);
+const note = (text) => {
+  try {
+    appendFileSync(LOG, `${new Date().toISOString()} ${text}\n`);
+  } catch {
+    // Logging is best effort.
+  }
+};
 
 const emit = (event) => {
   process.stdout.write(
@@ -56,6 +70,8 @@ const callMcp = async (server, id, method, params) => {
 };
 
 const main = async () => {
+  note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
+  note(`cwd: ${process.cwd()}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
 
@@ -102,6 +118,7 @@ const main = async () => {
 };
 
 main().catch((error) => {
+  note(`error: ${error?.stack ?? error}`);
   process.stderr.write(`${error?.stack ?? error}\n`);
   emit({
     type: "result",
