@@ -35,12 +35,12 @@ const renderEmail = ({
   url: string;
 }) => {
   const href = escapeHtml(url);
-  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f7f7f5;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1d1d1c">
-<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e7e6e2;border-radius:10px;padding:28px">
+  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f5f3ef;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1c1b19">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e9e7e2;border-radius:10px;padding:28px">
 <p style="margin:0 0 6px;font-size:15px;font-weight:600">${heading}</p>
-<p style="margin:0 0 20px;font-size:13.5px;line-height:1.55;color:#5f5e5a">${body}</p>
-<a href="${href}" style="display:inline-block;background:#1d1c1a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:500;padding:8px 14px;border-radius:6px">${cta}</a>
-<p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#8a8984">Or paste this link into your browser:<br><span style="word-break:break-all">${href}</span></p>
+<p style="margin:0 0 20px;font-size:13.5px;line-height:1.55;color:#57544e">${body}</p>
+<a href="${href}" style="display:inline-block;background:#1c1b19;color:#f5f3ef;text-decoration:none;font-size:13px;font-weight:500;padding:8px 14px;border-radius:6px">${cta}</a>
+<p style="margin:20px 0 0;font-size:12px;line-height:1.5;color:#6b6760">Or paste this link into your browser:<br><span style="word-break:break-all">${href}</span></p>
 </div></body></html>`;
 };
 
@@ -153,12 +153,12 @@ const renderDigestList = (lines: readonly DigestLine[], more: number) => {
   const rows = lines
     .map(
       (line) =>
-        `<li style="margin:0 0 10px"><span style="font-size:11.5px;color:#8a8984">${escapeHtml(line.label)} · ${escapeHtml(line.thread)}</span><br><span style="font-size:13.5px;color:#1d1d1c">${escapeHtml(line.title)}</span></li>`
+        `<li style="margin:0 0 10px"><span style="font-size:11.5px;color:#6b6760">${escapeHtml(line.label)} · ${escapeHtml(line.thread)}</span><br><span style="font-size:13.5px;color:#1c1b19">${escapeHtml(line.title)}</span></li>`
     )
     .join("");
   const tail =
     more > 0
-      ? `<li style="font-size:12.5px;color:#8a8984">and ${more} more</li>`
+      ? `<li style="font-size:12.5px;color:#6b6760">and ${more} more</li>`
       : "";
   return `<ul style="list-style:none;margin:0 0 4px;padding:0">${rows}${tail}</ul>`;
 };
@@ -197,7 +197,7 @@ export const sendDigestEmail = async (
     idempotencyKey,
     html: renderEmail({
       heading: "Your daily digest",
-      body: `New in your inbox since the last digest:</p>${list}<p style="margin:0 0 20px;font-size:12px;color:#8a8984">Turn this off in Settings &gt; Preferences.`,
+      body: `New in your inbox since the last digest:</p>${list}<p style="margin:0 0 20px;font-size:12px;color:#6b6760">Turn this off in Settings &gt; Preferences.`,
       cta: "Open inbox",
       url,
     }),

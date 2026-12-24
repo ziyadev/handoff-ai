@@ -23,6 +23,8 @@ type Density = (typeof DENSITIES)[number];
 export type Mode = "light" | "dark";
 
 export interface ThemePreset {
+  /** `--brand` hex per supported mode (accent "Theme" swatch). */
+  accent: Partial<Record<Mode, string>>;
   /** Browser UI colour (`--app-bg`) per supported mode. */
   appBg: Partial<Record<Mode, string>>;
   density: Density;
@@ -31,8 +33,6 @@ export interface ThemePreset {
   /** Dark-only presets list only "dark": the mode toggle is disabled. */
   modes: readonly Mode[];
   name: string;
-  /** `--primary` hex per supported mode (accent "Theme" swatch). */
-  primary: Partial<Record<Mode, string>>;
   radius: RadiusId;
   tagline: string;
 }
@@ -50,7 +50,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "default",
     density: "comfortable",
     appBg: { light: "#fbfaf8", dark: "#1a1a19" },
-    primary: { light: "#1d1c1a", dark: "#eceae5" },
+    accent: { light: "#e53e1e", dark: "#f0512b" },
   },
   graphite: {
     id: "graphite",
@@ -61,7 +61,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "sharp",
     density: "comfortable",
     appBg: { light: "#fafafa", dark: "#030303" },
-    primary: { light: "#0f0f0f", dark: "#f2f2f2" },
+    accent: { light: "#0f0f0f", dark: "#f2f2f2" },
   },
   paper: {
     id: "paper",
@@ -72,7 +72,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "soft",
     density: "comfortable",
     appBg: { light: "#f4f0e7", dark: "#16120d" },
-    primary: { light: "#8e402d", dark: "#e7a875" },
+    accent: { light: "#8e402d", dark: "#e7a875" },
   },
   contrast: {
     id: "contrast",
@@ -83,7 +83,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "sharp",
     density: "comfortable",
     appBg: { light: "#ffffff", dark: "#000000" },
-    primary: { light: "#033ba6", dark: "#86caff" },
+    accent: { light: "#033ba6", dark: "#86caff" },
   },
   cloud: {
     id: "cloud",
@@ -94,7 +94,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "soft",
     density: "comfortable",
     appBg: { light: "#eff4f9", dark: "#12161d" },
-    primary: { light: "#3a6cce", dark: "#81aaf7" },
+    accent: { light: "#3a6cce", dark: "#81aaf7" },
   },
   midnight: {
     id: "midnight",
@@ -105,7 +105,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "default",
     density: "comfortable",
     appBg: { dark: "#060911" },
-    primary: { dark: "#8a93fa" },
+    accent: { dark: "#8a93fa" },
   },
   terminal: {
     id: "terminal",
@@ -116,7 +116,7 @@ export const THEME_PRESETS: Record<ThemeId, ThemePreset> = {
     radius: "none",
     density: "compact",
     appBg: { dark: "#050605" },
-    primary: { dark: "#61dc6b" },
+    accent: { dark: "#61dc6b" },
   },
 };
 

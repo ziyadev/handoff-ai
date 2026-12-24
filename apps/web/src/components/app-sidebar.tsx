@@ -92,7 +92,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
   switch (badge.kind) {
     case "unread":
       return (
-        <span className="bg-brand text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
+        <span className="bg-brand-strong text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
           {badgeText(badge.value)}
         </span>
       );

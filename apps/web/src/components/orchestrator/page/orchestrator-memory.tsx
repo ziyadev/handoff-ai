@@ -62,8 +62,8 @@ type ShowFilter = "active" | "archived";
 
 const KIND_FILTERS: KindFilter[] = ["all", "fact", "lesson", "skill"];
 
-const KIND_BADGE: Record<MemoryKind, "brand" | "blue" | "amber"> = {
-  fact: "brand",
+const KIND_BADGE: Record<MemoryKind, "default" | "blue" | "amber"> = {
+  fact: "default",
   lesson: "amber",
   skill: "blue",
 };

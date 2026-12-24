@@ -16,7 +16,7 @@ const PlanChip = () => (
     <Icon className="size-3 shrink-0" icon={CheckListIcon} />
     2/5
     <span className="bg-surface-3 h-1 w-10 overflow-hidden rounded-full">
-      <span className="bg-primary block h-full w-2/5 rounded-full" />
+      <span className="bg-brand block h-full w-2/5 rounded-full" />
     </span>
   </span>
 );

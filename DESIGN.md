@@ -3,7 +3,7 @@
 > **Source of truth.** This design language is copied from **Gr8r Studio**
 > (live: https://gr8r-taskmanagement.vercel.app/, repo: https://github.com/gr8rstudio/gr8r-studio).
 > Layout, components and motion were read from the reference; the colour, font and radius tokens were
-> since replaced by the theme system in §2 and §14 (cooler, crisper, preset-based). Where Handoff AI needs something the reference does
+> since replaced by the Handoff brand (§11) and the theme system in §2 and §14. Where Handoff AI needs something the reference does
 > not have (agents, harnesses, runs), it is marked **[Handoff extension]** and built from existing tokens only.
 >
 > Stack: **React (TanStack Start) + Tailwind CSS v4 + shadcn/ui + lucide-react**.
@@ -14,8 +14,8 @@
 ## 1. Design principles
 
 1. **Calm and dense.** The base font size is **13.5px**, controls are **30px** tall, and rows are **40px** tall. This is a Linear-class tool for people who live in it all day, so fit more on screen and keep the chrome quiet.
-2. **Cool neutrals, one accent.** In the default Handoff theme all greys are cool (hue 250–262, very low chroma). There is one indigo accent (`#3855bf` light, `#8097f5` dark) used for the primary action, focus, selection, counts and progress. Status and label colours are muted and mid-saturation. Nothing is neon. Other looks are theme presets (§14), never one-off colours.
-3. **Dark mode is redefined, not inverted.** Dark mode is genuinely dark (content `#121417`, sidebar `#0d0e11`, body `#0b0c0f`) with clear steps between the three. The accent gets lighter and the semantic colours get brighter. Card shadows collapse into 1px rings.
+2. **Ink, warm white, one orange.** In the default Handoff theme the greys are slightly warm (hue 85–107, very low chroma) and content stays plain white. **Buttons are black**: `primary` is ink (`#1c1b19`) with warm white text, and the reverse in dark mode. **Orange is the brand** (`brand`, `#e53e1e` light, `#f0512b` dark) and marks what is live or yours: focus, selection, unread, counts, links, mentions, progress, the caret. Use it once per view region, never as a large fill and never for a call to action. Status and label colours are muted and mid-saturation. Nothing is neon. Other looks are theme presets (§14), never one-off colours.
+3. **Dark mode is redefined, not inverted.** Dark mode is genuinely dark (content `#1d1d1c`, body `#1a1a19`, sidebar `#151514`) with small, clear steps between the three. Primary buttons turn warm white, the orange gets lighter and the semantic colours get brighter. Card shadows collapse into 1px rings.
 4. **Borders over shadows.** Surfaces are separated by 1px hairlines (`border`, plus a fainter `divider` between rows). Shadows are reserved for floating things: popovers, the command palette, dialogs, toasts and dragged cards.
 5. **One horizontal edge.** A single `--gutter` (24px, or 16px below 900px) aligns the breadcrumb, page header, toolbar, list checkbox column, table first column and board padding. Never indent content off that line.
 6. **Hover reveals.** Secondary actions such as row drag handles, card quick actions, column header actions and group "+" buttons stay hidden or at 55–60% opacity until hover. The resting UI stays clean.
@@ -32,54 +32,60 @@ These are the **Handoff** preset's values. Every other preset (§14) defines the
 
 | Role | Light | Dark | Notes |
 |---|---|---|---|
-| `app-bg` (app body) | `#f5f7f9` | `#0b0c0f` | Behind everything; also `<meta name="theme-color">` |
-| `sidebar` | `#f1f4f6` | `#0d0e11` | Sidebar is **darker** than content in dark mode and **greyer** in light mode |
-| `background` (main content, cards) | `#ffffff` | `#121417` | Main area background |
-| `popover` | `#ffffff` | `#18191d` | Dark popovers sit one step above `background` so menus lift off panels |
-| `surface-2` (hover, secondary fill) | `#f0f3f5` | `#1c1e21` | Row hover, ghost button hover, menu item highlight (`secondary` / `muted` / `accent`) |
-| `surface-3` (pressed, track, seg bg) | `#e5e8eb` | `#25282c` | Sidebar item hover (`sidebar-accent`), segmented-control track, progress track |
-| `sunken` (wells) | `#f5f7f9` | `#0e0f12` | Kanban column bg, search field bg, palette footer, sub-rows |
-| `overlay` (scrim) | `rgba(14,17,27,.32)` | `rgba(0,0,0,.6)` | |
-| `border` | `#dbdee2` | `#25282c` | Default hairline (at least 1.3:1 light, 1.2:1 dark on `background`) |
-| `border-strong` (= `input`) | `#c3c8cc` | `#383b40` | Inputs, secondary buttons, hover borders, scrollbar thumb |
-| `divider` | `#e9ebee` | `#1c1e21` | Between rows inside a list/panel |
-| `foreground` (text) | `#0d0f15` | `#e6e8eb` | Primary text |
-| `fg-2` (= `muted-foreground`) | `#494d55` | `#a7abb1` | Secondary text, descriptions, nav items |
-| `fg-3` | `#656971` | `#888c94` | Meta, counts, placeholders, column headers |
-| `fg-4` | `#8e929a` | `#5f636a` | Icons at rest, separators, disabled hints |
-| `fg-inv` | `#ffffff` | `#0b0c0f` | Text on `foreground`-coloured fills (toasts, tooltips, bulk bar) |
-| `primary` (= `brand`, `ring`) | `#3855bf` | `#8097f5` | Brand indigo, `oklch(0.49 0.17 268)` / `oklch(0.7 0.14 272)` |
-| `primary-foreground` | `#ffffff` | `#06091c` | Text on primary (dark mode uses **dark** text on the light accent) |
-| `brand-soft` | primary @ 10% | same | Selection bg, focus ring halo, chips, mentions (`color-mix(in oklch, …)`) |
-| `brand-line` | primary @ 38% | same | Chip border, drag-over border |
-| `destructive` / `-foreground` | `#ba3630` / `#ffffff` | `#ef7f72` / `#180806` | Destructive button fill and its text |
+| `app-bg` (app body) | `#fbfaf8` | `#1a1a19` | Behind everything; also `<meta name="theme-color">` |
+| `sidebar` | `#f4f3f0` | `#151514` | Sidebar is **darker** than content in dark mode and **greyer** in light mode |
+| `background` (main content, cards) | `#ffffff` | `#1d1d1c` | Main area background |
+| `popover` | `#ffffff` | `#232321` | Dark popovers sit one step above `background` so menus lift off panels |
+| `surface-2` (hover, secondary fill) | `#f6f5f2` | `#252524` | Row hover, ghost button hover, menu item highlight (`secondary` / `muted` / `accent`) |
+| `surface-3` (pressed, track, seg bg) | `#eeede9` | `#2d2d2b` | Segmented-control track, progress track |
+| `sidebar-accent` | `#eae8e3` | `#2d2d2b` | Sidebar item hover and active |
+| `sunken` (wells) | `#f7f6f3` | `#181817` | Kanban column bg, search field bg, palette footer, sub-rows |
+| `overlay` (scrim) | `rgba(24,22,19,.28)` | `rgba(0,0,0,.55)` | |
+| `border` | `#e9e7e2` | `#2d2c2a` | Default hairline (at least 1.2:1 on `background`) |
+| `border-strong` (= `input`) | `#d3d0c8` | `#403f3b` | Inputs, secondary buttons, hover borders, scrollbar thumb |
+| `divider` | `#f0eeea` | `#252523` | Between rows inside a list/panel |
+| `foreground` (text) | `#1c1b19` | `#eceae5` | Primary text |
+| `fg-2` (= `muted-foreground`) | `#57544e` | `#b5b2ab` | Secondary text, descriptions, nav items |
+| `fg-3` | `#6b6760` | `#9a968f` | Meta, counts, placeholders, column headers |
+| `fg-4` | `#8c8880` | `#74716a` | Icons at rest, separators, disabled hints |
+| `fg-inv` | `#ffffff` | `#151514` | Text on `foreground`-coloured fills (toasts, tooltips, bulk bar) |
+| `primary` | `#1c1b19` | `#f4f1ed` | Ink / warm white. Buttons, checkbox and switch "on", selected radio, menu check marks |
+| `primary-foreground` | `#f5f3ef` | `#1c1b19` | Text on `primary` |
+| `brand` (= `ring`, `chart-1`) | `#e53e1e` | `#f0512b` | Orange **graphics**: focus ring, dots, bars, caret, drop indicators. `bg-brand`, `border-brand`, `var(--brand)` |
+| `brand-strong` | `#be310e` | `#f86e42` | Orange that **carries words**: links, mentions, count fills. `text-brand` resolves to it; use `bg-brand-strong` under text |
+| `brand-foreground` | `#ffffff` | `#151514` | Text on `brand-strong` |
+| `brand-soft` | `brand` @ 10% | same | Selection bg, focus ring halo, chips, mentions (`color-mix(in oklch, …)`) |
+| `brand-line` | `brand` @ 38% | same | Chip border, drag-over border |
+| `destructive` / `-foreground` | `#b6143f` / `#ffffff` | `#f3798b` / `#1c0b08` | Destructive button fill and its text. Crimson, so it never reads as the brand |
 
-Neutrals are **cool** (hue 250–262, chroma at most 0.014). Never reintroduce warm stone greys into Handoff; warmth belongs to the Paper preset.
+Neutrals are **slightly warm** (hue 85–107, chroma at most 0.013). Do not add cool greys to Handoff; do not tint the white content surface either (that is the Paper preset).
 
-Semantic hues (also `chart-2…5` = green, amber, violet, teal; `chart-1` = primary):
+Never put text on `brand` itself: white and ink both stop at about 4.1:1 there. Use `brand-strong`.
+
+Semantic hues (also `chart-2…5` = green, amber, blue, teal; `chart-1` = `brand`). Red is a cool crimson, `orange` a copper and `violet` a bronze, so none of them can be taken for the brand:
 
 | Name | Light | Dark |
 |---|---|---|
 | green | `#1b7548` | `#56c086` |
-| amber | `#9c6400` | `#e6ac3d` |
-| red | `#ba3630` | `#ef7f72` |
+| amber | `#915c00` | `#e6ac3d` |
+| red | `#b6143f` | `#f3798b` |
 | blue | `#306dc4` | `#74aaf2` |
-| violet | `#7550c2` | `#b094f5` |
+| violet | `#795d3c` | `#c8ac87` |
 | teal | `#16827d` | `#5ac6bc` |
 | rose | `#bb4271` | `#ea8daf` |
-| orange | `#c2612b` | `#ea9764` |
-| gray | `#7d8086` | `#898c92` |
+| orange | `#b46c35` | `#e0a26f` |
+| gray | `#8a867e` | `#8f8b84` |
 
-Status tokens are derived: `st-backlog` = `fg-4`, `st-todo` = `fg-3`, `st-progress` = amber, `st-review` = violet, `st-done` = green.
+Status tokens: `st-backlog` = `fg-4`, `st-todo` = `fg-3` (`#a6a39c` dark), `st-progress` = a golden amber (`#b87d0c` / `#d8a443`), `st-review` = blue, `st-done` = green (`#2e8455` / `#5cba85`). No status is orange.
 
 Soft fills: `green-soft` = green @ 11%, `amber-soft` = amber @ 12%, `red-soft` = red @ 10% (`color-mix(in oklch, X N%, transparent)` or Tailwind `bg-green/10`).
 
-Accent overrides (Settings → Appearance → Customize, §14.4): Theme (default, the preset's own primary), indigo, blue, violet, teal, rose, graphite.
+Accent overrides (Settings → Appearance → Customize, §14.4): Theme (default, the preset's own accent: orange with black buttons on Handoff), indigo, blue, violet, teal, rose, graphite. A picked accent paints `primary`, `brand`, `brand-strong` and `ring` alike. The logo ball (`--logo-ball`) stays orange in every theme and accent.
 
 ### 2.2 How `apps/web/src/styles.css` is organised (Tailwind v4 + shadcn)
 
-> Naming collision: in shadcn, **`accent` means the neutral hover fill**. The brand indigo is **`primary`**.
-> The brand accent is also exposed as `--brand` / `bg-brand` for clarity.
+> Naming collision: in shadcn, **`accent` means the neutral hover fill**. The brand orange is **`brand`**, and **`primary` is the black button**, not the brand colour.
+> In Handoff the two are separate tokens; the other presets and accent overrides set `brand` = `primary`.
 
 `styles.css` implements this section and §14; never paste token values into components. Its layers, in order:
 
@@ -101,7 +107,7 @@ Theme colours are authored in OKLCH and contrast-checked (§14.5). To change a v
 | Backlog | Backlog / Draft | `st-backlog` | dashed circle |
 | To Do | Queued (ready to hand off) | `st-todo` | empty ring |
 | In Progress | Running (agent working) | `st-progress` (amber) | ring + right half filled |
-| Review | Needs review (agent finished, awaiting human) | `st-review` (violet) | ring + 3/4 filled |
+| Review | Needs review (agent finished, awaiting human) | `st-review` (blue) | ring + 3/4 filled |
 | Done | Done / Merged | `st-done` (green) | filled circle + check (stroke = `background`) |
 | — | Failed / Blocked **[ext]** | `red` | filled circle + `!` like the urgent priority |
 | — | Cancelled **[ext]** | `st-backlog` | ring with a diagonal slash, title struck through |
@@ -182,13 +188,13 @@ Radii are runtime tokens: `data-radius` on `<html>` (or any subtree) picks a sca
 |---|---|
 | kbd, xs icon button, tiny bars | `rounded-xs` |
 | Checkbox, small chips, focus outline | `rounded-sm` |
-| Buttons, inputs, nav items, menu items, segmented track, chips, workspace logo tile | `rounded-md` |
+| Buttons, inputs, nav items, menu items, segmented track, chips, workspace tile | `rounded-md` |
 | Badges / labels / status pills, segmented items, tooltips, skeletons | `rounded-pill` |
 | Kanban card, toast, alert, rich-text box, comment box | `rounded-lg` |
 | Panels/cards, stats strip, popover/menu, kanban column, project card | `rounded-xl` |
 | Dialog, command palette, full-screen drawer, mobile bottom sheet (top corners: `rounded-t-2xl`) | `rounded-2xl` |
 | Avatars, toggles, reactions, palette scope pills, swatches | `rounded-full` (shape, not theme-dependent) |
-| Brand logo tile | `rounded-[28%]` (brand geometry, not theme-dependent) |
+| App icon tile (favicon, PWA, desktop) | 22.5% of the edge (brand geometry, not theme-dependent) |
 
 ### 3.5 Shadows
 
@@ -247,7 +253,7 @@ Shadows are theme tokens (each preset tints them; dark modes collapse cards to a
 
 - Root: `grid h-dvh grid-cols-[252px_minmax(0,1fr)]`; collapsed to an icon rail: `grid-cols-[52px_minmax(0,1fr)]`.
 - **Sidebar:** `bg-sidebar border-r border-sidebar-border flex flex-col overflow-hidden select-none`.
-  - Top: `p-2 pb-1`. The workspace switcher button is `flex items-center gap-2 w-full px-1.5 py-[5px] rounded-md hover:bg-surface-3`, with a 22px logo tile + `font-semibold text-base` name + `ChevronsUpDown` 14px.
+  - Top: `p-2 pb-1`. The workspace switcher button is `flex items-center gap-2 w-full px-1.5 py-[5px] rounded-md hover:bg-surface-3`, with the 22px workspace tile + `font-semibold text-base` name + `ChevronsUpDown` 14px.
   - Scroll area: `flex-1 overflow-y-auto px-2 pt-1 pb-3 scrollbar-none` (no visible scrollbar).
   - Groups: `mt-3.5`. The header is `h-6 px-2 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`, with a hover-only `+` icon button on the right.
   - Footer: `px-2 pt-1.5 pb-2 border-t border-sidebar-border`, holding the Settings row and the user row (avatar with green presence dot, name, chevrons) that opens the **only** user menu (§8.4).
@@ -289,12 +295,12 @@ Base: `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded
 
 | Variant | Classes |
 |---|---|
-| `default` (primary) | `bg-primary text-primary-foreground shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--foreground))] active:bg-[color-mix(in_srgb,var(--primary)_78%,var(--foreground))]` |
+| `default` (primary) | `bg-primary text-primary-foreground shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)] hover:bg-[color-mix(in_srgb,var(--primary)_88%,var(--background))] active:bg-[color-mix(in_srgb,var(--primary)_78%,var(--background))]` |
 | `secondary` (outline-like) | `bg-background border-border-strong text-foreground shadow-xs hover:bg-surface-2 active:bg-surface-3` |
 | `ghost` | `text-fg-2 hover:bg-surface-2 hover:text-foreground active:bg-surface-3 data-[state=on]:bg-surface-3 data-[state=on]:text-foreground` |
 | `destructive` | `bg-red text-white hover:bg-[color-mix(in_srgb,var(--red)_88%,#000)]` |
 | `destructive-ghost` | `text-red hover:bg-[color-mix(in_srgb,var(--red)_10%,transparent)]` |
-| `link` | `text-primary underline-offset-3 hover:underline` |
+| `link` | `text-brand underline-offset-3 hover:underline` |
 
 | Size | Classes |
 |---|---|
@@ -339,7 +345,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
   - **Light:** `bg-background text-foreground font-medium shadow-[0_1px_2px_rgba(0,0,0,.05),0_0_0_1px_var(--border)]`. This is a raised white chip.
   - **Dark:** `dark:bg-sidebar-accent dark:shadow-none`.
   - Icon: `[&>svg]:text-fg-2`.
-- Count (`SidebarMenuBadge`): `ml-auto text-2xs text-fg-3 tabular-nums`. Unread count (Inbox): `min-w-4 h-4 px-1 rounded-full bg-primary text-primary-foreground text-2xs font-semibold grid place-items-center`.
+- Count (`SidebarMenuBadge`): `ml-auto text-2xs text-fg-3 tabular-nums`. Unread count (Inbox): `min-w-4 h-4 px-1 rounded-full bg-brand-strong text-brand-foreground text-2xs font-semibold grid place-items-center`.
 - Project item: an 18px tinted icon tile (`rounded-pill bg-[color-mix(in_srgb,var(--c)_16%,transparent)]`, icon colour `color-mix(in srgb, var(--c) var(--pc-mix), var(--foreground))`), the name, a hover-only star, and a 6px status dot on the right that is replaced by hover actions (`…`, `+`) on hover.
 - Sub-items (Board / List / Timeline / Files): `SidebarMenuSub` = `ml-2 pl-3.5 border-l border-sidebar-border`, same button recipe.
 - Collapsed rail: icons centred, labels/counts hidden, groups separated by `mt-2.5 pt-2.5 border-t`. Tooltips on the right (`side="right"`).
@@ -375,7 +381,7 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
   Hover quick actions sit `absolute top-1.5 right-1.5` in a mini toolbar `bg-card rounded-md shadow-[0_0_0_1px_var(--border)] p-px` (hidden until hover).
   Dragging: the source card gets `opacity-35`, the ghost gets `shadow-drag rotate-[1.5deg]`, and the drop indicator is a `h-0.5 rounded bg-brand` line.
 - Inline composer: `bg-card rounded-lg p-2 px-2.5 shadow-[0_0_0_1px_var(--brand-line),0_0_0_3px_var(--brand-soft)]` with a borderless textarea.
-- **[Handoff extension]** Thread cards add a harness label pill (first in the label row) and use an **agent avatar** in the assignee slot (§5.11). While a thread is running, show a 6px `st-progress` dot with a soft pulse next to the key. Keep it subtle, with no spinners on cards.
+- **[Handoff extension]** Thread cards add a harness label pill (first in the label row) and use the **agent mark** in the assignee slot (§5.11). While a thread is running, show a 6px `st-progress` dot with a soft pulse next to the key. Keep it subtle, with no spinners on cards.
 
 ### 5.8 List view (grouped rows) and table
 
@@ -403,10 +409,10 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 
 ### 5.10 Progress
 
-- Bar: `h-1 rounded-full bg-surface-3 overflow-hidden flex-1 min-w-10`. The fill is `bg-primary` (or green/amber/red) using `transform: scaleX(p)` with `origin-left`, a 300ms transition, and `growX` on mount.
+- Bar: `h-1 rounded-full bg-surface-3 overflow-hidden flex-1 min-w-10`. The fill is `bg-brand` (green when complete) using `transform: scaleX(p)` with `origin-left`, a 300ms transition, and `growX` on mount.
 - Stacked bar: `flex h-1.5 gap-0.5 rounded-full overflow-hidden bg-surface-3`.
 - Project progress table on the dashboard: Project (icon tile + name) · Status pill · progress bar + `%` in `text-xs text-fg-2 tabular-nums` · Due · Team avatar stack.
-- Usage meter: `h-1.5 rounded-[3px]`.
+- Usage and cost meters: `h-1.5 rounded-[3px]`, filled `bg-primary`, then amber at the warning level and red at the cap. They stay ink because orange next to amber and red would read as a warning.
 
 ### 5.11 Avatars
 
@@ -415,12 +421,16 @@ Set `--sidebar-width: 252px; --sidebar-width-icon: 52px`. Use `collapsible="icon
 - Unassigned: transparent bg, `border-[1.3px] border-dashed border-border-strong text-fg-4`, with a `User` 11px icon.
 - Stack: `inline-flex [&>*+*]:-ml-[5px]`, max 4, then a `+N` avatar tinted with `--gray`.
 - Presence: a 30% size green dot at the bottom-right with a `0 0 0 2px var(--background)` ring.
-- **[Handoff extension] Agent avatar:** use the same tint recipe with `--c` set to the harness colour, but a **rounded-md square** instead of a circle. It holds a 12px lucide `Bot` icon or the harness glyph, so agents read as distinct from humans at a glance. Mixed stacks put humans first.
+- **[Handoff extension] Agent marks:** agents have no tile, initials or tint. Each one is a **hand-painted brush mark**: 1–4 ink strokes (`foreground`) and exactly **one orange part**, drawn straight on the surface, so agents read as distinct from people at a glance. The orange part is what the agent handles: the ball Handoff passes on, the wedge the Fixer fits, the half the Reviewer adds.
+  - The team: Handoff (two posts and a ball, also the logo, §11), Investigator, Fixer, Reviewer, Security, Release, QA, Test writer. New agents follow the same rules: one idea, no faces, limbs, grain, gradients or text.
+  - Eight states, all made from the same strokes: idle, thinking, working, question, waiting, paused, error, done. A change takes 0.5s on 24 drawings a second and can start in the middle of another. Only live agents move; reduced motion shows one still drawing per state.
+  - At 32px and below the slits at the stroke ends are left out and the gaps are wider. Never recolour the orange part to show status: the drawing carries the state.
+  - Mixed stacks put humans first; marks do not overlap.
 
 ### 5.12 Dropdowns / popovers / context menus
 
 - Content (`DropdownMenuContent`, `PopoverContent`, `SelectContent`, `ContextMenuContent`): `min-w-[200px] max-w-[320px] max-h-[min(420px,70vh)] overflow-y-auto rounded-xl bg-popover p-1 shadow-pop text-base border-0` (the ring is inside `shadow-pop`). Entrance is `popIn` 160ms from the trigger corner.
-- Item: `flex items-center gap-[9px] min-h-7.5 px-2 rounded-md text-base text-foreground data-[highlighted]:bg-surface-2 [&_svg]:size-4 [&_svg]:text-fg-2`. Trailing shortcut / meta: `ml-auto text-xs text-fg-3`. Selected check: `ml-auto text-primary`. Destructive: `text-red [&_svg]:text-red`. Disabled: `opacity-45`.
+- Item: `flex items-center gap-[9px] min-h-7.5 px-2 rounded-md text-base text-foreground data-[highlighted]:bg-surface-2 [&_svg]:size-4 [&_svg]:text-fg-2`. Trailing shortcut / meta: `ml-auto text-xs text-fg-3`. Selected check: `ml-auto text-primary` (ink). Destructive: `text-red [&_svg]:text-red`. Disabled: `opacity-45`.
 - Separator: `h-px bg-divider -mx-1 my-1`.
 - Group label: `px-2 pt-2 pb-1 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-3`.
 - Search inside a popover: the top section is `-m-1 mb-1 p-2 border-b border-divider` with a borderless input.
@@ -507,8 +517,8 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
     - bars: three `2.6`-wide `rx1` rects at x = 1.8 / 5.7 / 9.6 with heights 4.5 / 7.5 / 10.5, bottom-aligned at y=12. "On" bars are `var(--fg-2)` and "off" bars are `var(--border-strong)`
     - none: three dashes `M2.5 7h2 M6 7h2 M9.5 7h2` in `var(--fg-3)`
 - **[Handoff] Brand icons** (model providers, harnesses, integrations): real logos, vendored as inline SVG in `apps/web/src/components/brand-icons/` (no runtime fetching). Use `<ProviderIcon provider="anthropic" />`, `<HarnessIcon harness="claude-code" />` and `<IntegrationIcon name="github" />`; they accept `size` (default 16, 12 in pills), `className` and `label` (omit for decorative, which sets `aria-hidden`). Monochrome logos use `currentColor` so they follow light and dark; multi-colour logos keep brand colours. Unknown ids render an initial-letter tile. This replaces the 6px colour square in harness pills. Sources: provider logos from [models.dev](https://models.dev) (MIT, sst/models.dev); harness and integration logos from [SVGL](https://svgl.app) (MIT, pheralb/svgl). Additional harness marks: Cline from [Simple Icons](https://simpleicons.org) (CC0-1.0); Devin from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, `@lobehub/icons-static-svg`); the Agent Client Protocol mark from the official docs at agentclientprotocol.com (Zed Industries). Grok Build uses the xAI provider mark and Codex Cloud the Codex mark. The logos themselves remain trademarks of their owners and are used only to identify the product. Every harness in the catalog has a real logo; the initial-letter tile is only a safety net for unknown ids.
-- **Logo/brand:** the workspace tile is 22px `rounded-md` (brand: black tile with a white wordmark, `rounded-[28%]`), or a coloured tile with the white initial at 11px semibold. Use a Handoff AI mark in the same treatment.
-- **Imagery:** none. There are no photos, illustrations or gradients in the chrome. Avatars use initials. File previews are abstract mini-documents: a `bg-sunken` 16:10 area with a white "paper" card of grey 4px bars, plus a mono extension tag in the file-type colour (fig `#8662C9`, pdf `#C4473A`, zip `#6B7280`, img `#23918A`, sheet `#3D8E5F`, doc `#3B82C4`, code `#C48A1E`).
+- **Logo/brand:** the Handoff mark is used bare, without a tile (§11). A workspace without a logo gets a generated 22px `rounded-md` ink tile with geometric cells, one pair orange (`WorkspaceMark`).
+- **Imagery:** none. There are no photos, illustrations or gradients in the chrome. People without a photo get initials; agents get brush marks (§5.11). File previews are abstract mini-documents: a `bg-sunken` 16:10 area with a white "paper" card of grey 4px bars, plus a mono extension tag in the file-type colour (fig `#8662C9`, pdf `#C4473A`, zip `#6B7280`, img `#23918A`, sheet `#3D8E5F`, doc `#3B82C4`, code `#C48A1E`).
 
 ---
 
@@ -519,9 +529,10 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 - Keep everything **dense**: 13.5px body, 30px controls, 26px for toolbar controls, 40px rows. Edit generated shadcn components down to these sizes.
 - Align every view's leftmost content to `--gutter` (24px / 16px).
 - Separate rows with `border-divider` and containers with `border`. Use `shadow-card` only on kanban cards and `shadow-pop` only on floating layers.
-- Show status and priority with the **custom glyphs**, labels with **neutral pills plus a 6px colour square**, and project/agent identity with **tinted tiles** (`color-mix` 14–17%).
+- Show status and priority with the **custom glyphs**, labels with **neutral pills plus a 6px colour square**, project identity with **tinted tiles** (`color-mix` 14–17%) and agents with **brush marks** (§5.11).
 - Use `font-[450]` for titles and nav items, `font-medium` for controls, and `font-semibold` for headings. Use negative tracking on headings ≥ 19px.
-- Put the brand indigo only on the primary button, focus rings, selection, checkbox/switch "on", unread badges, progress fills, links/mentions and drop indicators.
+- Use ink (`primary`) for the primary button, checkbox/switch "on", the selected radio and check marks. Approve is black too.
+- Put the brand orange only on focus rings, selection, unread and needs-you marks, counts, progress fills, links/mentions, the caret and drop indicators. Aim for one orange thing per view region.
 - Hide secondary actions until hover (`opacity-0 group-hover:opacity-100`), and keep them keyboard-reachable (`focus-visible:opacity-100`).
 - Provide every component in light and dark, and verify both. In dark mode the sidebar active item is `sidebar-accent` with no shadow, cards use ring-only shadows, and primary buttons use dark text.
 - Use `tabular-nums` for numbers. Use mono for keys (`WEB-118`, `HND-42`) and kbd hints.
@@ -529,10 +540,12 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 - Use sentence case everywhere ("New task", "Mark complete"). Section eyebrows are the only uppercase text.
 
 **Don't**
-- Don't confuse shadcn `accent` (neutral hover) with the brand. The brand is `primary` / `brand`.
+- Don't confuse shadcn `accent` (neutral hover) with the brand. The brand is `brand`; `primary` is the ink button.
+- Don't make a button orange, and don't put text on `bg-brand`; `bg-brand-strong` carries text.
+- Don't use the brand orange for errors, warnings or status. Errors are crimson, in progress is amber.
 - Don't use solid saturated fills for status/priority/labels. Use no coloured row backgrounds, no gradients and no glows. The only solid coloured chips are the urgent priority square, the unread count and file-extension tags.
 - Don't add drop shadows to panels, stats or tables. Don't round more than 12px, except pills/avatars.
-- Don't add neutrals outside the theme tokens (Handoff is cool hue 250–262; Graphite and High contrast are the only zero-chroma presets). Don't invert light values to make dark ones; every preset defines its dark block.
+- Don't add neutrals outside the theme tokens (Handoff is warm hue 85–107; Graphite and High contrast are the only zero-chroma presets). Don't invert light values to make dark ones; every preset defines its dark block.
 - Don't use the stock shadcn sizes (`h-9`/`h-10` inputs, `text-sm` = 14px, Card `py-6 gap-6 shadow-sm`, Dialog centred with `rounded-lg`, a filled-pill Tabs list).
 - Don't use the brand colour for the active tab underline. It is `foreground`.
 - Don't show scrollbars in the sidebar, kanban columns or inbox list. Elsewhere, use the thin rounded scrollbar.
@@ -555,7 +568,7 @@ The reference has month/week calendars and a Gantt timeline. The calendar grid i
 **Capy's app sidebar** (from the hero product shot):
 - **Top row:** logo mark on the left. Three icon buttons on the right: layout, search and collapse panel. There is no workspace name up here. The workspace appears in the footer instead.
 - **Primary items:** `New thread` (a compose action styled as a nav row), `Threads`, `Issues` (accent unread count `1`), `Pull requests`, `Automations`.
-- **"Captains" group:** a collapsible eyebrow with a chevron and a hover `+`. Each captain is an orchestrator agent with a tinted avatar tile, a name and an unread count. An expanded captain lists its child threads, each with a truncated title and a relative time (`now`) on the right. Captains with nothing new show a muted dim count.
+- **"Captains" group:** a collapsible eyebrow with a chevron and a hover `+`. Each captain is an orchestrator agent with its brush mark (§5.11), a name and an unread count. An expanded captain lists its child threads, each with a truncated title and a relative time (`now`) on the right. Captains with nothing new show a muted dim count.
 - **Footer:** an avatar, the user name and the org name ("Yuzu / Acme") on two lines, with a chevron. It opens the account and workspace menu, so user and workspace live together at the bottom-left.
 - **Thread header:** a tab with the captain avatar, the thread name and an unread count, plus a `+` for a new tab. On the right are the **run cost (`$0.41`)** and a `…` button.
 - **Composer:** a model picker ("Claude Opus 5.5"), an effort picker ("Medium") and an execution target ("Cloud" with a green status dot).
@@ -608,7 +621,7 @@ Row recipe: §5.5 `SidebarMenuButton` (30px tall, 16px icon in `text-fg-4`, `fon
 #### Header
 | Element | Spec |
 |---|---|
-| Workspace switcher | §4.1 recipe: 22px logo tile, `font-semibold text-base` name (truncate), `ChevronDown` 12px in `text-fg-4`. Opens 8.5 |
+| Workspace switcher | §4.1 recipe: 22px workspace tile, `font-semibold text-base` name (truncate), `ChevronDown` 12px in `text-fg-4`. Opens 8.5 |
 | Search | `icon-sm` ghost `Search`. Tooltip "Search `/`". Opens ⌘K in search scope |
 | New thread | `icon-sm` ghost `SquarePen`. Tooltip "New thread `C`". `Alt`-click opens the full composer dialog |
 
@@ -721,7 +734,7 @@ Log out of Acme Robotics               log-out
 - The last crumb shows the `StatusIcon` + mono key + title (truncate).
 - Thread pages append inline metadata chips after the title:
   - harness label pill (Claude Code `orange`)
-  - agent avatar
+  - agent mark (§5.11)
   - live run timer `00:04:12` in `font-mono text-xs` with a pulsing amber dot
   - run cost `$0.41` in `text-xs text-fg-3 tabular-nums` (Capy)
 
@@ -788,7 +801,7 @@ Log out of Acme Robotics               log-out
 
 **Below the fold (optional):** a 3-up feature row of §5.6 cards: "Threads, not tickets" `messages-square` · "Any harness" `terminal-square` · "Review queue" `git-pull-request`. Then a logo strip in `text-fg-4` monochrome.
 
-**Dark mode:** same structure. The frame uses `bg-sunken` and the ring-only `shadow-pop` (dark). The primary button keeps its dark text on the light accent (§2.2).
+**Dark mode:** same structure. The frame uses `bg-sunken` and the ring-only `shadow-pop` (dark). The primary button is warm white with ink text (§2.1).
 
 ---
 
@@ -844,10 +857,13 @@ Log out of Acme Robotics               log-out
 
 ## 11. Brand (Handoff extension)
 
-- **Mark:** an "H" built from two strands whose crossbar steps down half-way, so the left strand hands the thread to the right one. It reads as a plain H at 16px and as a handoff from 24px up. Geometry lives once in `apps/web/src/components/brand/logo.tsx` (`LOGO_MARK_PATH`, 24×24 grid, round-capped strokes at width 3.2, `currentColor`). Never redraw it; import it.
-- **Components:** `LogoMark` (bare glyph, `size` px, inherits text colour), `LogoTile` (the §6 brand tile: `bg-foreground` square, `rounded-[28%]`, mark in `text-fg-inv`, default 22px) and `Logo` (tile + "Handoff AI" wordmark, Geist `font-semibold tracking-[-0.01em]`, wordmark scales with `size`; `wordmark={false}` keeps an sr-only name). Use `Logo` in the landing nav and auth pages, `LogoTile` where a 22px tile is called for, `LogoMark` inline next to text.
-- **Colour:** the mark is always monochrome. The tile is `bg-foreground` with the mark in `text-fg-inv` (the `foreground` / `fg-inv` pair of the active theme). No brand indigo in the mark; indigo stays reserved for the uses in §7.
-- **Assets** (`apps/web/public/`, generated from the same path; regenerate all of them together if the geometry changes): `favicon.svg` (flips tile/mark with `prefers-color-scheme`), `favicon.ico` (16/32/48), `apple-touch-icon.png` (180, solid square; iOS rounds it), `icon-192.png` / `icon-512.png` (rounded tile, transparent corners), `icon-maskable-512.png` (solid, mark inside the 80% safe zone), `og-image.png` (1200×630: lockup, "Hand off the work. Keep the thread." in Geist 600 at `-0.03em`, subline in `text-2`, harness strip in `text-4`).
+- **Mark:** two hand-painted brush posts that make an H, an **orange ball** on the left post and a notch in the right one that will take it: the handoff, just before it happens. It is the idle drawing of the Handoff agent, exported once from the brush engine (`experiments/films/avatars/app`). Geometry lives in `apps/web/src/components/brand/logo.tsx` (`LOGO_INK_PATH`, `LOGO_INK_PATH_SMALL`, `LOGO_BALL_PATH`, `LOGO_VIEW_BOX`). Never redraw it; import it.
+- **Two cuts:** above 32px the posts end in the slits where the brush lifts; at 32px and below the slits go and the gap around the ball widens. `LogoMark` picks the cut from `size`. The gap is a real cut-out, so the mark sits on any surface.
+- **Components:** `LogoMark` (bare mark, `size` px) and `Logo` (mark + "Handoff AI", Geist `font-semibold tracking-[-0.01em]`, wordmark scales with `size`; `wordmark={false}` keeps an sr-only name). Use `Logo` in the landing nav, footer and auth pages, `LogoMark` everywhere else.
+- **Palette:** ink `#1c1b19`, warm white `#f5f3ef`, orange `#e53e1e` (`#f0512b` on dark).
+- **Colour:** posts in `currentColor` (`foreground`), ball in `--logo-ball`, which is orange in every theme. Never a one-colour version, never another accent, no gradients or shadows.
+- **No tile in the UI.** Only app icons have one, because the platform needs a shape: warm white tile, ink posts, orange ball, in light and dark alike. macOS icons are an 824px tile on a 1024px canvas.
+- **Assets**, all generated by `apps/web/scripts/brand-assets/generate.ts` (`bun run brand-assets`, and `bun run brand-assets desktop`); regenerate all of them together if the geometry changes: in `apps/web/public/` `favicon.svg`, `favicon.ico` (16/32/48), `apple-touch-icon.png` (180, solid square; iOS rounds it), `icon-192.png` / `icon-512.png` (rounded tile, transparent corners), `icon-maskable-512.png` (solid, mark inside the 80% safe zone) and `og-image.png` (1200×630: lockup, "Hand off the work. Keep the thread." in Geist 600 at `-0.03em`, subline in `fg-2`); in `apps/desktop/src-tauri/icons/` the png, ico and icns set. The desktop splash (`apps/desktop/src/index.html`) and the emails (`packages/backend/convex/email.ts`) carry the same colours inline.
 
 ---
 
@@ -911,7 +927,7 @@ Seven presets, selected per user in Settings → Appearance and saved to the acc
 
 | Preset (`data-theme`) | Character | Font (`data-font`) | Radius (`data-radius`) | Modes | Density |
 |---|---|---|---|---|---|
-| **Handoff** (`handoff`, default) | Crisp cool neutrals, one indigo | Geist + Geist Mono (`geist`) | default | light + dark | comfortable |
+| **Handoff** (`handoff`, default) | Ink, warm white, one orange | Geist + Geist Mono (`geist`) | default | light + dark | comfortable |
 | Graphite (`graphite`) | Zero-chroma black on white | Inter + JetBrains Mono (`inter`) | sharp | light + dark | comfortable |
 | Paper (`paper`) | Warm stock and ink, terracotta primary | IBM Plex Sans + Plex Mono (`plex`) | soft | light + dark | comfortable |
 | High contrast (`contrast`) | AAA text, strong borders, saturated states | Public Sans + JetBrains Mono (`public-sans`) | sharp | light + dark | comfortable |
@@ -919,9 +935,9 @@ Seven presets, selected per user in Settings → Appearance and saved to the acc
 | Midnight (`midnight`) | Blue-black, focused | Geist + Geist Mono (`geist`) | default | **dark only** | comfortable |
 | Terminal (`terminal`) | Monospace everywhere, phosphor green | JetBrains Mono (`jetbrains`) | none | **dark only** | compact |
 
-Manifest (JS side: names, defaults, modes, `app-bg` / `primary` hex for theme-color and the accent swatch): `apps/web/src/lib/themes.ts`. Colours: the `[data-theme]` blocks in `styles.css`.
+Manifest (JS side: names, defaults, modes, `app-bg` hex for theme-color and the `accent` (`--brand`) hex for the swatch): `apps/web/src/lib/themes.ts`. Colours: the `[data-theme]` blocks in `styles.css`.
 
-Rules every preset follows (keep them when adding one): `card` = `background` (light); dark `popover` is one step (+0.02–0.025 L) above `background`; `secondary` = `muted` = `accent` = `surface-2`; `muted-foreground` = `sidebar-foreground` = `fg-2`; `sidebar-accent` = `surface-3`; `input` = `border-strong`; `ring` = `sidebar-primary` = `chart-1` = `brand` = `primary`; `chart-2…5` = green, amber, violet, teal; dark card shadows are ring-only. Dark content surfaces sit at L 0.13–0.24 with at least 1.15:1 between `app-bg` / `sidebar` / `background`.
+Rules every preset follows (keep them when adding one): `card` = `background` (light); dark `popover` is one step (+0.02–0.025 L) above `background`; `secondary` = `muted` = `accent` = `surface-2`; `muted-foreground` = `sidebar-foreground` = `fg-2`; `sidebar-accent` = `surface-3`; `input` = `border-strong`; `ring` = `chart-1` = `brand`; `sidebar-primary` = `primary`; `brand` = `brand-strong` = `primary` in every preset but Handoff, which keeps ink buttons and an orange brand; `chart-2…5` = green, amber, violet, teal (blue in place of violet on Handoff); dark card shadows are ring-only. Dark content surfaces sit at L 0.13–0.24 with small visible steps between `app-bg` / `sidebar` / `background`.
 
 ### 14.2 Fonts and radius
 
@@ -935,17 +951,32 @@ Rules every preset follows (keep them when adding one): `card` = `background` (l
 - **Mode** (`class="dark"`, light / dark / system) is `lib/theme.ts` (localStorage `handoff-theme`, user menu "Mode", palette "Mode: …"). Dark-only presets force `.dark`; the stored mode is preserved and comes back on a two-mode preset. Every `dark:` utility keeps working because `@custom-variant dark` still keys off `.dark`.
 - **Everything else** is `lib/appearance.ts`. Source of truth: Convex `userPreferences` fields `theme`, `mode`, `font?`, `radius?`, `accent`, `density`, `sidebarDensity`, `motion` (`api.preferences.update` takes `null` for `font` / `radius` to clear an override). localStorage `handoff-appearance` caches the same shape for first paint and is replaced when another account signs in. Local writes are shielded from older server echoes until their own echo arrives.
 - **Init script** (`appearanceInitScript`, the only theme script in `<head>`): before first paint it reads both caches, sets every attribute, toggles `.dark` (forced for dark-only presets) and sets `<meta name="theme-color">` to the preset's `app-bg`. A non-default font is applied after hydration once loaded (§3.1). Never add a second theme script or set these attributes elsewhere.
-- Legacy rows that stored light/dark/system in `theme` are read as Handoff in that mode; `migrations:appearanceThemeToMode` rewrites them (and maps the old default accent indigo to `theme`).
+- Legacy rows that stored light/dark/system in `theme` are read as Handoff in that mode; `migrations:appearanceThemeToMode` rewrites them (and maps the accent that used to be the default, `indigo`, to `theme`).
 
 ### 14.4 Appearance page (`/settings/appearance`)
 
-1. **Theme** section: a gallery `grid grid-cols-3 gap-3 max-[1100px]:grid-cols-2 max-sm:grid-cols-1` of native radio cards (`<label>` + `sr-only` `<input type="radio" name="theme">`, so arrow keys move the selection). Card: `rounded-lg border p-2`; hover `border-border-strong` and the preview lifts `-translate-y-px`; selected `border-primary shadow-[0_0_0_3px_var(--brand-soft)]` + `circle-check` in `text-primary`. The preview is a **live 96px mini shell**: a `div[data-theme][data-radius][data-font]` (plus `.dark` in the current mode, always for dark-only presets) drawn with token utilities (sidebar bars + one `bg-primary` bar, "Aa" in the preset's sans at 11px/600, mono "0x1F", `fg-2` / `border-strong` text bars, a `bg-primary` button, a `green` pill). No hex palettes; no `dark:` utilities inside (they follow `<html>`). Footer: sun or moon glyph + name `text-sm font-medium`, metadata `text-xs text-fg-3` "Font · Radius · Light + Dark" or "Dark only". Selecting a preset clears font / radius overrides, resets the accent to Theme, applies the preset's density only where the user had kept the previous preset's density, and shows a toast "Theme set to X" with **Undo**.
+1. **Theme** section: a gallery `grid grid-cols-3 gap-3 max-[1100px]:grid-cols-2 max-sm:grid-cols-1` of native radio cards (`<label>` + `sr-only` `<input type="radio" name="theme">`, so arrow keys move the selection). Card: `rounded-lg border p-2`; hover `border-border-strong` and the preview lifts `-translate-y-px`; selected `border-primary shadow-[0_0_0_3px_var(--brand-soft)]` + `circle-check` in `text-primary`. The preview is a **live 96px mini shell**: a `div[data-theme][data-radius][data-font]` (plus `.dark` in the current mode, always for dark-only presets) drawn with token utilities (sidebar bars + one `bg-brand` bar, "Aa" in the preset's sans at 11px/600, mono "0x1F", `fg-2` / `border-strong` text bars, a `bg-primary` button, a `green` pill). No hex palettes; no `dark:` utilities inside (they follow `<html>`). Footer: sun or moon glyph + name `text-sm font-medium`, metadata `text-xs text-fg-3` "Font · Radius · Light + Dark" or "Dark only". Selecting a preset clears font / radius overrides, resets the accent to Theme, applies the preset's density only where the user had kept the previous preset's density, and shows a toast "Theme set to X" with **Undo**.
 2. **Mode** row under the gallery: segmented Light / Dark / System; disabled with "X is dark only." for dark-only presets.
-3. **Customize this theme** (collapsible, open when anything is overridden): Font select (each item in its own face; "(theme)" marks the default), Corners segmented (None / Sharp / Default / Soft with a 14px radius glyph), Accent swatches (first swatch Theme = split circle of the preset's light / dark primary; on High contrast the other swatches are disabled: "High contrast keeps its own accent"). An overridden row shows a ghost **Reset**; the header shows **Reset to theme defaults**.
+3. **Customize this theme** (collapsible, open when anything is overridden): Font select (each item in its own face; "(theme)" marks the default), Corners segmented (None / Sharp / Default / Soft with a 14px radius glyph), Accent swatches (first swatch Theme = split circle of the preset's light / dark accent, orange on Handoff; on High contrast the other swatches are disabled: "High contrast keeps its own accent"). An overridden row shows a ghost **Reset**; the header shows **Reset to theme defaults**.
 4. **Density** section: Sidebar density, Thread display (hint when the preset suggests Compact), Motion.
 
 The command palette has "Change theme: X" for every preset and "Mode: Light / Dark / System".
 
 ### 14.5 Contrast floor (checked for every preset × mode)
 
-Body text (`foreground`, `fg-2`) at least 4.5:1 on `background` and `sidebar`; `fg-3` / `fg-4` at least 3:1; text on `primary` / `destructive` at least 4.5:1; `primary` as link text at least 3:1; `border-strong` at least 1.5:1 and `border` at least 1.2:1 on `background`. High contrast: body text at least 7:1 (AAA). Accent overrides keep these floors (dark-mode variants are lighter, with dark `primary-foreground`).
+Body text (`foreground`, `fg-2`) at least 4.5:1 on `background` and `sidebar`; `fg-3` / `fg-4` at least 3:1; text on `primary` / `destructive` / `brand-strong` at least 4.5:1; `brand-strong` as text at least 4.5:1 on `background`, `sidebar` and `brand-soft`; `brand` as a graphic at least 3:1; `border-strong` at least 1.5:1 and `border` at least 1.2:1 on `background`. High contrast: body text at least 7:1 (AAA). Accent overrides keep the floors for text on `primary` and at least 3:1 as link text (dark-mode variants are lighter, with dark `primary-foreground`).
+
+Handoff, measured:
+
+| Pair | Light | Dark |
+|---|---|---|
+| `foreground` on `background` | 17.2 | 14.0 |
+| `fg-2` on `background` / `sidebar` | 7.5 / 6.8 | 8.0 / 8.6 |
+| `fg-3` on `background` / `sidebar` | 5.6 / 5.1 | 5.7 / 6.2 |
+| `fg-4` on `background` / `sidebar` | 3.5 / 3.2 | 3.5 / 3.8 |
+| `primary-foreground` on `primary` | 15.5 | 15.3 |
+| `destructive-foreground` on `destructive` | 6.7 | 7.2 |
+| `brand-strong` on `background` / `sidebar` / `brand-soft` | 5.8 / 5.2 / 5.0 | 5.9 / 6.4 / 5.3 |
+| `brand-foreground` on `brand-strong` | 5.8 | 6.4 |
+| `brand` on `background` / `sidebar` (graphics) | 4.2 / 3.8 | 4.8 / 5.2 |
+| `border` / `border-strong` on `background` | 1.24 / 1.54 | 1.21 / 1.60 |

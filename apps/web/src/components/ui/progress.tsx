@@ -26,7 +26,7 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         className={cn(
-          "h-full w-full origin-left rounded-[inherit] bg-primary transition-transform duration-300",
+          "h-full w-full origin-left rounded-[inherit] bg-brand transition-transform duration-300",
           indicatorClassName
         )}
         data-slot="progress-indicator"

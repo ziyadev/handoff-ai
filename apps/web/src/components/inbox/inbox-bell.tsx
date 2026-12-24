@@ -196,7 +196,7 @@ export const InboxBell = () => {
             >
               <Icon className="size-4" icon={Notification01Icon} />
               {unread > 0 && (
-                <span className="bg-brand text-2xs text-brand-foreground ring-background absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-[3px] leading-none font-semibold tabular-nums ring-2">
+                <span className="bg-brand-strong text-2xs text-brand-foreground ring-background absolute top-0.5 right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full px-[3px] leading-none font-semibold tabular-nums ring-2">
                   {badgeText(unread)}
                 </span>
               )}
