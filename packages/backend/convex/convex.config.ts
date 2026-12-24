@@ -5,12 +5,12 @@ import resend from "@convex-dev/resend/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 // Better Auth installed locally (own schema with the organization plugin's
-// tables), see convex/betterAuth and README "Better Auth schema".
+// tables), see convex/betterAuth and docs/development.md "Better Auth schema".
 import betterAuth from "./betterAuth/convex.config";
 
 // Typed, push-time-validated deployment env vars (read them via
 // `import { env } from "./_generated/server"`). Set per deployment with
-// `bunx convex env set NAME value`; see README "Convex env vars".
+// `bunx convex env set NAME value`; see docs/development.md "Convex env vars".
 const app = defineApp({
   env: {
     // Web app origin (Better Auth baseURL, used to build email links), e.g. http://localhost:4000.
