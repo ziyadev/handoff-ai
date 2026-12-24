@@ -5,12 +5,12 @@ import resend from "@convex-dev/resend/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 // Better Auth installed locally (own schema with the organization plugin's
-// tables), see convex/betterAuth and README "Better Auth schema".
+// tables), see convex/betterAuth and docs/development.md "Better Auth schema".
 import betterAuth from "./betterAuth/convex.config";
 
 // Typed, push-time-validated deployment env vars (read them via
 // `import { env } from "./_generated/server"`). Set per deployment with
-// `bunx convex env set NAME value`; see README "Convex env vars".
+// `bunx convex env set NAME value`; see docs/development.md "Convex env vars".
 const app = defineApp({
   env: {
     // Web app origin (Better Auth baseURL, used to build email links), e.g. http://localhost:4000.
@@ -80,12 +80,21 @@ const app = defineApp({
     // GitHub App webhook secret (POST /signals/github, X-Hub-Signature-256).
     GITHUB_APP_WEBHOOK_SECRET: v.optional(v.string()),
     // OpenRouter key for the thread orchestrator (docs/threads-runtime-design.md).
-    // Unset = the orchestrator posts that it isn't configured and stops.
+    // Unset (and no LLM_GATEWAY_URL) = the orchestrator posts that it isn't
+    // configured and stops.
     OPENROUTER_API_KEY: v.optional(v.string()),
     // OpenRouter-compatible API base, e.g. a gateway, or the scripted model in
     // scripts/fake-openrouter.ts for local dev without a key. The API key is
     // sent there. Unset = https://openrouter.ai/api/v1.
     OPENROUTER_BASE_URL: v.optional(v.string()),
+    // Local LLM gateway of the desktop app's runtime (OpenAI-compatible, e.g.
+    // http://127.0.0.1:14337/llm/v1; docs/desktop-local-design.md). Set = the
+    // orchestrator runs on the user's Claude / ChatGPT subscription (signed in
+    // under Settings > AI subscription), authenticated with SERVICE_SECRET;
+    // OPENROUTER_API_KEY is then unused.
+    LLM_GATEWAY_URL: v.optional(v.string()),
+    // "1" on the desktop app's bundled local deployment (docs/desktop-local-design.md).
+    HANDOFF_DESKTOP: v.optional(v.string()),
   },
 });
 

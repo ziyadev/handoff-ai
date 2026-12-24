@@ -270,8 +270,8 @@ export const alwaysAllowableTool = (tool: string): string | undefined =>
 
 /**
  * Whether people may answer an approval with "Always allow on this thread".
- * An allow-list: merges, workspace changes, role changes, memory
- * suggestions and requests without a purpose always ask.
+ * An allow-list: merges, workspace changes, role changes and requests
+ * without a purpose always ask.
  */
 export const autoApproveEligible = (
   purpose: ApprovalPurpose | undefined

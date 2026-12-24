@@ -1,0 +1,193 @@
+/**
+ * Handoff desktop host: the supervisor the Tauri shell runs with its bundled
+ * bun (`bun host.js`). See docs/desktop-local-design.md.
+ *
+ *   HANDOFF_DATA_DIR       per-user state (Convex db, secrets, logs, sandboxes)
+ *   HANDOFF_RESOURCES_DIR  files shipped with the app (backend binary, web, push bundle)
+ *   HANDOFF_EXIT_ON_STDIN_CLOSE=1  stop when stdin closes or reads "shutdown"
+ *                          (set by the Tauri shell, so the host never outlives it)
+ *
+ * Starts, in order: the Convex local backend (:13210/:13211), its env vars and
+ * functions, the local runtime (:14337) and the web app (:14000), then prints
+ * `HANDOFF_READY <url>`. Progress goes to stdout as `HANDOFF_STATUS <text>`,
+ * a fatal error as `HANDOFF_ERROR <text>`; logs go to stderr and
+ * `<dataDir>/logs/host.log`.
+ */
+import { mkdirSync } from "node:fs";
+import { format } from "node:util";
+import {
+  CONVEX_SITE_URL,
+  READY_PREFIX,
+  RUNTIME_PORT,
+  RUNTIME_URL,
+  resolvePaths,
+  WEB_PORT,
+  WEB_URL,
+} from "./config.ts";
+import { pushFunctions, setDeploymentEnv } from "./convex-admin.ts";
+import type { ConvexBackend } from "./convex-backend.ts";
+import { startConvexBackend } from "./convex-backend.ts";
+import { githubSetupRoutes } from "./github-setup.ts";
+import { errorMessage, log, openLog, status } from "./log.ts";
+import { isPortFree } from "./net.ts";
+import type { LocalRuntime } from "./runtime.ts";
+import { startLocalRuntime } from "./runtime.ts";
+import { loadSecrets } from "./secrets.ts";
+import { startWebServer } from "./web.ts";
+
+const ERROR_PREFIX = "HANDOFF_ERROR";
+const SHUTDOWN_COMMAND = "shutdown";
+
+let backend: ConvexBackend | undefined;
+let runtime: LocalRuntime | undefined;
+let shuttingDown = false;
+
+/** In-process servers (runtime, web) log through console: keep it in host.log. */
+const routeConsoleToLog = (): void => {
+  const scopes = {
+    debug: "app",
+    error: "app:error",
+    info: "app",
+    log: "app",
+    warn: "app:warn",
+  } as const;
+  for (const [method, scope] of Object.entries(scopes)) {
+    console[method as keyof typeof scopes] = (...args: unknown[]) => {
+      log(scope, format(...args));
+    };
+  }
+};
+
+let shutdownDone: Promise<never> | undefined;
+
+/** Stops everything once; later calls (stdin "end" then "close", signals) wait for it. */
+const shutdown = (code: number, reason: string): Promise<never> => {
+  shutdownDone ??= (async () => {
+    shuttingDown = true;
+    log("host", `shutting down (${reason})`);
+    // Side by side: the backend is the one process that would outlive us.
+    const results = await Promise.allSettled([
+      runtime?.stop(),
+      backend?.stop(),
+    ]);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        log("host", `stop failed: ${errorMessage(result.reason)}`);
+      }
+    }
+    return process.exit(code);
+  })();
+  return shutdownDone;
+};
+
+const fail = async (message: string): Promise<never> => {
+  log("host", `fatal: ${message}`);
+  process.stdout.write(`${ERROR_PREFIX} ${message.split("\n")[0]}\n`);
+  return await shutdown(1, "fatal error");
+};
+
+const watchStdin = (): void => {
+  let buffered = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk: string) => {
+    buffered += chunk;
+    if (buffered.includes(SHUTDOWN_COMMAND)) {
+      shutdown(0, "shutdown requested");
+    }
+    buffered = buffered.slice(-SHUTDOWN_COMMAND.length);
+  });
+  process.stdin.on("end", () => shutdown(0, "stdin closed"));
+  process.stdin.on("close", () => shutdown(0, "stdin closed"));
+  process.stdin.resume();
+};
+
+const installSignalHandlers = (): void => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => shutdown(0, signal));
+  }
+  if (process.env.HANDOFF_EXIT_ON_STDIN_CLOSE === "1") {
+    watchStdin();
+  }
+};
+
+/** The runtime and web app run in this process: their ports must be free. */
+const assertPortsFree = async (): Promise<void> => {
+  for (const [port, what] of [
+    [WEB_PORT, "the web app"],
+    [RUNTIME_PORT, "the agent runtime"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: two quick checks, clearer errors in order
+    if (!(await isPortFree(port))) {
+      throw new Error(
+        `Port ${port} (${what}) is already in use. Another Handoff may still be running, or another program uses it; quit it and start Handoff again.`
+      );
+    }
+  }
+};
+
+const start = async (): Promise<void> => {
+  const paths = resolvePaths();
+  mkdirSync(paths.dataDir, { recursive: true });
+  const logFile = openLog(paths.dataDir);
+  routeConsoleToLog();
+  installSignalHandlers();
+  log(
+    "host",
+    `data ${paths.dataDir}, resources ${paths.resourcesDir}, log ${logFile}`
+  );
+
+  const secrets = loadSecrets(paths.dataDir);
+  await assertPortsFree();
+
+  status("Starting the database");
+  backend = await startConvexBackend({
+    binary: paths.convexBinary,
+    dataDir: paths.dataDir,
+    instanceSecret: secrets.CONVEX_INSTANCE_SECRET,
+    onUnexpectedExit: (reason) => {
+      if (!shuttingDown) {
+        fail(reason);
+      }
+    },
+  });
+
+  status("Configuring the backend");
+  // Before the push: convex.config.ts validates required env vars at push time.
+  await setDeploymentEnv(backend.adminKey, {
+    SITE_URL: WEB_URL,
+    BETTER_AUTH_SECRET: secrets.BETTER_AUTH_SECRET,
+    INTEGRATIONS_ENC_KEY: secrets.INTEGRATIONS_ENC_KEY,
+    SERVICE_SECRET: secrets.SERVICE_SECRET,
+    HARNESS_WORKER_URL: RUNTIME_URL,
+    LLM_GATEWAY_URL: `${RUNTIME_URL}/llm/v1`,
+    // Workers run on this machine: they reach /mcp over plain http.
+    HANDOFF_MCP_INTERNAL_URL: CONVEX_SITE_URL,
+    HANDOFF_DESKTOP: "1",
+  });
+
+  status("Updating the backend functions");
+  await pushFunctions({
+    adminKey: backend.adminKey,
+    dataDir: paths.dataDir,
+    pushRequestFile: paths.pushRequest,
+  });
+
+  status("Starting the agent runtime");
+  runtime = await startLocalRuntime({
+    credKey: secrets.CRED_KEY,
+    dataDir: paths.dataDir,
+    serviceSecret: secrets.SERVICE_SECRET,
+    extraRoutes: githubSetupRoutes(backend.adminKey),
+  });
+
+  status("Starting the app");
+  await startWebServer(paths.webEntry);
+
+  process.stdout.write(`${READY_PREFIX} ${WEB_URL}\n`);
+  log("host", `ready: ${WEB_URL}`);
+};
+
+start().catch((error: unknown) => {
+  log("host", errorMessage(error));
+  return fail(error instanceof Error ? error.message : String(error));
+});

@@ -49,6 +49,7 @@ const ADMIN_MODULES = [
   "threadAssign",
   "memberProfiles",
   "routines",
+  "orchestratorMemory",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */
@@ -61,6 +62,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "Draws an avatar for the picker and stores nothing; saving it goes through roles and orchestrators.",
   avatars: "The signed-in user's own profile picture.",
   workspaceLogo: "Looks up the workspace's own logo on the web.",
+  llmGateway:
+    "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
   preferences: "The signed-in user's own UI preferences.",
   nav: "The signed-in user's own read marks and sidebar pins.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",

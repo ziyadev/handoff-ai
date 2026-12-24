@@ -161,6 +161,9 @@ export const grantsFor = (
 
 // ---- Handoff workspace grant ---------------------------------------------------------
 
+/** Handoff tool areas every grant but `off` allows (handoffToolAllowed). */
+const MEMORY_AREAS: ReadonlySet<string> = new Set(["memory", "skill"]);
+
 export interface HandoffGrant {
   mode: McpGrantMode;
   /** `custom`: the allowed Handoff tool names. */
@@ -182,8 +185,13 @@ export const handoffGrantFor = (orchestrator: {
 /** Whether the grant lets the orchestrator call a Handoff tool of this kind. */
 export const handoffToolAllowed = (
   grant: HandoffGrant,
-  tool: { kind: string; name: string }
+  tool: { area?: string; kind: string; name: string }
 ): boolean => {
+  // Its own memory and skills (handoffTools/memory.ts) are the
+  // orchestrator's notes, not workspace changes: any grant but off.
+  if (tool.area !== undefined && MEMORY_AREAS.has(tool.area)) {
+    return grant.mode !== "off";
+  }
   switch (grant.mode) {
     case "off":
       return false;

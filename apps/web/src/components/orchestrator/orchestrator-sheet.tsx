@@ -18,6 +18,7 @@ import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
 import { McpGrantsSettings } from "#/components/orchestrator/mcp-grants-settings.tsx";
+import { MemorySettings } from "#/components/orchestrator/memory-settings.tsx";
 import { ModelPicker } from "#/components/orchestrator/model-picker.tsx";
 import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avatar.tsx";
 import { TeamRoleAvatar } from "#/components/orchestrator/orchestrator-parts.tsx";
@@ -80,6 +81,7 @@ export const ORCHESTRATOR_SECTION_IDS: ReadonlySet<string> = new Set([
   "specialists",
   "team",
   "tools",
+  "memory",
   "budgets",
   "budget",
   "escalation",
@@ -434,6 +436,19 @@ const LeadSections = ({
       </EditorSection>
 
       <EditorSection
+        description="Facts, lessons and skills Handoff keeps from its work and reads before it plans."
+        id="memory"
+        title="Memory and skills"
+      >
+        <MemorySettings
+          onChange={set("learnFromThreads")}
+          readOnly={readOnly}
+          slug={orchestrator.slug}
+          value={draft.learnFromThreads}
+        />
+      </EditorSection>
+
+      <EditorSection
         description="Hard limits on what agents can spend. Sessions stop and report back when they hit a cap."
         id="budgets"
         title="Budgets"
@@ -563,6 +578,19 @@ const SpecialistSections = ({
           isLead={false}
           onChange={set("mcpGrants")}
           readOnly={readOnly}
+        />
+      </EditorSection>
+
+      <EditorSection
+        description="Facts, lessons and skills it keeps from its work and reads before it plans."
+        id="memory"
+        title="Memory and skills"
+      >
+        <MemorySettings
+          onChange={set("learnFromThreads")}
+          readOnly={readOnly}
+          slug={orchestrator.slug}
+          value={draft.learnFromThreads}
         />
       </EditorSection>
 

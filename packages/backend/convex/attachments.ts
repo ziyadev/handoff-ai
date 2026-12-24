@@ -402,11 +402,22 @@ export const forActivities = internalQuery({
 export const TEXT_FILE_PROMPT_MAX = 12_000;
 /** Chars of all text files of one turn. */
 export const TEXT_TOTAL_PROMPT_MAX = 40_000;
+const IMAGE_MODEL_PREFIXES = [
+  "anthropic/",
+  "openai-codex/",
+  "openai/",
+  "github-copilot/",
+];
+
 /** Images above this go by URL only (provider image limits). */
 const IMAGE_PROMPT_MAX_BYTES = 5 * 1024 * 1024;
 
-/** Orchestrator models that take image input (OpenRouter slugs). */
-export const modelReadsImages = (slug: string) => slug.startsWith("anthropic/");
+/**
+ * Orchestrator models that take image input: Claude (OpenRouter slugs and
+ * subscription ids) and GPT via the desktop app's gateway; GLM doesn't.
+ */
+export const modelReadsImages = (slug: string) =>
+  IMAGE_MODEL_PREFIXES.some((prefix) => slug.startsWith(prefix));
 
 export type PromptAttachment = typeof promptRowValidator.type & {
   /** Inlined text (text files), already clipped. */

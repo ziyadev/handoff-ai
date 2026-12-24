@@ -1,4 +1,5 @@
 import { handoffError } from "./actor";
+import { MEMORY_TOOLS, SKILL_TOOLS } from "./memory";
 import { ORCHESTRATOR_TOOLS } from "./orchestrators";
 import { REPO_TOOLS } from "./repositories";
 import { ROLE_TOOLS } from "./roles";
@@ -36,6 +37,8 @@ export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
   ...SESSION_TOOLS,
   ...HARNESS_TOOLS,
   ...MCP_TOOLS,
+  ...MEMORY_TOOLS,
+  ...SKILL_TOOLS,
 ];
 
 /**
@@ -133,10 +136,6 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Seeds the default team on first visit; no agent use case.",
   "threads:resolveApproval": HUMAN_LOOP,
   "threads:revokeAutoApprove": HUMAN_LOOP,
-  "orchestratorMemory:add":
-    "Team notes reach every later thread, so a person writes or approves them; orchestrators only suggest one (suggest_memory).",
-  "orchestratorMemory:archive":
-    "Which team notes orchestrators read is decided by people, not by an agent.",
   "threads:sendMessage": HUMAN_LOOP,
   "threads:setPermissionMode":
     "A thread's permission mode is what people allow its orchestrators; an agent must never change its own.",
@@ -181,6 +180,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "routines:setEnabled": ROUTINES_UI,
   "routines:takeOver": ROUTINES_UI,
   "routines:remove": ROUTINES_UI,
+  "orchestratorMemory:improveNow":
+    "Runs a paid model call over recent threads from the Memory tab; in a thread the orchestrator improves itself with the memory tools.",
   "routines:runNow": ROUTINES_UI,
 };
 

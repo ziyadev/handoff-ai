@@ -4,7 +4,10 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { NO_CAP_USD } from "./budgetModel";
 import type { ContainerSize } from "./containerSizes";
-import { DEFAULT_ORCHESTRATOR_MODEL } from "./orchestratorModels";
+import {
+  DEFAULT_ORCHESTRATOR_MODEL,
+  defaultOrchestratorModel,
+} from "./orchestratorModels";
 import type { RuleMatch } from "./signalModel";
 import type {
   ApprovalGate,
@@ -277,6 +280,8 @@ export const ensureTeam = async (
       ctx.db.insert("orchestrators", {
         ...audit,
         ...fields,
+        // Picked at insert: the desktop (gateway) default differs.
+        modelId: defaultOrchestratorModel(),
         slug: orchestratorSlugs[i] as string,
         position: i,
         status: "online",

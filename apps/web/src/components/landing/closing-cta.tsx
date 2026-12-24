@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { CtaButtons } from "#/components/landing/cta-buttons.tsx";
+import { DownloadCtas } from "#/components/landing/download-section.tsx";
 import { CONTAINER, H2 } from "#/components/landing/section.tsx";
 
 export const ClosingCta = () => (
@@ -14,10 +14,10 @@ export const ClosingCta = () => (
         Hand off your first thread.
       </h2>
       <p className="text-md text-fg-2 max-w-[520px] leading-[1.55] text-pretty">
-        Connect a repository and a harness, describe the change, and watch the
-        board move.
+        Install the app, sign in with your AI subscription, connect a repository
+        and watch the board move.
       </p>
-      <CtaButtons className="mt-2" />
+      <DownloadCtas className="mt-2" />
     </div>
   </section>
 );

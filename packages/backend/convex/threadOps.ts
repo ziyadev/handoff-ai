@@ -39,6 +39,7 @@ import {
   threadBudgetNotices,
 } from "./orchestratorBudget";
 import { LIVE_WRITING_LABEL } from "./orchestratorLive";
+import { scheduleReflection } from "./orchestratorMemory";
 import {
   dropPendingEvents,
   isSpecialistAgent,
@@ -71,7 +72,6 @@ import {
   threadAgents,
   threadPermissionOf,
   uniqueAgentKey,
-  workspaceRepositories,
 } from "./threadCore";
 import { parseLinkUrl } from "./threadLinkParse";
 import type {
@@ -85,7 +85,6 @@ import {
   approvalChangeValidator,
   approvalPurposeValidator,
   CLOSED_THREAD_STATUSES,
-  checkNoteText,
   checkOrchestratorMessage,
   clipLine,
   DECISION_KEY_MAX,
@@ -104,7 +103,6 @@ import {
   liveValidator,
   MAX_DECISIONS,
   MAX_FINDINGS,
-  MAX_NOTE_SUGGESTIONS,
   REPORT_SUMMARY_MAX,
   TASK_MAX,
   THREAD_STATUS_LABELS,
@@ -1415,11 +1413,6 @@ const normalizePurpose = (purpose: ApprovalPurpose): ApprovalPurpose => {
     // [handoff tools] filed by handoff_call with a server-computed preview.
     case "workspace_change":
       return purpose;
-    case "remember":
-      throw threadError(
-        "invalid",
-        "request_approval: use suggest_memory to propose a team note."
-      );
     default:
       return { kind: "delegate" };
   }
@@ -1675,74 +1668,6 @@ export const consumeApproval = internalMutation({
   },
 });
 
-// ---- suggest_memory -----------------------------------------------------------------
-
-const MAX_APPROVALS_FOR_SUGGESTIONS = 200;
-
-/**
- * Suggests a team note: a card people may accept (threads.resolveApproval
- * saves it, `agent:manage` needed) or dismiss. It blocks nothing: its state
- * is `suggested`, so the thread doesn't wait for it, nobody's inbox gets it
- * and the asker isn't woken. At most MAX_NOTE_SUGGESTIONS per thread.
- */
-export const suggestMemory = internalMutation({
-  args: {
-    threadId: v.id("threads"),
-    text: v.string(),
-    /** Full name; the note then only applies to threads on it. */
-    repository: v.optional(v.string()),
-    authorKey: v.optional(v.string()),
-  },
-  returns: v.object({ activityId: v.id("threadActivities") }),
-  handler: async (ctx, { threadId, text, repository, authorKey }) => {
-    const thread = await requireThreadDoc(ctx, threadId);
-    const note = checkNoteText(text);
-    const approvals = await ctx.db
-      .query("threadActivities")
-      .withIndex("by_threadId_and_type_and_at", (q) =>
-        q.eq("threadId", thread._id).eq("type", "approval")
-      )
-      .order("desc")
-      .take(MAX_APPROVALS_FOR_SUGGESTIONS);
-    const suggested = approvals.filter(
-      (row) => row.type === "approval" && row.purpose?.kind === "remember"
-    ).length;
-    if (suggested >= MAX_NOTE_SUGGESTIONS) {
-      throw threadError(
-        "limit",
-        `suggest_memory: at most ${MAX_NOTE_SUGGESTIONS} suggestions per thread, and this one has them. Go on without it.`
-      );
-    }
-    const wanted = repository?.trim().toLowerCase();
-    const repo = wanted
-      ? (await workspaceRepositories(ctx, thread.organizationId)).find(
-          (row) => row.fullName.toLowerCase() === wanted
-        )
-      : undefined;
-    if (wanted && !repo) {
-      throw threadError(
-        "invalid",
-        `suggest_memory: no repository "${clipLine(repository ?? "", 80)}" in this workspace.`
-      );
-    }
-    const author = await actorKeyOf(ctx, thread, authorKey);
-    const activityId = await insertActivity(ctx, thread, {
-      type: "approval",
-      authorKey: author,
-      authorId: author,
-      question: "Remember this for later threads?",
-      detail: note,
-      state: "suggested",
-      purpose: {
-        kind: "remember",
-        text: note,
-        ...(repo ? { repositoryId: repo._id } : {}),
-      },
-    });
-    return { activityId };
-  },
-});
-
 // ---- note_decision ------------------------------------------------------------------
 
 const DECISION_KEY = /^[a-z][a-z0-9_]*$/u;
@@ -1970,6 +1895,10 @@ export const setThreadStatus = async (
   await notifyThreadStatus(ctx, thread._id, status, actorKey); // inbox: resolve on close
   if (status === "done") {
     await followSignalStatus(ctx, thread, "resolved");
+  }
+  // Learn from it (orchestratorReflection.ts), once it settles.
+  if (status === "done" || status === "failed") {
+    await scheduleReflection(ctx, thread);
   }
   return true;
 };

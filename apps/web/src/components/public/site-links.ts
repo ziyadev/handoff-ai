@@ -4,4 +4,5 @@ export const SECTION_LINKS = [
   { hash: "teammates", label: "Teammates" },
   { hash: "cost", label: "Cost" },
   { hash: "signals", label: "Signals" },
+  { hash: "download", label: "Download" },
 ] as const;

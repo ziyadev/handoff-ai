@@ -158,7 +158,13 @@ export const useStartGithubInstall = () => {
   const start = useCallback(async () => {
     setPending(true);
     try {
-      const { url } = await startInstall({});
+      const { external, url } = await startInstall({});
+      if (external) {
+        // The desktop shell hands new windows to the system browser.
+        window.open(url, "_blank", "noopener,noreferrer");
+        setPending(false);
+        return;
+      }
       window.location.assign(url);
     } catch (error) {
       setPending(false);

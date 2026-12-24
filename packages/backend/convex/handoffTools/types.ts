@@ -22,6 +22,8 @@ export const HANDOFF_AREAS = [
   "sessions",
   "harnesses",
   "mcps",
+  "memory",
+  "skill",
   "worker",
 ] as const;
 export type HandoffArea = (typeof HANDOFF_AREAS)[number];
