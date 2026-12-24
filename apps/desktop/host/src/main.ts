@@ -35,6 +35,9 @@ import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
 import { startWebServer } from "./web.ts";
 
+const JWKS_ATTEMPTS = 10;
+const JWKS_RETRY_MS = 500;
+
 const ERROR_PREFIX = "HANDOFF_ERROR";
 const SHUTDOWN_COMMAND = "shutdown";
 
@@ -125,6 +128,28 @@ const assertPortsFree = async (): Promise<void> => {
   }
 };
 
+/**
+ * Creates the sign-in token key before the app opens. Left to the first
+ * sign-up, parallel requests can each create a key, and Convex then rejects
+ * the session token ("kid does not match any key in the JWKS").
+ */
+const ensureSigningKey = async (): Promise<void> => {
+  const url = `${CONVEX_SITE_URL}/api/auth/convex/jwks`;
+  for (let attempt = 1; attempt <= JWKS_ATTEMPTS; attempt += 1) {
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: retries, one at a time.
+      const response = await fetch(url);
+      if (response.ok) {
+        return;
+      }
+      log("host", `signing key: HTTP ${response.status}`);
+    } catch (error) {
+      log("host", `signing key: ${errorMessage(error)}`);
+    }
+    await new Promise((done) => setTimeout(done, JWKS_RETRY_MS));
+  }
+};
+
 const start = async (): Promise<void> => {
   const paths = resolvePaths();
   mkdirSync(paths.dataDir, { recursive: true });
@@ -171,6 +196,9 @@ const start = async (): Promise<void> => {
     dataDir: paths.dataDir,
     pushRequestFile: paths.pushRequest,
   });
+
+  status("Preparing sign-in");
+  await ensureSigningKey();
 
   status("Starting the agent runtime");
   runtime = await startLocalRuntime({
