@@ -5,7 +5,10 @@ import { buildCiTools } from "../convex/orchestratorCiTools";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
 import { buildMergeTools } from "../convex/orchestratorMerge";
-import { baseInstructions } from "../convex/orchestratorPrompt";
+import {
+  baseInstructions,
+  LOCAL_REPOSITORIES_GUIDANCE,
+} from "../convex/orchestratorPrompt";
 import { buildReviewTools } from "../convex/orchestratorReviewTools";
 import {
   orchestratorToolDescriptions,
@@ -33,7 +36,7 @@ const specialistBridge = { agentKey: "qa" } as never;
 
 const builtNames = (bridge: never): string[] =>
   [
-    buildMergeTools(ctx, bridge),
+    buildMergeTools(ctx, bridge, { github: true, local: true }),
     buildCiTools(ctx, bridge),
     buildReviewTools(ctx, bridge),
     buildGitTools(ctx, bridge),
@@ -314,5 +317,52 @@ describe("read-only worker prompt", () => {
     expect(prompt).toContain("commit your work on the work branch");
     expect(prompt).toContain("never create empty commits");
     expect(prompt).not.toContain("cannot commit or push");
+  });
+});
+
+describe("local folder repositories", () => {
+  const input = {
+    branch: "handoff/hnd-7-fixer",
+    instructions: "Keep the diff small.",
+    key: "fixer",
+    repoFullName: "local/shop",
+    task: "Guard the null cart id.",
+    threadKey: "HND-7",
+    threadTitle: "Checkout crash",
+  };
+
+  test("the worker prompt has no pull requests or CI, and names real tools", () => {
+    const prompt = buildHarnessPrompt({ ...input, local: true });
+    expect(prompt).toContain("no pull requests and no CI");
+    expect(prompt).not.toContain("`origin/pr/<n>`");
+    expect(prompt).not.toContain("get_pr_feedback");
+    expect(prompt).not.toContain("get_ci_failures");
+    expect(prompt).toContain("never create empty commits");
+    for (const word of snakeWords(prompt)) {
+      expect([word, WORKER_TOOL_NAMES.includes(word)]).toEqual([word, true]);
+    }
+  });
+
+  test("merge tools follow the repository kinds", () => {
+    const names = (kinds: { github: boolean; local: boolean }) =>
+      Object.keys(buildMergeTools(ctx, leadBridge, kinds));
+    expect(names({ github: true, local: false })).toContain(
+      "merge_pull_request"
+    );
+    expect(names({ github: true, local: false })).not.toContain(
+      "merge_local_branch"
+    );
+    expect(names({ github: false, local: true })).toEqual([
+      "merge_local_branch",
+    ]);
+  });
+
+  test("the orchestrator guidance names only tools that exist", () => {
+    for (const word of snakeWords(LOCAL_REPOSITORIES_GUIDANCE)) {
+      expect([
+        word,
+        LEAD_TOOLS.has(word) || NOT_ORCHESTRATOR_TOOLS.has(word),
+      ]).toEqual([word, true]);
+    }
   });
 });

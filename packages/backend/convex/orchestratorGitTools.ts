@@ -17,6 +17,7 @@ import {
   repoPath,
   requireGithubAppConfig,
 } from "./github";
+import { installationOf } from "./githubModel";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import type { UpdateBranchTarget } from "./sessionGit";
@@ -396,9 +397,7 @@ export const loadCancelTarget = internalQuery({
     const repository = session?.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    const installation = await installationOf(ctx.db, repository);
     if (!(session && repository && installation && session.prNumber)) {
       return null;
     }
@@ -406,7 +405,7 @@ export const loadCancelTarget = internalQuery({
       number: session.prNumber,
       branch: session.branch,
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
     };
   },

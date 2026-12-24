@@ -22,6 +22,7 @@ import {
   requireGithubAppConfig,
   STATUSES_UNREADABLE_KEY,
 } from "./github";
+import { installationOf } from "./githubModel";
 import { findAgent } from "./threadCore";
 import { fenceUntrusted } from "./untrusted";
 
@@ -169,15 +170,13 @@ export const repoCiTarget = internalQuery({
   returns: repoTargetValidator,
   handler: async (ctx, { repositoryId }) => {
     const repository = await ctx.db.get("repositories", repositoryId);
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    const installation = await installationOf(ctx.db, repository);
     if (!(repository && installation)) {
       return null;
     }
     return {
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
       defaultBranch: repository.defaultBranch,
       baseCheckedAt: repository.baseHealth?.checkedAt,
@@ -405,15 +404,13 @@ export const failureTarget = internalQuery({
     const repository = session?.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    const installation = await installationOf(ctx.db, repository);
     if (!(session && repository && installation)) {
       return null;
     }
     return {
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
       headSha: session.ci?.headSha,
     };

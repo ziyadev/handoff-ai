@@ -13,6 +13,8 @@ import {
   repoPath,
   requireGithubAppConfig,
 } from "./github";
+import { installationOf, isLocalRepository } from "./githubModel";
+import { readLocalRepoRequest } from "./harnessWorker";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { findAgent } from "./threadCore";
@@ -360,11 +362,21 @@ export const inspectTarget = internalQuery({
     v.object({ ok: v.literal(false), error: v.string() }),
     v.object({
       ok: v.literal(true),
+      kind: v.literal("github"),
       branch: v.string(),
       defaultBranch: v.string(),
       fullName: v.string(),
       githubRepoId: v.number(),
       installationId: v.number(),
+    }),
+    // A folder on the desktop app's computer: read through the local runtime.
+    v.object({
+      ok: v.literal(true),
+      kind: v.literal("local"),
+      branch: v.string(),
+      defaultBranch: v.string(),
+      fullName: v.string(),
+      localPath: v.string(),
     })
   ),
   handler: async (ctx, { threadId, agent }) => {
@@ -381,9 +393,17 @@ export const inspectTarget = internalQuery({
     const repository = session.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    if (repository && isLocalRepository(repository) && repository.localPath) {
+      return {
+        ok: true as const,
+        kind: "local" as const,
+        branch: session.branch,
+        defaultBranch: repository.defaultBranch,
+        fullName: repository.fullName,
+        localPath: repository.localPath,
+      };
+    }
+    const installation = await installationOf(ctx.db, repository);
     if (!(repository && installation)) {
       return {
         ok: false as const,
@@ -392,10 +412,11 @@ export const inspectTarget = internalQuery({
     }
     return {
       ok: true as const,
+      kind: "github" as const,
       branch: session.branch,
       defaultBranch: repository.defaultBranch ?? "main",
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
     };
   },
@@ -596,8 +617,26 @@ export const runReadDiff = async (
     if (!target.ok) {
       return failure(target.error);
     }
-    const token = await readToken(target);
     const { branch, defaultBranch: base } = target;
+    if (target.kind === "local") {
+      const local = await readLocalRepoRequest("compare", {
+        path: target.localPath,
+        base,
+        branch,
+      });
+      if (!local.ok) {
+        return local.code === "not_found"
+          ? { ok: true, result: local.message }
+          : failure(local.message);
+      }
+      const text = formatDiff(parseCompare(local.data), {
+        base,
+        branch,
+        path: input.path,
+      });
+      return { ok: true, result: fenceUntrusted("repository", text) };
+    }
+    const token = await readToken(target);
     let raw: unknown;
     try {
       raw = await githubFetch(
@@ -644,8 +683,21 @@ export const runReadFile = async (
     if (!target.ok) {
       return failure(target.error);
     }
-    const token = await readToken(target);
     const ref = input.ref === "base" ? target.defaultBranch : target.branch;
+    if (target.kind === "local") {
+      const local = await readLocalRepoRequest("file", {
+        path: target.localPath,
+        ref,
+        file: path,
+      });
+      return local.ok
+        ? {
+            ok: true,
+            result: fenceUntrusted("repository", formatFile(local.data, path)),
+          }
+        : failure(local.message);
+    }
+    const token = await readToken(target);
     const encodedPath = path
       .split("/")
       .map((part) => encodeURIComponent(part))

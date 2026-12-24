@@ -60,7 +60,7 @@ export const deleteInstallationRepositories = async (
   await Promise.all(repositories.map((row) => deleteRepository(ctx, row._id)));
 };
 
-/** Workspace deletion: every installation link and repository of the workspace. */
+/** Workspace deletion: every installation link and repository of the workspace (local folders included). */
 export const deleteWorkspaceGithub = async (
   ctx: MutationCtx,
   organizationId: string
@@ -77,4 +77,13 @@ export const deleteWorkspaceGithub = async (
       await ctx.db.delete("githubInstallations", row._id);
     })
   );
+  // Local folders (desktop app) have no installation: forgotten here (the
+  // folders themselves are never touched).
+  const local = await ctx.db
+    .query("repositories")
+    .withIndex("by_organizationId_and_githubRepoId", (q) =>
+      q.eq("organizationId", organizationId).eq("githubRepoId", undefined)
+    )
+    .take(MAX_ROWS);
+  await Promise.all(local.map((row) => deleteRepository(ctx, row._id)));
 };

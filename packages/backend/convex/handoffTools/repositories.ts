@@ -112,6 +112,10 @@ export const reposGet = readTool({
       ...repoSummary(repo, slugs),
       description: repo.description ?? null,
       htmlUrl: repo.htmlUrl,
+      // A folder on the desktop app's computer: no GitHub, PRs or CI.
+      ...(repo.kind === "local"
+        ? { kind: "local", localPath: repo.localPath ?? null }
+        : {}),
       setup: {
         state: setup.state,
         error: setup.error,

@@ -3,9 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useConnectGithub } from "#/components/connections/use-connect-github.tsx";
+import { useAddFolderDialog } from "#/components/repositories/add-folder-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/local-folders.ts";
 import type { SetupStatus } from "#/lib/setup.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -53,6 +55,67 @@ const StepRow = ({ action, allowed, done, hint, title }: StepRowProps) => (
   </li>
 );
 
+interface RepoStepProps {
+  agentDone: boolean;
+  allowed: boolean;
+  done: boolean;
+}
+
+const GithubStep = ({
+  agentDone,
+  allowed,
+  done,
+  installed,
+}: RepoStepProps & { installed: boolean }) => {
+  const { connect, dialog, pending } = useConnectGithub();
+  return (
+    <>
+      <StepRow
+        action={
+          <Button
+            disabled={pending}
+            onClick={connect}
+            size="sm"
+            variant={agentDone ? "default" : "secondary"}
+          >
+            {installed ? "Pick repositories" : "Connect"}
+          </Button>
+        }
+        allowed={allowed}
+        done={done}
+        hint="Agents read your code there and open pull requests"
+        title="Connect GitHub"
+      />
+      {dialog}
+    </>
+  );
+};
+
+/** Desktop app: a project folder on this computer instead of GitHub. */
+const FolderStep = ({ agentDone, allowed, done }: RepoStepProps) => {
+  const { dialog, open } = useAddFolderDialog();
+  return (
+    <>
+      <StepRow
+        action={
+          <Button
+            onClick={open}
+            size="sm"
+            variant={agentDone ? "default" : "secondary"}
+          >
+            Add a folder
+          </Button>
+        }
+        allowed={allowed}
+        done={done}
+        hint="A project on this computer. Agents work on a copy and hand back a branch"
+        title="Add a project folder"
+      />
+      {dialog}
+    </>
+  );
+};
+
 /**
  * First run: the two connections a thread needs. Reads its progress from the
  * workspace, so it goes away by itself once both are there.
@@ -60,9 +123,8 @@ const StepRow = ({ action, allowed, done, hint, title }: StepRowProps) => (
 export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
   const canConnectAgent = useCan("harness:manage");
   const canConnectGithub = useCan("integration:manage");
-  const { connect, dialog, pending } = useConnectGithub();
   const agentDone = setup.harness.connected.length > 0;
-  const { installed, repoCount } = setup.github;
+  const { repoCount } = setup.github;
 
   return (
     <Card>
@@ -83,24 +145,21 @@ export const GettingStartedCard = ({ setup }: { setup: SetupStatus }) => {
           hint="Claude, Cursor or GitHub Copilot does the work, on your plan"
           title="Connect a coding agent"
         />
-        <StepRow
-          action={
-            <Button
-              disabled={pending}
-              onClick={connect}
-              size="sm"
-              variant={agentDone ? "default" : "secondary"}
-            >
-              {installed ? "Pick repositories" : "Connect"}
-            </Button>
-          }
-          allowed={canConnectGithub}
-          done={repoCount > 0}
-          hint="Agents read your code there and open pull requests"
-          title="Connect GitHub"
-        />
+        {IS_DESKTOP ? (
+          <FolderStep
+            agentDone={agentDone}
+            allowed={canConnectGithub}
+            done={repoCount > 0}
+          />
+        ) : (
+          <GithubStep
+            agentDone={agentDone}
+            allowed={canConnectGithub}
+            done={repoCount > 0}
+            installed={setup.github.installed}
+          />
+        )}
       </ol>
-      {dialog}
     </Card>
   );
 };

@@ -163,6 +163,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "harnesses:setDefaultModel":
     "Changes the workspace's default harness model (harness:manage); set from Settings > Harnesses.",
   "githubApp:startInstall": GITHUB_UI,
+  "repositories:addLocal":
+    "Desktop app only: adds a folder on the person's computer (a path they pick, maybe running git init there); people add folders from Settings > Connections.",
   "githubApp:addRepositories": GITHUB_UI,
   "githubApp:listAvailable": GITHUB_UI,
   "githubApp:refreshRepositories":

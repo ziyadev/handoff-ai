@@ -16,6 +16,9 @@ const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
 const PATH_PATTERN =
   /(?<prefix>^|[\s"'=:(<>,;|&`[{])(?<root>\/home\/(?:agent|claude|codex)|\/tmp)(?=$|[/\s"'):;,|&`\]}])/gu;
 
+/** `file://` URLs (split out, kept as they are). */
+const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
+
 export interface HostContainerOptions {
   /** Directories appended to PATH (fallback shims). */
   pathAfter: string[];
@@ -53,6 +56,17 @@ export class HostContainer {
   }
 
   mapText(text: string, shell = true): string {
+    // A `file://` URL names a folder on the computer (a local repository's
+    // clone URL, e.g. file:///C:/tmp/app): never rewritten into the sandbox.
+    return text
+      .split(FILE_URL)
+      .map((part, index) =>
+        index % 2 === 1 ? part : this.#mapPaths(part, shell)
+      )
+      .join("");
+  }
+
+  #mapPaths(text: string, shell: boolean): string {
     return text.replace(PATH_PATTERN, (...args) => {
       const groups = args.at(-1) as { prefix: string; root: string };
       const host = join(this.#options.root, groups.root);

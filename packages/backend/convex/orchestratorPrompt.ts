@@ -45,6 +45,10 @@ export interface ContextRepository {
   allowedRoles: string[];
   defaultBranch: string;
   fullName: string;
+  /** A folder on the desktop app's computer (no PRs, no CI). */
+  local?: boolean;
+  /** The local folder's path. */
+  localPath?: string;
   snapshotReady: boolean;
 }
 
@@ -508,7 +512,11 @@ const repositoryLine = (repo: ContextRepository) => {
     repo.allowedRoles.length > 0
       ? `only roles ${repo.allowedRoles.join(", ")}`
       : "any role";
-  return `- ${repo.fullName} (default branch ${repo.defaultBranch}, sandbox ${repo.snapshotReady ? "ready" : "not prepared"}, ${roles})`;
+  const folder = repo.localPath
+    ? `local folder ${repo.localPath}`
+    : "local folder";
+  const where = repo.local ? `${folder}, no PRs or CI, ` : "";
+  return `- ${repo.fullName} (${where}default branch ${repo.defaultBranch}, sandbox ${repo.snapshotReady ? "ready" : "not prepared"}, ${roles})`;
 };
 
 const runStateText = (run: ContextRun) =>
@@ -1048,9 +1056,27 @@ export const buildMemorySection = (context: TurnContext): string => {
   return `${MEMORY_GUIDANCE}\n\n${block}`;
 };
 
+/**
+ * How delivery works for local folder repositories (desktop app): no pull
+ * requests, CI or GitHub reviews; the lead merges with merge_local_branch.
+ * Overrides the pull request, CI and review rules above for those
+ * repositories.
+ */
+export const LOCAL_REPOSITORIES_GUIDANCE = `Local folder repositories (marked "local folder" under Repositories): these are folders on the user's own computer (the desktop app), not GitHub. They override the pull request, CI and review rules above for those repositories:
+- There are no pull requests, no CI and no GitHub reviews. Never call or mention open_pull_request, mark_pr_ready, merge_pull_request, update_branch, read_ci_failures or read_pr_feedback for them, and never wait on ci or pr_review.
+- Handoff pushes each worker's branch (\`handoff/hnd-<n>-<role>\`) into the user's folder after every turn. The branch is not checked out there, so the user's files don't change until it is merged.
+- Verification is yours: have a worker run the project's tests (or a testing role check the change), then read_worker_report and read_diff.
+- Delivering: once the change is verified and people want it in, call merge_local_branch (needs an approval with purpose {kind: "merge", agent} unless the thread is in Never ask mode). It merges the branch into the default branch in the user's folder; it is refused while that branch is checked out with uncommitted changes (ask the person to commit or stash) or on conflicts (have the worker merge \`origin/<default branch>\` into its branch, then try again). If people would rather review it themselves, tell them the branch name and leave it unmerged.`;
+
+const hasLocalRepositories = (context: TurnContext): boolean =>
+  context.repositories.some((repo) => repo.local === true);
+
 export const buildInstructions = (context: TurnContext): string => {
   const memory = buildMemorySection(context);
-  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
+  const local = hasLocalRepositories(context)
+    ? `\n\n---\n${LOCAL_REPOSITORIES_GUIDANCE}`
+    : "";
+  return `${baseInstructions(Boolean(context.specialist), context.handoff !== undefined && threadMemoryAllowed(context.handoff))}${local}\n\n---\n${buildOrchestratorProfile(context)}${memory ? `\n\n---\n${memory}` : ""}`;
 };
 
 /** The per-turn state message's text. */

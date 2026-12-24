@@ -681,6 +681,12 @@ export const load = internalQuery({
         (repo): ContextRepository => ({
           fullName: repo.fullName,
           defaultBranch: repo.defaultBranch,
+          ...(repo.kind === "local"
+            ? {
+                local: true,
+                ...(repo.localPath ? { localPath: repo.localPath } : {}),
+              }
+            : {}),
           snapshotReady: repo.snapshot !== undefined,
           allowedRoles: (repo.allowedRoleIds ?? [])
             .map((id) => roleSlugs.get(id))

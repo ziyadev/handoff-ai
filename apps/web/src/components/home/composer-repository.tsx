@@ -1,5 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import { Folder01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo } from "react";
@@ -8,10 +9,13 @@ import { useConnectGithub } from "#/components/connections/use-connect-github.ts
 import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
+import { useAddFolderDialog } from "#/components/repositories/add-folder-dialog.tsx";
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { saveComposerDraft } from "#/lib/composer-draft.ts";
+import { IS_DESKTOP } from "#/lib/local-folders.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { useViewer } from "#/lib/viewer.ts";
 import { useCan } from "#/lib/workspace.ts";
@@ -28,11 +32,17 @@ const repositoryGroups = (
 ): PickerGroup[] => [
   {
     id: "repositories",
-    heading: "Repositories",
+    heading: IS_DESKTOP ? "Folders" : "Repositories",
     options: repositories.map((repo) => ({
       id: repo._id,
-      label: repo.fullName,
-      icon: <RepoTile className="rounded-[5px]" size={ICON_SIZE} />,
+      label: repo.kind === "local" ? repo.name : repo.fullName,
+      icon: (
+        <RepoTile
+          className="rounded-[5px]"
+          local={repo.kind === "local"}
+          size={ICON_SIZE}
+        />
+      ),
     })),
   },
   {
@@ -58,8 +68,36 @@ interface RepositoryChipProps {
   value: string;
 }
 
-/** Where the work happens; "Connect GitHub" until there is a repository. */
-export const RepositoryChip = ({
+/** Desktop app: "Add a folder" until there is one (no GitHub). */
+const AddFolderChip = ({ onChange }: { onChange: (id: string) => void }) => {
+  const canAdd = useCan("integration:manage");
+  const { dialog, open } = useAddFolderDialog(onChange);
+  if (!canAdd) {
+    return null;
+  }
+  return (
+    <>
+      <Button className="text-fg-2" onClick={open} size="sm" variant="ghost">
+        <Icon icon={Folder01Icon} />
+        Add a folder
+      </Button>
+      {dialog}
+    </>
+  );
+};
+
+/**
+ * Where the work happens; "Connect GitHub" until there is a repository
+ * ("Add a folder" in the desktop app).
+ */
+export const RepositoryChip = (props: RepositoryChipProps) => {
+  if (IS_DESKTOP && props.repositories?.length === 0) {
+    return <AddFolderChip onChange={props.onChange} />;
+  }
+  return <GithubRepositoryChip {...props} />;
+};
+
+const GithubRepositoryChip = ({
   onChange,
   repositories,
   text,
@@ -85,11 +123,13 @@ export const RepositoryChip = ({
   if (repositories.length > 0) {
     return (
       <EntityPicker
-        emptyLabel="No repo yet"
+        emptyLabel={IS_DESKTOP ? "No folder yet" : "No repo yet"}
         groups={groups}
-        label="Repository"
+        label={IS_DESKTOP ? "Folder" : "Repository"}
         onChange={onChange}
-        searchPlaceholder="Search repositories…"
+        searchPlaceholder={
+          IS_DESKTOP ? "Search folders…" : "Search repositories…"
+        }
         value={unset ? NOTHING_PICKED : value}
       />
     );

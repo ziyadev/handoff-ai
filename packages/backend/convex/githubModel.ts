@@ -1,4 +1,6 @@
+import type { GenericDatabaseReader } from "convex/server";
 import { v } from "convex/values";
+import type { DataModel, Doc, Id } from "./_generated/dataModel";
 
 // Data model for GitHub repositories. A workspace connects GitHub by
 // installing the Handoff GitHub App on one or more GitHub accounts (users or
@@ -141,12 +143,24 @@ export const githubSetupRequestFields = {
   expiresAt: v.number(),
 };
 
+/** Where a repository lives: GitHub (unset) or a folder on the desktop app's computer. */
+export const repositoryKindValidator = v.union(
+  v.literal("github"),
+  v.literal("local")
+);
+
 export const repositoryFields = {
   organizationId: v.string(),
-  installationId: v.id("githubInstallations"),
+  // Unset = "github". "local": a git folder on the user's computer (desktop
+  // app only): no installation, no GitHub ids, `cloneUrl` is its file:// URL.
+  kind: v.optional(repositoryKindValidator),
+  // Absolute path of a local repository's work tree (as the computer spells it).
+  localPath: v.optional(v.string()),
+  // Unset for local repositories (GitHub repositories always have both).
+  installationId: v.optional(v.id("githubInstallations")),
   // GitHub's numeric repository id: the identity (owner/name change on
   // rename or transfer and are refreshed from GitHub).
-  githubRepoId: v.number(),
+  githubRepoId: v.optional(v.number()),
   owner: v.string(),
   name: v.string(),
   fullName: v.string(),
@@ -197,6 +211,58 @@ export const repositoryFields = {
   mergeWhenBaseRed: v.optional(
     v.union(v.literal("ask"), v.literal("block"), v.literal("allow_unrelated"))
   ),
+};
+
+interface RepositoryIdentity {
+  githubRepoId?: number;
+  installationId?: Id<"githubInstallations">;
+  kind?: "github" | "local";
+}
+
+/** A folder on the desktop app's computer (no GitHub, no PRs, no CI). */
+export const isLocalRepository = (row: { kind?: "github" | "local" }) =>
+  row.kind === "local";
+
+/**
+ * The GitHub ids of a GitHub repository; null for a local one (or a row
+ * missing them), which has no installation to mint tokens from.
+ */
+export const githubIdsOf = (
+  row: RepositoryIdentity
+): {
+  githubRepoId: number;
+  installationId: Id<"githubInstallations">;
+} | null =>
+  row.kind !== "local" &&
+  row.installationId !== undefined &&
+  row.githubRepoId !== undefined
+    ? { installationId: row.installationId, githubRepoId: row.githubRepoId }
+    : null;
+
+/**
+ * How a repository is reached on GitHub: its installation (GitHub's numeric
+ * installation id) and GitHub repo id. Null for a local folder or when the
+ * installation was removed.
+ */
+export const installationOf = async (
+  db: GenericDatabaseReader<DataModel>,
+  row: RepositoryIdentity | null
+): Promise<{
+  doc: Doc<"githubInstallations">;
+  githubRepoId: number;
+  installationId: number;
+} | null> => {
+  const ids = row ? githubIdsOf(row) : null;
+  const doc = ids
+    ? await db.get("githubInstallations", ids.installationId)
+    : null;
+  return ids && doc
+    ? {
+        doc,
+        githubRepoId: ids.githubRepoId,
+        installationId: doc.installationId,
+      }
+    : null;
 };
 
 // Environment secrets injected into the sandbox when an agent runs on the

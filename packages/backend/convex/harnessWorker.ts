@@ -724,3 +724,134 @@ export const statusRunRequest = async (
   const state = parseRunState(json);
   return state ?? { kind: "unreachable", error: "Malformed status response." };
 };
+
+// ---- Local repositories (desktop app's runtime only) -------------------------------
+// packages/runtime/src/local/local-repos.ts. Expected refusals come back as
+// `{ ok: false, code, message }` with HTTP 200.
+
+/** Git work on a folder may take a while on a big repository. */
+const LOCAL_REPO_TIMEOUT_MS = 120_000;
+
+export type LocalRepoInspection =
+  | {
+      branch: string;
+      cloneUrl: string;
+      name: string;
+      ok: true;
+      path: string;
+    }
+  | { code: string; message: string; ok: false };
+
+export type LocalMergeResult =
+  | {
+      alreadyMerged: boolean;
+      commitSha: string;
+      ok: true;
+      where: string;
+    }
+  | { code: string; conflicts?: string[]; message: string; ok: false };
+
+const stringField = (record: Record<string, unknown>, key: string): string =>
+  typeof record[key] === "string" ? record[key] : "";
+
+/** A refusal `{ ok: false, code, message }`, or null when `json` isn't one. */
+const localRefusal = (
+  json: Record<string, unknown>
+): { code: string; message: string; ok: false } | null =>
+  json.ok === false
+    ? {
+        ok: false,
+        code: stringField(json, "code") || "failed",
+        message:
+          stringField(json, "message") || "The local runtime refused it.",
+      }
+    : null;
+
+const malformed = (): WorkerError =>
+  new WorkerError("The harness runtime sent an unexpected response.", {
+    code: "internal",
+  });
+
+/** Checks a folder on the computer (and optionally `git init`s it). */
+export const inspectLocalRepoRequest = async (input: {
+  initGit: boolean;
+  path: string;
+}): Promise<LocalRepoInspection> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/inspect",
+    input,
+    LOCAL_REPO_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  const result = {
+    ok: true as const,
+    path: stringField(json, "path"),
+    branch: stringField(json, "branch"),
+    name: stringField(json, "name"),
+    cloneUrl: stringField(json, "cloneUrl"),
+  };
+  if (!(result.path && result.branch && result.cloneUrl)) {
+    throw malformed();
+  }
+  return result;
+};
+
+/** Merges a pushed work branch into `base` in the user's folder. */
+export const mergeLocalBranchRequest = async (input: {
+  base: string;
+  branch: string;
+  message: string;
+  path: string;
+}): Promise<LocalMergeResult> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/merge",
+    input,
+    LOCAL_REPO_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    const conflicts = Array.isArray(json.conflicts)
+      ? json.conflicts.filter(
+          (item): item is string => typeof item === "string"
+        )
+      : [];
+    return conflicts.length > 0 ? { ...refusal, conflicts } : refusal;
+  }
+  return {
+    ok: true,
+    alreadyMerged: json.alreadyMerged === true,
+    commitSha: stringField(json, "commitSha"),
+    where: stringField(json, "where"),
+  };
+};
+
+/**
+ * A read of a pushed branch in a local folder (`/local-repo/compare` or
+ * `/local-repo/file`): GitHub-shaped data, or the runtime's refusal.
+ */
+export const readLocalRepoRequest = async (
+  route: "compare" | "file",
+  input: Record<string, string>
+): Promise<
+  { data: unknown; ok: true } | { code: string; message: string; ok: false }
+> => {
+  const json = await callWorker("POST", `/local-repo/${route}`, input);
+  if (isRecordValue(json)) {
+    const refusal = localRefusal(json);
+    if (refusal) {
+      return refusal;
+    }
+  }
+  return { ok: true, data: json };
+};
