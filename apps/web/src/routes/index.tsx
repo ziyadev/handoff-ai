@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ClosingCta } from "#/components/landing/closing-cta.tsx";
 import { CostSection } from "#/components/landing/cost-section.tsx";
 import { DetailsSection } from "#/components/landing/details-section.tsx";
+import { DownloadSection } from "#/components/landing/download-section.tsx";
 import { Hero } from "#/components/landing/hero.tsx";
 import { HowItWorks } from "#/components/landing/how-it-works.tsx";
 import { SignalsSection } from "#/components/landing/signals-section.tsx";
@@ -25,6 +26,7 @@ const LandingPage = () => (
     <CostSection />
     <SignalsSection />
     <DetailsSection />
+    <DownloadSection />
     <ClosingCta />
   </PublicShell>
 );

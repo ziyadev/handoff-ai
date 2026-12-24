@@ -6,7 +6,7 @@
  *   resources/convex-local-backend  Convex local backend for the target ([.exe])
  *   resources/convex-push.json      prebuilt Convex functions (replayed by the host)
  *   resources/manifest.json         versions, for support/debugging
- *   binaries/bun-<target-triple>    the bun sidecar (Tauri `externalBin` naming, [.exe])
+ *   binaries/handoff-bun-<target-triple> the bun sidecar (Tauri `externalBin` naming, [.exe])
  *
  *   bun apps/desktop/scripts/build-resources.ts [--target <rust triple>] [--without-runtime]
  *
@@ -467,7 +467,7 @@ const main = async (): Promise<void> => {
   );
 
   const bun = await bunFor(triple);
-  const sidecar = join(BINARIES, `bun-${triple}${target.exe}`);
+  const sidecar = join(BINARIES, `handoff-bun-${triple}${target.exe}`);
   cpSync(bun, sidecar);
   chmodSync(sidecar, 0o755);
 

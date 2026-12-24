@@ -209,7 +209,7 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
     }
     let (mut events, child) = app
         .shell()
-        .sidecar("bun")
+        .sidecar("handoff-bun")
         .map_err(|error| error.to_string())?
         .args([host_js.to_string_lossy().to_string()])
         .current_dir(&data_dir)
