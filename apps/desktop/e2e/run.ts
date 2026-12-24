@@ -4,7 +4,10 @@
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
  * Drives the real web app in Chromium: sign up, see the computer's Claude
  * login, add a local folder, hand off a task, and checks that the agent's
- * branch with its commit landed in the folder.
+ * branch with its commit landed in the folder. Then, in new threads, the
+ * orchestrator's add_folder tool adds a folder from a path the person typed,
+ * and without a path (no folder dialog here) asks for the path instead of
+ * hanging.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -24,7 +27,12 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
-import { startFakeLlm } from "./fake-llm.ts";
+import {
+  FOLDER_ADDED_REPLY,
+  PICK_FOLDER_ASK,
+  PICKER_FALLBACK_REPLY,
+  startFakeLlm,
+} from "./fake-llm.ts";
 
 const DESKTOP = resolve(import.meta.dir, "..");
 const RESOURCES = join(DESKTOP, "src-tauri", "resources");
@@ -59,6 +67,7 @@ const git = (cwd: string, ...args: string[]) =>
 const home = join(OUT, "home");
 const dataDir = join(OUT, "data");
 const project = join(OUT, "my-project");
+const secondProject = join(OUT, "second-project");
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
   join(home, ".claude", ".credentials.json"),
@@ -113,8 +122,24 @@ git(
   "init"
 );
 
+mkdirSync(secondProject, { recursive: true });
+git(secondProject, "init", "-q", "-b", "main");
+writeFileSync(join(secondProject, "README.md"), "# Second project\n");
+git(secondProject, "add", ".");
+git(
+  secondProject,
+  "-c",
+  "user.name=E2E",
+  "-c",
+  "user.email=e2e@example.com",
+  "commit",
+  "-qm",
+  "init"
+);
+
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
+  folderPath: secondProject,
   port: FAKE_LLM_PORT,
   role: ROLE,
   task: "Create HELLO.md in the repository root with a short greeting, commit it, and report.",
@@ -130,7 +155,14 @@ const host = spawn(
     `--resources-dir=${RESOURCES}`,
   ],
   {
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    // No desktop session: the folder dialog can't open (and can't hang).
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      DISPLAY: "",
+      WAYLAND_DISPLAY: "",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   }
 );
@@ -230,6 +262,35 @@ try {
   process.stdout.write(
     `  checked out: ${git(project, "branch", "--show-current")}\n`
   );
+  process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
+
+  const newThread = async (text: string) => {
+    await page.goto(`${WEB}/dashboard`);
+    await page.getByLabel("What should get done?").fill(text);
+    await page.getByRole("button", { name: "Hand off" }).click();
+    await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+      timeout: STEP_TIMEOUT_MS,
+    });
+    step(`thread open: ${page.url()}`);
+  };
+
+  step("a path typed in a thread: the orchestrator adds that folder");
+  await newThread(`Can you add the folder ${secondProject} to Handoff?`);
+  await page
+    .getByText(FOLDER_ADDED_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.goto(`${WEB}/settings/connections`);
+  await page.getByText("second-project").first().waitFor({ timeout: 30_000 });
+  await shot("05-folder-added-by-orchestrator");
+
+  step("pick a folder with no dialog: asked for the path, no hang");
+  await newThread(`${PICK_FOLDER_ASK}.`);
+  await page
+    .getByText(PICKER_FALLBACK_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("06-picker-fallback");
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
