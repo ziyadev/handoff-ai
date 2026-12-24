@@ -1,0 +1,9 @@
+/* The two colours every painted agent is made of (agent-mark.tsx). */
+:root {
+  --agent-ink: #1c1b19;
+  --agent-dab: #e53e1e;
+}
+.dark {
+  --agent-ink: #f0ece2;
+  --agent-dab: #f0512b;
+}

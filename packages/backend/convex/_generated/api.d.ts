@@ -92,7 +92,6 @@ import type * as marks_looks from "../marks/looks.js";
 import type * as marks_morph from "../marks/morph.js";
 import type * as marks_prompt from "../marks/prompt.js";
 import type * as marks_small from "../marks/small.js";
-import type * as marks_stage from "../marks/stage.js";
 import type * as marks_stored from "../marks/stored.js";
 import type * as marks_taste from "../marks/taste.js";
 import type * as marks_tuned from "../marks/tuned.js";
@@ -314,7 +313,6 @@ declare const fullApi: ApiFromModules<{
   "marks/morph": typeof marks_morph;
   "marks/prompt": typeof marks_prompt;
   "marks/small": typeof marks_small;
-  "marks/stage": typeof marks_stage;
   "marks/stored": typeof marks_stored;
   "marks/taste": typeof marks_taste;
   "marks/tuned": typeof marks_tuned;

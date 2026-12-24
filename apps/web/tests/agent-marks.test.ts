@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { specOf } from "@handoff/backend/convex/marks/stored";
+import type { MarkId } from "@handoff/backend/convex/marks/stored";
+import { libraryMark, specOf } from "@handoff/backend/convex/marks/stored";
 import { validate } from "@handoff/backend/convex/marks/validate";
 import type { MarkSource } from "../src/lib/agent-marks.ts";
 import {
@@ -32,6 +33,24 @@ describe("which mark an agent wears", () => {
     expect(idOf({ icon: "rocket", name: "Wendy" })).toBe("release");
     expect(specialistIcon("shield")).toBeUndefined();
     expect(specialistIcon("radar")).toBe("radar");
+  });
+
+  test("agents seeded before marks, by name or by icon", () => {
+    const seeded = {
+      Analyst: "analytics",
+      Fixer: "fixer",
+      Investigator: "investigator",
+      QA: "qa",
+      Release: "release",
+      Reviewer: "reviewer",
+      Security: "security",
+      "Test writer": "tests",
+    };
+    for (const [name, id] of Object.entries(seeded)) {
+      expect(markSpecFor({ icon: "shield", name })).toBe(
+        libraryMark(id as MarkId)
+      );
+    }
   });
 
   test("any other name gets its own stable, valid mark", () => {

@@ -23,7 +23,7 @@ import {
 } from "./figures";
 import type { Pt } from "./geometry";
 import { box, gap, toPolygon } from "./geometry";
-import type { Act, Figure, Look } from "./morph";
+import type { Act, Figure } from "./morph";
 import type { Tuning } from "./tuned";
 import type { MarkSpec, Part, Pose, Shape, State } from "./types";
 
@@ -844,20 +844,6 @@ const paused = (cast: Actor[]): Act => {
     0.6
   );
 };
-
-/** What the mark does now and then while nothing happens. */
-export const gestureOf = (mark: MarkSpec): Look => ({
-  ink: 1,
-  parts: mark.parts.map((part) => {
-    const { out, rest } = posesOf(part);
-    return [
-      part.work
-        ? posed(part, blend(rest, out, 0.45), 1.08)
-        : posed(part, rest, [0.95, 0.95]),
-    ];
-  }),
-  work: 1,
-});
 
 const PLAY: Record<State, (cast: Actor[]) => Act> = {
   done,
