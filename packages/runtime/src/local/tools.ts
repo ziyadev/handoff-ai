@@ -14,7 +14,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { resolveCommand } from "./platform/host-env.ts";
 
 /** Same versions as container/Dockerfile. */
@@ -81,22 +81,56 @@ export const prepareTools = (dataDir: string): ToolDirs => {
       ].join("\n")
     );
   }
+  const git = resolveCommand("git", process.env.PATH ?? process.env.Path ?? "");
+  const windowsBash =
+    process.platform === "win32" && !hostHas("sh") ? gitBashDirs(git) : [];
   return {
     pathBefore: [join(toolsDir, "node_modules", ".bin"), pre],
-    pathAfter: [post],
+    pathAfter: [post, ...windowsBash],
   };
 };
 
-const run = (cmd: string[], cwd: string): Promise<number> =>
+/** A stuck install never blocks runs for longer than this. */
+export const INSTALL_TIMEOUT_MS = 10 * 60_000;
+/** Exit code `run` reports when it killed the command for taking too long. */
+const TIMED_OUT = -2;
+
+const run = (cmd: string[], cwd: string, timeoutMs: number): Promise<number> =>
   new Promise((resolve) => {
     const child = spawn(cmd[0] ?? "", cmd.slice(1), {
       cwd,
       stdio: "ignore",
       windowsHide: true,
     });
-    child.once("error", () => resolve(-1));
-    child.once("close", (code) => resolve(code ?? -1));
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(TIMED_OUT);
+    }, timeoutMs);
+    const done = (code: number): void => {
+      clearTimeout(timer);
+      resolve(code);
+    };
+    child.once("error", () => done(-1));
+    child.once("close", (code) => done(code ?? -1));
   });
+
+const GIT_CMD_DIR = /[\\/]cmd$/iu;
+
+/**
+ * Windows: the directories of Git for Windows' bash tools (`sh`, `env`,
+ * `tar`, ...) next to the `git` on PATH. The runtime's git and snapshot
+ * scripts run with `sh`, which Git only puts on PATH as `git` itself.
+ */
+export const gitBashDirs = (gitPath: string): string[] => {
+  const cmdDir = dirname(gitPath);
+  if (!GIT_CMD_DIR.test(cmdDir)) {
+    return [];
+  }
+  const root = dirname(cmdDir);
+  return [join(root, "usr", "bin"), join(root, "bin")].filter((dir) =>
+    existsSync(dir)
+  );
+};
 
 /**
  * Installs the pinned harness CLIs into `<dataDir>/tools` when they're
@@ -104,7 +138,8 @@ const run = (cmd: string[], cwd: string): Promise<number> =>
  */
 export const ensureClis = async (
   dataDir: string,
-  log: (message: string) => void
+  log: (message: string) => void,
+  timeoutMs = INSTALL_TIMEOUT_MS
 ): Promise<void> => {
   const toolsDir = join(dataDir, "tools");
   const wanted = Object.entries(PINNED_CLIS);
@@ -131,8 +166,15 @@ export const ensureClis = async (
       "--exact",
       ...wanted.map(([name, version]) => `${name}@${version}`),
     ],
-    toolsDir
+    toolsDir,
+    timeoutMs
   );
+  if (code === TIMED_OUT) {
+    log(
+      `tools: installing the harness CLIs took longer than ${Math.round(timeoutMs / 60_000)} minutes and was stopped (check your network or proxy); runs use CLIs on your PATH until the next start`
+    );
+    return;
+  }
   if (code === 0) {
     writeFileSync(marker, pinned);
     log("tools: harness CLIs ready");

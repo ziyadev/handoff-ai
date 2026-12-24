@@ -1,8 +1,12 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
-import { isUsableConnection, workspaceConnections } from "./harnessFallback";
+import {
+  isRunnableHarnessId,
+  isUsableConnection,
+  workspaceConnections,
+} from "./harnessFallback";
 import type { LiveHarnessId } from "./harnessProtocol";
-import { isLiveHarnessId, liveHarnessIdValidator } from "./harnessProtocol";
+import { liveHarnessIdValidator } from "./harnessProtocol";
 import { defaultRepositoryFor, workspaceRepositories } from "./threadCore";
 import { resolveActive } from "./workspaces";
 
@@ -54,7 +58,7 @@ export const status = query({
     const connected: LiveHarnessId[] = [];
     const needsReconnect: LiveHarnessId[] = [];
     for (const row of connections) {
-      if (!isLiveHarnessId(row.harnessId)) {
+      if (!isRunnableHarnessId(row.harnessId)) {
         continue;
       }
       if (isUsableConnection(row)) {

@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   action,
+  env,
   internalMutation,
   internalQuery,
   mutation,
@@ -16,12 +17,18 @@ import {
 } from "./githubCleanup";
 import {
   githubAccountTypeValidator,
+  isLocalRepository,
   prepStepValidator,
+  repositoryKindValidator,
   repositorySelectionValidator,
   sandboxSizeValidator,
   setupFingerprint,
 } from "./githubModel";
-import { workerConfigured } from "./harnessWorker";
+import {
+  attemptErrorOf,
+  inspectLocalRepoRequest,
+  workerConfigured,
+} from "./harnessWorker";
 import { encryptSecret, INTEGRATION_KEY_VERSION } from "./integrationCrypto";
 import { hasCapability } from "./permissions";
 import { workspaceRepositories } from "./threadCore";
@@ -152,8 +159,11 @@ const installationView = v.object({
 
 const repositoryView = v.object({
   _id: v.id("repositories"),
-  installationId: v.id("githubInstallations"),
-  githubRepoId: v.number(),
+  kind: repositoryKindValidator,
+  /** A local folder's path on the computer; null for GitHub repositories. */
+  localPath: v.union(v.string(), v.null()),
+  installationId: v.union(v.id("githubInstallations"), v.null()),
+  githubRepoId: v.union(v.number(), v.null()),
   owner: v.string(),
   name: v.string(),
   fullName: v.string(),
@@ -188,8 +198,10 @@ const toRepositoryView = (
   secrets: Doc<"repositorySecrets">[]
 ) => ({
   _id: row._id,
-  installationId: row.installationId,
-  githubRepoId: row.githubRepoId,
+  kind: row.kind ?? "github",
+  localPath: row.localPath ?? null,
+  installationId: row.installationId ?? null,
+  githubRepoId: row.githubRepoId ?? null,
   owner: row.owner,
   name: row.name,
   fullName: row.fullName,
@@ -435,6 +447,165 @@ export const updateSettings = mutation({
   },
 });
 
+// ---- Local folders (desktop app) ------------------------------------------------------
+
+/** Owner part of a local folder's `fullName` (`local/<folder>`). */
+export const LOCAL_OWNER = "local";
+const MAX_LOCAL_NAME_LENGTH = 100;
+const UNSAFE_NAME_CHARS = /[^A-Za-z0-9_.-]+/gu;
+const EDGE_DOTS_DASHES = /^[.-]+|[.-]+$/gu;
+
+/** `[A-Za-z0-9_.-]` name from a folder name: `My App (v2)` -> `My-App-v2`. */
+export const localRepoSlug = (folderName: string): string => {
+  const slug = folderName
+    .replace(UNSAFE_NAME_CHARS, "-")
+    .replace(EDGE_DOTS_DASHES, "")
+    .slice(0, MAX_LOCAL_NAME_LENGTH);
+  return slug === "" ? "repository" : slug;
+};
+
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:\//u;
+
+/** Windows paths are case-insensitive: `C:/Users/Me` is `c:/users/me`. */
+const samePath = (a: string, b: string): boolean =>
+  WINDOWS_DRIVE_PATH.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b;
+
+const addLocalResult = v.union(
+  v.object({
+    ok: v.literal(true),
+    repositoryId: v.id("repositories"),
+    alreadyAdded: v.boolean(),
+  }),
+  v.object({
+    ok: v.literal(false),
+    /** `not_a_repo`: offer to retry with `initGit` (git init + first commit). */
+    code: v.string(),
+    message: v.string(),
+  })
+);
+
+/**
+ * Adds a git folder on this computer as a repository (desktop app only).
+ * The local runtime checks the path (absolute, a git work tree with a
+ * commit and a checked-out branch); with `initGit` a plain folder gets
+ * `git init` and a first commit. Agents clone it through its file:// URL
+ * and push their `handoff/` branches back into it. Never changes files
+ * otherwise.
+ */
+export const addLocal = action({
+  args: { path: v.string(), initGit: v.optional(v.boolean()) },
+  returns: addLocalResult,
+  handler: async (ctx, { path, initGit }) => {
+    if (env.HANDOFF_DESKTOP !== "1") {
+      throw new ConvexError(
+        "Local folders are only available in the desktop app."
+      );
+    }
+    const viewer: {
+      canManage: boolean;
+      organizationId: string;
+      userId: string;
+    } | null = await ctx.runQuery(internal.repositories.viewer, {});
+    if (!viewer) {
+      throw new ConvexError("No active workspace.");
+    }
+    if (!viewer.canManage) {
+      throw new ConvexError(
+        "You don't have permission to manage repositories."
+      );
+    }
+    if (!workerConfigured()) {
+      throw new ConvexError(
+        "The local runtime isn't running yet. Try again in a moment."
+      );
+    }
+    let inspected: Awaited<ReturnType<typeof inspectLocalRepoRequest>>;
+    try {
+      inspected = await inspectLocalRepoRequest({
+        path,
+        initGit: initGit === true,
+      });
+    } catch (error) {
+      // The runtime didn't answer: say why, as a result the dialog shows.
+      return {
+        ok: false as const,
+        code: "unavailable",
+        message: attemptErrorOf(error).message,
+      };
+    }
+    if (!inspected.ok) {
+      return inspected;
+    }
+    const added: { alreadyAdded: boolean; repositoryId: Id<"repositories"> } =
+      await ctx.runMutation(internal.repositories.insertLocalRepository, {
+        organizationId: viewer.organizationId,
+        userId: viewer.userId,
+        path: inspected.path,
+        branch: inspected.branch,
+        folderName: inspected.name,
+        cloneUrl: inspected.cloneUrl,
+      });
+    return { ok: true as const, ...added };
+  },
+});
+
+/** Inserts a checked local folder (once per path) with a unique `local/<name>`. */
+export const insertLocalRepository = internalMutation({
+  args: {
+    organizationId: v.string(),
+    userId: v.string(),
+    path: v.string(),
+    branch: v.string(),
+    folderName: v.string(),
+    cloneUrl: v.string(),
+  },
+  returns: v.object({
+    repositoryId: v.id("repositories"),
+    alreadyAdded: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const rows = await workspaceRepositories(ctx, args.organizationId);
+    const existing = rows.find(
+      (row) =>
+        isLocalRepository(row) &&
+        row.localPath !== undefined &&
+        samePath(row.localPath, args.path)
+    );
+    if (existing) {
+      return { repositoryId: existing._id, alreadyAdded: true };
+    }
+    if (rows.length >= MAX_REPOSITORIES) {
+      throw new ConvexError(
+        `A workspace can have at most ${MAX_REPOSITORIES} repositories.`
+      );
+    }
+    const taken = new Set(rows.map((row) => row.fullName.toLowerCase()));
+    const slug = localRepoSlug(args.folderName);
+    let name = slug;
+    for (let n = 2; taken.has(`${LOCAL_OWNER}/${name}`.toLowerCase()); n += 1) {
+      name = `${slug}-${n}`;
+    }
+    const now = Date.now();
+    const repositoryId = await ctx.db.insert("repositories", {
+      organizationId: args.organizationId,
+      kind: "local",
+      localPath: args.path,
+      owner: LOCAL_OWNER,
+      name,
+      fullName: `${LOCAL_OWNER}/${name}`,
+      defaultBranch: args.branch,
+      private: true,
+      htmlUrl: args.cloneUrl,
+      cloneUrl: args.cloneUrl,
+      addedBy: args.userId,
+      addedAt: now,
+      updatedAt: now,
+      sandboxSize: "medium",
+    });
+    return { repositoryId, alreadyAdded: false };
+  },
+});
+
 /** Removes a repository from the workspace (nothing changes on GitHub). */
 export const remove = mutation({
   args: { repositoryId: v.id("repositories") },
@@ -643,7 +814,9 @@ export const workspaceState = internalQuery({
         accountAvatarUrl: row.accountAvatarUrl ?? null,
         suspended: row.suspendedAt !== undefined,
       })),
-      addedRepoIds: repositories.map((row) => row.githubRepoId),
+      addedRepoIds: repositories.flatMap((row) =>
+        row.githubRepoId === undefined ? [] : [row.githubRepoId]
+      ),
     };
   },
 });

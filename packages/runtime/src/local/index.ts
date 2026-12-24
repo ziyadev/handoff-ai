@@ -8,6 +8,9 @@
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
+import type { HostLoginOptions } from "./host-logins.ts";
+import { createHostLogins } from "./host-logins.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { registerCloudflareShim } from "./plugin.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
@@ -18,6 +21,14 @@ export interface RuntimeOptions {
   dataDir: string;
   /** Routes served before the runtime's own (the desktop host's pages). */
   extraRoutes?: (request: Request) => Promise<Response | undefined>;
+  /** Where host logins are looked up (tests); the real home otherwise. */
+  hostLoginOptions?: Pick<HostLoginOptions, "env" | "githubAccount" | "home">;
+  /**
+   * Run harnesses on the Claude Code / Codex / GitHub Copilot logins
+   * already on this computer (`HOST_LOGINS`, host-logins.ts) instead of
+   * connections stored in the vault. Default true.
+   */
+  hostLogins?: boolean;
   hostname?: string;
   /** Replaces the LLM gateway (tests). */
   llmGateway?: LlmGatewayHandler;
@@ -39,6 +50,8 @@ export interface RunningRuntime {
 }
 
 interface BunServer {
+  /** The bound port (the one picked when `port` was 0). */
+  port: number;
   stop: (closeActiveConnections?: boolean) => void;
 }
 
@@ -67,6 +80,9 @@ export const startRuntime = async (
   }
   registerCloudflareShim();
   installPolyfills();
+  // Repositories here may be folders on this computer (file:// clone URLs,
+  // local-repo-spec.ts); the Cloudflare Worker never sets this.
+  process.env[LOCAL_REPOS_ENV] = "1";
   const log = options.log ?? defaultLog;
   const hostname = options.hostname ?? "127.0.0.1";
   const { dataDir } = options;
@@ -78,10 +94,16 @@ export const startRuntime = async (
         log(`tools: ${String(error)}`);
       });
 
-  const [classes, { LocalNamespace }, { FileBucket }] = await Promise.all([
+  const [
+    classes,
+    { LocalNamespace },
+    { FileBucket },
+    { handleLocalRepoRoute },
+  ] = await Promise.all([
     import("../worker.ts"),
     import("./platform/namespace.ts"),
     import("./platform/file-bucket.ts"),
+    import("./local-repos.ts"),
   ]);
   const worker = classes.default;
 
@@ -107,8 +129,23 @@ export const startRuntime = async (
     }),
     VAULT: new LocalNamespace("UserVault", classes.UserVault, nsOptions),
   };
+  const hostLogins = options.hostLogins !== false;
+  const hostLoginProvider = hostLogins
+    ? createHostLogins({
+        ...options.hostLoginOptions,
+        pathBefore: tools.pathBefore,
+        pathAfter: tools.pathAfter,
+        log,
+      })
+    : undefined;
   const env = {
     ...namespaces,
+    ...(hostLogins
+      ? {
+          HOST_LOGINS: "1",
+          HOST_LOGIN_PROVIDER: hostLoginProvider,
+        }
+      : {}),
     CONVEX_SITE_URL: options.convexSiteUrl,
     CRED_KEY: options.credKey,
     SERVICE_SECRET: options.serviceSecret,
@@ -124,6 +161,14 @@ export const startRuntime = async (
     (await import("./llm-gateway.ts")).createLlmGateway({
       dataDir,
       serviceSecret: options.serviceSecret,
+      ...(hostLoginProvider
+        ? {
+            hostCredentials: {
+              read: hostLoginProvider.gatewayCredential,
+              save: hostLoginProvider.saveGatewayCredential,
+            },
+          }
+        : {}),
     });
   const handler = worker as unknown as {
     fetch: (request: Request, env: unknown) => Promise<Response>;
@@ -140,6 +185,13 @@ export const startRuntime = async (
       const extra = await options.extraRoutes?.(request);
       if (extra) {
         return extra;
+      }
+      const localRepo = await handleLocalRepoRoute(
+        request,
+        options.serviceSecret
+      );
+      if (localRepo) {
+        return localRepo;
       }
       const fromGateway = await gateway.handle(request);
       if (fromGateway) {
@@ -165,7 +217,7 @@ export const startRuntime = async (
   for (const namespace of Object.values(namespaces)) {
     woken += namespace.wakeScheduled();
   }
-  const url = `http://${hostname}:${options.port}`;
+  const url = `http://${hostname}:${server.port}`;
   log(`listening on ${url} (${woken} objects resumed)`);
   appendFileSync(
     join(dataDir, "logs", "runtime.log"),

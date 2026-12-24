@@ -25,6 +25,8 @@ import {
   mergePullRequest as mergeOnGithub,
   requireGithubAppConfig,
 } from "./github";
+import { isLocalRepository } from "./githubModel";
+import { mergeLocalBranchRequest } from "./harnessWorker";
 import type { PrFile, PrReview } from "./mergeSafety";
 import {
   baseFailingNames,
@@ -47,6 +49,7 @@ import {
   postEvent,
   threadPermissionOf,
 } from "./threadCore";
+import { threadKey } from "./threadModel";
 import { stopSession } from "./threadOps";
 import type { GateDecision } from "./threadPermissions";
 import { permissionGate, planModeRefusal } from "./threadPermissions";
@@ -945,17 +948,226 @@ export const runMergeTool = async (
   }
 };
 
-/** The lead's merge tool (specialists don't merge). */
+// ---- Local folders (desktop app): merge_local_branch -----------------------------------
+// A local repository has no pull requests and no CI: the lead merges a
+// worker's pushed `handoff/` branch into the base branch in the user's
+// folder through the local runtime (packages/runtime local/local-repos.ts):
+// in place when the base is checked out and clean, else in a temporary
+// worktree; refused while the checked-out base has uncommitted changes.
+// Gate: Plan only refuses; Never ask merges directly; otherwise an
+// approved request_approval {kind: "merge", agent}.
+
+export const localMergeToolSchema = z.object({
+  agent: z
+    .string()
+    .min(1)
+    .describe('The worker whose branch to merge, e.g. "fixer".'),
+});
+
+export const LOCAL_MERGE_TOOL_DESCRIPTION =
+  "Merge a worker's pushed branch into the default branch of a local folder repository (desktop app; local folders have no pull requests or CI). Merges in the user's folder with a merge commit; refused while the default branch is checked out there with uncommitted changes, and on conflicts (nothing is changed then). Refused in Plan only mode; in Never ask mode call it directly; otherwise it needs an approved request_approval with purpose {kind: \"merge\", agent}. Read the diff first. Stops the worker's session afterwards.";
+
+export type LocalMergeGate =
+  | { error: string }
+  | {
+      agentKey: string;
+      approval: MergeApproval | null;
+      base: string;
+      branch: string;
+      fullName: string;
+      localPath: string;
+      pending: boolean;
+      policy: GateDecision;
+      sessionId: Id<"sessions">;
+      threadKey: string;
+    };
+
+export const localMergeGate = internalQuery({
+  args: { threadId: v.id("threads"), agentKey: v.string() },
+  handler: async (ctx, { threadId, agentKey }): Promise<LocalMergeGate> => {
+    const key = handleOf(agentKey);
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return { error: "Thread not found." };
+    }
+    const agent = await findAgent(ctx, threadId, key);
+    const session = agent?.sessionId
+      ? await ctx.db.get("sessions", agent.sessionId)
+      : null;
+    if (!session) {
+      return { error: `@${key} has no session on this thread.` };
+    }
+    const repository = session.repositoryId
+      ? await ctx.db.get("repositories", session.repositoryId)
+      : null;
+    if (!repository) {
+      return { error: "The session's repository was removed." };
+    }
+    if (!(isLocalRepository(repository) && repository.localPath)) {
+      return {
+        error: `${repository.fullName} is on GitHub: open a pull request (open_pull_request) and merge it with merge_pull_request instead.`,
+      };
+    }
+    if (!session.branch) {
+      return {
+        error: `@${key} has no branch yet. Wait for its first turn to finish.`,
+      };
+    }
+    const approvals = await mergeApprovalsFor(ctx, threadId, key);
+    return {
+      agentKey: key,
+      sessionId: session._id,
+      branch: session.branch,
+      base: repository.defaultBranch,
+      fullName: repository.fullName,
+      localPath: repository.localPath,
+      threadKey: threadKey(thread.number),
+      policy: permissionGate(await threadPermissionOf(ctx, thread), "merge"),
+      approval: approvals.approved,
+      pending: approvals.pending,
+    };
+  },
+});
+
+/** The branch merged locally: approval used, event, session stopped. */
+export const recordLocalMerge = internalMutation({
+  args: {
+    sessionId: v.id("sessions"),
+    text: v.string(),
+    approvalId: v.optional(v.id("threadActivities")),
+    actorKey: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, text, approvalId, actorKey }) => {
+    const session = await ctx.db.get("sessions", sessionId);
+    const thread = session
+      ? await ctx.db.get("threads", session.threadId)
+      : null;
+    if (!(session && thread)) {
+      return null;
+    }
+    if (approvalId) {
+      const row = await ctx.db.get("threadActivities", approvalId);
+      if (row?.type === "approval" && row.consumedAt === undefined) {
+        await ctx.db.patch("threadActivities", approvalId, {
+          consumedAt: Date.now(),
+        });
+      }
+    }
+    const actor = actorKey ?? (await leadKey(ctx, thread));
+    await postEvent(ctx, thread, { actorId: actor, kind: "status", text });
+    await stopSession(ctx, thread, session, actor);
+    return null;
+  },
+});
+
+/** Refusals before the runtime is called (null = go on). */
+export const preLocalMergeRefusal = (
+  gate: Exclude<LocalMergeGate, { error: string }>
+): string | null => {
+  if (gate.policy === "refuse") {
+    return planModeRefusal("merging");
+  }
+  if (!gate.approval && gate.policy === "approval") {
+    return gate.pending
+      ? "The merge approval is still pending (people see it above the composer). Call wait with on approval until someone answers."
+      : `Merging into the user's folder needs its own approval: call request_approval with purpose {kind: "merge", agent: "${gate.agentKey}"}, then wait. Approvals for other things don't count.`;
+  }
+  return null;
+};
+
+export type LocalMergeToolResult =
+  | { error: string; ok: false }
+  | { merged: true; ok: true; result: string };
+
+export const runLocalMergeTool = async (
+  ctx: ActionCtx,
+  options: McpBridgeOptions,
+  input: z.infer<typeof localMergeToolSchema>
+): Promise<LocalMergeToolResult> => {
+  options.turn.toolCalls.push("merge_local_branch");
+  options.report("Merging the branch");
+  try {
+    const gate: LocalMergeGate = await ctx.runQuery(
+      internal.orchestratorMerge.localMergeGate,
+      { threadId: options.threadId, agentKey: input.agent }
+    );
+    if ("error" in gate) {
+      return { ok: false, error: gate.error };
+    }
+    const refusal = preLocalMergeRefusal(gate);
+    if (refusal) {
+      return { ok: false, error: refusal };
+    }
+    const merged = await mergeLocalBranchRequest({
+      path: gate.localPath,
+      branch: gate.branch,
+      base: gate.base,
+      message: `Merge ${gate.branch} (${gate.threadKey})`,
+    });
+    if (!merged.ok) {
+      return {
+        ok: false,
+        error:
+          merged.code === "conflict"
+            ? `${merged.message} Have @${gate.agentKey} merge \`origin/${gate.base}\` into its branch and resolve them (message_worker), then merge again.`
+            : merged.message,
+      };
+    }
+    const text = merged.alreadyMerged
+      ? `\`${gate.branch}\` was already merged into \`${gate.base}\` in ${gate.localPath}`
+      : `merged \`${gate.branch}\` into \`${gate.base}\` in ${gate.localPath} (${merged.commitSha.slice(0, 7)})`;
+    await ctx.runMutation(internal.orchestratorMerge.recordLocalMerge, {
+      sessionId: gate.sessionId,
+      text,
+      approvalId: gate.approval?.id,
+      actorKey: options.agentKey,
+    });
+    options.turn.actions.push(
+      `Merged ${gate.branch} into ${gate.base} in the local folder.`
+    );
+    return { ok: true, merged: true, result: text };
+  } catch (error) {
+    return { ok: false, error: toolErrorMessage(error) };
+  }
+};
+
+/** Which merge tools a turn gets, by the workspace's repository kinds. */
+export interface MergeToolKinds {
+  /** Any GitHub repository: merge_pull_request. */
+  github: boolean;
+  /** Any local folder (desktop app): merge_local_branch. */
+  local: boolean;
+}
+
+/** The lead's merge tools (specialists don't merge). */
 export const buildMergeTools = (
   ctx: ActionCtx,
-  options: McpBridgeOptions
-): ToolSet =>
-  options.agentKey
-    ? {}
-    : {
-        merge_pull_request: aiTool({
-          description: MERGE_TOOL_DESCRIPTION,
-          inputSchema: mergeToolSchema,
-          execute: async (input) => await runMergeTool(ctx, options, input),
-        }),
-      };
+  options: McpBridgeOptions,
+  kinds: MergeToolKinds = { github: true, local: false }
+): ToolSet => {
+  if (options.agentKey) {
+    return {};
+  }
+  return {
+    ...(kinds.github
+      ? {
+          merge_pull_request: aiTool({
+            description: MERGE_TOOL_DESCRIPTION,
+            inputSchema: mergeToolSchema,
+            execute: async (input) => await runMergeTool(ctx, options, input),
+          }),
+        }
+      : {}),
+    ...(kinds.local
+      ? {
+          merge_local_branch: aiTool({
+            description: LOCAL_MERGE_TOOL_DESCRIPTION,
+            inputSchema: localMergeToolSchema,
+            execute: async (input) =>
+              await runLocalMergeTool(ctx, options, input),
+          }),
+        }
+      : {}),
+  };
+};

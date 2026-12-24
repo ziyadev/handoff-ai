@@ -3,6 +3,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   Calendar03Icon,
   Cancel01Icon,
+  Folder01Icon,
   GitBranchIcon,
   LinkSquare02Icon,
   SourceCodeIcon,
@@ -106,15 +107,26 @@ const Property = ({
 const Details = ({ repo }: { repo: Repository }) => (
   <SheetSection title="Details">
     <dl className="grid grid-cols-[112px_1fr] gap-y-0.5 text-sm">
+      {repo.localPath === null ? null : (
+        <Property icon={Folder01Icon} label="Folder">
+          <code className="truncate font-mono text-xs" title={repo.localPath}>
+            {repo.localPath}
+          </code>
+        </Property>
+      )}
       <Property icon={GitBranchIcon} label="Default branch">
         <code className="truncate font-mono text-xs">{repo.defaultBranch}</code>
       </Property>
-      <Property icon={ViewIcon} label="Visibility">
-        {repo.private ? "Private" : "Public"}
-      </Property>
-      <Property icon={SourceCodeIcon} label="Language">
-        {repo.language ?? <span className="text-fg-3">Not detected</span>}
-      </Property>
+      {repo.kind === "local" ? null : (
+        <>
+          <Property icon={ViewIcon} label="Visibility">
+            {repo.private ? "Private" : "Public"}
+          </Property>
+          <Property icon={SourceCodeIcon} label="Language">
+            {repo.language ?? <span className="text-fg-3">Not detected</span>}
+          </Property>
+        </>
+      )}
       <Property icon={Calendar03Icon} label="Added">
         {formatDate(repo.addedAt)}
       </Property>
@@ -401,6 +413,7 @@ const DangerZone = ({
   repo: Repository;
 }) => {
   const remove = useMutation(api.repositories.remove);
+  const local = repo.kind === "local";
   const confirm = useCallback(async () => {
     try {
       await remove({ repositoryId: repo._id });
@@ -420,13 +433,18 @@ const DangerZone = ({
         <div className="min-w-0 flex-1 basis-[240px]">
           <p className="text-sm font-medium">Remove from workspace</p>
           <p className="text-fg-2 text-xs">
-            Agents can no longer work here. The repository stays on GitHub and
-            you can add it again later.
+            {local
+              ? "Agents can no longer work here. Handoff forgets the folder; its files and branches stay as they are, and you can add it again later."
+              : "Agents can no longer work here. The repository stays on GitHub and you can add it again later."}
           </p>
         </div>
         <ConfirmAction
           confirmLabel="Remove"
-          description={`Agents can no longer check out ${repo.fullName}, and its sandbox setup is deleted. The repository itself stays on GitHub.`}
+          description={
+            local
+              ? `Agents can no longer work on ${repo.fullName}, and its sandbox setup is deleted. Nothing in ${repo.localPath ?? "the folder"} is deleted.`
+              : `Agents can no longer check out ${repo.fullName}, and its sandbox setup is deleted. The repository itself stays on GitHub.`
+          }
           onConfirm={confirm}
           title={`Remove ${repo.fullName}?`}
           triggerLabel="Remove from workspace"
@@ -457,13 +475,21 @@ const RepoDetail = ({
 }) => (
   <>
     <header className="flex items-start gap-3.5">
-      <RepoTile size={48} />
+      <RepoTile local={repo.kind === "local"} size={48} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-xl leading-[1.3] font-semibold tracking-[-0.018em]">
-          <RepoName name={repo.name} owner={repo.owner} />
+          {repo.kind === "local" ? (
+            repo.name
+          ) : (
+            <RepoName name={repo.name} owner={repo.owner} />
+          )}
         </p>
         <div className="text-fg-3 mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-          <VisibilityBadge isPrivate={repo.private} />
+          {repo.kind === "local" ? (
+            <span className="truncate font-mono">{repo.localPath}</span>
+          ) : (
+            <VisibilityBadge isPrivate={repo.private} />
+          )}
           {repo.pushedAt ? (
             <span>Updated {formatAgo(repo.pushedAt)}</span>
           ) : null}
@@ -554,7 +580,7 @@ export const RepoSheet = ({
             Details, sandbox status, setup, allowed roles, secrets and removal
             for this repository.
           </SheetDescription>
-          {shown ? (
+          {shown && shown.kind !== "local" ? (
             <Button asChild size="sm" variant="ghost">
               <a href={shown.htmlUrl} rel="noopener noreferrer" target="_blank">
                 <Icon icon={LinkSquare02Icon} />

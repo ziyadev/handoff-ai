@@ -11,6 +11,7 @@ import {
   DEFAULT_CONTAINER_SIZE,
   isContainerSize,
 } from "./container-sizes.ts";
+import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import { parseMcpServers } from "./mcp.ts";
 import { redact } from "./redact.ts";
@@ -27,8 +28,8 @@ import {
 import type { RunErrorCode } from "./run-failure.ts";
 import { MAX_TOKEN_LENGTH } from "./tokens.ts";
 import { parseHistorySeed } from "./transcript-spec.ts";
-import type { Owner, TokenHarnessId } from "./types.ts";
-import { isTokenHarnessId, WORKSPACE_USER_ID } from "./types.ts";
+import type { Owner, RunHarnessId } from "./types.ts";
+import { isRunHarnessId, WORKSPACE_USER_ID } from "./types.ts";
 
 /** Transcript entry, same shape as `SessionItem` in apps/web mock-thread.ts. */
 export type SessionItem =
@@ -85,7 +86,7 @@ export interface RunStartInput extends Owner {
   env: Record<string, string>;
   /** GitHub installation token (write scope); "" = public clone, no push. */
   gitToken: string;
-  harnessId: TokenHarnessId;
+  harnessId: RunHarnessId;
   /** Container size (the agent role's); missing or unknown = basic. */
   instance: ContainerSize;
   /** Workspace MCP servers for the CLI (bearer headers are secrets). */
@@ -394,7 +395,7 @@ const parseRepo = (value: unknown): Parsed<RunRepo> => {
   ) {
     return fail("Invalid repo.fullName.");
   }
-  if (!isGitHubCloneUrl(cloneUrl)) {
+  if (!(isGitHubCloneUrl(cloneUrl) || isLocalCloneUrl(cloneUrl))) {
     return fail("repo.cloneUrl must be https://github.com/<owner>/<repo>.git.");
   }
   if (!isSafeBranch(branch)) {
@@ -505,8 +506,10 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   }
   const record = body as Record<string, unknown>;
   const { harnessId } = record;
-  if (typeof harnessId !== "string" || !isTokenHarnessId(harnessId)) {
-    return fail("harnessId must be claude-code, github-copilot or cursor.");
+  if (typeof harnessId !== "string" || !isRunHarnessId(harnessId)) {
+    return fail(
+      "harnessId must be claude-code, github-copilot, cursor or codex."
+    );
   }
   const model = parseModel(record.model);
   if (!model.ok) {
@@ -934,7 +937,7 @@ export interface InFlightTurn {
  * without a saved transcript, it would be lost otherwise.
  */
 export const queueAfterSuspend = (input: {
-  harnessId: TokenHarnessId;
+  harnessId: RunHarnessId;
   inFlight?: InFlightTurn;
   queue: readonly string[];
   transcriptsSaved: boolean;
@@ -988,7 +991,7 @@ const CLI_SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/u;
  * conversation starts over after a resume). `$1` = CLI session id.
  */
 export const transcriptPathsCommand = (
-  harnessId: TokenHarnessId,
+  harnessId: RunHarnessId,
   cliSessionId: string | undefined
 ): string[] | undefined => {
   if (

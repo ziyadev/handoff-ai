@@ -5,7 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import type { ConvexReactClient } from "convex/react";
 import { useConvex } from "convex/react";
 import { ConvexError } from "convex/values";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { harnessDefinitions } from "#/lib/harness-catalog.ts";
 import type {
   AuthMethodKind,
@@ -200,13 +201,52 @@ const createHarnessClient = (convex: ConvexReactClient): HarnessClient => ({
 /**
  * Reconciles the workspace's connections with the runtime Worker once per mount
  * (Convex throttles re-checks), so a login the runtime lost shows as
- * "Authorization expired" instead of "Connected". Best effort.
+ * "Authorization expired" instead of "Connected". In the desktop app this
+ * also picks up the logins on the computer, and runs again whenever the
+ * window gets focus (the user may have just signed in in a terminal).
+ * Best effort.
  */
 export const useReconcileConnections = (): void => {
   const convex = useConvex();
   useEffect(() => {
-    convex.action(api.harnesses.refreshConnections, {}).catch(() => undefined);
+    const reconcile = () => {
+      convex
+        .action(api.harnesses.refreshConnections, {})
+        .catch(() => undefined);
+    };
+    reconcile();
+    if (!IS_DESKTOP) {
+      return;
+    }
+    window.addEventListener("focus", reconcile);
+    return () => window.removeEventListener("focus", reconcile);
   }, [convex]);
+};
+
+/**
+ * Desktop: looks at the logins on this computer again right now (the
+ * Refresh button after signing in in a terminal).
+ */
+export const useRefreshHostLogins = (): {
+  refresh: () => Promise<void>;
+  refreshing: boolean;
+} => {
+  const convex = useConvex();
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await convex.action(api.harnesses.refreshConnections, { force: true });
+    } catch (error) {
+      throw toHarnessError(
+        error,
+        "Couldn't check the logins on this computer."
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, [convex]);
+  return { refresh, refreshing };
 };
 
 /** The Convex-backed client (stable per Convex client). */

@@ -29,14 +29,6 @@ const m = (provider: string, id: string, name: string): ModelOption => ({
   name,
 });
 
-const openaiModels = [
-  m("openai", "gpt-6.2-sol", "GPT-6.2 Sol"),
-  m("openai", "gpt-6.2-astra", "GPT-6.2 Astra"),
-  m("openai", "gpt-6.1-terra", "GPT-6.1 Terra"),
-  m("openai", "gpt-6-luna", "GPT-6 Luna"),
-  m("openai", "gpt-5.3-codex", "GPT-5.3 Codex"),
-] as const;
-
 const geminiModels = [
   m("google", "gemini-4-neon", "Gemini 4 Neon"),
   m("google", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
@@ -66,8 +58,8 @@ export const harnessCatalog: readonly HarnessInfo[] = [
     name: "GitHub Copilot",
     models: runnable("github-copilot"),
   },
-  // Parked on roles; the harness catalog and session mocks still use it.
-  { id: "codex", name: "Codex", models: openaiModels },
+  // Runs on the desktop app only (the Codex login on the user's computer).
+  { id: "codex", name: "Codex", models: runnable("codex") },
   { id: "cursor", name: "Cursor", models: runnable("cursor") },
   { id: "gemini-cli", name: "Gemini CLI", models: geminiModels },
   { id: "devin", name: "Devin", models: [] },

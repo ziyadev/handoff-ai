@@ -1,0 +1,378 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RunHostCommand } from "../src/local/host-logins.ts";
+import {
+  CLAUDE_REFRESH_BELOW_MS,
+  codexGatewayCredential,
+  createHostLogins,
+  detectClaude,
+  detectCodex,
+  detectCopilot,
+  parseCodexAuth,
+  saveCodexTokens,
+} from "../src/local/host-logins.ts";
+import { startRuntime } from "../src/local/index.ts";
+
+const ACCESS = "sk-ant-oat01-host-access-token-AbCdEfGhIjKlMnOpQrStUv";
+const REFRESH = "sk-ant-ort01-host-refresh-token-AbCdEfGhIjKlMnOpQrStUv";
+const GH_TOKEN = "gho_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+const HOUR_MS = 60 * 60 * 1000;
+
+const homes: string[] = [];
+
+const tempHome = (): string => {
+  const home = mkdtempSync(join(tmpdir(), "handoff-host-"));
+  homes.push(home);
+  return home;
+};
+
+afterEach(() => {
+  for (const home of homes.splice(0)) {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const writeJson = (path: string, value: unknown): void => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, JSON.stringify(value));
+};
+
+const writeClaude = (home: string, expiresAt: number): void => {
+  writeJson(join(home, ".claude", ".credentials.json"), {
+    claudeAiOauth: {
+      accessToken: ACCESS,
+      refreshToken: REFRESH,
+      expiresAt,
+      subscriptionType: "max",
+    },
+  });
+  writeJson(join(home, ".claude.json"), {
+    oauthAccount: { emailAddress: "dev@example.com" },
+  });
+};
+
+const base64Url = (value: unknown): string =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+
+const idToken = (claims: Record<string, unknown>): string =>
+  `${base64Url({ alg: "none" })}.${base64Url(claims)}.sig`;
+
+const writeCodex = (home: string): void => {
+  writeJson(join(home, ".codex", "auth.json"), {
+    OPENAI_API_KEY: null,
+    tokens: {
+      id_token: idToken({
+        email: "codex@example.com",
+        "https://api.openai.com/auth": { chatgpt_plan_type: "plus" },
+      }),
+      access_token: "eyJ.access.token",
+      refresh_token: "rt_refresh",
+    },
+  });
+};
+
+/** A host command runner that fails everything (no gh, no keychain). */
+const noCommands: RunHostCommand = () =>
+  Promise.resolve({ code: 1, stdout: "" });
+
+describe("host login detection", () => {
+  test("finds nothing in an empty home", async () => {
+    const home = tempHome();
+    const options = {
+      home,
+      env: {},
+      run: noCommands,
+      platform: "linux" as const,
+    };
+    expect(await detectClaude(options)).toBeUndefined();
+    expect(await detectCodex(options)).toBeUndefined();
+    expect(await detectCopilot(options)).toBeUndefined();
+  });
+
+  test("Claude: the login in ~/.claude with the account email and plan", async () => {
+    const home = tempHome();
+    const expiresAt = Date.now() + 5 * HOUR_MS;
+    writeClaude(home, expiresAt);
+    const login = await detectClaude({ home, env: {}, run: noCommands });
+    expect(login).toEqual({
+      accessToken: ACCESS,
+      expiresAt,
+      source: "file",
+      account: { email: "dev@example.com", plan: "max" },
+    });
+  });
+
+  test("Claude: $CLAUDE_CONFIG_DIR wins over ~/.claude", async () => {
+    const home = tempHome();
+    const config = join(home, "elsewhere");
+    writeJson(join(config, ".credentials.json"), {
+      claudeAiOauth: { accessToken: "sk-ant-oat01-from-config-dir" },
+    });
+    const login = await detectClaude({
+      home,
+      env: { CLAUDE_CONFIG_DIR: config },
+      run: noCommands,
+    });
+    expect(login?.accessToken).toBe("sk-ant-oat01-from-config-dir");
+  });
+
+  test("Claude on macOS: the keychain item", async () => {
+    const home = tempHome();
+    const calls: string[][] = [];
+    const run: RunHostCommand = (program, args) => {
+      calls.push([program, ...args]);
+      return Promise.resolve({
+        code: 0,
+        stdout: JSON.stringify({ claudeAiOauth: { accessToken: ACCESS } }),
+      });
+    };
+    const login = await detectClaude({
+      home,
+      env: { USER: "dev" },
+      platform: "darwin",
+      run,
+    });
+    expect(login?.source).toBe("keychain");
+    expect(calls[0]).toEqual([
+      "/usr/bin/security",
+      "find-generic-password",
+      "-a",
+      "dev",
+      "-s",
+      "Claude Code-credentials",
+      "-w",
+    ]);
+  });
+
+  test("Codex: auth.json with the ChatGPT account", async () => {
+    const home = tempHome();
+    writeCodex(home);
+    const login = await detectCodex({ home, env: {}, run: noCommands });
+    expect(login).toEqual({
+      codexHome: join(home, ".codex"),
+      account: { email: "codex@example.com", plan: "plus" },
+    });
+    expect(parseCodexAuth({ OPENAI_API_KEY: "sk-x" })).toEqual({});
+    expect(parseCodexAuth({ tokens: {} })).toBeUndefined();
+  });
+
+  test("Copilot: env token, then gh, never a classic PAT", async () => {
+    const home = tempHome();
+    expect(
+      await detectCopilot({ home, env: { GH_TOKEN }, run: noCommands })
+    ).toEqual({ token: GH_TOKEN });
+    const gh: RunHostCommand = (_program, args) =>
+      Promise.resolve(
+        args.join(" ") === "auth token"
+          ? { code: 0, stdout: `${GH_TOKEN}\n` }
+          : { code: 1, stdout: "" }
+      );
+    expect(
+      await detectCopilot({
+        home,
+        env: { GITHUB_TOKEN: "ghp_classic" },
+        run: gh,
+      })
+    ).toEqual({ token: GH_TOKEN });
+    writeJson(join(home, ".copilot", "config.json"), {
+      copilot_tokens: { "https://github.com:dev": GH_TOKEN },
+    });
+    expect(await detectCopilot({ home, env: {}, run: noCommands })).toEqual({
+      token: GH_TOKEN,
+    });
+  });
+});
+
+describe("host login runs", () => {
+  test("Claude: the access token only, never the refresh token", async () => {
+    const home = tempHome();
+    writeClaude(home, Date.now() + 5 * HOUR_MS);
+    const logins = createHostLogins({ home, env: {}, run: noCommands });
+    const credential = await logins.runCredential("claude-code");
+    expect(credential).toEqual({ token: ACCESS, env: {} });
+    expect(JSON.stringify(credential)).not.toContain(REFRESH);
+  });
+
+  test("Claude near expiry: the user's own CLI refreshes with the real home", async () => {
+    const home = tempHome();
+    writeClaude(home, Date.now() + CLAUDE_REFRESH_BELOW_MS / 2);
+    const calls: { args: string[]; env: Record<string, string> }[] = [];
+    const run: RunHostCommand = (_program, args, { env }) => {
+      calls.push({ args, env });
+      // The CLI rotates the login in place.
+      writeClaude(home, Date.now() + 8 * HOUR_MS);
+      return Promise.resolve({ code: 0, stdout: "OK" });
+    };
+    const logins = createHostLogins({
+      home,
+      env: {
+        PATH: "/usr/bin",
+        CLAUDE_CODE_OAUTH_TOKEN: "junk",
+        ANTHROPIC_API_KEY: "k",
+      },
+      run,
+    });
+    // The junk env token isn't a setup-token, so the file login is used.
+    const credential = await logins.runCredential("claude-code");
+    expect(credential.token).toBe(ACCESS);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual(["-p", "Reply with OK", "--max-turns", "1"]);
+    expect(calls[0]?.env.HOME).toBe(home);
+    expect(calls[0]?.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(calls[0]?.env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  test("Claude expired and not refreshed: a sign-in message", async () => {
+    const home = tempHome();
+    writeClaude(home, Date.now() - HOUR_MS);
+    const logins = createHostLogins({ home, env: {}, run: noCommands });
+    await expect(logins.runCredential("claude-code")).rejects.toThrow(
+      "Run `claude` in a terminal"
+    );
+  });
+
+  test("Codex: CODEX_HOME points at the real ~/.codex; missing = sign-in hint", async () => {
+    const home = tempHome();
+    const logins = createHostLogins({ home, env: {}, run: noCommands });
+    await expect(logins.runCredential("codex")).rejects.toThrow("codex login");
+    writeCodex(home);
+    expect(await logins.runCredential("codex")).toEqual({
+      token: "",
+      env: { CODEX_HOME: join(home, ".codex") },
+    });
+  });
+
+  test("status: connected with the account, Copilot with its GitHub login", async () => {
+    const home = tempHome();
+    writeClaude(home, Date.now() + HOUR_MS);
+    const logins = createHostLogins({
+      home,
+      env: { COPILOT_GITHUB_TOKEN: GH_TOKEN },
+      run: noCommands,
+      githubAccount: () => Promise.resolve({ label: "octocat" }),
+    });
+    expect(await logins.status("claude-code")).toEqual({
+      connected: true,
+      account: { email: "dev@example.com", plan: "max" },
+    });
+    expect(await logins.status("codex")).toEqual({ connected: false });
+    expect(await logins.status("github-copilot")).toEqual({
+      connected: true,
+      account: { label: "octocat" },
+    });
+    expect(await logins.status("cursor")).toEqual({ connected: false });
+  });
+});
+
+describe("local runtime with host logins", () => {
+  test("/connection/status answers from this computer's logins", async () => {
+    const home = tempHome();
+    writeClaude(home, Date.now() + 5 * HOUR_MS);
+    writeCodex(home);
+    const secret = "service-secret-for-tests";
+    const runtime = await startRuntime({
+      port: 0,
+      dataDir: join(home, "data"),
+      serviceSecret: secret,
+      credKey: Buffer.alloc(32, 7).toString("base64"),
+      convexSiteUrl: "http://127.0.0.1:9",
+      skipToolInstall: true,
+      llmGateway: { handle: () => Promise.resolve(undefined) },
+      log: () => undefined,
+      hostLoginOptions: { home, env: {} },
+    });
+    const call = async (path: string, body: Record<string, unknown>) => {
+      const response = await fetch(`${runtime.url}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${secret}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, json: await response.json() };
+    };
+    const workspace = { organizationId: "org_1", userId: "workspace" };
+    try {
+      const claude = await call("/connection/status", {
+        ...workspace,
+        harnessId: "claude-code",
+      });
+      expect(claude.status).toBe(200);
+      expect(claude.json).toEqual({
+        connected: true,
+        account: { email: "dev@example.com", plan: "max" },
+        source: "host",
+        kind: "full",
+        needsReconnect: false,
+      });
+      expect(JSON.stringify(claude.json)).not.toContain(ACCESS);
+      const codex = await call("/connection/status", {
+        ...workspace,
+        harnessId: "codex",
+      });
+      expect(codex.json).toMatchObject({ connected: true, source: "host" });
+      const copilot = await call("/connection/status", {
+        ...workspace,
+        harnessId: "github-copilot",
+      });
+      expect(copilot.json).toMatchObject({ connected: false, source: "host" });
+      const login = await call("/login/start", {
+        ...workspace,
+        harnessId: "claude-code",
+        attemptId: "a1",
+      });
+      expect(login.status).toBe(400);
+      expect(login.json.error.message).toContain("logins on this computer");
+    } finally {
+      await runtime.stop();
+    }
+  });
+});
+
+describe("Codex login for the orchestrator", () => {
+  test("reads the ChatGPT tokens and writes a refresh back", () => {
+    const home = mkdtempSync(join(tmpdir(), "codex-gw-"));
+    const exp = 2_000_000_000;
+    const payload = Buffer.from(JSON.stringify({ exp })).toString("base64url");
+    const access = `h.${payload}.s`;
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        OPENAI_API_KEY: null,
+        tokens: {
+          access_token: access,
+          refresh_token: "r1",
+          account_id: "acc",
+        },
+      })
+    );
+    const credential = codexGatewayCredential(home);
+    expect(credential).toMatchObject({
+      type: "oauth",
+      access,
+      refresh: "r1",
+      expires: exp * 1000,
+      accountId: "acc",
+    });
+    if (!credential) {
+      throw new Error("no Codex credential");
+    }
+    saveCodexTokens(home, { ...credential, access: "a2", refresh: "r2" });
+    const saved = JSON.parse(readFileSync(join(home, "auth.json"), "utf8"));
+    expect(saved.tokens).toMatchObject({
+      access_token: "a2",
+      refresh_token: "r2",
+      account_id: "acc",
+    });
+    expect(codexGatewayCredential(join(home, "missing"))).toBeUndefined();
+  });
+});

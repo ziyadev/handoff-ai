@@ -3,9 +3,11 @@ import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useCallback, useEffect } from "react";
 import { AgentsSection } from "#/components/connections/agents-section.tsx";
 import { GithubSection } from "#/components/connections/github-section.tsx";
+import { LocalFoldersSection } from "#/components/connections/local-folders-section.tsx";
 import { ToolsSection } from "#/components/connections/tools-section.tsx";
 import { PageData } from "#/components/page-data.tsx";
 import { SettingsPage } from "#/components/settings/settings-page.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { harnessConnectionsQuery } from "#/lib/harnesses.ts";
 import { integrationConnectionsQuery } from "#/lib/integrations.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
@@ -106,14 +108,24 @@ function ConnectionsPage() {
       description="What Handoff can work with. Connect once; everyone in this workspace uses it."
       title="Connections"
     >
-      <GithubSection
-        add={add === true}
-        githubReturn={github ? { reason, result: github } : undefined}
-        onClose={close}
-        onHandled={onHandled}
-        overview={overview ?? null}
-        repoId={repo}
-      />
+      {IS_DESKTOP ? (
+        <LocalFoldersSection
+          add={add === true}
+          onClose={close}
+          onHandled={onHandled}
+          overview={overview ?? null}
+          repoId={repo}
+        />
+      ) : (
+        <GithubSection
+          add={add === true}
+          githubReturn={github ? { reason, result: github } : undefined}
+          onClose={close}
+          onHandled={onHandled}
+          overview={overview ?? null}
+          repoId={repo}
+        />
+      )}
       <AgentsSection
         connecting={connect === true}
         harnessId={harness}

@@ -16,6 +16,7 @@ import {
   repoPath,
   requireGithubAppConfig,
 } from "./github";
+import { installationOf } from "./githubModel";
 import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
 import { wakeOwner } from "./orchestratorWake";
@@ -633,15 +634,13 @@ const loadRepoTarget = async (
   repositoryId: Id<"repositories">
 ): Promise<RepoTarget | null> => {
   const repository = await ctx.db.get("repositories", repositoryId);
-  const installation = repository
-    ? await ctx.db.get("githubInstallations", repository.installationId)
-    : null;
+  const installation = await installationOf(ctx.db, repository);
   if (!(repository && installation)) {
     return null;
   }
   return {
     fullName: repository.fullName,
-    githubRepoId: repository.githubRepoId,
+    githubRepoId: installation.githubRepoId,
     installationId: installation.installationId,
   };
 };

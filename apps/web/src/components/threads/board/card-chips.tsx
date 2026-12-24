@@ -1,6 +1,6 @@
 import { CheckListIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 
 // Label chips and plan progress for the board card (table-spec section 3).
@@ -21,7 +21,7 @@ const repoName = (fullName: string) => fullName.split("/").pop() ?? fullName;
 /** Label chip for the repository, shown without its owner. */
 export const RepoChip = ({ fullName }: { fullName: string }) => (
   <span className={CHIP_CLASS} title={fullName}>
-    <IntegrationIcon name="github" size={12} />
+    <RepoKindIcon size={12} />
     <span className="truncate">{repoName(fullName)}</span>
   </span>
 );

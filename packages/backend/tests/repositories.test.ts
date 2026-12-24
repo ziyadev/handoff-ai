@@ -716,3 +716,100 @@ describe("github installation", () => {
     expect(status(theirs)).toBe("needs-setup");
   });
 });
+
+describe("local folders (desktop app)", () => {
+  const insertLocal = (path: string, folderName: string) =>
+    run<{ alreadyAdded: boolean; repositoryId: string }>(
+      repositories.insertLocalRepository,
+      {
+        organizationId: ORG,
+        userId: ADMIN.userId,
+        path,
+        branch: "main",
+        folderName,
+        cloneUrl: `file://${path.startsWith("/") ? "" : "/"}${path}`,
+      }
+    );
+
+  test("folder names become safe, unique `local/<name>` names", () => {
+    expect(repositories.localRepoSlug("My App (v2)")).toBe("My-App-v2");
+    expect(repositories.localRepoSlug("..")).toBe("repository");
+    expect(repositories.localRepoSlug("café")).toBe("caf");
+  });
+
+  test("adds a folder once per path, with a unique name", async () => {
+    const first = await insertLocal("/home/me/app", "app");
+    const again = await insertLocal("/home/me/app", "app");
+    const other = await insertLocal("/work/app", "app");
+    expect(first.alreadyAdded).toBe(false);
+    expect(again).toEqual({
+      repositoryId: first.repositoryId,
+      alreadyAdded: true,
+    });
+    const rows = db.rows("repositories");
+    expect(rows.map((row) => row.fullName)).toEqual([
+      "local/app",
+      "local/app-2",
+    ]);
+    expect(other.alreadyAdded).toBe(false);
+    expect(rows[0]).toMatchObject({
+      kind: "local",
+      localPath: "/home/me/app",
+      owner: "local",
+      cloneUrl: "file:///home/me/app",
+    });
+    expect(rows[0]?.installationId).toBeUndefined();
+  });
+
+  test("Windows paths match whatever their case", async () => {
+    const first = await insertLocal("C:/Users/Me/App", "App");
+    const again = await insertLocal("c:/users/me/app", "app");
+    expect(again).toEqual({
+      repositoryId: first.repositoryId,
+      alreadyAdded: true,
+    });
+  });
+
+  test("the overview shows the folder's path, with no GitHub ids", async () => {
+    await seedRepository();
+    const { repositoryId } = await insertLocal("/home/me/app", "app");
+    const overview = await run<{
+      repositories: Array<{
+        _id: string;
+        githubRepoId: number | null;
+        installationId: string | null;
+        kind: string;
+        localPath: string | null;
+      }>;
+    }>(repositories.overview);
+    const local = overview.repositories.find((row) => row._id === repositoryId);
+    expect(local).toMatchObject({
+      kind: "local",
+      localPath: "/home/me/app",
+      installationId: null,
+      githubRepoId: null,
+    });
+    const github = overview.repositories.find(
+      (row) => row._id !== repositoryId
+    );
+    expect(github).toMatchObject({ kind: "github", localPath: null });
+  });
+
+  test("sandbox prep needs no GitHub for a local folder", async () => {
+    const { repositoryId } = await insertLocal("/home/me/app", "app");
+    const target = await run<{ cloneUrl: string; git: unknown } | null>(
+      repoPrep.loadTarget,
+      { repositoryId, organizationId: ORG }
+    );
+    expect(target).toMatchObject({
+      cloneUrl: "file:///home/me/app",
+      git: null,
+    });
+  });
+
+  test("addLocal is refused outside the desktop app", async () => {
+    expect(
+      await message(run(repositories.addLocal, { path: "/home/me/app" }))
+    ).toContain("desktop app");
+  });
+});

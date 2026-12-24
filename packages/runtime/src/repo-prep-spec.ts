@@ -9,6 +9,7 @@
  * package caches that exist (`.cache .bun .npm .pnpm-store .yarn
  * .local/share/pnpm`).
  */
+import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import { redact } from "./redact.ts";
 import { CONFLICTING_ENV, MAX_TOKEN_LENGTH } from "./tokens.ts";
 
@@ -140,7 +141,7 @@ const parseRepo = (value: unknown): Parsed<PrepInput["repo"]> => {
   ) {
     return fail("Invalid repo.fullName.");
   }
-  if (!isGitHubCloneUrl(cloneUrl)) {
+  if (!(isGitHubCloneUrl(cloneUrl) || isLocalCloneUrl(cloneUrl))) {
     return fail("repo.cloneUrl must be https://github.com/<owner>/<repo>.git.");
   }
   if (!isSafeBranch(branch)) {

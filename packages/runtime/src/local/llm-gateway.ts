@@ -8,11 +8,13 @@ import type {
   AuthCheck,
   AuthInteraction,
   AuthPrompt,
+  CredentialInfo,
   CredentialStore,
   ImageContent,
   Model,
   ModelsSimpleStreamOptions,
   MutableModels,
+  OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";
@@ -75,8 +77,16 @@ export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
   },
 ];
 
+/** Logins already on this computer, used when nothing is signed in here. */
+export interface HostCredentials {
+  read: (providerId: string) => Promise<OAuthCredential | undefined>;
+  save: (providerId: string, credential: OAuthCredential) => void;
+}
+
 export interface LlmGatewayOptions {
   dataDir: string;
+  /** Desktop: the Claude / Codex logins on this computer. */
+  hostCredentials?: HostCredentials;
   /** Tests: an image loader instead of fetch. */
   loadImage?: ImageLoader;
   /** Tests: builds the collection (e.g. with pi-ai's faux provider). */
@@ -370,12 +380,59 @@ const loginInteraction = (session: LoginSession): AuthInteraction => ({
 
 // ---- the gateway ---------------------------------------------------------------
 
+/**
+ * A credential store that falls back to this computer's logins for a
+ * provider nothing was signed in to here. Host credentials are never copied
+ * into the gateway's own file: a refresh goes back to where the CLI keeps it.
+ */
+const withHostCredentials = (
+  stored: CredentialStore,
+  host: HostCredentials
+): CredentialStore => ({
+  read: async (providerId) =>
+    (await stored.read(providerId)) ?? (await host.read(providerId)),
+  list: async () => {
+    const own = await stored.list();
+    const extra: CredentialInfo[] = [];
+    for (const provider of GATEWAY_PROVIDERS) {
+      const known = own.some((info) => info.providerId === provider.id);
+      // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
+      if (!known && (await host.read(provider.id))) {
+        extra.push({ providerId: provider.id, type: "oauth" });
+      }
+    }
+    return [...own, ...extra];
+  },
+  modify: async (providerId, fn) => {
+    if (await stored.read(providerId)) {
+      return stored.modify(providerId, fn);
+    }
+    const current = await host.read(providerId);
+    if (!current) {
+      return stored.modify(providerId, fn);
+    }
+    const next = await fn(current);
+    if (next === undefined) {
+      return current;
+    }
+    if (next.type === "oauth") {
+      host.save(providerId, next);
+      return next;
+    }
+    return stored.modify(providerId, () => Promise.resolve(next));
+  },
+  delete: (providerId) => stored.delete(providerId),
+});
+
 export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   // Literal imports for the sign-in flows, so the desktop bundle carries them
   // (pi-ai otherwise loads them from its own files through a variable path).
   registerLazyOAuthFlows();
   const llmDir = join(opts.dataDir, "llm");
-  const credentials = createFileCredentialStore(join(llmDir, "auth.json"));
+  const stored = createFileCredentialStore(join(llmDir, "auth.json"));
+  const credentials = opts.hostCredentials
+    ? withHostCredentials(stored, opts.hostCredentials)
+    : stored;
   const models = (opts.models ?? createDefaultModels)(credentials);
   const providers = opts.providers ?? GATEWAY_PROVIDERS;
   const loadImage = opts.loadImage ?? defaultImageLoader;

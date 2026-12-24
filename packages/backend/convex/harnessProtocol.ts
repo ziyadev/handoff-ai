@@ -6,9 +6,9 @@ import { v } from "convex/values";
 // exports, no env reads, so it is unit-testable outside Convex.
 
 /**
- * Every harness id a stored row may carry. `codex` is parked (coming soon):
- * kept so old rows stay valid and its runtime credential can be deleted,
- * but no public function accepts it.
+ * Every harness id a stored row may carry. `codex` runs only on the
+ * desktop app (on the Codex login on the user's computer); in the cloud it
+ * stays parked (harnessFallback.isRunnableHarnessId).
  */
 export const HARNESS_IDS = [
   "claude-code",
@@ -19,14 +19,17 @@ export const HARNESS_IDS = [
 export type HarnessId = (typeof HARNESS_IDS)[number];
 
 /**
- * Harnesses users can connect, each with one static token (single-token
- * model, docs/harness-auth-plan.md). Claude can also get its token through
- * the in-app `claude setup-token` sign-in.
+ * Harnesses a role can pick and a run can use: in the cloud each is
+ * connected with one static token (single-token model,
+ * docs/harness-auth-plan.md; Claude can also sign in in-app). `codex` runs
+ * only on the desktop app, which uses the logins on the user's computer
+ * for every harness (harnessFallback.isRunnableHarnessId).
  */
 export const LIVE_HARNESS_IDS = [
   "claude-code",
   "github-copilot",
   "cursor",
+  "codex",
 ] as const;
 export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
 
@@ -59,11 +62,12 @@ export const harnessIdValidator = v.union(
   v.literal("cursor")
 );
 
-/** Public function arguments: only harnesses that can be connected. */
+/** Public function arguments: only harnesses that can run. */
 export const liveHarnessIdValidator = v.union(
   v.literal("claude-code"),
   v.literal("github-copilot"),
-  v.literal("cursor")
+  v.literal("cursor"),
+  v.literal("codex")
 );
 
 export const attemptStatusValidator = v.union(
@@ -481,8 +485,9 @@ export const checkWrite = (
 };
 
 /**
- * Connection rows worth re-checking with the Worker: live harnesses (not
- * the parked Codex), not disconnected, not checked lately.
+ * Connection rows worth re-checking with the Worker: live harnesses, not
+ * disconnected, not checked lately. (The caller drops harnesses that can't
+ * run on this deployment, e.g. Codex in the cloud.)
  */
 export const connectionsToRefresh = <
   T extends {
@@ -573,6 +578,8 @@ const TOKEN_SHAPE_MESSAGES: Record<LiveHarnessId, string> = {
     "That isn't a fine-grained GitHub token. Create one with the Copilot Requests permission (it starts with github_pat_).",
   cursor:
     "That doesn't look like a Cursor API key. Create one in the Cursor dashboard under API Keys.",
+  codex:
+    "Codex doesn't connect with a token. It runs on the Codex login on your computer in the Handoff desktop app.",
 };
 
 /**

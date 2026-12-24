@@ -607,8 +607,8 @@ export default defineSchema({
     destructive: v.optional(v.boolean()),
     fetchedAt: v.number(),
   }).index("by_connectionId_and_name", ["connectionId", "name"]),
-  // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex is
-  // parked): one per workspace + harness, the row with `userId: "workspace"`
+  // Coding harness connections (Claude, GitHub Copilot, Cursor; Codex on the
+  // desktop app only): one per workspace + harness, the row with `userId: "workspace"`
   // and `scope: "workspace"`, used by every run (runAs.ts). Rows with a
   // member's user id are from before and are moved over by
   // harnessMigration.ts. Metadata only: the token is encrypted in the runtime
@@ -639,6 +639,12 @@ export default defineSchema({
     preferred: v.optional(v.boolean()),
     /** The member who connected or last replaced the workspace connection. */
     addedByUserId: v.optional(v.string()),
+    /**
+     * `host`: the desktop app found this login on the user's computer
+     * (Claude Code / Codex / GitHub Copilot signed in in a terminal);
+     * nothing is stored in Handoff.
+     */
+    source: v.optional(v.literal("host")),
   }).index("by_organizationId_and_userId_and_harnessId", [
     "organizationId",
     "userId",

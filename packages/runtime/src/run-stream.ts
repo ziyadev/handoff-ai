@@ -9,6 +9,11 @@
  * - GitHub Copilot CLI 1.0.114: `copilot --prompt=… --silent`, plain text
  *   (one message item at the end), `--session-id <uuid>` both names a new
  *   session and resumes it.
+ * - Codex CLI 0.171.0 (desktop app only): `codex exec --json -`, prompt on
+ *   stdin, `codex exec resume <thread_id> --json -` for follow-ups; JSONL
+ *   events (`thread.started`, `item.started` / `item.completed` with
+ *   `agent_message`, `reasoning`, `command_execution`, `file_change`,
+ *   `mcp_tool_call`, `web_search` items, `turn.completed` / `turn.failed`).
  */
 import { withCleanEnv } from "./claude.ts";
 import { AGENT_HOME } from "./repo-prep-spec.ts";
@@ -16,7 +21,7 @@ import type { FailureSignals } from "./run-failure.ts";
 import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
 import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
-import type { TokenHarnessId } from "./types.ts";
+import type { RunHarnessId } from "./types.ts";
 
 /** Appended to Claude's system prompt on every turn. */
 export const RUN_SYSTEM_PROMPT =
@@ -27,11 +32,19 @@ export const PLAN_MODE_NOTE =
   "This turn runs in plan mode: read and investigate only; do not edit files or commit. Report your findings and proposed plan with report_result.";
 
 export interface TurnInput {
-  /** CLI conversation to resume (Claude/Cursor session id, Copilot uuid). */
+  /**
+   * Prefix the command with `env -u` for every other credential variable
+   * (default true). The local runtime passes false: its processes get an
+   * allowlisted environment anyway, and Windows has no `env`.
+   */
+  cleanEnv?: boolean;
+  /** CLI conversation to resume (Claude/Cursor session id, Copilot uuid, Codex thread id). */
   cliSessionId?: string;
+  /** Extra credential environment (Codex `CODEX_HOME`, MCP header vars). */
+  credentialEnv?: Record<string, string>;
   /** Extra flags (MCP config, `mcp.ts`), placed before any prompt argument. */
   extraArgs?: readonly string[];
-  harnessId: TokenHarnessId;
+  harnessId: RunHarnessId;
   model?: string;
   /** Absent = bypassPermissions. */
   permissionMode?: WorkerPermissionMode;
@@ -95,6 +108,44 @@ const cursorArgs = (input: TurnInput, prompt: string): TurnCommand => {
   };
 };
 
+/** Codex reads this as its developer instructions (TOML string). */
+const codexInstructions = (plan: boolean): string =>
+  `developer_instructions=${JSON.stringify(
+    plan ? `${RUN_SYSTEM_PROMPT} ${PLAN_MODE_NOTE}` : RUN_SYSTEM_PROMPT
+  )}`;
+
+/** Plan mode: read-only sandbox, nothing asks (it would hang). */
+const CODEX_PLAN_ARGS = [
+  "-c",
+  'sandbox_mode="read-only"',
+  "-c",
+  'approval_policy="never"',
+];
+
+const codexArgs = (input: TurnInput, prompt: string): TurnCommand => {
+  const { cliSessionId, model } = input;
+  const plan = input.permissionMode === "plan";
+  return {
+    cmd: [
+      "codex",
+      "exec",
+      ...(cliSessionId ? ["resume", cliSessionId] : []),
+      "--json",
+      "--skip-git-repo-check",
+      ...(plan
+        ? CODEX_PLAN_ARGS
+        : ["--dangerously-bypass-approvals-and-sandbox"]),
+      "-c",
+      codexInstructions(plan),
+      ...(model ? ["--model", model] : []),
+      ...(input.extraArgs ?? []),
+      "-",
+    ],
+    env: {},
+    stdin: prompt,
+  };
+};
+
 const harnessArgs = (input: TurnInput): TurnCommand => {
   const { cliSessionId, model } = input;
   const plan = input.permissionMode === "plan";
@@ -121,6 +172,9 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
       stdin: input.prompt,
     };
   }
+  if (input.harnessId === "codex") {
+    return codexArgs(input, prompt);
+  }
   if (input.harnessId === "github-copilot") {
     return {
       cmd: [
@@ -144,15 +198,17 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
 
 /** The exec for one turn: the token under its CLI's variable, nothing else. */
 export const turnCommand = (input: TurnInput): TurnCommand => {
-  const tokenVar = TOKEN_ENV[input.harnessId];
+  const tokenVar =
+    input.harnessId === "codex" ? undefined : TOKEN_ENV[input.harnessId];
   const spec = harnessArgs(input);
   return {
-    cmd: withCleanEnv(spec.cmd, tokenVar),
+    cmd: input.cleanEnv === false ? spec.cmd : withCleanEnv(spec.cmd, tokenVar),
     env: {
       ...withoutCredentials(input.repoEnv),
       ...BASE_ENV,
       ...spec.env,
-      [tokenVar]: input.token,
+      ...input.credentialEnv,
+      ...(tokenVar ? { [tokenVar]: input.token } : {}),
     },
     ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
   };
@@ -266,6 +322,8 @@ interface JsonParserState {
   cliSessionId?: string;
   costUsd?: number;
   error?: string;
+  /** Codex: the last `error` event (used when the turn never ended). */
+  lastError?: string;
   lastMessage: string;
   result?: string;
   sawResult: boolean;
@@ -515,6 +573,176 @@ const cursorLine: LineHandler = (event, state, nextId) => {
   return [];
 };
 
+const codexToolResult = (item: Json, nextId: () => string): SessionItem => {
+  const error = isRecord(item.error) ? asString(item.error.message) : "";
+  const result = isRecord(item.result) ? item.result : undefined;
+  const output =
+    error ||
+    contentText(result?.content) ||
+    (result ? JSON.stringify(result.structured_content ?? result) : "");
+  return {
+    type: "tool-result",
+    id: nextId(),
+    output,
+    ...(error || item.status === "failed" ? { exitCode: 1 } : {}),
+  };
+};
+
+/** `[tool-call, tool-result?]` of a Codex tool item (started / completed). */
+const codexTool = (
+  item: Json,
+  completed: boolean,
+  nextId: () => string
+): SessionItem[] => {
+  if (item.type === "command_execution") {
+    const command = asString(item.command) ?? "";
+    if (!completed) {
+      return [{ type: "tool-call", id: nextId(), tool: "Bash", command }];
+    }
+    return [
+      {
+        type: "tool-result",
+        id: nextId(),
+        output: asString(item.aggregated_output) ?? "",
+        ...(typeof item.exit_code === "number"
+          ? { exitCode: item.exit_code }
+          : {}),
+      },
+    ];
+  }
+  if (item.type === "mcp_tool_call") {
+    const tool = `${asString(item.server) ?? "mcp"}.${asString(item.tool) ?? "tool"}`;
+    return completed
+      ? [codexToolResult(item, nextId)]
+      : [
+          {
+            type: "tool-call",
+            id: nextId(),
+            tool,
+            command: describeToolInput(tool, item.arguments),
+          },
+        ];
+  }
+  return [];
+};
+
+const codexFileChange = (item: Json, nextId: () => string): SessionItem[] => {
+  const changes = Array.isArray(item.changes) ? item.changes : [];
+  const lines = changes
+    .filter(isRecord)
+    .map((change) =>
+      `${asString(change.kind) ?? "update"} ${asString(change.path) ?? ""}`.trim()
+    );
+  return [
+    {
+      type: "tool-call",
+      id: nextId(),
+      tool: "Edit",
+      command: lines.join(", "),
+    },
+    {
+      type: "tool-result",
+      id: nextId(),
+      output: lines.join("\n"),
+      ...(item.status === "failed" ? { exitCode: 1 } : {}),
+    },
+  ];
+};
+
+/** A completed Codex item that isn't a tool's second half. */
+const codexCompleted = (
+  item: Json,
+  state: JsonParserState,
+  nextId: () => string
+): SessionItem[] => {
+  const text = asString(item.text) ?? "";
+  if (item.type === "agent_message") {
+    if (!text.trim()) {
+      return [];
+    }
+    state.lastMessage = text;
+    return [{ type: "message", id: nextId(), authorId: AGENT_AUTHOR, text }];
+  }
+  if (item.type === "reasoning") {
+    return text.trim() ? [{ type: "thought", id: nextId(), text }] : [];
+  }
+  if (item.type === "file_change") {
+    return codexFileChange(item, nextId);
+  }
+  if (item.type === "web_search") {
+    return [
+      {
+        type: "tool-call",
+        id: nextId(),
+        tool: "WebSearch",
+        command: asString(item.query) ?? "",
+      },
+    ];
+  }
+  return [];
+};
+
+const CODEX_TOOL_TYPES = new Set(["command_execution", "mcp_tool_call"]);
+
+/** Turn-level Codex events; true when `event` was one. */
+const codexTurnEvent = (event: Json, state: JsonParserState): boolean => {
+  const threadId = asString(event.thread_id);
+  if (event.type === "thread.started" && threadId) {
+    state.cliSessionId = threadId;
+    return true;
+  }
+  if (event.type === "turn.completed") {
+    state.sawResult = true;
+    state.result = state.lastMessage || state.result;
+    return true;
+  }
+  if (event.type === "turn.failed") {
+    state.sawResult = true;
+    const error = isRecord(event.error) ? asString(event.error.message) : "";
+    state.error = error || "The Codex turn failed.";
+    return true;
+  }
+  if (event.type === "error") {
+    // Reconnect notices; only the last one matters if the turn never ends.
+    state.lastError = asString(event.message) ?? state.lastError;
+    return true;
+  }
+  return false;
+};
+
+/**
+ * Codex `exec --json` events. A tool item that completes without a start
+ * event gets its call first. `turn.failed` (or an `error` event when the
+ * CLI never finished the turn) is the turn's error.
+ */
+const codexParser = (): LineHandler => {
+  const started = new Set<string>();
+  return (event, state, nextId) => {
+    if (codexTurnEvent(event, state)) {
+      return [];
+    }
+    const item = isRecord(event.item) ? event.item : undefined;
+    if (!item) {
+      return [];
+    }
+    const id = asString(item.id) ?? "";
+    const isTool = CODEX_TOOL_TYPES.has(asString(item.type) ?? "");
+    if (event.type === "item.started") {
+      started.add(id);
+      return isTool ? codexTool(item, false, nextId) : [];
+    }
+    if (event.type !== "item.completed") {
+      return [];
+    }
+    if (!isTool) {
+      return codexCompleted(item, state, nextId);
+    }
+    const call = started.has(id) ? [] : codexTool(item, false, nextId);
+    started.delete(id);
+    return [...call, ...codexTool(item, true, nextId)];
+  };
+};
+
 const jsonLinesParser = (
   handler: LineHandler,
   nextId: () => string
@@ -536,16 +764,20 @@ const jsonLinesParser = (
   return {
     feed: (chunk) => lines.push(chunk).flatMap(handle),
     finish: () => handle(lines.rest()),
-    summary: () => ({
-      finalText: (state.result ?? state.lastMessage).trim(),
-      sawResult: state.sawResult,
-      ...(state.cliSessionId ? { cliSessionId: state.cliSessionId } : {}),
-      ...(state.costUsd === undefined ? {} : { costUsd: state.costUsd }),
-      ...(state.error ? { error: state.error } : {}),
-      ...(Object.keys(state.signals).length > 0
-        ? { signals: { ...state.signals } }
-        : {}),
-    }),
+    summary: () => {
+      const error =
+        state.error ?? (state.sawResult ? undefined : state.lastError);
+      return {
+        finalText: (state.result ?? state.lastMessage).trim(),
+        sawResult: state.sawResult,
+        ...(state.cliSessionId ? { cliSessionId: state.cliSessionId } : {}),
+        ...(state.costUsd === undefined ? {} : { costUsd: state.costUsd }),
+        ...(error ? { error } : {}),
+        ...(Object.keys(state.signals).length > 0
+          ? { signals: { ...state.signals } }
+          : {}),
+      };
+    },
   };
 };
 
@@ -582,7 +814,7 @@ const plainTextParser = (nextId: () => string): TurnParser => {
 
 /** Items get ids `<prefix><n>` (prefix unique per turn, e.g. `t3-`). */
 export const createTurnParser = (
-  harnessId: TokenHarnessId,
+  harnessId: RunHarnessId,
   idPrefix: string
 ): TurnParser => {
   let counter = 0;
@@ -595,6 +827,9 @@ export const createTurnParser = (
   }
   if (harnessId === "cursor") {
     return jsonLinesParser(cursorLine, nextId);
+  }
+  if (harnessId === "codex") {
+    return jsonLinesParser(codexParser(), nextId);
   }
   return plainTextParser(nextId);
 };

@@ -1,4 +1,6 @@
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type {
+  HarnessAuthMethod,
   HarnessDefinition,
   HarnessFeatureId,
   HarnessPermission,
@@ -91,7 +93,7 @@ const billing = (plan: string, description: string): HarnessPermission => ({
 const runnerRequirement =
   "Handoff runner on a Mac, Linux or WSL machine (Node.js 22+)";
 
-export const harnessDefinitions: readonly HarnessDefinition[] = [
+const allDefinitions: readonly HarnessDefinition[] = [
   {
     id: "claude-code",
     name: "Claude Agent",
@@ -261,6 +263,41 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     previews: ["thread", "pull-request", "diff"],
   },
   {
+    id: "codex",
+    name: "Codex",
+    vendor: "OpenAI",
+    icon: "codex",
+    description: "OpenAI's coding agent, on the Codex login on your computer.",
+    overview:
+      "Runs the Codex CLI on your computer with your repository checked out, signed in with your ChatGPT plan. Available in the Handoff desktop app.",
+    runtimes: ["local"],
+    availability: "available",
+    models: openai,
+    features: ["local-files", "pull-requests", "streaming-logs", "mcp"],
+    authMethods: [
+      {
+        kind: "cli",
+        label: "Codex login on this computer",
+        provider: "ChatGPT",
+        description:
+          "Sign in once with `codex login`; Handoff uses that login.",
+        recommended: true,
+      },
+    ],
+    requirements: ["A ChatGPT Plus, Pro, Business or Enterprise plan"],
+    permissions: [
+      ...localPermissions,
+      billing(
+        "ChatGPT plan",
+        "Runs count toward the signed-in plan's usage limits. Handoff doesn't charge for model usage."
+      ),
+    ],
+    repoAccess: false,
+    docsUrl: "https://developers.openai.com/codex/cli",
+    sourceUrl: "https://developers.openai.com/codex/cli",
+    previews: ["thread", "terminal", "diff"],
+  },
+  {
     id: "opencode",
     name: "OpenCode",
     vendor: "SST",
@@ -304,6 +341,57 @@ export const harnessDefinitions: readonly HarnessDefinition[] = [
     previews: ["terminal", "thread", "diff"],
   },
 ];
+
+/** Desktop: one sign-in method, the CLI login already on this computer. */
+const HOST_LOGIN_METHODS: Readonly<Record<string, HarnessAuthMethod>> = {
+  "claude-code": {
+    kind: "cli",
+    label: "Claude Code login on this computer",
+    provider: "Claude",
+    description: "Sign in once by running `claude`; Handoff uses that login.",
+    recommended: true,
+  },
+  codex: {
+    kind: "cli",
+    label: "Codex login on this computer",
+    provider: "ChatGPT",
+    description: "Sign in once with `codex login`; Handoff uses that login.",
+    recommended: true,
+  },
+  "github-copilot": {
+    kind: "cli",
+    label: "GitHub login on this computer",
+    provider: "GitHub",
+    description:
+      "Sign in once with `gh auth login` (or /login in `copilot`); Handoff uses that login.",
+    recommended: true,
+  },
+};
+
+/**
+ * The desktop app runs every agent on this computer with the logins already
+ * on it: Claude Code, Codex and GitHub Copilot; the rest is coming soon.
+ */
+const onThisComputer = (definition: HarnessDefinition): HarnessDefinition => {
+  const method = HOST_LOGIN_METHODS[definition.id];
+  if (!method) {
+    return { ...definition, availability: "coming-soon" };
+  }
+  return {
+    ...definition,
+    description: `${definition.vendor}'s coding agent, on the login on this computer.`,
+    runtimes: ["local"],
+    authMethods: [method],
+    requirements: definition.requirements.filter(
+      (requirement) => !requirement.startsWith("Cloud runs")
+    ),
+  };
+};
+
+/** The catalog this build shows (Codex only in the desktop app). */
+export const harnessDefinitions: readonly HarnessDefinition[] = IS_DESKTOP
+  ? allDefinitions.map(onThisComputer)
+  : allDefinitions.filter((definition) => definition.id !== "codex");
 
 const definitionsById = new Map(
   harnessDefinitions.map((definition) => [definition.id, definition])

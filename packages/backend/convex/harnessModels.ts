@@ -77,6 +77,14 @@ export const HARNESS_MODELS: Record<LiveHarnessId, readonly HarnessModel[]> = {
     model("xai", "grok-4.7", "Grok 4.7"),
     harnessDefault("github-copilot"),
   ],
+  // Codex CLI 0.171.0 (desktop app only): `--model` takes the OpenAI
+  // model name; the ChatGPT plan decides which ones the login may use.
+  codex: [
+    model("openai", "gpt-6.2-sol", "GPT-6.2 Sol"),
+    model("openai", "gpt-6.2-astra", "GPT-6.2 Astra"),
+    model("openai", "gpt-5.3-codex", "GPT-5.3 Codex"),
+    harnessDefault("openai"),
+  ],
   cursor: [
     model("anthropic", "claude-opus-4-7-high", "Claude Opus 4.7 High"),
     model("anthropic", "claude-opus-4-7-xhigh", "Claude Opus 4.7 Extra High"),

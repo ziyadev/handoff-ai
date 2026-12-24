@@ -12,9 +12,19 @@ import { hostEnv, resolveCommand, toShellPath } from "./host-env.ts";
 import { pipeExec } from "./pipe-exec.ts";
 import { ptyExec } from "./pty-exec.ts";
 
+/** `sh`, `bash` (or `.../sh.exe`): programs that read POSIX paths. */
+const SHELL_PROGRAM = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/iu;
+
+/** A host path for non-shell programs: forward slashes on Windows. */
+const toNativePath = (path: string): string =>
+  process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+
 const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
 const PATH_PATTERN =
   /(?<prefix>^|[\s"'=:(<>,;|&`[{])(?<root>\/home\/(?:agent|claude|codex)|\/tmp)(?=$|[/\s"'):;,|&`\]}])/gu;
+
+/** `file://` URLs (split out, kept as they are). */
+const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
 
 export interface HostContainerOptions {
   /** Directories appended to PATH (fallback shims). */
@@ -52,11 +62,27 @@ export class HostContainer {
     return this.mapText(containerPath, false);
   }
 
+  /**
+   * Rewrites container paths into the sandbox. `shell`: for a POSIX shell's
+   * own script (Git Bash on Windows wants `/c/...`); otherwise the host path,
+   * with forward slashes on Windows so it also survives inside JSON or URLs.
+   */
   mapText(text: string, shell = true): string {
+    // A `file://` URL names a folder on the computer (a local repository's
+    // clone URL, e.g. file:///C:/tmp/app): never rewritten into the sandbox.
+    return text
+      .split(FILE_URL)
+      .map((part, index) =>
+        index % 2 === 1 ? part : this.#mapPaths(part, shell)
+      )
+      .join("");
+  }
+
+  #mapPaths(text: string, shell: boolean): string {
     return text.replace(PATH_PATTERN, (...args) => {
       const groups = args.at(-1) as { prefix: string; root: string };
       const host = join(this.#options.root, groups.root);
-      return `${groups.prefix}${shell ? toShellPath(host) : host}`;
+      return `${groups.prefix}${shell ? toShellPath(host) : toNativePath(host)}`;
     });
   }
 
@@ -128,10 +154,15 @@ export class HostContainer {
         ])
       ),
     });
-    const [program, ...args] = cmd.map((part) => this.mapText(part));
-    if (!program) {
+    const [rawProgram, ...rawArgs] = cmd;
+    if (!rawProgram) {
       throw new Error("Empty command.");
     }
+    // Only a shell reads Git Bash paths (`/c/...`); node, git and the agent
+    // CLIs need real Windows paths.
+    const shell = SHELL_PROGRAM.test(rawProgram);
+    const program = this.mapText(rawProgram, false);
+    const args = rawArgs.map((part) => this.mapText(part, shell));
     const resolved = resolveCommand(program, env.PATH);
     const cwd = options.cwd
       ? this.hostPath(options.cwd)

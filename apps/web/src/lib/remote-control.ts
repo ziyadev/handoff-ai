@@ -1,3 +1,4 @@
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { SessionView } from "#/lib/threads.ts";
 
 // "Continue in Claude" (Claude Code Remote Control): which sessions offer it
@@ -29,7 +30,9 @@ export const isRemoteLive = (
   remote?.status === "ending";
 
 export const canOfferRemoteControl = (target: RemoteControlTarget): boolean =>
-  target.claude && !target.superseded;
+  // The desktop app runs on the Claude login on this computer, which never
+  // goes into a sandbox, so there is no Remote Control there.
+  !IS_DESKTOP && target.claude && !target.superseded;
 
 export const BUSY_REASON =
   "Wait for the current turn to finish, then continue in Claude.";

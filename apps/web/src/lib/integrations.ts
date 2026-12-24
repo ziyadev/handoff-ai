@@ -14,6 +14,7 @@ import {
   openBlankPopup,
   openPopupAt,
 } from "#/lib/auth-popup.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { integrationDefinitions } from "#/lib/integration-catalog.ts";
 import type {
   IntegrationClient,
@@ -240,7 +241,13 @@ export const useIntegrations = (): IntegrationWithConnection[] => {
   const connections = data ?? EMPTY;
   return useMemo(() => {
     const map = byIntegration(connections);
-    return integrationDefinitions.map((definition) => {
+    // The desktop app works on local folders: no GitHub tool there.
+    const shown = IS_DESKTOP
+      ? integrationDefinitions.filter(
+          (definition) => definition.id !== "github"
+        )
+      : integrationDefinitions;
+    return shown.map((definition) => {
       const connection = map.get(definition.id) ?? null;
       return {
         ...definition,

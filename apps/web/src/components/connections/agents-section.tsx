@@ -10,6 +10,7 @@ import {
   HarnessTile,
 } from "#/components/harnesses/harness-badges.tsx";
 import { HarnessSheet } from "#/components/harnesses/harness-sheet.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { HarnessWithConnection } from "#/lib/harness-types.ts";
 import { useHarnesses, useReconcileConnections } from "#/lib/harnesses.ts";
 import { useCan } from "#/lib/workspace.ts";
@@ -23,6 +24,11 @@ const isBroken = (harness: HarnessWithConnection): boolean => {
 
 const metaOf = (harness: HarnessWithConnection): string => {
   const { connection } = harness;
+  if (IS_DESKTOP && harness.status !== "coming-soon") {
+    return connection && !isBroken(harness)
+      ? `Signed in on this computer as ${connection.account.email ?? connection.account.name}`
+      : "Not signed in on this computer";
+  }
   return connection
     ? `Connected as ${connection.account.email ?? connection.account.name}`
     : harness.description;
@@ -32,6 +38,11 @@ const connectLabelOf = (
   harness: HarnessWithConnection,
   canManage: boolean
 ): string | undefined => {
+  if (IS_DESKTOP) {
+    // Nothing to connect: the sheet says how to sign in on this computer.
+    const signedIn = harness.connection !== null && !isBroken(harness);
+    return harness.status === "available" && !signedIn ? "Set up" : undefined;
+  }
   if (!canManage) {
     return;
   }
@@ -78,6 +89,15 @@ interface AgentsSectionProps {
   stoppedRun: StoppedRun;
 }
 
+const sectionDescription = (canManage: boolean): string => {
+  if (IS_DESKTOP) {
+    return "They do the work with the logins on this computer. Sign in once in a terminal and Handoff picks it up.";
+  }
+  return canManage
+    ? "They do the work, on your own plan. One is enough; everyone here can use it."
+    : "They do the work. An admin connects them for everyone here.";
+};
+
 export const AgentsSection = ({
   connecting,
   harnessId,
@@ -97,11 +117,7 @@ export const AgentsSection = ({
   const soon = harnesses.filter((item) => item.status === "coming-soon");
   return (
     <ConnectionSection
-      description={
-        canManage
-          ? "They do the work, on your own plan. One is enough; everyone here can use it."
-          : "They do the work. An admin connects them for everyone here."
-      }
+      description={sectionDescription(canManage)}
       id="agents"
       title="Coding agents"
     >

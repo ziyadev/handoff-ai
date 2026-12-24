@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+// A stand-in for the `claude` CLI, for the desktop end-to-end test
+// (apps/desktop/e2e/run.ts). It behaves like `claude -p --output-format
+// stream-json`: reads the prompt on stdin, writes HELLO.md in its working
+// directory (the agent's clone of the repository), calls the Handoff MCP
+// `report_result` tool from the --mcp-config file, and prints Claude Code's
+// stream-json events. No model is involved.
+
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const SESSION_ID = "e2e-stub-session";
+const FILE_NAME = "HELLO.md";
+
+// Next to the binary (compiled on Windows) or the script: run.ts prints it.
+const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
+const LOG = join(
+  dirname(COMPILED ? process.execPath : (process.argv[1] ?? process.execPath)),
+  "stub-claude.log"
+);
+const note = (text) => {
+  try {
+    appendFileSync(LOG, `${new Date().toISOString()} ${text}\n`);
+  } catch {
+    // Logging is best effort.
+  }
+};
+
+const emit = (event) => {
+  process.stdout.write(
+    `${JSON.stringify({ ...event, session_id: SESSION_ID })}\n`
+  );
+};
+
+const readStdin = async () => {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+const mcpServer = () => {
+  const arg = process.argv.find((value) => value.startsWith("--mcp-config="));
+  if (!arg) {
+    return;
+  }
+  const config = JSON.parse(
+    readFileSync(arg.slice("--mcp-config=".length), "utf8")
+  );
+  const servers = Object.values(config.mcpServers ?? {});
+  return servers.find((server) => typeof server.url === "string");
+};
+
+const callMcp = async (server, id, method, params) => {
+  const response = await fetch(server.url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(server.headers ?? {}),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`MCP ${method} failed: ${response.status} ${text}`);
+  }
+  return text;
+};
+
+const main = async () => {
+  note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
+  note(`cwd: ${process.cwd()}`);
+  const prompt = await readStdin();
+  emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
+
+  writeFileSync(
+    join(process.cwd(), FILE_NAME),
+    `# Hello from Handoff\n\nWritten by the e2e stub agent.\nPrompt length: ${prompt.length}\n`
+  );
+  emit({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: `Created ${FILE_NAME}.` }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    },
+  });
+
+  const server = mcpServer();
+  if (server) {
+    await callMcp(server, 1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "e2e-stub", version: "1" },
+    });
+    await callMcp(server, 2, "tools/call", {
+      name: "report_result",
+      arguments: {
+        status: "done",
+        summary: `Created ${FILE_NAME} with a greeting.`,
+        facts: [`Added ${FILE_NAME}`],
+      },
+    });
+  }
+
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: `Created ${FILE_NAME}.`,
+    num_turns: 1,
+    duration_ms: 10,
+    total_cost_usd: 0,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+};
+
+main().catch((error) => {
+  note(`error: ${error?.stack ?? error}`);
+  process.stderr.write(`${error?.stack ?? error}\n`);
+  emit({
+    type: "result",
+    subtype: "error",
+    is_error: true,
+    result: String(error),
+  });
+  process.exit(1);
+});

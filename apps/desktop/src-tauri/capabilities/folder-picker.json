@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "folder-picker",
+  "description": "The web app on 127.0.0.1:14000 may open the native folder picker (Settings > Connections > Add a folder). Nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": ["dialog:allow-open"]
+}

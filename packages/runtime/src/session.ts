@@ -49,6 +49,7 @@ import type { ContainerSize } from "./container-sizes.ts";
 import type { EncryptedRecord } from "./crypto.ts";
 import { decryptRecord, encryptRecord, importKek } from "./crypto.ts";
 import type { Env } from "./env.ts";
+import { hostLoginsOf } from "./env.ts";
 import type {
   GitNotice,
   PushOutcome,
@@ -67,6 +68,7 @@ import {
   syncCommand,
   syncPromptLine,
 } from "./git-sync.ts";
+import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import {
   mcpCleanupCommand,
@@ -194,9 +196,10 @@ import {
 } from "./transcript-spec.ts";
 import type {
   Account,
+  HostRunCredential,
   Owner,
   Result,
-  TokenHarnessId,
+  RunHarnessId,
   VaultProvider,
 } from "./types.ts";
 import {
@@ -327,7 +330,7 @@ interface SessionState {
   credentialsOnDisk?: boolean;
   /** What the last push left for the next turn's prompt (shown once). */
   gitNotice?: GitNotice;
-  harnessId: TokenHarnessId;
+  harnessId: RunHarnessId;
   /** Convex's summary of the session, for a conversation that restarts. */
   historySeed?: string;
   /** The running turn's prompt (off the queue), until the turn ends. */
@@ -453,21 +456,35 @@ const removeMcpConfig = async (container: Container): Promise<void> => {
   }
 };
 
+interface McpTurn {
+  args: string[];
+  /** Variables the CLI reads header values from (Codex). */
+  env: Record<string, string>;
+  /** Config files were written (deleted again after the turn). */
+  written: boolean;
+}
+
+const NO_MCP: McpTurn = { args: [], env: {}, written: false };
+
 /**
  * Writes a turn's MCP config files (mode 600, outside the work tree) and
- * returns the CLI flags; [] without servers or when writing failed (the turn
- * then runs without MCP rather than failing).
+ * returns the CLI flags; none without servers or when writing failed (the
+ * turn then runs without MCP rather than failing).
  */
 const writeMcpConfig = async (
   container: Container,
-  harnessId: TokenHarnessId,
+  harnessId: RunHarnessId,
   servers: readonly McpServer[],
   secretList: string[],
   plan: boolean
-): Promise<string[]> => {
+): Promise<McpTurn> => {
   const setup = mcpTurnSetup(harnessId, servers, plan);
   if (!setup) {
-    return [];
+    return NO_MCP;
+  }
+  const turn = { args: setup.args, env: setup.env ?? {}, written: true };
+  if (setup.files.length === 0 && !setup.cursorDeny) {
+    return { ...turn, written: false }; // Flags only (Codex): no file.
   }
   try {
     const result = await runWithTimeout(container, mcpWriteCommand(), {
@@ -476,7 +493,7 @@ const writeMcpConfig = async (
       timeoutMs: MCP_WRITE_TIMEOUT_MS,
     });
     if (result.exitCode === 0 && !result.timedOut) {
-      return setup.args;
+      return turn;
     }
     logWarning(
       "run mcp config write failed:",
@@ -489,7 +506,7 @@ const writeMcpConfig = async (
     );
   }
   await removeMcpConfig(container);
-  return [];
+  return NO_MCP;
 };
 
 /** The CLI conversation's files in the container (Claude Code only). */
@@ -1453,6 +1470,14 @@ export class RunSession {
         400,
         "bad_request",
         "Continue in Claude only works for Claude Code workers."
+      );
+    }
+    if (hostLoginsOf(this.env)) {
+      // It would need the full login (refresh token) in the sandbox.
+      return fail(
+        400,
+        "bad_request",
+        "Continue in Claude isn't available in the desktop app yet."
       );
     }
     if (state.remoteControl) {
@@ -2439,13 +2464,13 @@ export class RunSession {
         return "aborted";
       }
       // After setup: a Claude login refresh runs in this container.
-      const token = await this.harnessToken(state);
-      secretList = secretsOf([token, ...secretList]);
+      const credential = await this.turnCredential(state);
+      secretList = secretsOf([credential.token, ...secretList]);
       const turnStart = await this.currentHead();
       const summary = await this.runCli(
         syncLine ? `${syncLine}\n\n${prompt}` : prompt,
         turn,
-        token,
+        credential,
         secrets,
         signal,
         secretList
@@ -2600,7 +2625,33 @@ export class RunSession {
     });
   }
 
+  /**
+   * The credential a turn runs with: on the desktop app (`HOST_LOGINS`) the
+   * login already on the user's computer, else the workspace's vault entry.
+   */
+  private async turnCredential(
+    state: SessionState
+  ): Promise<HostRunCredential> {
+    const hostLogins = hostLoginsOf(this.env);
+    if (!hostLogins) {
+      return { token: await this.harnessToken(state), env: {} };
+    }
+    try {
+      return await hostLogins.runCredential(state.harnessId);
+    } catch (error) {
+      const failure = new RunFailure(errorMessage(error), "auth");
+      failure.cause = error;
+      throw failure;
+    }
+  }
+
   private async harnessToken(state: SessionState): Promise<string> {
+    if (state.harnessId === "codex") {
+      throw new RunFailure(
+        "Codex runs only on the desktop app for now.",
+        "auth"
+      );
+    }
     if (state.harnessId === "claude-code") {
       return this.claudeTurnToken(state, Date.now() + CLAUDE_WAIT_MS);
     }
@@ -2980,7 +3031,7 @@ export class RunSession {
   private async runCli(
     prompt: string,
     turn: number,
-    token: string,
+    credential: HostRunCredential,
     secrets: RunSecrets,
     signal: AbortSignal,
     secretList: string[]
@@ -3016,7 +3067,7 @@ export class RunSession {
     });
     const add = (items: SessionItem[]): void =>
       batcher.add(items.map((item) => cleanItem(item, secretList)));
-    const mcpArgs = await writeMcpConfig(
+    const mcp = await writeMcpConfig(
       container,
       state.harnessId,
       secrets.mcpServers ?? [],
@@ -3033,9 +3084,11 @@ export class RunSession {
       prompt: firstOfNew
         ? seededPrompt(state.historySeed ?? "", prompt)
         : prompt,
-      token,
+      token: credential.token,
+      credentialEnv: { ...mcp.env, ...credential.env },
+      cleanEnv: !hostLoginsOf(this.env),
       repoEnv: secrets.env,
-      extraArgs: mcpArgs,
+      extraArgs: mcp.args,
       ...(state.model ? { model: state.model } : {}),
       permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),
@@ -3062,7 +3115,7 @@ export class RunSession {
         },
       });
     } finally {
-      if (mcpArgs.length > 0) {
+      if (mcp.written) {
         // The files hold bearer tokens: gone as soon as the CLI exits.
         await removeMcpConfig(container);
       }
@@ -3180,7 +3233,10 @@ export class RunSession {
         },
       };
     }
-    const outcome: PushOutcome = secrets.gitToken
+    // A local folder (desktop app) is pushed through file://: no token.
+    const canPush =
+      secrets.gitToken !== "" || isLocalCloneUrl(state.repo.cloneUrl);
+    const outcome: PushOutcome = canPush
       ? await pushWithRecovery(
           (cmd, options) => runWithTimeout(container, cmd, options),
           state.repo,

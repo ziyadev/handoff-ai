@@ -1,0 +1,263 @@
+/**
+ * Desktop end-to-end test: the built host (src-tauri/resources) with a fresh
+ * data dir and a fake home that has a Claude Code login, a stand-in `claude`
+ * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
+ * Drives the real web app in Chromium: sign up, see the computer's Claude
+ * login, add a local folder, hand off a task, and checks that the agent's
+ * branch with its commit landed in the folder.
+ *
+ * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
+ */
+import { execFileSync, spawn } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+// biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
+import { chromium } from "playwright";
+import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
+import { setDeploymentEnv } from "../host/src/convex-admin.ts";
+import { startFakeLlm } from "./fake-llm.ts";
+
+const DESKTOP = resolve(import.meta.dir, "..");
+const RESOURCES = join(DESKTOP, "src-tauri", "resources");
+const IS_WINDOWS = process.platform === "win32";
+const BINARIES = join(DESKTOP, "src-tauri", "binaries");
+const sidecar = readdirSync(BINARIES).find((name) =>
+  name.startsWith("handoff-bun-")
+);
+if (!sidecar) {
+  throw new Error("No bundled bun: run `bun run build:resources` first.");
+}
+const BUN = join(BINARIES, sidecar);
+const CONVEX_BINARY = join(
+  RESOURCES,
+  IS_WINDOWS ? "convex-local-backend.exe" : "convex-local-backend"
+);
+const WEB = "http://127.0.0.1:14000";
+const FAKE_LLM_PORT = 14_999;
+const ROLE = process.env.E2E_ROLE ?? "fixer";
+const DAY_MS = 86_400_000;
+const STEP_TIMEOUT_MS = 180_000;
+const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
+
+const step = (text: string) => {
+  process.stdout.write(`\n▶ ${text}\n`);
+};
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+// ---- fake computer --------------------------------------------------------
+const home = join(OUT, "home");
+const dataDir = join(OUT, "data");
+const project = join(OUT, "my-project");
+mkdirSync(join(home, ".claude"), { recursive: true });
+writeFileSync(
+  join(home, ".claude", ".credentials.json"),
+  JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "sk-ant-oat01-e2e-fake-access-token-not-real",
+      refreshToken: "sk-ant-ort01-e2e-fake-refresh",
+      expiresAt: Date.now() + DAY_MS,
+      scopes: ["user:inference"],
+      subscriptionType: "max",
+    },
+  })
+);
+writeFileSync(
+  join(home, ".claude.json"),
+  JSON.stringify({ oauthAccount: { emailAddress: "e2e@example.com" } })
+);
+// The pinned CLIs count as installed; `claude` is the stand-in.
+const bin = join(dataDir, "tools", "node_modules", ".bin");
+mkdirSync(bin, { recursive: true });
+writeFileSync(
+  join(dataDir, "tools", "installed.json"),
+  JSON.stringify(PINNED_CLIS)
+);
+const stub = join(import.meta.dir, "stub-claude.mjs");
+if (IS_WINDOWS) {
+  // Like the real install: a native claude.exe, not a .cmd wrapper.
+  execFileSync(process.execPath, [
+    "build",
+    "--compile",
+    stub,
+    "--outfile",
+    join(bin, "claude.exe"),
+  ]);
+} else {
+  copyFileSync(stub, join(bin, "claude"));
+  chmodSync(join(bin, "claude"), 0o755);
+}
+
+mkdirSync(project, { recursive: true });
+git(project, "init", "-q", "-b", "main");
+writeFileSync(join(project, "README.md"), "# My project\n");
+git(project, "add", ".");
+git(
+  project,
+  "-c",
+  "user.name=E2E",
+  "-c",
+  "user.email=e2e@example.com",
+  "commit",
+  "-qm",
+  "init"
+);
+
+// ---- start ------------------------------------------------------------------
+const llm = startFakeLlm({
+  port: FAKE_LLM_PORT,
+  role: ROLE,
+  task: "Create HELLO.md in the repository root with a short greeting, commit it, and report.",
+});
+
+step(`starting the host (data: ${dataDir})`);
+const hostLog: string[] = [];
+const host = spawn(
+  BUN,
+  [
+    join(RESOURCES, "host.js"),
+    `--data-dir=${dataDir}`,
+    `--resources-dir=${RESOURCES}`,
+  ],
+  {
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  }
+);
+const ready = new Promise<void>((done, fail) => {
+  const onData = (chunk: Buffer) => {
+    const text = chunk.toString();
+    hostLog.push(text);
+    if (text.includes("HANDOFF_READY") || text.includes("ready:")) {
+      done();
+    }
+  };
+  host.stdout.on("data", onData);
+  host.stderr.on("data", onData);
+  host.once("exit", (code) =>
+    fail(new Error(`host exited (${code}):\n${hostLog.join("")}`))
+  );
+});
+
+let exitCode = 1;
+const browser = await chromium.launch();
+try {
+  const started = Date.now();
+  await ready;
+  step(`host ready in ${Math.round((Date.now() - started) / 1000)}s`);
+
+  const secrets = JSON.parse(
+    readFileSync(join(dataDir, "secrets.json"), "utf8")
+  ) as { CONVEX_INSTANCE_SECRET: string };
+  const adminKey = execFileSync(
+    CONVEX_BINARY,
+    [
+      "keygen",
+      "admin-key",
+      "--instance-name",
+      "handoff-desktop",
+      "--instance-secret",
+      secrets.CONVEX_INSTANCE_SECRET,
+    ],
+    { encoding: "utf8" }
+  ).trim();
+  await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
+
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  const shot = (name: string) =>
+    page.screenshot({ path: join(OUT, `${name}.png`) });
+
+  step("sign up");
+  await page.goto(`${WEB}/sign-up`);
+  await page.getByLabel("Name").fill("E2E Tester");
+  await page.getByLabel("Email").fill("tester@example.com");
+  await page.getByLabel("Password").fill("correct-horse-battery-1");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.waitForURL((url) => !url.pathname.includes("sign-up"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await page.waitForLoadState("networkidle");
+  await shot("01-signed-in");
+
+  step("the Claude Code login on this computer is used");
+  await page.goto(`${WEB}/harnesses`);
+  await page.waitForLoadState("networkidle");
+  await shot("02-agents");
+
+  step("add the project folder");
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByRole("button", { name: "Add a folder" }).first().click();
+  await page.getByRole("textbox", { name: "Folder" }).fill(project);
+  await page.getByRole("button", { name: "Add folder" }).click();
+  await page.getByText("my-project").first().waitFor({ timeout: 30_000 });
+  await shot("03-folder-added");
+
+  step("hand off a task");
+  await page
+    .getByLabel("What should get done?")
+    .fill("Add a HELLO.md with a greeting to the project.");
+  await page.getByRole("button", { name: "Hand off" }).click();
+  await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  step(`thread open: ${page.url()}`);
+  await page
+    .getByText("Done: the fixer added HELLO.md")
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("04-thread-done");
+
+  step("the agent's branch is in the folder, the user's files untouched");
+  const branches = git(project, "branch", "--list", "handoff/*");
+  const branch = branches.replace("*", "").trim().split("\n")[0]?.trim();
+  if (!branch) {
+    throw new Error("no handoff/* branch in the folder");
+  }
+  const hello = git(project, "show", `${branch}:HELLO.md`);
+  process.stdout.write(`  ${branch}:\n${hello}\n`);
+  process.stdout.write(
+    `  checked out: ${git(project, "branch", "--show-current")}\n`
+  );
+  process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
+  exitCode = 0;
+  step(`PASS (screenshots in ${OUT})`);
+} catch (error) {
+  process.stdout.write(
+    `\nFAIL: ${error instanceof Error ? error.stack : error}\n`
+  );
+  process.stdout.write(`model calls: ${llm.calls.join(", ")}\n`);
+  writeFileSync(join(OUT, "host.log"), hostLog.join(""));
+  process.stdout.write(`host log: ${join(OUT, "host.log")}\n`);
+  try {
+    process.stdout.write(
+      `stub claude log:\n${readFileSync(join(bin, "stub-claude.log"), "utf8")}\n`
+    );
+  } catch {
+    process.stdout.write("stub claude never ran\n");
+  }
+  const [open] = browser.contexts().flatMap((context) => context.pages());
+  await open?.screenshot({ path: join(OUT, "failure.png") }).catch(() => 0);
+} finally {
+  await browser.close();
+  host.kill("SIGTERM");
+  llm.stop();
+  writeFileSync(join(OUT, "host.log"), hostLog.join(""));
+  try {
+    copyFileSync(join(bin, "stub-claude.log"), join(OUT, "stub-claude.log"));
+  } catch {
+    // The stub never ran.
+  }
+}
+process.exit(exitCode);

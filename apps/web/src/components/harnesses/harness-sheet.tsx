@@ -27,6 +27,7 @@ import {
   AuthMethodIcon,
   SheetSection,
 } from "#/components/harnesses/harness-ui.tsx";
+import { HostLoginPanel } from "#/components/harnesses/host-login-panel.tsx";
 import { ReplaceConnectionDialog } from "#/components/harnesses/replace-connection-dialog.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
@@ -38,6 +39,7 @@ import {
   SheetDescription,
   SheetTitle,
 } from "#/components/ui/sheet.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { featureInfo } from "#/lib/harness-catalog.ts";
 import type {
   HarnessConnection,
@@ -89,7 +91,8 @@ const HeroActions = ({
       </div>
     );
   }
-  if (harness.connection) {
+  // Desktop: the login is on this computer (HostLoginPanel), nothing to connect.
+  if (harness.connection || IS_DESKTOP) {
     return <div className="flex flex-wrap gap-2">{docs}</div>;
   }
   if (!canManage) {
@@ -106,6 +109,31 @@ const HeroActions = ({
     <div className="flex flex-wrap gap-2">
       <Button onClick={onConnect}>Connect {harness.name}</Button>
       {docs}
+    </div>
+  );
+};
+
+/** The workspace's connection; on the desktop app, the computer's login. */
+const ConnectionPanel = ({
+  harness,
+  onConnect,
+}: {
+  harness: HarnessWithConnection;
+  onConnect: () => void;
+}) => {
+  if (IS_DESKTOP && harness.status !== "coming-soon") {
+    return (
+      <div className="animate-rise-in" style={stagger(1)}>
+        <HostLoginPanel harness={harness} />
+      </div>
+    );
+  }
+  if (!isConnected(harness)) {
+    return null;
+  }
+  return (
+    <div className="animate-rise-in" style={stagger(1)}>
+      <ConnectedPanel harness={harness} onReconnect={onConnect} />
     </div>
   );
 };
@@ -151,11 +179,7 @@ const HarnessDetail = ({
       </div>
     </header>
 
-    {isConnected(harness) ? (
-      <div className="animate-rise-in" style={stagger(1)}>
-        <ConnectedPanel harness={harness} onReconnect={onConnect} />
-      </div>
-    ) : null}
+    <ConnectionPanel harness={harness} onConnect={onConnect} />
 
     <div className="animate-rise-in mt-6" style={stagger(2)}>
       <HarnessGallery harness={harness} />
@@ -301,6 +325,9 @@ const HarnessDetail = ({
 
 /** Whether `?connect=true` has something to do: not connected, or broken. */
 const canStartConnect = (harness: HarnessWithConnection): boolean => {
+  if (IS_DESKTOP) {
+    return false; // Nothing to connect: the sheet shows the computer's login.
+  }
   const health = harness.connection?.health;
   return harness.connection
     ? health === "auth-expired" || health === "error"
@@ -336,6 +363,9 @@ const SheetBody = ({
     [connection]
   );
   const connect = useCallback(() => {
+    if (IS_DESKTOP) {
+      return;
+    }
     if (othersConnection) {
       setConfirmReplace(true);
       return;

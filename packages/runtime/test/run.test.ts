@@ -111,7 +111,7 @@ describe("run request validation", () => {
   });
 
   test.each([
-    ["harnessId", "codex"],
+    ["harnessId", "gemini"],
     ["harnessId", "nope"],
     ["sessionId", "a/b"],
     ["organizationId", ""],

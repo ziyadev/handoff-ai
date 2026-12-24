@@ -1,4 +1,8 @@
-import { Globe02Icon, SquareLock01Icon } from "@hugeicons/core-free-icons";
+import {
+  Folder01Icon,
+  Globe02Icon,
+  SquareLock01Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -12,12 +16,18 @@ import { Icon } from "#/components/ui/icon.tsx";
 import type { RepoSetup } from "#/lib/repositories.ts";
 import { prepStepLabel, setupStateInfo } from "#/lib/repositories.ts";
 
-/** Neutral icon tile with the GitHub mark (same recipe as HarnessTile). */
+/**
+ * Neutral icon tile with the GitHub mark, or a folder for a local folder
+ * (same recipe as HarnessTile).
+ */
 export const RepoTile = ({
   size = 36,
   className,
+  local = false,
 }: {
   className?: string;
+  /** A folder on this computer (desktop app). */
+  local?: boolean;
   size?: number;
 }) => (
   <span
@@ -28,7 +38,15 @@ export const RepoTile = ({
     )}
     style={{ width: size, height: size }}
   >
-    <IntegrationIcon name="github" size={Math.round(size * 0.5)} />
+    {local ? (
+      <Icon
+        className="text-fg-2"
+        icon={Folder01Icon}
+        size={Math.round(size * 0.5)}
+      />
+    ) : (
+      <IntegrationIcon name="github" size={Math.round(size * 0.5)} />
+    )}
   </span>
 );
 
