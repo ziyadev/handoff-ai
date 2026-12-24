@@ -348,7 +348,11 @@ describe("Codex login for the orchestrator", () => {
       join(home, "auth.json"),
       JSON.stringify({
         OPENAI_API_KEY: null,
-        tokens: { access_token: access, refresh_token: "r1", account_id: "acc" },
+        tokens: {
+          access_token: access,
+          refresh_token: "r1",
+          account_id: "acc",
+        },
       })
     );
     const credential = codexGatewayCredential(home);
