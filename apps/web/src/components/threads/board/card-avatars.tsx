@@ -41,6 +41,9 @@ export const CardAvatars = ({ card }: { card: BoardCard }) => {
   const lead = card.agents.find(
     (agent) => agent.kind === "orchestrator" && agent.name === card.lead?.name
   );
+  // A lead rests as "done" before its first turn too; there it is just idle.
+  const isWaitingToStart = card.status === "backlog" || card.status === "todo";
+  const leadState = lead ? markStateOf(lead) : "idle";
   return (
     <span
       className="ml-auto inline-flex shrink-0 items-center gap-1"
@@ -54,7 +57,7 @@ export const CardAvatars = ({ card }: { card: BoardCard }) => {
           name={card.lead.name}
           size={AVATAR_PX}
           slug={card.lead.slug}
-          state={lead ? markStateOf(lead) : undefined}
+          state={isWaitingToStart && leadState === "done" ? "idle" : leadState}
         />
       ) : null}
       {shown.map((agent) => (

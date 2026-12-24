@@ -116,7 +116,7 @@ const Bar = ({ className, ratio }: { className: string; ratio: number }) => (
 );
 
 const Participants = () => (
-  <span className="mt-0.5 inline-flex shrink-0 items-center max-sm:hidden [&>*+*]:-ml-[5px]">
+  <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 max-sm:hidden">
     <OrchestratorAvatar isLead size={22} />
     <RoleAvatar role={ROLES.fixer} size={22} />
     <RoleAvatar role={ROLES.tester} size={22} />
