@@ -151,6 +151,8 @@ const hostEnvironment = (): Record<string, string | undefined> => {
     HOME: home,
     USERPROFILE: home,
     // No desktop session: the folder dialog can't open (and can't hang).
+    // No one clicks a dialog here (Windows and macOS always have one).
+    HANDOFF_FOLDER_DIALOG: "off",
     DISPLAY: "",
     WAYLAND_DISPLAY: "",
   };

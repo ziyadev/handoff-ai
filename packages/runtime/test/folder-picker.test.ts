@@ -121,3 +121,19 @@ describe("pickFolder", () => {
     expect(tried).toEqual([]);
   });
 });
+
+describe("pickFolder switched off", () => {
+  test("HANDOFF_FOLDER_DIALOG=off answers unavailable without a dialog", async () => {
+    let ran = false;
+    const result = await pickFolder("Pick", {
+      platform: "win32",
+      environment: { HANDOFF_FOLDER_DIALOG: "off" },
+      run: () => {
+        ran = true;
+        return Promise.resolve({ code: 0, missing: false, stdout: "C:\\x" });
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(ran).toBe(false);
+  });
+});

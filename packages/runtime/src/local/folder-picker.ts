@@ -125,10 +125,17 @@ export const cleanPickedPath = (raw: string): string => {
 const hasDisplay = (
   platform: NodeJS.Platform,
   environment: Record<string, string | undefined>
-): boolean =>
-  platform === "win32" ||
-  platform === "darwin" ||
-  Boolean(environment.DISPLAY || environment.WAYLAND_DISPLAY);
+): boolean => {
+  // Headless runs (tests, CI) can turn the dialog off.
+  if (environment.HANDOFF_FOLDER_DIALOG === "off") {
+    return false;
+  }
+  return (
+    platform === "win32" ||
+    platform === "darwin" ||
+    Boolean(environment.DISPLAY || environment.WAYLAND_DISPLAY)
+  );
+};
 
 const unavailable = (platform: NodeJS.Platform): PickResult => ({
   ok: false,
