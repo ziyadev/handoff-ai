@@ -284,4 +284,17 @@ jobs:
             cat latest.json
             gh release upload "$TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"
           fi
-          gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          # A re-run of an older build can finish after a newer release. It must
+          # not take the download links and the updater back to the old version.
+          newest=$(
+            {
+              gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select(.draft | not) | .tag_name | select(startswith("desktop-v"))'
+              echo "$TAG"
+            } | sort -V | tail -n 1
+          )
+          latest=false
+          if [ "$newest" = "$TAG" ]; then
+            latest=true
+          fi
+          gh release edit "$TAG" --draft=false --latest="$latest" --repo "$GITHUB_REPOSITORY"
