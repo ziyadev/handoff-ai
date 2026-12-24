@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { handleHarnessCallback } from "../convex/harnessCallback";
 import {
+  isRunnableHarnessId,
+  isUsableConnection,
+} from "../convex/harnessFallback";
+import {
   checkWrite,
   connectionsToRefresh,
   healthOfTest,
@@ -376,12 +380,57 @@ describe("connectionsToRefresh", () => {
         status: "connected" as const,
         lastCheckedAt: now - 5,
       },
-      // Parked: never re-checked.
+      // Live (desktop); refreshConnections drops it in the cloud.
       { harnessId: "codex", status: "connected" as const, lastCheckedAt: 0 },
+      { harnessId: "gemini", status: "connected" as const, lastCheckedAt: 0 },
     ];
     expect(
       connectionsToRefresh(rows, now, 60_000).map((row) => row.harnessId)
-    ).toEqual(["claude-code", "cursor"]);
+    ).toEqual(["claude-code", "cursor", "codex"]);
+  });
+});
+
+describe("Codex runs on the desktop app only", () => {
+  const codexRow = {
+    harnessId: "codex" as const,
+    status: "connected" as const,
+    scope: "workspace" as const,
+  };
+  const withDesktop = (value: string | undefined, check: () => void) => {
+    const before = process.env.HANDOFF_DESKTOP;
+    if (value === undefined) {
+      delete process.env.HANDOFF_DESKTOP;
+    } else {
+      process.env.HANDOFF_DESKTOP = value;
+    }
+    try {
+      check();
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  };
+
+  test("cloud: an old Codex row is not usable", () => {
+    withDesktop(undefined, () => {
+      expect(isRunnableHarnessId("codex")).toBe(false);
+      expect(isUsableConnection(codexRow)).toBe(false);
+      expect(isRunnableHarnessId("claude-code")).toBe(true);
+    });
+  });
+
+  test("desktop: Codex runs on the computer's login", () => {
+    withDesktop("1", () => {
+      expect(isRunnableHarnessId("codex")).toBe(true);
+      expect(isUsableConnection(codexRow)).toBe(true);
+    });
+  });
+
+  test("Codex never connects with a token", () => {
+    expect(sanitizeToken("codex", "anything-at-all-0123456789").ok).toBe(false);
   });
 });
 

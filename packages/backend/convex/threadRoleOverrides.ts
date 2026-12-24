@@ -117,7 +117,7 @@ export const resolveRoleRun = (
   if (!isLiveHarnessId(harnessId)) {
     throw teamError(
       "invalid",
-      `"${harnessId}" isn't a harness. Use claude-code, github-copilot or cursor.`
+      `"${harnessId}" isn't a harness. Use claude-code, github-copilot, cursor or codex.`
     );
   }
   const requested = wanted.modelId?.trim();

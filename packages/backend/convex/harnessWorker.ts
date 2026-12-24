@@ -176,6 +176,8 @@ export interface ConnectionStatus {
   kind?: "full" | "legacy";
   /** Claude only: the runtime found the login dead. */
   needsReconnect?: boolean;
+  /** `host`: the login on the user's computer (desktop app). */
+  source?: "host";
 }
 
 const MAX_ACCOUNT_FIELD_LENGTH = 320;
@@ -220,17 +222,19 @@ export const connectionStatusRequest = async (
       code: "internal",
     });
   }
-  const { connected, account, kind, needsReconnect } = json as {
+  const { connected, account, kind, needsReconnect, source } = json as {
     account?: unknown;
     connected: boolean;
     kind?: unknown;
     needsReconnect?: unknown;
+    source?: unknown;
   };
   const claudeKind: "full" | "legacy" | undefined =
     kind === "full" || kind === "legacy" ? kind : undefined;
   const claude = {
     ...(claudeKind ? { kind: claudeKind } : {}),
     ...(needsReconnect === true ? { needsReconnect: true } : {}),
+    ...(source === "host" ? { source: "host" as const } : {}),
   };
   if (typeof account !== "object" || account === null) {
     return { connected, ...claude };

@@ -11,6 +11,7 @@ import {
   query,
 } from "./_generated/server";
 import { recordAudit } from "./auditLog";
+import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
 import { harnessLabel, isHarnessModel } from "./harnessModels";
 import type { AttemptStatus, HarnessId } from "./harnessProtocol";
 import {
@@ -21,6 +22,7 @@ import {
   connectionsToRefresh,
   harnessIdValidator,
   healthOfTest,
+  LIVE_HARNESS_IDS,
   liveHarnessIdValidator,
   loginModeValidator,
   sanitizeClaudeCode,
@@ -125,6 +127,7 @@ type ConnectionFields = Partial<
     | "needsReconnect"
     | "plan"
     | "preferred"
+    | "source"
     | "status"
   >
 >;
@@ -276,7 +279,9 @@ export const claudeConnectionOf = async (
     ...(row.plan ? { subscriptionType: row.plan } : {}),
     needsReconnect,
     needsUpgrade: kind === "legacy",
-    remoteControlReady: kind === "full" && !needsReconnect,
+    // A login found on the user's computer is never handed to a sandbox.
+    remoteControlReady:
+      kind === "full" && !needsReconnect && row.source !== "host",
     connectedByViewer:
       key.viewerId !== undefined && row.addedByUserId === key.viewerId,
   };
@@ -345,6 +350,16 @@ const requireViewer = async (ctx: ActionCtx): Promise<Viewer> => {
 /** The signed-in member, who must hold `harness:manage` (else throws). */
 const requireManager = async (ctx: ActionCtx): Promise<Viewer> =>
   await ctx.runMutation(internal.harnesses.requireHarnessManager, {});
+
+/** The desktop app has nothing to connect: it uses the computer's logins. */
+const HOST_LOGIN_MESSAGE =
+  "The Handoff desktop app uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login` or `gh auth login`), then press Refresh.";
+
+const refuseOnDesktop = () => {
+  if (isDesktop()) {
+    throw harnessError("host_login", HOST_LOGIN_MESSAGE);
+  }
+};
 
 const requireWorker = () => {
   if (!workerConfigured()) {
@@ -534,6 +549,7 @@ export const startLogin = action({
     // One Claude sign-in: always the full claude.ai login (`mode` is kept
     // only so older clients' calls still validate).
     const fullLogin = "remote-control" as const;
+    refuseOnDesktop();
     const manager = await requireManager(ctx);
     requireWorker();
     await enforceLimit(ctx, "harnessLoginStart", manager);
@@ -667,6 +683,7 @@ export const connectWithToken = action({
     }),
   }),
   handler: async (ctx, { harnessId, token }) => {
+    refuseOnDesktop();
     const cleaned = sanitizeToken(harnessId, token);
     if (!cleaned.ok) {
       throw harnessError(cleaned.error.code, cleaned.error.message);
@@ -707,6 +724,7 @@ export const disconnect = action({
   args: { harnessId: liveHarnessIdValidator },
   returns: v.null(),
   handler: async (ctx, { harnessId }) => {
+    refuseOnDesktop();
     const manager = await requireManager(ctx);
     requireWorker();
     if (harnessId === "claude-code") {
@@ -833,16 +851,64 @@ export const claudeConnection = query({
 const REFRESH_MIN_AGE_MS = 60_000;
 
 /**
+ * The harnesses to re-check: rows not checked lately, and on the desktop
+ * app every runnable harness without a row (a login the user just made in a
+ * terminal shows up). `force` (desktop only, the Refresh button) skips the
+ * throttle: the check reads local files, nothing boots.
+ */
+const harnessesToRefresh = (
+  rows: readonly Doc<"harnessConnections">[],
+  force: boolean
+): HarnessId[] => {
+  const now = Date.now();
+  if (!isDesktop()) {
+    return connectionsToRefresh(rows, now, REFRESH_MIN_AGE_MS)
+      .map((row) => row.harnessId)
+      .filter(isRunnableHarnessId);
+  }
+  const lastChecked = new Map<string, number>(
+    rows.map((row) => [row.harnessId, row.lastCheckedAt])
+  );
+  return LIVE_HARNESS_IDS.filter((id) => {
+    const checkedAt = lastChecked.get(id);
+    return (
+      force || checkedAt === undefined || now - checkedAt >= REFRESH_MIN_AGE_MS
+    );
+  });
+};
+
+/**
+ * Re-checks every runnable harness against the logins on the user's
+ * computer (desktop app): before a run is blocked for want of a connection
+ * (threadRuns.startSessionRun) and from the Refresh button.
+ */
+export const refreshHostLogins = async (
+  ctx: ActionCtx,
+  organizationId: string
+): Promise<void> => {
+  if (!(isDesktop() && workerConfigured())) {
+    return;
+  }
+  await Promise.all(
+    LIVE_HARNESS_IDS.map((harnessId) =>
+      checkStatus(ctx, organizationId, harnessId)
+    )
+  );
+};
+
+/**
  * Reconciles the workspace's connection rows with the Worker
  * (`/connection/status`), so a login the runtime lost shows up as
  * "Authorization expired" instead of "Connected". Any member may trigger it
- * (the web calls it when the harnesses page opens). Unreachable Worker =
- * nothing changes.
+ * (the web calls it when the app opens and on the harnesses page). On the
+ * desktop app it also picks up logins made on the computer since (rows for
+ * harnesses that had none); `force` there re-checks everything now.
+ * Unreachable Worker = nothing changes.
  */
 export const refreshConnections = action({
-  args: {},
+  args: { force: v.optional(v.boolean()) },
   returns: v.null(),
-  handler: async (ctx) => {
+  handler: async (ctx, { force }) => {
     const viewer = await requireViewer(ctx);
     if (!workerConfigured()) {
       return null;
@@ -851,9 +917,8 @@ export const refreshConnections = action({
       internal.harnesses.workspaceConnections,
       { organizationId: viewer.organizationId }
     );
-    const stale = connectionsToRefresh(rows, Date.now(), REFRESH_MIN_AGE_MS);
     await Promise.all(
-      stale.map(({ harnessId }) =>
+      harnessesToRefresh(rows, force === true).map((harnessId) =>
         checkStatus(ctx, viewer.organizationId, harnessId)
       )
     );
@@ -883,6 +948,7 @@ const checkStatus = async (
     account: status.account,
     ...(status.kind ? { kind: status.kind } : {}),
     ...(status.needsReconnect ? { needsReconnect: true } : {}),
+    ...(status.source ? { source: status.source } : {}),
   });
 };
 
@@ -1275,11 +1341,13 @@ export const recordCheck = internalMutation({
     kind: v.optional(v.union(v.literal("full"), v.literal("legacy"))),
     /** Claude: the runtime found the login dead. */
     needsReconnect: v.optional(v.boolean()),
+    /** `host`: the login is on the user's computer (desktop app). */
+    source: v.optional(v.literal("host")),
   },
   returns: v.null(),
   handler: async (
     ctx,
-    { connected, health, account, kind, needsReconnect, ...key }
+    { connected, health, account, kind, needsReconnect, source, ...key }
   ) => {
     const existing = await findWorkspaceConnection(ctx, key);
     const write = checkWrite(existing, { connected, health, account });
@@ -1292,6 +1360,7 @@ export const recordCheck = internalMutation({
       await upsertWorkspaceConnection(ctx, key, {
         ...write.fields,
         ...claude,
+        ...(source ? { source } : {}),
         lastCheckedAt,
       });
     } else if (write.kind === "patch" && existing) {

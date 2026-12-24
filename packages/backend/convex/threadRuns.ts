@@ -24,7 +24,8 @@ import {
   requireGithubAppConfig,
 } from "./github";
 import { resolveRunModel } from "./harnessDefaultModel";
-import { markRemoteControlReconnect } from "./harnesses";
+import { markRemoteControlReconnect, refreshHostLogins } from "./harnesses";
+import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
 import { cliModelFor } from "./harnessModels";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { PrepInstance } from "./harnessWorker";
@@ -204,7 +205,7 @@ type RunTarget = typeof runTargetValidator.type;
 const loadTarget = async (
   ctx: QueryCtx,
   sessionId: Id<"sessions">
-): Promise<RunTarget | string | { blocked: true }> => {
+): Promise<RunTarget | string | { blocked: true; organizationId: string }> => {
   const session = await ctx.db.get("sessions", sessionId);
   if (session?.state !== "starting" || session.runnerName) {
     return "The session isn't waiting to start.";
@@ -230,14 +231,14 @@ const loadTarget = async (
     return `GitHub access to ${repository.fullName} was removed.`;
   }
   const { harnessId } = session;
-  if (harnessId === "codex") {
-    return "Codex can't run sessions yet.";
+  if (!isRunnableHarnessId(harnessId)) {
+    return "Codex runs only on the Handoff desktop app.";
   }
   // Run-as (runAs.ts): the workspace's connection for the harness, else
   // blocked.
   const resolution = await loadSessionRunAs(ctx, session);
   if (!resolution.ok) {
-    return { blocked: true };
+    return { blocked: true, organizationId: session.organizationId };
   }
   const runAsUserId = WORKSPACE_RUN_AS;
   const connection = await findHarnessConnection(ctx, {
@@ -305,7 +306,7 @@ const loadTarget = async (
 };
 
 type LoadedRunTarget =
-  | { blocked?: boolean; error: string; ok: false }
+  | { blocked?: boolean; error: string; ok: false; organizationId?: string }
   | { ok: true; target: RunTarget };
 
 /**
@@ -320,6 +321,8 @@ export const loadRunTarget = internalQuery({
       ok: v.literal(false),
       error: v.string(),
       blocked: v.optional(v.boolean()),
+      /** With `blocked`: the session's workspace. */
+      organizationId: v.optional(v.string()),
     })
   ),
   handler: async (ctx, { sessionId }): Promise<LoadedRunTarget> => {
@@ -328,7 +331,12 @@ export const loadRunTarget = internalQuery({
       return { ok: false, error: target };
     }
     if ("blocked" in target) {
-      return { ok: false, error: "needs_connection", blocked: true };
+      return {
+        ok: false,
+        error: "needs_connection",
+        blocked: true,
+        organizationId: target.organizationId,
+      };
     }
     return { ok: true, target };
   },
@@ -505,10 +513,18 @@ export const startSessionRun = internalAction({
         error,
       });
     };
-    const loaded: LoadedRunTarget = await ctx.runQuery(
+    let loaded: LoadedRunTarget = await ctx.runQuery(
       internal.threadRuns.loadRunTarget,
       { sessionId }
     );
+    if (!loaded.ok && loaded.blocked && loaded.organizationId && isDesktop()) {
+      // Desktop: the user may have signed in in a terminal since the last
+      // check. Look at the computer's logins once before blocking.
+      await refreshHostLogins(ctx, loaded.organizationId);
+      loaded = await ctx.runQuery(internal.threadRuns.loadRunTarget, {
+        sessionId,
+      });
+    }
     if (!loaded.ok) {
       if (loaded.blocked) {
         await ctx.runMutation(internal.threadRuns.recordBlocked, {
