@@ -5,9 +5,10 @@
 //! icon, web app, host and backend); the host pushes the new Convex functions
 //! to the existing database on the next start.
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -27,6 +28,27 @@ pub struct Updates {
     asking: AtomicBool,
 }
 
+/// Appends a line to `<app data>/logs/updater.log` ("Show logs" in the tray).
+/// stderr is not visible on Windows (GUI subsystem), so this is the only
+/// record of why a background check found or installed nothing.
+fn log(app: &AppHandle, line: &str) {
+    eprintln!("{line}");
+    let Ok(dir) = app.path().app_data_dir().map(|dir| dir.join("logs")) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("updater.log"))
+    {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let _ = writeln!(file, "[{secs}] {line}");
+    }
+}
+
 fn message(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
     app.dialog()
         .message(text)
@@ -44,7 +66,7 @@ fn install_and_restart(app: &AppHandle) {
     // replaced (Windows locks running executables).
     crate::stop_host(app);
     if let Err(error) = update.install(bytes) {
-        eprintln!("update install failed: {error}");
+        log(app, &format!("update install failed: {error}"));
         message(
             app,
             "Update failed",
@@ -116,7 +138,7 @@ pub async fn check(app: AppHandle, manual: bool) {
         ),
         Ok(false) => {}
         Err(error) => {
-            eprintln!("update check failed: {error}");
+            log(&app, &format!("update check failed: {error}"));
             if manual {
                 message(
                     &app,
@@ -130,14 +152,24 @@ pub async fn check(app: AppHandle, manual: bool) {
 }
 
 async fn download(app: &AppHandle) -> Result<bool, String> {
+    let current = app.package_info().version.to_string();
     let updater = app.updater().map_err(|error| error.to_string())?;
     let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
+        log(app, &format!("checked: {current} is the latest version"));
         return Ok(false);
     };
+    log(
+        app,
+        &format!("downloading {} (installed {current})", update.version),
+    );
     let bytes = update
         .download(|_, _| {}, || {})
         .await
         .map_err(|error| error.to_string())?;
+    log(
+        app,
+        &format!("downloaded {}, waiting for a restart", update.version),
+    );
     *app.state::<Updates>().ready.lock().unwrap() = Some((update, bytes));
     Ok(true)
 }
@@ -160,6 +192,6 @@ pub fn install_on_exit(app: &AppHandle) {
         return;
     };
     if let Err(error) = update.install(bytes) {
-        eprintln!("update install on quit failed: {error}");
+        log(app, &format!("update install on quit failed: {error}"));
     }
 }
