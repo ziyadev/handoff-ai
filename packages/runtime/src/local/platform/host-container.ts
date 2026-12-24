@@ -7,7 +7,10 @@
  * unchanged. `destroy()` wipes the sandbox, like a container stop.
  */
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import type { ToolsStatus } from "../tools.ts";
+import { isManagedCli, MANAGED_CLIS } from "../tools.ts";
+import { applyEnvPrefix, parseEnvPrefix } from "./command-line.ts";
 import { hostEnv, resolveCommand, toShellPath } from "./host-env.ts";
 import { pipeExec } from "./pipe-exec.ts";
 import { ptyExec } from "./pty-exec.ts";
@@ -18,6 +21,9 @@ const SHELL_PROGRAM = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/iu;
 /** A host path for non-shell programs: forward slashes on Windows. */
 const toNativePath = (path: string): string =>
   process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+
+/** Programs Git for Windows provides (the runtime's scripts need them). */
+const GIT_TOOL = /^(?:git|sh|bash|env|tar)$/u;
 
 const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
 const PATH_PATTERN =
@@ -31,8 +37,11 @@ export interface HostContainerOptions {
   pathAfter: string[];
   /** Directories prepended to PATH (managed CLIs and shims). */
   pathBefore: string[];
-  /** Resolves once the managed CLIs are installed (commands wait for it). */
-  ready?: Promise<void>;
+  /**
+   * The background install of the pinned CLIs missing on this computer. Only
+   * a command for one of them that isn't on PATH yet waits for it.
+   */
+  ready?: Promise<ToolsStatus>;
   root: string;
 }
 
@@ -134,15 +143,49 @@ export class HostContainer {
     return Promise.resolve();
   }
 
+  /**
+   * The program's path on PATH. A harness CLI that isn't there may be
+   * installing (first start): wait for that, then look again. Throws a
+   * readable error for a program that isn't on this computer.
+   */
+  async #resolve(program: string, path: string): Promise<string> {
+    const found = (candidate: string): boolean =>
+      candidate !== program || isAbsolute(program) || program.includes("/");
+    let resolved = resolveCommand(program, path);
+    if (found(resolved)) {
+      return resolved;
+    }
+    let failure: string | undefined;
+    if (isManagedCli(program) && this.#options.ready) {
+      ({ failure } = await this.#options.ready);
+      resolved = resolveCommand(program, path);
+      if (found(resolved)) {
+        return resolved;
+      }
+    }
+    if (isManagedCli(program)) {
+      const { label, pkg } = MANAGED_CLIS[program];
+      throw new Error(
+        `${label} isn't installed on this computer (no \`${program}\` on PATH). ${failure ?? `Install it (npm install -g ${pkg}) and try again.`}`
+      );
+    }
+    const gitHint =
+      process.platform === "win32" && GIT_TOOL.test(program)
+        ? " Handoff needs Git for Windows (git-scm.com), which brings it."
+        : "";
+    throw new Error(
+      `Couldn't start \`${program}\`: it isn't installed on this computer, or it isn't on PATH.${gitHint}`
+    );
+  }
+
   async exec(
     cmd: string[],
     options: ContainerExecOptions = {}
   ): Promise<ExecProcess> {
-    await this.#options.ready;
     if (!this.#running) {
       throw new Error("The container is not running.");
     }
-    const env = hostEnv({
+    const baseEnv = hostEnv({
       home: this.hostPath("/home/agent"),
       tmp: this.hostPath("/tmp"),
       pathBefore: this.#options.pathBefore,
@@ -154,7 +197,13 @@ export class HostContainer {
         ])
       ),
     });
-    const [rawProgram, ...rawArgs] = cmd;
+    // `env -u ...` (clean-env prefixes) applied here: Windows has no `env`
+    // unless Git's usr\bin happens to be on PATH.
+    const prefix = parseEnvPrefix(cmd);
+    const env = prefix
+      ? applyEnvPrefix(baseEnv, prefix, process.platform === "win32")
+      : baseEnv;
+    const [rawProgram, ...rawArgs] = prefix?.cmd ?? cmd;
     if (!rawProgram) {
       throw new Error("Empty command.");
     }
@@ -163,7 +212,7 @@ export class HostContainer {
     const shell = SHELL_PROGRAM.test(rawProgram);
     const program = this.mapText(rawProgram, false);
     const args = rawArgs.map((part) => this.mapText(part, shell));
-    const resolved = resolveCommand(program, env.PATH);
+    const resolved = await this.#resolve(program, env.PATH);
     const cwd = options.cwd
       ? this.hostPath(options.cwd)
       : this.hostPath("/home/agent");

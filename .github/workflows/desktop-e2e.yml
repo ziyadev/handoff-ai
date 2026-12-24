@@ -4,6 +4,8 @@ name: Desktop end-to-end
 # the app in Chromium: sign up, the computer's Claude login is picked up, add
 # a local folder, hand off a task, and the agent's branch lands in the folder.
 # The Claude CLI and the orchestrator's model are stand-ins (apps/desktop/e2e).
+# `cli: path` puts the stand-in CLIs on the computer's PATH (as a user's own
+# install, nothing pre-installed); `cli: pinned` uses the pinned tools dir.
 
 on:
   pull_request:
@@ -18,18 +20,20 @@ concurrency:
 
 jobs:
   e2e:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.name }} (${{ matrix.cli }} CLI)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        os: [ windows-latest, ubuntu-latest ]
+        cli: [ path, pinned ]
         include:
-          - name: Windows (x64)
-            os: windows-latest
+          - os: windows-latest
+            name: Windows (x64)
             target: x86_64-pc-windows-msvc
-          - name: Linux (x64)
-            os: ubuntu-latest
+          - os: ubuntu-latest
+            name: Linux (x64)
             target: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +69,7 @@ jobs:
         shell: bash
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-e2e
+          E2E_CLI: ${{ matrix.cli }}
         run: |
           mkdir -p "$E2E_OUT"
           bun apps/desktop/e2e/run.ts
@@ -73,7 +78,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-e2e-${{ matrix.target }}
+          name: desktop-e2e-${{ matrix.target }}-${{ matrix.cli }}
           path: |
             ${{ runner.temp }}/handoff-e2e/*.png
             ${{ runner.temp }}/handoff-e2e/*.log

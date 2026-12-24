@@ -1,8 +1,10 @@
 /**
  * The command-line tools harness runs need on the host. The Linux image
- * pinned them (`container/Dockerfile`); on the user's computer the runtime
- * installs the same pinned CLIs into `<dataDir>/tools` with Bun on first
- * start, and adds small shims for what a host may lack: `zstd` (snapshots;
+ * pinned them (`container/Dockerfile`); on the user's computer runs use the
+ * CLIs already installed there (on PATH) first, like the user's own
+ * terminal. Only the ones missing get the pinned version, installed into
+ * `<dataDir>/tools` with Bun in the background on start (a run waits for
+ * that only when it needs a CLI that isn't on PATH). It also adds shims for what a host may lack: `zstd` (snapshots;
  * implemented with node:zlib), `node` (npm CLIs' shebang; Bun stands in) and,
  * on macOS, a `tar` that accepts GNU's `--wildcards`.
  */
@@ -24,6 +26,26 @@ export const PINNED_CLIS = {
   "@github/copilot": "1.0.114",
 } as const;
 
+/** The program each pinned package puts on PATH, and its display name. */
+export const MANAGED_CLIS = {
+  claude: { pkg: "@anthropic-ai/claude-code", label: "Claude Code" },
+  codex: { pkg: "@openai/codex", label: "Codex" },
+  copilot: { pkg: "@github/copilot", label: "GitHub Copilot CLI" },
+} as const satisfies Record<
+  string,
+  { label: string; pkg: keyof typeof PINNED_CLIS }
+>;
+
+export type ManagedCli = keyof typeof MANAGED_CLIS;
+
+export const isManagedCli = (program: string): program is ManagedCli =>
+  Object.hasOwn(MANAGED_CLIS, program);
+
+/** How the background install went: `failure` says why a CLI is missing. */
+export interface ToolsStatus {
+  failure?: string;
+}
+
 export interface ToolDirs {
   pathAfter: string[];
   pathBefore: string[];
@@ -32,8 +54,10 @@ export interface ToolDirs {
 const isBun = (): boolean =>
   typeof (process.versions as { bun?: string }).bun === "string";
 
-const hostHas = (program: string): boolean =>
-  resolveCommand(program, process.env.PATH ?? "") !== program;
+const hostPathEnv = (): string => process.env.PATH ?? process.env.Path ?? "";
+
+const hostHas = (program: string, path = hostPathEnv()): boolean =>
+  resolveCommand(program, path) !== program;
 
 const ZSTD_SHIM = `// zstd stand-in (stdin -> stdout only): -d decompresses, else compresses.
 const zlib = require("node:zlib");
@@ -81,12 +105,17 @@ export const prepareTools = (dataDir: string): ToolDirs => {
       ].join("\n")
     );
   }
-  const git = resolveCommand("git", process.env.PATH ?? process.env.Path ?? "");
   const windowsBash =
-    process.platform === "win32" && !hostHas("sh") ? gitBashDirs(git) : [];
+    process.platform === "win32"
+      ? windowsGitDirs([
+          resolveCommand("git", hostPathEnv()),
+          resolveCommand("sh", hostPathEnv()),
+        ])
+      : [];
+  // The user's own CLIs (on PATH) win; the pinned ones fill the gaps.
   return {
-    pathBefore: [join(toolsDir, "node_modules", ".bin"), pre],
-    pathAfter: [post, ...windowsBash],
+    pathBefore: [pre],
+    pathAfter: [join(toolsDir, "node_modules", ".bin"), post, ...windowsBash],
   };
 };
 
@@ -114,73 +143,134 @@ const run = (cmd: string[], cwd: string, timeoutMs: number): Promise<number> =>
     child.once("close", (code) => done(code ?? -1));
   });
 
-const GIT_CMD_DIR = /[\\/]cmd$/iu;
+const GIT_CMD_DIR = /[\\/](?:cmd|bin)$/iu;
+const GIT_NESTED_BIN = /[\\/](?:usr|mingw64|mingw32)[\\/]bin$/iu;
 
-/**
- * Windows: the directories of Git for Windows' bash tools (`sh`, `env`,
- * `tar`, ...) next to the `git` on PATH. The runtime's git and snapshot
- * scripts run with `sh`, which Git only puts on PATH as `git` itself.
- */
-export const gitBashDirs = (gitPath: string): string[] => {
-  const cmdDir = dirname(gitPath);
-  if (!GIT_CMD_DIR.test(cmdDir)) {
-    return [];
+/** Git for Windows' install folder from a program in it (git, sh, ...). */
+const gitRoot = (programPath: string): string | undefined => {
+  const dir = dirname(programPath);
+  if (GIT_NESTED_BIN.test(dir)) {
+    return dirname(dirname(dir));
   }
-  const root = dirname(cmdDir);
-  return [join(root, "usr", "bin"), join(root, "bin")].filter((dir) =>
-    existsSync(dir)
-  );
+  return GIT_CMD_DIR.test(dir) ? dirname(dir) : undefined;
 };
 
 /**
- * Installs the pinned harness CLIs into `<dataDir>/tools` when they're
- * missing (runs in the background on start; one Bun install).
+ * Windows: the directories of Git for Windows' bash tools (`sh`, `env`,
+ * `tar`, ...), found from the `git` (or `sh`) on PATH. The runtime's git
+ * and snapshot scripts run with `sh`; Git's default install only puts
+ * `Git\cmd` on PATH, and a PATH with `Git\bin` (what Claude Code asks
+ * for) still lacks `env`, `tar` and friends in `Git\usr\bin`. Appended
+ * after PATH, so they never shadow the user's own tools.
+ */
+export const windowsGitDirs = (
+  programPaths: string[],
+  exists: (dir: string) => boolean = existsSync
+): string[] => {
+  const dirs: string[] = [];
+  for (const programPath of programPaths) {
+    const root = gitRoot(programPath);
+    if (!root) {
+      continue;
+    }
+    for (const dir of [join(root, "usr", "bin"), join(root, "bin")]) {
+      if (!dirs.includes(dir) && exists(dir)) {
+        dirs.push(dir);
+      }
+    }
+  }
+  return dirs;
+};
+
+/**
+ * The pinned packages to install: those whose CLI is neither on the host's
+ * PATH nor already in `<dataDir>/tools`.
+ */
+export const missingClis = (
+  has: (program: ManagedCli) => boolean
+): (keyof typeof PINNED_CLIS)[] =>
+  (Object.keys(MANAGED_CLIS) as ManagedCli[])
+    .filter((program) => !has(program))
+    .map((program) => MANAGED_CLIS[program].pkg);
+
+/** `<dataDir>/tools/installed.json`: package -> installed pinned version. */
+const readMarker = (marker: string): Record<string, string> => {
+  try {
+    const value: unknown = JSON.parse(readFileSync(marker, "utf8"));
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Installs the pinned version of each harness CLI that isn't on this
+ * computer yet into `<dataDir>/tools` (runs in the background on start; one
+ * Bun install). CLIs the user installed themselves are used as they are.
+ * Resolves with why a CLI may still be missing; never rejects.
  */
 export const ensureClis = async (
   dataDir: string,
   log: (message: string) => void,
-  timeoutMs = INSTALL_TIMEOUT_MS
-): Promise<void> => {
+  options: { has?: (program: ManagedCli) => boolean; timeoutMs?: number } = {}
+): Promise<ToolsStatus> => {
+  const timeoutMs = options.timeoutMs ?? INSTALL_TIMEOUT_MS;
   const toolsDir = join(dataDir, "tools");
-  const wanted = Object.entries(PINNED_CLIS);
   const marker = join(toolsDir, "installed.json");
-  const pinned = JSON.stringify(PINNED_CLIS);
-  if (existsSync(marker) && readFileSync(marker, "utf8") === pinned) {
-    return;
+  const installed = readMarker(marker);
+  // On PATH, or installed in <dataDir>/tools at its pinned version.
+  const has =
+    options.has ??
+    ((program: ManagedCli) => {
+      const { pkg } = MANAGED_CLIS[program];
+      return hostHas(program) || installed[pkg] === PINNED_CLIS[pkg];
+    });
+  const wanted = missingClis(has);
+  if (wanted.length === 0) {
+    return {};
   }
   if (!isBun()) {
     log("tools: not running under Bun; install the harness CLIs yourself");
-    return;
+    return { failure: "Handoff can't install it here; install it yourself." };
   }
+  mkdirSync(toolsDir, { recursive: true });
   if (!existsSync(join(toolsDir, "package.json"))) {
     writeFileSync(
       join(toolsDir, "package.json"),
       `${JSON.stringify({ name: "handoff-tools", private: true }, null, 2)}\n`
     );
   }
-  log(`tools: installing ${wanted.map(([n, v]) => `${n}@${v}`).join(", ")}`);
+  const specs = wanted.map((name) => `${name}@${PINNED_CLIS[name]}`);
+  log(`tools: installing ${specs.join(", ")} (not found on PATH)`);
   const code = await run(
-    [
-      process.execPath,
-      "add",
-      "--exact",
-      ...wanted.map(([name, version]) => `${name}@${version}`),
-    ],
+    [process.execPath, "add", "--exact", ...specs],
     toolsDir,
     timeoutMs
   );
   if (code === TIMED_OUT) {
+    const minutes = Math.round(timeoutMs / 60_000);
     log(
-      `tools: installing the harness CLIs took longer than ${Math.round(timeoutMs / 60_000)} minutes and was stopped (check your network or proxy); runs use CLIs on your PATH until the next start`
+      `tools: installing the harness CLIs took longer than ${minutes} minutes and was stopped (check your network or proxy)`
     );
-    return;
+    return {
+      failure: `Installing it took longer than ${minutes} minutes and was stopped (check your network or proxy), or install it yourself.`,
+    };
   }
-  if (code === 0) {
-    writeFileSync(marker, pinned);
-    log("tools: harness CLIs ready");
-  } else {
-    log(`tools: install failed (exit ${code}); runs use CLIs on your PATH`);
+  if (code !== 0) {
+    log(`tools: install failed (exit ${code})`);
+    return {
+      failure: `Installing it failed (exit ${code}); check your network, or install it yourself.`,
+    };
   }
+  const now: Record<string, string> = { ...installed };
+  for (const name of wanted) {
+    now[name] = PINNED_CLIS[name];
+  }
+  writeFileSync(marker, JSON.stringify(now));
+  log("tools: harness CLIs ready");
+  return {};
 };
 
 export const describePath = (dirs: ToolDirs): string =>

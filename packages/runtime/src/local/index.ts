@@ -13,6 +13,7 @@ import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { registerCloudflareShim } from "./plugin.ts";
+import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
 
 export interface RuntimeOptions {
@@ -88,10 +89,13 @@ export const startRuntime = async (
   const { dataDir } = options;
   mkdirSync(join(dataDir, "logs"), { recursive: true });
   const tools = prepareTools(dataDir);
-  const toolsReady = options.skipToolInstall
-    ? Promise.resolve()
+  // In the background: runs only wait for it when they need a CLI that
+  // isn't on this computer (host-container.ts).
+  const toolsReady: Promise<ToolsStatus> = options.skipToolInstall
+    ? Promise.resolve({})
     : ensureClis(dataDir, log).catch((error: unknown) => {
         log(`tools: ${String(error)}`);
+        return { failure: `Installing it failed (${String(error)}).` };
       });
 
   const [

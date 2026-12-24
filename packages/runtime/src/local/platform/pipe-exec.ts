@@ -4,8 +4,11 @@
  * `kill()` also stops what a shell script started.
  */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
+import { cmdLine, parseCmdShim } from "./command-line.ts";
 import type { ExecHandle } from "./host-container.ts";
+import { resolveCommand } from "./host-env.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const WINDOWS_SCRIPT = /\.(?:cmd|bat)$/iu;
@@ -65,6 +68,85 @@ const merge = (a: Readable, b: Readable): ReadableStream<Uint8Array> => {
   });
 };
 
+/**
+ * `stream`, except that when the process never started its error is why
+ * (not the bare "The operation was aborted" of a pipe closed early).
+ */
+const explained = (
+  stream: ReadableStream<Uint8Array>,
+  done: Promise<number>,
+  failure: () => Error | undefined
+): ReadableStream<Uint8Array> => {
+  const reader = stream.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done: finished, value } = await reader.read();
+        if (finished) {
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        await done;
+        controller.error(failure() ?? error);
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+};
+
+interface Launch {
+  args: string[];
+  program: string;
+  /** cmd.exe gets its command line as is (already quoted). */
+  verbatim: boolean;
+}
+
+/**
+ * Windows `.cmd`/`.bat`: an npm shim runs what it wraps directly (node or
+ * Bun for a script); anything else goes through cmd.exe, quoted for it.
+ */
+export const windowsLaunch = (
+  program: string,
+  args: string[],
+  env: Partial<Record<string, string>>,
+  read: (path: string) => string = (path) => readFileSync(path, "utf8")
+): Launch => {
+  let text = "";
+  try {
+    text = read(program);
+  } catch {
+    // Unreadable: cmd.exe still runs it.
+  }
+  const target = parseCmdShim(program, text);
+  if (target?.script) {
+    const node = resolveCommand("node", env.PATH ?? "");
+    const runner = node === "node" ? process.execPath : node;
+    return { program: runner, args: [target.path, ...args], verbatim: false };
+  }
+  if (target) {
+    return { program: target.path, args, verbatim: false };
+  }
+  return {
+    program: env.COMSPEC ?? "cmd.exe",
+    args: ["/d", "/s", "/c", cmdLine(program, args)],
+    verbatim: true,
+  };
+};
+
+/** Why a process couldn't start, in words (ENOENT -> not installed). */
+export const spawnFailure = (program: string, error: Error): Error => {
+  const { code } = error as NodeJS.ErrnoException;
+  const reason =
+    code === "ENOENT"
+      ? "it isn't installed on this computer, or it isn't on PATH"
+      : error.message;
+  return new Error(`Couldn't start \`${program}\`: ${reason}.`, {
+    cause: error,
+  });
+};
+
 export const pipeExec = (
   program: string,
   args: string[],
@@ -73,12 +155,17 @@ export const pipeExec = (
   const stdoutMode = options.stdout ?? "pipe";
   const stderrMode = options.stderr ?? "pipe";
   const stdinMode = options.stdin === undefined ? "ignore" : "pipe";
-  const child = spawn(program, args, {
+  const launch =
+    IS_WINDOWS && WINDOWS_SCRIPT.test(program)
+      ? windowsLaunch(program, args, env)
+      : { program, args, verbatim: false };
+  let failure: Error | undefined;
+  const child = spawn(launch.program, launch.args, {
     cwd,
     env,
     detached: !IS_WINDOWS,
-    shell: IS_WINDOWS && WINDOWS_SCRIPT.test(program),
     windowsHide: true,
+    windowsVerbatimArguments: launch.verbatim,
     stdio: [
       stdinMode,
       stdoutMode === "ignore" ? "ignore" : "pipe",
@@ -86,7 +173,10 @@ export const pipeExec = (
     ],
   });
   const done = new Promise<number>((resolve) => {
-    child.once("error", () => resolve(-1));
+    child.once("error", (error) => {
+      failure = spawnFailure(program, error);
+      resolve(-1);
+    });
     child.once("close", (code, signal) => {
       resolve(code ?? (signal ? 128 + (Number(signal) || 9) : -1));
     });
@@ -99,15 +189,19 @@ export const pipeExec = (
   }
   let stdout: ReadableStream<Uint8Array> | null = null;
   let stderr: ReadableStream<Uint8Array> | null = null;
+  const toWeb = (stream: Readable | null): ReadableStream<Uint8Array> | null =>
+    stream
+      ? explained(
+          Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>,
+          done,
+          () => failure
+        )
+      : null;
   if (stderrMode === "combined" && child.stdout && child.stderr) {
-    stdout = merge(child.stdout, child.stderr);
+    stdout = explained(merge(child.stdout, child.stderr), done, () => failure);
   } else {
-    stdout = child.stdout
-      ? (Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>)
-      : null;
-    stderr = child.stderr
-      ? (Readable.toWeb(child.stderr) as unknown as ReadableStream<Uint8Array>)
-      : null;
+    stdout = toWeb(child.stdout);
+    stderr = toWeb(child.stderr);
   }
   const kill = (signal?: number): void => {
     const name = SIGNALS[signal ?? 9] ?? "SIGKILL";
@@ -133,12 +227,19 @@ export const pipeExec = (
     exitCode: done,
     done,
     output: async () => {
-      const [out, err, exitCode] = await Promise.all([
-        collect(stdout),
-        collect(stderr),
-        done,
-      ]);
-      return { stdout: out, stderr: err, exitCode };
+      try {
+        const [out, err, exitCode] = await Promise.all([
+          collect(stdout),
+          collect(stderr),
+          done,
+        ]);
+        return { stdout: out, stderr: err, exitCode };
+      } catch (error) {
+        // A process that never started closes its pipes early ("The
+        // operation was aborted"): say why it didn't start instead.
+        await done;
+        throw failure ?? error;
+      }
     },
     kill,
     resize: () => undefined,

@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
@@ -85,27 +85,82 @@ writeFileSync(
   join(home, ".claude.json"),
   JSON.stringify({ oauthAccount: { emailAddress: "e2e@example.com" } })
 );
-// The pinned CLIs count as installed; `claude` is the stand-in.
-const bin = join(dataDir, "tools", "node_modules", ".bin");
-mkdirSync(bin, { recursive: true });
-writeFileSync(
-  join(dataDir, "tools", "installed.json"),
-  JSON.stringify(PINNED_CLIS)
-);
+// Where the stand-in `claude` lives (E2E_CLI):
+// - "path" (default): on the computer's PATH, like a CLI the user installed
+//   themselves, with nothing pre-installed in <dataDir>/tools. The runtime
+//   must use it (and install nothing: codex/copilot stand-ins are on PATH
+//   too). On Windows it's an npm-style `claude.cmd` shim.
+// - "pinned": the pinned CLIs count as installed in <dataDir>/tools and
+//   `claude` is a native claude.exe there (a real `claude` on PATH would
+//   win over it, as on a user's computer: run this one without one).
+const CLI_SOURCE = process.env.E2E_CLI ?? "path";
 const stub = join(import.meta.dir, "stub-claude.mjs");
-if (IS_WINDOWS) {
-  // Like the real install: a native claude.exe, not a .cmd wrapper.
-  execFileSync(process.execPath, [
-    "build",
-    "--compile",
-    stub,
-    "--outfile",
-    join(bin, "claude.exe"),
-  ]);
+const bin =
+  CLI_SOURCE === "pinned"
+    ? join(dataDir, "tools", "node_modules", ".bin")
+    : join(OUT, "user-bin");
+mkdirSync(bin, { recursive: true });
+/** An npm global shim, as `npm install -g` writes it on Windows. */
+const npmShim = (script: string): string =>
+  [
+    "@ECHO off",
+    "GOTO start",
+    ":find_dp0",
+    "SET dp0=%~dp0",
+    "EXIT /b",
+    ":start",
+    "SETLOCAL",
+    "CALL :find_dp0",
+    'SET "_prog=node"',
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
+    "",
+  ].join("\r\n");
+if (CLI_SOURCE === "pinned") {
+  writeFileSync(
+    join(dataDir, "tools", "installed.json"),
+    JSON.stringify(PINNED_CLIS)
+  );
+  if (IS_WINDOWS) {
+    // Like the real install: a native claude.exe, not a .cmd wrapper.
+    execFileSync(process.execPath, [
+      "build",
+      "--compile",
+      stub,
+      "--outfile",
+      join(bin, "claude.exe"),
+    ]);
+  } else {
+    copyFileSync(stub, join(bin, "claude"));
+    chmodSync(join(bin, "claude"), 0o755);
+  }
 } else {
-  copyFileSync(stub, join(bin, "claude"));
-  chmodSync(join(bin, "claude"), 0o755);
+  copyFileSync(stub, join(bin, "stub-claude.mjs"));
+  for (const name of ["claude", "codex", "copilot"]) {
+    if (IS_WINDOWS) {
+      writeFileSync(join(bin, `${name}.cmd`), npmShim("stub-claude.mjs"));
+    } else {
+      copyFileSync(stub, join(bin, name));
+      chmodSync(join(bin, name), 0o755);
+    }
+  }
 }
+/** The host's environment: the fake home, and `bin` on PATH for "path". */
+const hostEnvironment = (): Record<string, string | undefined> => {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    // No desktop session: the folder dialog can't open (and can't hang).
+    DISPLAY: "",
+    WAYLAND_DISPLAY: "",
+  };
+  if (CLI_SOURCE !== "pinned") {
+    // Windows spells it `Path`: keep one key.
+    const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
+    env[key ?? "PATH"] = [bin, env[key ?? "PATH"] ?? ""].join(delimiter);
+  }
+  return env;
+};
 
 mkdirSync(project, { recursive: true });
 git(project, "init", "-q", "-b", "main");
@@ -155,14 +210,7 @@ const host = spawn(
     `--resources-dir=${RESOURCES}`,
   ],
   {
-    // No desktop session: the folder dialog can't open (and can't hang).
-    env: {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      DISPLAY: "",
-      WAYLAND_DISPLAY: "",
-    },
+    env: hostEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],
   }
 );
@@ -292,6 +340,12 @@ try {
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("06-picker-fallback");
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
+  const log = hostLog.join("");
+  if (CLI_SOURCE !== "pinned" && log.includes("tools: installing")) {
+    throw new Error(
+      `the runtime installed CLIs although they're on PATH:\n${log}`
+    );
+  }
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {
