@@ -68,7 +68,7 @@ const RowMenu = ({
       <DropdownMenuItem asChild>
         <Link params={{ threadId: session.thread.id }} to="/threads/$threadId">
           <Icon icon={MessageMultiple01Icon} />
-          Open thread
+          Open task
           <span className="text-fg-3 ml-auto font-mono text-[12px]">
             {session.thread.key}
           </span>

@@ -69,14 +69,14 @@ export const ApprovalActions = ({
         <Button
           onClick={always}
           size={size}
-          title="Stops asking for this action in this thread"
+          title="Stops asking for this action in this task"
           variant="secondary"
         >
           <Icon icon={CheckmarkCircle02Icon} />
           <span>
             Always allow
             <span className={compact ? "sr-only" : undefined}>
-              {" in this thread"}
+              {" in this task"}
             </span>
           </span>
         </Button>

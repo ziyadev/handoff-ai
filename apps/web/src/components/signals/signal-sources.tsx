@@ -64,6 +64,7 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { CreatedSource, SignalSourceView } from "#/lib/signals.ts";
 import {
   formatAgo,
@@ -495,9 +496,15 @@ const LocalOnlyBanner = () => (
         Vendors can&rsquo;t reach localhost.
       </span>{" "}
       These URLs only work from this machine (curl, scripts, &ldquo;Send test
-      event&rdquo;). Run{" "}
-      <code className="font-mono text-xs">bun run dev --tunnel</code> for a
-      public URL; auto-setup is off until then.
+      event&rdquo;).{" "}
+      {IS_DESKTOP ? (
+        "Auto-setup is off in the desktop app."
+      ) : (
+        <>
+          Run <code className="font-mono text-xs">bun run dev --tunnel</code>{" "}
+          for a public URL; auto-setup is off until then.
+        </>
+      )}
     </AlertDescription>
   </Alert>
 );
@@ -520,7 +527,7 @@ export const SignalSources = () => {
           <EmptyState
             description={
               canManage
-                ? "Add a webhook or connect PostHog, Sentry, GitHub, Vercel, Linear or Grafana. Their alerts become signals."
+                ? `Add a webhook or connect PostHog, Sentry, ${IS_DESKTOP ? "" : "GitHub, "}Vercel, Linear or Grafana. Their alerts become signals.`
                 : "An admin can connect webhooks and vendors here. Their alerts become signals."
             }
             icon={ConnectIcon}

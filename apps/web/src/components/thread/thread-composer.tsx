@@ -274,7 +274,7 @@ interface ThreadComposerProps {
 
 /** What the ring says once the lead's history reaches its budget. */
 const HISTORY_NOTE =
-  "Past this budget the oldest turns are left out of what the orchestrator sees. Its input also carries instructions, tools and the thread state.";
+  "Past this budget the oldest turns are left out of what the orchestrator sees. Its input also carries instructions, tools and the task state.";
 
 /** The lead's history budget on its latest turn (orchestratorStats.contextUsage). */
 const useLeadContextUsage = (
@@ -618,7 +618,7 @@ export const ThreadComposer = ({
             ))
           : undefined
       }
-      label="Message the thread"
+      label="Message the task"
       onChange={onChange}
       onFiles={threadId ? files.add : undefined}
       onKeyDown={onKeyDown}
@@ -637,8 +637,8 @@ export const ThreadComposer = ({
       }
       placeholder={
         parked
-          ? "Ask Handoff about this thread — it won't start work until you say so"
-          : "Reply to the thread…"
+          ? "Ask Handoff about this task — it won't start work until you say so"
+          : "Reply to the task…"
       }
       sending={sendingFiles}
       submitLabel="Send message"

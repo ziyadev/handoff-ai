@@ -54,6 +54,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { RemoteControlTarget } from "#/lib/remote-control.ts";
 import { isRemoteLive, REMOTE_LOCK_REASON } from "#/lib/remote-control.ts";
 import type { SessionControl } from "#/lib/sessions.ts";
@@ -218,7 +219,7 @@ const AgentTooltip = ({ agent }: { agent: AgentParticipant }) => {
     agent.model,
     formatUsd(agent.cost),
   ].join(" · ");
-  const vm = agent.sandbox?.split(" · ")[0];
+  const vm = IS_DESKTOP ? undefined : agent.sandbox?.split(" · ")[0];
   return (
     <span className="flex max-w-[260px] flex-col gap-1 py-0.5 leading-[1.35]">
       <span>{agent.role}</span>
@@ -953,21 +954,21 @@ interface PanelHeaderProps {
 }
 
 const PanelHeader = ({ cost, onCollapse, variant }: PanelHeaderProps) => {
-  const title = "In this thread";
+  const title = "In this task";
   return (
     <div className="flex h-(--topbar-h) shrink-0 items-center gap-2 border-b pr-2 pl-4">
       {variant === "sheet" ? (
         <>
           <SheetTitle className="text-sm font-medium">{title}</SheetTitle>
           <SheetDescription className="sr-only">
-            Agents, people and links in this thread
+            Agents, people and links in this task
           </SheetDescription>
         </>
       ) : (
         <h2 className="text-sm font-medium">{title}</h2>
       )}
       <span className="text-fg-3 ml-auto text-xs tabular-nums">
-        <span className="sr-only">Thread cost </span>
+        <span className="sr-only">Task cost </span>
         {formatUsd(cost)}
       </span>
       {variant === "sheet" ? (
@@ -1018,7 +1019,8 @@ export const AgentsPanel = ({
   variant,
 }: AgentsPanelProps & Omit<PanelHeaderProps, "cost">) => {
   const viewer = useViewer();
-  const canInvite = useCan("member:invite");
+  // The desktop app has one person at this computer: no People or Invite.
+  const canInvite = useCan("member:invite") && !IS_DESKTOP;
   const [inviteOpen, setInviteOpen] = useState(false);
   const openInvite = useCallback(() => setInviteOpen(true), []);
   const { groups, lead } = groupAgents(agents);
@@ -1077,31 +1079,37 @@ export const AgentsPanel = ({
             onUnlink={onUnlink}
           />
         </Section>
-        <Section count={people.length} id={`${variant}-people`} title="People">
-          <ul className="flex flex-col gap-px">
-            {sortedPeople.map((person) => (
-              <PersonRow
-                key={person.id}
-                onMention={onMention}
-                person={person}
-              />
-            ))}
-            {canInvite ? (
-              <li className="mx-1">
-                <Button
-                  className="text-fg-3 h-8 w-full justify-start gap-2 px-3 font-normal"
-                  onClick={openInvite}
-                  variant="ghost"
-                >
-                  <span className="grid size-5 place-items-center">
-                    <Icon icon={UserAdd01Icon} />
-                  </span>
-                  Invite
-                </Button>
-              </li>
-            ) : null}
-          </ul>
-        </Section>
+        {IS_DESKTOP ? null : (
+          <Section
+            count={people.length}
+            id={`${variant}-people`}
+            title="People"
+          >
+            <ul className="flex flex-col gap-px">
+              {sortedPeople.map((person) => (
+                <PersonRow
+                  key={person.id}
+                  onMention={onMention}
+                  person={person}
+                />
+              ))}
+              {canInvite ? (
+                <li className="mx-1">
+                  <Button
+                    className="text-fg-3 h-8 w-full justify-start gap-2 px-3 font-normal"
+                    onClick={openInvite}
+                    variant="ghost"
+                  >
+                    <span className="grid size-5 place-items-center">
+                      <Icon icon={UserAdd01Icon} />
+                    </span>
+                    Invite
+                  </Button>
+                </li>
+              ) : null}
+            </ul>
+          </Section>
+        )}
       </div>
       {canInvite ? (
         <WorkspaceInviteDialog onOpenChange={setInviteOpen} open={inviteOpen} />

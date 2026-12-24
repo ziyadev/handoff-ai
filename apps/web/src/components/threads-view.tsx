@@ -39,6 +39,8 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { repoLabel } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { OrchestratorId } from "#/lib/team-types.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -148,7 +150,7 @@ export const NewThreadButton = ({ size }: { size?: "sm" }) => {
     <>
       <Button onClick={show} size={size}>
         <Icon icon={Add01Icon} />
-        New thread
+        New task
       </Button>
       <NewThreadDialog onOpenChange={setOpen} open={open} />
     </>
@@ -195,23 +197,30 @@ const RepoFilter = ({
   repos: string[];
   value: string;
 }) => {
-  const label = repos.find((repo) => repo === value) ?? "All repos";
+  const all = IS_DESKTOP ? "All folders" : "All repos";
+  const picked = repos.find((repo) => repo === value);
+  const label = picked ? repoLabel(picked) : all;
   return (
     <Select onValueChange={onChange} value={value}>
-      <SelectTrigger aria-label="Filter by repository" size="sm">
+      <SelectTrigger
+        aria-label={IS_DESKTOP ? "Filter by folder" : "Filter by repository"}
+        size="sm"
+      >
         <SelectValue>{label}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={ALL}>All repos</SelectItem>
+        <SelectItem value={ALL}>{all}</SelectItem>
         {repos.map((repo) => (
           <SelectItem key={repo} value={repo}>
-            {repo}
+            {repoLabel(repo)}
           </SelectItem>
         ))}
       </SelectContent>
     </Select>
   );
 };
+
+const SEARCH_PLACEHOLDER = `Search by key, title or ${IS_DESKTOP ? "folder" : "repo"}`;
 
 const AssigneeFilter = ({
   onChange,
@@ -220,6 +229,10 @@ const AssigneeFilter = ({
   onChange: (value: string) => void;
   value: string;
 }) => {
+  // One person uses the desktop app: no one else to filter by.
+  if (IS_DESKTOP) {
+    return null;
+  }
   const labels: Record<string, string> = {
     [ALL]: "Anyone",
     [ME]: "Assigned to me",
@@ -379,7 +392,7 @@ interface ThreadsViewProps {
 export const ThreadsView = ({
   allowAdd = true,
   emptyAction,
-  emptyDescription = "Describe a problem and Handoff starts on it. Alerts can open threads too.",
+  emptyDescription = "Describe a problem and Handoff starts on it. Alerts can open tasks too.",
   embedded = false,
   onViewChange,
   scope,
@@ -500,7 +513,7 @@ export const ThreadsView = ({
       <EmptyState
         description="Check your connection and reload the page."
         icon={AlertCircleIcon}
-        title="Couldn't load threads"
+        title="Couldn't load tasks"
         tone="error"
       />
     );
@@ -509,7 +522,7 @@ export const ThreadsView = ({
       <EmptyState
         description={emptyDescription}
         icon={MessageMultiple01Icon}
-        title="No threads yet"
+        title="No tasks yet"
       >
         {emptyAction ?? <NewThreadButton size="sm" />}
       </EmptyState>
@@ -517,7 +530,7 @@ export const ThreadsView = ({
   } else if (visible.length === 0) {
     body = (
       <EmptyState
-        description="No threads match these filters."
+        description="No tasks match these filters."
         icon={SearchRemoveIcon}
         title="Nothing here"
       >
@@ -539,7 +552,7 @@ export const ThreadsView = ({
     <div className="flex flex-col gap-3">
       {embedded ? null : (
         <FilterTabs
-          label="Thread status"
+          label="Task status"
           onChange={setTab}
           options={tabs}
           value={tab}
@@ -559,12 +572,10 @@ export const ThreadsView = ({
             icon={Search01Icon}
           />
           <Input
-            aria-label="Search threads"
+            aria-label="Search tasks"
             className="h-6.5 pl-[30px] text-sm"
             onChange={onQuery}
-            placeholder={
-              embedded ? "Search threads" : "Search by key, title or repo"
-            }
+            placeholder={embedded ? "Search tasks" : SEARCH_PLACEHOLDER}
             type="search"
             value={query}
           />

@@ -2,6 +2,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowDown01Icon,
   Clock01Icon,
+  FolderOpenIcon,
   InformationCircleIcon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
@@ -58,6 +59,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { useOpenFolder } from "#/lib/open-folder.ts";
+import { repoLabel } from "#/lib/repo-label.ts";
 import type {
   HumanParticipant,
   Participant,
@@ -107,11 +111,12 @@ const ParticipantStack = ({
   const live = useLiveAgents(agents, threadId);
   const ordered = stackOrder([
     ...live,
-    ...participants.filter((item) => !isAgent(item)),
+    // The desktop app's one person needn't see their own face here.
+    ...(IS_DESKTOP ? [] : participants.filter((item) => !isAgent(item))),
   ]);
   const shown = ordered.slice(0, MAX_VISIBLE);
   const extra = ordered.length - shown.length;
-  const label = `${ordered.length} in this thread`;
+  const label = `${ordered.length} in this task`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -267,7 +272,7 @@ const StatusControl = ({
           className="w-[200px]"
           onCloseAutoFocus={keepFocus}
         >
-          <DropdownMenuLabel>Move thread to</DropdownMenuLabel>
+          <DropdownMenuLabel>Move task to</DropdownMenuLabel>
           {THREAD_STATUSES.map((item) => (
             <StatusOption
               current={item === status}
@@ -370,6 +375,30 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
   );
 };
 
+/** Desktop app: the thread's folder, a click shows it in the file manager. */
+const OpenFolderChip = ({ repo }: { repo: string }) => {
+  const { open, pending } = useOpenFolder();
+  const onClick = useCallback(() => open(repo), [open, repo]);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          className="text-fg-3 hover:bg-surface-2 hover:text-foreground flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)] disabled:opacity-60"
+          disabled={pending}
+          onClick={onClick}
+          type="button"
+        >
+          <Icon className="size-3.5 shrink-0" icon={FolderOpenIcon} />
+          <span className="truncate font-mono text-[12px]">
+            {repoLabel(repo)}
+          </span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>Open folder</TooltipContent>
+    </Tooltip>
+  );
+};
+
 /**
  * The thread's attention: the backend's flag when the detail carries it, else
  * whether any agent on the thread is waiting for a person.
@@ -410,7 +439,11 @@ const ThreadDetails = ({
   <Popover>
     <PopoverTrigger asChild>
       <Button
-        aria-label="Thread details: priority, assignee, cost"
+        aria-label={
+          IS_DESKTOP
+            ? "Task details: priority, cost"
+            : "Task details: priority, assignee, cost"
+        }
         className="text-fg-3 data-[state=open]:bg-surface-2 data-[state=open]:text-foreground size-7 shrink-0"
         size="icon-sm"
         variant="ghost"
@@ -420,7 +453,7 @@ const ThreadDetails = ({
     </PopoverTrigger>
     <PopoverContent align="end" className="w-80 p-3">
       <dl className="flex flex-col">
-        <DetailRow label="Thread">
+        <DetailRow label="Task">
           <span className="font-mono text-xs">{thread.key}</span>
           <span className="text-fg-3 ml-auto text-xs">
             Opened {thread.opened}
@@ -431,7 +464,7 @@ const ThreadDetails = ({
             <PriorityControl priority={thread.priority} threadId={threadId} />
           </span>
         </DetailRow>
-        {threadId ? (
+        {threadId && !IS_DESKTOP ? (
           <DetailRow label="Assignee">
             <span className="-ml-1.5">
               <AssigneePicker threadId={threadId} />
@@ -529,10 +562,16 @@ export const ThreadHeader = ({
             )}
           </>
         )}
-        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-          <RepoKindIcon size={12} />
-          <span className="truncate font-mono text-[12px]">{thread.repo}</span>
-        </span>
+        {IS_DESKTOP && thread.repo.startsWith("local/") ? (
+          <OpenFolderChip repo={thread.repo} />
+        ) : (
+          <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
+            <RepoKindIcon size={12} />
+            <span className="truncate font-mono text-[12px]">
+              {repoLabel(thread.repo)}
+            </span>
+          </span>
+        )}
         {costNeedsLook(thread.budget) ? (
           <CostWarning budget={thread.budget} />
         ) : null}

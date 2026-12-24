@@ -34,7 +34,7 @@ const PendingApprovalRow = ({
         className="min-w-0 flex-1 truncate rounded-sm text-left text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)] max-sm:basis-full"
         id={labelId}
         onClick={show}
-        title="Show in the thread"
+        title="Show in the task"
         type="button"
       >
         <span className="text-fg-3">{author?.name ?? "The agent"} asks: </span>

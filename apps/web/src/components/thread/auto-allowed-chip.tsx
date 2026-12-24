@@ -90,7 +90,7 @@ export const AutoAllowedChip = ({
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[300px]">
         <p className="text-fg-3 px-2 pt-1.5 pb-1 text-xs">
-          Agents do these in this thread without asking
+          Agents do these in this task without asking
         </p>
         <ul>
           {rules.map((rule, index) => (

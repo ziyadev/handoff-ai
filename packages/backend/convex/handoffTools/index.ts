@@ -167,6 +167,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Desktop app only: adds a folder on the person's computer (a path they pick, maybe running git init there); people add folders from Settings > Connections.",
   "repositories:pickLocalFolder":
     "Desktop app only: opens the native folder dialog for Add a folder's Browse button; the lead's own add_folder tool covers threads.",
+  "repositories:openLocalFolder":
+    "Desktop app only: shows a folder in the person's file manager (Open folder on a task or session); a window on their screen, nothing for an agent to do.",
   "githubApp:addRepositories": GITHUB_UI,
   "githubApp:listAvailable": GITHUB_UI,
   "githubApp:refreshRepositories":

@@ -29,7 +29,7 @@ const NotFound = () => (
   <EmptyState
     description="It may have been deleted, or the link is from another workspace."
     icon={MessageMultiple01Icon}
-    title="Thread not found"
+    title="Task not found"
   />
 );
 
@@ -90,9 +90,9 @@ export const PeekSheet = ({
         className="w-[min(960px,100vw)] gap-0 p-0 sm:max-w-none"
         showCloseButton={false}
       >
-        <SheetTitle className="sr-only">Thread</SheetTitle>
+        <SheetTitle className="sr-only">Task</SheetTitle>
         <SheetDescription className="sr-only">
-          The thread, opened beside your list.
+          The task, opened beside your list.
         </SheetDescription>
         <div className="flex h-9 shrink-0 items-center justify-end gap-1 border-b px-2">
           {threadId ? (
@@ -104,7 +104,7 @@ export const PeekSheet = ({
             </Button>
           ) : null}
           <Button
-            aria-label="Close thread"
+            aria-label="Close task"
             onClick={onClose}
             size="icon-sm"
             variant="ghost"

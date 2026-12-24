@@ -62,15 +62,15 @@ const TAB_LABELS: Record<MineTab, string> = {
 const EMPTY_COPY: Record<MineTab, { description: string; title: string }> = {
   assigned: {
     title: "Nothing assigned to you",
-    description: "Threads someone assigns to you, or you take, show up here.",
+    description: "Tasks someone assigns to you, or you take, show up here.",
   },
   involved: {
-    title: "No threads yet",
-    description: "Threads you open, or are brought into, show up here.",
+    title: "No tasks yet",
+    description: "Tasks you open, or are brought into, show up here.",
   },
   created: {
-    title: "You haven't opened a thread",
-    description: "Threads you open show up here.",
+    title: "You haven't opened a task",
+    description: "Tasks you open show up here.",
   },
 };
 
@@ -130,7 +130,7 @@ export const MyThreadsView = () => {
       <EmptyState
         description="Check your connection and reload the page."
         icon={AlertCircleIcon}
-        title="Couldn't load threads"
+        title="Couldn't load tasks"
         tone="error"
       />
     );
@@ -139,7 +139,7 @@ export const MyThreadsView = () => {
   return (
     <div className="flex flex-col gap-4">
       <FilterTabs
-        label="My threads"
+        label="My tasks"
         onChange={setPicked}
         options={options}
         value={tab}
