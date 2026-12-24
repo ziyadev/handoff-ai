@@ -4,15 +4,14 @@
 ; always the same handoff-desktop.exe, so after an update the desktop, Start
 ; and taskbar kept the old logo. The icon is therefore also installed as its
 ; own file, and every shortcut points at it. When the drawing changes, raise
-; the number in ICON_FILE: a new name is never in the cache.
+; the number in HANDOFF_ICON_FILE: a new name is never in the cache.
 
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
 
 !define HANDOFF_WINDOWS_DIR "${__FILEDIR__}"
-!define ICON_FILE "handoff-2.ico"
-!define TASKBAR_DIR "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
-!define SHCNE_ASSOCCHANGED 0x08000000
+!define HANDOFF_ICON_FILE "handoff-2.ico"
+!define HANDOFF_TASKBAR_DIR "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
 
 ; Gives one existing shortcut the new icon and keeps everything else in it.
 !macro HANDOFF_SHORTCUT_ICON LINK
@@ -22,7 +21,7 @@
       ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
       ${If} $1 P<> 0
         ${IPersistFile::Load} $1 '("${LINK}", ${STGM_READWRITE})'
-        ${IShellLink::SetIconLocation} $0 '("$INSTDIR\${ICON_FILE}", 0)'
+        ${IShellLink::SetIconLocation} $0 '("$INSTDIR\${HANDOFF_ICON_FILE}", 0)'
         ${IPersistFile::Save} $1 '("${LINK}", 1)'
         ${IUnknown::Release} $1 ""
       ${EndIf}
@@ -36,12 +35,13 @@
   Push $1
   SetOutPath "$INSTDIR"
   Delete "$INSTDIR\handoff-*.ico"
-  File "/oname=${ICON_FILE}" "${HANDOFF_WINDOWS_DIR}\..\icons\handoff.ico"
+  File "/oname=${HANDOFF_ICON_FILE}" "${HANDOFF_WINDOWS_DIR}\..\icons\handoff.ico"
   !insertmacro HANDOFF_SHORTCUT_ICON "$DESKTOP\${PRODUCTNAME}.lnk"
   !insertmacro HANDOFF_SHORTCUT_ICON "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-  !insertmacro HANDOFF_SHORTCUT_ICON "${TASKBAR_DIR}\${PRODUCTNAME}.lnk"
-  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${ICON_FILE}$\""
-  System::Call 'shell32::SHChangeNotify(i ${SHCNE_ASSOCCHANGED}, i 0, p 0, p 0)'
+  !insertmacro HANDOFF_SHORTCUT_ICON "${HANDOFF_TASKBAR_DIR}\${PRODUCTNAME}.lnk"
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${HANDOFF_ICON_FILE}$\""
+  ; SHCNE_ASSOCCHANGED: Explorer drops its icon cache and draws again.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   Pop $1
   Pop $0
 !macroend
