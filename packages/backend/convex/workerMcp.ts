@@ -2,14 +2,13 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { internalQuery } from "./_generated/server";
 import { displayPrefix, generateToken, hashToken } from "./apiTokenModel";
 import { workerMcpUrl } from "./apiTokens";
 import { WORKER_READ_TOOL_NAMES } from "./handoffTools/index";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import { getIntegrationProvider } from "./integrationProviders";
 import { accessTokenFor, isAuthExpiredError } from "./integrationTokens";
-import { appendSessionItems } from "./threadCore";
 
 // Workspace MCP connections for worker harness runs: a role's
 // `integrationIds` resolve to the workspace's connections; each healthy one
@@ -18,8 +17,9 @@ import { appendSessionItems } from "./threadCore";
 // `disabledTools` off; read-only roles get only tools the server marks
 // read-only). The runtime writes the CLI's MCP config per turn
 // (packages/runtime/src/mcp.ts). Connections that can't be used are skipped
-// and noted in the session transcript (on the session's first run only),
-// never failing the run.
+// silently (nothing in the transcript at run start, never failing the run);
+// only the agent's prompt says which ones it doesn't have, so it can tell
+// the user if the task actually needs one.
 //
 // Every run also gets the Handoff MCP server ("handoff", /mcp) with a fresh
 // session token (apiTokens.ts) for the worker tools: report_result,
@@ -28,11 +28,8 @@ import { appendSessionItems } from "./threadCore";
 /** Runtime cap (packages/runtime/src/mcp.ts MAX_MCP_SERVERS), minus the handoff server. */
 const MAX_SERVERS = 9;
 export const HANDOFF_SERVER_NAME = "handoff";
-/** Recent transcript items checked before repeating a warning. */
-const WARNING_LOOKBACK = 100;
 /** Tool names the CLIs keep verbatim in `mcp__<server>__<tool>` rules. */
 const CLI_TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/u;
-const WARNING_PREFIX = "MCP: ";
 
 /** One remote MCP server as `/run/start` and `/run/message` carry it. */
 export interface WorkerMcpServer {
@@ -118,10 +115,23 @@ export const toolAccess = (input: {
 };
 
 /** The harness prompt line naming the MCP servers a run can use. */
-export const mcpPromptLine = (names: readonly string[]): string =>
-  names.length === 0
-    ? ""
-    : `You can use these tools via MCP: ${names.join(", ")}. Only the tools listed for each server are available; if one you need is missing, say so in your note instead of working around it.`;
+export const mcpPromptLine = (
+  names: readonly string[],
+  unavailable: readonly string[] = []
+): string => {
+  const lines: string[] = [];
+  if (names.length > 0) {
+    lines.push(
+      `You can use these tools via MCP: ${names.join(", ")}. Only the tools listed for each server are available; if one you need is missing, say so in your note instead of working around it.`
+    );
+  }
+  if (unavailable.length > 0) {
+    lines.push(
+      `Not available in this run: ${unavailable.join(" ")} Mention this only if the task actually needs one of them.`
+    );
+  }
+  return lines.join("\n");
+};
 
 // ---- Targets ---------------------------------------------------------------------
 
@@ -150,8 +160,6 @@ export const sessionMcpTargets = internalQuery({
   returns: v.union(
     v.null(),
     v.object({
-      /** The session's first run is starting (transcript notes are posted then). */
-      firstRun: v.boolean(),
       permission: v.union(
         v.literal("read-only"),
         v.literal("edit-code"),
@@ -208,7 +216,6 @@ export const sessionMcpTargets = internalQuery({
       })
     );
     return {
-      firstRun: session.state === "starting",
       permission: role.permission,
       targets,
     };
@@ -221,7 +228,7 @@ export interface WorkerMcp {
   /** Display names of the servers passed (for the prompt line). */
   names: string[];
   servers: WorkerMcpServer[];
-  /** Why connections were skipped (transcript notes, no secrets). */
+  /** Why connections were skipped (for the agent's prompt, no secrets). */
   warnings: string[];
 }
 
@@ -295,35 +302,6 @@ export const buildWorkerMcp = async (
   return out;
 };
 
-/** Notes skipped connections in the transcript (each once per session). */
-export const noteMcpWarnings = internalMutation({
-  args: { sessionId: v.id("sessions"), warnings: v.array(v.string()) },
-  returns: v.null(),
-  handler: async (ctx, { sessionId, warnings }) => {
-    const session = await ctx.db.get("sessions", sessionId);
-    if (!session || warnings.length === 0) {
-      return null;
-    }
-    const recent = await ctx.db
-      .query("sessionItems")
-      .withIndex("by_sessionId_and_seq", (q) => q.eq("sessionId", sessionId))
-      .order("desc")
-      .take(WARNING_LOOKBACK);
-    const seen = new Set(
-      recent.flatMap((item) => (item.type === "thought" ? [item.text] : []))
-    );
-    const fresh = [...new Set(warnings)]
-      .map((warning) => `${WARNING_PREFIX}${warning}`)
-      .filter((text) => !seen.has(text));
-    await appendSessionItems(
-      ctx,
-      session,
-      fresh.map((text) => ({ type: "thought" as const, text }))
-    );
-    return null;
-  },
-});
-
 /**
  * The Handoff MCP server for one turn, with a new session token (the
  * previous turn's is deleted). Null when workers can't reach /mcp (no public
@@ -359,8 +337,7 @@ export const handoffServerForSession = async (
 /**
  * The MCP servers for a session's next turn (fresh tokens): the handoff
  * server first, then the role's workspace connections. Skipped connections
- * are noted in the transcript on the session's first run only (follow-up
- * turns would repeat the same notes). Never throws: MCP trouble must not
+ * only reach the agent's prompt (`warnings`, mcpPromptLine). Never throws: MCP trouble must not
  * stop a run. `plan`: a Plan only turn gets only read-only integration
  * tools, whatever the role may do (the runtime pre-approves exactly the
  * listed tools; the Handoff worker tools stay available).
@@ -395,12 +372,6 @@ export const workerMcpForSession = async (
       loaded.targets,
       (id) => accessTokenFor(ctx, id)
     );
-    if (loaded.firstRun && mcp.warnings.length > 0) {
-      await ctx.runMutation(internal.workerMcp.noteMcpWarnings, {
-        sessionId,
-        warnings: mcp.warnings,
-      });
-    }
     return {
       names: mcp.names,
       servers: [...out.servers, ...mcp.servers],

@@ -185,6 +185,16 @@ describe("buildWorkerMcp", () => {
 });
 
 describe("mcpPromptLine", () => {
+  test("tells the agent what it lacks, quietly", () => {
+    const line = mcpPromptLine(
+      [],
+      ["PostHog isn't connected in this workspace, so this run can't use it."]
+    );
+    expect(line).toStartWith("Not available in this run: PostHog");
+    expect(line).toContain("only if the task actually needs");
+    expect(mcpPromptLine(["Sentry"], ["x."]).split("\n")).toHaveLength(2);
+  });
+
   test("names the servers, empty without any", () => {
     expect(mcpPromptLine([])).toBe("");
     expect(mcpPromptLine(["PostHog", "Sentry"])).toStartWith(
