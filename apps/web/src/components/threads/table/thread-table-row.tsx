@@ -1,7 +1,7 @@
 import { UserIcon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
+import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
@@ -264,7 +264,7 @@ const RepoCell = ({ repo }: { repo: string }) => {
   const shortName = repo.slice(repo.indexOf("/") + 1);
   return (
     <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)} title={repo}>
-      <IntegrationIcon name="github" size={12} />
+      <RepoKindIcon size={12} />
       <span className="sr-only">Repository </span>
       <span className={CELL_TEXT_CLASS}>{shortName}</span>
     </span>

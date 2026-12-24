@@ -148,6 +148,7 @@ const streamResponse = (request: ChatRequest, call: ToolCall): Response => {
 
 export const startFakeLlm = (options: FakeLlmOptions) => {
   const calls: string[] = [];
+  // biome-ignore lint/correctness/noUndeclaredVariables: runs under Bun.
   const server = Bun.serve({
     port: options.port,
     hostname: "127.0.0.1",

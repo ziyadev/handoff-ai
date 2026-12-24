@@ -13,7 +13,9 @@ const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
 
 const emit = (event) => {
-  process.stdout.write(`${JSON.stringify({ ...event, session_id: SESSION_ID })}\n`);
+  process.stdout.write(
+    `${JSON.stringify({ ...event, session_id: SESSION_ID })}\n`
+  );
 };
 
 const readStdin = async () => {
@@ -29,7 +31,9 @@ const mcpServer = () => {
   if (!arg) {
     return;
   }
-  const config = JSON.parse(readFileSync(arg.slice("--mcp-config=".length), "utf8"));
+  const config = JSON.parse(
+    readFileSync(arg.slice("--mcp-config=".length), "utf8")
+  );
   const servers = Object.values(config.mcpServers ?? {});
   return servers.find((server) => typeof server.url === "string");
 };
@@ -99,6 +103,11 @@ const main = async () => {
 
 main().catch((error) => {
   process.stderr.write(`${error?.stack ?? error}\n`);
-  emit({ type: "result", subtype: "error", is_error: true, result: String(error) });
+  emit({
+    type: "result",
+    subtype: "error",
+    is_error: true,
+    result: String(error),
+  });
   process.exit(1);
 });

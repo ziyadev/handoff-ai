@@ -1,0 +1,81 @@
+name: Desktop end-to-end
+
+# Runs the built desktop host on a real Windows and Linux machine and drives
+# the app in Chromium: sign up, the computer's Claude login is picked up, add
+# a local folder, hand off a task, and the agent's branch lands in the folder.
+# The Claude CLI and the orchestrator's model are stand-ins (apps/desktop/e2e).
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore: [ "**.md", "docs/**" ]
+
+concurrency:
+  group: desktop-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (x64)
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: Linux (x64)
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target ${{ matrix.target }}
+
+      - name: Install Playwright
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          bun add --no-save playwright@1
+          bunx playwright install --with-deps chromium
+
+      - name: Run the end-to-end test
+        shell: bash
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-e2e
+        run: |
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/run.ts
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/handoff-e2e/*.png
+            ${{ runner.temp }}/handoff-e2e/*.log
+            ${{ runner.temp }}/handoff-e2e/data/logs/**
+          if-no-files-found: ignore

@@ -1,6 +1,5 @@
 import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import {
   CardCount,
   CardError,
@@ -10,6 +9,7 @@ import {
   ThreadKey,
 } from "#/components/home/card-parts.tsx";
 import { ParticipantStack } from "#/components/home/home-avatars.tsx";
+import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   MessageBody,
@@ -73,7 +73,7 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
           ) : null}
           {thread.repo ? (
             <span className="flex min-w-0 items-center gap-1">
-              <IntegrationIcon name="github" size={12} />
+              <RepoKindIcon size={12} />
               <span className="truncate font-mono text-[11px]">
                 {thread.repo}
               </span>

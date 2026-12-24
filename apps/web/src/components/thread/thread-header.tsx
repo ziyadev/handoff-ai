@@ -9,6 +9,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { AssigneePicker } from "#/components/thread/assignee-picker.tsx";
@@ -529,7 +530,7 @@ export const ThreadHeader = ({
           </>
         )}
         <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-          <IntegrationIcon name="github" size={12} />
+          <RepoKindIcon size={12} />
           <span className="truncate font-mono text-[11px]">{thread.repo}</span>
         </span>
         {costNeedsLook(thread.budget) ? (

@@ -4,12 +4,12 @@ import { Folder01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo } from "react";
-import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
 import { useConnectGithub } from "#/components/connections/use-connect-github.tsx";
 import type { PickerGroup } from "#/components/home/entity-picker.tsx";
 import { EntityPicker } from "#/components/home/entity-picker.tsx";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { useAddFolderDialog } from "#/components/repositories/add-folder-dialog.tsx";
+import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -146,7 +146,7 @@ const GithubRepositoryChip = ({
         size="sm"
         variant="ghost"
       >
-        <IntegrationIcon name="github" size={14} />
+        <RepoKindIcon size={14} />
         Connect GitHub
       </Button>
       {dialog}
@@ -221,7 +221,7 @@ export const ConnectRepositoryNote = ({
           size="sm"
           variant={asking ? "default" : "secondary"}
         >
-          <IntegrationIcon name="github" size={14} />
+          <RepoKindIcon size={14} />
           Connect it
         </Button>
       ) : null}
