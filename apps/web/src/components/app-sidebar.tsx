@@ -44,6 +44,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
+import { titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
@@ -313,7 +314,7 @@ export const AppSidebar = ({
 
   return (
     <Sidebar className="select-none" collapsible="icon">
-      <SidebarHeader className="gap-1 p-2 pb-1">
+      <SidebarHeader className="gap-1 p-2 pb-1" {...titleBarProps}>
         <div className="flex items-center gap-0.5 group-data-[collapsible=icon]:flex-col">
           <WorkspaceSwitcher email={user.email} onSignOut={onSignOut} />
           <Tooltip>

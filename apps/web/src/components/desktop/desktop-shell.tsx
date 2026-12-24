@@ -1,0 +1,15 @@
+import { useEffect } from "react";
+import { installDesktopShell } from "#/lib/desktop-shell.ts";
+
+/**
+ * Desktop app only (`IS_DESKTOP`): installs the app behaviours (no browser
+ * menu, reload or print; app zoom) and, on macOS, a strip along the top that
+ * moves the window on pages without a title bar of their own (the traffic
+ * lights float over the page there). desktop.css hides it when a page has one.
+ */
+export const DesktopShell = () => {
+  useEffect(() => installDesktopShell(), []);
+  return (
+    <div aria-hidden className="desktop-drag-strip" data-tauri-drag-region />
+  );
+};
