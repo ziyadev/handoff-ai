@@ -348,6 +348,16 @@ try {
       `the runtime installed CLIs although they're on PATH:\n${log}`
     );
   }
+
+  step("About & updates: no Tauri API in a browser, no crash");
+  await page.goto(`${WEB}/settings/updates`);
+  await page
+    .getByRole("heading", { name: "About & updates" })
+    .waitFor({ timeout: 30_000 });
+  await page
+    .getByText("Updates are checked and installed by the Handoff desktop app")
+    .waitFor({ timeout: 30_000 });
+  await shot("07-about-and-updates");
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {
