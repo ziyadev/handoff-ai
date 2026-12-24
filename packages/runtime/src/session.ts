@@ -68,6 +68,7 @@ import {
   syncCommand,
   syncPromptLine,
 } from "./git-sync.ts";
+import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import {
   mcpCleanupCommand,
@@ -3232,7 +3233,10 @@ export class RunSession {
         },
       };
     }
-    const outcome: PushOutcome = secrets.gitToken
+    // A local folder (desktop app) is pushed through file://: no token.
+    const canPush =
+      secrets.gitToken !== "" || isLocalCloneUrl(state.repo.cloneUrl);
+    const outcome: PushOutcome = canPush
       ? await pushWithRecovery(
           (cmd, options) => runWithTimeout(container, cmd, options),
           state.repo,

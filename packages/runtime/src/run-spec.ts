@@ -11,6 +11,7 @@ import {
   DEFAULT_CONTAINER_SIZE,
   isContainerSize,
 } from "./container-sizes.ts";
+import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import { parseMcpServers } from "./mcp.ts";
 import { redact } from "./redact.ts";
@@ -394,7 +395,7 @@ const parseRepo = (value: unknown): Parsed<RunRepo> => {
   ) {
     return fail("Invalid repo.fullName.");
   }
-  if (!isGitHubCloneUrl(cloneUrl)) {
+  if (!(isGitHubCloneUrl(cloneUrl) || isLocalCloneUrl(cloneUrl))) {
     return fail("repo.cloneUrl must be https://github.com/<owner>/<repo>.git.");
   }
   if (!isSafeBranch(branch)) {

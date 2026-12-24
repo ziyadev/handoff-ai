@@ -11,6 +11,7 @@ import {
   failureHeadline,
   scheduleProfileRefresh,
 } from "./githubChecks";
+import { isLocalRepository } from "./githubModel";
 import { mergeApprovalsFor } from "./mergeSafety";
 import { wakeOwner } from "./orchestratorWake";
 import { postEvent } from "./threadCore";
@@ -786,16 +787,22 @@ export const settlingAfterReady = (
  * retires any running poll chain. A new head commit drops the stored
  * verdict and check-set fingerprint; the same head keeps them (a settled
  * set stays settled). Also refreshes the repository's CI profile when it
- * is missing or over an hour old. No-op without a branch or repository.
+ * is missing or over an hour old. No-op (false) without a branch or
+ * repository, and for a local folder (no CI to poll).
  */
 export const scheduleCiPoll = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   headSha?: string,
   options: { firstDelayMs?: number } = {}
-) => {
+): Promise<boolean> => {
   if (!(session.branch && session.repositoryId)) {
-    return;
+    return false;
+  }
+  const repository = await ctx.db.get("repositories", session.repositoryId);
+  // A local folder (desktop app) has no CI to poll.
+  if (repository && isLocalRepository(repository)) {
+    return false;
   }
   const previous = session.ci;
   const head = headSha ?? previous?.headSha;
@@ -825,10 +832,10 @@ export const scheduleCiPoll = async (
     internal.threadCiPoll.poll,
     { sessionId: session._id, seq }
   );
-  const repository = await ctx.db.get("repositories", session.repositoryId);
   if (repository) {
     await scheduleProfileRefresh(ctx, repository, now);
   }
+  return true;
 };
 
 /**
@@ -863,11 +870,9 @@ export const ensureCiPoll = async (
     ci.notified.startsWith(`${head}:`);
   if (ci && rewake) {
     const { notified: _sent, ...rest } = ci;
-    await scheduleCiPoll(ctx, { ...session, ci: rest }, headSha);
-    return true;
+    return await scheduleCiPoll(ctx, { ...session, ci: rest }, headSha);
   }
-  await scheduleCiPoll(ctx, session, headSha);
-  return true;
+  return await scheduleCiPoll(ctx, session, headSha);
 };
 
 /**

@@ -11,6 +11,8 @@ import {
 } from "./_generated/server";
 import { installationToken, requireGithubAppConfig } from "./github";
 import {
+  installationOf,
+  isLocalRepository,
   prepStatusValidator,
   prepStepValidator,
   setupFingerprint,
@@ -98,8 +100,8 @@ interface PrepTarget {
   cloneUrl: string;
   fingerprint: string;
   fullName: string;
-  githubRepoId: number;
-  installationId: number;
+  /** GitHub ids a read token is minted for; null for a local folder. */
+  git: { githubRepoId: number; installationId: number } | null;
   installCommand: string | null;
   sandboxSize: Doc<"repositories">["sandboxSize"];
   secrets: Array<{ name: string; valueEnc: string }>;
@@ -115,8 +117,10 @@ export const loadTarget = internalQuery({
       cloneUrl: v.string(),
       fingerprint: v.string(),
       fullName: v.string(),
-      githubRepoId: v.number(),
-      installationId: v.number(),
+      git: v.union(
+        v.null(),
+        v.object({ githubRepoId: v.number(), installationId: v.number() })
+      ),
       installCommand: v.union(v.string(), v.null()),
       sandboxSize: v.union(
         v.literal("small"),
@@ -131,11 +135,8 @@ export const loadTarget = internalQuery({
     if (!repository || repository.organizationId !== organizationId) {
       return null;
     }
-    const installation = await ctx.db.get(
-      "githubInstallations",
-      repository.installationId
-    );
-    if (!installation) {
+    const installation = await installationOf(ctx.db, repository);
+    if (!(installation || isLocalRepository(repository))) {
       return null;
     }
     const secrets = await ctx.db
@@ -149,8 +150,12 @@ export const loadTarget = internalQuery({
       cloneUrl: repository.cloneUrl,
       fingerprint: setupFingerprint({ ...repository, secrets }),
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
-      installationId: installation.installationId,
+      git: installation
+        ? {
+            githubRepoId: installation.githubRepoId,
+            installationId: installation.installationId,
+          }
+        : null,
       installCommand: repository.installCommand ?? null,
       sandboxSize: repository.sandboxSize,
       secrets: secrets.map((secret) => ({
@@ -207,7 +212,6 @@ export const startPrep = async (
       "The sandbox runtime isn't configured on this deployment (HARNESS_WORKER_URL)."
     );
   }
-  const config = requireGithubAppConfig();
   const target: PrepTarget | null = await ctx.runQuery(
     internal.repoPrep.loadTarget,
     { repositoryId, organizationId: viewer.organizationId }
@@ -215,6 +219,8 @@ export const startPrep = async (
   if (!target) {
     throw new ConvexError("Repository not found.");
   }
+  // GitHub repositories need the App; a local folder needs nothing.
+  const config = target.git ? requireGithubAppConfig() : null;
   const prepId = crypto.randomUUID();
   await ctx.runMutation(internal.repoPrep.begin, {
     repositoryId,
@@ -229,10 +235,14 @@ export const startPrep = async (
           [secret.name, await decryptSecret(secret.valueEnc)] as const
       )
     );
-    const token = await installationToken(config, target.installationId, {
-      repositoryIds: [target.githubRepoId],
-      permissions: { contents: "read" },
-    });
+    // A local folder is cloned through its file:// URL: no token.
+    const token =
+      target.git && config
+        ? await installationToken(config, target.git.installationId, {
+            repositoryIds: [target.git.githubRepoId],
+            permissions: { contents: "read" },
+          })
+        : "";
     await startRepoPrep(
       { organizationId: viewer.organizationId, userId: viewer.userId },
       {
@@ -274,7 +284,6 @@ export const prepare = action({
         "The sandbox runtime isn't configured on this deployment (HARNESS_WORKER_URL)."
       );
     }
-    requireGithubAppConfig();
     return await startPrep(ctx, await requireManager(ctx), repositoryId);
   },
 });

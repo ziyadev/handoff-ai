@@ -8,6 +8,7 @@
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
@@ -79,6 +80,9 @@ export const startRuntime = async (
   }
   registerCloudflareShim();
   installPolyfills();
+  // Repositories here may be folders on this computer (file:// clone URLs,
+  // local-repo-spec.ts); the Cloudflare Worker never sets this.
+  process.env[LOCAL_REPOS_ENV] = "1";
   const log = options.log ?? defaultLog;
   const hostname = options.hostname ?? "127.0.0.1";
   const { dataDir } = options;
@@ -90,10 +94,16 @@ export const startRuntime = async (
         log(`tools: ${String(error)}`);
       });
 
-  const [classes, { LocalNamespace }, { FileBucket }] = await Promise.all([
+  const [
+    classes,
+    { LocalNamespace },
+    { FileBucket },
+    { handleLocalRepoRoute },
+  ] = await Promise.all([
     import("../worker.ts"),
     import("./platform/namespace.ts"),
     import("./platform/file-bucket.ts"),
+    import("./local-repos.ts"),
   ]);
   const worker = classes.default;
 
@@ -175,6 +185,13 @@ export const startRuntime = async (
       const extra = await options.extraRoutes?.(request);
       if (extra) {
         return extra;
+      }
+      const localRepo = await handleLocalRepoRoute(
+        request,
+        options.serviceSecret
+      );
+      if (localRepo) {
+        return localRepo;
       }
       const fromGateway = await gateway.handle(request);
       if (fromGateway) {

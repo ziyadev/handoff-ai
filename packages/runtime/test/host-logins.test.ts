@@ -359,7 +359,10 @@ describe("Codex login for the orchestrator", () => {
       expires: exp * 1000,
       accountId: "acc",
     });
-    saveCodexTokens(home, { ...credential!, access: "a2", refresh: "r2" });
+    if (!credential) {
+      throw new Error("no Codex credential");
+    }
+    saveCodexTokens(home, { ...credential, access: "a2", refresh: "r2" });
     const saved = JSON.parse(readFileSync(join(home, "auth.json"), "utf8"));
     expect(saved.tokens).toMatchObject({
       access_token: "a2",

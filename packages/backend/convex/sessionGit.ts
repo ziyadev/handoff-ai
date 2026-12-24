@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { installationOf, isLocalRepository } from "./githubModel";
 import { scheduleCiPoll } from "./threadCiPoll";
 import { forwardToSession, leadKey, threadPermissionOf } from "./threadCore";
 import { permissionGate } from "./threadPermissions";
@@ -127,9 +128,13 @@ export const updateBranchTarget = internalQuery({
     const repository = session.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    if (repository && isLocalRepository(repository)) {
+      return {
+        ok: false,
+        error: `${repository.fullName} is a local folder: message_worker @${key} to merge \`origin/${repository.defaultBranch}\` into its branch instead.`,
+      };
+    }
+    const installation = await installationOf(ctx.db, repository);
     if (!(repository && installation)) {
       return {
         ok: false,
@@ -146,7 +151,7 @@ export const updateBranchTarget = internalQuery({
       pushRefused: code === "rejected" || code === "diverged",
       baseBranch: repository.defaultBranch,
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
     };
   },

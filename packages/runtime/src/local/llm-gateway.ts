@@ -12,9 +12,9 @@ import type {
   CredentialStore,
   ImageContent,
   Model,
-  OAuthCredential,
   ModelsSimpleStreamOptions,
   MutableModels,
+  OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai";
 import { registerLazyOAuthFlows } from "@earendil-works/pi-ai/lazy-oauth";

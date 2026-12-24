@@ -61,6 +61,7 @@ import {
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { takeComposerDraft } from "#/lib/composer-draft.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
@@ -90,8 +91,10 @@ export interface ComposerHandle {
 }
 
 const PHONE_QUERY = "(max-width: 639px)";
-const PLACEHOLDER =
-  "What should get done? Paste a GitHub link to pick the repo";
+// The desktop app works on local folders: no GitHub links to paste.
+const PLACEHOLDER = IS_DESKTOP
+  ? "What should get done?"
+  : "What should get done? Paste a GitHub link to pick the repo";
 const EMPTY_ORCHESTRATORS: OrchestratorView[] = [];
 
 const fullNameOf = (repo: { name: string; owner: string }): string =>
@@ -163,9 +166,9 @@ const useRepositoryChoice = (text: string) => {
   );
   const known = repositories?.find((repo) => repo._id === wanted);
 
-  /** A newly pasted link wins over an earlier pick. */
+  /** A newly pasted link wins over an earlier pick (not in the desktop app). */
   const readPaste = useCallback((pasted: string) => {
-    const next = githubUrlIn(pasted);
+    const next = IS_DESKTOP ? undefined : githubUrlIn(pasted);
     if (next) {
       setPastedUrl(next);
       setPicked(undefined);

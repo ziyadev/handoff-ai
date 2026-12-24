@@ -23,6 +23,7 @@ import {
   markPullRequestReady as markReadyOnGithub,
   requireGithubAppConfig,
 } from "./github";
+import { githubIdsOf, installationOf, isLocalRepository } from "./githubModel";
 import { resolveRunModel } from "./harnessDefaultModel";
 import { markRemoteControlReconnect, refreshHostLogins } from "./harnesses";
 import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
@@ -190,8 +191,11 @@ const runTargetValidator = v.object({
     fullName: v.string(),
     cloneUrl: v.string(),
     defaultBranch: v.string(),
-    githubRepoId: v.number(),
-    installationId: v.number(),
+    /** GitHub ids a git token is minted for; null for a local folder (no token). */
+    git: v.union(
+      v.null(),
+      v.object({ githubRepoId: v.number(), installationId: v.number() })
+    ),
     snapshotKey: v.optional(v.string()),
     secrets: v.array(v.object({ name: v.string(), valueEnc: v.string() })),
     /** Ref a new work branch starts from (sessionGit.runRepoFor). */
@@ -223,11 +227,9 @@ const loadTarget = async (
   if (!repository) {
     return "The session has no repository.";
   }
-  const installation = await ctx.db.get(
-    "githubInstallations",
-    repository.installationId
-  );
-  if (!installation) {
+  const ids = githubIdsOf(repository);
+  const installation = await installationOf(ctx.db, ids);
+  if (ids && !installation) {
     return `GitHub access to ${repository.fullName} was removed.`;
   }
   const { harnessId } = session;
@@ -264,6 +266,7 @@ const loadTarget = async (
     repoFullName: repository.fullName,
     branch,
     task: session.task,
+    local: isLocalRepository(repository),
   });
   const originalRequest = await originalRequestFor(ctx, thread);
   return {
@@ -293,8 +296,13 @@ const loadTarget = async (
       fullName: repository.fullName,
       cloneUrl: repository.cloneUrl,
       defaultBranch: runRepo.branch,
-      githubRepoId: repository.githubRepoId,
-      installationId: installation.installationId,
+      git:
+        ids && installation
+          ? {
+              githubRepoId: ids.githubRepoId,
+              installationId: installation.installationId,
+            }
+          : null,
       snapshotKey: repository.snapshot?.snapshotKey,
       secrets: secrets.map(({ name, valueEnc }) => ({ name, valueEnc })),
       ...(runRepo.startRef === undefined ? {} : { startRef: runRepo.startRef }),
@@ -564,11 +572,10 @@ export const startSessionRun = internalAction({
     }
     try {
       const [gitToken, secretEnv] = await Promise.all([
-        mintGitToken({
-          installationId: target.repo.installationId,
-          githubRepoId: target.repo.githubRepoId,
-          permission: target.permission,
-        }),
+        // A local folder is cloned and pushed through file://: no token.
+        target.repo.git
+          ? mintGitToken({ ...target.repo.git, permission: target.permission })
+          : Promise.resolve(""),
         Promise.all(
           target.repo.secrets.map(
             async (secret) =>
@@ -706,15 +713,14 @@ const gitTargetOf = async (
       ? ctx.db.get("repositories", session.repositoryId)
       : null,
   ]);
-  const installation = repository
-    ? await ctx.db.get("githubInstallations", repository.installationId)
-    : null;
-  if (!(role && repository && installation)) {
+  const ids = repository ? githubIdsOf(repository) : null;
+  const installation = await installationOf(ctx.db, ids);
+  if (!(role && ids && installation)) {
     return null;
   }
   return {
     installationId: installation.installationId,
-    githubRepoId: repository.githubRepoId,
+    githubRepoId: ids.githubRepoId,
     permission: role.permission,
   };
 };
@@ -1489,9 +1495,13 @@ export const loadPrTarget = internalQuery({
     const repository = session.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    if (repository && isLocalRepository(repository)) {
+      return {
+        ok: false as const,
+        error: `${repository.fullName} is a local folder: it has no pull requests. Merge the branch with merge_local_branch, or leave it for people to review.`,
+      };
+    }
+    const installation = await installationOf(ctx.db, repository);
     if (!(repository && installation)) {
       return {
         ok: false as const,
@@ -1504,7 +1514,7 @@ export const loadPrTarget = internalQuery({
       branch: session.branch,
       fullName: repository.fullName,
       defaultBranch: repository.defaultBranch,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
     };
   },
@@ -1762,9 +1772,7 @@ export const loadReadyTarget = internalQuery({
     const repository = session.repositoryId
       ? await ctx.db.get("repositories", session.repositoryId)
       : null;
-    const installation = repository
-      ? await ctx.db.get("githubInstallations", repository.installationId)
-      : null;
+    const installation = await installationOf(ctx.db, repository);
     if (!(repository && installation)) {
       return {
         ok: false as const,
@@ -1797,7 +1805,7 @@ export const loadReadyTarget = internalQuery({
       ok: true as const,
       number: session.prNumber,
       fullName: repository.fullName,
-      githubRepoId: repository.githubRepoId,
+      githubRepoId: installation.githubRepoId,
       installationId: installation.installationId,
       defaultBranch: repository.defaultBranch,
       verdict: session.ci?.verdict,

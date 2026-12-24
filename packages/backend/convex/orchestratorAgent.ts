@@ -43,6 +43,7 @@ import {
 } from "./orchestratorLive";
 import type { McpBridgeOptions, TurnTools } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
+import type { MergeToolKinds } from "./orchestratorMerge";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
 import {
@@ -716,17 +717,43 @@ const turnHandoffAccess = (setup: TurnSetup): HandoffAccess | undefined => {
  * integration MCP tools and no merge. Oversized string inputs are refused
  * either way ([token cost], orchestratorHistory.ts).
  */
+/**
+ * Which repository kinds the workspace has: only local folders (desktop
+ * app) means no pull request, CI or review tools, and merge_local_branch
+ * instead of merge_pull_request.
+ */
+const repoKindsOf = (
+  repositories: readonly { local?: boolean }[]
+): MergeToolKinds => {
+  const local = repositories.some((repo) => repo.local === true);
+  const localOnly =
+    repositories.length > 0 && repositories.every((repo) => repo.local);
+  return { github: !localOnly, local };
+};
+
+/** Pull request tools a workspace with only local folders doesn't get. */
+const PR_TOOLS = ["open_pull_request", "mark_pr_ready"] as const;
+
+const withoutPrTools = (tools: ToolSet): ToolSet =>
+  Object.fromEntries(
+    Object.entries(tools).filter(
+      ([name]) => !(PR_TOOLS as readonly string[]).includes(name)
+    )
+  );
+
 const buildTurnTools = async (
   ctx: ActionCtx,
   input: {
     bridge: McpBridgeOptions;
     granted: Promise<TurnTools>;
     parked: boolean;
+    repoKinds: MergeToolKinds;
     requestedBy: string | undefined;
     scope: ToolScope;
   }
 ): Promise<{ mcp: { instructions: string }; tools: ToolSet }> => {
-  const { bridge, granted, parked, requestedBy, scope } = input;
+  const { bridge, granted, parked, repoKinds, requestedBy, scope } = input;
+  const { github } = repoKinds;
   const planning = buildPlanningTools(ctx, {
     ...bridge,
     parked,
@@ -739,7 +766,9 @@ const buildTurnTools = async (
       tools: guardRefusals(
         guardToolInputs(
           parkedToolset(ctx, scope, {
-            ...buildOrchestratorTools(ctx, scope),
+            ...(github
+              ? buildOrchestratorTools(ctx, scope)
+              : withoutPrTools(buildOrchestratorTools(ctx, scope))),
             ...planning,
           })
         ),
@@ -755,11 +784,14 @@ const buildTurnTools = async (
     tools: guardRefusals(
       guardToolInputs({
         ...mcp.tools,
-        ...buildOrchestratorTools(ctx, scope),
-        ...buildMergeTools(ctx, bridge),
-        ...buildCiTools(ctx, bridge),
-        ...buildReviewTools(ctx, bridge),
-        ...buildGitTools(ctx, bridge),
+        ...(github
+          ? buildOrchestratorTools(ctx, scope)
+          : withoutPrTools(buildOrchestratorTools(ctx, scope))),
+        ...buildMergeTools(ctx, bridge, repoKinds),
+        // Local folders only: no CI, no PR reviews, no GitHub branch update.
+        ...(github ? buildCiTools(ctx, bridge) : {}),
+        ...(github ? buildReviewTools(ctx, bridge) : {}),
+        ...(github ? buildGitTools(ctx, bridge) : {}),
         ...buildInspectTools(ctx, bridge),
         ...planning,
       }),
@@ -989,6 +1021,7 @@ const runTurn = async (
       granted: args.granted,
       parked,
       requestedBy,
+      repoKinds: repoKindsOf(setup.context.repositories),
     }),
   ]);
   const post = replyPoster(ctx, scope, parked);

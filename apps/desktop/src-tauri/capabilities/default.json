@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local loading page only (tauri://localhost). The web app on 127.0.0.1:14000 gets no Tauri IPC.",
+  "description": "The local loading page only (tauri://localhost). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json).",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

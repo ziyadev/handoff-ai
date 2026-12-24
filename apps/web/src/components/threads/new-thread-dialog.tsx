@@ -35,6 +35,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { threadErrorMessage, threadParam } from "#/lib/threads.ts";
 import { useCan } from "#/lib/workspace.ts";
@@ -231,13 +232,13 @@ const NewThreadForm = ({
         </Select>
         {overview && repositories.length === 0 ? (
           <FieldDescription>
-            No repositories yet.{" "}
+            {IS_DESKTOP ? "No folders yet." : "No repositories yet."}{" "}
             <Link
               className="text-brand hover:underline"
               hash="github"
               to="/settings/connections"
             >
-              Connect one
+              {IS_DESKTOP ? "Add one" : "Connect one"}
             </Link>{" "}
             so agents can work on code.
           </FieldDescription>
