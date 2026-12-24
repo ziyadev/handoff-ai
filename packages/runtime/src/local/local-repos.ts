@@ -20,6 +20,7 @@
  * All need the `SERVICE_SECRET` bearer like every other runtime route.
  * Expected refusals answer 200 `{ ok: false, code, message }`.
  */
+import { pickFolder } from "./folder-picker.ts";
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -752,7 +753,14 @@ const INSPECT_PATH = "/local-repo/inspect";
 const MERGE_PATH = "/local-repo/merge";
 const COMPARE_PATH = "/local-repo/compare";
 const FILE_PATH = "/local-repo/file";
-const ROUTES = new Set([INSPECT_PATH, MERGE_PATH, COMPARE_PATH, FILE_PATH]);
+const PICK_PATH = "/local-repo/pick";
+const ROUTES = new Set([
+  INSPECT_PATH,
+  MERGE_PATH,
+  COMPARE_PATH,
+  FILE_PATH,
+  PICK_PATH,
+]);
 
 /**
  * The local-repository routes, or undefined for any other path (the
@@ -777,6 +785,13 @@ export const handleLocalRepoRoute = async (
     return badRequest("Body must be a JSON object.");
   }
   const record = body as Record<string, unknown>;
+  if (pathname === PICK_PATH) {
+    return Response.json(
+      await pickFolder(
+        typeof record.title === "string" ? record.title : undefined
+      )
+    );
+  }
   if (pathname === INSPECT_PATH) {
     return Response.json(
       await inspectLocalRepo({

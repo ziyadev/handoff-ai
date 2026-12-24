@@ -44,6 +44,8 @@ import {
 import type { McpBridgeOptions, TurnTools } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
 import type { MergeToolKinds } from "./orchestratorMerge";
+import { isDesktop } from "./harnessFallback";
+import { buildFolderTools } from "./orchestratorFolders";
 import { buildMergeTools } from "./orchestratorMerge";
 import { toModelSlug, toolChoiceFor } from "./orchestratorModels";
 import {
@@ -725,9 +727,12 @@ const turnHandoffAccess = (setup: TurnSetup): HandoffAccess | undefined => {
 const repoKindsOf = (
   repositories: readonly { local?: boolean }[]
 ): MergeToolKinds => {
-  const local = repositories.some((repo) => repo.local === true);
+  // The desktop app only has local folders, even before the first one.
+  const desktop = isDesktop();
+  const local = desktop || repositories.some((repo) => repo.local === true);
   const localOnly =
-    repositories.length > 0 && repositories.every((repo) => repo.local);
+    desktop ||
+    (repositories.length > 0 && repositories.every((repo) => repo.local));
   return { github: !localOnly, local };
 };
 
@@ -788,6 +793,7 @@ const buildTurnTools = async (
           ? buildOrchestratorTools(ctx, scope)
           : withoutPrTools(buildOrchestratorTools(ctx, scope))),
         ...buildMergeTools(ctx, bridge, repoKinds),
+        ...buildFolderTools(ctx, bridge),
         // Local folders only: no CI, no PR reviews, no GitHub branch update.
         ...(github ? buildCiTools(ctx, bridge) : {}),
         ...(github ? buildReviewTools(ctx, bridge) : {}),
