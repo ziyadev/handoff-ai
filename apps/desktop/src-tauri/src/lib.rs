@@ -6,6 +6,8 @@
 //! Everything else (Convex, the runtime, the web server) lives in the host; see
 //! docs/desktop-local-design.md.
 
+mod updater;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -273,7 +275,7 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
 
 /// Asks the host to stop (it stops the Convex backend cleanly), then kills
 /// its whole process group if it is still running after the grace period.
-fn stop_host(app: &AppHandle) {
+pub(crate) fn stop_host(app: &AppHandle) {
     let host = app.state::<Host>();
     host.quitting.store(true, Ordering::SeqCst);
     let Some(mut child) = host.child.lock().unwrap().take() else {
@@ -349,8 +351,9 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Handoff", true, None::<&str>)?;
     let logs = MenuItem::with_id(app, "logs", "Show logs", true, None::<&str>)?;
+    let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Handoff", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &logs, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &logs, &updates, &quit])?;
     let mut tray = TrayIconBuilder::with_id("handoff")
         .tooltip("Handoff")
         .menu(&menu)
@@ -358,6 +361,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "open" => focus_main(app),
             "logs" => {
                 let _ = open_logs(app.clone());
+            }
+            "updates" => {
+                tauri::async_runtime::spawn(updater::check(app.clone(), true));
             }
             "quit" => app.exit(0),
             _ => {}
@@ -378,7 +384,10 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Host::default())
+        .manage(updater::Updates::default())
         .invoke_handler(tauri::generate_handler![host_state, restart_host, open_logs])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -391,6 +400,7 @@ pub fn run() {
                     handle.state::<Host>().remember(&error);
                     show_error(&handle, &error);
                 }
+                updater::start(&handle);
             }
             Ok(())
         })
@@ -400,6 +410,7 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             stop_host(app);
+            updater::install_on_exit(app);
         }
     });
 }
