@@ -19,6 +19,7 @@ import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
 import { ChatHero, ChatStarters } from "#/components/chat/chat-hero.tsx";
+import type { ChatSettings } from "#/components/chat/chat-input.tsx";
 import { ChatInput } from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
 import { ChatTasks } from "#/components/chat/chat-tasks.tsx";
@@ -34,6 +35,7 @@ import { chatLabel } from "#/lib/chats.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
+import { sentMessage } from "#/lib/timeline-rows.ts";
 
 type FollowUp = (text: string) => Promise<boolean>;
 /** Until the conversation has mounted, nothing can be sent. */
@@ -75,6 +77,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const [sending, setSending] = useState(false);
   const [firstText, setFirstText] = useState<string>();
   const [repositoryId, setRepositoryId] = useState<Id<"repositories">>();
+  const [settings, setSettings] = useState<ChatSettings>({});
   const attachments = useAttachments();
   const attachmentIds = useRef(attachments.attachmentIds);
   attachmentIds.current = attachments.attachmentIds;
@@ -138,6 +141,10 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
       const created = await create({
         text: body,
         ...(repositoryId ? { repositoryId } : {}),
+        ...(settings.permissionMode
+          ? { permissionMode: settings.permissionMode }
+          : {}),
+        ...(settings.modelId ? { modelId: settings.modelId } : {}),
         ...(attachmentIds.current.length > 0
           ? { attachmentIds: attachmentIds.current }
           : {}),
@@ -174,6 +181,11 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
     startChat(body).catch(() => undefined);
   };
 
+  const { activities, viewerId } = state;
+  const recallMessage = useCallback(
+    (back: number) => sentMessage(activities, viewerId, back),
+    [activities, viewerId]
+  );
   const pickRepository = useCallback((id: string) => {
     setRepositoryId(id ? (id as Id<"repositories">) : undefined);
   }, []);
@@ -233,13 +245,17 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
         {docked ? <ChatTasks tasks={chat?.tasks ?? []} /> : null}
         <ChatInput
           attachments={attachments}
+          chatId={chatId}
           docked={docked}
           onChange={setText}
           onRepositoryChange={chatId ? undefined : pickRepository}
+          onSettingsChange={setSettings}
           onSubmit={submit}
           placeholder={placeholder}
+          recallMessage={recallMessage}
           repositoryId={repositoryId}
           sending={sending}
+          settings={settings}
           text={text}
           textareaRef={textareaRef}
         />

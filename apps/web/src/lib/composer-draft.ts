@@ -27,8 +27,20 @@ export const takeComposerDraft = (userId: string): string => {
   }
 };
 
+/** The Home chat's per-chat drafts (chat/composer/composer-logic.ts). */
+const CHAT_DRAFT_PREFIX = "handoff:chat-draft";
+
 /** Drops every saved text in this tab (signing out, deleting the account). */
 export const clearComposerDrafts = (): void => {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(CHAT_DRAFT_PREFIX)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Storage is off: nothing was saved.
+  }
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key.startsWith(DRAFT_KEY)) {

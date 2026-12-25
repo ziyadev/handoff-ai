@@ -1,0 +1,92 @@
+import { expect, test } from "bun:test";
+import {
+  BIG_PASTE_CHARS,
+  chatDraftKey,
+  filterCommands,
+  filterMentionables,
+  isBigPaste,
+  mentionAt,
+  pastedFileName,
+  rotatingPlaceholder,
+  SLASH_COMMANDS,
+  slashAt,
+  spliceText,
+} from "../src/components/chat/composer/composer-logic.ts";
+
+test("a slash command opens only as the whole message", () => {
+  expect(slashAt("/", 1)).toEqual({ query: "", start: 0 });
+  expect(slashAt("/ta", 3)).toEqual({ query: "ta", start: 0 });
+  expect(slashAt("  /fol", 6)).toEqual({ query: "fol", start: 2 });
+  expect(slashAt("look in src/app", 15)).toBeNull();
+  expect(slashAt("/task now", 9)).toBeNull();
+});
+
+test("a mention opens after a space or at the start, never in an email", () => {
+  expect(mentionAt("@", 1)).toEqual({ query: "", start: 0 });
+  expect(mentionAt("ask @rev", 8)).toEqual({ query: "rev", start: 4 });
+  expect(mentionAt("mail me@example", 15)).toBeNull();
+  // The caret decides: text after it doesn't count.
+  expect(mentionAt("ask @rev please", 8)).toEqual({ query: "rev", start: 4 });
+});
+
+test("commands match by name, label and keyword, prefix matches first", () => {
+  expect(filterCommands(SLASH_COMMANDS, "")).toHaveLength(
+    SLASH_COMMANDS.length
+  );
+  expect(filterCommands(SLASH_COMMANDS, "ta").map((c) => c.id)).toEqual([
+    "task",
+    "attach",
+  ]);
+  expect(filterCommands(SLASH_COMMANDS, "repo").map((c) => c.id)).toEqual([
+    "folder",
+  ]);
+  expect(filterCommands(SLASH_COMMANDS, "image").map((c) => c.id)).toEqual([
+    "attach",
+  ]);
+  expect(filterCommands(SLASH_COMMANDS, "zzz")).toEqual([]);
+});
+
+test("mentionables match handle or name, case-insensitive", () => {
+  const items = [
+    { id: "1", handle: "fixer", name: "Fixer" },
+    { id: "2", handle: "reviewer", name: "Code reviewer" },
+  ];
+  expect(filterMentionables(items, "FI").map((i) => i.id)).toEqual(["1"]);
+  expect(filterMentionables(items, "code").map((i) => i.id)).toEqual(["2"]);
+  expect(filterMentionables(items, "")).toHaveLength(2);
+});
+
+test("spliceText replaces a range and reports the caret", () => {
+  expect(spliceText("ask @re now", 4, 7, "@reviewer ")).toEqual({
+    text: "ask @reviewer  now",
+    caret: 14,
+  });
+});
+
+test("big pastes are long or many lines", () => {
+  expect(isBigPaste("short")).toBe(false);
+  expect(isBigPaste("x".repeat(BIG_PASTE_CHARS))).toBe(true);
+  expect(isBigPaste(Array.from({ length: 50 }, () => "a").join("\n"))).toBe(
+    true
+  );
+});
+
+test("pasted files get unique names", () => {
+  expect(pastedFileName([])).toBe("Pasted text.txt");
+  expect(pastedFileName(["Pasted text.txt"])).toBe("Pasted text 2.txt");
+  expect(pastedFileName(["Pasted text.txt", "Pasted text 2.txt"])).toBe(
+    "Pasted text 3.txt"
+  );
+});
+
+test("placeholders rotate and wrap", () => {
+  const hints = ["a", "b", "c"];
+  expect(rotatingPlaceholder(hints, 0)).toBe("a");
+  expect(rotatingPlaceholder(hints, 4)).toBe("b");
+  expect(rotatingPlaceholder([], 3)).toBe("");
+});
+
+test("drafts are kept per person and per chat", () => {
+  expect(chatDraftKey("u1")).toBe("handoff:chat-draft:u1:new");
+  expect(chatDraftKey("u1", "t9")).toBe("handoff:chat-draft:u1:t9");
+});

@@ -5,17 +5,22 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { scheduleChatTitle } from "./chatTitles";
 import { memberPermissions } from "./handoffTools/actor";
+import { isCatalogModel } from "./orchestratorModels";
 import { hasCapability } from "./permissions";
+import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
+  requirePermissionModeSetter,
   requireThread,
   requireThreadWriter,
   threadReader,
 } from "./threadAccess";
+import { threadAgents } from "./threadCore";
 import type { PermissionMode } from "./threadModel";
 import {
   clipLine,
   isChatThread,
+  permissionModeValidator,
   TITLE_MAX,
   threadError,
   threadKey,
@@ -23,6 +28,7 @@ import {
   userKey,
 } from "./threadModel";
 import { haltThreadWork } from "./threadOps";
+import { effectivePermissionMode } from "./threadPermissions";
 import { createManualThread, postHumanMessage } from "./threads";
 
 // Home chats (docs: the Home chat contract): a member's conversations with
@@ -118,7 +124,7 @@ const latestPreview = async (
  * `agent:manage` (what setting it takes anywhere), else Edit freely.
  */
 const chatPermissionMode = async (
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   actor: ThreadActor
 ): Promise<PermissionMode> => {
   const permissions = await memberPermissions(
@@ -130,6 +136,55 @@ const chatPermissionMode = async (
     ? "bypassPermissions"
     : "acceptEdits";
 };
+
+/** The lead's agent row in a chat (its model pin lives there). */
+const chatLeadAgent = async (
+  ctx: QueryCtx | MutationCtx,
+  chat: Doc<"threads">
+): Promise<Doc<"threadAgents"> | null> =>
+  (await threadAgents(ctx, chat._id)).find(
+    (agent) =>
+      agent.kind === "orchestrator" &&
+      agent.orchestratorId === chat.leadOrchestratorId
+  ) ?? null;
+
+/** An orchestrator model id from the catalog, or `invalid`. */
+const checkChatModel = (modelId: string): string => {
+  const id = modelId.trim();
+  if (!isCatalogModel(id)) {
+    throw threadError(
+      "invalid",
+      `Unknown orchestrator model "${id.slice(0, 64)}". Pick one from the list.`
+    );
+  }
+  return id;
+};
+
+/**
+ * What a new chat starts with, for the composer before the first message:
+ * the lead's model and the permission mode `create` gives by default.
+ */
+export const composerDefaults = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      modelId: v.union(v.string(), v.null()),
+      permissionMode: permissionModeValidator,
+    })
+  ),
+  handler: async (ctx) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return null;
+    }
+    const lead = await findLead(ctx, actor.organizationId);
+    return {
+      modelId: lead?.modelId ?? null,
+      permissionMode: await chatPermissionMode(ctx, actor),
+    };
+  },
+});
 
 /** The viewer's chats in the active workspace, newest activity first. */
 export const list = query({
@@ -174,6 +229,12 @@ export const get = query({
       updatedAt: v.number(),
       repositoryId: v.optional(v.id("repositories")),
       tasks: v.array(chatTaskValidator),
+      /** The mode every gate enforces in this chat (threads.setPermissionMode changes it). */
+      permissionMode: permissionModeValidator,
+      /** The model the lead's turns in this chat run on; null before it joined. */
+      modelId: v.union(v.string(), v.null()),
+      /** True when the chat picked `modelId` (setModel), not the lead's setting. */
+      modelPinned: v.boolean(),
     })
   ),
   handler: async (ctx, { chatId }) => {
@@ -190,8 +251,15 @@ export const get = query({
       .withIndex("by_parentChatId", (q) => q.eq("parentChatId", chat._id))
       .order("desc")
       .take(MAX_CHAT_TASKS);
+    const lead = await ctx.db.get("orchestrators", chat.leadOrchestratorId);
+    const leadAgent = await chatLeadAgent(ctx, chat);
     return {
       _id: chat._id,
+      permissionMode: effectivePermissionMode(chat, lead),
+      modelId: leadAgent?.modelPinned
+        ? leadAgent.modelId
+        : (lead?.modelId ?? leadAgent?.modelId ?? null),
+      modelPinned: leadAgent?.modelPinned === true,
       title: chat.title,
       updatedAt: chat.updatedAt,
       ...(chat.repositoryId ? { repositoryId: chat.repositoryId } : {}),
@@ -218,20 +286,29 @@ export const create = mutation({
     text: v.string(),
     repositoryId: v.optional(v.id("repositories")),
     attachmentIds: v.optional(v.array(v.id("threadAttachments"))),
+    /** The composer's pick; omitted = the most permissive mode the member may give. */
+    permissionMode: v.optional(permissionModeValidator),
+    /** The composer's model for the lead in this chat; omitted = the lead's own. */
+    modelId: v.optional(v.string()),
   },
   returns: v.object({ chatId: v.id("threads") }),
-  handler: async (ctx, { text, repositoryId, attachmentIds }) => {
+  handler: async (
+    ctx,
+    { text, repositoryId, attachmentIds, permissionMode, modelId }
+  ) => {
     const actor = await requireThreadWriter(ctx, "threadCreate");
     if (text.trim().length === 0 && (attachmentIds ?? []).length === 0) {
       throw threadError("invalid", "Write a message first.");
     }
+    await requirePermissionModeSetter(ctx, permissionMode);
     const { threadId } = await createManualThread(ctx, actor, {
       kind: "chat",
       title: chatTitleFrom(text).slice(0, TITLE_MAX),
       brief: text,
       // A chat is about whatever the person asks, not one repository.
       repositoryId: repositoryId ?? null,
-      permissionMode: await chatPermissionMode(ctx, actor),
+      permissionMode: permissionMode ?? (await chatPermissionMode(ctx, actor)),
+      ...(modelId === undefined ? {} : { modelId: checkChatModel(modelId) }),
       attachmentIds,
       source: { kind: "manual", label: "Chat" },
     });
@@ -256,6 +333,43 @@ export const send = mutation({
     const actor = await requireThreadWriter(ctx);
     const chat = await requireChat(ctx, actor, chatId);
     await postHumanMessage(ctx, actor, chat, text, attachmentIds);
+    return null;
+  },
+});
+
+/**
+ * The model the lead's next turns in this chat run on: a catalog id pins it
+ * for this chat, `null` follows the lead's own setting again.
+ */
+export const setModel = mutation({
+  args: { chatId: v.id("threads"), modelId: v.union(v.string(), v.null()) },
+  returns: v.null(),
+  handler: async (ctx, { chatId, modelId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    const agent = await chatLeadAgent(ctx, chat);
+    if (!agent) {
+      throw threadError("invalid", "Handoff hasn't joined this chat yet.");
+    }
+    if (modelId === null) {
+      const lead = await ctx.db.get("orchestrators", chat.leadOrchestratorId);
+      await ctx.db.patch("threadAgents", agent._id, {
+        modelId: lead?.modelId ?? agent.modelId,
+        modelPinned: undefined,
+        reasoningEffort: undefined,
+      });
+      return null;
+    }
+    const id = checkChatModel(modelId);
+    if (agent.modelPinned && agent.modelId === id) {
+      return null;
+    }
+    await ctx.db.patch("threadAgents", agent._id, {
+      modelId: id,
+      modelPinned: true,
+      // An effort picked for another model may not fit this one.
+      reasoningEffort: undefined,
+    });
     return null;
   },
 });
