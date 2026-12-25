@@ -28,6 +28,8 @@ export type InstalledSkill =
 export type SkillTargetRef = InstalledSkill["targets"][number];
 
 const CATALOG_STALE_MS = 5 * 60_000;
+/** Card descriptions change rarely (the backend caches them a day too). */
+const DESCRIPTION_STALE_MS = 24 * 60 * 60_000;
 const SEARCH_DEBOUNCE_MS = 250;
 export const MIN_SEARCH_LENGTH = 2;
 
@@ -151,6 +153,35 @@ export const useSkillCatalog = (category: SkillCategoryId, search: string) => {
     staleTime: CATALOG_STALE_MS,
     retry: 1,
   });
+};
+
+/**
+ * Descriptions for a page of cards, read from each SKILL.md by the backend
+ * (search results have none). `undefined` per id while loading; a skill
+ * skills.sh couldn't send maps to "".
+ */
+export const useSkillDescriptions = (skillIds: readonly string[]) => {
+  const convex = useConvex();
+  const ids = [...new Set(skillIds)].sort();
+  const { data, isPending } = useQuery({
+    queryKey: ["skills", "describe", ids.join(",")],
+    queryFn: async () => {
+      const described = await convex.action(api.skills.describe, {
+        skillIds: ids,
+      });
+      return new Map(described.map((item) => [item.skillId, item.description]));
+    },
+    enabled: ids.length > 0,
+    staleTime: DESCRIPTION_STALE_MS,
+    gcTime: DESCRIPTION_STALE_MS,
+    retry: 1,
+  });
+  return (skillId: string): string | undefined => {
+    if (data) {
+      return data.get(skillId) ?? "";
+    }
+    return isPending ? undefined : "";
+  };
 };
 
 /** SKILL.md and the file list (installed copy first, else skills.sh). */

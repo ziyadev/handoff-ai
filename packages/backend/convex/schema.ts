@@ -44,6 +44,7 @@ import {
 } from "./signalModel";
 import {
   skillCatalogCacheFields,
+  skillDescriptionCacheFields,
   skillFilesFields,
   skillInstallFields,
   skillPackageFields,
@@ -788,6 +789,9 @@ export default defineSchema({
     .index("by_packageId", ["packageId"])
     .index("by_roleId", ["roleId"])
     .index("by_orchestratorId", ["orchestratorId"]),
+  skillDescriptionCache: defineTable(skillDescriptionCacheFields)
+    .index("by_skillId", ["skillId"])
+    .index("by_fetchedAt", ["fetchedAt"]),
   skillCatalogCache: defineTable(skillCatalogCacheFields)
     .index("by_key", ["key"])
     .index("by_fetchedAt", ["fetchedAt"]),

@@ -20,6 +20,10 @@ export const DEFAULT_SKILLS_URL = "https://skills.sh";
 export const CATALOG_TTL_MS = 10 * 60_000;
 /** Older cache rows are deleted when a search writes a fresh one. */
 export const CATALOG_KEEP_MS = 24 * 60 * 60_000;
+/** How long a card's description (from SKILL.md) is reused. */
+export const DESCRIPTION_TTL_MS = 24 * 60 * 60_000;
+/** Cards described per request (one page of results). */
+export const MAX_DESCRIBE = 30;
 export const SEARCH_LIMIT = 30;
 export const MIN_QUERY_LENGTH = 2;
 export const MAX_QUERY_LENGTH = 100;
@@ -222,6 +226,24 @@ export const parseSkillMeta = (markdown: string): SkillMeta => {
   };
 };
 
+/**
+ * The SKILL.md description in a `/api/download` response: "" when it has
+ * no SKILL.md or no description (a known blank, cached like any other).
+ */
+export const descriptionFromDownload = (json: unknown): string => {
+  if (!(isRecord(json) && Array.isArray(json.files))) {
+    return "";
+  }
+  const skillMd = json.files.find(
+    (entry: unknown) =>
+      isRecord(entry) &&
+      typeof entry.contents === "string" &&
+      typeof entry.path === "string" &&
+      entry.path.replace(DOT_SLASH, "") === "SKILL.md"
+  ) as { contents: string } | undefined;
+  return skillMd ? parseSkillMeta(skillMd.contents).description : "";
+};
+
 /** SKILL.md without its front matter (what the detail sheet renders). */
 export const skillBody = (markdown: string): string =>
   markdown.replace(FRONT_MATTER, "").trim();
@@ -411,6 +433,13 @@ export const skillInstallFields = {
 };
 
 /** Cached skills.sh searches (public data, shared by every workspace). */
+/** A catalog skill's description, cached across workspaces. */
+export const skillDescriptionCacheFields = {
+  skillId: v.string(),
+  description: v.string(),
+  fetchedAt: v.number(),
+};
+
 export const skillCatalogCacheFields = {
   key: v.string(),
   skills: v.array(catalogSkillValidator),

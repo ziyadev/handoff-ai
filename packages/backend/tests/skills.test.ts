@@ -283,6 +283,52 @@ describe("skills.sh responses", () => {
     ).toThrow("too large");
   });
 
+  test("card descriptions come from a download's SKILL.md front matter", () => {
+    expect(
+      model.descriptionFromDownload({
+        files: [
+          { path: "./SKILL.md", contents: SKILL_MD },
+          { path: "README.md", contents: "x" },
+        ],
+      })
+    ).toBe("Create distinctive, production-grade frontend interfaces.");
+    expect(model.descriptionFromDownload({ files: [] })).toBe("");
+    expect(model.descriptionFromDownload({ nope: true })).toBe("");
+    expect(
+      model.descriptionFromDownload({
+        files: [{ path: "SKILL.md", contents: "# No front matter" }],
+      })
+    ).toBe("");
+  });
+
+  test("described cards are cached for a day, then fetched again", async () => {
+    await run(skills.storeDescriptions, {
+      described: [
+        { skillId: SKILL_ID, description: "Frontend." },
+        { skillId: "a/b/blank", description: "" },
+      ],
+    });
+    const now = Date.now();
+    const fresh = await run<{ description: string; skillId: string }[]>(
+      skills.cachedDescriptions,
+      { skillIds: [SKILL_ID, "a/b/blank", "a/b/unknown"], now }
+    );
+    expect(fresh).toEqual([
+      { skillId: SKILL_ID, description: "Frontend." },
+      { skillId: "a/b/blank", description: "" },
+    ]);
+    const later = await run<unknown[]>(skills.cachedDescriptions, {
+      skillIds: [SKILL_ID],
+      now: now + model.DESCRIPTION_TTL_MS + 1,
+    });
+    expect(later).toEqual([]);
+    // Storing again updates the row instead of adding one.
+    await run(skills.storeDescriptions, {
+      described: [{ skillId: SKILL_ID, description: "Frontend v2." }],
+    });
+    expect(db.rows("skillDescriptionCache")).toHaveLength(2);
+  });
+
   test("URLs: the configured base, encoded ids", () => {
     expect(model.skillsBaseUrl(undefined)).toBe("https://skills.sh");
     expect(model.skillsBaseUrl(" http://127.0.0.1:9/ ")).toBe(

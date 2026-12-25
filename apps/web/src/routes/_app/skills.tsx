@@ -33,6 +33,7 @@ import {
   MIN_SEARCH_LENGTH,
   skillErrorMessage,
   useSkillCatalog,
+  useSkillDescriptions,
 } from "#/lib/skills.ts";
 import { agentRolesQuery, orchestratorsQuery } from "#/lib/team.ts";
 
@@ -112,6 +113,7 @@ interface CatalogProps {
 
 const Catalog = ({ category, search, installedOn, onOpen }: CatalogProps) => {
   const { data, error, isPending, refetch } = useSkillCatalog(category, search);
+  const describe = useSkillDescriptions((data ?? []).map((skill) => skill.id));
   const retry = useCallback(() => refetch(), [refetch]);
   if (isPending) {
     return <SkillGridSkeleton />;
@@ -147,6 +149,7 @@ const Catalog = ({ category, search, installedOn, onOpen }: CatalogProps) => {
     <div className={GRID}>
       {data.map((skill) => (
         <SkillCard
+          description={describe(skill.id)}
           installedOn={installedOn(skill.id)}
           key={skill.id}
           onOpen={onOpen}
@@ -273,6 +276,7 @@ function SkillsPage() {
           <div className={GRID}>
             {installed.map((skill) => (
               <SkillCard
+                description={skill.description}
                 installedOn={skill.targets.length}
                 key={skill._id}
                 onOpen={openSkill}

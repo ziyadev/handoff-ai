@@ -16,8 +16,11 @@ import {
   CATALOG_TTL_MS,
   CATEGORY_MIN_INSTALLS,
   catalogSkillValidator,
+  DESCRIPTION_TTL_MS,
+  descriptionFromDownload,
   downloadUrl,
   isSkillId,
+  MAX_DESCRIBE,
   MAX_PACKAGES,
   MAX_QUERY_LENGTH,
   MAX_SKILLS_PER_TARGET,
@@ -193,6 +196,133 @@ export const browse = action({
       found.queries.map((text) => searchCatalog(ctx, text))
     );
     return mergeCatalog(lists, CATEGORY_MIN_INSTALLS).slice(0, SEARCH_LIMIT);
+  },
+});
+
+// ---- Card descriptions (SKILL.md front matter) -----------------------------------
+
+const describedValidator = v.object({
+  skillId: v.string(),
+  description: v.string(),
+});
+type Described = typeof describedValidator.type;
+
+/** Parallel downloads per describe call (each is a whole skill folder). */
+const DESCRIBE_CONCURRENCY = 6;
+
+export const cachedDescriptions = internalQuery({
+  args: { skillIds: v.array(v.string()), now: v.number() },
+  returns: v.array(describedValidator),
+  handler: async (ctx, { skillIds, now }) => {
+    const rows = await Promise.all(
+      skillIds.map((skillId) =>
+        ctx.db
+          .query("skillDescriptionCache")
+          .withIndex("by_skillId", (q) => q.eq("skillId", skillId))
+          .first()
+      )
+    );
+    return rows.flatMap((row) =>
+      row && now - row.fetchedAt < DESCRIPTION_TTL_MS
+        ? [{ skillId: row.skillId, description: row.description }]
+        : []
+    );
+  },
+});
+
+export const storeDescriptions = internalMutation({
+  args: { described: v.array(describedValidator) },
+  returns: v.null(),
+  handler: async (ctx, { described }) => {
+    const now = Date.now();
+    for (const item of described) {
+      // biome-ignore lint/performance/noAwaitInLoops: one page of cards.
+      const existing = await ctx.db
+        .query("skillDescriptionCache")
+        .withIndex("by_skillId", (q) => q.eq("skillId", item.skillId))
+        .first();
+      if (existing) {
+        await ctx.db.patch("skillDescriptionCache", existing._id, {
+          description: item.description,
+          fetchedAt: now,
+        });
+      } else {
+        await ctx.db.insert("skillDescriptionCache", {
+          ...item,
+          fetchedAt: now,
+        });
+      }
+    }
+    const stale = await ctx.db
+      .query("skillDescriptionCache")
+      .withIndex("by_fetchedAt", (q) =>
+        q.lt("fetchedAt", now - 2 * DESCRIPTION_TTL_MS)
+      )
+      .take(CACHE_SWEEP);
+    await Promise.all(
+      stale.map((row) => ctx.db.delete("skillDescriptionCache", row._id))
+    );
+    return null;
+  },
+});
+
+/** One skill's description, or null when skills.sh couldn't be asked. */
+const fetchDescription = async (skillId: string): Promise<string | null> => {
+  const response = await tryFetch(downloadUrl(baseUrl(), skillId));
+  if (!response) {
+    return null;
+  }
+  if (response.status === 404) {
+    return "";
+  }
+  if (!response.ok) {
+    return null;
+  }
+  try {
+    return descriptionFromDownload(await response.json());
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Descriptions for a page of catalog cards (search results have none):
+ * cached for a day, else read from each skill's SKILL.md. Skills that
+ * couldn't be fetched are left out (the card shows no description).
+ */
+export const describe = action({
+  args: { skillIds: v.array(v.string()) },
+  returns: v.array(describedValidator),
+  handler: async (ctx, { skillIds }): Promise<Described[]> => {
+    await requireViewer(ctx);
+    const wanted = [...new Set(skillIds.filter(isSkillId))].slice(
+      0,
+      MAX_DESCRIBE
+    );
+    const cached: Described[] = await ctx.runQuery(
+      internal.skills.cachedDescriptions,
+      { skillIds: wanted, now: Date.now() }
+    );
+    const known = new Set(cached.map((item) => item.skillId));
+    const missing = wanted.filter((id) => !known.has(id));
+    const fetched: Described[] = [];
+    for (let start = 0; start < missing.length; start += DESCRIBE_CONCURRENCY) {
+      const batch = missing.slice(start, start + DESCRIBE_CONCURRENCY);
+      // biome-ignore lint/performance/noAwaitInLoops: bounded parallel batches.
+      const results = await Promise.all(batch.map(fetchDescription));
+      for (const [index, skillId] of batch.entries()) {
+        const description = results[index];
+        if (typeof description === "string") {
+          fetched.push({ skillId, description });
+        }
+      }
+    }
+    if (fetched.length > 0) {
+      await ctx.runMutation(internal.skills.storeDescriptions, {
+        described: fetched,
+      });
+    }
+    return [...cached, ...fetched];
   },
 });
 

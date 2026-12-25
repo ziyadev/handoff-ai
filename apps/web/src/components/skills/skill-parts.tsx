@@ -45,14 +45,40 @@ export const SkillTile = ({
   </span>
 );
 
+const CardDescription = ({ text }: { text: string | undefined }) => {
+  if (text === undefined) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex min-h-[38px] flex-col gap-1.5 pt-0.5"
+      >
+        <Skeleton className="rounded-pill h-2.5 w-full" />
+        <Skeleton className="rounded-pill h-2.5 w-3/5" />
+      </span>
+    );
+  }
+  return (
+    <span className="text-fg-2 line-clamp-2 min-h-[38px] text-sm leading-[1.4]">
+      {text}
+    </span>
+  );
+};
+
 interface SkillCardProps {
+  /** From SKILL.md; undefined while it loads. */
+  description: string | undefined;
   /** Roles/orchestrators that have it (0 = not installed). */
   installedOn: number;
   onOpen: (skill: CatalogSkill) => void;
   skill: CatalogSkill;
 }
 
-export const SkillCard = ({ skill, installedOn, onOpen }: SkillCardProps) => {
+export const SkillCard = ({
+  skill,
+  description,
+  installedOn,
+  onOpen,
+}: SkillCardProps) => {
   const open = useCallback(() => onOpen(skill), [onOpen, skill]);
   return (
     <button
@@ -71,6 +97,7 @@ export const SkillCard = ({ skill, installedOn, onOpen }: SkillCardProps) => {
           </span>
         </span>
       </span>
+      <CardDescription text={description} />
       <span className="border-divider flex items-center gap-2.5 border-t pt-2.5">
         <InstallCount count={skill.installs} />
         {installedOn > 0 ? (
@@ -101,6 +128,8 @@ export const SkillGridSkeleton = () => (
             <Skeleton className="rounded-pill h-3 w-1/2" />
           </div>
         </div>
+        <Skeleton className="rounded-pill h-2.5 w-full" />
+        <Skeleton className="rounded-pill h-2.5 w-3/5" />
         <Skeleton className="rounded-pill h-3 w-16" />
       </div>
     ))}

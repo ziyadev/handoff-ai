@@ -27,6 +27,9 @@ list: a category is a few merged searches sorted by installs
 
 - `search` / `browse` actions proxy skills.sh, cached 10 minutes in
   `skillCatalogCache`. Offline is a `ConvexError` with code `offline`.
+- `describe` fills in card descriptions (search has none): each visible
+  skill's SKILL.md front matter via `/api/download`, 6 at a time, cached a day
+  in `skillDescriptionCache` (shared by all workspaces).
 - `preview` returns SKILL.md and the file list (the stored copy first).
 - `setTargets` (needs `agent:manage`) sets exactly which roles and
   orchestrators have a skill. The first install downloads the folder once per

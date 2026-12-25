@@ -114,6 +114,7 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "skills:search": SKILLS_UI,
   "skills:browse": SKILLS_UI,
   "skills:preview": SKILLS_UI,
+  "skills:describe": SKILLS_UI,
   "skills:setTargets": SKILLS_UI,
   "skills:uninstall": SKILLS_UI,
   "repositories:setSecret": SECRET,
