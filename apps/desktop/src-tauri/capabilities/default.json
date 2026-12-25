@@ -1,17 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local loading page only (tauri://localhost): its host commands (state, restart, logs), and moving the window by its top strip with its own minimize / maximize / close buttons (Windows and Linux have no native title bar). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json), moving, zooming or closing its window (desktop-window.json) and the update commands (app-updates.json).",
-  "windows": ["main"],
+  "description": "The splash window's local page only (tauri://localhost): its host commands (state, restart, logs), moving the frameless window and closing it (its Quit button quits Handoff). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json), moving, zooming or closing its window (desktop-window.json), the update commands (app-updates.json) and, in the onboarding window, finishing the onboarding (onboarding.json).",
+  "windows": ["splash"],
   "permissions": [
     "core:default",
     "allow-host-state",
     "allow-restart-host",
     "allow-open-logs",
     "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize",
-    "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize",
     "core:window:allow-close"
   ]
 }

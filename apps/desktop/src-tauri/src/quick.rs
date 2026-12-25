@@ -178,6 +178,11 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn show(app: &AppHandle) {
+    // The first-run onboarding comes first: the prompt needs the app set up.
+    if crate::startup::onboarding_pending(app) {
+        crate::focus_main(app);
+        return;
+    }
     let window = match quick_window(app) {
         Some(window) => window,
         None => {

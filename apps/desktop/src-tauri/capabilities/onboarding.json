@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "onboarding",
+  "description": "The first-run onboarding window (the web app's /onboarding route on 127.0.0.1:14000) may say it has painted (onboarding_window_ready), finish the onboarding (finish_onboarding: the main window replaces it), move its frameless window by its drag region, minimize or close it (closing quits Handoff: nothing is set up yet) and open the native folder picker (its first-folder step). Nothing else.",
+  "windows": ["onboarding"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": [
+    "allow-onboarding-window-ready",
+    "allow-finish-onboarding",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "dialog:allow-open"
+  ]
+}
