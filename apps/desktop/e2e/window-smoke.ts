@@ -324,27 +324,35 @@ const main = async () => {
   step("internal_toggle_maximize allowed");
 
   // The quick prompt window (src-tauri/src/quick.rs), preloaded hidden.
-  const main = String(await webdriver("GET", `/session/${session}/window`));
-  const quick = await waitFor("the quick prompt window", 60_000, async () => {
-    const handles = (await webdriver(
-      "GET",
-      `/session/${session}/window/handles`
-    )) as string[];
-    return handles.find((handle) => handle !== main);
+  const mainHandle = String(
+    await webdriver("GET", `/session/${session}/window`)
+  );
+  const quickHandle = await waitFor(
+    "the quick prompt window",
+    60_000,
+    async () => {
+      const handles = (await webdriver(
+        "GET",
+        `/session/${session}/window/handles`
+      )) as string[];
+      return handles.find((handle) => handle !== mainHandle);
+    }
+  );
+  await webdriver("POST", `/session/${session}/window`, {
+    handle: quickHandle,
   });
-  await webdriver("POST", `/session/${session}/window`, { handle: quick });
   const quickUrl = await currentUrl();
   if (!quickUrl.startsWith(`${APP_ORIGIN}/quick`)) {
     fail(`the quick window is on ${quickUrl}, not /quick`);
   }
   await waitFor("the quick prompt", 60_000, async () => {
-    const reply = await run(
+    const shown = await run(
       "return document.querySelector('[data-quick-prompt]') !== null || null;"
     );
-    return reply.value ? true : undefined;
+    return shown.value ? true : undefined;
   });
   step(`quick prompt window on ${quickUrl}`);
-  await webdriver("POST", `/session/${session}/window`, { handle: main });
+  await webdriver("POST", `/session/${session}/window`, { handle: mainHandle });
 
   // The caption close button (plugin:window|close) hides to the tray.
   const closed = await invoke("plugin:window|close");
@@ -356,7 +364,7 @@ const main = async () => {
     "GET",
     `/session/${session}/window/handles`
   )) as string[];
-  if (!left.includes(main)) {
+  if (!left.includes(mainHandle)) {
     fail("closing the window quit the app instead of hiding it to the tray");
   }
   step("close hides the window, the app keeps running");
