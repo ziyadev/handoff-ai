@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { submitMode } from "#/components/chat/composer/composer-logic.ts";
 import {
   ChatComposer,
   ComposerStrip,
@@ -272,6 +273,27 @@ interface ThreadComposerProps {
   threadId?: Id<"threads">;
 }
 
+/**
+ * The lead works on this task: the send button becomes Stop while nothing is
+ * typed, and Esc in the composer stops it (orchestratorStop.stopTurn).
+ */
+const useLeadStop = (threadId: Id<"threads"> | undefined, text: string) => {
+  const { data: working = false } = useQuery(
+    convexQuery(api.orchestratorStop.working, threadId ? { threadId } : "skip")
+  );
+  const stopTurn = useMutation(api.orchestratorStop.stopTurn);
+  const stop = useCallback(() => {
+    if (!threadId) {
+      return;
+    }
+    stopTurn({ threadId }).catch((error: unknown) =>
+      toast.error(threadErrorMessage(error, "Couldn't stop Handoff."))
+    );
+  }, [stopTurn, threadId]);
+  const button = submitMode({ hasText: text.trim().length > 0, working });
+  return { onStop: button === "stop" ? stop : undefined, stop, working };
+};
+
 /** What the ring says once the lead's history reaches its budget. */
 const HISTORY_NOTE =
   "Past this budget the oldest turns are left out of what the orchestrator sees. Its input also carries instructions, tools and the task state.";
@@ -341,6 +363,7 @@ export const ThreadComposer = ({
   const files = useAttachments();
   const postWithFiles = useMutation(api.threads.sendMessage);
   const leadUsage = useLeadContextUsage(threadId);
+  const leadStop = useLeadStop(threadId, text);
   const { threadId: threadParam } = useParams({ strict: false });
   const threadKey = threadParam ? keyFromParam(threadParam) : null;
   const usage = contextUsage ?? leadUsage;
@@ -550,7 +573,7 @@ export const ThreadComposer = ({
     [recallMessage, text]
   );
 
-  const onKeyDown = useCallback(
+  const mentionKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (!(open && active)) {
         if (event.key === "Escape" && onLeave) {
@@ -581,6 +604,19 @@ export const ThreadComposer = ({
       return false;
     },
     [active, onLeave, open, options.length, pick, stepRecall]
+  );
+
+  // Esc stops the lead while it works (no mention list open).
+  const onKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === "Escape" && !open && leadStop.working) {
+        event.preventDefault();
+        leadStop.stop();
+        return true;
+      }
+      return mentionKeyDown(event);
+    },
+    [leadStop, mentionKeyDown, open]
   );
 
   const closeMention = useCallback(() => setMention(null), []);
@@ -622,6 +658,7 @@ export const ThreadComposer = ({
       onChange={onChange}
       onFiles={threadId ? files.add : undefined}
       onKeyDown={onKeyDown}
+      onStop={leadStop.onStop}
       onSubmit={send}
       overlay={
         open ? (

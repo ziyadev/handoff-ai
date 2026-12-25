@@ -259,3 +259,21 @@ export const writeChatDraft = (key: string, text: string): void => {
     // Storage is off (private window): the draft just isn't kept.
   }
 };
+
+/** What the composer's round button does: send the message, or Stop Handoff. */
+export type SubmitMode = "send" | "stop";
+
+/**
+ * Stop while Handoff works on this chat and nothing is typed; with text the
+ * button sends it (a follow-up Handoff reads on its next turn).
+ */
+export const submitMode = (state: {
+  hasText: boolean;
+  working: boolean;
+}): SubmitMode => (state.working && !state.hasText ? "stop" : "send");
+
+/** Esc stops Handoff while it works, unless a composer menu takes the key. */
+export const escapeStops = (state: {
+  menuOpen: boolean;
+  working: boolean;
+}): boolean => state.working && !state.menuOpen;

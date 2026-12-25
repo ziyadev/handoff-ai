@@ -11,6 +11,7 @@ import {
   MessageAdd01Icon,
   MessageSquareDiffIcon,
   Notification01Icon,
+  StopCircleIcon,
   Undo03Icon,
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
@@ -95,6 +96,7 @@ const eventIcon: Record<EventKind, AppIcon> = {
   escalated: Notification01Icon,
   "plan-started": CheckListIcon,
   "plan-finished": CheckmarkCircle02Icon,
+  stopped: StopCircleIcon,
 };
 
 /**
@@ -138,6 +140,10 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
     return (
       <QuietLine at={event.at} icon={icon} text={planFinishedText(event)} />
     );
+  }
+  if (event.kind === "stopped") {
+    // A person pressed Stop: the reply above is as far as it got.
+    return <QuietLine at={event.at} icon={icon} text="Stopped" />;
   }
   const actor = event.actorId ? byId.get(event.actorId) : undefined;
   const name = actor?.name ?? "Handoff";

@@ -68,6 +68,11 @@ export interface ChatComposerProps {
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   /** Runs before the built-in paste (files); return true when it handled it. */
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => boolean;
+  /**
+   * Set while the agent works and nothing is typed: the send button becomes
+   * Stop (the caller also wires Esc).
+   */
+  onStop?: () => void;
   onSubmit: () => void;
   /** Floating layer anchored to the frame (mention list), rendered above it. */
   overlay?: ReactNode;
@@ -206,6 +211,7 @@ export const ChatComposer = ({
   onFiles,
   onKeyDown,
   onPaste,
+  onStop,
   onSubmit,
   overlay,
   placeholder,
@@ -303,6 +309,7 @@ export const ChatComposer = ({
             label={submitLabel}
             loading={sending}
             onClick={submit}
+            onStop={onStop}
           />
         </ComposerFooter>
       </ComposerFrame>

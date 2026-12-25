@@ -41,6 +41,7 @@ import type {
 } from "#/components/chat/composer/composer-logic.ts";
 import {
   chatDraftKey,
+  escapeStops,
   filterCommands,
   filterMentionables,
   isBigPaste,
@@ -54,6 +55,7 @@ import {
   SLASH_COMMANDS,
   slashAt,
   spliceText,
+  submitMode,
   TASK_PREFIX,
   withoutMention,
   writeChatDraft,
@@ -123,6 +125,61 @@ export interface ChatInputProps {
   text: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
+
+/** A field, or an open dialog or menu, that Esc belongs to. */
+const ESCAPE_OWNER =
+  "input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu'], [role='listbox']";
+
+/**
+ * Esc anywhere on the chat stops Handoff while it works, unless a field,
+ * dialog or menu takes it (the composer's own Esc is handled in keyDown).
+ */
+const useEscapeToStop = (working: boolean, stop: () => void) => {
+  useEffect(() => {
+    if (!working) {
+      return;
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(ESCAPE_OWNER)) {
+        return;
+      }
+      if (document.querySelector("[role='dialog'], [role='menu']")) {
+        return;
+      }
+      stop();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stop, working]);
+};
+
+/**
+ * Handoff is on a turn in this chat: the send button becomes Stop (while
+ * nothing is typed) and Esc stops it too.
+ */
+const useChatStop = (
+  chatId: Id<"threads"> | undefined,
+  chatWorking: boolean | undefined,
+  text: string
+) => {
+  const stopChat = useMutation(api.chats.stop);
+  const working = chatWorking === true;
+  const stop = useCallback(() => {
+    if (!chatId) {
+      return;
+    }
+    stopChat({ chatId }).catch((error: unknown) =>
+      toast.error(threadErrorMessage(error, "Couldn't stop Handoff."))
+    );
+  }, [chatId, stopChat]);
+  useEscapeToStop(working, stop);
+  const button = submitMode({ hasText: text.trim().length > 0, working });
+  return { onStop: button === "stop" ? stop : undefined, stop, working };
+};
 
 const NO_REPOSITORIES: readonly Repository[] = [];
 const PLACEHOLDER_MS = 4000;
@@ -403,6 +460,8 @@ export const ChatInput = ({
   );
   const folder = useFolderActions(onRepositoryChange);
 
+  const { onStop, stop, working } = useChatStop(chatId, chat?.working, text);
+
   const canSubmit =
     text.trim().length > 0 && !(attachments.uploading || attachments.failed);
 
@@ -682,9 +741,18 @@ export const ChatInput = ({
   );
 
   const keyDown = useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) =>
-      menuKey(event) || stepRecall(event),
-    [menuKey, stepRecall]
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (menuKey(event) || stepRecall(event)) {
+        return true;
+      }
+      if (event.key === "Escape" && escapeStops({ menuOpen, working })) {
+        event.preventDefault();
+        stop();
+        return true;
+      }
+      return false;
+    },
+    [menuKey, menuOpen, stepRecall, stop, working]
   );
 
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -778,6 +846,7 @@ export const ChatInput = ({
       onFiles={attachments.add}
       onKeyDown={keyDown}
       onPaste={paste}
+      onStop={onStop}
       onSubmit={onSubmit}
       overlay={
         menuOpen ? (

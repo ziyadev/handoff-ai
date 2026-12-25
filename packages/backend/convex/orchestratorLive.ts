@@ -386,6 +386,58 @@ const realTimers: Timers = {
   clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
 };
 
+/** The abort reason of a turn a person stopped. */
+export const TURN_STOPPED_MESSAGE = "orchestrator turn stopped";
+/** How often a running lead turn checks whether a person pressed Stop. */
+export const STOP_POLL_MS = 400;
+
+/**
+ * Polls `check` every STOP_POLL_MS until it says stop (then `onStop` runs
+ * once) or `dispose`. A failed check is ignored (the next one retries).
+ */
+export const watchForStop = (options: {
+  check: () => Promise<boolean>;
+  everyMs?: number;
+  onStop: () => void;
+  timers?: Timers;
+}) => {
+  const timers = options.timers ?? realTimers;
+  const every = options.everyMs ?? STOP_POLL_MS;
+  let done = false;
+  let timer: unknown;
+  const tick = async () => {
+    if (done) {
+      return;
+    }
+    let stop = false;
+    try {
+      stop = await options.check();
+    } catch {
+      stop = false;
+    }
+    if (done) {
+      return;
+    }
+    if (stop) {
+      done = true;
+      options.onStop();
+      return;
+    }
+    timer = timers.set(() => {
+      tick().catch(() => undefined);
+    }, every);
+  };
+  timer = timers.set(() => {
+    tick().catch(() => undefined);
+  }, every);
+  return {
+    dispose: () => {
+      done = true;
+      timers.clear(timer);
+    },
+  };
+};
+
 /**
  * A turn's clocks: aborts `signal` when one model step runs past
  * MODEL_STEP_TIMEOUT_MS or the turn past TURN_BUDGET_MS (`timedOut` says
@@ -408,6 +460,7 @@ export const createTurnClock = (options: {
       controller.abort(new Error(`orchestrator ${reason} timeout`));
     }
   };
+  let stopped = false;
   const turnTimer = timers.set(
     () => abort("turn"),
     options.turnMs ?? TURN_BUDGET_MS
@@ -417,7 +470,7 @@ export const createTurnClock = (options: {
   const step = () => {
     timers.clear(stepTimer);
     timers.clear(idleTimer);
-    if (timedOut) {
+    if (timedOut || stopped) {
       return;
     }
     stepTimer = timers.set(
@@ -431,6 +484,15 @@ export const createTurnClock = (options: {
     signal: controller.signal,
     step,
     timedOut: () => timedOut,
+    /** A person pressed Stop: aborts the model call (not a timeout). */
+    stop: () => {
+      if (timedOut || stopped) {
+        return;
+      }
+      stopped = true;
+      controller.abort(new Error(TURN_STOPPED_MESSAGE));
+    },
+    stopped: () => stopped,
     dispose: () => {
       timers.clear(turnTimer);
       timers.clear(stepTimer);
@@ -632,6 +694,8 @@ export const createDraftReporter = (options: {
   // What the row holds as far as we know; null = unknown (after a seal).
   let written: string | null = "";
   let sealed = false;
+  // The last draft set (shown or about to be): a stopped turn keeps it.
+  let latest = "";
   let lastAt = Number.NEGATIVE_INFINITY;
   let draining = false;
   let chain: Promise<void> = Promise.resolve();
@@ -665,6 +729,7 @@ export const createDraftReporter = (options: {
         return;
       }
       pending = clipDraft(draft, options.max ?? DRAFT_MAX);
+      latest = pending;
       if (!draining) {
         draining = true;
         chain = drain();
@@ -683,6 +748,8 @@ export const createDraftReporter = (options: {
       sealed = false;
     },
     isSealed: () => sealed,
+    /** The last draft set ("" when none, or cleared). */
+    latest: () => latest,
   };
 };
 

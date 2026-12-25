@@ -43,6 +43,7 @@ import {
   LIVE_THINKING_LABEL,
   QUIET_TOOLS,
   turnShowsAtStart,
+  watchForStop,
 } from "./orchestratorLive";
 import type { McpBridgeOptions, TurnTools } from "./orchestratorMcp";
 import { buildMcpTools } from "./orchestratorMcp";
@@ -943,6 +944,93 @@ const turnPrompt = async (
 };
 
 /**
+ * Stop (orchestratorStop.ts): a lead turn, the one people talk to, polls
+ * whether a person pressed Stop and aborts its clock when they did.
+ */
+const watchTurnStop = (
+  ctx: ActionCtx,
+  args: {
+    clock: ReturnType<typeof createTurnClock>;
+    specialistKey: string | undefined;
+    threadId: Id<"threads">;
+    turnSeq: number | undefined;
+  }
+) => {
+  const { clock, threadId, turnSeq } = args;
+  if (turnSeq === undefined || args.specialistKey) {
+    return null;
+  }
+  return watchForStop({
+    check: () =>
+      ctx.runQuery(internal.orchestratorStop.stopRequested, {
+        threadId,
+        turnSeq,
+      }),
+    onStop: () => clock.stop(),
+  });
+};
+
+/** The model loop threw: why, logged, as a failed turn's result. */
+const loopFailed = (
+  error: unknown,
+  args: {
+    clock: ReturnType<typeof createTurnClock>;
+    label: string;
+    modelFailed: boolean;
+    scope: ToolScope;
+  }
+): TurnResult => {
+  const { clock, label, scope } = args;
+  const message = error instanceof Error ? error.message : String(error);
+  const timedOut = clock.timedOut();
+  const kind = turnFailureKind(error, {
+    timedOut,
+    inTool: (scope.turn.toolsRunning ?? 0) > 0,
+    fromModel: args.modelFailed,
+  });
+  // Raw provider detail goes to the logs only; the thread gets one
+  // sentence when the turn is retried or escalated (orchestratorWake.ts).
+  console.error(
+    `orchestrator turn${label} failed (${kind}${timedOut ? `, ${timedOut} timeout` : ""}): ${message}`
+  );
+  return failedResult(kind, scope.turn);
+};
+
+/**
+ * A turn a person stopped: the reply it was writing (when it posted none
+ * yet) is posted as far as it got, then a "stopped" line. Its events count
+ * as handled, so nothing retries it.
+ */
+const endStopped = async (
+  ctx: ActionCtx,
+  scope: ToolScope,
+  args: {
+    agentKey: string;
+    chat: boolean;
+    drafts: ReturnType<typeof createDraftReporter>;
+    label: string;
+  }
+): Promise<TurnResult> => {
+  const partial =
+    scope.turn.posted === 0 && !scope.turn.reportId
+      ? args.drafts.latest().trim()
+      : "";
+  await args.drafts.seal();
+  console.info(
+    `orchestrator turn${args.label}: stopped by a person (${partial.length} chars kept)`
+  );
+  await ctx.runMutation(internal.orchestratorStop.recordStopped, {
+    threadId: scope.threadId,
+    agentKey: args.agentKey,
+    ...(partial
+      ? { partial: clampSummary(partial, messageMaxFor(args.chat)) }
+      : {}),
+  });
+  const actedTools = actedToolsOf(scope.turn);
+  return { outcome: "done", acted: actedTools.length > 0, actedTools };
+};
+
+/**
  * Runs one orchestrator turn on `events`: the lead's, or the specialist
  * agent `agentKey`'s (own agent thread, charter, roles, budget, and the
  * `report` tool). Returns how it went (TurnResult); a failure anywhere is a
@@ -958,12 +1046,21 @@ export const runOrchestratorTurn = async (
     setup: Promise<TurnSetup | null>;
     /** Already loading (`loadTurnTools`). */
     granted: Promise<TurnTools>;
+    /** The turn's number: a lead turn watches for Stop (orchestratorStop.ts). */
+    turnSeq?: number;
   }
 ): Promise<TurnResult> => {
-  const { agentKey, granted, setup } = options;
+  const { agentKey, granted, setup, turnSeq } = options;
   const turn = newTurnState();
   try {
-    return await runTurn(ctx, { threadId, events, granted, setup, turn });
+    return await runTurn(ctx, {
+      threadId,
+      events,
+      granted,
+      setup,
+      turn,
+      turnSeq,
+    });
   } catch (error) {
     console.error(
       `orchestrator turn${agentKey ? ` (@${agentKey})` : ""} failed outside the model: ${error instanceof Error ? error.message : String(error)}`
@@ -980,9 +1077,10 @@ const runTurn = async (
     setup: Promise<TurnSetup | null>;
     threadId: Id<"threads">;
     turn: ToolScope["turn"];
+    turnSeq: number | undefined;
   }
 ): Promise<TurnResult> => {
-  const { threadId, events } = args;
+  const { threadId, events, turnSeq } = args;
   const setup = await args.setup;
   if (!setup || setup.orchestratorPaused) {
     return DONE;
@@ -1058,6 +1156,12 @@ const runTurn = async (
     onIdle: () => {
       showStep("thinking", LIVE_IDLE_LABEL);
     },
+  });
+  const stopWatch = watchTurnStop(ctx, {
+    clock,
+    specialistKey: setup.specialistKey,
+    threadId,
+    turnSeq,
   });
   const scope: ToolScope = {
     threadId,
@@ -1252,20 +1356,13 @@ const runTurn = async (
       `orchestrator turn${label}: ${steps.length} steps, tools [${scope.turn.toolCalls.join(", ")}], ${scope.turn.waited ? `waiting: ${scope.turn.waitReason ?? ""}` : "no wait"}, $${costUsd.toFixed(4)}, ${formatTurnUsage(turnUsage(steps))}, history ${history.historyMessages} msgs / ${history.historyChars} chars (trimmed ${history.trimmedChars})`
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const timedOut = clock.timedOut();
-    const kind = turnFailureKind(error, {
-      timedOut,
-      inTool: (scope.turn.toolsRunning ?? 0) > 0,
-      fromModel: modelFailed,
-    });
-    // Raw provider detail goes to the logs only; the thread gets one
-    // sentence when the turn is retried or escalated (orchestratorWake.ts).
-    console.error(
-      `orchestrator turn${label} failed (${kind}${timedOut ? `, ${timedOut} timeout` : ""}): ${message}`
-    );
-    outcome = failedResult(kind, scope.turn);
+    // A person pressed Stop: not a failure. Keep what was written.
+    finished = clock.stopped();
+    outcome = finished
+      ? await endStopped(ctx, scope, { agentKey, chat, drafts, label })
+      : loopFailed(error, { clock, label, modelFailed, scope });
   } finally {
+    stopWatch?.dispose();
     clock.dispose();
     await drafts.seal();
     // [token cost] usage stats; a failed turn still pays for its steps.

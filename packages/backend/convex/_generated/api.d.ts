@@ -137,6 +137,7 @@ import type * as orchestratorReviewTools from "../orchestratorReviewTools.js";
 import type * as orchestratorRuntime from "../orchestratorRuntime.js";
 import type * as orchestratorSetup from "../orchestratorSetup.js";
 import type * as orchestratorStats from "../orchestratorStats.js";
+import type * as orchestratorStop from "../orchestratorStop.js";
 import type * as orchestratorTasks from "../orchestratorTasks.js";
 import type * as orchestratorThreads from "../orchestratorThreads.js";
 import type * as orchestratorTools from "../orchestratorTools.js";
@@ -365,6 +366,7 @@ declare const fullApi: ApiFromModules<{
   orchestratorRuntime: typeof orchestratorRuntime;
   orchestratorSetup: typeof orchestratorSetup;
   orchestratorStats: typeof orchestratorStats;
+  orchestratorStop: typeof orchestratorStop;
   orchestratorTasks: typeof orchestratorTasks;
   orchestratorThreads: typeof orchestratorThreads;
   orchestratorTools: typeof orchestratorTools;

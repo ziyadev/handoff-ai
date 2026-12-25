@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   BIG_PASTE_CHARS,
   chatDraftKey,
+  escapeStops,
   filterCommands,
   filterMentionables,
   isBigPaste,
@@ -12,6 +13,7 @@ import {
   SLASH_COMMANDS,
   slashAt,
   spliceText,
+  submitMode,
   withoutMention,
 } from "../src/components/chat/composer/composer-logic.ts";
 
@@ -102,4 +104,18 @@ test("the tray lists each mentioned agent once and removing one drops its token"
   expect(mentionedIn(text, roles).map((role) => role.id)).toEqual(["2", "1"]);
   expect(withoutMention("@writer fix it", "writer")).toBe("fix it");
   expect(withoutMention("ask @tester now", "tester")).toBe("ask now");
+});
+
+test("the send button becomes Stop while Handoff works and nothing is typed", () => {
+  expect(submitMode({ hasText: false, working: false })).toBe("send");
+  expect(submitMode({ hasText: true, working: false })).toBe("send");
+  expect(submitMode({ hasText: false, working: true })).toBe("stop");
+  // Typed text still goes out: Handoff reads it on its next turn.
+  expect(submitMode({ hasText: true, working: true })).toBe("send");
+});
+
+test("Esc stops Handoff unless a composer menu takes it", () => {
+  expect(escapeStops({ menuOpen: false, working: true })).toBe(true);
+  expect(escapeStops({ menuOpen: true, working: true })).toBe(false);
+  expect(escapeStops({ menuOpen: false, working: false })).toBe(false);
 });

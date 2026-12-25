@@ -51,6 +51,9 @@ import {
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
+  STOP_ASK,
+  STOP_STORY_END,
+  STOP_STORY_START,
   startFakeLlm,
 } from "./fake-llm.ts";
 
@@ -568,6 +571,47 @@ try {
   }
   await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
   await shot("11-tasks-page");
+
+  step("Home chat: Stop ends a reply halfway, the next message works");
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByLabel("Message Handoff").fill(STOP_ASK);
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  // The reply streams in; meanwhile the send button is Stop.
+  await page
+    .getByText(STOP_STORY_START)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const stopButton = page.getByRole("button", { name: "Stop", exact: true });
+  await stopButton.waitFor({ timeout: 30_000 });
+  await stopButton.hover();
+  await shot("12a-chat-stop-button");
+  const stoppedAt = Date.now();
+  await stopButton.click();
+  await page.getByText("Stopped", { exact: true }).first().waitFor({
+    timeout: 30_000,
+  });
+  const stopMs = Date.now() - stoppedAt;
+  step(`stopped in ${stopMs} ms`);
+  await stopButton.waitFor({ state: "detached", timeout: 30_000 });
+  // What it had written stays; the rest never came.
+  await page.getByText(STOP_STORY_START).first().waitFor({ timeout: 10_000 });
+  if ((await page.getByText(STOP_STORY_END).count()) > 0) {
+    throw new Error("the stopped reply ran to its end");
+  }
+  if ((await page.getByLabel("Handoff is thinking").count()) > 0) {
+    throw new Error("Handoff still shows thinking after Stop");
+  }
+  await shot("12b-chat-stopped");
+  await page.getByLabel("Message Handoff").fill("hi");
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("12c-chat-after-stop");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

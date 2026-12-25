@@ -6,6 +6,11 @@ import { mutation, query } from "./_generated/server";
 import { scheduleChatTitle } from "./chatTitles";
 import { memberPermissions } from "./handoffTools/actor";
 import { isCatalogModel } from "./orchestratorModels";
+import {
+  isWorking,
+  stopResultValidator,
+  stopThreadTurn,
+} from "./orchestratorStop";
 import { hasCapability } from "./permissions";
 import { findLead } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
@@ -239,6 +244,8 @@ export const get = query({
       modelId: v.union(v.string(), v.null()),
       /** True when the chat picked `modelId` (setModel), not the lead's setting. */
       modelPinned: v.boolean(),
+      /** Handoff is on a turn in this chat, or about to start one (Stop shows). */
+      working: v.boolean(),
     })
   ),
   handler: async (ctx, { chatId }) => {
@@ -264,6 +271,7 @@ export const get = query({
         ? leadAgent.modelId
         : (lead?.modelId ?? leadAgent?.modelId ?? null),
       modelPinned: leadAgent?.modelPinned === true,
+      working: isWorking(chat),
       title: chat.title,
       updatedAt: chat.updatedAt,
       ...(chat.repositoryId ? { repositoryId: chat.repositoryId } : {}),
@@ -377,6 +385,21 @@ export const setModel = mutation({
       reasoningEffort: undefined,
     });
     return null;
+  },
+});
+
+/**
+ * Stop: the lead's turn in this chat ends now (its reply so far is kept,
+ * then a "stopped" line); a message not picked up yet is dropped. Tasks the
+ * chat started keep running.
+ */
+export const stop = mutation({
+  args: { chatId: v.id("threads") },
+  returns: stopResultValidator,
+  handler: async (ctx, { chatId }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    return await stopThreadTurn(ctx, chat);
   },
 });
 

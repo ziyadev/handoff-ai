@@ -292,7 +292,8 @@ export type EventKind =
   | "recalled"
   | "escalated"
   | "plan-started"
-  | "plan-finished";
+  | "plan-finished"
+  | "stopped";
 
 export interface EventActivity extends ActivityBase {
   actorId?: string;
