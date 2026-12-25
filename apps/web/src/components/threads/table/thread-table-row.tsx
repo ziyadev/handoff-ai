@@ -168,6 +168,10 @@ const ThreadCell = ({
       >
         {thread.title}
       </span>
+      {isFolderless(thread) ? (
+        // The Repo column shows it on wide tables.
+        <ResearchTag className="shrink-0 max-sm:hidden @6xl:hidden" />
+      ) : null}
       {thread.scheduledStartAt === undefined ? null : (
         <span className="hidden shrink-0 @3xl:inline-flex">
           <ScheduledStartBadge at={thread.scheduledStartAt} />
