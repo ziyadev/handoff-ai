@@ -14,6 +14,7 @@ import type { ComponentType } from "react";
 import { toast } from "sonner";
 import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 /** Settings sub-pages (DESIGN.md 10.2). */
 export type SettingsPath =
@@ -66,7 +67,13 @@ export interface NavItem {
 export const primaryNav: NavItem[] = [
   { label: "Home", icon: Home03Icon, to: "/dashboard", goKey: "d" },
   { label: "Inbox", icon: InboxIcon, to: "/inbox", goKey: "i" },
-  { label: "Threads", icon: MessageMultiple01Icon, to: "/threads", goKey: "t" },
+  {
+    // Desktop app: Home is the chat with the orchestrator; threads are tasks.
+    label: IS_DESKTOP ? "Tasks" : "Threads",
+    icon: MessageMultiple01Icon,
+    to: "/threads",
+    goKey: "t",
+  },
 ];
 
 /** Behind "More": what the agents do on their own, for when you go looking. */
@@ -114,20 +121,74 @@ export const settingsNav: NavItem = {
   goKey: "s",
 };
 
+/** A labelled, collapsible group of sidebar rows (desktop app). */
+export interface NavSection {
+  /** Key of its open/closed state, remembered between launches. */
+  id: string;
+  items: NavItem[];
+  label: string;
+}
+
+const navByPath = (to: AppPath): NavItem => {
+  const item = [...workspaceNav, ...shortcutNav].find(
+    (entry) => entry.to === to
+  );
+  if (!item) {
+    throw new Error(`No nav item for ${to}`);
+  }
+  return item;
+};
+
+/**
+ * Pages the desktop app has no use for: signals come from vendors' webhooks,
+ * and nothing on the internet can reach a computer's localhost.
+ */
+const DESKTOP_HIDDEN_NAV: ReadonlySet<AppPath> = new Set(["/signals"]);
+
+/**
+ * The desktop app's sidebar shows every destination as a row, grouped like a
+ * native app's sidebar (no "More" popover): what the agents are doing, then
+ * what they work with.
+ */
+export const desktopNavSections: NavSection[] = [
+  {
+    id: "agents",
+    label: "Agents",
+    items: [
+      navByPath("/settings/orchestrators"),
+      navByPath("/settings/agent-roles"),
+      navByPath("/sessions"),
+    ],
+  },
+  {
+    id: "workspace",
+    label: "Workspace",
+    items: [navByPath("/routines"), navByPath(CONNECTIONS_PATH)],
+  },
+];
+
+/**
+ * Desktop app rows: the selected row is a flat tint, like a native sidebar,
+ * not a raised white card.
+ */
+export const DESKTOP_ROW_CLASS = IS_DESKTOP
+  ? "data-[active=true]:bg-sidebar-accent data-[active=true]:shadow-none"
+  : undefined;
+
 /** Every `G`-chord target, used by the shortcut hook and the hint toast. */
 export const goTargets: NavItem[] = [
   ...primaryNav,
   ...workspaceNav,
   ...shortcutNav,
   settingsNav,
-];
+].filter((item) => !(IS_DESKTOP && DESKTOP_HIDDEN_NAV.has(item.to)));
 
 /** Page titles for breadcrumbs, keyed by path. */
 export const pageTitle: Record<AppPath, string> = {
   "/dashboard": "Home",
   "/inbox": "Inbox",
   "/my-threads": "My threads",
-  "/threads": "Threads",
+  "/threads": IS_DESKTOP ? "Tasks" : "Threads",
   "/signals": "Signals",
   "/routines": "Routines",
   "/sessions": "Sessions",

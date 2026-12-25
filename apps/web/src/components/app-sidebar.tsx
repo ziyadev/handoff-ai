@@ -1,4 +1,5 @@
 import {
+  ArrowRight01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Search01Icon,
@@ -6,10 +7,18 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { NavIcon, NavItem } from "#/components/nav-items.ts";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { NavIcon, NavItem, NavSection } from "#/components/nav-items.ts";
 import {
   CONNECTIONS_PATH,
+  DESKTOP_ROW_CLASS,
+  desktopNavSections,
   isAppIcon,
   primaryNav,
   settingsNav,
@@ -17,7 +26,9 @@ import {
 } from "#/components/nav-items.ts";
 import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
 import { RecentThreads } from "#/components/sidebar/recent-threads.tsx";
+import { SidebarChats } from "#/components/sidebar/sidebar-chats.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
@@ -30,6 +41,7 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -44,7 +56,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
-import { titleBarProps } from "#/lib/desktop.ts";
+import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
@@ -147,6 +159,8 @@ const RailDot = ({ badge }: { badge?: Badge }) => {
 };
 
 const shortcutTooltip = (item: NavItem, badge?: Badge) => ({
+  // Desktop app: the shortcut shows on hover even with the sidebar open.
+  ...(IS_DESKTOP ? { hidden: false } : {}),
   children: (
     <span className="flex flex-col gap-0.5">
       <span className="flex items-center gap-1.5">
@@ -174,6 +188,17 @@ const NavGlyph = ({ icon }: { icon: NavIcon }) => {
 const isAt = (pathname: string, to: string) =>
   pathname === to || pathname.startsWith(`${to}/`);
 
+/** A record's page lights up the row of the list it belongs to. */
+const RECORD_PAGES: Partial<Record<NavItem["to"], string>> = {
+  "/settings/orchestrators": "/orchestrators",
+  "/settings/agent-roles": "/agents",
+};
+
+const isRowAt = (pathname: string, to: NavItem["to"]) => {
+  const record = RECORD_PAGES[to];
+  return isAt(pathname, to) || (record !== undefined && isAt(pathname, record));
+};
+
 const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   const { pathname } = useLocation();
   const { state } = useSidebar();
@@ -190,7 +215,8 @@ const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
-        isActive={isAt(pathname, item.to) && !isListedBelow}
+        className={DESKTOP_ROW_CLASS}
+        isActive={isRowAt(pathname, item.to) && !isListedBelow}
         tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>
@@ -269,11 +295,18 @@ const MoreEntry = ({ badges }: { badges: Badges }) => {
   );
 };
 
+/** Settings pages with a row of their own light that row, not Settings. */
+const OWN_ROW_SETTINGS: ReadonlySet<string> = new Set(
+  IS_DESKTOP
+    ? desktopNavSections.flatMap((section) =>
+        section.items.map((item) => item.to)
+      )
+    : ["/settings/orchestrators"]
+);
+
 const SettingsEntry = ({ badge }: { badge?: Badge }) => {
   const { pathname } = useLocation();
-  // Orchestrators is a settings page that lives under More.
-  const active =
-    isAt(pathname, "/settings") && pathname !== "/settings/orchestrators";
+  const active = isAt(pathname, "/settings") && !OWN_ROW_SETTINGS.has(pathname);
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -290,6 +323,162 @@ const SettingsEntry = ({ badge }: { badge?: Badge }) => {
       </SidebarMenuButton>
       <RailDot badge={badge} />
     </SidebarMenuItem>
+  );
+};
+
+const CLOSED_SECTIONS_KEY = "handoff:sidebar-closed-sections";
+const sectionListeners = new Set<() => void>();
+
+const readClosedSections = () => {
+  try {
+    return localStorage.getItem(CLOSED_SECTIONS_KEY) ?? "[]";
+  } catch {
+    return "[]";
+  }
+};
+
+const subscribeSections = (listener: () => void) => {
+  sectionListeners.add(listener);
+  return () => {
+    sectionListeners.delete(listener);
+  };
+};
+
+const parseClosed = (raw: string): string[] => {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value)
+      ? value.filter((id): id is string => typeof id === "string")
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Which sidebar groups are folded, remembered on this computer. */
+const useClosedSections = () => {
+  const raw = useSyncExternalStore(
+    subscribeSections,
+    readClosedSections,
+    () => "[]"
+  );
+  const closed = useMemo(() => new Set(parseClosed(raw)), [raw]);
+  const toggle = useCallback((id: string) => {
+    const next = new Set(parseClosed(readClosedSections()));
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    try {
+      localStorage.setItem(CLOSED_SECTIONS_KEY, JSON.stringify([...next]));
+    } catch {
+      // Private storage: the group still folds until the next launch.
+    }
+    for (const listener of sectionListeners) {
+      listener();
+    }
+  }, []);
+  return { closed, toggle };
+};
+
+const SectionGroup = ({
+  badges,
+  closed,
+  onToggle,
+  section,
+}: {
+  badges: Badges;
+  closed: boolean;
+  onToggle: (id: string) => void;
+  section: NavSection;
+}) => {
+  const { isMobile, state } = useSidebar();
+  // The rail has no labels to unfold a group with: every row shows.
+  const open = !closed || (state === "collapsed" && !isMobile);
+  const toggle = useCallback(() => onToggle(section.id), [onToggle, section]);
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel asChild>
+        <button
+          aria-expanded={open}
+          className="hover:text-fg-2 group/section w-full gap-1 text-left"
+          onClick={toggle}
+          type="button"
+        >
+          {section.label}
+          <Icon
+            className={cn(
+              "text-fg-4 size-3! opacity-0 transition-[transform,opacity] group-hover/section:opacity-100 group-focus-visible/section:opacity-100",
+              open && "rotate-90",
+              !open && "opacity-100"
+            )}
+            icon={ArrowRight01Icon}
+          />
+        </button>
+      </SidebarGroupLabel>
+      <Collapse open={open}>
+        <SidebarMenu>
+          {section.items.map((item) => (
+            <NavEntry badge={badges[item.to]} item={item} key={item.to} />
+          ))}
+        </SidebarMenu>
+      </Collapse>
+    </SidebarGroup>
+  );
+};
+
+/** Desktop app: every destination is a row, in labelled groups. */
+const DesktopSections = ({ badges }: { badges: Badges }) => {
+  const { closed, toggle } = useClosedSections();
+  return (
+    <>
+      {desktopNavSections.map((section) => (
+        <SectionGroup
+          badges={badges}
+          closed={closed.has(section.id)}
+          key={section.id}
+          onToggle={toggle}
+          section={section}
+        />
+      ))}
+    </>
+  );
+};
+
+/** Settings as a gear next to the profile, like a native app's footer. */
+const SettingsGear = ({ badge }: { badge?: Badge }) => {
+  const { pathname } = useLocation();
+  const { isMobile } = useSidebar();
+  const active = isAt(pathname, "/settings") && !OWN_ROW_SETTINGS.has(pathname);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          aria-current={active ? "page" : undefined}
+          asChild
+          className={cn(
+            "relative shrink-0 group-data-[collapsible=icon]:size-7.5",
+            active && "bg-sidebar-accent text-sidebar-accent-foreground"
+          )}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <Link
+            aria-label="Settings"
+            to={badge ? CONNECTIONS_PATH : "/settings"}
+          >
+            <Icon icon={Settings01Icon} />
+            {badge ? (
+              <span className="bg-red pointer-events-none absolute top-1 right-1 size-1.5 rounded-full" />
+            ) : null}
+          </Link>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side={isMobile ? "top" : "right"}>
+        {shortcutTooltip(settingsNav, badge).children}
+      </TooltipContent>
+    </Tooltip>
   );
 };
 
@@ -362,20 +551,31 @@ export const AppSidebar = ({
             {primaryNav.map((item) => (
               <NavEntry badge={badges[item.to]} item={item} key={item.to} />
             ))}
-            <MoreEntry badges={badges} />
+            {IS_DESKTOP ? null : <MoreEntry badges={badges} />}
           </SidebarMenu>
         </SidebarGroup>
+        {IS_DESKTOP ? <SidebarChats /> : null}
+        {IS_DESKTOP ? <DesktopSections badges={badges} /> : null}
         <RecentThreads />
       </SidebarContent>
 
-      <SidebarFooter className="border-sidebar-border gap-0 border-t px-2 pt-1.5 pb-2">
-        <SidebarMenu>
-          <SettingsEntry badge={badges["/settings"]} />
-        </SidebarMenu>
-        <div className="mt-1">
-          <UserMenu onSignOut={onSignOut} user={user} />
-        </div>
-      </SidebarFooter>
+      {IS_DESKTOP ? (
+        <SidebarFooter className="flex-row items-center gap-0.5 px-2 pt-1 pb-2 group-data-[collapsible=icon]:flex-col">
+          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
+            <UserMenu compact onSignOut={onSignOut} user={user} />
+          </div>
+          <SettingsGear badge={badges["/settings"]} />
+        </SidebarFooter>
+      ) : (
+        <SidebarFooter className="border-sidebar-border gap-0 border-t px-2 pt-1.5 pb-2">
+          <SidebarMenu>
+            <SettingsEntry badge={badges["/settings"]} />
+          </SidebarMenu>
+          <div className="mt-1">
+            <UserMenu onSignOut={onSignOut} user={user} />
+          </div>
+        </SidebarFooter>
+      )}
     </Sidebar>
   );
 };
