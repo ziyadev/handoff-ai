@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-prompt",
+  "description": "The quick prompt window (the web app's /quick route on 127.0.0.1:14000) may hide itself, hand what the user picked to the main window (an in-app path, a palette command or a new chat) and set its zoom level like the main window. Nothing else.",
+  "windows": ["quick"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": [
+    "allow-quick-prompt-hide",
+    "allow-quick-prompt-dispatch",
+    "core:webview:allow-set-webview-zoom"
+  ]
+}

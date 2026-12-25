@@ -32,6 +32,7 @@ import {
   pageTitle,
   primaryNav,
 } from "#/components/nav-items.ts";
+import { QuickActionBridge } from "#/components/quick-prompt/quick-action-bridge.tsx";
 import { RouteProgress } from "#/components/route-progress.tsx";
 import {
   RecentThreadsProvider,
@@ -598,6 +599,12 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
               onOpenPalette={openPalette}
               onOpenShortcuts={openShortcuts}
             />
+            {IS_DESKTOP ? (
+              <QuickActionBridge
+                onNewThread={newThread}
+                onOpenShortcuts={openShortcuts}
+              />
+            ) : null}
             <AppSidebar
               onNewThread={newThread}
               onOpenPalette={openPalette}

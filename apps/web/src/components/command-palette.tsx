@@ -453,7 +453,11 @@ export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
 /** Trailing hint for an entry: kbd chips or a mono key. */
 export const PaletteItemHint = ({ item }: { item: PaletteItem }) => {
   if (item.meta) {
-    return <CommandShortcut className="font-mono">{item.meta}</CommandShortcut>;
+    return (
+      <CommandShortcut className="shrink-0 font-mono whitespace-nowrap">
+        {item.meta}
+      </CommandShortcut>
+    );
   }
   if (item.keys) {
     // Chords are a leader plus one key; split so `G G` never repeats a key.
