@@ -28,9 +28,8 @@
  * Env: E2E_APP (the app binary), E2E_OUT (logs and a screenshot of each
  * window), TAURI_DRIVER (its path).
  *
- * Until the backend has `onboarding:status` (packages/backend/convex/
- * onboarding.ts), the host is told to run the onboarding anyway
- * (HANDOFF_ONBOARDING=always) so the window flow is still checked.
+ * The fresh data dir is a fresh install: the host's real `onboarding:status`
+ * check (apps/desktop/host/src/onboarding.ts) decides the onboarding window.
  */
 import { spawn } from "node:child_process";
 import {
@@ -59,9 +58,6 @@ const ONBOARDING_PATH = "/onboarding";
 const SPLASH_MAX = { width: 340, height: 400 };
 const ONBOARDING_SIZE = { width: 440, height: 600 };
 const SIZE_TOLERANCE = 24;
-const HAS_ONBOARDING_QUERY = existsSync(
-  join(DESKTOP, "..", "..", "packages", "backend", "convex", "onboarding.ts")
-);
 /** First start: the Convex backend starts and the functions are pushed. */
 const APP_TIMEOUT_MS = 240_000;
 const DRIVER_TIMEOUT_MS = 30_000;
@@ -124,7 +120,6 @@ const driver = spawn(TAURI_DRIVER, ["--port", String(DRIVER_PORT)], {
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_CACHE_HOME: join(home, ".cache"),
-    ...(HAS_ONBOARDING_QUERY ? {} : { HANDOFF_ONBOARDING: "always" }),
   },
   stdio: ["ignore", "pipe", "pipe"],
   // Its own process group: the end of the test stops WebKitWebDriver and the
@@ -374,9 +369,7 @@ const runOnboarding = async (splash: string): Promise<void> => {
 };
 
 const main = async () => {
-  step(
-    `app ${APP}, logs and data in ${OUT}${HAS_ONBOARDING_QUERY ? "" : " (HANDOFF_ONBOARDING=always)"}`
-  );
+  step(`app ${APP}, logs and data in ${OUT}`);
   await waitFor("tauri-driver", DRIVER_TIMEOUT_MS, async () => {
     const response = await fetch(`${DRIVER}/status`);
     return response.ok ? true : undefined;

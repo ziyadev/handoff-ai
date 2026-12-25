@@ -16,8 +16,6 @@ import { useMutation } from "convex/react";
 import type { ChangeEvent, CSSProperties, FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
-import type { AddedFolder } from "#/components/onboarding/onboarding-folder-step.tsx";
-import { FolderStepBody } from "#/components/onboarding/onboarding-folder-step.tsx";
 import {
   HarnessStepBody,
   useLoginStates,
@@ -32,6 +30,7 @@ import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { runWindowAction } from "#/lib/desktop-window.ts";
 import type { OnboardingHarnessId } from "#/lib/onboarding.ts";
 import {
+  announceOnboardingWindow,
   finishOnboardingWindow,
   HARNESS_CHOICES,
   ONBOARDING_HARNESSES,
@@ -39,7 +38,7 @@ import {
 } from "#/lib/onboarding.ts";
 import { errorMessage } from "#/lib/repositories.ts";
 
-const STEPS = ["welcome", "name", "harness", "folder", "done"] as const;
+const STEPS = ["welcome", "name", "harness", "done"] as const;
 type StepId = (typeof STEPS)[number];
 type Direction = "back" | "forward";
 
@@ -343,14 +342,12 @@ const NameStep = ({
 
 const DoneStep = ({
   direction,
-  folder,
   harness,
   name,
   onFinish,
   opening,
 }: {
   direction: Direction;
-  folder: AddedFolder | null;
   harness: OnboardingHarnessId | null;
   name: string;
   onFinish: () => void;
@@ -361,9 +358,7 @@ const DoneStep = ({
     harness
       ? `${HARNESS_CHOICES[harness].label} is your agent`
       : "Pick an agent anytime in Settings",
-    folder
-      ? `${folder.name} is ready to work in`
-      : "Name any folder in the chat and Handoff finds it",
+    "Just ask in the chat: Handoff finds the folders it needs",
     "Press Alt+Space anywhere to ask Handoff",
   ];
   return (
@@ -437,7 +432,10 @@ const useOnboardingForm = () => {
   };
 };
 
-/** Welcome → name → favourite agent → first folder → done, one per screen. */
+/**
+ * Welcome → name → favourite agent → done, one per screen. Folders come later,
+ * from the chat (Handoff finds them by name).
+ */
 export const OnboardingFlow = () => {
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<Direction>("forward");
@@ -445,13 +443,13 @@ export const OnboardingFlow = () => {
   const logins = useLoginStates();
   const [picked, setPicked] = useState<OnboardingHarnessId | null>(null);
   const [skippedHarness, setSkippedHarness] = useState(false);
-  const [folder, setFolder] = useState<AddedFolder | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const complete = useMutation(api.onboarding.complete);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  useEffect(announceOnboardingWindow, []);
 
   const step = STEPS[index] ?? "welcome";
   const harness = picked ?? suggestedHarness(logins.states);
@@ -467,34 +465,37 @@ export const OnboardingFlow = () => {
   const next = useCallback(() => go(index + 1), [go, index]);
   const back = useCallback(() => go(index - 1), [go, index]);
 
+  /** Saves the onboarding (the agent step is the last one with input). */
+  const finishSetup = useCallback(
+    async (agent: OnboardingHarnessId | null) => {
+      setSaving(true);
+      setSaveError(null);
+      try {
+        await complete({
+          name: form.name.trim(),
+          ...(form.email.trim() ? { email: form.email.trim() } : {}),
+          ...(agent ? { harness: agent } : {}),
+        });
+        queryClient.setQueryData(onboardingStatusQuery.queryKey, {
+          needed: false,
+        });
+        next();
+      } catch (error) {
+        setSaveError(errorMessage(error, "Couldn't save that. Try again."));
+      } finally {
+        setSaving(false);
+      }
+    },
+    [complete, form.email, form.name, next, queryClient]
+  );
   const chooseHarness = useCallback(() => {
     setSkippedHarness(false);
-    next();
-  }, [next]);
+    finishSetup(harness).catch(() => undefined);
+  }, [finishSetup, harness]);
   const skipHarness = useCallback(() => {
     setSkippedHarness(true);
-    next();
-  }, [next]);
-
-  const finishSetup = useCallback(async () => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await complete({
-        name: form.name.trim(),
-        ...(form.email.trim() ? { email: form.email.trim() } : {}),
-        ...(chosen ? { harness: chosen } : {}),
-      });
-      queryClient.setQueryData(onboardingStatusQuery.queryKey, {
-        needed: false,
-      });
-      next();
-    } catch (error) {
-      setSaveError(errorMessage(error, "Couldn't save that. Try again."));
-    } finally {
-      setSaving(false);
-    }
-  }, [chosen, complete, form.email, form.name, next, queryClient]);
+    finishSetup(null).catch(() => undefined);
+  }, [finishSetup]);
 
   const openApp = useCallback(async () => {
     setOpening(true);
@@ -546,6 +547,7 @@ export const OnboardingFlow = () => {
           footer={
             <>
               <Button
+                disabled={saving}
                 onClick={skipHarness}
                 size="lg"
                 type="button"
@@ -553,7 +555,14 @@ export const OnboardingFlow = () => {
               >
                 Skip
               </Button>
-              <Button autoFocus className="flex-1" size="lg" type="submit">
+              <Button
+                autoFocus
+                className="flex-1"
+                disabled={saving}
+                size="lg"
+                type="submit"
+              >
+                {saving ? <Spinner /> : null}
                 Use {HARNESS_CHOICES[harness].label}
               </Button>
             </>
@@ -570,43 +579,6 @@ export const OnboardingFlow = () => {
             selected={harness}
             states={logins.states}
           />
-        </StepFrame>
-      );
-    }
-    if (step === "folder") {
-      return (
-        <StepFrame
-          direction={direction}
-          footer={
-            <>
-              {folder ? null : (
-                <Button
-                  disabled={saving}
-                  onClick={finishSetup}
-                  size="lg"
-                  type="button"
-                  variant="ghost"
-                >
-                  Skip
-                </Button>
-              )}
-              <Button
-                className="flex-1"
-                disabled={saving || !folder}
-                size="lg"
-                type="submit"
-              >
-                {saving ? <Spinner /> : null}
-                Continue
-              </Button>
-            </>
-          }
-          onSubmit={finishSetup}
-          step="folder"
-          subtitle="Agents work in folders on this computer, with or without git. You can add more later."
-          title="Add your first folder"
-        >
-          <FolderStepBody added={folder} onAdded={setFolder} />
           {saveError ? (
             <p className="text-red mt-2 text-sm" role="alert">
               {saveError}
@@ -618,7 +590,6 @@ export const OnboardingFlow = () => {
     return (
       <DoneStep
         direction={direction}
-        folder={folder}
         harness={chosen}
         name={form.name}
         onFinish={openApp}

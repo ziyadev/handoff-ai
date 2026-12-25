@@ -1,12 +1,10 @@
 import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
-import { components, internal } from "./_generated/api";
+import { components } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
-import { action, mutation, query } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { isDesktop } from "./harnessFallback";
 import { HARNESS_DEFAULT_MODEL, isHarnessModel } from "./harnessModels";
-import type { LocalFolderCandidate } from "./harnessWorker";
-import { findLocalFoldersRequest, workerConfigured } from "./harnessWorker";
 import { GATEWAY_DEFAULT_MODEL, isGatewayMode } from "./llmGateway";
 import { hasCapability } from "./permissions";
 import { activeRoles, findLead } from "./teamModel";
@@ -14,7 +12,7 @@ import { resolveActive } from "./workspaces";
 
 // First run of the desktop app (apps/web/src/routes/onboarding.tsx): the
 // person's name, an optional email for their profile, their favourite coding
-// agent and, optionally, a first folder. One `userOnboarding` row per user
+// agent. Folders come later, from the chat. One `userOnboarding` row per user
 // marks it done. Installs from before onboarding (any thread or chat in the
 // workspace) count as done, so nobody who already works in Handoff sees it.
 
@@ -29,7 +27,6 @@ export type OnboardingHarness = Infer<typeof onboardingHarnessValidator>;
 const MAX_NAME = 80;
 const MAX_EMAIL = 254;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
-const MAX_FOUND_FOLDERS = 6;
 
 /**
  * The lead orchestrator's model per favourite agent, in the desktop app (the
@@ -224,73 +221,5 @@ export const complete = mutation({
       await ctx.db.insert("userOnboarding", { userId, ...fields });
     }
     return null;
-  },
-});
-
-const foundFolderValidator = v.object({
-  git: v.boolean(),
-  name: v.string(),
-  path: v.string(),
-});
-
-/**
- * "Find by name" (desktop app): folders on this computer whose name matches,
- * best first, for the person to pick one. Adding it is `repositories.addLocal`.
- */
-export const findFolders = action({
-  args: { query: v.string() },
-  returns: v.union(
-    v.object({ ok: v.literal(true), folders: v.array(foundFolderValidator) }),
-    v.object({ ok: v.literal(false), message: v.string() })
-  ),
-  handler: async (ctx, args) => {
-    const text = args.query.trim().slice(0, MAX_NAME);
-    if (!text) {
-      return { ok: true as const, folders: [] };
-    }
-    if (!isDesktop()) {
-      throw new ConvexError(
-        "Local folders are only available in the desktop app."
-      );
-    }
-    const viewer: { organizationId: string } | null = await ctx.runQuery(
-      internal.repositories.viewer,
-      {}
-    );
-    if (!viewer) {
-      throw new ConvexError("No active workspace.");
-    }
-    if (!workerConfigured()) {
-      return {
-        ok: false as const,
-        message: "Handoff is still starting. Try again in a moment.",
-      };
-    }
-    const extraPaths: string[] = await ctx.runQuery(
-      internal.orchestratorFolders.localFolderPaths,
-      { organizationId: viewer.organizationId }
-    );
-    let found: Awaited<ReturnType<typeof findLocalFoldersRequest>>;
-    try {
-      found = await findLocalFoldersRequest({ query: text, extraPaths });
-    } catch {
-      return {
-        ok: false as const,
-        message: "Couldn't look for folders. Try Browse… instead.",
-      };
-    }
-    if (!found.ok) {
-      return { ok: false as const, message: found.message };
-    }
-    return {
-      ok: true as const,
-      folders: found.candidates
-        .slice(0, MAX_FOUND_FOLDERS)
-        .map(({ git, name, path }: LocalFolderCandidate) => ({
-          git,
-          name,
-          path,
-        })),
-    };
   },
 });

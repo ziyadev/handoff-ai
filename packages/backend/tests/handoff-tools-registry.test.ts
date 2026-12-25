@@ -69,7 +69,7 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   preferences: "The signed-in user's own UI preferences.",
   nav: "The signed-in user's own read marks and sidebar pins.",
   onboarding:
-    "The desktop app's first run: the signed-in user's own name, email and favourite agent, and finding a folder to add.",
+    "The desktop app's first run: the signed-in user's own name, email and favourite agent.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
 };
 

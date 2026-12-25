@@ -41,11 +41,28 @@ export const HARNESS_CHOICES: Readonly<
 
 interface TauriInternals {
   invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+  metadata?: { currentWindow?: { label?: string } };
 }
+
+/** The shell's onboarding window (apps/desktop/src-tauri/src/startup.rs). */
+const ONBOARDING_WINDOW = "onboarding";
 
 const tauri = (): TauriInternals | undefined =>
   (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
     .__TAURI_INTERNALS__;
+
+/**
+ * Tells the desktop shell the onboarding page has painted, so its window
+ * replaces the splash right away (`onboarding_window_ready`). Without a shell,
+ * or outside the onboarding window, nothing happens.
+ */
+export const announceOnboardingWindow = (): void => {
+  const shell = tauri();
+  if (shell?.metadata?.currentWindow?.label !== ONBOARDING_WINDOW) {
+    return;
+  }
+  shell.invoke("onboarding_window_ready").catch(() => undefined);
+};
 
 /**
  * Hands over to the main window: the desktop shell closes the onboarding

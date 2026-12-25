@@ -4,8 +4,8 @@
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
  * Drives the real web app in Chromium: open it the way the desktop window
  * does (signed in to this computer's account, no form), go through the first-run
- * onboarding (name, the Claude Code login found and picked, a folder found
- * by name) to Home, see the computer's Claude login, add a local folder, hand off a task, and checks that the agent's
+ * onboarding (name, the Claude Code login found and picked; no folder step)
+ * to the Home chat, see the computer's Claude login, add a local folder, hand off a task, and checks that the agent's
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
@@ -313,13 +313,6 @@ try {
   if (!openUrl.includes("/api/desktop/sign-in?key=")) {
     throw new Error(`the host opens ${openUrl}, not the desktop sign-in`);
   }
-  await page.goto(openUrl);
-  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
-    timeout: STEP_TIMEOUT_MS,
-  });
-  await page.waitForLoadState("networkidle");
-  await shot("01-signed-in");
-
   step("first run: onboarding in a small window, then Home");
   // The onboarding window's size at the app's 125% zoom.
   const onboarding = await browser.newPage({
@@ -349,24 +342,25 @@ try {
     .waitFor({ timeout: 60_000 });
   await obShot("01c-onboarding-harness");
   await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
-  const findFolder = onboarding.getByPlaceholder("Find a folder by name");
-  await findFolder.fill(DIRECT_FOLDER_NAME);
-  await onboarding
-    .getByRole("button", { name: `Add ${DIRECT_FOLDER_NAME}` })
-    .waitFor({ timeout: 60_000 });
-  await obShot("01d-onboarding-folder");
-  // Added later by the orchestrator: skip it here.
-  await onboarding.getByRole("button", { name: "Skip" }).click();
+  // No folder step: folders are found later, from the chat.
   await onboarding
     .getByRole("heading", { name: `You're all set, ${ONBOARDING_NAME}` })
     .waitFor({ timeout: 30_000 });
-  await obShot("01e-onboarding-done");
+  await obShot("01d-onboarding-done");
   // No desktop shell here: Open Handoff goes Home.
   await onboarding.getByRole("button", { name: "Open Handoff" }).click();
   await onboarding.waitForURL((url) => url.pathname === "/dashboard", {
     timeout: 30_000,
   });
   await onboarding.close();
+
+  step("then the main window: signed in, straight to the Home chat");
+  await page.goto(openUrl);
+  await page.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await page.waitForLoadState("networkidle");
+  await shot("01-signed-in");
 
   step("sign out, then back in with one click (the key is in a cookie)");
   const signedOut = await page.evaluate(async () => {
