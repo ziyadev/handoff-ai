@@ -1,9 +1,16 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { memo, useCallback, useMemo, useState } from "react";
+import { FileChip } from "#/components/files/file-chip.tsx";
 import { CopyButton } from "#/components/thread/copy-button.tsx";
 import { MessageBody } from "#/components/thread/thread-parts.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
+import {
+  BARE_PATH_SOURCE,
+  FILE_URL_SOURCE,
+  isLikelyLocalPath,
+  localPathOf,
+} from "#/lib/presented-files.ts";
 
 // A small, safe Markdown renderer for agent messages. It builds React
 // elements only (never HTML strings), so text can't inject markup, and links
@@ -35,8 +42,13 @@ const QUOTE = /^\s*>\s?(?<text>.*)$/u;
 const TABLE_ROW = /^\s*\|?.*\|.*$/u;
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/u;
 const SAFE_URL = /^https?:\/\//iu;
-const INLINE =
-  /(?<code>`[^`\n]+`)|\*\*(?<strong>[^*\n]+?)\*\*|__(?<strong2>[^_\n]+?)__|(?<![*\w])\*(?<em>[^*\s][^*\n]*?)\*(?![*\w])|\[(?<label>[^\]\n]+)\]\((?<url>[^)\s]+)\)|(?<bare>https?:\/\/[^\s<>()`]+[^\s<>()`.,;:!?'"])/gu;
+const FILE_URL = /^file:/iu;
+/** Spelled out: a template literal can't hold a bare one. */
+const BACKTICK = "`";
+const INLINE = new RegExp(
+  String.raw`(?<code>${BACKTICK}[^${BACKTICK}\n]+${BACKTICK})|\*\*(?<strong>[^*\n]+?)\*\*|__(?<strong2>[^_\n]+?)__|(?<![*\w])\*(?<em>[^*\s][^*\n]*?)\*(?![*\w])|\[(?<label>[^\]\n]+)\]\((?:<(?<angle>[^>\n]+)>|(?<url>[^)\s]+))\)|(?<bare>https?:\/\/[^\s<>()${BACKTICK}]+[^\s<>()${BACKTICK}.,;:!?'"])|(?<fileUrl>${FILE_URL_SOURCE})|(?<path>${BARE_PATH_SOURCE})`,
+  "gu"
+);
 
 const GITHUB_REF =
   /^https?:\/\/github\.com\/(?<owner>[\w.-]+)\/(?<repo>[\w.-]+)\/(?:(?:pull|issues)\/(?<number>\d+)|commit\/(?<sha>[0-9a-f]{7,40})|(?:blob|tree)\/[^/]+\/(?<path>.+))/iu;
@@ -260,65 +272,104 @@ const CODE_CLASS =
 const LINK_CLASS = "text-brand underline-offset-3 hover:underline";
 
 /**
- * Inline Markdown (`code`, **bold**, *italic*, [links](…), bare URLs) with
- * @mentions, for one-line text such as card summaries.
+ * A local file a piece of inline Markdown names, if any: a link to a path or
+ * a `file://` URL, a `file://` URL, a code span or bare text that is a whole
+ * absolute path (`findLocalPaths` in lib/presented-files.ts reads the same).
+ */
+const localFileIn = (
+  groups: Record<string, string | undefined>
+): { label?: string; path: string } | undefined => {
+  const target = groups.url ?? groups.angle;
+  if (target !== undefined) {
+    const path = localPathOf(target);
+    const explicit = FILE_URL.test(target);
+    return path && (explicit || isLikelyLocalPath(path))
+      ? { label: groups.label, path }
+      : undefined;
+  }
+  if (groups.fileUrl) {
+    const path = localPathOf(groups.fileUrl);
+    return path ? { path } : undefined;
+  }
+  const spoken = groups.path ?? groups.code?.slice(1, -1);
+  const path = spoken === undefined ? undefined : localPathOf(spoken);
+  return path && isLikelyLocalPath(path) ? { path } : undefined;
+};
+
+/** One inline Markdown match as React. */
+const inlineNode = (match: RegExpMatchArray, key: number): ReactNode => {
+  const groups = match.groups ?? {};
+  const file = localFileIn(groups);
+  if (file) {
+    return <FileChip key={key} label={file.label} path={file.path} />;
+  }
+  const bold = groups.strong ?? groups.strong2;
+  const target = groups.url ?? groups.angle;
+  if (groups.code) {
+    return (
+      <code className={CODE_CLASS} key={key}>
+        {groups.code.slice(1, -1)}
+      </code>
+    );
+  }
+  if (bold) {
+    return (
+      <strong className="font-semibold" key={key}>
+        <InlineMarkdown text={bold} />
+      </strong>
+    );
+  }
+  if (groups.em) {
+    return (
+      <em key={key}>
+        <InlineMarkdown text={groups.em} />
+      </em>
+    );
+  }
+  if (target && SAFE_URL.test(target)) {
+    return (
+      <a
+        className={LINK_CLASS}
+        href={target}
+        key={key}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {groups.label}
+      </a>
+    );
+  }
+  if (groups.bare) {
+    return (
+      <a
+        className={LINK_CLASS}
+        href={groups.bare}
+        key={key}
+        rel="noopener noreferrer"
+        target="_blank"
+        title={groups.bare}
+      >
+        {linkLabel(groups.bare)}
+      </a>
+    );
+  }
+  return <MessageBody body={match[0]} key={key} />;
+};
+
+/**
+ * Inline Markdown (`code`, **bold**, *italic*, [links](…), bare URLs, local
+ * file paths as chips) with @mentions, for one-line text such as card
+ * summaries.
  */
 export const InlineMarkdown = memo(({ text }: { text: string }) => {
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(INLINE)) {
     const start = match.index;
-    const groups = match.groups ?? {};
     if (start > last) {
       nodes.push(<MessageBody body={text.slice(last, start)} key={last} />);
     }
-    const bold = groups.strong ?? groups.strong2;
-    if (groups.code) {
-      nodes.push(
-        <code className={CODE_CLASS} key={start}>
-          {groups.code.slice(1, -1)}
-        </code>
-      );
-    } else if (bold) {
-      nodes.push(
-        <strong className="font-semibold" key={start}>
-          <InlineMarkdown text={bold} />
-        </strong>
-      );
-    } else if (groups.em) {
-      nodes.push(
-        <em key={start}>
-          <InlineMarkdown text={groups.em} />
-        </em>
-      );
-    } else if (groups.url && SAFE_URL.test(groups.url)) {
-      nodes.push(
-        <a
-          className={LINK_CLASS}
-          href={groups.url}
-          key={start}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          {groups.label}
-        </a>
-      );
-    } else if (groups.bare) {
-      nodes.push(
-        <a
-          className={LINK_CLASS}
-          href={groups.bare}
-          key={start}
-          rel="noopener noreferrer"
-          target="_blank"
-          title={groups.bare}
-        >
-          {linkLabel(groups.bare)}
-        </a>
-      );
-    } else {
-      nodes.push(<MessageBody body={match[0]} key={start} />);
-    }
+    nodes.push(inlineNode(match, start));
     last = start + match[0].length;
   }
   if (last < text.length) {

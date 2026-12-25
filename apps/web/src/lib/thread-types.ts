@@ -4,6 +4,7 @@
 // (api.threads.*, api.sessions.*) into these shapes, so the components never
 // see Convex documents. The remaining mock fixtures (home) use them too.
 
+import type { PresentedFile } from "#/lib/presented-files.ts";
 import type { OrchestratorIcon } from "#/lib/team-types.ts";
 
 /** Participant id the UI uses for the signed-in viewer (see lib/viewer.ts). */
@@ -173,6 +174,8 @@ export interface SignalActivity extends ActivityBase {
 }
 
 export interface MessageActivity extends ActivityBase {
+  /** Files the author presents with it (a report, a video, a folder). */
+  attachments?: PresentedFile[];
   authorId: string;
   /** Plain text; `@handle` tokens render as mentions. */
   body: string;

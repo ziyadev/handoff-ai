@@ -22,6 +22,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AppSidebar } from "#/components/app-sidebar.tsx";
 import { ConnectionBar } from "#/components/connection-bar.tsx";
+import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InboxBell } from "#/components/inbox/inbox-bell.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
 import {
@@ -77,6 +78,7 @@ import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
 import { usePreferences } from "#/lib/preferences.ts";
+import type { PresentedFile } from "#/lib/presented-files.ts";
 import { useRoutineName } from "#/lib/routines.ts";
 import { useSessionDetail } from "#/lib/sessions.ts";
 import {
@@ -547,6 +549,8 @@ const HostLoginsReconciler = () => {
   return null;
 };
 
+const NO_FILES: readonly PresentedFile[] = [];
+
 export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -583,63 +587,66 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
 
   return (
     <ShortcutHintsProvider visible={showShortcutHints}>
-      <ThreadPeekProvider>
-        <RecentThreadsProvider>
-          {IS_DESKTOP ? <HostLoginsReconciler /> : null}
-          <SidebarProvider className="h-dvh min-h-0">
-            <ShellHotkeys
-              onNewThread={newThread}
-              onOpenPalette={openPalette}
-              onOpenShortcuts={openShortcuts}
-            />
-            {IS_DESKTOP ? (
-              <QuickActionBridge
+      {/* Files named outside a message (findings, cards) open here. */}
+      <FilesScope files={NO_FILES}>
+        <ThreadPeekProvider>
+          <RecentThreadsProvider>
+            {IS_DESKTOP ? <HostLoginsReconciler /> : null}
+            <SidebarProvider className="h-dvh min-h-0">
+              <ShellHotkeys
                 onNewThread={newThread}
+                onOpenPalette={openPalette}
                 onOpenShortcuts={openShortcuts}
               />
-            ) : null}
-            <AppSidebar
-              onNewThread={newThread}
-              onOpenPalette={openPalette}
-              onSignOut={onSignOut}
-              user={user}
-            />
-            <SidebarInset className="min-h-0 min-w-0">
               {IS_DESKTOP ? (
-                <DesktopTitleBar />
-              ) : (
-                <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
-              )}
-              <ConnectionBar />
-              <div className="relative flex min-h-0 flex-1 flex-col">
-                <RouteProgress />
-                <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
-                  {children}
-                </div>
-              </div>
-              <MobileTabBar />
-            </SidebarInset>
-            <Suspense>
-              {paletteOpened ? (
-                <CommandPalette
+                <QuickActionBridge
                   onNewThread={newThread}
-                  onOpenChange={setPaletteOpen}
                   onOpenShortcuts={openShortcuts}
-                  open={paletteOpen}
                 />
               ) : null}
-            </Suspense>
-            <Suspense>
-              {shortcutsOpened ? (
-                <KeyboardShortcutsDialog
-                  onOpenChange={setShortcutsOpen}
-                  open={shortcutsOpen}
-                />
-              ) : null}
-            </Suspense>
-          </SidebarProvider>
-        </RecentThreadsProvider>
-      </ThreadPeekProvider>
+              <AppSidebar
+                onNewThread={newThread}
+                onOpenPalette={openPalette}
+                onSignOut={onSignOut}
+                user={user}
+              />
+              <SidebarInset className="min-h-0 min-w-0">
+                {IS_DESKTOP ? (
+                  <DesktopTitleBar />
+                ) : (
+                  <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+                )}
+                <ConnectionBar />
+                <div className="relative flex min-h-0 flex-1 flex-col">
+                  <RouteProgress />
+                  <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
+                    {children}
+                  </div>
+                </div>
+                <MobileTabBar />
+              </SidebarInset>
+              <Suspense>
+                {paletteOpened ? (
+                  <CommandPalette
+                    onNewThread={newThread}
+                    onOpenChange={setPaletteOpen}
+                    onOpenShortcuts={openShortcuts}
+                    open={paletteOpen}
+                  />
+                ) : null}
+              </Suspense>
+              <Suspense>
+                {shortcutsOpened ? (
+                  <KeyboardShortcutsDialog
+                    onOpenChange={setShortcutsOpen}
+                    open={shortcutsOpen}
+                  />
+                ) : null}
+              </Suspense>
+            </SidebarProvider>
+          </RecentThreadsProvider>
+        </ThreadPeekProvider>
+      </FilesScope>
     </ShortcutHintsProvider>
   );
 };

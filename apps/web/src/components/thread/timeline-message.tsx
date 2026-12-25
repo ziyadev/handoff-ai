@@ -2,6 +2,8 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
+import { MessageFilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
@@ -216,6 +218,26 @@ export const ChatBubble = ({ item }: { item: MessageActivity }) => (
   </div>
 );
 
+/** Under a posted message: task cards, uploaded files, presented files. */
+const MessageExtras = ({
+  chat,
+  item,
+  streaming,
+}: {
+  chat: boolean;
+  item: MessageActivity;
+  /** Its text is still running on: files show once it has settled. */
+  streaming: boolean;
+}) => (
+  <>
+    {/* A chat shows each task's card once, under the reply that started it
+        (chat-conversation.tsx): mentions stay links. */}
+    {chat ? null : <ThreadRefCards text={item.body} />}
+    <MessageAttachments activityId={item.id} />
+    {streaming ? null : <AttachmentStrip files={item.attachments} />}
+  </>
+);
+
 /** One message, or the reply that is about to be one. */
 export const MessageRow = memo(
   ({ byId, continued, item, slot, threadId }: MessageRowProps) => {
@@ -253,24 +275,28 @@ export const MessageRow = memo(
         continued={continued}
         pending={item?.pending}
       >
-        {streaming ? (
-          <StreamedBody
-            agentId={authorId}
-            body={item?.body}
-            onSettled={onSettled}
-            threadId={threadId}
-          />
-        ) : (
-          <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />
-        )}
-        {item && !item.pending ? (
-          <>
-            {/* A chat shows each task's card once, under the reply that
-                started it (chat-conversation.tsx): mentions stay links. */}
-            {chat ? null : <ThreadRefCards text={item.body} />}
-            <MessageAttachments activityId={item.id} />
-          </>
-        ) : null}
+        <MessageFilesScope
+          attachments={item?.attachments}
+          body={item?.body ?? ""}
+        >
+          {streaming ? (
+            <StreamedBody
+              agentId={authorId}
+              body={item?.body}
+              onSettled={onSettled}
+              threadId={threadId}
+            />
+          ) : (
+            <Markdown className={MESSAGE_TEXT} text={item?.body ?? ""} />
+          )}
+          {item && !item.pending ? (
+            <MessageExtras
+              chat={chat !== null}
+              item={item}
+              streaming={streaming}
+            />
+          ) : null}
+        </MessageFilesScope>
         {settled && chat ? (
           <div className="-ml-1 flex h-7 items-center gap-0.5">
             <CopyButton label="Copy message" text={item.body} />

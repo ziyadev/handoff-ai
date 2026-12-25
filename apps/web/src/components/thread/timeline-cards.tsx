@@ -15,6 +15,7 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { FileChip } from "#/components/files/file-chip.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
 import {
@@ -26,6 +27,7 @@ import {
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { isLikelyLocalPath, localPathOf } from "#/lib/presented-files.ts";
 import type {
   AgentParticipant,
   ApprovalChange,
@@ -458,6 +460,25 @@ interface ReportCardProps {
   workerCount: number;
 }
 
+const LINE_SUFFIX = /:\d+(?::\d+)?$/u;
+
+/** Where a finding points: a local file as a chip that opens it, else text. */
+const FindingRef = ({ value }: { value: string }) => {
+  const path = localPathOf(value.replace(LINE_SUFFIX, ""));
+  if (path && isLikelyLocalPath(path)) {
+    return (
+      <span className="mt-0.5 block text-xs">
+        <FileChip path={path} />
+      </span>
+    );
+  }
+  return (
+    <span className="text-fg-3 mt-0.5 block font-mono text-[12px] [overflow-wrap:anywhere]">
+      {value}
+    </span>
+  );
+};
+
 /** A specialist reports back to the lead: verdict, findings, cost. */
 export const ReportCard = ({
   duration,
@@ -523,11 +544,7 @@ export const ReportCard = ({
                     <InlineMarkdown text={finding.detail} />
                   </span>
                 ) : null}
-                {finding.ref ? (
-                  <span className="text-fg-3 mt-0.5 block font-mono text-[12px] [overflow-wrap:anywhere]">
-                    {finding.ref}
-                  </span>
-                ) : null}
+                {finding.ref ? <FindingRef value={finding.ref} /> : null}
               </span>
             </li>
           ))}
