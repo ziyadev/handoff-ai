@@ -572,25 +572,72 @@ try {
   const switcher = page.getByRole("button", { name: /^Talking to Fixer/u });
   await switcher.waitFor({ timeout: 30_000 });
   await talk.fill("hello");
+  // Sampled while Fixer answers: one typing row at most, and it's Fixer's
+  // (never a stale Handoff row from before the handover).
+  const typingRows = page.locator('[data-slot="agent-typing"]');
+  const seen: string[][] = [];
+  const hints = new Set<string>();
+  const fixerReply = page.getByText(chatHiFrom("Fixer")).first();
   await talk.press("Enter");
-  await page.getByText(chatHiFrom("Fixer")).first().waitFor({
-    timeout: STEP_TIMEOUT_MS,
-  });
+  const sampleUntilAnswered = async (deadline: number): Promise<void> => {
+    if (await fixerReply.isVisible()) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error("Fixer never answered");
+    }
+    seen.push(await typingRows.allInnerTexts());
+    // The composer names who answers, too (its rotating hints included).
+    hints.add((await talk.getAttribute("placeholder")) ?? "");
+    await page.waitForTimeout(100);
+    await sampleUntilAnswered(deadline);
+  };
+  await sampleUntilAnswered(Date.now() + STEP_TIMEOUT_MS);
+  // Settled: nobody else is left thinking.
+  await page.waitForTimeout(2500);
+  seen.push(await typingRows.allInnerTexts());
+  const bad = seen.find(
+    (rows) => rows.length > 1 || rows.some((row) => !row.includes("Fixer"))
+  );
+  if (bad) {
+    throw new Error(
+      `wrong typing rows after the handover: ${JSON.stringify(bad)}`
+    );
+  }
+  hints.add((await talk.getAttribute("placeholder")) ?? "");
+  if ([...hints].some((hint) => hint.includes("Handoff"))) {
+    throw new Error(`the composer still names Handoff: ${[...hints]}`);
+  }
+  step(
+    `  typing rows sampled ${seen.length}x, ${seen.filter((rows) => rows.length > 0).length} showing: only Fixer's`
+  );
   await shot("12c-talking-to-fixer");
-  await switcher.click();
-  await page
+  const handoffItem = page
     .getByRole("menuitemradio", { name: /Handoff/u })
-    .first()
-    .waitFor();
-  await shot("12d-switcher-open");
-  await page
-    .getByRole("menuitemradio", { name: /Handoff/u })
-    .first()
-    .click();
+    .first();
+  const openSwitcher = async (name: string) => {
+    await switcher.click();
+    await handoffItem.waitFor();
+    // Past the menu's open animation.
+    await page.waitForTimeout(600);
+    await shot(name);
+  };
+  await openSwitcher("12d-switcher-open");
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openSwitcher("12d-switcher-open-dark");
+  await handoffItem.click();
   await page
     .getByRole("button", { name: /^Talking to Handoff/u })
     .waitFor({ timeout: 30_000 });
-  await page.emulateMedia({ colorScheme: "dark" });
+  await talk.fill("@");
+  await page
+    .getByRole("listbox", { name: "Talk to" })
+    .getByRole("option", { name: SECOND })
+    .waitFor();
+  await page.waitForTimeout(400);
+  await shot("12a-mention-menu-dark");
+  await talk.fill("");
   await page.goto(otherChat);
   await page.getByText(chatHiFrom("Fixer")).first().waitFor({
     timeout: 30_000,

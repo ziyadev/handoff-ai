@@ -237,6 +237,33 @@ export const applyChatTarget = async (
   return await reloadThread(ctx, chat._id);
 };
 
+/**
+ * The agent key an unmentioned message reaches: the row of the chat's
+ * default (`chatWith`, else the lead); null when it hasn't joined or is gone.
+ */
+export const replyAgentKey = async (
+  ctx: QueryCtx | MutationCtx,
+  chat: Doc<"threads">
+): Promise<string | null> => {
+  let resolved: ResolvedChatTarget;
+  try {
+    resolved = await resolveChatTarget(
+      ctx,
+      chat.organizationId,
+      chat.chatWith ?? null
+    );
+  } catch {
+    return null;
+  }
+  const row = (await threadAgents(ctx, chat._id)).find(
+    (agent) =>
+      agent.kind === "orchestrator" &&
+      agent.orchestratorId === resolved.orchestrator._id &&
+      agent.roleId === resolved.role?._id
+  );
+  return row?.key ?? null;
+};
+
 /** The chat's lead agent row right now (the one answering). */
 export const answeringAgent = async (
   ctx: QueryCtx | MutationCtx,

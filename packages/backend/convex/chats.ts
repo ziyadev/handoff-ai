@@ -6,6 +6,7 @@ import { mutation, query } from "./_generated/server";
 import {
   applyChatTarget,
   mentionedChatTarget,
+  replyAgentKey,
   resolveChatTarget,
   storedTarget,
 } from "./chatTargets";
@@ -249,6 +250,8 @@ export const get = query({
         /** Its agent key in this chat (the author of its replies); null before it joined. */
         agentKey: v.union(v.string(), v.null()),
       }),
+      /** The agent key a message without an @mention reaches (`chatWith`'s row); null before it joined. */
+      replyKey: v.union(v.string(), v.null()),
     })
   ),
   handler: async (ctx, { chatId }) => {
@@ -280,6 +283,7 @@ export const get = query({
         roleId: chat.chatRoleId ?? null,
         agentKey: leadAgent?.key ?? null,
       },
+      replyKey: await replyAgentKey(ctx, chat),
       title: chat.title,
       updatedAt: chat.updatedAt,
       ...(chat.repositoryId ? { repositoryId: chat.repositoryId } : {}),

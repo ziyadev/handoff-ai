@@ -138,6 +138,10 @@ const runSwitch = async (
     // The handover line is this turn's message.
     options.turn.posted += 1;
     options.turn.actions.push(`Handed the chat to ${switched.name}.`);
+    // Over right here: no further step keeps this one "working" while the
+    // new one answers.
+    options.turn.waited = true;
+    options.turn.waitReason = `handed the chat to ${switched.name}`;
     return {
       ok: true,
       next: `${switched.name} answers the person from their next message. Your turn is over: don't post anything else.`,

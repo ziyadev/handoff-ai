@@ -137,6 +137,7 @@ interface Answering {
 interface Got {
   answering: Answering;
   chatWith: unknown;
+  replyKey: string | null;
 }
 
 const NOW = 1_700_000_000_000;
@@ -225,10 +226,42 @@ describe("chat targets", () => {
     expect(await leadKey(ctx as never, threadRow(chatId) as never)).toBe(
       "research"
     );
+    // Who a plain next message reaches (the composer's thinking row): the lead.
+    expect(got.replyKey).toBe(lead().slug as string);
     await run(chats.send, { chatId, text: "thanks" });
     got = await run<Got>(chats.get, { chatId });
     expect(got.answering.orchestratorId).toBe(lead()._id);
     expect(got.chatWith).toBeNull();
+  });
+
+  test("a turn's replies stay credited to the one it started as", async () => {
+    const { research } = await seedTeam();
+    const chatId = await createChat();
+    await run(chats.send, { chatId, text: "@research what's new?" });
+    expect(
+      (await run<Got>(chats.get, { chatId })).answering.orchestratorId
+    ).toBe(research);
+    // The person writes again mid-turn: the chat goes back to Handoff...
+    await run(chats.send, { chatId, text: "and also" });
+    // ...but Research Lead's turn (scope.speakerKey) still posts as itself.
+    const { postAuthorOf } = await import("../convex/orchestratorTools");
+    const scope = { speakerKey: "research" } as never;
+    expect(postAuthorOf(scope)).toBe("research");
+    const { postAgentMessage } = await import("../convex/threadOps");
+    await postAgentMessage(
+      ctx as never,
+      chatId as never,
+      "Here's what's new.",
+      postAuthorOf(scope)
+    );
+    expect(lastAgentMessage()).toMatchObject({
+      authorKey: "research",
+      body: "Here's what's new.",
+    });
+    // A specialist's own key still wins.
+    expect(
+      postAuthorOf({ agentKey: "fixer", speakerKey: "research" } as never)
+    ).toBe("fixer");
   });
 
   test("a mention of an agent role makes it answer as a persona of its orchestrator", async () => {

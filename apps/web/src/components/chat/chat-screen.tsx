@@ -310,6 +310,7 @@ const ChatSurface = ({
             followUp={followUpRef}
             landingRef={landingRef}
             missing={missing}
+            replyKey={chat?.replyKey}
             state={state}
           />
         ) : (

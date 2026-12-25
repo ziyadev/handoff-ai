@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { filterMentionables } from "../src/components/chat/composer/composer-logic.ts";
 import {
   answeringTalkable,
+  asChatAnswerers,
   mentionedTalkable,
   parseWithParam,
   talkableFor,
@@ -9,6 +10,7 @@ import {
   targetOf,
   withParamOf,
 } from "../src/components/chat/composer/talk-to.ts";
+import { answerersOf } from "../src/lib/timeline-rows.ts";
 
 const items = talkablesOf(
   [
@@ -97,4 +99,37 @@ test("?with= starts a chat with an orchestrator or an agent", () => {
   expect(withParamOf({ kind: "role", handle: "trend-scout" })).toBe(
     "role:trend-scout"
   );
+});
+
+test("the thinking row follows who the chat talks to, not the workspace lead", () => {
+  const agents = [
+    {
+      id: "handoff",
+      kind: "orchestrator",
+      isLead: true,
+      handle: "handoff",
+      status: "done",
+    },
+    {
+      id: "fixer",
+      kind: "orchestrator",
+      isLead: false,
+      handle: "fixer",
+      status: "done",
+    },
+    { id: "w1", kind: "worker", handle: "w1", status: "done" },
+  ];
+  const switched = asChatAnswerers(agents, "fixer");
+  expect(
+    switched.filter((agent) => agent.isLead).map((agent) => agent.id)
+  ).toEqual(["fixer"]);
+  expect(answerersOf("hello", switched, false)).toEqual(["fixer"]);
+  expect(answerersOf("@handoff hi", switched, false)).toEqual(["handoff"]);
+  // Not joined yet (or unknown): left as it is.
+  expect(
+    answerersOf("hello", asChatAnswerers(agents, "nobody"), false)
+  ).toEqual(["handoff"]);
+  expect(
+    answerersOf("hello", asChatAnswerers(agents, undefined), false)
+  ).toEqual(["handoff"]);
 });

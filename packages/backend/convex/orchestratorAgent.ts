@@ -77,6 +77,7 @@ import {
   buildOrchestratorTools,
   guardRefusals,
   newTurnState,
+  postAuthorOf,
 } from "./orchestratorTools";
 import { WAKE_TEXT_MAX } from "./orchestratorWake";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
@@ -422,6 +423,10 @@ const ensureAgentThread = async (
   return agentThreadId;
 };
 
+/** In a chat, who the turn speaks as for all of it (its key at the start). */
+const chatSpeaker = (chat: boolean, key: string): string | undefined =>
+  chat ? key : undefined;
+
 /** Posts one message from the orchestrator taking the turn. */
 type PostReply = (text: string) => Promise<void>;
 
@@ -440,7 +445,7 @@ const replyPoster =
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,
       text,
-      authorKey: scope.agentKey,
+      authorKey: postAuthorOf(scope),
     });
   };
 
@@ -1079,6 +1084,7 @@ const runTurn = async (
     turn: args.turn,
     beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
+    speakerKey: chatSpeaker(chat, setup.context.lead.key),
     handoff: handoffAccessOf(setup, parked),
     describeState: async () => {
       const fresh = await loadSetup(ctx, threadId, setup.specialistKey);

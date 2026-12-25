@@ -2,6 +2,7 @@ import { MessageMultiple01Icon } from "@hugeicons/core-free-icons";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { RefObject } from "react";
 import { useCallback, useImperativeHandle, useMemo, useState } from "react";
+import { asChatAnswerers } from "#/components/chat/composer/talk-to.ts";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
@@ -57,6 +58,20 @@ const ThinkingRow = ({
   </div>
 );
 
+/**
+ * The typing rows a chat shows: whoever answers it now, and anyone just
+ * written to. One that handed the chat over and is still wrapping up its
+ * turn stays out of sight.
+ */
+const typingAgents = <T extends { id: string }>(
+  live: readonly T[],
+  answeringKey: string | undefined,
+  asked: ReadonlyMap<string, number>
+): readonly T[] =>
+  answeringKey
+    ? live.filter((agent) => agent.id === answeringKey || asked.has(agent.id))
+    : live;
+
 /** Bookkeeping a chat doesn't need to show (a thread's log keeps them). */
 const HIDDEN_EVENTS = new Set<string>(["opened", "status", "joined"]);
 
@@ -77,6 +92,8 @@ interface ChatConversationProps {
   /** Where the hero's mark lands (the thinking row's avatar). */
   landingRef: RefObject<HTMLSpanElement | null>;
   missing: boolean;
+  /** The agent key a message without an @mention reaches (chats.get replyKey). */
+  replyKey?: string | null;
   state: ThreadState;
 }
 
@@ -88,6 +105,7 @@ export const ChatConversation = ({
   followUp,
   landingRef,
   missing,
+  replyKey,
   state,
 }: ChatConversationProps) => {
   const navigate = useNavigate();
@@ -126,9 +144,13 @@ export const ChatConversation = ({
   );
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const live = useLiveAgents(state.agents, threadId);
+  const answerers = useMemo(
+    () => asChatAnswerers(state.agents, replyKey),
+    [state.agents, replyKey]
+  );
   const { ask, asked, cancel } = useAskedAgents({
     activities,
-    agents: state.agents,
+    agents: answerers,
     parked: false,
   });
   const { sendMessage } = state;
@@ -228,7 +250,10 @@ export const ChatConversation = ({
                   </div>
                 ) : null}
                 {threadId && ready ? (
-                  <TypingRows agents={live} asked={asked} />
+                  <TypingRows
+                    agents={typingAgents(live, answeringKey, asked)}
+                    asked={asked}
+                  />
                 ) : null}
                 {waiting ? (
                   <ThinkingRow

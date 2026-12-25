@@ -148,3 +148,25 @@ export const parseWithParam = (
 /** The `?with=` value that opens a chat with `item`. */
 export const withParamOf = (item: Pick<Talkable, "handle" | "kind">): string =>
   `${item.kind}:${item.handle}`;
+
+/**
+ * A chat's agents as its typing rows should see them: the one a message
+ * without an @mention reaches (chats.get replyKey) counts as the lead, not
+ * the workspace's lead, so a "thinking" row shows whoever really answers
+ * after a switch. Unchanged when that one hasn't joined yet.
+ */
+export const asChatAnswerers = <
+  T extends { id: string; isLead?: boolean; kind: string },
+>(
+  agents: readonly T[],
+  replyKey: string | null | undefined
+): T[] => {
+  if (!(replyKey && agents.some((agent) => agent.id === replyKey))) {
+    return [...agents];
+  }
+  return agents.map((agent) =>
+    agent.kind === "orchestrator"
+      ? { ...agent, isLead: agent.id === replyKey }
+      : agent
+  );
+};

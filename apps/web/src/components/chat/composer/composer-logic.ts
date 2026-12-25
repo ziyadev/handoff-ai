@@ -192,8 +192,8 @@ export const NEW_CHAT_PLACEHOLDERS: readonly string[] = [
   "Type / for commands, @ to talk to one of your agents",
 ];
 
+/** After the chat's own "Reply to <whoever answers>…" (chat-screen.tsx). */
 export const REPLY_PLACEHOLDERS: readonly string[] = [
-  "Reply to Handoff…",
   "Ask a follow-up, or / for commands",
 ];
 
