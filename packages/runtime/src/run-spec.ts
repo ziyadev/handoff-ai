@@ -81,6 +81,12 @@ export interface RunRepo {
   /** Extra refs to fetch before the turn (e.g. another session's branch). */
   fetchRefs?: string[];
   fullName: string;
+  /**
+   * No repository or folder at all (a research or discussion task): the
+   * agent works in an empty scratch directory. No clone, branch, commit or
+   * push; the other fields are placeholders (SCRATCH_REPO).
+   */
+  scratch?: true;
   /** Ref the work branch starts from when it is new; absent = `branch`. */
   startRef?: string;
   workBranch: string;
@@ -388,9 +394,25 @@ const parseFetchRefs = (
   return valid ? { ok: true, value: [...value] } : fail(`Invalid ${field}.`);
 };
 
+/** The repo of a session without a repository: an empty scratch workspace. */
+export const SCRATCH_REPO: RunRepo = {
+  fullName: "scratch",
+  cloneUrl: "",
+  branch: "scratch",
+  workBranch: "scratch-work",
+  scratch: true,
+};
+
+/** The work tree is not a git clone (a plain folder or a scratch workspace). */
+export const isGitlessRepo = (repo: RunRepo): boolean =>
+  repo.direct === true || repo.scratch === true;
+
 const parseRepo = (value: unknown): Parsed<RunRepo> => {
   if (!isRecord(value)) {
     return fail("Missing repo.");
+  }
+  if (value.scratch === true) {
+    return { ok: true, value: { ...SCRATCH_REPO } };
   }
   const { fullName, cloneUrl, branch, workBranch } = value;
   if (

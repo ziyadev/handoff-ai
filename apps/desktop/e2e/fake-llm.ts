@@ -22,6 +22,11 @@
  *   the back-report line into the chat.
  * - "<STOP_ASK>": a long reply streamed slowly, word by word, so Stop can
  *   end it halfway (the stream ends when the request is aborted).
+ * - "research how to build an orchestrator with agents": create_task with
+ *   no folder. Its task (brief carries RESEARCH_MARK) delegates without a
+ *   repository (a scratch session), waits for the worker's findings, posts
+ *   the answer and waits: the backend closes the research task on its own
+ *   and the findings go back to the chat.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text; and names chats: a request
  * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
@@ -196,6 +201,16 @@ const lastAsk = (messages: ChatMessage[]): string => {
     ? last.content
     : JSON.stringify(last?.content ?? "");
 };
+export const RESEARCH_ASK =
+  "research how to build an orchestrator with its agents";
+export const RESEARCH_MARK = "Research task:";
+/** The finding the stub agent reports (stub-claude.mjs). */
+export const RESEARCH_FINDING = "Lead plus role agents";
+export const RESEARCH_TITLE = "Research orchestrators with agents";
+export const RESEARCH_REPLY =
+  "Started a research task on orchestrators with agents; I'll post what it finds.";
+export const RESEARCH_ANSWER =
+  "Answer: a lead orchestrator plans and delegates to role agents, then checks their reports.";
 
 /** The Home chat: answer "hi" in text; start the folder task with create_task. */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
@@ -210,13 +225,23 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   if (listAsked && turn.length === 0) {
     return { slow: LIST_PACE, text: CHAT_LIST_REPLY };
   }
+  if (asked.includes(RESEARCH_ASK)) {
+    if (!calledTools(request.messages).includes("create_task")) {
+      // No folder: research needs none.
+      return toolCall("create_task", {
+        title: RESEARCH_TITLE,
+        description: `${RESEARCH_MARK} the person asked to ${RESEARCH_ASK}. Find out and answer.`,
+      });
+    }
+    return { text: RESEARCH_REPLY };
+  }
   if (!asked.includes(CHAT_TASK_ASK)) {
     return { text: CHAT_HI_REPLY };
   }
   if (!calledTools(request.messages).includes("create_task")) {
     return toolCall("create_task", {
       title: CHAT_TASK_TITLE,
-      brief: `${CHAT_TASK_MARK} ${options.task}`,
+      description: `${CHAT_TASK_MARK} ${options.task}`,
       folder: options.chatFolder.name,
     });
   }
@@ -252,6 +277,36 @@ const chatTaskScript = (
   }
   if (!all.includes("set_status")) {
     return toolCall("set_status", { status: "done" });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
+/**
+ * The research task: delegate with no repository, wait for the findings,
+ * answer, then wait (the backend closes it).
+ */
+const researchTaskScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Research orchestrators with agents",
+      task: "Research how an orchestrator with role agents is built and report the findings.",
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role}'s findings`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: RESEARCH_ANSWER });
   }
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
@@ -344,6 +399,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const available = new Set(request.tools?.map((tool) => tool.function.name));
   if (available.has("create_task")) {
     return chatScript(request, options);
+  }
+  if (asked.includes(RESEARCH_MARK)) {
+    return researchTaskScript(request, options);
   }
   if (asked.includes(CHAT_TASK_MARK)) {
     return chatTaskScript(request, options);

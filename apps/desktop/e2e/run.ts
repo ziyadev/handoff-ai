@@ -15,7 +15,9 @@
  * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
  * chat-notes" starts a task linked in the chat (the folder found and added
  * by create_task), the agent writes the file and the task reports back into
- * the chat. Last, "Generate" on the role draws an avatar with the model and
+ * the chat. A research question in a new chat starts a task with no folder:
+ * its agent runs in an empty scratch workspace, reports findings, the task
+ * closes on its own and the chat gets the findings. Last, "Generate" on the role draws an avatar with the model and
  * the role keeps it, then About & updates, Appearance and the quick prompt.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
@@ -58,6 +60,10 @@ import {
   STOP_ASK,
   STOP_STORY_END,
   STOP_STORY_START,
+  RESEARCH_ANSWER,
+  RESEARCH_ASK,
+  RESEARCH_FINDING,
+  RESEARCH_REPLY,
   startFakeLlm,
 } from "./fake-llm.ts";
 import {
@@ -83,6 +89,8 @@ const CONVEX_BINARY = join(
 );
 const WEB = "http://127.0.0.1:14000";
 const FAKE_LLM_PORT = 14_999;
+/** A task thread page (not a chat). */
+const TASK_URL = /\/threads\/hnd-\d+/u;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
 const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
@@ -758,6 +766,58 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("12c-chat-after-stop");
+
+  step("Home chat: a research question runs as a task without a folder");
+  const callsBefore = llm.calls.length;
+  await page.goto(`${WEB}/dashboard`);
+  const ask = page.getByLabel("Message Handoff");
+  await ask.fill(`Please ${RESEARCH_ASK}.`);
+  await ask.press("Enter");
+  await page.waitForURL(
+    (url) => url.pathname.startsWith("/chat/") && url.href !== chatUrl,
+    { timeout: STEP_TIMEOUT_MS }
+  );
+  await page
+    .getByText(RESEARCH_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("18-research-chat-started");
+  // The task closes by itself and its findings come back to the chat.
+  await page
+    .getByText(RESEARCH_FINDING)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.getByText("is done").first().waitFor({ timeout: 30_000 });
+  await shot("19-research-chat-summary");
+  const researchCalls = llm.calls.slice(callsBefore);
+  process.stdout.write(`  research calls: ${researchCalls.join(", ")}\n`);
+  if (researchCalls.some((call) => call.endsWith("_folder"))) {
+    throw new Error(`the research task looked for a folder: ${researchCalls}`);
+  }
+  if (!researchCalls.includes("delegate")) {
+    throw new Error("the research task never delegated");
+  }
+  // The agent ran in a scratch folder in Handoff's own data, not the user's.
+  const stubLog = readFileSync(join(bin, "stub-claude.log"), "utf8");
+  const research = stubLog.lastIndexOf("research: true");
+  const cwd = stubLog.slice(0, research).split("cwd: ").at(-1)?.split("\n")[0];
+  process.stdout.write(`  research agent cwd: ${cwd}\n`);
+  if (!(research > 0 && cwd?.startsWith(dataDir))) {
+    throw new Error(
+      `the research agent didn't run in a scratch folder: ${cwd}`
+    );
+  }
+  const taskHref = await page
+    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("link")
+    .first()
+    .getAttribute("href");
+  if (!(taskHref && TASK_URL.test(taskHref))) {
+    throw new Error(`the chat's task chip doesn't link a task: ${taskHref}`);
+  }
+  await page.goto(new URL(taskHref, page.url()).toString());
+  await page.getByText(RESEARCH_ANSWER).first().waitFor({ timeout: 30_000 });
+  await shot("20-research-task");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

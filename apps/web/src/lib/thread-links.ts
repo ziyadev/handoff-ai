@@ -18,6 +18,7 @@ export const linkNoun: Record<ThreadLinkKind, string> = {
   issue: "GitHub issue",
   ticket: "Linear ticket",
   release: "release",
+  task: "task",
 };
 
 export const linkKindLabel: Record<ThreadLinkKind, string> = {
@@ -26,6 +27,7 @@ export const linkKindLabel: Record<ThreadLinkKind, string> = {
   issue: "GitHub issue",
   ticket: "Linear ticket",
   release: "Release",
+  task: "Related task",
 };
 
 const SIGNAL_LABEL: Record<LinkProvider, string> = {
@@ -36,6 +38,7 @@ const SIGNAL_LABEL: Record<LinkProvider, string> = {
   posthog: "PostHog signal",
   grafana: "Grafana alert",
   webhook: "Webhook signal",
+  handoff: "Handoff task",
 };
 
 /**

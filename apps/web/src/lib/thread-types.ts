@@ -381,14 +381,16 @@ export type LinkProvider =
   | "vercel"
   | "posthog"
   | "grafana"
-  | "webhook";
+  | "webhook"
+  | "handoff";
 
 export type ThreadLinkKind =
   | "signal"
   | "pull-request"
   | "issue"
   | "ticket"
-  | "release";
+  | "release"
+  | "task";
 
 /** Something outside Handoff attached to the thread (alert, PR, ticket…). */
 export interface ThreadLink {

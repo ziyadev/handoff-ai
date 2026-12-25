@@ -22,6 +22,7 @@ export const LINK_NOUN: Record<LinkKind, string> = {
   issue: "GitHub issue",
   ticket: "Linear ticket",
   release: "release",
+  task: "task",
 };
 
 const GITHUB_ITEM =

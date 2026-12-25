@@ -210,7 +210,8 @@ export interface Delegated {
   agentKey: string;
   /** Ref the new work branch starts from (delegate `base`). */
   baseRef?: string;
-  branch: string;
+  /** The work branch; absent without a repository (scratch workspace). */
+  branch?: string;
   /** Sent as a follow-up turn in the worker's open session (no new run). */
   followUp: boolean;
   /** What `base` / `continue_branch` did, for the delegating agent. */
@@ -471,7 +472,7 @@ const takesFollowUp = (
   run: {
     harnessId: string;
     modelId: string;
-    repositoryId: Id<"repositories">;
+    repositoryId: Id<"repositories"> | undefined;
   }
 ): last is Doc<"sessions"> =>
   last !== null &&
@@ -618,18 +619,12 @@ const checkDelegation = async (
       `delegate refused, nothing was started: role "${role.slug}" uses a harness that can't run yet. Change it with update_role or use another role.`
     );
   }
+  // No repository (a research or discussion task): the worker runs in an
+  // empty scratch workspace, with no branch, commit or pull request.
   const repositoryId = input.repositoryId ?? thread.repositoryId;
-  if (!repositoryId) {
-    throw threadError(
-      "invalid",
-      "delegate: this thread has no repository yet. Pass the repository to work in."
-    );
-  }
-  const repository = await requireRepository(
-    ctx,
-    repositoryId,
-    thread.organizationId
-  );
+  const repository = repositoryId
+    ? await requireRepository(ctx, repositoryId, thread.organizationId)
+    : null;
   const isSpecialist =
     from?.kind === "orchestrator" &&
     from.orchestratorId !== thread.leadOrchestratorId;
@@ -639,8 +634,8 @@ const checkDelegation = async (
       `delegate: "${role.slug}" isn't one of your roles. Delegate only to the roles listed as yours, or report what you need instead.`
     );
   }
-  const allowed = repository.allowedRoleIds ?? [];
-  if (allowed.length > 0 && !allowed.includes(role._id)) {
+  const allowed = repository?.allowedRoleIds ?? [];
+  if (repository && allowed.length > 0 && !allowed.includes(role._id)) {
     const slugs = (
       await Promise.all(allowed.map((id) => ctx.db.get("agentRoles", id)))
     )
@@ -687,21 +682,28 @@ const checkBase = async (
   input: {
     base?: string;
     continueBranch: boolean;
-    repository: Doc<"repositories">;
+    repository: Doc<"repositories"> | null;
     role: Doc<"agentRoles">;
     task: string;
   }
 ): Promise<BaseTarget | null> => {
-  const { continueBranch, role } = input;
+  const { continueBranch, role, repository } = input;
+  if (!repository && input.base?.trim()) {
+    throw threadError(
+      "invalid",
+      "delegate refused, nothing was started: base and continue_branch need a repository; this thread has none."
+    );
+  }
   if (continueBranch && !input.base?.trim()) {
     throw threadError(
       "invalid",
       "delegate refused, nothing was started: continue_branch needs a base (the worker whose branch to continue)."
     );
   }
-  const target = input.base?.trim()
-    ? await resolveBase(ctx, thread, input.repository, input.base)
-    : null;
+  const target =
+    repository && input.base?.trim()
+      ? await resolveBase(ctx, thread, repository, input.base)
+      : null;
   const refusal =
     target && continueBranch ? continueRefusal(role, target) : null;
   if (refusal) {
@@ -757,6 +759,47 @@ const fallbackNote = (run: RoleRun): string | null =>
     ? `runs on ${harnessLabel(run.harnessId)} because ${harnessLabel(run.fallbackFrom)} isn't connected`
     : null;
 
+/**
+ * A new session's repository, branches and carried PR; none without a
+ * repository (a scratch session: no branch, commit or PR).
+ */
+const sessionGitFields = (input: {
+  continueBranch: boolean;
+  ownBranch: string;
+  repository: Doc<"repositories"> | null;
+  reused: Doc<"sessions"> | null;
+  target: BaseTarget | null;
+}): Partial<
+  Pick<
+    Doc<"sessions">,
+    | "baseRef"
+    | "branch"
+    | "prNumber"
+    | "prUrl"
+    | "repositoryId"
+    | "sharedBranchOf"
+  >
+> => {
+  const { continueBranch, ownBranch, repository, target } = input;
+  if (!repository) {
+    return {};
+  }
+  const { branch, baseRef } = branchRefs(target, continueBranch, ownBranch);
+  return {
+    repositoryId: repository._id,
+    branch,
+    ...(baseRef ? { baseRef } : {}),
+    ...(target && continueBranch ? { sharedBranchOf: target.branch } : {}),
+    ...carriedPr({
+      continueBranch,
+      ownBranch,
+      repositoryId: repository._id,
+      reused: input.reused,
+      target,
+    }),
+  };
+};
+
 export const delegateWork = async (
   ctx: MutationCtx,
   input: {
@@ -790,7 +833,14 @@ export const delegateWork = async (
   const key =
     reused?.agent.key ?? (await uniqueAgentKey(ctx, thread._id, role.slug));
   const ownBranch = workBranch(thread.number, key);
-  const { branch, baseRef } = branchRefs(target, continueBranch, ownBranch);
+  const git = sessionGitFields({
+    continueBranch,
+    ownBranch,
+    repository,
+    reused: reused?.last ?? null,
+    target,
+  });
+  const { branch, baseRef } = git;
   const harnessId = run.harnessId as Doc<"sessions">["harnessId"];
   const modelId = runModelId(harnessId, run.modelId);
   const summary = delegationSummary(input.summary, task);
@@ -800,7 +850,7 @@ export const delegateWork = async (
     takesFollowUp(reused.last, {
       harnessId,
       modelId,
-      repositoryId: repository._id,
+      repositoryId: repository?._id,
     })
   ) {
     return await delegateFollowUp(ctx, thread, {
@@ -823,17 +873,7 @@ export const delegateWork = async (
     harnessId,
     modelId,
     task,
-    repositoryId: repository._id,
-    branch,
-    ...(baseRef ? { baseRef } : {}),
-    ...(target && continueBranch ? { sharedBranchOf: target.branch } : {}),
-    ...carriedPr({
-      continueBranch,
-      ownBranch,
-      repositoryId: repository._id,
-      reused: reused?.last ?? null,
-      target,
-    }),
+    ...git,
     state: "starting",
     driver: { kind: "agent" },
     // The requester: the member who last drove the thread (kept for
@@ -870,7 +910,7 @@ export const delegateWork = async (
       costUsd: 0,
     });
   }
-  if (!thread.repositoryId) {
+  if (repository && !thread.repositoryId) {
     await ctx.db.patch("threads", thread._id, {
       repositoryId: repository._id,
       repoFullName: repository.fullName,
@@ -900,7 +940,7 @@ export const delegateWork = async (
   });
   return {
     agentKey: key,
-    branch,
+    ...(branch ? { branch } : {}),
     followUp: false,
     sessionId,
     ...(baseRef ? { baseRef } : {}),
@@ -944,7 +984,9 @@ const delegateFollowUp = async (
   await moveToProgress(ctx, thread, fromKey);
   return {
     agentKey: agent.key,
-    branch: session.branch ?? workBranch(thread.number, agent.key),
+    ...(session.repositoryId
+      ? { branch: session.branch ?? workBranch(thread.number, agent.key) }
+      : {}),
     followUp: true,
     sessionId: session._id,
   };
@@ -969,7 +1011,7 @@ export const delegate = internalMutation({
     agentKey: v.string(),
     baseRef: v.optional(v.string()),
     note: v.optional(v.string()),
-    branch: v.string(),
+    branch: v.optional(v.string()),
     followUp: v.boolean(),
     retry: v.optional(v.boolean()),
     sessionId: v.id("sessions"),

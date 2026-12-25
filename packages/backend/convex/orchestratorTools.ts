@@ -97,7 +97,7 @@ export const orchestratorToolSchemas = {
       .string()
       .optional()
       .describe(
-        'Repository full name ("owner/repo"). Defaults to the thread repository.'
+        'Repository full name ("owner/repo"). Defaults to the thread repository. Without one (research, questions, discussion) the worker runs in an empty scratch workspace with no git.'
       ),
     todoIds: z
       .array(z.string())
@@ -833,6 +833,10 @@ const handoffScope = (
 });
 
 /** The turn's action note for a delegation (a retry says so). */
+/** delegate's answer for a worker without a repository. */
+const NO_REPOSITORY_NOTE =
+  "No repository: the worker researches in an empty scratch workspace (no branch, commit or pull request). Its report is the result: post the findings in the thread.";
+
 const delegateNote = (result: {
   agentKey: string;
   followUp: boolean;
@@ -960,7 +964,9 @@ export const orchestratorToolHandlers: {
     const baseNote = result.note?.trim() ? [result.note.trim()] : [];
     return {
       agent: `@${result.agentKey}`,
-      branch: result.branch,
+      ...(result.branch
+        ? { branch: result.branch }
+        : { workspace: NO_REPOSITORY_NOTE }),
       ...(result.baseRef ? { baseRef: result.baseRef } : {}),
       note: [
         started,

@@ -21,7 +21,13 @@ import { resolveFolderForTask } from "./orchestratorFolders";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
 import { wakeOrchestrator } from "./orchestratorWake";
-import { insertActivity, leadKey, workspaceRepositories } from "./threadCore";
+import {
+  attachLink,
+  insertActivity,
+  leadKey,
+  workspaceRepositories,
+} from "./threadCore";
+import type { ParsedLink } from "./threadLinkParse";
 import {
   CLOSED_THREAD_STATUSES,
   isChatThread,
@@ -29,14 +35,17 @@ import {
   threadError,
   threadKey,
 } from "./threadModel";
+import { takesHandoffs } from "./threadOps";
 import { CHAT_PERMISSION_MODE } from "./threadPermissions";
 import { createManualThread } from "./threads";
 
 export const CREATE_TASK_TOOL_DESCRIPTION =
-  "Start a task: a separate thread where you (as the task's lead) and your workers do real work (changing code, fixing a bug, building or investigating something that takes more than a quick look). It runs on its own with full autonomy; the person follows it on the Tasks page and you'll post here when it's done or needs them. Returns the task's ref and path: link it in your reply as [ref](path).";
+  "Start a task: a separate thread where you (as the task's lead) and your workers do real work (changing code, fixing a bug, building something, or researching / investigating something that takes more than a quick look). It runs on its own with full autonomy; the person follows it on the Tasks page and you'll post here when it's done or needs them. A task needs no folder or repository: research, questions, planning and discussion run without one (the agents work in a scratch space and the task closes with their findings). Pass folder or repository only when the person named one or the work clearly changes files in a specific project. Returns the task's ref and path: link it in your reply as [ref](path).";
 
 const TITLE_MAX = 120;
 const BRIEF_MAX = 8000;
+const MAX_RELATED = 5;
+const TASK_KEY = /^[A-Za-z]+-(?<number>\d+)$/u;
 
 export const createTaskToolSchema = z.object({
   title: z
@@ -46,30 +55,53 @@ export const createTaskToolSchema = z.object({
     .describe(
       'Short task title, like an issue title ("Fix the login redirect loop").'
     ),
-  brief: z
+  description: z
     .string()
     .min(1)
     .max(BRIEF_MAX)
     .describe(
-      "Everything the task needs: the person's request in their own words (quote it), what you already know from this chat, where to look, what done looks like. The task can't see this chat."
+      "The ticket body, straight to the point: what to make or find out, the key details from this chat, and what done looks like. The task can't see this chat. Only the work: no notes on where it came from, its status, who picks it up or when (use relatedTasks, status and orchestrator for those)."
+    ),
+  relatedTasks: z
+    .array(z.string())
+    .max(MAX_RELATED)
+    .optional()
+    .describe(
+      'Keys of tasks this one comes from or relates to (["HND-2"]). They are shown as links on the task, so don\'t mention them in the description.'
+    ),
+  orchestrator: z
+    .string()
+    .optional()
+    .describe(
+      "A specialist orchestrator (name or handle) to hand the task to, only when the person asked for one. With status backlog it gets the task when someone moves it to To-do."
     ),
   repository: z
     .string()
     .optional()
     .describe(
-      "Repository full name from your context. Defaults to the chat's repository, else the person's usual one."
+      "Repository full name from your context, only when the work changes code in it. Leave out for research, questions or discussion: the task then runs without a repository."
+    ),
+  status: z
+    .enum(["todo", "backlog"])
+    .optional()
+    .describe(
+      'Where the task starts. "todo" (default): it starts right away. "backlog": just a ticket for later, nothing starts until someone moves it to To-do; use it when the person asks for a ticket, an issue or a backlog item.'
     ),
   folder: z
     .string()
     .optional()
     .describe(
-      'Desktop app: the folder to work in, as the person named it ("my desktop", "the budget folder") or its path. Found and added for you; use instead of repository.'
+      'Desktop app: the folder to work in, only when the person named one ("my desktop", "the budget folder") or its path. Found and added for you; use instead of repository. Never guess one: leave it out for research, questions or discussion.'
     ),
 });
 
 export type CreateTaskInput = z.infer<typeof createTaskToolSchema>;
 
-/** The chat's repository pick: a named one of the workspace, else the chat's. */
+/**
+ * The task's repository: a named one of the workspace, else the chat's own
+ * (only when the chat was started on one), else none. Never the person's
+ * default: a task without a named folder is folderless (research).
+ */
 const pickRepository = async (
   ctx: MutationCtx,
   chat: Doc<"threads">,
@@ -96,6 +128,75 @@ const pickRepository = async (
   return match._id;
 };
 
+/** The workspace's tasks for `keys` ("HND-2"); refuses unknown ones. */
+const relatedTasks = async (
+  ctx: MutationCtx,
+  chat: Doc<"threads">,
+  keys: string[]
+): Promise<Doc<"threads">[]> => {
+  const found: Doc<"threads">[] = [];
+  for (const raw of keys.slice(0, MAX_RELATED)) {
+    const key = raw.trim();
+    const number = Number(TASK_KEY.exec(key)?.groups?.number);
+    const thread = Number.isFinite(number)
+      ? // biome-ignore lint/performance/noAwaitInLoops: at most MAX_RELATED, in order.
+        await ctx.db
+          .query("threads")
+          .withIndex("by_organizationId_and_number", (q) =>
+            q.eq("organizationId", chat.organizationId).eq("number", number)
+          )
+          .first()
+      : null;
+    if (!thread || isChatThread(thread)) {
+      throw threadError(
+        "not_found",
+        `No task "${key.slice(0, 40)}" in this workspace. Use a key like HND-2, or leave it out.`
+      );
+    }
+    if (!found.some((task) => task._id === thread._id)) {
+      found.push(thread);
+    }
+  }
+  return found;
+};
+
+/** A link row pointing at another task of the workspace. */
+const taskReference = (task: Doc<"threads">): ParsedLink => ({
+  kind: "task",
+  provider: "handoff",
+  ref: threadKey(task.number),
+  title: task.title,
+  url: taskPath(task.number),
+});
+
+/** A specialist that takes hand-offs, by name, slug or id. */
+const pickSpecialist = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  name: string
+): Promise<Doc<"orchestrators">> => {
+  const wanted = name.trim().replace(LEADING_AT, "").toLowerCase();
+  const all = await ctx.db
+    .query("orchestrators")
+    .withIndex("by_organizationId_and_slug", (q) =>
+      q.eq("organizationId", organizationId)
+    )
+    .take(MAX_ORCHESTRATORS);
+  const match = all.find(
+    (orchestrator) =>
+      orchestrator._id === name.trim() ||
+      orchestrator.slug.toLowerCase() === wanted ||
+      orchestrator.name.toLowerCase() === wanted
+  );
+  if (match && takesHandoffs(match, organizationId)) {
+    return match;
+  }
+  throw threadError(
+    "not_found",
+    `No specialist orchestrator "${name.slice(0, 60)}" that takes hand-offs. Leave orchestrator out to keep it with you.`
+  );
+};
+
 /**
  * Creates the task thread for chat `chatId`: the chat person's thread
  * (created by and acting as them), led by the same lead, in Never ask mode,
@@ -107,6 +208,12 @@ export const createTaskFromChat = internalMutation({
     title: v.string(),
     brief: v.string(),
     repository: v.optional(v.string()),
+    /** "backlog": created parked (no agent starts); default "todo". */
+    status: v.optional(v.union(v.literal("todo"), v.literal("backlog"))),
+    /** Task keys ("HND-2") linked as references (threadLinks, kind task). */
+    relatedTaskKeys: v.optional(v.array(v.string())),
+    /** A specialist's name or handle: handed the task (now, or out of Backlog). */
+    orchestrator: v.optional(v.string()),
   },
   returns: v.object({
     threadId: v.id("threads"),
@@ -130,6 +237,11 @@ export const createTaskFromChat = internalMutation({
       );
     }
     const repositoryId = await pickRepository(ctx, chat, args.repository);
+    const related = await relatedTasks(ctx, chat, args.relatedTaskKeys ?? []);
+    const specialist = args.orchestrator?.trim()
+      ? await pickSpecialist(ctx, chat.organizationId, args.orchestrator)
+      : null;
+    const parked = args.status === "backlog";
     const lead = await leadKey(ctx, chat);
     const leadAgent = await ctx.db
       .query("threadAgents")
@@ -143,16 +255,36 @@ export const createTaskFromChat = internalMutation({
       {
         title: args.title.trim().slice(0, TITLE_MAX),
         brief: args.brief,
-        ...(repositoryId ? { repositoryId } : {}),
+        // None on purpose: never fall back to the creator's default folder.
+        repositoryId: repositoryId ?? null,
         // The chat's own mode (chats.create picks it from the person's rights).
         permissionMode: chat.permissionMode ?? CHAT_PERMISSION_MODE,
         source: { kind: "manual", label: "Chat" },
         kind: "task",
         parentChatId: chat._id,
+        // Backlog: a ticket only, created parked (its lead isn't woken).
+        ...(parked ? { status: "backlog" as const } : {}),
+        // Now: handed to the specialist at once; backlog: when it leaves.
+        ...(specialist && !parked ? { orchestratorId: specialist._id } : {}),
       },
       { key: lead, name: leadAgent?.name ?? "The orchestrator" }
     );
     const task = await ctx.db.get("threads", created.threadId);
+    if (task && specialist && parked) {
+      await ctx.db.patch("threads", task._id, {
+        plannedOrchestratorId: specialist._id,
+      });
+    }
+    if (task) {
+      for (const source of related) {
+        // biome-ignore lint/performance/noAwaitInLoops: links keep the given order.
+        await attachLink(ctx, task, taskReference(source), {
+          how: "created from the chat",
+          linkedByKey: lead,
+          silent: true,
+        });
+      }
+    }
     const number = task?.number ?? 0;
     return {
       threadId: created.threadId,
@@ -164,6 +296,9 @@ export const createTaskFromChat = internalMutation({
 });
 
 /** A folder argument that is a path rather than a name. */
+const LEADING_AT = /^@/u;
+const MAX_ORCHESTRATORS = 100;
+
 const FOLDER_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]|~)/u;
 
 /**
@@ -196,7 +331,7 @@ const repositoryForFolder = async (
   return {
     error: offers
       ? `${resolved.message} Matches: ${offers}. Ask the person which one, then call create_task with its path as folder.`
-      : `${resolved.message} Ask the person where it is, or start the task without a folder.`,
+      : `${resolved.message} If the work doesn't need files, start the task without a folder; otherwise ask the person where it is.`,
   };
 };
 
@@ -221,8 +356,13 @@ const runCreateTask = async (
       {
         chatId: options.threadId,
         title: input.title,
-        brief: input.brief,
+        brief: input.description,
         ...(repository ? { repository } : {}),
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.relatedTasks?.length
+          ? { relatedTaskKeys: input.relatedTasks }
+          : {}),
+        ...(input.orchestrator ? { orchestrator: input.orchestrator } : {}),
       }
     );
     options.turn.actions.push(
@@ -233,7 +373,10 @@ const runCreateTask = async (
       ref: created.ref,
       path: created.path,
       link: created.link,
-      next: `Tell the person in one or two sentences what the task will do and link it as ${created.link}. You'll post here when it's done or needs them; don't wait on it.`,
+      next:
+        input.status === "backlog"
+          ? `Created in the backlog; nothing runs until someone moves it to To-do. Reply with one short line linking ${created.link}, nothing more.`
+          : `Reply with one short line saying what the task will do, linking ${created.link}. You'll post here when it's done or needs them; don't wait on it.`,
     };
   } catch (error) {
     return { ok: false, error: toolErrorMessage(error) };
