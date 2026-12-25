@@ -44,6 +44,7 @@ import {
   CHAT_TASK_MARK,
   CHAT_TASK_REPLY,
   CHAT_TASK_TITLE,
+  CHAT_TITLE,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
@@ -467,6 +468,8 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("08-chat-hi");
+  // The fast model names the chat (it was "hi" until then).
+  await page.getByText(CHAT_TITLE).first().waitFor({ timeout: 30_000 });
   if (llm.calls.includes("create_task")) {
     throw new Error('"hi" started a task');
   }

@@ -19,7 +19,8 @@
  *   waits for the worker, says it's done and sets itself done, which posts
  *   the back-report line into the chat.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
- * JSON schema gets AVATAR_MARK back as text.
+ * JSON schema gets AVATAR_MARK back as text; and names chats: a request
+ * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
  * No real model is involved.
  */
 import { LIGHTHOUSE } from "../../../packages/backend/tests/fixtures/marks.ts";
@@ -117,6 +118,10 @@ export const DIRECT_FOLDER_ASK = "Work on the folder called";
 export const DIRECT_DONE_REPLY = "Done: HELLO.md is in your folder.";
 export const DIRECT_NOT_FOUND_REPLY = "find_folder didn't find the folder.";
 
+/** How chatTitles.ts's TITLE_SYSTEM_PROMPT starts. */
+const TITLE_PROMPT_START = "You name chat conversations.";
+/** The title the fast model gives every chat. */
+export const CHAT_TITLE = "Saying hello to Handoff";
 export const CHAT_HI_REPLY = "Hi! I'm Handoff. What are we working on today?";
 export const CHAT_TASK_ASK = "add a HELLO.md to the folder called";
 export const CHAT_TASK_MARK = "Chat task:";
@@ -428,6 +433,14 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
           ],
           usage,
         });
+      }
+      if (
+        String(request.messages[0]?.content ?? "").startsWith(
+          TITLE_PROMPT_START
+        )
+      ) {
+        calls.push("chat_title");
+        return textJson(request, `"${CHAT_TITLE}."`);
       }
       const call = nextCall(request, options);
       if ("text" in call) {

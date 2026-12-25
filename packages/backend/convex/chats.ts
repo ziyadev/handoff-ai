@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import { scheduleChatTitle } from "./chatTitles";
 import { memberPermissions } from "./handoffTools/actor";
 import { hasCapability } from "./permissions";
 import type { ThreadActor } from "./threadAccess";
@@ -234,6 +235,11 @@ export const create = mutation({
       attachmentIds,
       source: { kind: "manual", label: "Chat" },
     });
+    const chat = await ctx.db.get("threads", threadId);
+    if (chat) {
+      // The first message is the title until the fast model names the chat.
+      await scheduleChatTitle(ctx, chat, text);
+    }
     return { chatId: threadId };
   },
 });
@@ -267,7 +273,10 @@ export const rename = mutation({
     if (next.length > TITLE_MAX) {
       throw threadError("invalid", `Title is too long (max ${TITLE_MAX}).`);
     }
-    await ctx.db.patch("threads", chat._id, { title: next });
+    await ctx.db.patch("threads", chat._id, {
+      title: next,
+      titleSource: "user",
+    });
     return null;
   },
 });

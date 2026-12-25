@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import { FakeDb } from "./fake-db";
@@ -46,6 +46,7 @@ mock.module("../convex/workspaces", () => ({
 }));
 
 const chats = await import("../convex/chats");
+const chatTitles = await import("../convex/chatTitles");
 const threads = await import("../convex/threads");
 const threadCleanup = await import("../convex/threadCleanup");
 const nav = await import("../convex/nav");
@@ -303,5 +304,114 @@ describe("chats", () => {
     const chatId = await createChat();
     await run(chats.send, { chatId, text: "@sam have a look" });
     expect(rows("inboxItems")).toHaveLength(0);
+  });
+});
+
+describe("chat titles", () => {
+  const realFetch = globalThis.fetch;
+  const savedGateway = process.env.LLM_GATEWAY_URL;
+  let requests: { model: string; system: string; user: string }[];
+
+  /** The gateway answers `answer` (or fails with `status`). */
+  const gateway = (answer: string, status = 200) => {
+    process.env.LLM_GATEWAY_URL = "http://127.0.0.1:14337/llm/v1";
+    globalThis.fetch = ((_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as {
+        messages: { content: string }[];
+        model: string;
+      };
+      requests.push({
+        model: body.model,
+        system: body.messages[0]?.content ?? "",
+        user: body.messages[1]?.content ?? "",
+      });
+      return Promise.resolve(
+        status === 200
+          ? Response.json({
+              choices: [{ message: { role: "assistant", content: answer } }],
+            })
+          : new Response("no login", { status })
+      );
+    }) as unknown as typeof fetch;
+  };
+
+  /** Runs the scheduled title job, its mutation against the fake db. */
+  const runTitleJob = async (chatId: string) => {
+    const job = scheduled.findLast((row) => row.name === "chatTitles:generate");
+    expect(job?.args.chatId).toBe(chatId);
+    const actionCtx = {
+      runMutation: (_ref: unknown, args: unknown) =>
+        run(chatTitles.apply, args),
+    };
+    await (chatTitles.generate as unknown as { _handler: Handler })._handler(
+      actionCtx,
+      job?.args
+    );
+  };
+
+  beforeEach(() => {
+    requests = [];
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    process.env.LLM_GATEWAY_URL = savedGateway ?? "";
+  });
+
+  test("the fast model names a new chat", async () => {
+    gateway('"Planning today\'s work."');
+    const chatId = await createChat("What's the plan for today?");
+    // The first message stands in until the model answers.
+    expect(threadRow(chatId).title).toBe("What's the plan for today?");
+    await runTitleJob(chatId);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.system).toBe(chatTitles.TITLE_SYSTEM_PROMPT);
+    expect(requests[0]?.user).toBe("What's the plan for today?");
+    expect(threadRow(chatId)).toMatchObject({
+      title: "Planning today's work",
+      titleSource: "ai",
+    });
+  });
+
+  test("a chat the person renamed keeps their title", async () => {
+    gateway("Planning the day");
+    const chatId = await createChat();
+    await run(chats.rename, { chatId, title: "My day" });
+    await runTitleJob(chatId);
+    expect(threadRow(chatId)).toMatchObject({
+      title: "My day",
+      titleSource: "user",
+    });
+  });
+
+  test("a failed or unusable answer keeps the first message", async () => {
+    gateway("", 401);
+    const chatId = await createChat("What's the plan for today?");
+    await runTitleJob(chatId);
+    expect(threadRow(chatId).title).toBe("What's the plan for today?");
+    expect(threadRow(chatId).titleSource).toBeUndefined();
+    gateway(
+      "Here is a title that is far too long to be a chat title at all, sorry"
+    );
+    await runTitleJob(chatId);
+    expect(threadRow(chatId).title).toBe("What's the plan for today?");
+  });
+
+  test("the title model follows the lead's login", () => {
+    expect(chatTitles.titleModelFor("anthropic/claude-opus-5-6", true)).toBe(
+      "anthropic/claude-haiku-5-5"
+    );
+    expect(chatTitles.titleModelFor("openai-codex/gpt-6.2-sol", true)).toBe(
+      "openai-codex/gpt-6-luna"
+    );
+    expect(chatTitles.titleModelFor(undefined, true)).toBe(
+      "anthropic/claude-haiku-5-5"
+    );
+    expect(chatTitles.titleModelFor("z-ai/glm-5.3", false)).toBe(
+      "z-ai/glm-5.3-flash"
+    );
+    expect(chatTitles.cleanTitle("Title: Fix the login bug!")).toBe(
+      "Fix the login bug"
+    );
   });
 });

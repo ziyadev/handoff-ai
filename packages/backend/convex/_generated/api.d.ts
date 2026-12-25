@@ -23,6 +23,7 @@ import type * as authUser from "../authUser.js";
 import type * as avatars from "../avatars.js";
 import type * as baseHealth from "../baseHealth.js";
 import type * as budgetModel from "../budgetModel.js";
+import type * as chatTitles from "../chatTitles.js";
 import type * as chats from "../chats.js";
 import type * as ciRules from "../ciRules.js";
 import type * as containerSizes from "../containerSizes.js";
@@ -249,6 +250,7 @@ declare const fullApi: ApiFromModules<{
   avatars: typeof avatars;
   baseHealth: typeof baseHealth;
   budgetModel: typeof budgetModel;
+  chatTitles: typeof chatTitles;
   chats: typeof chats;
   ciRules: typeof ciRules;
   containerSizes: typeof containerSizes;

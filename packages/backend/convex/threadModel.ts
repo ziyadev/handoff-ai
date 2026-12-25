@@ -293,6 +293,14 @@ export const threadFields = {
   /** Per-workspace sequence; key = `HND-${number}`. */
   number: v.number(),
   title: v.string(),
+  /**
+   * Chats only (chatTitles.ts): where the title came from. `auto` (or unset):
+   * the first message; `ai`: the fast model named it; `user`: renamed by the
+   * person, never replaced.
+   */
+  titleSource: v.optional(
+    v.union(v.literal("auto"), v.literal("ai"), v.literal("user"))
+  ),
   status: threadStatusValidator,
   attention: attentionValidator,
   source: threadSourceValidator,
