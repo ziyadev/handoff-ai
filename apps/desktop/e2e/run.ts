@@ -83,6 +83,7 @@ import {
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 import { dualShot, runGoogleChecks } from "./google.ts";
 import {
+  agyInstallerDir,
   git,
   makeFakeComputer,
   makeGitRepo,
@@ -469,12 +470,21 @@ try {
     .getByText("Signed in as e2e@example.com")
     .waitFor({ timeout: 60_000 });
   await obShot("01c-onboarding-harness");
-  // Google's Antigravity is a choice too (its stand-in `agy` is signed in
-  // on PATH; pinned, it isn't installed: the sign-in help shows).
+  // Google's Antigravity is a choice too (pinned, its stand-in `agy` is
+  // signed in where its installer puts it; on PATH mode it isn't installed
+  // yet: the sign-in help shows).
   await onboarding.getByRole("button", { name: /^Antigravity/u }).click();
   await onboarding
     .getByRole("button", { name: "Use Antigravity" })
     .waitFor({ timeout: 10_000 });
+  if (CLI_SOURCE !== "pinned") {
+    // Not installed: the same Install / Sign in control as Settings.
+    const install = onboarding
+      .getByRole("region", { name: /sign-in$/u })
+      .getByRole("button", { name: "Install" });
+    await install.waitFor({ timeout: 30_000 });
+    await install.scrollIntoViewIfNeeded();
+  }
   await dualShot(onboarding, OUT, "g00-onboarding-google", GOOGLE_SHOTS);
   await onboarding.getByRole("button", { name: /^Claude Code/u }).click();
   await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
@@ -1140,6 +1150,8 @@ try {
 
   await runGoogleChecks({
     bin,
+    cliSource: CLI_SOURCE,
+    agyDir: agyInstallerDir(home),
     browser,
     llmCalls: llm.calls,
     openUrl,

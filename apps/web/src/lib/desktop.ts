@@ -5,18 +5,22 @@
  */
 export const IS_DESKTOP = import.meta.env.VITE_HANDOFF_DESKTOP === "1";
 
-/** The terminal command that signs a harness in on this computer. */
+/**
+ * The terminal command that signs a harness in on this computer. Google's
+ * CLIs aren't here: they install and sign in in the app
+ * (GOOGLE_SIGN_IN_PLACE).
+ */
 export const HOST_SIGN_IN_COMMANDS: Readonly<Record<string, string>> = {
   "claude-code": "claude",
   codex: "codex login",
   "github-copilot": "gh auth login",
-  antigravity: "agy login",
-  "gemini-cli": "gemini",
 };
 
+/** Where Google's CLIs install and sign in (also each one's Agents page). */
+export const GOOGLE_SIGN_IN_PLACE = "Settings > AI subscription > Google";
+
 /** One line on how to sign the coding agents in on this computer. */
-export const HOST_SIGN_IN_HINT =
-  "Sign in once in a terminal on this computer: `claude`, `codex login`, `gh auth login`, `agy login` or `gemini`.";
+export const HOST_SIGN_IN_HINT = `Sign in once in a terminal on this computer: \`claude\`, \`codex login\` or \`gh auth login\`. Google's CLIs sign in from ${GOOGLE_SIGN_IN_PLACE}.`;
 
 /**
  * Website pages the desktop app never shows (`/` already goes to sign-in or

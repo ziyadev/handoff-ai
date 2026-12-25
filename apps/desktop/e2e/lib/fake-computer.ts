@@ -13,21 +13,89 @@ const IS_WINDOWS = process.platform === "win32";
 const STUB = join(import.meta.dir, "..", "stub-claude.mjs");
 const GEMINI_STUB = join(import.meta.dir, "..", "stub-gemini.mjs");
 
-/**
- * Google's stand-in CLIs: `gemini` (stub-gemini.mjs; pinned or on PATH) and,
- * on PATH only, `agy` (Antigravity CLI is never pinned).
- */
-const installGoogleStubs = (bin: string, withAgy: boolean): void => {
-  const names = withAgy ? ["gemini", "agy"] : ["gemini"];
-  for (const name of names) {
-    if (IS_WINDOWS) {
-      copyFileSync(GEMINI_STUB, join(bin, `stub-${name}.mjs`));
-      writeFileSync(join(bin, `${name}.cmd`), npmShim(`stub-${name}.mjs`));
-    } else {
-      copyFileSync(GEMINI_STUB, join(bin, name));
-      chmodSync(join(bin, name), 0o755);
-    }
+/** One of Google's stand-in CLIs (stub-gemini.mjs) as `name` in `bin`. */
+const installGoogleStub = (bin: string, name: "gemini" | "agy"): void => {
+  mkdirSync(bin, { recursive: true });
+  if (IS_WINDOWS) {
+    copyFileSync(GEMINI_STUB, join(bin, `stub-${name}.mjs`));
+    writeFileSync(join(bin, `${name}.cmd`), npmShim(`stub-${name}.mjs`));
+  } else {
+    copyFileSync(GEMINI_STUB, join(bin, name));
+    chmodSync(join(bin, name), 0o755);
   }
+};
+
+/**
+ * The Antigravity CLI stand-in `agy` in `dir`, signed in or not (its
+ * sign-in shared with the Antigravity app lives in a marker next to it).
+ */
+export const installAgyStub = (dir: string, signedIn: boolean): void => {
+  installGoogleStub(dir, "agy");
+  if (signedIn) {
+    writeFileSync(join(dir, "agy-signed-in"), "e2e@example.com\n");
+  }
+};
+
+/**
+ * Where the official Antigravity CLI installer puts `agy` on macOS and
+ * Linux, off a desktop app's PATH: `~/.local/bin` (one of the places the
+ * runtime looks on Windows too; the real host's %LOCALAPPDATA% is left
+ * alone).
+ */
+export const agyInstallerDir = (home: string): string =>
+  join(home, ".local", "bin");
+
+/**
+ * A stand-in for Google's Antigravity CLI installer (no network), run by
+ * Settings > Install through HANDOFF_AGY_INSTALLER: it prints progress, fails
+ * the first time (the install guide fallback shows), then puts the signed-out
+ * `agy` stand-in where the real installer does.
+ */
+const writeAgyInstaller = (out: string, home: string): string => {
+  const staging = join(out, "agy-release");
+  installAgyStub(staging, false);
+  const dest = agyInstallerDir(home);
+  const failedOnce = join(out, "agy-installer-failed-once");
+  if (IS_WINDOWS) {
+    const script = join(out, "install-agy.ps1");
+    writeFileSync(
+      script,
+      [
+        'Write-Output "Downloading the Antigravity CLI (e2e)..."',
+        `if (-not (Test-Path '${failedOnce}')) {`,
+        "  Start-Sleep -Seconds 6",
+        `  New-Item -ItemType File -Path '${failedOnce}' | Out-Null`,
+        `  [Console]::Error.WriteLine("Error: couldn't reach the download server (e2e)")`,
+        "  exit 1",
+        "}",
+        `New-Item -ItemType Directory -Force -Path '${dest}' | Out-Null`,
+        `Copy-Item -Path '${staging}\\*' -Destination '${dest}' -Force`,
+        `Write-Output "Installed agy to ${dest}"`,
+        "",
+      ].join("\r\n")
+    );
+    return script;
+  }
+  const script = join(out, "install-agy.sh");
+  writeFileSync(
+    script,
+    [
+      "#!/bin/sh",
+      'echo "Downloading the Antigravity CLI (e2e)..."',
+      `if [ ! -f '${failedOnce}' ]; then`,
+      "  sleep 6",
+      `  touch '${failedOnce}'`,
+      `  echo "Error: couldn't reach the download server (e2e)" >&2`,
+      "  exit 1",
+      "fi",
+      `mkdir -p '${dest}'`,
+      `cp '${staging}/agy' '${dest}/agy'`,
+      `echo "Installed agy to ${dest}"`,
+      "",
+    ].join("\n")
+  );
+  chmodSync(script, 0o755);
+  return script;
 };
 
 /** Gemini CLI's Google login (`gemini` sign-in) in the fake home. */
@@ -164,7 +232,10 @@ export const makeFakeComputer = (
       copyFileSync(STUB, join(bin, "claude"));
       chmodSync(join(bin, "claude"), 0o755);
     }
-    installGoogleStubs(bin, false);
+    installGoogleStub(bin, "gemini");
+    // Antigravity is never pinned: here it is where its installer puts it,
+    // off PATH, already signed in (as by the Antigravity app).
+    installAgyStub(agyInstallerDir(home), true);
   } else {
     copyFileSync(STUB, join(bin, "stub-claude.mjs"));
     for (const name of ["claude", "codex", "copilot"]) {
@@ -175,13 +246,17 @@ export const makeFakeComputer = (
         chmodSync(join(bin, name), 0o755);
       }
     }
-    installGoogleStubs(bin, true);
+    // `agy` isn't installed at first: Settings > Install runs the stand-in
+    // installer (writeAgyInstaller), then signs it in (google.ts).
+    installGoogleStub(bin, "gemini");
   }
+  const agyInstaller = writeAgyInstaller(out, home);
   const hostEnvironment = (): Record<string, string | undefined> => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       HOME: home,
       USERPROFILE: home,
+      HANDOFF_AGY_INSTALLER: agyInstaller,
       // No desktop session: the folder dialog can't open (and can't hang).
       // No one clicks a dialog here (Windows and macOS always have one).
       HANDOFF_FOLDER_DIALOG: "off",

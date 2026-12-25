@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {
@@ -38,6 +39,24 @@ const parseFile = (text: string): CredentialMap => {
 
 const isMissingFile = (error: unknown): boolean =>
   isRecord(error) && error.code === "ENOENT";
+
+/**
+ * The API key saved for `providerId` in the store's file (Settings > AI
+ * subscription), read synchronously for the runs that pass it on.
+ */
+export const readStoredApiKey = (
+  path: string,
+  providerId: string
+): string | undefined => {
+  try {
+    const credential = parseFile(readFileSync(path, "utf8"))[providerId];
+    return credential?.type === "api_key" && credential.key
+      ? credential.key
+      : undefined;
+  } catch {
+    // Missing or unreadable: no key.
+  }
+};
 
 export const createFileCredentialStore = (path: string): CredentialStore => {
   let chain: Promise<unknown> = Promise.resolve();

@@ -3,13 +3,20 @@
  * `gemini` / `agy` CLIs (stub-gemini.mjs) and the fake home's Gemini CLI
  * login:
  * - the Gemini CLI login on this computer is found (Agents, AI subscription);
+ * - Antigravity in Settings > AI subscription: on PATH mode it isn't
+ *   installed; Install (confirmed) runs the stand-in installer
+ *   (HANDOFF_AGY_INSTALLER, no network), which fails once (the error and
+ *   the install guide show), then Try again installs `agy` off PATH and goes
+ *   straight into its own sign-in (the stub's `agy login`); signed out again;
+ *   pinned, `agy` sits only where its installer puts it (off PATH), already
+ *   signed in (as by the Antigravity app), and is found so;
  * - a role switched to Gemini CLI runs a task: the `gemini` stub gets the
  *   role's model, Handoff's GEMINI.md and MCP settings, and reports back;
  * - a Home chat with Handoff thinking on Gemini 3.1 Pro: the request goes
  *   through the runtime's gateway to the `gemini` CLI and its answer lands.
  * With `shotsDir`, each view is also saved there at 2x, light and dark.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import type { Browser, Page } from "playwright";
@@ -17,8 +24,12 @@ import { GEMINI_CHAT_REPLY } from "./fake-llm.ts";
 import { WEB } from "./lib/host.ts";
 
 export interface GoogleCheck {
+  /** Where the Antigravity installer puts `agy` (off PATH). */
+  agyDir: string;
   bin: string;
   browser: Browser;
+  /** "path" or "pinned" (lib/fake-computer.ts). */
+  cliSource: string;
   /** The fake LLM's calls so far (proxied Google requests are `google:<model>`). */
   llmCalls: readonly string[];
   /** The desktop sign-in URL the host opens. */
@@ -85,6 +96,105 @@ const checkDetected = async (page: Page, check: GoogleCheck) => {
     .last();
   await row.waitFor({ timeout: 60_000 });
   await shot("g02-settings-google-signed-in");
+};
+
+const ANTIGRAVITY_ROW = "Google AI Pro / Ultra (Antigravity CLI)";
+
+/** The Antigravity row of Settings > AI subscription (its SettingsRow). */
+const antigravityRow = (page: Page) =>
+  page
+    .getByText(ANTIGRAVITY_ROW, { exact: true })
+    .locator(
+      "xpath=ancestor::div[contains(@class, 'grid-cols-[minmax(0,1fr)_auto]')][1]"
+    );
+
+/** Waits until the Antigravity row's badge says `text`. */
+const rowSays = async (page: Page, text: string, timeout = 30_000) => {
+  await antigravityRow(page)
+    .getByText(text, { exact: true })
+    .waitFor({ timeout });
+  return antigravityRow(page);
+};
+
+const checkAntigravitySignIn = async (page: Page, check: GoogleCheck) => {
+  const shot = (name: string) =>
+    dualShot(page, check.out, name, check.shotsDir);
+  await page.goto(`${WEB}/settings/ai-subscription`);
+  if (check.cliSource === "pinned") {
+    check.step(
+      "Google: agy only where its installer puts it, signed in: found and signed in"
+    );
+    await rowSays(page, "Signed in", 60_000);
+    await shot("g02e-antigravity-found-off-path");
+    return;
+  }
+  check.step("Google: Antigravity CLI not installed: an Install button");
+  const missing = await rowSays(page, "Not installed", 60_000);
+  await shot("g02a-antigravity-not-installed");
+
+  check.step("Google: Install asks first, then runs Google's installer");
+  await missing.getByRole("button", { name: "Install" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await confirm
+    .getByText("Install Google's Antigravity CLI from antigravity.google?")
+    .waitFor({ timeout: 10_000 });
+  await shot("g02a1-antigravity-install-confirm");
+  await confirm.getByRole("button", { name: "Install" }).click();
+  await page
+    .getByText("Installing the Antigravity CLI…")
+    .waitFor({ timeout: 30_000 });
+  await page
+    .getByText("Downloading the Antigravity CLI (e2e)...")
+    .waitFor({ timeout: 10_000 });
+  await shot("g02a2-antigravity-installing");
+
+  check.step("Google: a failed install shows why, and the install guide");
+  await page
+    .getByText("Error: couldn't reach the download server (e2e)")
+    .waitFor({ timeout: 30_000 });
+  const guide = page.getByRole("link", { name: "Open install guide" });
+  if (
+    (await guide.getAttribute("href")) !==
+    "https://antigravity.google/docs/cli/install"
+  ) {
+    throw new Error("the install guide link doesn't go to the official page");
+  }
+  await guide.scrollIntoViewIfNeeded();
+  await shot("g02a3-antigravity-install-failed");
+
+  check.step("Google: Try again installs agy off PATH, then signs it in");
+  await page.getByRole("button", { name: "Try again" }).click();
+  // Installed: the row refreshes and goes straight into `agy login`.
+  await page
+    .getByText("Waiting for you to sign in in your browser…")
+    .waitFor({ timeout: 60_000 });
+  // On Windows the stand-in is an npm-style `agy.cmd` shim.
+  const installedAgy = ["agy", "agy.cmd"].some((name) =>
+    existsSync(join(check.agyDir, name))
+  );
+  if (!installedAgy) {
+    throw new Error(`the installer didn't put agy in ${check.agyDir}`);
+  }
+  const openPage = page.getByRole("link", { name: "Open sign-in page" });
+  await openPage.waitFor({ timeout: 10_000 });
+  await openPage.scrollIntoViewIfNeeded();
+  await shot("g02c-antigravity-signing-in");
+  await rowSays(page, "Signed in", 60_000);
+  await page
+    .getByText("Waiting for you to sign in in your browser…")
+    .waitFor({ state: "detached", timeout: 10_000 });
+  await shot("g02d-antigravity-signed-in");
+  expectLog(check.agyDir, "agy login: signed in", "agy login never ran");
+
+  check.step("Google: Sign out (confirmed) signs agy out");
+  await antigravityRow(page).getByRole("button", { name: "Sign out" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Sign out" })
+    .click();
+  await rowSays(page, "Not signed in");
+  await shot("g02b-antigravity-sign-in");
+  expectLog(check.agyDir, "agy logout", "agy logout never ran");
 };
 
 const switchRoleToGemini = async (page: Page, check: GoogleCheck) => {
@@ -210,6 +320,7 @@ export const runGoogleChecks = async (check: GoogleCheck): Promise<void> => {
       timeout: check.timeoutMs,
     });
     await checkDetected(page, check);
+    await checkAntigravitySignIn(page, check);
     await switchRoleToGemini(page, check);
     await runGeminiTask(page, check);
     await chatOnGemini(page, check);

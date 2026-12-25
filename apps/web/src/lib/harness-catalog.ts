@@ -324,13 +324,14 @@ const allDefinitions: readonly HarnessDefinition[] = [
         kind: "cli",
         label: "Antigravity login on this computer",
         provider: "Google",
-        description: "Sign in once with `agy login`; Handoff uses that login.",
+        description:
+          "Install it and sign in with Google from its page here or Settings; Handoff uses that sign-in.",
         recommended: true,
       },
     ],
     requirements: [
       "A Google AI Pro or Ultra plan",
-      "The Antigravity CLI (antigravity.google/download)",
+      "The Antigravity CLI (Handoff installs it from antigravity.google)",
     ],
     permissions: [
       ...localPermissions,
@@ -363,7 +364,7 @@ const allDefinitions: readonly HarnessDefinition[] = [
         label: "Gemini CLI login on this computer",
         provider: "Google",
         description:
-          "Sign in once by running `gemini`; Handoff uses that login.",
+          "Sign in with Google or save a Gemini API key from its page here or Settings; Handoff uses that.",
         recommended: true,
       },
     ],
@@ -476,14 +477,16 @@ const HOST_LOGIN_METHODS: Readonly<Record<string, HarnessAuthMethod>> = {
     kind: "cli",
     label: "Antigravity login on this computer",
     provider: "Google",
-    description: "Sign in once with `agy login`; Handoff uses that login.",
+    description:
+      "Install it and sign in with Google from its page here or Settings; Handoff uses that sign-in.",
     recommended: true,
   },
   "gemini-cli": {
     kind: "cli",
     label: "Gemini CLI login on this computer",
     provider: "Google",
-    description: "Sign in once by running `gemini`; Handoff uses that login.",
+    description:
+      "Sign in with Google or save a Gemini API key from its page here or Settings; Handoff uses that.",
     recommended: true,
   },
 };

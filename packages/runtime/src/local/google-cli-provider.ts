@@ -18,6 +18,7 @@ import {
   createProvider,
   getSystemMessageText,
 } from "@earendil-works/pi-ai";
+import type { CliLogin } from "./google-cli-login.ts";
 
 // The orchestrator on a Google subscription (docs/desktop-local-design.md,
 // "LLM gateway"). Google's sign-in for Google AI Pro / Ultra only works in
@@ -44,6 +45,12 @@ export interface CliResult {
 }
 
 export interface GoogleCliRunner {
+  /** Desktop: runs the CLI's official installer (Antigravity). */
+  install?: (cli: GoogleCliId) => CliLogin;
+  /** Desktop: starts the CLI's own Google sign-in. */
+  login?: (cli: GoogleCliId) => CliLogin;
+  /** Desktop: signs the CLI out on this computer. */
+  logout?: (cli: GoogleCliId) => Promise<void>;
   /** Runs the user's own CLI (their login) with `stdin`; never throws. */
   run: (
     program: string,
@@ -52,6 +59,21 @@ export interface GoogleCliRunner {
   ) => Promise<CliResult>;
   /** Whether that CLI is signed in on this computer. */
   signedIn: (cli: GoogleCliId) => Promise<boolean>;
+  /** Desktop: whether the CLI is installed, signed in, and how. */
+  state?: (cli: GoogleCliId) => Promise<GoogleCliState>;
+}
+
+export interface GoogleCliState {
+  /** The signed-in Google account, when the CLI notes it. */
+  account?: string;
+  /** Antigravity: its desktop app is installed (it shares its sign-in). */
+  appInstalled?: boolean;
+  installed: boolean;
+  /** Gemini CLI: an API key saved in Settings runs it. */
+  keySaved?: boolean;
+  /** `api_key`: an API key / Vertex AI; no Google sign-out. */
+  method?: "google" | "api_key";
+  signedIn: boolean;
 }
 
 interface CliProviderSpec {

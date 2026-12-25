@@ -23,7 +23,8 @@ import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-co
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import type { GoogleCliRunner } from "./google-cli-provider.ts";
+import type { CliLogin } from "./google-cli-login.ts";
+import type { GoogleCliId, GoogleCliRunner } from "./google-cli-provider.ts";
 import {
   ANTIGRAVITY_PROVIDER,
   GEMINI_CLI_PROVIDER,
@@ -137,6 +138,9 @@ const HTTP_BAD_GATEWAY = 502;
 
 const LOGIN_TTL_MS = 10 * 60 * 1000;
 const LOGIN_READY_WAIT_MS = 20_000;
+/** How long a Google CLI sign-in may take to print its URL before answering. */
+const CLI_LOGIN_WAIT_MS = 5000;
+const CLI_LOGIN_POLL_MS = 100;
 const IMAGE_TIMEOUT_MS = 15_000;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const SESSION_ID_LENGTH = 32;
@@ -295,6 +299,10 @@ interface PendingPrompt {
 
 interface LoginSession {
   abort: AbortController;
+  /** A Google CLI's own sign-in or installer (its state is the session's). */
+  cli?: CliLogin;
+  /** What `cli` runs. */
+  cliTask?: "sign-in" | "install";
   createdAt: number;
   id: string;
   instructions?: string;
@@ -310,7 +318,42 @@ interface LoginSession {
   verificationUri?: string;
 }
 
-const loginView = (session: LoginSession) => ({
+const cliInstallView = (session: LoginSession, cli: CliLogin) => {
+  const view = cli.view();
+  return {
+    loginId: session.id,
+    provider: session.provider,
+    task: "install",
+    status: view.status,
+    ...(view.message ? { message: view.message } : {}),
+    ...(view.progress ? { progress: view.progress } : {}),
+    instructions: "Installing Google's Antigravity CLI…",
+    needsCode: false,
+  };
+};
+
+const cliLoginView = (session: LoginSession, cli: CliLogin) => {
+  if (session.cliTask === "install") {
+    return cliInstallView(session, cli);
+  }
+  const view = cli.view();
+  return {
+    loginId: session.id,
+    provider: session.provider,
+    status: view.status,
+    ...(view.message ? { message: view.message } : {}),
+    ...(view.url ? { url: view.url } : {}),
+    instructions: view.url
+      ? "Finish signing in with Google in your browser. No window? Open the sign-in page."
+      : "Finish signing in with Google in the browser window that opened.",
+    needsCode: view.needsCode,
+    ...(view.needsCode
+      ? { promptMessage: "Paste the authorization code from the browser." }
+      : {}),
+  };
+};
+
+const piLoginView = (session: LoginSession) => ({
   loginId: session.id,
   provider: session.provider,
   status: session.status,
@@ -324,6 +367,9 @@ const loginView = (session: LoginSession) => ({
   needsCode: Boolean(session.prompt),
   ...(session.prompt ? { promptMessage: session.prompt.message } : {}),
 });
+
+const loginView = (session: LoginSession) =>
+  session.cli ? cliLoginView(session, session.cli) : piLoginView(session);
 
 const createLoginSession = (provider: string): LoginSession => {
   let resolve: () => void = () => undefined;
@@ -442,6 +488,15 @@ const withHostCredentials = (
   },
   delete: (providerId) => stored.delete(providerId),
 });
+
+/** The gateway providers served by a Google CLI, and which CLI. */
+const GOOGLE_CLIS: Readonly<Record<string, GoogleCliId>> = {
+  [ANTIGRAVITY_PROVIDER.id]: ANTIGRAVITY_PROVIDER.cli,
+  [GEMINI_CLI_PROVIDER.id]: GEMINI_CLI_PROVIDER.cli,
+};
+
+const sessionPending = (session: LoginSession): boolean =>
+  (session.cli?.view().status ?? session.status) === "pending";
 
 export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
   // Literal imports for the sign-in flows, so the desktop bundle carries them
@@ -683,6 +738,43 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return Response.json({ object: "list", data });
   };
 
+  const loginPending = (providerId: string): boolean =>
+    [...logins.values()].some(
+      (session) => session.provider === providerId && sessionPending(session)
+    );
+
+  /** A Google CLI provider's row: installed, signed in, and how. */
+  const cliStatus = async (provider: GatewayProvider, cli: GoogleCliId) => {
+    const state = await opts.googleCli?.state?.(cli);
+    if (!state) {
+      return;
+    }
+    let kind: "oauth" | "api_key" | null = null;
+    if (state.signedIn) {
+      kind = state.method === "api_key" ? "api_key" : "oauth";
+    }
+    return {
+      id: provider.id,
+      label: provider.label,
+      signedIn: state.signedIn,
+      kind,
+      source: state.signedIn ? `${cli} login` : null,
+      supportsOAuth: Boolean(opts.googleCli?.login),
+      // Gemini CLI also runs on a Gemini API key saved here.
+      supportsApiKey: cli === "gemini-cli",
+      loginPending: loginPending(provider.id),
+      cli: {
+        installed: state.installed,
+        canInstall: cli === "antigravity" && Boolean(opts.googleCli?.install),
+        ...(state.keySaved ? { keySaved: true } : {}),
+        ...(state.appInstalled === undefined
+          ? {}
+          : { appInstalled: state.appInstalled }),
+        ...(state.account ? { account: state.account } : {}),
+      },
+    };
+  };
+
   const authStatus = async (): Promise<Response> => {
     const out: Record<string, unknown>[] = [];
     for (const provider of providers) {
@@ -690,7 +782,13 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       if (!piProvider) {
         continue;
       }
+      const cli = GOOGLE_CLIS[provider.id];
       // biome-ignore lint/performance/noAwaitInLoops: a handful of providers.
+      const cliRow = cli ? await cliStatus(provider, cli) : undefined;
+      if (cliRow) {
+        out.push(cliRow);
+        continue;
+      }
       const auth = await authOf(provider.id);
       out.push({
         id: provider.id,
@@ -700,10 +798,7 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
         source: auth?.source ?? null,
         supportsOAuth: Boolean(piProvider.auth.oauth),
         supportsApiKey: Boolean(piProvider.auth.apiKey),
-        loginPending: [...logins.values()].some(
-          (session) =>
-            session.provider === provider.id && session.status === "pending"
-        ),
+        loginPending: loginPending(provider.id),
       });
     }
     const fallback = await resolveModel("");
@@ -720,19 +815,69 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     for (const [id, session] of logins) {
       if (now - session.createdAt > LOGIN_TTL_MS) {
         session.abort.abort();
+        session.cli?.cancel();
         logins.delete(id);
       }
     }
   };
 
-  const startOAuth = async (providerId: string): Promise<Response> => {
+  /** Ends the provider's sign-ins still open (a new one replaces them). */
+  const endPending = (providerId: string, message: string): void => {
     for (const session of logins.values()) {
-      if (session.provider === providerId && session.status === "pending") {
+      if (session.provider === providerId && sessionPending(session)) {
         session.abort.abort();
+        session.cli?.cancel();
         session.status = "error";
-        session.message = "Replaced by a new sign-in";
+        session.message = message;
       }
     }
+  };
+
+  /**
+   * Runs a Google CLI's own sign-in (opens the browser from the CLI), or its
+   * official installer.
+   */
+  const startCliLogin = async (
+    providerId: string,
+    cli: GoogleCliId,
+    start: (cli: GoogleCliId) => CliLogin,
+    task: "sign-in" | "install" = "sign-in"
+  ): Promise<Response> => {
+    endPending(
+      providerId,
+      task === "install"
+        ? "Replaced by an install"
+        : "Replaced by a new sign-in"
+    );
+    const session = createLoginSession(providerId);
+    session.cliTask = task;
+    try {
+      session.cli = start(cli);
+    } catch (error) {
+      return Response.json({
+        status: "error",
+        provider: providerId,
+        needsCode: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    logins.set(session.id, session);
+    // Its URL (or the end) usually shows within a moment; an install is
+    // followed by polling.
+    const deadline = Date.now() + (task === "install" ? 0 : CLI_LOGIN_WAIT_MS);
+    while (
+      Date.now() < deadline &&
+      session.cli.view().status === "pending" &&
+      !session.cli.view().url
+    ) {
+      // biome-ignore lint/performance/noAwaitInLoops: polling the CLI's output.
+      await new Promise((resolve) => setTimeout(resolve, CLI_LOGIN_POLL_MS));
+    }
+    return Response.json(loginView(session));
+  };
+
+  const startOAuth = async (providerId: string): Promise<Response> => {
+    endPending(providerId, "Replaced by a new sign-in");
     const session = createLoginSession(providerId);
     logins.set(session.id, session);
     const timer = setTimeout(() => {
@@ -763,6 +908,35 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return Response.json(loginView(session));
   };
 
+  /**
+   * A Google CLI: save Gemini CLI's API key (passed to it as GEMINI_API_KEY,
+   * host-logins.ts), run the CLI's installer, or its own sign-in.
+   */
+  const googleCliLogin = async (
+    providerId: string,
+    cli: GoogleCliId,
+    request: { apiKey: string; install: boolean }
+  ): Promise<Response | undefined> => {
+    if (cli === "gemini-cli" && request.apiKey) {
+      const key = request.apiKey;
+      await stored.modify(providerId, () =>
+        Promise.resolve({ type: "api_key" as const, key })
+      );
+      return Response.json({ status: "done", provider: providerId });
+    }
+    const install = opts.googleCli?.install;
+    if (request.install) {
+      if (!install) {
+        return errorJson(HTTP_BAD_REQUEST, "Installing isn't available here");
+      }
+      return await startCliLogin(providerId, cli, install, "install");
+    }
+    const startCli = opts.googleCli?.login;
+    if (startCli) {
+      return await startCliLogin(providerId, cli, startCli);
+    }
+  };
+
   const login = async (request: Request): Promise<Response> => {
     pruneLogins();
     const body = await readBody(request);
@@ -774,6 +948,16 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       return errorJson(HTTP_BAD_REQUEST, `Unknown provider "${providerId}"`);
     }
     const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+    const cli = GOOGLE_CLIS[providerId];
+    const cliAnswer = cli
+      ? await googleCliLogin(providerId, cli, {
+          apiKey,
+          install: body?.install === true,
+        })
+      : undefined;
+    if (cliAnswer) {
+      return cliAnswer;
+    }
     if (apiKey) {
       if (!piProvider.auth.apiKey) {
         return errorJson(
@@ -816,7 +1000,9 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (!code) {
       return errorJson(HTTP_BAD_REQUEST, "Expected { code }");
     }
-    if (session.prompt) {
+    if (session.cli) {
+      session.cli.submitCode(code);
+    } else if (session.prompt) {
       session.prompt.resolve(code);
     } else {
       session.queuedCode = code;
@@ -830,10 +1016,17 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (!providers.some((provider) => provider.id === providerId)) {
       return errorJson(HTTP_BAD_REQUEST, `Unknown provider "${providerId}"`);
     }
-    for (const session of logins.values()) {
-      if (session.provider === providerId && session.status === "pending") {
-        session.abort.abort();
-      }
+    endPending(providerId, "Signed out");
+    const cli = GOOGLE_CLIS[providerId];
+    // Gemini CLI on a key saved here: removing the key is its sign-out.
+    if (cli === "gemini-cli" && (await stored.read(providerId))) {
+      await stored.delete(providerId);
+      return Response.json({ status: "done", provider: providerId });
+    }
+    const cliLogout = opts.googleCli?.logout;
+    if (cli && cliLogout) {
+      await cliLogout(cli);
+      return Response.json({ status: "done", provider: providerId });
     }
     await models.logout(providerId);
     return Response.json({ status: "done", provider: providerId });
