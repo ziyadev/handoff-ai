@@ -407,18 +407,27 @@ export const mcpTurnSetup = (
 /**
  * Node script (stdin: `{ files, cursorDeny? }`): writes each file with mode
  * 600 (dirs 700) and, for Cursor, replaces the `Mcp(...)` deny rules in its
- * cli-config, keeping every other setting. Paths outside /home/agent or
- * inside the work tree are refused.
+ * cli-config, keeping every other setting. File paths on stdin are relative
+ * to the agent's home (stdin isn't rewritten like argv on the desktop app's
+ * host container, so a `/home/agent/...` there would name the wrong place,
+ * e.g. `D:\home\agent` on Windows). Paths outside the home or inside the
+ * work tree are refused (compared with `path.relative`, so Windows
+ * separators and drive-letter case don't matter).
  */
 const WRITE_SCRIPT = `
 const fs = require("node:fs");
 const path = require("node:path");
 const input = JSON.parse(fs.readFileSync(0, "utf8"));
-const home = ${JSON.stringify(`${AGENT_HOME}/`)};
-const work = ${JSON.stringify(`${WORKDIR}/`)};
+const home = path.resolve(${JSON.stringify(`${AGENT_HOME}/`)});
+const work = path.resolve(${JSON.stringify(`${WORKDIR}/`)});
+const inside = (dir, file) => {
+  const rel = path.relative(dir, file);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+};
 const write = (file, content) => {
-  const resolved = path.resolve(file);
-  if (!resolved.startsWith(home) || (resolved + "/").startsWith(work)) {
+  const resolved = path.resolve(home, file);
+  const inWork = path.relative(work, resolved) === "" || inside(work, resolved);
+  if (!inside(home, resolved) || inWork) {
     throw new Error("refusing to write " + resolved);
   }
   fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
@@ -447,10 +456,17 @@ if (Array.isArray(input.cursorDeny)) {
 /** Writes the turn's MCP config (content on stdin, never in argv). */
 export const mcpWriteCommand = (): string[] => ["node", "-e", WRITE_SCRIPT];
 
+/** A path under the agent's home, relative to it (`.handoff-mcp/claude.json`). */
+const homeRelative = (file: string): string =>
+  file.startsWith(`${AGENT_HOME}/`) ? file.slice(AGENT_HOME.length + 1) : file;
+
 /** The stdin for `mcpWriteCommand`. */
 export const mcpWriteInput = (setup: McpTurnSetup): string =>
   JSON.stringify({
-    files: setup.files,
+    files: setup.files.map((file) => ({
+      ...file,
+      path: homeRelative(file.path),
+    })),
     ...(setup.cursorDeny ? { cursorDeny: setup.cursorDeny } : {}),
   });
 
