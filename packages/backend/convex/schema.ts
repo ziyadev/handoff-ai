@@ -497,6 +497,22 @@ export default defineSchema({
     /** Where it came from (profile.ts); absent = uploaded. */
     source: v.optional(pictureSourceValidator),
   }).index("by_organizationId", ["organizationId"]),
+  // First-run onboarding of the desktop app (onboarding.ts): one row per
+  // user once they finished it.
+  userOnboarding: defineTable({
+    userId: v.string(),
+    completedAt: v.number(),
+    /** For their profile only; the account keeps its sign-in address. */
+    email: v.optional(v.string()),
+    /** The favourite coding agent picked during onboarding. */
+    harnessId: v.optional(
+      v.union(
+        v.literal("claude-code"),
+        v.literal("codex"),
+        v.literal("github-copilot")
+      )
+    ),
+  }).index("by_userId", ["userId"]),
   // Per-user preferences + appearance (server source of truth; the web app
   // caches appearance in localStorage only for a flash-free first paint).
   userPreferences: defineTable({

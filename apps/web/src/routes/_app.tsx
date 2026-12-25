@@ -5,6 +5,8 @@ import { signOut } from "#/lib/auth-client.ts";
 import { dropCachedToken } from "#/lib/auth-functions.ts";
 import { requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery, useCurrentUser } from "#/lib/auth-user.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { ONBOARDING_PATH, onboardingStatusQuery } from "#/lib/onboarding.ts";
 import { storedPreferencesQuery } from "#/lib/preferences.ts";
 import { liveOptions, settle } from "#/lib/route-data.ts";
 import { activeWorkspaceQuery } from "#/lib/workspace.ts";
@@ -12,7 +14,19 @@ import { activeWorkspaceQuery } from "#/lib/workspace.ts";
 // Pathless layout: every signed-in page lives under `routes/_app/`.
 // Signed-out visitors are redirected to /sign-in?redirect=<path>.
 export const Route = createFileRoute("/_app")({
-  beforeLoad: requireAuth,
+  beforeLoad: async (args) => {
+    requireAuth(args);
+    // Desktop: the first run goes through onboarding (routes/onboarding.tsx)
+    // before the app. Unknown (backend not answering): let them in.
+    if (IS_DESKTOP) {
+      const status = await args.context.queryClient
+        .ensureQueryData(onboardingStatusQuery)
+        .catch(() => null);
+      if (status?.needed) {
+        throw redirect({ to: ONBOARDING_PATH });
+      }
+    }
+  },
   // The signed-in app is never indexed.
   head: () => ({ meta: [{ name: "robots", content: "noindex, nofollow" }] }),
   // The only data a page waits for: the user (useCurrentUser() never suspends)

@@ -68,6 +68,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",
   preferences: "The signed-in user's own UI preferences.",
   nav: "The signed-in user's own read marks and sidebar pins.",
+  onboarding:
+    "The desktop app's first run: the signed-in user's own name, email and favourite agent, and finding a folder to add.",
   threadPresence: "Typing indicator heartbeats (ephemeral UI state).",
 };
 

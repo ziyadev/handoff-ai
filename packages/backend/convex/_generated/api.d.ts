@@ -111,6 +111,7 @@ import type * as mergeSafety from "../mergeSafety.js";
 import type * as migrations from "../migrations.js";
 import type * as nav from "../nav.js";
 import type * as navRecent from "../navRecent.js";
+import type * as onboarding from "../onboarding.js";
 import type * as orchestratorAgent from "../orchestratorAgent.js";
 import type * as orchestratorBudget from "../orchestratorBudget.js";
 import type * as orchestratorChat from "../orchestratorChat.js";
@@ -338,6 +339,7 @@ declare const fullApi: ApiFromModules<{
   migrations: typeof migrations;
   nav: typeof nav;
   navRecent: typeof navRecent;
+  onboarding: typeof onboarding;
   orchestratorAgent: typeof orchestratorAgent;
   orchestratorBudget: typeof orchestratorBudget;
   orchestratorChat: typeof orchestratorChat;

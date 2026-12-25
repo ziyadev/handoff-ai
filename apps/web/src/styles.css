@@ -3,6 +3,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./components/avatars/agent-mark.css";
+@import "./components/onboarding/onboarding.css";
 @import "./desktop.css";
 @plugin "@tailwindcss/typography";
 

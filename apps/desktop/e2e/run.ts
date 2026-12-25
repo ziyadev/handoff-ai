@@ -3,8 +3,9 @@
  * data dir and a fake home that has a Claude Code login, a stand-in `claude`
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
  * Drives the real web app in Chromium: open it the way the desktop window
- * does (signed in to this computer's account, no form), see the computer's Claude
- * login, add a local folder, hand off a task, and checks that the agent's
+ * does (signed in to this computer's account, no form), go through the first-run
+ * onboarding (name, the Claude Code login found and picked, a folder found
+ * by name) to Home, see the computer's Claude login, add a local folder, hand off a task, and checks that the agent's
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
@@ -74,6 +75,9 @@ const ROLE = process.env.E2E_ROLE ?? "fixer";
 const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
+
+/** The name typed during onboarding. */
+const ONBOARDING_NAME = "Dana";
 
 const step = (text: string) => {
   process.stdout.write(`\n▶ ${text}\n`);
@@ -315,6 +319,54 @@ try {
   });
   await page.waitForLoadState("networkidle");
   await shot("01-signed-in");
+
+  step("first run: onboarding in a small window, then Home");
+  // The onboarding window's size at the app's 125% zoom.
+  const onboarding = await browser.newPage({
+    viewport: { width: 352, height: 480 },
+    deviceScaleFactor: 1.25,
+  });
+  const obShot = (name: string) =>
+    onboarding.screenshot({ path: join(OUT, `${name}.png`) });
+  await onboarding.goto(openUrl);
+  await onboarding.waitForURL((url) => url.pathname === "/onboarding", {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await onboarding
+    .getByRole("heading", { name: "Welcome to Handoff" })
+    .waitFor({ timeout: 30_000 });
+  await obShot("01a-onboarding-welcome");
+  await onboarding.keyboard.press("Enter");
+  const nameField = onboarding.getByLabel("Your name");
+  await nameField.waitFor();
+  await nameField.fill(ONBOARDING_NAME);
+  await onboarding.getByLabel("Email").fill("dana@example.com");
+  await obShot("01b-onboarding-name");
+  await nameField.press("Enter");
+  // The fake home is signed in to Claude Code: it's found and suggested.
+  await onboarding
+    .getByText("Signed in as e2e@example.com")
+    .waitFor({ timeout: 60_000 });
+  await obShot("01c-onboarding-harness");
+  await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
+  const findFolder = onboarding.getByPlaceholder("Find a folder by name");
+  await findFolder.fill(DIRECT_FOLDER_NAME);
+  await onboarding
+    .getByRole("button", { name: `Add ${DIRECT_FOLDER_NAME}` })
+    .waitFor({ timeout: 60_000 });
+  await obShot("01d-onboarding-folder");
+  // Added later by the orchestrator: skip it here.
+  await onboarding.getByRole("button", { name: "Skip" }).click();
+  await onboarding
+    .getByRole("heading", { name: `You're all set, ${ONBOARDING_NAME}` })
+    .waitFor({ timeout: 30_000 });
+  await obShot("01e-onboarding-done");
+  // No desktop shell here: Open Handoff goes Home.
+  await onboarding.getByRole("button", { name: "Open Handoff" }).click();
+  await onboarding.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: 30_000,
+  });
+  await onboarding.close();
 
   step("sign out, then back in with one click (the key is in a cookie)");
   const signedOut = await page.evaluate(async () => {
