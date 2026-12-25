@@ -8,6 +8,7 @@ import {
   talkableFor,
   talkablesOf,
   targetOf,
+  thinkingTalkable,
   withParamOf,
 } from "../src/components/chat/composer/talk-to.ts";
 import { answerersOf } from "../src/lib/timeline-rows.ts";
@@ -141,4 +142,32 @@ test("the thinking row follows who the chat talks to, not the workspace lead", (
   expect(
     answerersOf("hello", asChatAnswerers(agents, undefined), false)
   ).toEqual(["handoff"]);
+});
+
+test("thinking shows whoever answers, also before the chat exists", () => {
+  const [lead, , scout] = items;
+  // A new chat whose first message @mentions someone: they think, not Handoff.
+  expect(
+    thinkingTalkable(items, {
+      answering: undefined,
+      firstText: "@trend-scout what's hot?",
+      value: lead,
+    })?.name
+  ).toBe("Trend Scout");
+  // No mention: the one the new chat talks to.
+  expect(
+    thinkingTalkable(items, {
+      answering: undefined,
+      firstText: "hello",
+      value: scout,
+    })?.name
+  ).toBe("Trend Scout");
+  // In a chat, whoever answers now wins over the first message.
+  expect(
+    thinkingTalkable(items, {
+      answering: lead,
+      firstText: "@trend-scout hi",
+      value: scout,
+    })?.name
+  ).toBe("Handoff");
 });

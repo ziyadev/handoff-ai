@@ -120,7 +120,8 @@ export const ComposerKeyHint = ({ action, className }: KeyHintProps) => (
   <span
     aria-hidden="true"
     className={cn(
-      "text-fg-3 text-2xs inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden",
+      // A narrow strip (a small window) keeps its room for the pickers.
+      "text-fg-3 text-2xs inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden @max-[44rem]/strip:hidden",
       className
     )}
   >

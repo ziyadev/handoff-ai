@@ -460,8 +460,10 @@ export const ChatInput = ({
 
   const { onStop, stop, working } = useChatStop(chatId, chat?.working, text);
 
+  // A long paste becomes an attachment, so files alone can be sent too.
   const canSubmit =
-    text.trim().length > 0 && !(attachments.uploading || attachments.failed);
+    (text.trim().length > 0 || attachments.attachmentIds.length > 0) &&
+    !(attachments.uploading || attachments.failed);
 
   // ---- The `/` and `@` menus ------------------------------------------------
   const commands = useMemo(

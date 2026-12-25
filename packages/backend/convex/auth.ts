@@ -35,6 +35,7 @@ import {
   WORKSPACE_NAME_MAX,
 } from "./permissions";
 import { deleteAvatarsForUser, getAvatarUrl } from "./profile";
+import { personalWorkspaceName } from "./workspaceNames";
 
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
@@ -156,10 +157,9 @@ export const ensureDefaultWorkspace = async (
     40
   );
   const slug = await freeSlug(ctx, base, SLUG_ATTEMPTS);
-  const [firstName] = existing.user.name.trim().split(" ");
   const created = await createAuth(ctx).api.createOrganization({
     body: {
-      name: firstName ? `${firstName}'s workspace` : "Personal workspace",
+      name: personalWorkspaceName(existing.user.name),
       slug,
       userId,
       keepCurrentActiveOrganization: true,

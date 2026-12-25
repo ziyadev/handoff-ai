@@ -68,7 +68,11 @@ const tryFetch = async (url: string): Promise<Response | null> => {
   }
 };
 
-const fetchJson = async (url: string): Promise<unknown> => {
+/**
+ * skills.sh's JSON. Errors: `offline` when it can't be reached (the
+ * computer's network), `unavailable` when it answers with a failure.
+ */
+export const fetchJson = async (url: string): Promise<unknown> => {
   const response = await tryFetch(url);
   if (!response) {
     throw new ConvexError({ code: "offline", message: OFFLINE });
@@ -77,9 +81,10 @@ const fetchJson = async (url: string): Promise<unknown> => {
     throw teamError("not_found", "skills.sh doesn't have this skill.");
   }
   if (!response.ok) {
+    // Reached, but it failed: not the person's connection.
     throw new ConvexError({
-      code: "offline",
-      message: `skills.sh answered ${response.status}. Try again in a minute.`,
+      code: "unavailable",
+      message: `skills.sh is having trouble (error ${response.status}). Try again in a minute.`,
     });
   }
   return await response.json();

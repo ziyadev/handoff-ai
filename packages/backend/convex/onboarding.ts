@@ -6,8 +6,9 @@ import { mutation, query } from "./_generated/server";
 import { isDesktop } from "./harnessFallback";
 import { HARNESS_DEFAULT_MODEL, isHarnessModel } from "./harnessModels";
 import { GATEWAY_DEFAULT_MODEL, isGatewayMode } from "./llmGateway";
-import { hasCapability } from "./permissions";
+import { hasCapability, WORKSPACE_NAME_MAX } from "./permissions";
 import { activeRoles, findLead } from "./teamModel";
+import { followedWorkspaceName } from "./workspaceNames";
 import { resolveActive } from "./workspaces";
 
 // First run of the desktop app (apps/web/src/routes/onboarding.tsx): the
@@ -173,6 +174,36 @@ const useHarnessByDefault = async (
 };
 
 /**
+ * The personal workspace was named after the computer's account ("Friend's
+ * workspace"): it follows the name the person gives (workspaceNames.ts).
+ * A workspace they renamed, or may not rename, keeps its name.
+ */
+const followWorkspaceName = async (
+  ctx: MutationCtx,
+  current: NonNullable<Awaited<ReturnType<typeof resolveActive>>>,
+  previousName: string,
+  name: string
+) => {
+  if (
+    !(current.access && hasCapability(current.permissions, "workspace:update"))
+  ) {
+    return;
+  }
+  const { organization } = current.access;
+  const next = followedWorkspaceName(organization, previousName, name);
+  if (!next || next.length > WORKSPACE_NAME_MAX) {
+    return;
+  }
+  await ctx.runMutation(components.betterAuth.adapter.updateOne, {
+    input: {
+      model: "organization",
+      where: [{ field: "_id", value: organization.id }],
+      update: { name: next },
+    },
+  });
+};
+
+/**
  * Finishes onboarding: the name goes on the account (what the app greets
  * and signs with), the email on the onboarding row (the profile only: the
  * desktop account keeps its own sign-in address), the favourite agent
@@ -193,6 +224,10 @@ export const complete = mutation({
     const { userId } = current;
     const name = checkName(args.name);
     const email = checkEmail(args.email);
+    const account = (await ctx.runQuery(components.betterAuth.adapter.findOne, {
+      model: "user",
+      where: [{ field: "_id", value: userId }],
+    })) as { name?: string } | null;
     await ctx.runMutation(components.betterAuth.adapter.updateOne, {
       input: {
         model: "user",
@@ -200,6 +235,7 @@ export const complete = mutation({
         update: { name, updatedAt: Date.now() },
       },
     });
+    await followWorkspaceName(ctx, current, account?.name ?? "", name);
     const canManageAgents = hasCapability(current.permissions, "agent:manage");
     if (args.harness && canManageAgents) {
       await useHarnessByDefault(

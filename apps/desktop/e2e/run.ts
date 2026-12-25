@@ -257,6 +257,132 @@ const watchStreamedReply = async (
   );
 };
 
+/** The caption buttons (Windows, Linux) above every side panel's own. */
+const expectSheetClearOfCaptionButtons = async (page: Page) => {
+  const captions = page.locator(".desktop-window-controls");
+  if (!(await captions.isVisible())) {
+    return;
+  }
+  const captionBottom = await captions.evaluate(
+    (node) => node.getBoundingClientRect().bottom
+  );
+  const sheetTop = await page
+    .locator("[data-slot='sheet-content']")
+    .evaluate((node) => node.getBoundingClientRect().top);
+  if (sheetTop < captionBottom - 1) {
+    throw new Error(
+      `the side panel (top ${sheetTop}px) is under the caption buttons (to ${captionBottom}px)`
+    );
+  }
+};
+
+/**
+ * Records where a new chat's first message (the first bubble) is, every
+ * frame, from the send on; expectFirstMessageSteady checks it.
+ */
+const watchFirstMessage = async (page: Page) => {
+  await page.evaluate(() => {
+    const tops: number[] = [];
+    (window as unknown as { __firstTops: number[] }).__firstTops = tops;
+    const started = performance.now();
+    const sample = () => {
+      const bubble = document.querySelector("main [data-copy-group]");
+      if (bubble && bubble.getAnimations({ subtree: true }).length === 0) {
+        tops.push(bubble.getBoundingClientRect().top);
+      }
+      if (performance.now() - started < 6000) {
+        requestAnimationFrame(sample);
+      }
+    };
+    requestAnimationFrame(sample);
+  });
+};
+
+/**
+ * Once in place, the first message only ever moves up (the reply grows
+ * under it): nothing pushes it down when the chat's timeline takes over
+ * from the sent message.
+ */
+const expectFirstMessageSteady = async (page: Page) => {
+  await page.waitForTimeout(1000);
+  const tops = await page.evaluate(
+    () => (window as unknown as { __firstTops: number[] }).__firstTops
+  );
+  const drops = tops.flatMap((top, index) => {
+    const before = tops[index - 1];
+    return before !== undefined && top > before + 1 ? [top - before] : [];
+  });
+  if (tops.length === 0 || drops.length > 0) {
+    throw new Error(
+      `the first message jumped down: ${JSON.stringify(drops)} (${tops.length} samples)`
+    );
+  }
+};
+
+/** Over the composer's long-paste limit: it becomes a text file. */
+const LONG_PASTE = Array.from(
+  { length: 700 },
+  (_, line) => `line ${line} of a long pasted log`
+).join("\n");
+
+/**
+ * A 30k-character paste turns into "Pasted text.txt"; Enter sends it with
+ * no text, and two quick messages after it go out without it (an
+ * attachment is sent once).
+ */
+const sendLongPaste = async (
+  page: Page,
+  shot: (name: string) => Promise<unknown>
+) => {
+  await page.goto(`${WEB}/dashboard`);
+  const message = page.getByLabel("Message Handoff");
+  await message.fill("hi");
+  await message.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await page.getByText(CHAT_HI_REPLY).first().waitFor({ timeout: 60_000 });
+  await message.focus();
+  await message.evaluate((field, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    field.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: data,
+      })
+    );
+  }, LONG_PASTE);
+  const chip = page.getByRole("button", { name: "Remove Pasted text.txt" });
+  await chip.waitFor({ timeout: 30_000 });
+  await page
+    .getByRole("button", { name: "Send" })
+    .and(page.locator(":enabled"))
+    .waitFor({ timeout: 30_000 });
+  await message.press("Enter");
+  await message.fill("after the paste one");
+  await message.press("Enter");
+  await message.fill("after the paste two");
+  await message.press("Enter");
+  const timeline = page.locator("li.timeline-row");
+  await timeline
+    .filter({ hasText: "Pasted text.txt" })
+    .first()
+    .waitFor({ timeout: 30_000 });
+  await Promise.all(
+    ["after the paste one", "after the paste two"].map((text) =>
+      timeline.filter({ hasText: text }).first().waitFor({ timeout: 30_000 })
+    )
+  );
+  await chip.waitFor({ state: "detached", timeout: 30_000 });
+  const files = await timeline.filter({ hasText: "Pasted text.txt" }).count();
+  if (files !== 1) {
+    throw new Error(`the pasted file went out ${files} times`);
+  }
+  await shot("22c-chat-long-paste");
+};
+
 const browser = await chromium.launch();
 try {
   const started = Date.now();
@@ -376,6 +502,7 @@ try {
     .click({ timeout: 30_000 });
   await page.getByText("Start every HELLO.md").waitFor({ timeout: 30_000 });
   await shot("03b-skill-detail");
+  await expectSheetClearOfCaptionButtons(page);
   await page.getByRole("button", { name: "Add to…" }).click();
   await page
     .getByRole("checkbox", { name: new RegExp(`^${ROLE}`, "iu") })
@@ -519,6 +646,7 @@ try {
   await page.goto(`${WEB}/dashboard`);
   const message = page.getByLabel("Message Handoff");
   await message.fill("hi");
+  await watchFirstMessage(page);
   await message.press("Enter");
   await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
     timeout: STEP_TIMEOUT_MS,
@@ -530,6 +658,7 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("08-chat-hi");
+  await expectFirstMessageSteady(page);
   // The fast model names the chat (it was "hi" until then).
   await page.getByText(CHAT_TITLE).first().waitFor({ timeout: 30_000 });
   if (llm.calls.includes("create_task")) {
@@ -741,6 +870,9 @@ try {
   if (ticketCalls.includes("delegate")) {
     throw new Error(`a backlog ticket started work: ${ticketCalls}`);
   }
+
+  step("Home chat: a long paste goes alone, and once");
+  await sendLongPaste(page, shot);
 
   step("a new chat's composer starts on No folder");
   await page.goto(`${WEB}/dashboard`);
