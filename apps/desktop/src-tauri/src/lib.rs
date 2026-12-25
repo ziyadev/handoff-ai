@@ -361,8 +361,8 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Launched at login: start in the tray.
         .visible(!tray::started_in_background())
         // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
-        // Ctrl+F find, Ctrl+U source). The web app handles zoom itself and
-        // keeps the level (apps/web/src/lib/desktop-shell.ts).
+        // Ctrl+F find, Ctrl+U source), no zoom keys: the web app sets one fixed
+        // zoom level (apps/web/src/lib/desktop-shell.ts).
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false);
     // macOS: the app draws the title bar. The traffic lights float over the

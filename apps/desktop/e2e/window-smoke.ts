@@ -8,7 +8,7 @@
  * - the web app can call the update commands (capabilities/app-updates.json),
  *   the webview zoom and the title-bar maximize (desktop-window.json), and is
  *   refused the loading page's host commands,
- * - `<html data-desktop>` is set and the default zoom is applied,
+ * - `<html data-desktop>` is set and the fixed zoom (110%) is applied,
  * - the hidden quick prompt window is built on `/quick` and shows the prompt,
  * - closing the main window (its own close button) hides it to the tray
  *   instead of quitting,
@@ -52,12 +52,12 @@ const POLL_MS = 500;
 const ZOOM_STORAGE_KEY = "handoff:desktop-zoom";
 const ZOOM_TOLERANCE = 0.03;
 const TEST_ZOOM = 1.5;
-const DEFAULT_ZOOM_PATTERN = /const DEFAULT_ZOOM = (?<zoom>[\d.]+);/u;
+const DEFAULT_ZOOM_PATTERN = /const DESKTOP_ZOOM = (?<zoom>[\d.]+);/u;
 /** Shell output that means a capability or the window-state plugin broke. */
 const BAD_LOG_PATTERN =
   /not allowed|denied|permission|window[-_]state|panicked/iu;
 
-/** The default zoom the web app applies (apps/web/src/lib/desktop-shell.ts). */
+/** The fixed zoom the web app applies (apps/web/src/lib/desktop-shell.ts). */
 const expectedDefaultZoom = (): number => {
   const source = readFileSync(
     join(DESKTOP, "..", "web", "src", "lib", "desktop-shell.ts"),
@@ -65,7 +65,7 @@ const expectedDefaultZoom = (): number => {
   );
   const match = DEFAULT_ZOOM_PATTERN.exec(source);
   if (!match?.groups?.zoom) {
-    throw new Error("DEFAULT_ZOOM not found in desktop-shell.ts");
+    throw new Error("DESKTOP_ZOOM not found in desktop-shell.ts");
   }
   return Number(match.groups.zoom);
 };
@@ -294,14 +294,14 @@ const main = async () => {
   }
   step(`host_state from the web app refused: ${refused.error}`);
 
-  // Zoom (desktop-window.json): the default level, then a change.
+  // Zoom (desktop-window.json): the fixed level, then a change.
   const saved = await run("return localStorage.getItem(args[0]);", [
     ZOOM_STORAGE_KEY,
   ]);
   if (saved.value !== null) {
-    fail(`fresh profile has a saved zoom: ${String(saved.value)}`);
+    fail(`a zoom level is saved: ${String(saved.value)}`);
   }
-  await expectZoom(expectedDefaultZoom(), "default (nothing saved)");
+  await expectZoom(expectedDefaultZoom(), "fixed level");
   const zoomed = await invoke("plugin:webview|set_webview_zoom", {
     value: TEST_ZOOM,
   });

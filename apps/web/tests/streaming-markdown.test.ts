@@ -4,6 +4,7 @@ import {
   commonPrefixLength,
   createStreamSplitter,
   fadingWords,
+  revealAfterChange,
   stepReveal,
   wordEnd,
 } from "../src/lib/streaming-markdown";
@@ -119,5 +120,29 @@ describe("fadingWords", () => {
     expect(words[0]?.key).toBe(60);
     const more = fadingWords(`${text} next`);
     expect(more.words[0]).toEqual(words.at(0));
+  });
+});
+
+describe("revealAfterChange", () => {
+  const draft = "Sure:\n\n- **one**\n- two";
+  test("the message that matches the draft goes on where the reveal is", () => {
+    const shared = commonPrefixLength(draft, draft);
+    expect(revealAfterChange(draft.length, shared, draft, true)).toBe(
+      draft.length
+    );
+  });
+
+  test("a finished message that differs from the draft is never revealed again", () => {
+    // What the posted message used to be: the draft flattened to one line.
+    const flattened = "Sure: - **one** - two";
+    const shared = commonPrefixLength(draft, flattened);
+    expect(shared).toBe(5);
+    expect(revealAfterChange(draft.length, shared, flattened, true)).toBe(
+      flattened.length
+    );
+    // Mid-stream, a rewrite goes on from the start both share.
+    expect(revealAfterChange(draft.length, shared, flattened, false)).toBe(5);
+    // Not revealed that far yet: nothing changes.
+    expect(revealAfterChange(3, shared, flattened, true)).toBe(3);
   });
 });

@@ -119,6 +119,36 @@ export const nextDraftSlots = (
   return same ? slots : next;
 };
 
+/**
+ * After its reply stops streaming, an agent still counts as writing this
+ * long: its message lands and its turn wraps up meanwhile, and its "working"
+ * row must not flash up under the reply in between.
+ */
+export const WRITING_LINGER_MS = 2000;
+
+/**
+ * Agents writing now, or until WRITING_LINGER_MS after they stopped.
+ * `lastWriting` (agent id -> when last seen writing) is updated in place.
+ */
+export const lingeringWriters = (
+  lastWriting: Map<string, number>,
+  writingNow: Iterable<string>,
+  now: number
+): Set<string> => {
+  for (const id of writingNow) {
+    lastWriting.set(id, now);
+  }
+  const writers = new Set<string>();
+  for (const [id, at] of lastWriting) {
+    if (now - at < WRITING_LINGER_MS) {
+      writers.add(id);
+    } else {
+      lastWriting.delete(id);
+    }
+  }
+  return writers;
+};
+
 // ---- Shared headers ---------------------------------------------------------------
 
 /** Messages further apart than this get their own header. */

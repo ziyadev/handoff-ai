@@ -35,13 +35,6 @@ const sessionWorkspace: Shortcut[] = [
   { label: "Toggle conversation", keys: ["]"] },
 ];
 
-/** The desktop app's window (lib/desktop-shell.ts). */
-const windowKeys: Shortcut[] = [
-  { label: "Zoom in", keys: ["⌘", "+"] },
-  { label: "Zoom out", keys: ["⌘", "−"] },
-  { label: "Actual size", keys: ["⌘", "0"] },
-];
-
 /** Windows and Linux spell the Mac modifier symbols out. */
 const PC_KEYS: Readonly<Record<string, string>> = {
   "⌘": "Ctrl",
@@ -117,9 +110,6 @@ export const KeyboardShortcutsDialog = ({
           <ShortcutRows rows={general} title="General" />
           <ShortcutRows rows={navigation} title="Go to" />
           <ShortcutRows rows={sessionWorkspace} title="Session workspace" />
-          {IS_DESKTOP ? (
-            <ShortcutRows rows={windowKeys} title="Window" />
-          ) : null}
         </div>
       </ShortcutHintsProvider>
     </DialogContent>

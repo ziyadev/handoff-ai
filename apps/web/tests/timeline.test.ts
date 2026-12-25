@@ -10,11 +10,13 @@ import {
   DRAFT_HOLD_MS,
   firstUnseen,
   foldQuiet,
+  lingeringWriters,
   nextDraftSlots,
   openingStart,
   sameFaces,
   sentMessage,
   unseenCount,
+  WRITING_LINGER_MS,
 } from "../src/lib/timeline-rows";
 import {
   extendWindow,
@@ -328,5 +330,22 @@ describe("the first paint", () => {
     expect(openingStart(items, ["a95", "a3"])).toBe(0);
     expect(openingStart(items, ["gone"])).toBe(80);
     expect(openingStart(items.slice(0, 5), [undefined])).toBe(0);
+  });
+});
+
+describe("lingeringWriters", () => {
+  test("an agent counts as writing a while after its reply stopped streaming", () => {
+    const last = new Map<string, number>();
+    expect([...lingeringWriters(last, ["lead"], 1000)]).toEqual(["lead"]);
+    // The draft cleared (the message is landing): still one row, the reply's.
+    expect([...lingeringWriters(last, [], 1500)]).toEqual(["lead"]);
+    expect([
+      ...lingeringWriters(last, [], 1000 + WRITING_LINGER_MS - 1),
+    ]).toEqual(["lead"]);
+    // Working on after that: its own row may show again.
+    expect([...lingeringWriters(last, [], 1000 + WRITING_LINGER_MS)]).toEqual(
+      []
+    );
+    expect(last.size).toBe(0);
   });
 });

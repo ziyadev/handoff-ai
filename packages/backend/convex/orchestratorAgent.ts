@@ -83,6 +83,7 @@ import {
   checkOrchestratorMessage,
   clampSummary,
   clipLine,
+  messageLength,
   ORCHESTRATOR_MESSAGE_MAX,
   REPORT_SUMMARY_MAX,
 } from "./threadModel";
@@ -488,6 +489,25 @@ export const idleLeadOutcome = (
     ? "post"
     : "retry";
 
+/** The longest reply a turn may post: a chat's or a task's. */
+const messageMaxFor = (chat: boolean): number =>
+  chat ? CHAT_MESSAGE_MAX : ORCHESTRATOR_MESSAGE_MAX;
+
+/**
+ * An idle reply as posted: the model's own text, line breaks and all (a chat
+ * reply is Markdown, and the streamed draft showed it so: flattening it here
+ * made the finished message differ from the draft and re-reveal as one plain
+ * paragraph). Only a reply over the cap is cut, to whole sentences. A
+ * chat's cap counts characters (checkChatMessage), a task's counts each URL
+ * as one (messageLength).
+ */
+export const idleReplyText = (text: string, chat: boolean): string => {
+  const trimmed = text.trim();
+  const max = messageMaxFor(chat);
+  const length = chat ? trimmed.length : messageLength(trimmed);
+  return length <= max ? trimmed : clampSummary(trimmed, max);
+};
+
 /**
  * After the model's last step: a turn that still called no tool reports
  * `blocked` (specialist), answers a person with its prose or fails with
@@ -517,7 +537,7 @@ const finishWithText = async (
   }
   if (idleLeadOutcome(text, options.eventKinds, chat) === "post") {
     try {
-      await post(clampSummary(text.trim(), messageMaxFor(chat)));
+      await post(idleReplyText(text, chat));
       scope.turn.posted += 1;
       return DONE;
     } catch (error) {
@@ -859,10 +879,6 @@ const buildTurnTools = async (
     ),
   };
 };
-
-/** The longest reply a turn may post: a chat's or a task's. */
-const messageMaxFor = (chat: boolean): number =>
-  chat ? CHAT_MESSAGE_MAX : ORCHESTRATOR_MESSAGE_MAX;
 
 /** The longest streaming draft written: a chat's whole reply, else DRAFT_MAX. */
 const draftMaxFor = (chat: boolean): number | undefined =>
