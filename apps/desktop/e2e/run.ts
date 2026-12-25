@@ -10,8 +10,12 @@
  * and without a path (no folder dialog here) asks for the path instead of
  * hanging. Then "work on the folder called notes-folder" (a plain folder on
  * the Desktop, no git): the orchestrator finds it by name, adds it and
- * delegates, and the agent's file lands directly in that folder. Last,
- * "Generate" on the role draws an avatar with the model and the role keeps it.
+ * delegates, and the agent's file lands directly in that folder. In the Home
+ * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
+ * chat-notes" starts a task linked in the chat (the folder found and added
+ * by create_task), the agent writes the file and the task reports back into
+ * the chat. Last, "Generate" on the role draws an avatar with the model and
+ * the role keeps it, then About & updates, Appearance and the quick prompt.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -34,6 +38,12 @@ import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   AVATAR_MARK,
+  CHAT_HI_REPLY,
+  CHAT_TASK_ASK,
+  CHAT_TASK_DONE,
+  CHAT_TASK_MARK,
+  CHAT_TASK_REPLY,
+  CHAT_TASK_TITLE,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
@@ -79,6 +89,9 @@ const secondProject = join(OUT, "second-project");
 /** A plain folder (no git) on the fake Desktop, found by name. */
 const DIRECT_FOLDER_NAME = "notes-folder";
 const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
+/** A plain folder the Home chat names for its task. */
+const CHAT_FOLDER_NAME = "chat-notes";
+const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
   join(home, ".claude", ".credentials.json"),
@@ -207,9 +220,12 @@ git(
 
 mkdirSync(directFolder, { recursive: true });
 writeFileSync(join(directFolder, "todo.txt"), "buy milk\n");
+mkdirSync(chatFolder, { recursive: true });
+writeFileSync(join(chatFolder, "ideas.txt"), "a chat-made task\n");
 
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
+  chatFolder: { name: CHAT_FOLDER_NAME, path: chatFolder },
   directFolder: { name: DIRECT_FOLDER_NAME, path: directFolder },
   folderPath: secondProject,
   port: FAKE_LLM_PORT,
@@ -323,7 +339,7 @@ try {
     .getByRole("heading", { name: "What are we working on?" })
     .waitFor({ timeout: 30_000 });
   await page.getByLabel("Message Handoff").waitFor();
-  await shot("01b-home-chat");
+  await shot("01c-home-chat");
 
   step("the Claude Code login on this computer is used");
   await page.goto(`${WEB}/harnesses`);
@@ -343,7 +359,7 @@ try {
     .getByLabel("What should get done?")
     .fill("Add a HELLO.md with a greeting to the project.");
   await page.getByRole("button", { name: "Hand off" }).click();
-  await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+  await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
     timeout: STEP_TIMEOUT_MS,
   });
   step(`thread open: ${page.url()}`);
@@ -370,7 +386,7 @@ try {
     await page.goto(`${WEB}/threads/new`);
     await page.getByLabel("What should get done?").fill(text);
     await page.getByRole("button", { name: "Hand off" }).click();
-    await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+    await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
       timeout: STEP_TIMEOUT_MS,
     });
     step(`thread open: ${page.url()}`);
@@ -412,6 +428,83 @@ try {
     throw new Error("the plain folder's own file changed");
   }
 
+  /** The task links on the Tasks page (chats never show there). */
+  const taskLinks = async () => {
+    await page.goto(`${WEB}/threads`);
+    await page.waitForLoadState("networkidle");
+    await page
+      .locator('a[href^="/threads/hnd-"]')
+      .first()
+      .waitFor({ timeout: 30_000 });
+    return await page.locator('a[href^="/threads/hnd-"]').count();
+  };
+  const tasksBefore = await taskLinks();
+
+  step('Home chat: "hi" gets an answer, and no task');
+  await page.goto(`${WEB}/dashboard`);
+  const message = page.getByLabel("Message Handoff");
+  await message.fill("hi");
+  await message.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  step(`chat open: ${page.url()}`);
+  const chatUrl = page.url();
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("08-chat-hi");
+  if (llm.calls.includes("create_task")) {
+    throw new Error('"hi" started a task');
+  }
+  const tasksAfterHi = await taskLinks();
+  if (tasksAfterHi !== tasksBefore) {
+    throw new Error(
+      `the chat shows on the Tasks page (${tasksBefore} -> ${tasksAfterHi})`
+    );
+  }
+
+  step("Home chat: a folder task, linked in the chat, reports back");
+  await page.goto(chatUrl);
+  await page.getByText(CHAT_HI_REPLY).first().waitFor({ timeout: 30_000 });
+  await page
+    .getByLabel("Message Handoff")
+    .fill(`Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`);
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page
+    .getByText(CHAT_TASK_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const chip = page
+    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("link")
+    .first();
+  await chip.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // The back-report: "[HND-n](…) "<title>" is done: <the task's last words>".
+  await page
+    .getByText(`is done: ${CHAT_TASK_DONE}`)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("09-chat-task-reported");
+  const chatHello = readFileSync(join(chatFolder, "HELLO.md"), "utf8");
+  process.stdout.write(`  ${chatFolder}/HELLO.md:\n${chatHello}\n`);
+  if (existsSync(join(chatFolder, ".git"))) {
+    throw new Error("git was set up in the chat's plain folder");
+  }
+  // The task opens beside the chat.
+  await chip.click();
+  await page
+    .getByText(`${CHAT_TASK_MARK} `)
+    .first()
+    .waitFor({ timeout: 30_000 });
+  await shot("10-chat-task-page");
+  if ((await taskLinks()) !== tasksBefore + 1) {
+    throw new Error("the chat's task isn't on the Tasks page");
+  }
+  await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
+  await shot("11-tasks-page");
+
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"
   );
@@ -423,7 +516,7 @@ try {
     .getByText(AVATAR_MARK.why)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
-  await shot("07-avatar-drawn");
+  await shot("12-avatar-drawn");
   await page.getByRole("button", { name: "Use it" }).click();
   await page.getByRole("button", { name: "Save changes" }).click();
   await page
@@ -443,7 +536,7 @@ try {
   if (rendered === 0) {
     throw new Error("the drawn avatar didn't render");
   }
-  await shot("08-avatar-saved");
+  await shot("13-avatar-saved");
   if (!llm.calls.includes("draw_mark")) {
     throw new Error("Generate never asked the model");
   }
@@ -463,7 +556,12 @@ try {
   await page
     .getByText("Updates are checked and installed by the Handoff desktop app")
     .waitFor({ timeout: 30_000 });
-  await shot("07-about-and-updates");
+  await shot("14-about-and-updates");
+  await page.goto(`${WEB}/settings/appearance`);
+  await page.getByRole("heading", { name: "Appearance" }).first().waitFor({
+    timeout: 30_000,
+  });
+  await shot("15-settings-appearance");
 
   step("quick prompt: only the palette, over a transparent page");
   // The same page (signed in), at the quick window's size.
@@ -481,7 +579,7 @@ try {
     throw new Error(`the quick prompt's page isn't transparent: ${background}`);
   }
   await quick.screenshot({
-    path: join(OUT, "08-quick-prompt.png"),
+    path: join(OUT, "16-quick-prompt.png"),
     omitBackground: true,
   });
   // A command name runs the command; a sentence asks Handoff.
@@ -498,7 +596,7 @@ try {
     .getByText("Ask Handoff:")
     .waitFor({ timeout: 10_000 });
   await quick.screenshot({
-    path: join(OUT, "09-quick-prompt-ask.png"),
+    path: join(OUT, "17-quick-prompt-ask.png"),
     omitBackground: true,
   });
   exitCode = 0;

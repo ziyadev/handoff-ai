@@ -81,29 +81,29 @@ export const SettingsWindow = () => {
         <ChatHome chatId={chatBehind()} />
       </div>
       <DialogPrimitive.Root onOpenChange={onOpenChange} open>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="bg-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 fixed inset-0 z-50 backdrop-blur-[2px] duration-180" />
-        <DialogPrimitive.Content
-          aria-describedby={undefined}
-          className="bg-background shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 ease-out-quint fixed top-1/2 left-1/2 z-50 grid h-[min(720px,calc(100vh-48px))] w-[min(1040px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 grid-cols-[236px_minmax(0,1fr)] overflow-hidden rounded-2xl border duration-260 outline-none"
-          data-settings-window=""
-          onOpenAutoFocus={keepFocusOnWindow}
-        >
-          <DialogPrimitive.Title className="sr-only">
-            Settings
-          </DialogPrimitive.Title>
-          <SettingsNav inWindow />
-          <div className="relative min-w-0 overflow-y-auto">
-            <Outlet />
-          </div>
-          <DialogPrimitive.Close
-            aria-label="Close settings"
-            className="text-fg-2 hover:bg-surface-2 hover:text-foreground absolute top-3.5 right-3.5 grid size-8 place-items-center rounded-lg outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="bg-overlay data-[state=open]:animate-in data-[state=open]:fade-in-0 fixed inset-0 z-50 backdrop-blur-[2px] duration-180" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="bg-background shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 ease-out-quint fixed top-1/2 left-1/2 z-50 grid h-[min(720px,calc(100vh-48px))] w-[min(1040px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 grid-cols-[236px_minmax(0,1fr)] overflow-hidden rounded-2xl border duration-260 outline-none"
+            data-settings-window=""
+            onOpenAutoFocus={keepFocusOnWindow}
           >
-            <Icon className="size-4.5" icon={Cancel01Icon} />
-          </DialogPrimitive.Close>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
+            <DialogPrimitive.Title className="sr-only">
+              Settings
+            </DialogPrimitive.Title>
+            <SettingsNav inWindow />
+            <div className="relative min-w-0 overflow-y-auto">
+              <Outlet />
+            </div>
+            <DialogPrimitive.Close
+              aria-label="Close settings"
+              className="text-fg-2 hover:bg-surface-2 hover:text-foreground absolute top-3.5 right-3.5 grid size-8 place-items-center rounded-lg outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+            >
+              <Icon className="size-4.5" icon={Cancel01Icon} />
+            </DialogPrimitive.Close>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
     </>
   );

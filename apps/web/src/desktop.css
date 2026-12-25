@@ -141,7 +141,8 @@ html[data-desktop]:not([data-desktop="mac"]) .desktop-window-controls {
 }
 
 /* Title bars keep their own buttons clear of the caption buttons. */
-html[data-desktop]:not([data-desktop="mac"]) header[data-desktop-titlebar] {
+html[data-desktop]:not([data-desktop="mac"]) header[data-desktop-titlebar],
+html[data-desktop]:not([data-desktop="mac"]) [data-peek-header] {
   padding-right: calc(3 * var(--desktop-caption-w) + 8px);
 }
 

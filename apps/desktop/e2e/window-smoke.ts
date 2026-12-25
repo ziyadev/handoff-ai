@@ -9,6 +9,9 @@
  *   the webview zoom and the title-bar maximize (desktop-window.json), and is
  *   refused the loading page's host commands,
  * - `<html data-desktop>` is set and the default zoom is applied,
+ * - the hidden quick prompt window is built on `/quick` and shows the prompt,
+ * - closing the main window (its own close button) hides it to the tray
+ *   instead of quitting,
  * - the shell logged no IPC permission or window-state errors.
  *
  * A wrong capability leaves every user on the loading page, so this runs in
@@ -319,6 +322,44 @@ const main = async () => {
     );
   }
   step("internal_toggle_maximize allowed");
+
+  // The quick prompt window (src-tauri/src/quick.rs), preloaded hidden.
+  const main = String(await webdriver("GET", `/session/${session}/window`));
+  const quick = await waitFor("the quick prompt window", 60_000, async () => {
+    const handles = (await webdriver(
+      "GET",
+      `/session/${session}/window/handles`
+    )) as string[];
+    return handles.find((handle) => handle !== main);
+  });
+  await webdriver("POST", `/session/${session}/window`, { handle: quick });
+  const quickUrl = await currentUrl();
+  if (!quickUrl.startsWith(`${APP_ORIGIN}/quick`)) {
+    fail(`the quick window is on ${quickUrl}, not /quick`);
+  }
+  await waitFor("the quick prompt", 60_000, async () => {
+    const reply = await run(
+      "return document.querySelector('[data-quick-prompt]') !== null || null;"
+    );
+    return reply.value ? true : undefined;
+  });
+  step(`quick prompt window on ${quickUrl}`);
+  await webdriver("POST", `/session/${session}/window`, { handle: main });
+
+  // The caption close button (plugin:window|close) hides to the tray.
+  const closed = await invoke("plugin:window|close");
+  if (!closed.ok) {
+    fail(`plugin:window|close refused: ${closed.error}`);
+  }
+  await sleep(1000);
+  const left = (await webdriver(
+    "GET",
+    `/session/${session}/window/handles`
+  )) as string[];
+  if (!left.includes(main)) {
+    fail("closing the window quit the app instead of hiding it to the tray");
+  }
+  step("close hides the window, the app keeps running");
 
   await webdriver("DELETE", `/session/${session}`);
   session = "";
