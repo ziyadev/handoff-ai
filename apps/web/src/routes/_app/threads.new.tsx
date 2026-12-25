@@ -6,7 +6,7 @@ import { preload } from "#/lib/route-data.ts";
 import { seo } from "#/lib/seo.ts";
 
 interface HomeSearch {
-  /** Set by "New thread" (`C`, + New, sidebar, palette) to focus the composer. */
+  /** Set by "New task" (`C`, + New, sidebar, palette) to focus the composer. */
   compose?: 1;
   /** With `compose`: preselect this orchestrator (slug), e.g. "Hand off work". */
   orchestrator?: string;
@@ -19,7 +19,7 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const slugParam = (value: unknown): string | undefined =>
   typeof value === "string" && SLUG.test(value) ? value : undefined;
 
-export const Route = createFileRoute("/_app/dashboard")({
+export const Route = createFileRoute("/_app/threads/new")({
   validateSearch: (search: Record<string, unknown>): HomeSearch => {
     if (!(search.compose === 1 || search.compose === "1")) {
       return {};
@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_app/dashboard")({
       ...(role ? { role } : {}),
     };
   },
-  head: () => ({ meta: seo({ title: "Home" }) }),
+  head: () => ({ meta: seo({ title: "New task" }) }),
   // The cards show their own loading and error states, so a click opens Home
   // at once; only the server waits, to send the filled page.
   loader: ({ context: { queryClient } }) =>
