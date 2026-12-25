@@ -11,8 +11,14 @@
  * - "work on the folder called <directFolderName>": find_folder by name,
  *   add_folder with the path it found (a folder without git), delegate
  *   there, wait for the worker, then say it's done.
+ * It also draws avatars ("Generate" on a role): a request with a `mark`
+ * JSON schema gets AVATAR_MARK back as text.
  * No real model is involved.
  */
+import { LIGHTHOUSE } from "../../../packages/backend/tests/fixtures/marks.ts";
+
+/** What "Generate" draws (a mark that passes every rule). */
+export const AVATAR_MARK = LIGHTHOUSE;
 
 interface ToolCall {
   function: { arguments: string; name: string };
@@ -30,6 +36,7 @@ interface ChatMessage {
 interface ChatRequest {
   messages: ChatMessage[];
   model: string;
+  response_format?: { json_schema?: { name?: string } };
   stream?: boolean;
   tools?: { function: { name: string } }[];
 }
@@ -283,6 +290,26 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
         return new Response("not found", { status: 404 });
       }
       const request = (await req.json()) as ChatRequest;
+      if (request.response_format?.json_schema?.name === "mark") {
+        calls.push("draw_mark");
+        return Response.json({
+          id: "chatcmpl-e2e-mark",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: request.model,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              message: {
+                role: "assistant",
+                content: JSON.stringify(AVATAR_MARK),
+              },
+            },
+          ],
+          usage,
+        });
+      }
       const call = nextCall(request, options);
       calls.push(call.function.name);
       return request.stream

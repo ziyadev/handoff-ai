@@ -7,9 +7,10 @@
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
- * hanging. Last, "work on the folder called notes-folder" (a plain folder on
+ * hanging. Then "work on the folder called notes-folder" (a plain folder on
  * the Desktop, no git): the orchestrator finds it by name, adds it and
- * delegates, and the agent's file lands directly in that folder.
+ * delegates, and the agent's file lands directly in that folder. Last,
+ * "Generate" on the role draws an avatar with the model and the role keeps it.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -31,6 +32,7 @@ import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
+  AVATAR_MARK,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
@@ -378,6 +380,42 @@ try {
   }
   if (readFileSync(join(directFolder, "todo.txt"), "utf8") !== "buy milk\n") {
     throw new Error("the plain folder's own file changed");
+  }
+
+  step(
+    "Generate an avatar for the role: the model draws it, the role keeps it"
+  );
+  await page.goto(`${WEB}/agents/${ROLE}`);
+  await page.getByRole("button", { name: "Edit role" }).click();
+  await page.getByRole("button", { name: "Generate" }).click();
+  // The model's own drawing (not the composer's stand-in).
+  await page
+    .getByText(AVATAR_MARK.why)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("07-avatar-drawn");
+  await page.getByRole("button", { name: "Use it" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page
+    .getByRole("button", { name: "Save changes" })
+    .waitFor({ state: "detached", timeout: 30_000 });
+  await page.reload();
+  await page.getByRole("button", { name: "Edit role" }).click();
+  const drawn = page.getByRole("radio", { name: "Drawn for this agent" });
+  await drawn.waitFor({ state: "attached", timeout: 30_000 });
+  if (!(await drawn.isChecked())) {
+    throw new Error("the drawn avatar wasn't saved on the role");
+  }
+  const rendered = await page
+    .locator("label", { has: drawn })
+    .locator("svg path, svg rect, svg circle")
+    .count();
+  if (rendered === 0) {
+    throw new Error("the drawn avatar didn't render");
+  }
+  await shot("08-avatar-saved");
+  if (!llm.calls.includes("draw_mark")) {
+    throw new Error("Generate never asked the model");
   }
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
   const log = hostLog.join("");
