@@ -181,9 +181,12 @@ const HarnessDetail = ({
 
     <ConnectionPanel harness={harness} onConnect={onConnect} />
 
-    <div className="animate-rise-in mt-6" style={stagger(2)}>
-      <HarnessGallery harness={harness} />
-    </div>
+    {/* Desktop: no product-tour gallery, just the facts. */}
+    {IS_DESKTOP ? null : (
+      <div className="animate-rise-in mt-6" style={stagger(2)}>
+        <HarnessGallery harness={harness} />
+      </div>
+    )}
 
     <div className="animate-rise-in" style={stagger(3)}>
       <SheetSection title="Overview">
@@ -295,7 +298,7 @@ const HarnessDetail = ({
       </SheetSection>
 
       <footer className="border-divider text-fg-3 mt-[26px] flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-3.5 text-xs">
-        {harness.packageName ? (
+        {harness.packageName && !IS_DESKTOP ? (
           <span>
             Adapter <code className="font-mono">{harness.packageName}</code>
           </span>

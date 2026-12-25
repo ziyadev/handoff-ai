@@ -39,6 +39,7 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type {
   AgentRoleId,
   AgentRoleView,
@@ -109,6 +110,18 @@ const isSource = (value: string): value is SignalSource =>
   signalSources.some((source) => source === value);
 const isAction = (value: string): value is RuleAction =>
   ruleActions.some((action) => action === value);
+
+/**
+ * Sources offered for a new rule. The desktop app has no GitHub and no
+ * public URL for incoming webhooks, so those two are left out there.
+ */
+const pickableSources: readonly SignalSource[] = IS_DESKTOP
+  ? signalSources.filter((item) => item !== "github" && item !== "webhook")
+  : signalSources;
+
+const ROUTING_EXAMPLE = IS_DESKTOP
+  ? "e.g. The task touches auth or payments"
+  : "e.g. Pull request touches auth or payments";
 
 const ROW_ACTION =
   "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100";
@@ -367,7 +380,7 @@ const RuleForm = ({
     actions.push(initial.action);
   }
   const [source, setSource] = useState<SignalSource>(
-    initial?.source ?? "github"
+    initial?.source ?? (IS_DESKTOP ? "any" : "github")
   );
   const [condition, setCondition] = useState(initial?.condition ?? "");
   const [action, setAction] = useState<RuleAction>(
@@ -447,7 +460,10 @@ const RuleForm = ({
           </SelectTrigger>
           <SelectContent position="popper">
             <SelectGroup>
-              {signalSources.map((item) => (
+              {(pickableSources.includes(source)
+                ? pickableSources
+                : [...pickableSources, source]
+              ).map((item) => (
                 <SelectItem key={item} value={item}>
                   <SourceIcon source={item} />
                   {sourceLabel[item]}
@@ -464,7 +480,7 @@ const RuleForm = ({
           onChange={onCondition}
           placeholder={
             mode === "routing"
-              ? "e.g. Pull request touches auth or payments"
+              ? ROUTING_EXAMPLE
               : "e.g. Error rate above 2% on /checkout for 5 minutes"
           }
           value={condition}

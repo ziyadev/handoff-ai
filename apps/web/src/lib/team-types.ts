@@ -113,15 +113,16 @@ export const integrationInfo: Record<
   },
 };
 
-export const roleIntegrations = Object.keys(
-  integrationInfo
-) as RoleIntegration[];
+/** The desktop app works on local folders: no GitHub tool there. */
+export const roleIntegrations = (
+  Object.keys(integrationInfo) as RoleIntegration[]
+).filter((key) => !(IS_DESKTOP && key === "github"));
 
 /** Label for a stored integration id (unknown ids show as-is). */
 export const integrationLabel = (id: string): string =>
   integrationInfo[id as RoleIntegration]?.label ?? id;
 
-export const permissionInfo: Record<
+const cloudPermissionInfo: Record<
   RolePermission,
   { description: string; label: string }
 > = {
@@ -139,7 +140,37 @@ export const permissionInfo: Record<
   },
 };
 
-export const permissionLevels = Object.keys(permissionInfo) as RolePermission[];
+/**
+ * Desktop app: folders have no pull requests, so "open-prs" works like
+ * "edit-code" there (the branch lands in the folder either way).
+ */
+const desktopPermissionInfo: Record<
+  RolePermission,
+  { description: string; label: string }
+> = {
+  "read-only": {
+    label: "Read-only",
+    description: "Reads your code. Never changes files.",
+  },
+  "edit-code": {
+    label: "Can edit code",
+    description:
+      "Edits and tests in its own copy of your folder, then saves its branch there for review.",
+  },
+  "open-prs": {
+    label: "Can edit code",
+    description:
+      "Edits and tests in its own copy of your folder, then saves its branch there for review.",
+  },
+};
+
+export const permissionInfo = IS_DESKTOP
+  ? desktopPermissionInfo
+  : cloudPermissionInfo;
+
+export const permissionLevels = (
+  Object.keys(permissionInfo) as RolePermission[]
+).filter((level) => !(IS_DESKTOP && level === "open-prs"));
 
 export const approvalInfo: Record<
   ApprovalGate,
@@ -159,7 +190,10 @@ export const approvalInfo: Record<
   },
 };
 
-export const approvalGates = Object.keys(approvalInfo) as ApprovalGate[];
+/** The desktop app has no pull requests, so no PR gate there. */
+export const approvalGates = (
+  Object.keys(approvalInfo) as ApprovalGate[]
+).filter((gate) => !(IS_DESKTOP && gate === "pr-ready"));
 
 /** `"new"` in `?role=` opens the sheet for a blank role. */
 export const NEW_ROLE_ID = "new";
@@ -174,10 +208,10 @@ export const emptyRoleInput = (
   instructions: "",
   harnessId: "claude-code",
   modelId: "claude-sonnet-5-5",
-  integrationIds: ["github"],
+  integrationIds: IS_DESKTOP ? [] : ["github"],
   permission: "read-only",
   budgetPerSessionUsd: 2,
-  approvals: ["pr-ready"],
+  approvals: IS_DESKTOP ? [] : ["pr-ready"],
 });
 
 // ---- Orchestrators ---------------------------------------------------------------------
