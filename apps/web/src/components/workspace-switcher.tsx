@@ -27,6 +27,7 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { WorkspaceListItem } from "#/lib/workspace.ts";
 import {
   setActiveWorkspace,
@@ -147,13 +148,16 @@ export const WorkspaceSwitcher = ({
                 </DropdownMenuShortcut>
               </Link>
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to="/settings/members">
-                <Icon icon={UserMultipleIcon} />
-                Members
-              </Link>
-            </DropdownMenuItem>
-            {canInvite ? (
+            {/* The desktop app has one person: no team to manage. */}
+            {IS_DESKTOP ? null : (
+              <DropdownMenuItem asChild>
+                <Link to="/settings/members">
+                  <Icon icon={UserMultipleIcon} />
+                  Members
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {canInvite && !IS_DESKTOP ? (
               <DropdownMenuItem asChild>
                 <Link search={{ invite: true }} to="/settings/members">
                   <Icon icon={UserAdd01Icon} />

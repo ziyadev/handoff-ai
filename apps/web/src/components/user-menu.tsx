@@ -35,6 +35,7 @@ import {
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { ThemePreference } from "#/lib/theme.ts";
 import { useThemePreference } from "#/lib/theme.ts";
 import type { WorkspaceListItem } from "#/lib/workspace.ts";
@@ -54,6 +55,11 @@ export interface UserMenuUser {
 export interface UserMenuProps {
   onSignOut: () => void;
   user: UserMenuUser;
+}
+
+interface UserMenuTriggerProps {
+  /** Desktop app: one short row (avatar and name), no account card. */
+  compact?: boolean;
 }
 
 /** The app shell owns the shortcuts dialog (app-shell.tsx) and listens for this. */
@@ -105,7 +111,60 @@ const WorkspaceItem = ({ workspace }: { workspace: WorkspaceListItem }) => {
 };
 
 // DESIGN.md 8.4: footer trigger row + 260px menu opening upward.
-export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
+const FullTrigger = ({
+  presence,
+  user,
+}: {
+  presence: Presence;
+  user: UserMenuUser;
+}) => (
+  <DropdownMenuTrigger
+    aria-label="Open user menu"
+    className="hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent flex h-10 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+  >
+    <UserAvatar
+      image={user.image}
+      name={user.name}
+      presence={presence}
+      ringClassName="ring-sidebar"
+      size={26}
+      userId={user.id}
+    />
+    <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+      <span className="text-foreground truncate text-base font-[450]">
+        {user.name}
+      </span>
+      <span className="text-2xs text-fg-3 truncate">{user.email}</span>
+    </span>
+    <Icon
+      className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden"
+      icon={UnfoldMoreIcon}
+    />
+  </DropdownMenuTrigger>
+);
+
+const CompactTrigger = ({ user }: { user: UserMenuUser }) => (
+  <DropdownMenuTrigger
+    aria-label="Open user menu"
+    className="hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent text-sidebar-foreground flex h-7.5 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
+  >
+    <UserAvatar
+      image={user.image}
+      name={user.name}
+      size={20}
+      userId={user.id}
+    />
+    <span className="min-w-0 flex-1 truncate text-base font-[450] group-data-[collapsible=icon]:hidden">
+      {user.name}
+    </span>
+  </DropdownMenuTrigger>
+);
+
+export const UserMenu = ({
+  compact = false,
+  user,
+  onSignOut,
+}: UserMenuProps & UserMenuTriggerProps) => {
   const { preference, setPreference } = useThemePreference();
   const { data: workspaces } = useQuery(workspacesQuery);
   const canInvite = useCan("member:invite");
@@ -122,36 +181,18 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        aria-label="Open user menu"
-        className="hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent flex h-10 w-full items-center gap-2 rounded-md px-1.5 text-left transition-colors group-data-[collapsible=icon]:size-7.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-      >
-        <UserAvatar
-          image={user.image}
-          name={user.name}
-          presence={presence}
-          ringClassName="ring-sidebar"
-          size={26}
-          userId={user.id}
-        />
-        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-          <span className="text-foreground truncate text-base font-[450]">
-            {user.name}
-          </span>
-          <span className="text-2xs text-fg-3 truncate">{user.email}</span>
-        </span>
-        <Icon
-          className="text-fg-4 size-3.5 shrink-0 group-data-[collapsible=icon]:hidden"
-          icon={UnfoldMoreIcon}
-        />
-      </DropdownMenuTrigger>
+      {compact ? (
+        <CompactTrigger user={user} />
+      ) : (
+        <FullTrigger presence={presence} user={user} />
+      )}
 
       <DropdownMenuContent align="start" className="w-[260px]" side="top">
         <div className="flex items-center gap-2.5 px-2 pt-2 pb-2">
           <UserAvatar
             image={user.image}
             name={user.name}
-            presence={presence}
+            presence={IS_DESKTOP ? undefined : presence}
             size={36}
             userId={user.id}
           />
@@ -160,31 +201,33 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
             <div className="text-fg-3 truncate text-xs">{user.email}</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 px-2 pb-1.5">
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="bg-background h-6.5 min-h-0 gap-1.5 rounded-md border px-2 text-xs">
-              <span
-                className={`size-1.5 rounded-full ${presenceDot[presence]}`}
-              />
-              {presenceLabel[presence]}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                onValueChange={handlePresence}
-                value={presence}
-              >
-                {presenceOptions.map((option) => (
-                  <DropdownMenuRadioItem key={option} value={option}>
-                    <span
-                      className={`size-1.5 rounded-full ${presenceDot[option]}`}
-                    />
-                    {presenceLabel[option]}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        </div>
+        {IS_DESKTOP ? null : (
+          <div className="flex items-center gap-1.5 px-2 pb-1.5">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger className="bg-background h-6.5 min-h-0 gap-1.5 rounded-md border px-2 text-xs">
+                <span
+                  className={`size-1.5 rounded-full ${presenceDot[presence]}`}
+                />
+                {presenceLabel[presence]}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup
+                  onValueChange={handlePresence}
+                  value={presence}
+                >
+                  {presenceOptions.map((option) => (
+                    <DropdownMenuRadioItem key={option} value={option}>
+                      <span
+                        className={`size-1.5 rounded-full ${presenceDot[option]}`}
+                      />
+                      {presenceLabel[option]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </div>
+        )}
 
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
@@ -254,7 +297,7 @@ export const UserMenu = ({ user, onSignOut }: UserMenuProps) => {
               ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          {canInvite ? (
+          {canInvite && !IS_DESKTOP ? (
             <DropdownMenuItem asChild>
               <Link search={{ invite: true }} to="/settings/members">
                 <Icon icon={UserAdd01Icon} />

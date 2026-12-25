@@ -9,6 +9,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import { memo, useCallback } from "react";
 import { toast } from "sonner";
+import { DESKTOP_ROW_CLASS } from "#/components/nav-items.ts";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import {
   ContextMenu,
@@ -112,6 +113,7 @@ const Row = ({
             asChild
             className={cn(
               "max-nav:h-9 group-focus-within/row:pr-8 group-hover/row:pr-8",
+              DESKTOP_ROW_CLASS,
               unread && "text-foreground font-medium"
             )}
             isActive={active}

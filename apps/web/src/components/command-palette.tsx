@@ -35,6 +35,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
@@ -208,12 +209,17 @@ export const usePaletteGroups = ({
             icon: ComputerTerminal01Icon,
             run: () => navigate({ to: "/sessions" }),
           },
-          {
-            id: "triage-signals",
-            label: "Triage new signals",
-            icon: CellularNetworkIcon,
-            run: () => navigate({ to: "/signals" }),
-          },
+          // Signals need a public URL vendors can reach: not on a desktop.
+          ...(IS_DESKTOP
+            ? []
+            : [
+                {
+                  id: "triage-signals",
+                  label: "Triage new signals",
+                  icon: CellularNetworkIcon,
+                  run: () => navigate({ to: "/signals" }),
+                },
+              ]),
         ],
       },
       {
@@ -275,9 +281,12 @@ export const usePaletteGroups = ({
           },
           {
             id: "connect",
-            label: "Connect a coding agent, GitHub or MCP server…",
+            label: IS_DESKTOP
+              ? "Add a folder, coding agent or MCP server…"
+              : "Connect a coding agent, GitHub or MCP server…",
             icon: ConnectIcon,
-            search: "harness repository integration claude cursor copilot",
+            search:
+              "harness repository folder integration claude cursor copilot",
             run: () => navigate({ to: CONNECTIONS_PATH }),
           },
         ],
@@ -314,18 +323,23 @@ export const usePaletteGroups = ({
                 setActiveWorkspace(item.id);
               },
             })),
-          {
-            id: "members",
-            label: "Members",
-            icon: UserMultipleIcon,
-            run: () => navigate({ to: "/settings/members" }),
-          },
-          {
-            id: "copy-workspace-url",
-            label: "Copy workspace URL",
-            icon: Link04Icon,
-            run: copyWorkspaceUrl,
-          },
+          // One person on one computer: no team, and no URL to share.
+          ...(IS_DESKTOP
+            ? []
+            : [
+                {
+                  id: "members",
+                  label: "Members",
+                  icon: UserMultipleIcon,
+                  run: () => navigate({ to: "/settings/members" }),
+                },
+                {
+                  id: "copy-workspace-url",
+                  label: "Copy workspace URL",
+                  icon: Link04Icon,
+                  run: copyWorkspaceUrl,
+                },
+              ]),
         ],
       },
       {

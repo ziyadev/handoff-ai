@@ -3,6 +3,7 @@ import {
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
+  Folder01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Plug01Icon,
@@ -224,7 +225,7 @@ const SessionCrumbs = ({ id }: { id: string }) => {
   return (
     <>
       <Crumb>
-        <Link to="/threads">Threads</Link>
+        <Link to="/threads">{pageTitle["/threads"]}</Link>
       </Crumb>
       <Crumb>
         <Link params={{ threadId: session.thread.id }} to="/threads/$threadId">
@@ -264,7 +265,7 @@ const PageCrumbs = ({ pathname }: { pathname: string }) => {
       ) : null}
       {thread === undefined ? null : (
         <Crumb>
-          <Link to="/threads">Threads</Link>
+          <Link to="/threads">{pageTitle["/threads"]}</Link>
         </Crumb>
       )}
       <PageCrumb>{crumbTitle(pathname, thread)}</PageCrumb>
@@ -321,10 +322,18 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
-              <Link to={CONNECTIONS_PATH}>
-                <Icon icon={Plug01Icon} />
-                Connection
-              </Link>
+              {/* Desktop app: what you connect is a folder on this computer. */}
+              {IS_DESKTOP ? (
+                <Link search={{ add: true }} to={CONNECTIONS_PATH}>
+                  <Icon icon={Folder01Icon} />
+                  Folder
+                </Link>
+              ) : (
+                <Link to={CONNECTIONS_PATH}>
+                  <Icon icon={Plug01Icon} />
+                  Connection
+                </Link>
+              )}
             </DropdownMenuItem>
           </>
         ) : null}
