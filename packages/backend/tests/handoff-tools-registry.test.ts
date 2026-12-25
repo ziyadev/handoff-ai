@@ -50,6 +50,7 @@ const ADMIN_MODULES = [
   "memberProfiles",
   "routines",
   "orchestratorMemory",
+  "skills",
 ] as const;
 
 /** Modules with public writes that aren't workspace administration. */

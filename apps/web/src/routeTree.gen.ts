@@ -38,6 +38,7 @@ import { Route as AppOrchestratorRouteImport } from './routes/_app/orchestrator'
 import { Route as AppRepositoriesRouteImport } from './routes/_app/repositories'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSignalsRouteImport } from './routes/_app/signals'
+import { Route as AppSkillsRouteImport } from './routes/_app/skills'
 import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
 import { Route as AppChatDashboardRouteImport } from './routes/_app/_chat/dashboard'
 import { Route as AppAgentsIndexRouteImport } from './routes/_app/agents.index'
@@ -215,6 +216,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
 const AppSignalsRoute = AppSignalsRouteImport.update({
   id: '/signals',
   path: '/signals',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSkillsRoute = AppSkillsRouteImport.update({
+  id: '/skills',
+  path: '/skills',
   getParentRoute: () => AppRoute,
 } as any)
 const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
@@ -424,6 +430,7 @@ export interface FileRoutesByFullPath {
   '/repositories': typeof AppRepositoriesRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/signals': typeof AppSignalsRoute
+  '/skills': typeof AppSkillsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -487,6 +494,7 @@ export interface FileRoutesByTo {
   '/orchestrator': typeof AppOrchestratorRoute
   '/repositories': typeof AppRepositoriesRoute
   '/signals': typeof AppSignalsRoute
+  '/skills': typeof AppSkillsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/dashboard': typeof AppChatDashboardRoute
   '/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -554,6 +562,7 @@ export interface FileRoutesById {
   '/_app/repositories': typeof AppRepositoriesRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/signals': typeof AppSignalsRoute
+  '/_app/skills': typeof AppSkillsRoute
   '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/_app/_chat/dashboard': typeof AppChatDashboardRoute
   '/_app/agents/$roleSlug': typeof AppAgentsRoleSlugRoute
@@ -620,6 +629,7 @@ export interface FileRouteTypes {
     | '/repositories'
     | '/settings'
     | '/signals'
+    | '/skills'
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
@@ -683,6 +693,7 @@ export interface FileRouteTypes {
     | '/orchestrator'
     | '/repositories'
     | '/signals'
+    | '/skills'
     | '/invite/$invitationId'
     | '/dashboard'
     | '/agents/$roleSlug'
@@ -749,6 +760,7 @@ export interface FileRouteTypes {
     | '/_app/repositories'
     | '/_app/settings'
     | '/_app/signals'
+    | '/_app/skills'
     | '/invite/$invitationId'
     | '/_app/_chat/dashboard'
     | '/_app/agents/$roleSlug'
@@ -1014,6 +1026,13 @@ declare module '@tanstack/react-router' {
       path: '/signals'
       fullPath: '/signals'
       preLoaderRoute: typeof AppSignalsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/skills': {
+      id: '/_app/skills'
+      path: '/skills'
+      fullPath: '/skills'
+      preLoaderRoute: typeof AppSkillsRouteImport
       parentRoute: typeof AppRoute
     }
     '/invite/$invitationId': {
@@ -1334,6 +1353,7 @@ interface AppRouteChildren {
   AppRepositoriesRoute: typeof AppRepositoriesRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppSignalsRoute: typeof AppSignalsRoute
+  AppSkillsRoute: typeof AppSkillsRoute
   AppAgentsRoleSlugRoute: typeof AppAgentsRoleSlugRoute
   AppOrchestratorsOrchestratorIdRoute: typeof AppOrchestratorsOrchestratorIdRoute
   AppRoutinesRoutineIdRoute: typeof AppRoutinesRoutineIdRoute
@@ -1359,6 +1379,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppRepositoriesRoute: AppRepositoriesRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppSignalsRoute: AppSignalsRoute,
+  AppSkillsRoute: AppSkillsRoute,
   AppAgentsRoleSlugRoute: AppAgentsRoleSlugRoute,
   AppOrchestratorsOrchestratorIdRoute: AppOrchestratorsOrchestratorIdRoute,
   AppRoutinesRoutineIdRoute: AppRoutinesRoutineIdRoute,

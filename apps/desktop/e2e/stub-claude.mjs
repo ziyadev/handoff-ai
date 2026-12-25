@@ -6,11 +6,35 @@
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
+
+/** Skills in ~/.claude/skills, as Claude Code would load them (run.ts checks). */
+const listSkills = () => {
+  const root = join(
+    process.env.HOME ?? process.env.USERPROFILE ?? "",
+    ".claude",
+    "skills"
+  );
+  if (!existsSync(root)) {
+    return [];
+  }
+  return readdirSync(root).flatMap((name) => {
+    const file = join(root, name, "SKILL.md");
+    return existsSync(file)
+      ? [{ name, head: readFileSync(file, "utf8").slice(0, 400) }]
+      : [];
+  });
+};
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -72,6 +96,7 @@ const callMcp = async (server, id, method, params) => {
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
+  note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
 

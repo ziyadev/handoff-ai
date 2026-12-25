@@ -43,6 +43,12 @@ import {
   signalSourceSecretFields,
 } from "./signalModel";
 import {
+  skillCatalogCacheFields,
+  skillFilesFields,
+  skillInstallFields,
+  skillPackageFields,
+} from "./skillModel";
+import {
   agentRoleFields,
   orchestratorFields,
   orchestratorRuleFields,
@@ -767,6 +773,24 @@ export default defineSchema({
   orchestratorReflections: defineTable(orchestratorReflectionFields)
     .index("by_orchestratorId_and_at", ["orchestratorId", "at"])
     .index("by_threadId_and_at", ["threadId", "at"]),
+  // Agent Skills from the skills.sh marketplace (skillModel.ts, skills.ts):
+  // the skill folders a workspace installed, which roles and orchestrators
+  // have them, and cached catalog searches.
+  skillPackages: defineTable(skillPackageFields).index(
+    "by_organizationId_and_skillId",
+    ["organizationId", "skillId"]
+  ),
+  skillFiles: defineTable(skillFilesFields)
+    .index("by_packageId", ["packageId"])
+    .index("by_organizationId", ["organizationId"]),
+  skillInstalls: defineTable(skillInstallFields)
+    .index("by_organizationId", ["organizationId"])
+    .index("by_packageId", ["packageId"])
+    .index("by_roleId", ["roleId"])
+    .index("by_orchestratorId", ["orchestratorId"]),
+  skillCatalogCache: defineTable(skillCatalogCacheFields)
+    .index("by_key", ["key"])
+    .index("by_fetchedAt", ["fetchedAt"]),
   // GitHub App installations, setup state and workspace repositories (githubModel.ts).
   githubInstallations: defineTable(githubInstallationFields)
     .index("by_organizationId_and_installationId", [

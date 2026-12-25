@@ -1,4 +1,5 @@
 import { handoffError } from "./actor";
+import { MARKETPLACE_SKILL_TOOLS } from "./marketplaceSkills";
 import { MEMORY_TOOLS, SKILL_TOOLS } from "./memory";
 import { ORCHESTRATOR_TOOLS } from "./orchestrators";
 import { REPO_TOOLS } from "./repositories";
@@ -39,6 +40,7 @@ export const HANDOFF_TOOLS: readonly AnyHandoffTool[] = [
   ...MCP_TOOLS,
   ...MEMORY_TOOLS,
   ...SKILL_TOOLS,
+  ...MARKETPLACE_SKILL_TOOLS,
 ];
 
 /**
@@ -105,7 +107,15 @@ const ROUTINES_UI =
  * reason (`module:function` -> reason). The registry test fails on any
  * other public write without a tool.
  */
+const SKILLS_UI =
+  "The Skills marketplace page: browsing and installing third-party skills from skills.sh is a person's choice in the app.";
+
 export const EXCLUDED: Readonly<Record<string, string>> = {
+  "skills:search": SKILLS_UI,
+  "skills:browse": SKILLS_UI,
+  "skills:preview": SKILLS_UI,
+  "skills:setTargets": SKILLS_UI,
+  "skills:uninstall": SKILLS_UI,
   "repositories:setSecret": SECRET,
   "repositories:removeSecret": SECRET,
   "signalSources:setSigningSecret": SECRET,

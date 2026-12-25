@@ -51,6 +51,7 @@ import {
   PICKER_FALLBACK_REPLY,
   startFakeLlm,
 } from "./fake-llm.ts";
+import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 
 const DESKTOP = resolve(import.meta.dir, "..");
 const RESOURCES = join(DESKTOP, "src-tauri", "resources");
@@ -69,6 +70,7 @@ const CONVEX_BINARY = join(
 );
 const WEB = "http://127.0.0.1:14000";
 const FAKE_LLM_PORT = 14_999;
+const FAKE_SKILLS_PORT = 14_998;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
 const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
@@ -224,6 +226,7 @@ mkdirSync(chatFolder, { recursive: true });
 writeFileSync(join(chatFolder, "ideas.txt"), "a chat-made task\n");
 
 // ---- start ------------------------------------------------------------------
+const skillsCatalog = startFakeSkills(FAKE_SKILLS_PORT);
 const llm = startFakeLlm({
   chatFolder: { name: CHAT_FOLDER_NAME, path: chatFolder },
   directFolder: { name: DIRECT_FOLDER_NAME, path: directFolder },
@@ -289,7 +292,10 @@ try {
     ],
     { encoding: "utf8" }
   ).trim();
-  await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
+  await setDeploymentEnv(adminKey, {
+    LLM_GATEWAY_URL: llm.url,
+    HANDOFF_SKILLS_URL: skillsCatalog.url,
+  });
 
   const page = await browser.newPage({
     viewport: { width: 1400, height: 900 },
@@ -346,6 +352,30 @@ try {
   await page.waitForLoadState("networkidle");
   await shot("02-agents");
 
+  step("Skills: find one on the (stub) skills.sh catalog, add it to the fixer");
+  await page.goto(`${WEB}/skills`);
+  await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();
+  await page.getByLabel("Search skills").fill("greeting");
+  await page
+    .getByRole("button", { name: new RegExp(E2E_SKILL.name, "u") })
+    .first()
+    .click({ timeout: 30_000 });
+  await page.getByText("Start every HELLO.md").waitFor({ timeout: 30_000 });
+  await shot("03b-skill-detail");
+  await page.getByRole("button", { name: "Add to…" }).click();
+  await page
+    .getByRole("checkbox", { name: new RegExp(`^${ROLE}`, "iu") })
+    .click();
+  await shot("03c-skill-add-to");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "On 1" }).waitFor({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await page.goto(`${WEB}/agents/${ROLE}`);
+  await page
+    .getByRole("link", { name: new RegExp(E2E_SKILL.name, "u") })
+    .waitFor({ timeout: 30_000 });
+  await shot("03d-role-skills");
+
   step("add the project folder");
   await page.goto(`${WEB}/threads/new`);
   await page.getByRole("button", { name: "Add a folder" }).first().click();
@@ -380,6 +410,22 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("04-thread-done");
+
+  step("the fixer's CLI found the skill in its home's .claude/skills");
+  const stubLog = readFileSync(join(bin, "stub-claude.log"), "utf8");
+  const sawSkill = stubLog
+    .split("\n")
+    .some(
+      (line) =>
+        line.includes(" skills: ") &&
+        line.includes(`"${E2E_SKILL_DIR}"`) &&
+        line.includes("Start every HELLO.md")
+    );
+  if (!sawSkill) {
+    throw new Error(
+      `the agent's home had no .claude/skills/${E2E_SKILL_DIR}/SKILL.md:\n${stubLog}`
+    );
+  }
 
   step("the agent's branch is in the folder, the user's files untouched");
   const branches = git(project, "branch", "--list", "handoff/*");
@@ -633,6 +679,7 @@ try {
   await browser.close();
   host.kill("SIGTERM");
   llm.stop();
+  skillsCatalog.stop();
   writeFileSync(join(OUT, "host.log"), hostLog.join(""));
   try {
     copyFileSync(join(bin, "stub-claude.log"), join(OUT, "stub-claude.log"));

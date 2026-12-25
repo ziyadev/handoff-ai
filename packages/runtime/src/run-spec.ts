@@ -26,6 +26,8 @@ import {
   WORKDIR,
 } from "./repo-prep-spec.ts";
 import type { RunErrorCode } from "./run-failure.ts";
+import type { RunSkill } from "./skills.ts";
+import { parseRunSkills } from "./skills.ts";
 import { MAX_TOKEN_LENGTH } from "./tokens.ts";
 import { parseHistorySeed } from "./transcript-spec.ts";
 import type { Owner, RunHarnessId } from "./types.ts";
@@ -107,6 +109,8 @@ export interface RunStartInput extends Owner {
   readOnly?: boolean;
   repo: RunRepo;
   sessionId: string;
+  /** The role's skills, written into the agent's home before each turn. */
+  skills?: RunSkill[];
   snapshotKey?: string;
 }
 
@@ -562,10 +566,15 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   if (!mcpServers.ok) {
     return mcpServers;
   }
+  const skills = parseRunSkills(record.skills);
+  if (!skills.ok) {
+    return skills;
+  }
   return {
     ok: true,
     value: {
       ...ref.value,
+      ...(skills.value.length > 0 ? { skills: skills.value } : {}),
       harnessId,
       repo: repo.value,
       gitToken: record.gitToken,
