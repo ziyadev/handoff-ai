@@ -60,6 +60,10 @@ import {
   STOP_STORY_END,
   STOP_STORY_START,
   startFakeLlm,
+  TICKET_ASK,
+  TICKET_BODY,
+  TICKET_REPLY_START,
+  TICKET_TITLE,
 } from "./fake-llm.ts";
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 import {
@@ -676,16 +680,61 @@ try {
     );
   }
   const taskHref = await page
-    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("article", { name: TASK_CARD })
     .getByRole("link")
     .first()
-    .getAttribute("href");
+    .getAttribute("href", { timeout: 30_000 });
   if (!(taskHref && TASK_URL.test(taskHref))) {
     throw new Error(`the chat's task chip doesn't link a task: ${taskHref}`);
   }
   await page.goto(new URL(taskHref, page.url()).toString());
   await page.getByText(RESEARCH_ANSWER).first().waitFor({ timeout: 30_000 });
+  // Closed on its own: the findings are the answer, no merge to do.
+  await page
+    .getByText("Closed — findings above")
+    .first()
+    .waitFor({ timeout: 30_000 });
+  await page.getByText("Findings", { exact: true }).first().waitFor();
   await shot("20-research-task");
+
+  step("Home chat: a backlog ticket, straight to the point, nothing starts");
+  const ticketCallsBefore = llm.calls.length;
+  await page.goto(`${WEB}/dashboard`);
+  const ticketAsk = page.getByLabel("Message Handoff");
+  await ticketAsk.fill(`Please ${TICKET_ASK}, related to HND-1.`);
+  await ticketAsk.press("Enter");
+  await page
+    .getByText(TICKET_REPLY_START)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("21-chat-backlog-ticket");
+  const ticketHref = await page
+    .getByRole("article", { name: TASK_CARD })
+    .getByRole("link")
+    .first()
+    .getAttribute("href", { timeout: 30_000 });
+  if (!(ticketHref && TASK_URL.test(ticketHref))) {
+    throw new Error(`the ticket's card doesn't link a task: ${ticketHref}`);
+  }
+  await page.goto(new URL(ticketHref, page.url()).toString());
+  await page.getByText(TICKET_TITLE).first().waitFor({ timeout: 30_000 });
+  await page.getByText(TICKET_BODY).first().waitFor({ timeout: 30_000 });
+  await page.getByText("Backlog").first().waitFor({ timeout: 30_000 });
+  await page.getByText("HND-1").first().waitFor({ timeout: 30_000 });
+  await shot("22-backlog-ticket");
+  const ticketCalls = llm.calls.slice(ticketCallsBefore);
+  process.stdout.write(`  ticket calls: ${ticketCalls.join(", ")}\n`);
+  if (ticketCalls.includes("delegate")) {
+    throw new Error(`a backlog ticket started work: ${ticketCalls}`);
+  }
+
+  step("a new chat's composer starts on No folder");
+  await page.goto(`${WEB}/dashboard`);
+  await page
+    .getByRole("button", { name: "Folder: No folder" })
+    .first()
+    .waitFor({ timeout: 30_000 });
+  await shot("23-chat-no-folder");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

@@ -27,6 +27,9 @@
  *   repository (a scratch session), waits for the worker's findings, posts
  *   the answer and waits: the backend closes the research task on its own
  *   and the findings go back to the chat.
+ * - "<TICKET_ASK>": create_task with status backlog (a ticket: a short
+ *   title, the work only, the first task as related), then a one-line
+ *   reply that links it.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text; and names chats: a request
  * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
@@ -149,6 +152,19 @@ export const RESEARCH_REPLY =
 export const RESEARCH_ANSWER =
   "Answer: a lead orchestrator plans and delegates to role agents, then checks their reports.";
 
+export const TICKET_ASK = "put a ticket in the backlog for a CSV export";
+export const TICKET_TITLE = "Export tasks as CSV";
+export const TICKET_BODY =
+  "Add an Export CSV button to the task list. Done when the file opens in a spreadsheet with one row per task.";
+export const TICKET_REPLY_START = "Added to the backlog:";
+const TASK_LINK = /\[HND-\d+\]\(\/threads\/hnd-\d+\)/u;
+
+/** create_task's answer this turn: the link to the task it made. */
+const createdLink = (messages: ChatMessage[]): string => {
+  const result = messages.findLast((message) => message.role === "tool");
+  return (result ? messageText(result) : "").match(TASK_LINK)?.[0] ?? "";
+};
+
 /** The Home chat: answer "hi" in text; start the folder task with create_task. */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
@@ -161,6 +177,19 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const listAsked = ask.includes(CHAT_LIST_ASK) && !ask.includes(CHAT_TASK_ASK);
   if (listAsked && turn.length === 0) {
     return { slow: LIST_PACE, text: CHAT_LIST_REPLY };
+  }
+  if (ask.includes(TICKET_ASK)) {
+    if (!turn.includes("create_task")) {
+      return toolCall("create_task", {
+        title: TICKET_TITLE,
+        description: TICKET_BODY,
+        status: "backlog",
+        relatedTasks: ["HND-1"],
+      });
+    }
+    return {
+      text: `${TICKET_REPLY_START} ${createdLink(request.messages)}`,
+    };
   }
   if (asked.includes(RESEARCH_ASK)) {
     if (!calledTools(request.messages).includes("create_task")) {

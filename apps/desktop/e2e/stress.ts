@@ -805,6 +805,37 @@ const runZoom = async (browser: Browser, openUrl: string) => {
   await context.close();
 };
 
+/**
+ * First run: the onboarding (welcome, name, the Claude Code login found,
+ * done), then Home. run.ts checks each screen; this only gets through it.
+ */
+const finishOnboarding = async (page: Page) => {
+  await page.waitForURL(
+    (url) => url.pathname === "/onboarding" || url.pathname === "/dashboard",
+    { timeout: STEP_TIMEOUT_MS }
+  );
+  if (new URL(page.url()).pathname !== "/onboarding") {
+    return;
+  }
+  await page
+    .getByRole("heading", { name: "Welcome to Handoff" })
+    .waitFor({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  const name = page.getByLabel("Your name");
+  await name.fill("Stress");
+  await page.getByLabel("Email").fill("stress@example.com");
+  await name.press("Enter");
+  await page
+    .getByRole("button", { name: "Use Claude Code" })
+    .click({ timeout: 60_000 });
+  await page
+    .getByRole("button", { name: "Open Handoff" })
+    .click({ timeout: 30_000 });
+  await page.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: 30_000,
+  });
+};
+
 // ---- run --------------------------------------------------------------------------
 let exitCode = 1;
 const chrome = await chromium.launch();
@@ -816,9 +847,7 @@ try {
   const main = await context.newPage();
   watchConsole(main, "main");
   await main.goto(openUrl);
-  await main.waitForURL((url) => !url.pathname.includes("sign-in"), {
-    timeout: STEP_TIMEOUT_MS,
-  });
+  await finishOnboarding(main);
 
   step(`${CHAT_COUNT} chats at once, two messages each`);
   const chatsStarted = Date.now();
