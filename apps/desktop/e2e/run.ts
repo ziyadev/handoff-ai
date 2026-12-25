@@ -92,6 +92,8 @@ const DIRECT_FOLDER_NAME = "notes-folder";
 const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
 /** A plain folder the Home chat names for its task. */
 const CHAT_FOLDER_NAME = "chat-notes";
+/** A task card in the Home chat ("Task HND-3"). */
+const TASK_CARD = /^Task HND-\d+$/u;
 const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
@@ -491,8 +493,9 @@ try {
     .getByText(CHAT_TASK_REPLY)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
+  // The task's card in the chat's flow.
   const chip = page
-    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("article", { name: TASK_CARD })
     .getByRole("link")
     .first();
   await chip.waitFor({ timeout: STEP_TIMEOUT_MS });

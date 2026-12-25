@@ -89,7 +89,8 @@ export const Authored = ({
   /** Optimistic: muted until the real activity replaces it. */
   pending?: boolean;
 }) => {
-  const tag = useChatStyle() ? null : roleTag(author, byId);
+  const chat = useChatStyle();
+  const tag = chat ? null : roleTag(author, byId);
   return (
     <div
       className={cn(
@@ -122,7 +123,16 @@ export const Authored = ({
                 · <InlineMarkdown text={label} />
               </span>
             ) : null}
-            <time className="text-fg-3 text-xs tabular-nums">{at}</time>
+            <time
+              className={cn(
+                "text-fg-3 text-xs tabular-nums",
+                // A chat shows times on hover, like a chat app.
+                chat &&
+                  "group-data-hovered/copy:text-fg-3 text-transparent transition-colors duration-140"
+              )}
+            >
+              {at}
+            </time>
           </p>
         )}
         {children}
@@ -218,10 +228,11 @@ export const MessageRow = memo(
     if (chat && item && item.authorId === chat.viewerId) {
       return <ChatBubble item={item} />;
     }
+    const settled = item !== undefined && !(item.pending || streaming);
     return (
       <Authored
         aside={
-          item && !(item.pending || streaming) ? (
+          settled && !chat ? (
             // Pulled over the text by a margin: hundreds of positioned rows
             // would each be a layer to walk on every repaint.
             <CopyButton
@@ -257,6 +268,11 @@ export const MessageRow = memo(
             <ThreadRefCards text={item.body} />
             <MessageAttachments activityId={item.id} />
           </>
+        ) : null}
+        {settled && chat ? (
+          <div className="-ml-1 flex h-7 items-center gap-0.5">
+            <CopyButton label="Copy message" text={item.body} />
+          </div>
         ) : null}
       </Authored>
     );

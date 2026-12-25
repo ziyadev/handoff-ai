@@ -704,8 +704,24 @@ const RowBody = ({
   );
 };
 
+/** What goes under a row: the extras of the entries it holds. */
+const extrasOf = (
+  extras: ReadonlyMap<string, ReactNode> | undefined,
+  { item, run }: TimelineRowData
+): ReactNode[] => {
+  if (!extras) {
+    return [];
+  }
+  const ids = item ? [item.id] : (run?.map((entry) => entry.id) ?? []);
+  return ids.flatMap((id) => {
+    const extra = extras.get(id);
+    return extra === undefined ? [] : [extra];
+  });
+};
+
 export const ThreadTimeline = ({
   activities,
+  after,
   newId,
   older,
   openId,
@@ -718,6 +734,8 @@ export const ThreadTimeline = ({
   onRecall,
 }: TimelineActions & {
   activities: Activity[];
+  /** Shown under the entry with that id (the Home chat's task cards). */
+  after?: ReadonlyMap<string, ReactNode>;
   /** The first entry the reader hasn't seen: a line marks it. */
   newId?: string;
   /** Loads what comes before; shown once all it opened with is. */
@@ -791,10 +809,12 @@ export const ThreadTimeline = ({
             threadId={threadId}
             {...actions}
           />
+          {extrasOf(after, row)}
         </li>
       );
     });
   }, [
+    after,
     byId,
     context,
     entrances,

@@ -62,6 +62,10 @@ const chatTaskValidator = v.object({
   key: v.string(),
   title: v.string(),
   status: threadStatusValidator,
+  /** When the orchestrator started it (places its card in the chat). */
+  createdAt: v.number(),
+  /** The folder it works in, if any. */
+  repositoryId: v.optional(v.id("repositories")),
 });
 
 /** "Fix the login bug on staging please" -> a short title on a word boundary. */
@@ -271,6 +275,8 @@ export const get = query({
           key: threadKey(task.number),
           title: task.title,
           status: task.status,
+          createdAt: task._creationTime,
+          ...(task.repositoryId ? { repositoryId: task.repositoryId } : {}),
         })),
     };
   },

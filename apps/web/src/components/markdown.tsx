@@ -14,7 +14,7 @@ import { Collapse } from "#/components/ui/collapse.tsx";
 type MarkdownBlock =
   | { type: "paragraph"; text: string }
   | { type: "heading"; text: string }
-  | { type: "code"; text: string }
+  | { type: "code"; lang: string; text: string }
   | { type: "quote"; text: string }
   | { type: "list"; ordered: boolean; items: string[] }
   | {
@@ -27,6 +27,7 @@ type MarkdownBlock =
 type TableAlign = "left" | "center" | "right";
 
 const FENCE = /^\s*```/u;
+const FENCE_LANG = /^\s*```\s*(?<lang>[\w+#.-]*)/u;
 const HEADING = /^#{1,6}\s+(?<text>.+)$/u;
 const BULLET = /^\s*[-*+]\s+(?<text>.+)$/u;
 const NUMBERED = /^\s*\d+[.)]\s+(?<text>.+)$/u;
@@ -93,13 +94,17 @@ const readFence = (lines: string[], start: number): Read | null => {
   if (!FENCE.test(lines[start] ?? "")) {
     return null;
   }
+  const lang = FENCE_LANG.exec(lines[start] ?? "")?.groups?.lang ?? "";
   const code: string[] = [];
   let index = start + 1;
   while (index < lines.length && !FENCE.test(lines[index] ?? "")) {
     code.push(lines[index] ?? "");
     index += 1;
   }
-  return { block: { type: "code", text: code.join("\n") }, next: index + 1 };
+  return {
+    block: { type: "code", lang, text: code.join("\n") },
+    next: index + 1,
+  };
 };
 
 const readHeading = (lines: string[], start: number): Read | null => {
@@ -393,26 +398,28 @@ const lineBreakAt = (text: string, lines: number) => {
   return at;
 };
 
-/** Fenced code. Long code shows in full and can be folded away. */
-const CodeBlock = ({ text }: { text: string }) => {
+/** The bar over fenced code: its language and a copy button. */
+const CodeHeader = ({ lang, text }: { lang: string; text: string }) => (
+  <div className="border-divider flex h-8 items-center gap-2 border-b pr-1 pl-3">
+    <span className="text-fg-3 flex-1 truncate font-mono text-[11.5px] lowercase">
+      {lang || "code"}
+    </span>
+    <CopyButton label="Copy code" text={text} />
+  </div>
+);
+
+/** Fenced code: a language bar; long code shows in full and can be folded away. */
+const CodeBlock = ({ lang, text }: { lang: string; text: string }) => {
   const [open, setOpen] = useState(true);
   const toggle = useCallback(() => setOpen((current) => !current), []);
   if (lineBreakAt(text, FOLDABLE_LINES) === -1) {
     return (
-      <div className="group/copy relative" data-copy-group>
-        <pre
-          className={cn(
-            CODE_BLOCK,
-            "rounded-lg py-2 [@media(hover:none)]:pr-10"
-          )}
-        >
-          {text}
-        </pre>
-        <CopyButton
-          className="absolute top-1.5 right-1.5"
-          label="Copy code"
-          text={text}
-        />
+      <div
+        className="group/copy bg-sunken overflow-hidden rounded-lg border"
+        data-copy-group
+      >
+        <CodeHeader lang={lang} text={text} />
+        <pre className={cn(CODE_BLOCK, "border-0 py-2.5")}>{text}</pre>
       </div>
     );
   }
@@ -422,12 +429,8 @@ const CodeBlock = ({ text }: { text: string }) => {
       className="group/copy bg-sunken relative overflow-hidden rounded-lg border"
       data-copy-group
     >
-      <CopyButton
-        className="absolute top-1.5 right-1.5"
-        label="Copy code"
-        text={text}
-      />
-      <pre className={cn(CODE_BLOCK, "border-0 pt-2")}>
+      <CodeHeader lang={lang} text={text} />
+      <pre className={cn(CODE_BLOCK, "border-0 pt-2.5")}>
         {text.slice(0, cut)}
       </pre>
       <Collapse open={open}>
@@ -450,7 +453,7 @@ const Block = ({ block }: { block: MarkdownBlock }) => {
     return <Table block={block} />;
   }
   if (block.type === "code") {
-    return <CodeBlock text={block.text} />;
+    return <CodeBlock lang={block.lang} text={block.text} />;
   }
   if (block.type === "heading") {
     return (
