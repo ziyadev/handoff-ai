@@ -5,12 +5,16 @@
 // directory (the agent's clone of the repository), calls the Handoff MCP
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
+// For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
+// that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
+const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
+const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -74,16 +78,22 @@ const main = async () => {
   note(`cwd: ${process.cwd()}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
+  const fileName = STRESS_FILE.exec(prompt)?.groups?.name ?? FILE_NAME;
+  const slowMs = Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0);
+  if (slowMs > 0) {
+    note(`working slowly for ${slowMs} ms`);
+    await new Promise((done) => setTimeout(done, slowMs));
+  }
 
   writeFileSync(
-    join(process.cwd(), FILE_NAME),
+    join(process.cwd(), fileName),
     `# Hello from Handoff\n\nWritten by the e2e stub agent.\nPrompt length: ${prompt.length}\n`
   );
   emit({
     type: "assistant",
     message: {
       role: "assistant",
-      content: [{ type: "text", text: `Created ${FILE_NAME}.` }],
+      content: [{ type: "text", text: `Created ${fileName}.` }],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -99,8 +109,8 @@ const main = async () => {
       name: "report_result",
       arguments: {
         status: "done",
-        summary: `Created ${FILE_NAME} with a greeting.`,
-        facts: [`Added ${FILE_NAME}`],
+        summary: `Created ${fileName} with a greeting.`,
+        facts: [`Added ${fileName}`],
       },
     });
   }
@@ -109,7 +119,7 @@ const main = async () => {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: `Created ${FILE_NAME}.`,
+    result: `Created ${fileName}.`,
     num_turns: 1,
     duration_ms: 10,
     total_cost_usd: 0,

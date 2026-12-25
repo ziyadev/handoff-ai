@@ -190,6 +190,10 @@ const start = async (): Promise<void> => {
     // Workers run on this machine: they reach /mcp over plain http.
     HANDOFF_MCP_INTERNAL_URL: CONVEX_SITE_URL,
     HANDOFF_DESKTOP: "1",
+    // Turns marked running before now died with the last run of the app:
+    // the next event restarts them instead of waiting minutes for the
+    // watchdog (a crash or a kill mid-turn).
+    HANDOFF_STARTED_AT: String(Date.now()),
   });
 
   status("Updating the backend functions");

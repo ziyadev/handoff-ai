@@ -98,8 +98,11 @@ const LEADING_FILLER =
   /^(?:(?:please|the|my|our|a|an|this|that|in|on|at|inside|called|named|folder|directory|dir)\s+)+/u;
 const TRAILING_FILLER = /(?:\s+(?:folder|directory|dir|project|repo))+$/u;
 const QUOTES = /["'`“”‘’]/gu;
-const NON_ALNUM = /[^a-z0-9]+/gu;
-const WORDS = /[a-z0-9]+/gu;
+/** Anything but letters and digits, in any script ("проект", "文件", "مشروع"). */
+const NON_ALNUM = /[^\p{L}\p{N}]+/gu;
+const WORDS = /[\p{L}\p{N}]+/gu;
+/** Accents, after NFKD: "Café" matches "cafe". */
+const MARKS = /\p{M}+/gu;
 const XDG_LINE = /^XDG_(?<key>[A-Z]+)_DIR="(?<value>.*)"$/u;
 const HOME_VAR = /^\$HOME/u;
 
@@ -170,7 +173,15 @@ export const cleanQuery = (raw: string): string =>
     .trim();
 
 const squash = (text: string): string =>
-  text.toLowerCase().replace(NON_ALNUM, "");
+  text
+    .normalize("NFKD")
+    .replace(MARKS, "")
+    .toLowerCase()
+    .replace(NON_ALNUM, "");
+
+/** "Mon Projet ü" -> ["mon", "projet", "u"]. */
+const squashWords = (text: string): string[] =>
+  text.normalize("NFKD").replace(MARKS, "").toLowerCase().match(WORDS) ?? [];
 
 const isDirectory = (path: string): boolean => {
   try {
@@ -291,7 +302,7 @@ export const matchScore = (folderName: string, query: string): number => {
   if (wanted.length >= 3 && name.includes(wanted)) {
     return SCORE_CONTAINS;
   }
-  const words = query.toLowerCase().match(WORDS) ?? [];
+  const words = squashWords(query);
   if (words.length > 1 && words.every((word) => name.includes(word))) {
     return SCORE_WORDS;
   }

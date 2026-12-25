@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation } from "./_generated/server";
+import { env, internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
 import { reportTaskToChat } from "./orchestratorChat";
@@ -726,9 +726,24 @@ const startOrHold = async (
   return "held";
 };
 
-/** Whether a turn is past STALE_TURN_MS. */
-export const isStaleState = (state: OrchestratorState, now: number) =>
-  state.running && now - (state.turnStartedAt ?? 0) >= STALE_TURN_MS;
+/**
+ * When the desktop app last started this deployment (HANDOFF_STARTED_AT),
+ * 0 when unknown: a turn started before then died with the app (a crash,
+ * a kill, a restart mid-turn), so the next wake needn't wait STALE_TURN_MS.
+ */
+const deploymentStartedAt = (): number => {
+  const value = Number(env.HANDOFF_STARTED_AT ?? "");
+  return Number.isFinite(value) ? value : 0;
+};
+
+/** Whether a turn is past STALE_TURN_MS, or from before the app last started. */
+export const isStaleState = (state: OrchestratorState, now: number) => {
+  if (!state.running) {
+    return false;
+  }
+  const startedAt = state.turnStartedAt ?? 0;
+  return now - startedAt >= STALE_TURN_MS || startedAt < deploymentStartedAt();
+};
 
 /** Whether the thread's lead turn is past STALE_TURN_MS. */
 export const isStaleTurn = (thread: Doc<"threads">, now: number) =>

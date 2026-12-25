@@ -6,21 +6,33 @@ name: Desktop end-to-end
 # The Claude CLI and the orchestrator's model are stand-ins (apps/desktop/e2e).
 # `cli: path` puts the stand-in CLIs on the computer's PATH (as a user's own
 # install, nothing pre-installed); `cli: pinned` uses the pinned tools dir.
+# The stress test (apps/desktop/e2e/stress.ts: many chats, parallel tasks, a
+# host crash, folder edge cases, rapid navigation) runs nightly and on demand
+# (Run workflow, suite: stress or all), not on every change.
 
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Which tests to run
+        type: choice
+        options: [ e2e, stress, all ]
+        default: e2e
   push:
     branches: [ main ]
     paths-ignore: [ "**.md", "docs/**" ]
+  schedule:
+    - cron: "17 3 * * *"
 
 concurrency:
-  group: desktop-e2e-${{ github.ref }}
+  group: desktop-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   e2e:
     name: ${{ matrix.name }} (${{ matrix.cli }} CLI)
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -90,6 +102,7 @@ jobs:
   # capability leaves every user on the loading page.
   window:
     name: Linux window smoke test
+    if: github.event_name != 'schedule' && inputs.suite != 'stress'
     # 24.04: newer images renamed the WebKit WebDriver package.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -151,4 +164,62 @@ jobs:
             ${{ runner.temp }}/handoff-window/*.png
             ${{ runner.temp }}/handoff-window/*.log
             ${{ runner.temp }}/handoff-window/home/.local/share/ai.handoff.desktop/logs/**
+          if-no-files-found: ignore
+
+  # Many chats at once, five parallel tasks in two folders, the host killed
+  # mid-task and started again, folder edge cases, 200 quick page moves.
+  # Timings land in summary.json next to the screenshots.
+  stress:
+    name: Linux stress test
+    if: github.event_name == 'schedule' || inputs.suite == 'stress' || inputs.suite == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-unknown-linux-gnu-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-unknown-linux-gnu
+
+      - name: Install Playwright
+        working-directory: apps/desktop
+        run: |
+          bun add --no-save playwright@1
+          bunx playwright install --with-deps chromium
+
+      - name: Run the stress test
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-stress
+        run: |
+          git config --global user.name "Handoff E2E"
+          git config --global user.email e2e@example.com
+          mkdir -p "$E2E_OUT"
+          bun apps/desktop/e2e/stress.ts
+
+      - name: Upload the summary, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-stress
+          path: |
+            ${{ runner.temp }}/handoff-stress/*.json
+            ${{ runner.temp }}/handoff-stress/*.png
+            ${{ runner.temp }}/handoff-stress/*.log
+            ${{ runner.temp }}/handoff-stress/data/logs/**
           if-no-files-found: ignore

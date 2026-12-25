@@ -95,6 +95,10 @@ const app = defineApp({
     LLM_GATEWAY_URL: v.optional(v.string()),
     // "1" on the desktop app's bundled local deployment (docs/desktop-local-design.md).
     HANDOFF_DESKTOP: v.optional(v.string()),
+    // Desktop app: when the host last started this deployment (ms since the
+    // epoch). A turn marked running from before then died with the old
+    // process (orchestratorWake.ts isStaleState).
+    HANDOFF_STARTED_AT: v.optional(v.string()),
   },
 });
 

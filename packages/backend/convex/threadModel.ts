@@ -19,6 +19,11 @@ export const THREAD_KEY_PREFIX = "HND-";
 export const TITLE_MAX = 200;
 export const BRIEF_MAX = 8000;
 export const HUMAN_MESSAGE_MAX = 8000;
+/**
+ * A person's message in a Home chat: room for a pasted log or file (the
+ * orchestrator's prompt clips what it reads of it).
+ */
+export const CHAT_HUMAN_MESSAGE_MAX = 32_000;
 /** Orchestrator `post_message` cap (docs: "Talking like humans"). */
 export const ORCHESTRATOR_MESSAGE_MAX = 280;
 /** `update` activity summary cap. */

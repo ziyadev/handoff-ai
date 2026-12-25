@@ -23,30 +23,20 @@
  * No real model is involved.
  */
 import { LIGHTHOUSE } from "../../../packages/backend/tests/fixtures/marks.ts";
+import type { ChatRequest, Step, ToolCall } from "./lib/openai-fake.ts";
+import {
+  calledTools,
+  conversationText,
+  serveChatCompletions,
+  stepName,
+  stepResponse,
+  toolCall,
+  turnTools,
+  usage,
+} from "./lib/openai-fake.ts";
 
 /** What "Generate" draws (a mark that passes every rule). */
 export const AVATAR_MARK = LIGHTHOUSE;
-
-interface ToolCall {
-  function: { arguments: string; name: string };
-  id: string;
-  type: "function";
-}
-
-interface ChatMessage {
-  content?: unknown;
-  role: string;
-  tool_call_id?: string;
-  tool_calls?: ToolCall[];
-}
-
-interface ChatRequest {
-  messages: ChatMessage[];
-  model: string;
-  response_format?: { json_schema?: { name?: string } };
-  stream?: boolean;
-  tools?: { function: { name: string } }[];
-}
 
 export interface FakeLlmOptions {
   /** The plain folder the chat names for its task. */
@@ -61,51 +51,6 @@ export interface FakeLlmOptions {
   /** The worker's brief. */
   task: string;
 }
-
-let callCounter = 0;
-
-const toolCall = (name: string, args: Record<string, unknown>): ToolCall => {
-  callCounter += 1;
-  return {
-    id: `call_e2e_${callCounter}`,
-    type: "function",
-    function: { name, arguments: JSON.stringify(args) },
-  };
-};
-
-const calledTools = (messages: ChatMessage[]): string[] =>
-  messages.flatMap((message) =>
-    (message.tool_calls ?? []).map((call) => call.function.name)
-  );
-
-/** The tool calls since the last non-tool, non-assistant message (this turn). */
-const turnTools = (messages: ChatMessage[]): string[] => {
-  const turn: string[] = [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) {
-      break;
-    }
-    if (message.role !== "assistant" && message.role !== "tool") {
-      break;
-    }
-    for (const call of message.tool_calls ?? []) {
-      turn.unshift(call.function.name);
-    }
-  }
-  return turn;
-};
-
-/** Everything people and wake-ups said (not the system prompt). */
-const conversationText = (messages: ChatMessage[]): string =>
-  messages
-    .filter((message) => message.role === "user" || message.role === "tool")
-    .map((message) =>
-      typeof message.content === "string"
-        ? message.content
-        : JSON.stringify(message.content ?? "")
-    )
-    .join("\n");
 
 export const PICK_FOLDER_ASK = "Pick a folder for me";
 export const PICKER_OPEN_REPLY =
@@ -124,9 +69,6 @@ export const CHAT_TASK_TITLE = "Add HELLO.md to the chat folder";
 export const CHAT_TASK_REPLY =
   "On it: I started a task that adds HELLO.md to that folder.";
 export const CHAT_TASK_DONE = "HELLO.md is in your folder.";
-
-/** A step of the script: a tool call, or a plain-text answer (ends a chat turn). */
-type Step = ToolCall | { text: string };
 
 /** The Home chat: answer "hi" in text; start the folder task with create_task. */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
@@ -300,148 +242,32 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   return toolCall("wait", { on: "person", reason: "your review" });
 };
 
-const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 };
-
-const textJson = (request: ChatRequest, text: string): Response =>
-  Response.json({
-    id: `chatcmpl-e2e-${callCounter}`,
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: request.model,
-    choices: [
-      {
-        index: 0,
-        finish_reason: "stop",
-        message: { role: "assistant", content: text },
-      },
-    ],
-    usage,
-  });
-
-const textStream = (request: ChatRequest, text: string): Response => {
-  const base = {
-    id: `chatcmpl-e2e-${callCounter}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(Date.now() / 1000),
-    model: request.model,
-  };
-  const chunks = [
-    {
-      ...base,
-      choices: [{ index: 0, delta: { role: "assistant", content: text } }],
-    },
-    {
-      ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-      usage,
-    },
-  ];
-  const body = `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`;
-  return new Response(body, {
-    headers: { "content-type": "text/event-stream" },
-  });
-};
-
-const jsonResponse = (request: ChatRequest, call: ToolCall): Response =>
-  Response.json({
-    id: `chatcmpl-e2e-${callCounter}`,
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: request.model,
-    choices: [
-      {
-        index: 0,
-        finish_reason: "tool_calls",
-        message: { role: "assistant", content: null, tool_calls: [call] },
-      },
-    ],
-    usage,
-  });
-
-const streamResponse = (request: ChatRequest, call: ToolCall): Response => {
-  const base = {
-    id: `chatcmpl-e2e-${callCounter}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(Date.now() / 1000),
-    model: request.model,
-  };
-  const chunks = [
-    {
-      ...base,
-      choices: [{ index: 0, delta: { role: "assistant", content: null } }],
-    },
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: { tool_calls: [{ index: 0, ...call }] },
-        },
-      ],
-    },
-    {
-      ...base,
-      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
-      usage,
-    },
-  ];
-  const body = `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`;
-  return new Response(body, {
-    headers: { "content-type": "text/event-stream" },
-  });
-};
-
 export const startFakeLlm = (options: FakeLlmOptions) => {
   const calls: string[] = [];
-  // biome-ignore lint/correctness/noUndeclaredVariables: runs under Bun.
-  const server = Bun.serve({
-    port: options.port,
-    hostname: "127.0.0.1",
-    fetch: async (req) => {
-      const url = new URL(req.url);
-      if (url.pathname.endsWith("/models")) {
-        return Response.json({ object: "list", data: [] });
-      }
-      if (!url.pathname.endsWith("/chat/completions")) {
-        return new Response("not found", { status: 404 });
-      }
-      const request = (await req.json()) as ChatRequest;
-      if (request.response_format?.json_schema?.name === "mark") {
-        calls.push("draw_mark");
-        return Response.json({
-          id: "chatcmpl-e2e-mark",
-          object: "chat.completion",
-          created: Math.floor(Date.now() / 1000),
-          model: request.model,
-          choices: [
-            {
-              index: 0,
-              finish_reason: "stop",
-              message: {
-                role: "assistant",
-                content: JSON.stringify(AVATAR_MARK),
-              },
+  const server = serveChatCompletions(options.port, (request) => {
+    if (request.response_format?.json_schema?.name === "mark") {
+      calls.push("draw_mark");
+      return Response.json({
+        id: "chatcmpl-e2e-mark",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: request.model,
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify(AVATAR_MARK),
             },
-          ],
-          usage,
-        });
-      }
-      const call = nextCall(request, options);
-      if ("text" in call) {
-        calls.push("text");
-        return request.stream
-          ? textStream(request, call.text)
-          : textJson(request, call.text);
-      }
-      calls.push(call.function.name);
-      return request.stream
-        ? streamResponse(request, call)
-        : jsonResponse(request, call);
-    },
+          },
+        ],
+        usage,
+      });
+    }
+    const step = nextCall(request, options);
+    calls.push(stepName(step));
+    return stepResponse(request, step);
   });
-  return {
-    calls,
-    url: `http://127.0.0.1:${server.port}/v1`,
-    stop: () => server.stop(true),
-  };
+  return { calls, ...server };
 };

@@ -19,22 +19,17 @@
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
-import { execFileSync, spawn } from "node:child_process";
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
-import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   AVATAR_MARK,
@@ -51,26 +46,16 @@ import {
   PICKER_FALLBACK_REPLY,
   startFakeLlm,
 } from "./fake-llm.ts";
+import {
+  git,
+  makeFakeComputer,
+  makeGitRepo,
+  makePlainFolder,
+} from "./lib/fake-computer.ts";
+import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
 
-const DESKTOP = resolve(import.meta.dir, "..");
-const RESOURCES = join(DESKTOP, "src-tauri", "resources");
-const IS_WINDOWS = process.platform === "win32";
-const BINARIES = join(DESKTOP, "src-tauri", "binaries");
-const sidecar = readdirSync(BINARIES).find((name) =>
-  name.startsWith("handoff-bun-")
-);
-if (!sidecar) {
-  throw new Error("No bundled bun: run `bun run build:resources` first.");
-}
-const BUN = join(BINARIES, sidecar);
-const CONVEX_BINARY = join(
-  RESOURCES,
-  IS_WINDOWS ? "convex-local-backend.exe" : "convex-local-backend"
-);
-const WEB = "http://127.0.0.1:14000";
 const FAKE_LLM_PORT = 14_999;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
-const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
 
@@ -78,12 +63,12 @@ const step = (text: string) => {
   process.stdout.write(`\n▶ ${text}\n`);
 };
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
 // ---- fake computer --------------------------------------------------------
+// Where the stand-in `claude` lives (E2E_CLI, lib/fake-computer.ts): on
+// PATH ("path", default) or pinned in <dataDir>/tools ("pinned").
+const CLI_SOURCE = process.env.E2E_CLI ?? "path";
+const { bin, dataDir, hostEnvironment } = makeFakeComputer(OUT, CLI_SOURCE);
 const home = join(OUT, "home");
-const dataDir = join(OUT, "data");
 const project = join(OUT, "my-project");
 const secondProject = join(OUT, "second-project");
 /** A plain folder (no git) on the fake Desktop, found by name. */
@@ -92,136 +77,10 @@ const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
 /** A plain folder the Home chat names for its task. */
 const CHAT_FOLDER_NAME = "chat-notes";
 const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
-mkdirSync(join(home, ".claude"), { recursive: true });
-writeFileSync(
-  join(home, ".claude", ".credentials.json"),
-  JSON.stringify({
-    claudeAiOauth: {
-      accessToken: "sk-ant-oat01-e2e-fake-access-token-not-real",
-      refreshToken: "sk-ant-ort01-e2e-fake-refresh",
-      expiresAt: Date.now() + DAY_MS,
-      scopes: ["user:inference"],
-      subscriptionType: "max",
-    },
-  })
-);
-writeFileSync(
-  join(home, ".claude.json"),
-  JSON.stringify({ oauthAccount: { emailAddress: "e2e@example.com" } })
-);
-// Where the stand-in `claude` lives (E2E_CLI):
-// - "path" (default): on the computer's PATH, like a CLI the user installed
-//   themselves, with nothing pre-installed in <dataDir>/tools. The runtime
-//   must use it (and install nothing: codex/copilot stand-ins are on PATH
-//   too). On Windows it's an npm-style `claude.cmd` shim.
-// - "pinned": the pinned CLIs count as installed in <dataDir>/tools and
-//   `claude` is a native claude.exe there (a real `claude` on PATH would
-//   win over it, as on a user's computer: run this one without one).
-const CLI_SOURCE = process.env.E2E_CLI ?? "path";
-const stub = join(import.meta.dir, "stub-claude.mjs");
-const bin =
-  CLI_SOURCE === "pinned"
-    ? join(dataDir, "tools", "node_modules", ".bin")
-    : join(OUT, "user-bin");
-mkdirSync(bin, { recursive: true });
-/** An npm global shim, as `npm install -g` writes it on Windows. */
-const npmShim = (script: string): string =>
-  [
-    "@ECHO off",
-    "GOTO start",
-    ":find_dp0",
-    "SET dp0=%~dp0",
-    "EXIT /b",
-    ":start",
-    "SETLOCAL",
-    "CALL :find_dp0",
-    'SET "_prog=node"',
-    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
-    "",
-  ].join("\r\n");
-if (CLI_SOURCE === "pinned") {
-  writeFileSync(
-    join(dataDir, "tools", "installed.json"),
-    JSON.stringify(PINNED_CLIS)
-  );
-  if (IS_WINDOWS) {
-    // Like the real install: a native claude.exe, not a .cmd wrapper.
-    execFileSync(process.execPath, [
-      "build",
-      "--compile",
-      stub,
-      "--outfile",
-      join(bin, "claude.exe"),
-    ]);
-  } else {
-    copyFileSync(stub, join(bin, "claude"));
-    chmodSync(join(bin, "claude"), 0o755);
-  }
-} else {
-  copyFileSync(stub, join(bin, "stub-claude.mjs"));
-  for (const name of ["claude", "codex", "copilot"]) {
-    if (IS_WINDOWS) {
-      writeFileSync(join(bin, `${name}.cmd`), npmShim("stub-claude.mjs"));
-    } else {
-      copyFileSync(stub, join(bin, name));
-      chmodSync(join(bin, name), 0o755);
-    }
-  }
-}
-/** The host's environment: the fake home, and `bin` on PATH for "path". */
-const hostEnvironment = (): Record<string, string | undefined> => {
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    // No desktop session: the folder dialog can't open (and can't hang).
-    // No one clicks a dialog here (Windows and macOS always have one).
-    HANDOFF_FOLDER_DIALOG: "off",
-    DISPLAY: "",
-    WAYLAND_DISPLAY: "",
-  };
-  if (CLI_SOURCE !== "pinned") {
-    // Windows spells it `Path`: keep one key.
-    const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH");
-    env[key ?? "PATH"] = [bin, env[key ?? "PATH"] ?? ""].join(delimiter);
-  }
-  return env;
-};
-
-mkdirSync(project, { recursive: true });
-git(project, "init", "-q", "-b", "main");
-writeFileSync(join(project, "README.md"), "# My project\n");
-git(project, "add", ".");
-git(
-  project,
-  "-c",
-  "user.name=E2E",
-  "-c",
-  "user.email=e2e@example.com",
-  "commit",
-  "-qm",
-  "init"
-);
-
-mkdirSync(secondProject, { recursive: true });
-git(secondProject, "init", "-q", "-b", "main");
-writeFileSync(join(secondProject, "README.md"), "# Second project\n");
-git(secondProject, "add", ".");
-git(
-  secondProject,
-  "-c",
-  "user.name=E2E",
-  "-c",
-  "user.email=e2e@example.com",
-  "commit",
-  "-qm",
-  "init"
-);
-
-mkdirSync(directFolder, { recursive: true });
-writeFileSync(join(directFolder, "todo.txt"), "buy milk\n");
-mkdirSync(chatFolder, { recursive: true });
-writeFileSync(join(chatFolder, "ideas.txt"), "a chat-made task\n");
+makeGitRepo(project, "# My project\n");
+makeGitRepo(secondProject, "# Second project\n");
+makePlainFolder(directFolder, "todo.txt", "buy milk\n");
+makePlainFolder(chatFolder, "ideas.txt", "a chat-made task\n");
 
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
@@ -234,61 +93,17 @@ const llm = startFakeLlm({
 });
 
 step(`starting the host (data: ${dataDir})`);
-const hostLog: string[] = [];
-const READY_LINE = /HANDOFF_READY (?<url>\S+)/u;
-/** The URL the Tauri shell opens: it signs the window in. */
-let openUrl = "";
-const host = spawn(
-  BUN,
-  [
-    join(RESOURCES, "host.js"),
-    `--data-dir=${dataDir}`,
-    `--resources-dir=${RESOURCES}`,
-  ],
-  {
-    env: hostEnvironment(),
-    stdio: ["ignore", "pipe", "pipe"],
-  }
-);
-const ready = new Promise<void>((done, fail) => {
-  const onData = (chunk: Buffer) => {
-    const text = chunk.toString();
-    hostLog.push(text);
-    const url = READY_LINE.exec(text)?.groups?.url;
-    if (url) {
-      openUrl = url;
-      done();
-    }
-  };
-  host.stdout.on("data", onData);
-  host.stderr.on("data", onData);
-  host.once("exit", (code) =>
-    fail(new Error(`host exited (${code}):\n${hostLog.join("")}`))
-  );
-});
+const host = startHost(dataDir, hostEnvironment());
+const hostLog = host.log;
 
 let exitCode = 1;
 const browser = await chromium.launch();
 try {
   const started = Date.now();
-  await ready;
+  const openUrl = await host.ready;
   step(`host ready in ${Math.round((Date.now() - started) / 1000)}s`);
 
-  const secrets = JSON.parse(
-    readFileSync(join(dataDir, "secrets.json"), "utf8")
-  ) as { CONVEX_INSTANCE_SECRET: string };
-  const adminKey = execFileSync(
-    CONVEX_BINARY,
-    [
-      "keygen",
-      "admin-key",
-      "--instance-name",
-      "handoff-desktop",
-      "--instance-secret",
-      secrets.CONVEX_INSTANCE_SECRET,
-    ],
-    { encoding: "utf8" }
-  ).trim();
+  const adminKey = adminKeyOf(dataDir);
   await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
 
   const page = await browser.newPage({
@@ -619,7 +434,7 @@ try {
   await open?.screenshot({ path: join(OUT, "failure.png") }).catch(() => 0);
 } finally {
   await browser.close();
-  host.kill("SIGTERM");
+  host.process.kill("SIGTERM");
   llm.stop();
   writeFileSync(join(OUT, "host.log"), hostLog.join(""));
   try {
