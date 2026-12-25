@@ -449,7 +449,10 @@ try {
   await obShot("01b-onboarding-name");
   await nameField.press("Enter");
   // The fake home is signed in to Claude Code: it's found and suggested.
+  // Scoped to Claude Code: the `agy` stand-in may be signed in as the same
+  // account, so the bare text can match two choices.
   await onboarding
+    .getByRole("button", { name: /^Claude Code/u })
     .getByText("Signed in as e2e@example.com")
     .waitFor({ timeout: 60_000 });
   await obShot("01c-onboarding-harness");
