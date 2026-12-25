@@ -129,7 +129,8 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const dockRef = useRef<HTMLDivElement>(null);
   const greetingRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLSpanElement>(null);
-  const landingRef = useRef<HTMLSpanElement>(null);
+  const startersRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const followUpRef = useRef<FollowUp>(notReady);
   useFocusOnOpen(textareaRef, initialChatId === undefined);
@@ -139,7 +140,11 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
     const reducedMotion = prefersReducedMotion();
     let snapshot: FlightSnapshot | undefined;
     if (dock && !reducedMotion) {
-      snapshot = snapshotFlight(dock, greetingRef.current, markRef.current);
+      snapshot = snapshotFlight(dock, [
+        markRef.current,
+        greetingRef.current,
+        startersRef.current,
+      ]);
     }
     flushSync(() => {
       setFirstText(body);
@@ -147,7 +152,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
       dispatch({ type: "send", reducedMotion });
     });
     if (dock && snapshot) {
-      playFlight(snapshot, dock, landingRef.current)
+      playFlight(snapshot, dock, [contentRef.current])
         .then(() => dispatch({ type: "docked" }))
         .catch(() => dispatch({ type: "docked" }));
     }
@@ -254,6 +259,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
           "relative flex flex-col",
           docked ? "min-h-0 flex-1" : "shrink-0 grow basis-0 justify-end"
         )}
+        ref={contentRef}
       >
         {docked ? (
           <ChatConversation
@@ -268,7 +274,6 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
                 title={chat?.title ?? firstText}
               />
             }
-            landingRef={landingRef}
             missing={missing}
             state={state}
             tasks={chat?.tasks ?? NO_TASKS}
@@ -309,7 +314,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
         ) : null}
       </div>
       {docked ? null : (
-        <div className="shrink-0 grow-[1.7] basis-0">
+        <div className="shrink-0 grow-[1.7] basis-0" ref={startersRef}>
           <ChatHomeBoard
             className={COLUMN}
             onAskFolder={askFolder}

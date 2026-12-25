@@ -98,17 +98,13 @@ const useTaskCards = (
 };
 
 /** Handoff is on it: its mark, thinking, before the first word arrives. */
-const ThinkingRow = ({
-  landingRef,
-}: {
-  landingRef?: RefObject<HTMLSpanElement | null>;
-}) => (
+const ThinkingRow = () => (
   <div
     aria-label="Handoff is thinking"
     className="flex items-center gap-2.5 pt-3 pb-2"
     role="status"
   >
-    <span className="grid w-6 shrink-0 place-items-center" ref={landingRef}>
+    <span className="grid w-6 shrink-0 place-items-center">
       <LeadAvatar size={24} state="thinking" />
     </span>
     <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
@@ -134,8 +130,6 @@ interface ChatConversationProps {
   followUp: RefObject<(text: string) => Promise<boolean>>;
   /** Over the messages; fades in a backdrop once they scroll under it. */
   header?: ReactNode;
-  /** Where the hero's mark lands (the thinking row's avatar). */
-  landingRef: RefObject<HTMLSpanElement | null>;
   missing: boolean;
   state: ThreadState;
   /** Tasks this chat started: cards in the flow. */
@@ -149,7 +143,6 @@ export const ChatConversation = ({
   tasks,
   firstText,
   followUp,
-  landingRef,
   missing,
   state,
 }: ChatConversationProps) => {
@@ -295,15 +288,11 @@ export const ChatConversation = ({
                   />
                 ) : null}
                 {taskCards.rest}
-                {firstMessage ? (
-                  <div className="animate-rise-in">
-                    <ChatBubble item={firstMessage} />
-                  </div>
-                ) : null}
+                {firstMessage ? <ChatBubble item={firstMessage} /> : null}
                 {threadId && ready ? (
                   <TypingRows agents={live} asked={asked} />
                 ) : null}
-                {waiting ? <ThinkingRow landingRef={landingRef} /> : null}
+                {waiting ? <ThinkingRow /> : null}
               </div>
             </div>
             <JumpToLatest

@@ -103,7 +103,7 @@ export interface ChatInputProps {
   attachments: AttachmentsState;
   /** The chat this composer replies in; undefined before the first message. */
   chatId?: Id<"threads">;
-  /** The greeting's big composer (more lines) or the docked one. */
+  /** Docked at the bottom of a conversation, or centred on the greeting. */
   docked: boolean;
   onChange: (text: string) => void;
   /** Picks the folder (repository) a new chat looks at; omitted once it exists. */
@@ -774,7 +774,6 @@ export const ChatInput = ({
           : undefined
       }
       label="Message Handoff"
-      minLines={docked ? undefined : 2}
       onChange={change}
       onFiles={attachments.add}
       onKeyDown={keyDown}

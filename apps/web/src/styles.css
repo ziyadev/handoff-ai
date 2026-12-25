@@ -1262,8 +1262,15 @@
 @theme {
   --animate-rise-in: rise-in 360ms var(--ease-out-quint) both;
 
-  /* A new entry at the end of a thread's timeline. */
-  --animate-row-in: rise-in 220ms var(--ease-out-quint) both;
+  /* A new entry at the end of a thread's timeline (a message just sent too). */
+  --animate-row-in: row-in 260ms var(--ease-out-quint) both;
+
+  @keyframes row-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.985);
+    }
+  }
 
   @keyframes rise-in {
     from {
