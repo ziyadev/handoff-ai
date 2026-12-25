@@ -497,6 +497,17 @@ const checkQuickPrompt = async (mainHandle: string) => {
     x11("import", ["-window", "root", join(OUT, "quick-prompt.png")]);
     step(`screenshot: ${join(OUT, "quick-prompt.png")}`);
   }
+  // xvfb has no window manager: the app's focus request on the window it
+  // just mapped is a no-op there, and the keyboard stays on the main window
+  // the onboarding focused. Give the prompt the focus a desktop gives it.
+  x11("xdotool", [
+    "search",
+    "--onlyvisible",
+    "--name",
+    QUICK_TITLE,
+    "windowfocus",
+    "--sync",
+  ]);
   x11("xdotool", ["key", "Escape"]);
   await waitFor("Esc to hide the quick prompt", 10_000, () =>
     Promise.resolve(quickVisible() ? undefined : true)
