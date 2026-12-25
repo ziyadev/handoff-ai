@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { WindowControls } from "#/components/desktop/window-controls.tsx";
+import { SettingsWindowHost } from "#/components/settings/settings-window.tsx";
 import { installDesktopShell } from "#/lib/desktop-shell.ts";
 
 /**
@@ -15,6 +16,7 @@ export const DesktopShell = () => {
     <>
       <div aria-hidden className="desktop-drag-strip" data-tauri-drag-region />
       <WindowControls />
+      <SettingsWindowHost />
     </>
   );
 };

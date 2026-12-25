@@ -44,6 +44,7 @@ import {
 } from "#/components/ui/sheet.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { Repository, SandboxSize } from "#/lib/repositories.ts";
 import {
   errorMessage,
@@ -332,10 +333,11 @@ const SetupForm = ({
 
   return (
     <form className="flex flex-col" id={formId} onSubmit={submit}>
-      <SheetSection title="Sandbox setup">
+      <SheetSection title={IS_DESKTOP ? "Setup" : "Sandbox setup"}>
         <p className="text-fg-2 mb-3 text-sm">
-          Agents run the install command when their sandbox clones this
-          repository, and the test command before they report a fix.
+          {IS_DESKTOP
+            ? "Agents run the install command when they start on their copy of this folder, and the test command before they report a fix."
+            : "Agents run the install command when their sandbox clones this repository, and the test command before they report a fix."}
         </p>
         <div className="flex flex-col gap-3">
           <Field htmlFor={`${id}-install`} label="Install command">
@@ -360,31 +362,34 @@ const SetupForm = ({
               value={draft.test}
             />
           </Field>
-          <Field
-            hint={sandboxSizeInfo[draft.size].description}
-            htmlFor={`${id}-size`}
-            label="Sandbox size"
-          >
-            <Select
-              disabled={!canManage}
-              onValueChange={onSize}
-              value={draft.size}
+          {/* Agents run on this computer: there is no machine size to pick. */}
+          {IS_DESKTOP ? null : (
+            <Field
+              hint={sandboxSizeInfo[draft.size].description}
+              htmlFor={`${id}-size`}
+              label="Sandbox size"
             >
-              <SelectTrigger
-                className="w-auto min-w-[180px] self-start"
-                id={`${id}-size`}
+              <Select
+                disabled={!canManage}
+                onValueChange={onSize}
+                value={draft.size}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {sandboxSizes.map((size) => (
-                  <SelectItem key={size} value={size}>
-                    {sandboxSizeInfo[size].label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
+                <SelectTrigger
+                  className="w-auto min-w-[180px] self-start"
+                  id={`${id}-size`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {sandboxSizes.map((size) => (
+                    <SelectItem key={size} value={size}>
+                      {sandboxSizeInfo[size].label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           {canManage ? null : (
             <p className="text-fg-3 flex items-center gap-1.5 text-xs">
               <Icon className="size-3" icon={SquareLock01Icon} />
