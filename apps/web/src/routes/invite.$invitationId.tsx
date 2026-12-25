@@ -1,7 +1,12 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { FormAlert, SubmitButton } from "#/components/auth/auth-controls.tsx";
@@ -13,6 +18,7 @@ import { authClient, signOut } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
 import { DEFAULT_AUTHED_PATH, requireAuth } from "#/lib/auth-guard.ts";
 import { currentUserQuery } from "#/lib/auth-user.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { PUBLIC_PAGES, pageHead, siteHost } from "#/lib/seo.ts";
 import { setActiveWorkspace } from "#/lib/workspace.ts";
 
@@ -23,7 +29,13 @@ const invitationQuery = (invitationId: string) =>
 // Signed-out visitors go to /sign-in?redirect=/invite/<id> (sign-up keeps the
 // redirect too) and come back here to accept with the invited address.
 export const Route = createFileRoute("/invite/$invitationId")({
-  beforeLoad: requireAuth,
+  beforeLoad: (args) => {
+    // One person per computer: the desktop app has no invitations.
+    if (IS_DESKTOP) {
+      throw redirect({ href: DEFAULT_AUTHED_PATH });
+    }
+    requireAuth(args);
+  },
   head: () => pageHead(PUBLIC_PAGES.invite),
   loader: ({ context, params }) =>
     Promise.all([

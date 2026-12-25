@@ -434,6 +434,7 @@ describe("desktop app", () => {
     expect(DESKTOP_GUIDANCE).toContain("never tell anyone to connect GitHub");
     expect(DESKTOP_GUIDANCE).toContain("call add_folder");
     expect(DESKTOP_GUIDANCE).toContain("set_status done (no note)");
+    expect(DESKTOP_GUIDANCE).toContain("not in a cloud sandbox");
   });
 
   test("folders are found, never asked for as a path or git", () => {

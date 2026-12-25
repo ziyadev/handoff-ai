@@ -26,6 +26,7 @@ import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { useSessionTranscript } from "#/components/thread/use-thread-state.ts";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
 import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -193,7 +194,7 @@ function SessionsPage() {
   } else if (isError) {
     list = (
       <EmptyState
-        description="Check your connection and reload the page."
+        description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
         title="Couldn't load sessions"
         tone="error"

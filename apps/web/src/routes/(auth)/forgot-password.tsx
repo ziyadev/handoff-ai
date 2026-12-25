@@ -7,12 +7,12 @@ import { AuthLayout } from "#/components/auth/auth-layout.tsx";
 import { TextField } from "#/components/auth/text-field.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
-import { redirectIfAuthenticated } from "#/lib/auth-guard.ts";
+import { emailPageGuard } from "#/lib/auth-guard.ts";
 import { forgotPasswordSchema } from "#/lib/auth-schemas.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/(auth)/forgot-password")({
-  beforeLoad: redirectIfAuthenticated,
+  beforeLoad: emailPageGuard,
   head: () => pageHead(PUBLIC_PAGES.forgotPassword),
   component: ForgotPasswordPage,
 });

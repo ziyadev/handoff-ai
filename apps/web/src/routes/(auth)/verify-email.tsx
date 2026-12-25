@@ -10,7 +10,10 @@ import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
-import { DEFAULT_AUTHED_PATH } from "#/lib/auth-guard.ts";
+import {
+  DEFAULT_AUTHED_PATH,
+  skipEmailPagesOnDesktop,
+} from "#/lib/auth-guard.ts";
 import { forgotPasswordSchema } from "#/lib/auth-schemas.ts";
 import { searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
@@ -34,6 +37,7 @@ export const Route = createFileRoute("/(auth)/verify-email")({
     verified: verifiedFlag,
     error: textParam,
   }),
+  beforeLoad: skipEmailPagesOnDesktop,
   head: () => pageHead(PUBLIC_PAGES.verifyEmail),
   component: VerifyEmailPage,
 });

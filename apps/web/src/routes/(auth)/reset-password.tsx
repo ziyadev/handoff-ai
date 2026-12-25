@@ -9,6 +9,7 @@ import { TextField } from "#/components/auth/text-field.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { skipEmailPagesOnDesktop } from "#/lib/auth-guard.ts";
 import {
   MIN_PASSWORD_LENGTH,
   PASSWORDS_DONT_MATCH,
@@ -33,6 +34,7 @@ export const Route = createFileRoute("/(auth)/reset-password")({
     token: textParam,
     error: textParam,
   }),
+  beforeLoad: skipEmailPagesOnDesktop,
   head: () => pageHead(PUBLIC_PAGES.resetPassword),
   component: ResetPasswordPage,
 });

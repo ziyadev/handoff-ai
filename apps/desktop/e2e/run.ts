@@ -2,7 +2,8 @@
  * Desktop end-to-end test: the built host (src-tauri/resources) with a fresh
  * data dir and a fake home that has a Claude Code login, a stand-in `claude`
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
- * Drives the real web app in Chromium: sign up, see the computer's Claude
+ * Drives the real web app in Chromium: open it the way the desktop window
+ * does (signed in to this computer's account, no form), see the computer's Claude
  * login, add a local folder, hand off a task, and checks that the agent's
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
@@ -218,6 +219,9 @@ const llm = startFakeLlm({
 
 step(`starting the host (data: ${dataDir})`);
 const hostLog: string[] = [];
+const READY_LINE = /HANDOFF_READY (?<url>\S+)/u;
+/** The URL the Tauri shell opens: it signs the window in. */
+let openUrl = "";
 const host = spawn(
   BUN,
   [
@@ -234,7 +238,9 @@ const ready = new Promise<void>((done, fail) => {
   const onData = (chunk: Buffer) => {
     const text = chunk.toString();
     hostLog.push(text);
-    if (text.includes("HANDOFF_READY") || text.includes("ready:")) {
+    const url = READY_LINE.exec(text)?.groups?.url;
+    if (url) {
+      openUrl = url;
       done();
     }
   };
@@ -275,17 +281,41 @@ try {
   const shot = (name: string) =>
     page.screenshot({ path: join(OUT, `${name}.png`) });
 
-  step("sign up");
-  await page.goto(`${WEB}/sign-up`);
-  await page.getByLabel("Name").fill("E2E Tester");
-  await page.getByLabel("Email").fill("tester@example.com");
-  await page.getByLabel("Password").fill("correct-horse-battery-1");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.waitForURL((url) => !url.pathname.includes("sign-up"), {
+  step("no key: the password form, not a silent sign-in");
+  await page.goto(`${WEB}/api/desktop/sign-in?key=wrong`);
+  await page.getByLabel("Password").waitFor({ timeout: 30_000 });
+  await shot("00-no-key");
+
+  step("open the app like the desktop window: signed in, no form");
+  if (!openUrl.includes("/api/desktop/sign-in?key=")) {
+    throw new Error(`the host opens ${openUrl}, not the desktop sign-in`);
+  }
+  await page.goto(openUrl);
+  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
     timeout: STEP_TIMEOUT_MS,
   });
   await page.waitForLoadState("networkidle");
   await shot("01-signed-in");
+
+  step("sign out, then back in with one click (the key is in a cookie)");
+  const signedOut = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    return response.ok;
+  });
+  if (!signedOut) {
+    throw new Error("signing out failed");
+  }
+  await page.goto(`${WEB}/sign-in?signedOut=true`);
+  await page.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  await shot("01b-signed-out-page");
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
 
   step("Home is a chat with Handoff");
   await page.goto(`${WEB}/dashboard`);

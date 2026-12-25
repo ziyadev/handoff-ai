@@ -70,6 +70,7 @@ import { Route as AppThreadsIndexRouteImport } from './routes/_app/threads.index
 import { Route as AppThreadsThreadIdRouteImport } from './routes/_app/threads.$threadId'
 import { Route as AppThreadsNewRouteImport } from './routes/_app/threads.new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiDesktopSignInRouteImport } from './routes/api/desktop/sign-in'
 import { Route as AppChatChatChatIdRouteImport } from './routes/_app/_chat/chat.$chatId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -378,6 +379,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDesktopSignInRoute = ApiDesktopSignInRouteImport.update({
+  id: '/api/desktop/sign-in',
+  path: '/api/desktop/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppChatChatChatIdRoute = AppChatChatChatIdRouteImport.update({
   id: '/chat/$chatId',
   path: '/chat/$chatId',
@@ -438,6 +444,7 @@ export interface FileRoutesByFullPath {
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/agents/': typeof AppAgentsIndexRoute
   '/orchestrators/': typeof AppOrchestratorsIndexRoute
   '/routines/': typeof AppRoutinesIndexRoute
@@ -499,6 +506,7 @@ export interface FileRoutesByTo {
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/agents': typeof AppAgentsIndexRoute
   '/orchestrators': typeof AppOrchestratorsIndexRoute
   '/routines': typeof AppRoutinesIndexRoute
@@ -564,6 +572,7 @@ export interface FileRoutesById {
   '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
   '/_app/threads/new': typeof AppThreadsNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
   '/_app/agents/': typeof AppAgentsIndexRoute
   '/_app/orchestrators/': typeof AppOrchestratorsIndexRoute
   '/_app/routines/': typeof AppRoutinesIndexRoute
@@ -628,6 +637,7 @@ export interface FileRouteTypes {
     | '/threads/$threadId'
     | '/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/sign-in'
     | '/agents/'
     | '/orchestrators/'
     | '/routines/'
@@ -689,6 +699,7 @@ export interface FileRouteTypes {
     | '/threads/$threadId'
     | '/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/sign-in'
     | '/agents'
     | '/orchestrators'
     | '/routines'
@@ -753,6 +764,7 @@ export interface FileRouteTypes {
     | '/_app/threads/$threadId'
     | '/_app/threads/new'
     | '/api/auth/$'
+    | '/api/desktop/sign-in'
     | '/_app/agents/'
     | '/_app/orchestrators/'
     | '/_app/routines/'
@@ -783,6 +795,7 @@ export interface RootRouteChildren {
   authVerifyEmailRoute: typeof authVerifyEmailRoute
   InviteInvitationIdRoute: typeof InviteInvitationIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiDesktopSignInRoute: typeof ApiDesktopSignInRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1214,6 +1227,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/desktop/sign-in': {
+      id: '/api/desktop/sign-in'
+      path: '/api/desktop/sign-in'
+      fullPath: '/api/desktop/sign-in'
+      preLoaderRoute: typeof ApiDesktopSignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app/_chat/chat/$chatId': {
       id: '/_app/_chat/chat/$chatId'
       path: '/chat/$chatId'
@@ -1356,6 +1376,7 @@ const rootRouteChildren: RootRouteChildren = {
   authVerifyEmailRoute: authVerifyEmailRoute,
   InviteInvitationIdRoute: InviteInvitationIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiDesktopSignInRoute: ApiDesktopSignInRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

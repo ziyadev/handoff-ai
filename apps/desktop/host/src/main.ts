@@ -28,6 +28,8 @@ import { pushFunctions, setDeploymentEnv } from "./convex-admin.ts";
 import type { ConvexBackend } from "./convex-backend.ts";
 import { startConvexBackend } from "./convex-backend.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
+import type { DesktopSignIn } from "./local-account.ts";
+import { DESKTOP_SIGN_IN_GLOBAL, ensureLocalAccount } from "./local-account.ts";
 import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
 import type { LocalRuntime } from "./runtime.ts";
@@ -200,6 +202,9 @@ const start = async (): Promise<void> => {
   status("Preparing sign-in");
   await ensureSigningKey();
 
+  status("Setting up your account");
+  const signIn = await ensureLocalAccount(backend.adminKey, secrets);
+
   status("Starting the agent runtime");
   runtime = await startLocalRuntime({
     credKey: secrets.CRED_KEY,
@@ -209,9 +214,19 @@ const start = async (): Promise<void> => {
   });
 
   status("Starting the app");
+  if (signIn) {
+    (globalThis as { [DESKTOP_SIGN_IN_GLOBAL]?: DesktopSignIn })[
+      DESKTOP_SIGN_IN_GLOBAL
+    ] = signIn;
+  }
   await startWebServer(paths.webEntry);
 
-  process.stdout.write(`${READY_PREFIX} ${WEB_URL}\n`);
+  // Only the shell reads stdout: the window opens signed in. The log gets
+  // the plain URL, never the key.
+  const openUrl = signIn
+    ? `${WEB_URL}/api/desktop/sign-in?key=${signIn.key}`
+    : WEB_URL;
+  process.stdout.write(`${READY_PREFIX} ${openUrl}\n`);
   log("host", `ready: ${WEB_URL}`);
 };
 
