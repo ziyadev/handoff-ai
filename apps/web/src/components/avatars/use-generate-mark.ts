@@ -5,6 +5,22 @@ import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { messageOf } from "#/lib/team.ts";
 
+/**
+ * The server answers within 75s (the composer steps in for a slow model);
+ * past this the connection is gone, so the spinner stops.
+ */
+const DRAW_TIMEOUT_MS = 100_000;
+const TOO_SLOW = "Drawing took too long. Try again, or pick one below.";
+
+/** Rejects with TOO_SLOW after `ms`; `clear` cancels it. */
+const giveUpAfter = (ms: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(TOO_SLOW)), ms);
+  });
+  return { expired, clear: () => clearTimeout(timer) };
+};
+
 export interface GeneratedMark {
   from: "composer" | "model";
   /** Counts tries, so each result starts its preview over. */
@@ -36,22 +52,27 @@ export const useGenerateMark = ({
     const variant = tries.current;
     tries.current += 1;
     setIsDrawing(true);
+    const limit = giveUpAfter(DRAW_TIMEOUT_MS);
     try {
-      const drawn = await draw({
-        name,
-        description,
-        variant,
-        avoid: seen.current,
-      });
+      const drawn = await Promise.race([
+        draw({ name, description, variant, avoid: seen.current }),
+        limit.expired,
+      ]);
       seen.current = [...seen.current, drawn.spec];
       if (request.current === ours) {
         setResult({ from: drawn.from, key: ours, spec: drawn.spec });
       }
     } catch (error) {
       if (request.current === ours) {
-        toast.error(messageOf(error, "Couldn't draw a mark. Try again."));
+        const isTooSlow = error instanceof Error && error.message === TOO_SLOW;
+        toast.error(
+          isTooSlow
+            ? TOO_SLOW
+            : messageOf(error, "Couldn't draw a mark. Try again.")
+        );
       }
     } finally {
+      limit.clear();
       if (request.current === ours) {
         setIsDrawing(false);
       }

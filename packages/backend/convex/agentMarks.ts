@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation } from "./_generated/server";
@@ -23,8 +23,15 @@ import { activeOrchestrators, activeRoles, findLead } from "./teamModel";
 
 /** Includes reasoning tokens; a mark itself is under 1,000. */
 const MAX_TOKENS = 6000;
+/** One answer. A slower one is dropped and the composer answers. */
+const ROUND_TIMEOUT_MS = 50_000;
 /** All rounds together. Past this the composer answers. */
 const TOTAL_TIMEOUT_MS = 75_000;
+const HTTP_UNAUTHORIZED = 401;
+
+/** The local gateway has no Claude / ChatGPT login to draw with. */
+export const NO_LOGIN_MESSAGE =
+  "No AI subscription is signed in on this computer. Sign in to Claude or ChatGPT under Settings > AI subscription, then try again.";
 const NAME_MAX = 64;
 const DESCRIPTION_MAX = 1000;
 /** Earlier tries a new one must differ from. */
@@ -75,42 +82,88 @@ interface Meter {
   costUsd: number;
 }
 
-/** The workspace's model; throws when it can't answer. */
+/**
+ * Rejects after `ms`, aborting `controller`, so a model that never answers
+ * can't hold the action (and the person's spinner) past the deadline even
+ * when the runtime's fetch ignores the abort.
+ */
+const timeLimit = (ms: number, controller: AbortController) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("The model took too long."));
+    }, ms);
+  });
+  // Never unhandled: every await below races it.
+  expired.catch(() => undefined);
+  return { expired, clear: () => clearTimeout(timer) };
+};
+
+/**
+ * The workspace's model, the orchestrator's own (on the desktop app: the
+ * local gateway with the computer's Claude / ChatGPT login). Throws when it
+ * can't answer; a ConvexError (no login on the desktop) goes to the person
+ * instead of the composer.
+ */
 const workspaceModel = (
   endpoint: ModelEndpoint,
   modelId: string,
   meter: Meter
 ): MarkModel => {
-  const signal = AbortSignal.timeout(TOTAL_TIMEOUT_MS);
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   return async ({ messages, schema, system }) => {
-    const response = await fetch(`${endpoint.baseURL}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${endpoint.apiKey}`,
-        "Content-Type": "application/json",
-        "X-Title": "Handoff",
-      },
-      body: JSON.stringify({
-        model: modelId,
-        max_tokens: MAX_TOKENS,
-        ...(supportsReasoningEffort(modelId) && {
-          reasoning: { effort: "low" },
-        }),
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: "mark", strict: false, schema },
-        },
-        usage: { include: true },
-        messages: [{ role: "system", content: system }, ...messages],
-      }),
-      signal,
-    });
-    if (!response.ok) {
-      throw new Error(`Model ${response.status}`);
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new Error("Out of time.");
     }
-    const { costUsd, text } = parseCompletion(await response.json());
-    meter.costUsd += costUsd;
-    return text;
+    const controller = new AbortController();
+    const limit = timeLimit(Math.min(ROUND_TIMEOUT_MS, left), controller);
+    try {
+      const response = await Promise.race([
+        fetch(`${endpoint.baseURL}/chat/completions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${endpoint.apiKey}`,
+            "Content-Type": "application/json",
+            "X-Title": "Handoff",
+          },
+          body: JSON.stringify({
+            model: modelId,
+            max_tokens: MAX_TOKENS,
+            ...(supportsReasoningEffort(modelId) && {
+              reasoning: { effort: "low" },
+            }),
+            response_format: {
+              type: "json_schema",
+              json_schema: { name: "mark", strict: false, schema },
+            },
+            usage: { include: true },
+            messages: [{ role: "system", content: system }, ...messages],
+          }),
+          signal: controller.signal,
+        }),
+        limit.expired,
+      ]);
+      if (
+        endpoint.mode === "gateway" &&
+        response.status === HTTP_UNAUTHORIZED
+      ) {
+        throw new ConvexError({ code: "no_login", message: NO_LOGIN_MESSAGE });
+      }
+      if (!response.ok) {
+        throw new Error(`Model ${response.status}`);
+      }
+      const body: unknown = await Promise.race([
+        response.json(),
+        limit.expired,
+      ]);
+      const { costUsd, text } = parseCompletion(body);
+      meter.costUsd += costUsd;
+      return text;
+    } finally {
+      limit.clear();
+    }
   };
 };
 

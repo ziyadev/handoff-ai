@@ -397,6 +397,40 @@ describe("chat completions", () => {
     expect(messages.at(-1)?.role).toBe("system");
   });
 
+  test("a JSON-schema answer (Generate avatar): the schema reaches the model", async () => {
+    const gateway = gatewayFor();
+    faux.setResponses([
+      (context) => {
+        seen.push(context);
+        return fauxAssistantMessage([fauxText('{"name":"Fixer"}')]);
+      },
+    ]);
+    const response = await call(gateway, "/llm/v1/chat/completions", {
+      model: "anthropic/claude-sonnet-5-6",
+      max_tokens: 6000,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "mark",
+          strict: false,
+          schema: { type: "object", required: ["parts"] },
+        },
+      },
+      messages: [
+        { role: "system", content: "You design marks." },
+        { role: "user", content: "Draw Fixer." },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      choices: { message: { content: string } }[];
+    };
+    expect(body.choices[0]?.message.content).toBe('{"name":"Fixer"}');
+    const last = seen[0]?.messages.at(-1);
+    expect(last?.role).toBe("system");
+    expect(JSON.stringify(last)).toContain('\\"required\\":[\\"parts\\"]');
+  });
+
   test("maps OpenRouter slugs and falls back to a signed-in model", async () => {
     const gateway = gatewayFor();
     faux.setResponses([

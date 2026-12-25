@@ -246,6 +246,78 @@ describe("agentMarks.generate", () => {
     expect(await generate()).toMatchObject({ from: "composer", rounds: 0 });
   });
 
+  test("desktop: drawn by the local gateway with the lead's model", async () => {
+    process.env.LLM_GATEWAY_URL = "http://127.0.0.1:14337/llm/v1/";
+    process.env.SERVICE_SECRET = "local-secret";
+    const urls: string[] = [];
+    const auth: string[] = [];
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      urls.push(url);
+      auth.push(String((init.headers as Record<string, string>).Authorization));
+      sent.push(JSON.parse(String(init.body)));
+      return Promise.resolve(
+        Response.json({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify(LIGHTHOUSE),
+              },
+            },
+          ],
+        })
+      );
+    }) as unknown as typeof fetch;
+    try {
+      expect(await generate()).toMatchObject({ from: "model", rounds: 1 });
+      expect(urls).toEqual(["http://127.0.0.1:14337/llm/v1/chat/completions"]);
+      expect(auth).toEqual(["Bearer local-secret"]);
+      expect(sent[0]?.model).toBe("anthropic/claude-sonnet-5-6");
+    } finally {
+      process.env.LLM_GATEWAY_URL = "";
+      process.env.SERVICE_SECRET = "";
+    }
+  });
+
+  test("desktop with no login: a clear error, not a spinner or a silent stand-in", async () => {
+    process.env.LLM_GATEWAY_URL = "http://127.0.0.1:14337/llm/v1";
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        Response.json(
+          { error: { message: "No AI subscription", code: 401 } },
+          { status: 401 }
+        )
+      )) as unknown as typeof fetch;
+    try {
+      await expect(generate()).rejects.toThrow(ConvexError);
+      await expect(generate()).rejects.toMatchObject({
+        data: { code: "no_login", message: agentMarks.NO_LOGIN_MESSAGE },
+      });
+    } finally {
+      process.env.LLM_GATEWAY_URL = "";
+    }
+  });
+
+  test("a model that never answers: the composer answers by the deadline", async () => {
+    let started = 0;
+    globalThis.fetch = ((_url: string, init: RequestInit) => {
+      started += 1;
+      // Ignores the abort, like a runtime whose fetch can't be cancelled.
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      return new Promise(() => undefined);
+    }) as unknown as typeof fetch;
+    const realSetTimeout = globalThis.setTimeout;
+    // Every deadline fires at once.
+    globalThis.setTimeout = ((fn: () => void) =>
+      realSetTimeout(fn, 0)) as unknown as typeof setTimeout;
+    try {
+      expect(await generate()).toMatchObject({ from: "composer", rounds: 0 });
+      expect(started).toBe(1);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
   test("needs agent:manage and is rate limited, before any model call", async () => {
     answering(JSON.stringify(LIGHTHOUSE));
     permissions = { thread: ["create"] };
