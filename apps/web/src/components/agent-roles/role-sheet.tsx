@@ -40,6 +40,7 @@ import { Textarea } from "#/components/ui/textarea.tsx";
 import { useDraftMark } from "#/hooks/use-draft-mark.ts";
 import type { StoredMark } from "#/lib/agent-marks.ts";
 import { resolveMark } from "#/lib/agent-marks.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { harnessIconId } from "#/lib/models.ts";
 import {
   isConflict,
@@ -177,11 +178,20 @@ const PermissionPicker = ({
 }) => {
   const name = useId();
   return (
-    <fieldset className="grid gap-2 border-0 p-0 sm:grid-cols-3">
+    <fieldset
+      className={cn(
+        "grid gap-2 border-0 p-0",
+        permissionLevels.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"
+      )}
+    >
       <legend className="sr-only">Permission level</legend>
       {permissionLevels.map((level) => (
         <PermissionOption
-          checked={value === level}
+          checked={
+            value === level ||
+            // Desktop shows "open-prs" as "edit-code" (no pull requests).
+            (IS_DESKTOP && level === "edit-code" && value === "open-prs")
+          }
           key={level}
           level={level}
           name={name}
@@ -396,26 +406,35 @@ const RoleForm = ({
 
       <SheetSection title="Runs on">
         <RunsOnFields draft={draft} update={update} />
+        {IS_DESKTOP ? (
+          <p className="text-fg-3 mt-1.5 text-xs">
+            Runs on this computer with its {harnessName(draft.harnessId)} login,
+            in its own copy of your folder. Your files don't change until you
+            merge its branch.
+          </p>
+        ) : null}
       </SheetSection>
 
-      <SheetSection title="Machine">
-        <MachinePicker
-          describedBy={`${id}-machine-hint`}
-          onChange={setContainerSize}
-          value={draft.containerSize ?? DEFAULT_CONTAINER_SIZE}
-        />
-        <p className="text-fg-3 mt-1.5 text-xs" id={`${id}-machine-hint`}>
-          Bigger machines run builds and tests faster and cost more while
-          running. Give QA roles more and research roles less.
-        </p>
-      </SheetSection>
+      {IS_DESKTOP ? null : (
+        <SheetSection title="Machine">
+          <MachinePicker
+            describedBy={`${id}-machine-hint`}
+            onChange={setContainerSize}
+            value={draft.containerSize ?? DEFAULT_CONTAINER_SIZE}
+          />
+          <p className="text-fg-3 mt-1.5 text-xs" id={`${id}-machine-hint`}>
+            Bigger machines run builds and tests faster and cost more while
+            running. Give QA roles more and research roles less.
+          </p>
+        </SheetSection>
+      )}
 
       <SheetSection title="Permission level">
         <PermissionPicker onChange={setPermission} value={draft.permission} />
       </SheetSection>
 
       <SheetSection
-        meta={`${draft.integrationIds.length} of ${roleIntegrations.length}`}
+        meta={`${draft.integrationIds.filter((key) => roleIntegrations.some((shown) => shown === key)).length} of ${roleIntegrations.length}`}
         title="Tools and MCP servers"
       >
         <ul className="overflow-hidden rounded-xl border">

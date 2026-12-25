@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#/components/ui/select.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { orchestratorModelsQuery, providerIconId } from "#/lib/threads.ts";
 
 const EMPTY_MODELS: never[] = [];
@@ -40,7 +41,9 @@ export const ModelPicker = ({
           {label}
         </label>
         <p className="text-fg-2 text-xs">
-          Runs inside Handoff through OpenRouter and is billed to the workspace.
+          {IS_DESKTOP
+            ? "Thinks with your AI subscription (Settings → AI subscription) on this computer."
+            : "Runs inside Handoff through OpenRouter and is billed to the workspace."}{" "}
           Workers use the model set on their role.
         </p>
       </div>

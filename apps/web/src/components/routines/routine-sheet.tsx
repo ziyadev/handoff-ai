@@ -46,6 +46,8 @@ import {
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { permissionModeInfo } from "#/lib/permission-modes.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { RoutineRow, ScheduleDraft } from "#/lib/routines.ts";
 import {
@@ -272,7 +274,7 @@ const RoutineForm = ({
   );
 
   const modeHint = draft.permissionMode
-    ? PERMISSION_MODE_INFO[draft.permissionMode].description
+    ? permissionModeInfo[draft.permissionMode].description
     : "Uses the orchestrator's default permission mode.";
 
   return (
@@ -323,14 +325,23 @@ const RoutineForm = ({
           timezone={draft.timezone}
           value={draft.schedule}
         />
+        {IS_DESKTOP ? (
+          <p className="text-fg-3 mt-2 text-xs">
+            Runs on this computer while Handoff is open.
+          </p>
+        ) : null}
       </SheetSection>
 
       <SheetSection title="Thread">
         <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
           <FormField
-            hint="Unset uses the workspace default repository when the routine runs."
+            hint={
+              IS_DESKTOP
+                ? "Unset uses your default folder when the routine runs."
+                : "Unset uses the workspace default repository when the routine runs."
+            }
             htmlFor={`${id}-repo`}
-            label="Repository"
+            label={IS_DESKTOP ? "Folder" : "Repository"}
           >
             <Select
               onValueChange={onRepository}
@@ -459,8 +470,9 @@ const RoutineForm = ({
           )}
         </ul>
         <p className="text-fg-3 mt-2 text-xs">
-          Runs on the workspace's connected Claude account. Each run counts
-          toward that subscription's usage.
+          {IS_DESKTOP
+            ? "Runs with the coding agent logins on this computer. Each run counts toward your own plan's usage."
+            : "Runs on the workspace's connected Claude account. Each run counts toward that subscription's usage."}
         </p>
       </SheetSection>
     </SheetForm>

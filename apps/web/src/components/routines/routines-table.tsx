@@ -7,6 +7,7 @@ import {
   RunStatusBadge,
 } from "#/components/routines/routine-status-badge.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { formatDateTimeValue, useFormatDate } from "#/lib/format-date.ts";
 import type { RoutineId, RoutineRow } from "#/lib/routines.ts";
 import { formatIn } from "#/lib/routines.ts";
@@ -147,7 +148,9 @@ export const RoutinesTable = ({
         <span>Name</span>
         <span>Schedule</span>
         <span className="@max-5xl:hidden">Owner</span>
-        <span className="@max-5xl:hidden">Repository</span>
+        <span className="@max-5xl:hidden">
+          {IS_DESKTOP ? "Folder" : "Repository"}
+        </span>
         <span>Last run</span>
         <span>Next run</span>
         <span>Status</span>

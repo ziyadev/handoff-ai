@@ -39,10 +39,16 @@ export const featureInfo: Record<
     label: "Streaming logs",
     description: "Tool calls and output stream into the thread live.",
   },
-  "local-files": {
-    label: "Runs on your machine",
-    description: "Works in your checkout through the Handoff runner.",
-  },
+  "local-files": IS_DESKTOP
+    ? {
+        label: "Runs on this computer",
+        description:
+          "Works in its own copy of your folder. Changes come back as a branch.",
+      }
+    : {
+        label: "Runs on your machine",
+        description: "Works in your checkout through the Handoff runner.",
+      },
   mcp: {
     label: "MCP servers",
     description: "Uses the MCP servers configured for the workspace.",
@@ -342,6 +348,26 @@ const allDefinitions: readonly HarnessDefinition[] = [
   },
 ];
 
+/** Features with no meaning on this computer (desktop app). */
+const DESKTOP_HIDDEN_FEATURES: ReadonlySet<HarnessFeatureId> = new Set([
+  "local-files",
+  "sandbox",
+  "pull-requests",
+]);
+
+/** What an agent may do on this computer (desktop app). */
+const DESKTOP_PERMISSIONS: readonly HarnessPermission[] = [
+  {
+    label: "Read and write files",
+    description: "Only inside its own copy of your folder.",
+  },
+  {
+    label: "Run commands on this computer",
+    description:
+      "Tests, builds and package installs, with your approval rules.",
+  },
+];
+
 /** Desktop: one sign-in method, the CLI login already on this computer. */
 const HOST_LOGIN_METHODS: Readonly<Record<string, HarnessAuthMethod>> = {
   "claude-code": {
@@ -380,10 +406,36 @@ const onThisComputer = (definition: HarnessDefinition): HarnessDefinition => {
   return {
     ...definition,
     description: `${definition.vendor}'s coding agent, on the login on this computer.`,
+    overview: `Runs ${definition.name} on this computer with the ${method.provider} login already on it. Each task gets its own copy of your folder, so your files don't change; the agent's work comes back as a branch you can review and merge.`,
     runtimes: ["local"],
     authMethods: [method],
+    // No cloud sandbox or pull requests on this computer.
+    features: [
+      "local-files",
+      ...definition.features.filter(
+        (feature) => !DESKTOP_HIDDEN_FEATURES.has(feature)
+      ),
+    ],
     requirements: definition.requirements.filter(
       (requirement) => !requirement.startsWith("Cloud runs")
+    ),
+    permissions: [
+      ...DESKTOP_PERMISSIONS,
+      ...definition.permissions
+        .filter(
+          (permission) =>
+            !(
+              cloudPermissions.includes(permission) ||
+              localPermissions.includes(permission)
+            )
+        )
+        .map((permission) => ({
+          ...permission,
+          label: permission.label.replace("the workspace's", "your"),
+        })),
+    ],
+    previews: definition.previews.filter(
+      (preview) => preview !== "pull-request"
     ),
   };
 };

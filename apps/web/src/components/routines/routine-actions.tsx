@@ -31,9 +31,14 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { RoutineRow } from "#/lib/routines.ts";
 import { routineErrorMessage } from "#/lib/routines.ts";
 import { threadParam } from "#/lib/threads.ts";
+
+const RUNS_ON = IS_DESKTOP
+  ? "Its runs keep using the coding agent logins on this computer."
+  : "Its runs keep using the workspace's connected Claude account.";
 
 // What a viewer may do to a routine (RoutineRow.canEdit / canManage /
 // canTakeOver), as a row menu on /routines or header buttons on the detail
@@ -105,8 +110,7 @@ const useRoutineActions = (routine: RoutineRow, onDeleted?: () => void) => {
     try {
       await takeOverMutation({ routineId });
       toast.success(`You own ${routine.name} now`, {
-        description:
-          "Its runs keep using the workspace's connected Claude account.",
+        description: RUNS_ON,
       });
       return true;
     } catch (error) {
@@ -186,7 +190,7 @@ const ConfirmRoutineDialog = ({
           <AlertDialogDescription>
             {deleting
               ? "It stops running and its run history is deleted. Threads it already opened stay."
-              : `You become its owner instead of ${routine.ownerName}. Its runs keep using the workspace's connected Claude account.`}
+              : `You become its owner instead of ${routine.ownerName}. ${RUNS_ON}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -26,6 +26,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type {
   HandoffCatalogTool,
   HandoffGrant,
@@ -492,9 +493,11 @@ const MergeNote = () => (
       icon={GitMergeIcon}
     />
     <p className="text-fg-2 text-sm">
-      Handoff can also merge a worker's pull request once it's ready for review
-      and CI passes. Every merge needs someone to approve it on the thread
-      first, unless the thread runs in Never ask mode.
+      {IS_DESKTOP
+        ? "Handoff can also merge a worker's branch into your folder once the change is verified."
+        : "Handoff can also merge a worker's pull request once it's ready for review and CI passes."}{" "}
+      Every merge needs someone to approve it on the thread first, unless the
+      thread runs in Never ask mode.
     </p>
   </div>
 );

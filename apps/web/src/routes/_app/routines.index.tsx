@@ -15,6 +15,7 @@ import type { RoutineTemplateId } from "#/components/routines/templates.ts";
 import {
   ROUTINE_TEMPLATE_IDS,
   routineTemplates,
+  shownTemplateIds,
 } from "#/components/routines/templates.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -86,7 +87,7 @@ const NoRoutines = ({
     {canCreate ? (
       <div className="flex w-full max-w-[820px] flex-col items-center gap-3">
         <div className="grid w-full grid-cols-3 gap-3 max-md:grid-cols-1">
-          {ROUTINE_TEMPLATE_IDS.map((id) => (
+          {shownTemplateIds.map((id) => (
             <TemplateCard id={id} key={id} onPick={onTemplate} />
           ))}
         </div>

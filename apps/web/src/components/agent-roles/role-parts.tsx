@@ -14,6 +14,7 @@ import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avata
 import { Badge } from "#/components/ui/badge.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import type { OrchestratorView, RolePermission } from "#/lib/team-types.ts";
 import { integrationLabel, permissionInfo } from "#/lib/team-types.ts";
@@ -47,7 +48,8 @@ export const TeamAvatar = ({
 const permissionIcon: Record<RolePermission, AppIcon> = {
   "read-only": ViewIcon,
   "edit-code": Edit02Icon,
-  "open-prs": GitPullRequestIcon,
+  // Desktop folders have no pull requests: "open-prs" reads as edit there.
+  "open-prs": IS_DESKTOP ? Edit02Icon : GitPullRequestIcon,
 };
 
 export const PermissionBadge = ({
