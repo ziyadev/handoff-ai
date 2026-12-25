@@ -304,4 +304,46 @@ describe("chats", () => {
     await run(chats.send, { chatId, text: "@sam have a look" });
     expect(rows("inboxItems")).toHaveLength(0);
   });
+  test("the composer picks the mode and model; setModel pins and unpins", async () => {
+    const defaults = await run<{ permissionMode: string }>(
+      chats.composerDefaults
+    );
+    expect(defaults.permissionMode).toBe("bypassPermissions");
+    const { chatId } = await run<{ chatId: string }>(chats.create, {
+      text: "Plan only please",
+      permissionMode: "plan",
+      modelId: "anthropic/claude-opus-5.5",
+    });
+    interface Got {
+      modelId: string | null;
+      modelPinned: boolean;
+      permissionMode: string;
+    }
+    let got = await run<Got>(chats.get, { chatId });
+    expect(got).toMatchObject({
+      permissionMode: "plan",
+      modelId: "anthropic/claude-opus-5.5",
+      modelPinned: true,
+    });
+    expect(
+      await errorText(run(chats.create, { text: "x", modelId: "not-a-model" }))
+    ).toContain("Unknown orchestrator model");
+    await run(chats.setModel, {
+      chatId,
+      modelId: "anthropic/claude-haiku-5.5",
+    });
+    got = await run<Got>(chats.get, { chatId });
+    expect(got).toMatchObject({
+      modelId: "anthropic/claude-haiku-5.5",
+      modelPinned: true,
+    });
+    await run(chats.setModel, { chatId, modelId: null });
+    got = await run<Got>(chats.get, { chatId });
+    expect(got.modelPinned).toBe(false);
+    expect(got.modelId).not.toBe("anthropic/claude-haiku-5.5");
+    viewer = SAM;
+    expect(
+      await errorText(run(chats.setModel, { chatId, modelId: null }))
+    ).toBe("Chat not found.");
+  });
 });
