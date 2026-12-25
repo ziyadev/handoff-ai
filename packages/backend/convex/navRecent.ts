@@ -3,9 +3,11 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { isClosedThread } from "./agentActivity";
+import { onlyTasks } from "./taskThreads";
 import type { ThreadActor } from "./threadAccess";
 import type { SessionState, ThreadStatus } from "./threadModel";
 import {
+  isChatThread,
   parseThreadKey,
   threadError,
   threadKey,
@@ -120,7 +122,10 @@ const tookPart = async (
     )
     .order("desc")
     .take(TOOK_PART_WINDOW);
-  return newest.filter((thread) => thread.humanUserIds?.includes(actor.userId));
+  return newest.filter(
+    (thread) =>
+      !isChatThread(thread) && thread.humanUserIds?.includes(actor.userId)
+  );
 };
 
 /** The viewer's open threads, each once, newest activity first. */
@@ -131,7 +136,7 @@ const openThreadsOf = async (ctx: QueryCtx, actor: ThreadActor) => {
         ownThreads(ctx, actor, status),
         tookPart(ctx, actor, status),
       ]);
-      return [...own.flat(), ...others];
+      return onlyTasks([...own.flat(), ...others]);
     })
   );
   const byId = new Map(lists.flat().map((thread) => [thread._id, thread]));
@@ -301,7 +306,9 @@ export const findThreadsByTitle = async (
   ]);
   const found = [
     ...(exact ? [exact] : []),
-    ...hits.filter((thread) => thread._id !== exact?._id),
+    ...hits.filter(
+      (thread) => thread._id !== exact?._id && !isChatThread(thread)
+    ),
   ];
   return found.slice(0, SEARCH_HITS).map((thread) => ({
     key: threadKey(thread.number),

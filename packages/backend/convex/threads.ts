@@ -26,6 +26,7 @@ import type { Capability } from "./permissions";
 import { CAPABILITY_IDS, hasCapability } from "./permissions";
 import { setActingUser } from "./runAs";
 import schema from "./schema";
+import { takeTasks } from "./taskThreads";
 import { findLead, orchestratorIconValidator } from "./teamModel";
 import type { ThreadActor } from "./threadAccess";
 import {
@@ -64,6 +65,7 @@ import type {
   OrchestratorModelChoice,
   PermissionMode,
   ReasoningEffort,
+  ThreadKind,
   ThreadPriority,
   ThreadSource,
   ThreadStatus,
@@ -232,22 +234,22 @@ export const list = query({
       return [];
     }
     const { organizationId } = actor;
-    const rows =
+    const rows = await takeTasks(
       status === undefined
-        ? await ctx.db
+        ? ctx.db
             .query("threads")
             .withIndex("by_organizationId_and_updatedAt", (q) =>
               q.eq("organizationId", organizationId)
             )
             .order("desc")
-            .take(MAX_LIST_THREADS)
-        : await ctx.db
+        : ctx.db
             .query("threads")
             .withIndex("by_organizationId_and_status_and_updatedAt", (q) =>
               q.eq("organizationId", organizationId).eq("status", status)
             )
-            .order("desc")
-            .take(MAX_LIST_THREADS);
+            .order("desc"),
+      MAX_LIST_THREADS
+    );
     return await Promise.all(
       rows.map(async (thread) => ({
         _id: thread._id,
@@ -855,6 +857,17 @@ const newThreadRepository = async (
     : await repositoryForNewThread(ctx, actor);
 };
 
+/** The lead's wake text when a thread opens (a chat has no `HND-N`). */
+const openedText = (
+  author: ThreadAuthor,
+  kind: ThreadKind | undefined,
+  key: string,
+  title: string
+) =>
+  kind === "chat"
+    ? `${author.name} started a chat`
+    : `${author.name} opened ${key} "${title}"`;
+
 /**
  * Starts a thread by hand: opening event, the brief as the creator's first
  * message, then the lead wakes, or the picked specialist gets it as a
@@ -881,6 +894,10 @@ export const createManualThread = async (
     actingUserId?: string | null;
     /** Where it came from; omitted = manual (a routine run passes its own). */
     source?: ThreadSource;
+    /** `chat` = a Home chat (chats.ts): no `HND-N` number, never a task. */
+    kind?: ThreadKind;
+    /** The chat this task was started from (the orchestrator's create_task). */
+    parentChatId?: Id<"threads">;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -910,6 +927,8 @@ export const createManualThread = async (
     source: args.source ?? { kind: "manual", label: "Manual" },
     repository,
     createdBy: actor.userId,
+    kind: args.kind,
+    parentChatId: args.parentChatId,
     ...(args.actingUserId === undefined
       ? {}
       : { actingUserId: args.actingUserId }),
@@ -966,7 +985,7 @@ export const createManualThread = async (
   }
   await wakeOrchestrator(ctx, thread._id, {
     kind: "thread-created",
-    text: `${author.name} opened ${key} "${title}"${brief ? `: ${brief}` : "."}${attachmentNote(attached)}`,
+    text: `${openedText(author, args.kind, key, title)}${brief ? `: ${brief}` : "."}${attachmentNote(attached)}`,
     payload: {
       userId: actor.userId,
       // The brief message (its attachments, if any, go into the turn prompt).
@@ -1126,6 +1145,88 @@ const noteHumans = async (
 };
 
 /**
+ * Posts a member's message on a thread and wakes the orchestrators it
+ * concerns (wakeTargets). Shared by `sendMessage` and `chats.send`; the
+ * caller checked the writer and the thread.
+ */
+export const postHumanMessage = async (
+  ctx: MutationCtx,
+  actor: ThreadActor,
+  thread: Doc<"threads">,
+  body: string,
+  attachmentIds: readonly Id<"threadAttachments">[] = []
+): Promise<{
+  activityId: Id<"threadActivities">;
+  forwardedTo: string[];
+  wokeOrchestrator: boolean;
+}> => {
+  const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
+  if (text.length === 0 && attachmentIds.length === 0) {
+    throw threadError("invalid", "Write a message first.");
+  }
+  const author = userKey(actor.userId);
+  const activityId = await insertActivity(ctx, thread, {
+    type: "message",
+    authorKey: author,
+    authorId: author,
+    body: text,
+  });
+  const attached = await linkAttachments(
+    ctx,
+    actor,
+    thread,
+    activityId,
+    attachmentIds
+  );
+  // The sender drives the thread now: work delegated next runs on their
+  // harness connection (runAs.ts).
+  await setActingUser(ctx, thread, actor.userId);
+  // Sent: no longer typing (else the typing hold would delay this wake).
+  await clearTyping(ctx, thread._id, actor.userId);
+  const handles = parseMentions(text);
+  await noteHumans(ctx, thread, actor.userId, handles);
+  // A person replied: the agents' open requests for input are answered,
+  // and each agent that asked wakes with the reply.
+  const askers = await answerHumanRequests(ctx, thread._id);
+  const agents = await threadAgents(ctx, thread._id);
+  const targets = wakeTargets(thread, agents, handles, askers);
+  if (targets.length > 0) {
+    const members = await workspaceMembers(
+      ctx,
+      actor.organizationId,
+      agents.map((agent) => agent.key)
+    );
+    const who = nameWithHandle(members, actor.userId);
+    for (const target of targets) {
+      // biome-ignore lint/performance/noAwaitInLoops: one wake per orchestrator.
+      await wakeOrchestrator(ctx, thread._id, {
+        agentKey: target.agentKey,
+        kind: "human-message",
+        text: `${mentionWakeText(who, text, target.workers)}${attachmentNote(attached)}`,
+        payload: {
+          activityId,
+          userId: actor.userId,
+          ...(target.workers.length > 0
+            ? { mentionedWorkers: target.workers.join(",") }
+            : {}),
+        },
+      });
+    }
+  }
+  return {
+    activityId,
+    // Workers are no longer messaged directly; their orchestrator decides.
+    forwardedTo: [],
+    // Parked: the lead answers in a parked turn; specialists' messages
+    // are queued until the thread leaves Backlog.
+    wokeOrchestrator:
+      targets.length > 0 &&
+      (!isParkedThread(thread) ||
+        targets.some((target) => target.agentKey === undefined)),
+  };
+};
+
+/**
  * A human message. It wakes the orchestrators it concerns (wakeTargets):
  * a mentioned worker's owner gets it and decides whether to pass it on
  * (message_worker posts the `routed` event then). On a thread parked in
@@ -1149,70 +1250,7 @@ export const sendMessage = mutation({
   handler: async (ctx, { threadId, body, attachmentIds = [] }) => {
     const actor = await requireThreadWriter(ctx);
     const thread = await requireThread(ctx, threadId, actor.organizationId);
-    const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
-    if (text.length === 0 && attachmentIds.length === 0) {
-      throw threadError("invalid", "Write a message first.");
-    }
-    const author = userKey(actor.userId);
-    const activityId = await insertActivity(ctx, thread, {
-      type: "message",
-      authorKey: author,
-      authorId: author,
-      body: text,
-    });
-    const attached = await linkAttachments(
-      ctx,
-      actor,
-      thread,
-      activityId,
-      attachmentIds
-    );
-    // The sender drives the thread now: work delegated next runs on their
-    // harness connection (runAs.ts).
-    await setActingUser(ctx, thread, actor.userId);
-    // Sent: no longer typing (else the typing hold would delay this wake).
-    await clearTyping(ctx, thread._id, actor.userId);
-    const handles = parseMentions(text);
-    await noteHumans(ctx, thread, actor.userId, handles);
-    // A person replied: the agents' open requests for input are answered,
-    // and each agent that asked wakes with the reply.
-    const askers = await answerHumanRequests(ctx, thread._id);
-    const agents = await threadAgents(ctx, thread._id);
-    const targets = wakeTargets(thread, agents, handles, askers);
-    if (targets.length > 0) {
-      const members = await workspaceMembers(
-        ctx,
-        actor.organizationId,
-        agents.map((agent) => agent.key)
-      );
-      const who = nameWithHandle(members, actor.userId);
-      for (const target of targets) {
-        // biome-ignore lint/performance/noAwaitInLoops: one wake per orchestrator.
-        await wakeOrchestrator(ctx, thread._id, {
-          agentKey: target.agentKey,
-          kind: "human-message",
-          text: `${mentionWakeText(who, text, target.workers)}${attachmentNote(attached)}`,
-          payload: {
-            activityId,
-            userId: actor.userId,
-            ...(target.workers.length > 0
-              ? { mentionedWorkers: target.workers.join(",") }
-              : {}),
-          },
-        });
-      }
-    }
-    return {
-      activityId,
-      // Workers are no longer messaged directly; their orchestrator decides.
-      forwardedTo: [],
-      // Parked: the lead answers in a parked turn; specialists' messages
-      // are queued until the thread leaves Backlog.
-      wokeOrchestrator:
-        targets.length > 0 &&
-        (!isParkedThread(thread) ||
-          targets.some((target) => target.agentKey === undefined)),
-    };
+    return await postHumanMessage(ctx, actor, thread, body, attachmentIds);
   },
 });
 

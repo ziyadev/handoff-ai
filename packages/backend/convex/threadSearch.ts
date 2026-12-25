@@ -3,7 +3,7 @@ import type { QueryCtx } from "./_generated/server";
 import type { HandoffGrant } from "./mcpGrants";
 import { handoffToolAllowed } from "./mcpGrants";
 import type { ThreadStatus } from "./threadModel";
-import { clipLine, threadKey } from "./threadModel";
+import { clipLine, isChatThread, threadKey } from "./threadModel";
 
 // Cross-thread search and the read digest (threads_search / threads_read,
 // and the orchestrator's search_threads / read_thread). Search merges the
@@ -194,6 +194,7 @@ export const searchThreads = async (
   ]);
   const keep = (thread: Doc<"threads">) =>
     thread._id !== args.excludeId &&
+    !isChatThread(thread) &&
     (args.status === undefined || thread.status === args.status);
   const first = keyHits.filter(
     (thread): thread is Doc<"threads"> => thread !== null && keep(thread)

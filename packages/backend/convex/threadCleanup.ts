@@ -254,3 +254,36 @@ export const deleteWorkspaceThreads = async (
     organizationId,
   });
 };
+
+/**
+ * One deleted thread's rows (chats.remove deletes the thread itself first),
+ * BATCH per run, rescheduling until none are left. Tasks started from it
+ * lose their `parentChatId` link.
+ */
+export const deleteThreadBatch = internalMutation({
+  args: { threadId: v.id("threads") },
+  returns: v.null(),
+  handler: async (ctx, { threadId }) => {
+    const children = await ctx.db
+      .query("threads")
+      .withIndex("by_parentChatId", (q) => q.eq("parentChatId", threadId))
+      .take(BATCH);
+    await Promise.all(
+      children.map((child) =>
+        ctx.db.patch("threads", child._id, { parentChatId: undefined })
+      )
+    );
+    const deleted =
+      children.length + (await deleteThreadChildren(ctx, threadId, BATCH));
+    if (deleted > 0) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.threadCleanup.deleteThreadBatch,
+        {
+          threadId,
+        }
+      );
+    }
+    return null;
+  },
+});

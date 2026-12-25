@@ -8,6 +8,7 @@ import {
   pulseValidator,
 } from "./homeModel";
 import { workspaceMonth } from "./orchestratorBudget";
+import { onlyTasks } from "./taskThreads";
 import { activeOrchestrators } from "./teamModel";
 import { threadReader } from "./threadAccess";
 
@@ -50,8 +51,8 @@ export const pulse = query({
         .order("desc")
         .take(PULSE_CAP + 1),
     ]);
-    const active = activeRows.slice(0, PULSE_CAP);
-    const done = doneRows.slice(0, PULSE_CAP);
+    const active = onlyTasks(activeRows).slice(0, PULSE_CAP);
+    const done = onlyTasks(doneRows).slice(0, PULSE_CAP);
 
     const prCards = await Promise.all(
       active.map((thread) =>

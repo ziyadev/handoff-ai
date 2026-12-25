@@ -29,6 +29,7 @@ import type { ActivityInput, ThreadStatus } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
   isBlockedSession,
+  isChatThread,
   MAX_THREAD_AGENTS,
   MAX_TIMELINE,
   memberHandles,
@@ -314,6 +315,11 @@ const notifyPrefsOf = async (
  * the kind get it already read (approvals stay pending and actionable).
  */
 const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
+  // A Home chat is a conversation, not a task: nothing in it reaches the
+  // inbox (the person answers in the chat itself).
+  if (isChatThread(input.thread)) {
+    return 0;
+  }
   const now = input.createdAt ?? Date.now();
   const wallClock = Date.now();
   const threadId = input.thread._id;
