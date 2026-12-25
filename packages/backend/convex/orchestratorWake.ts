@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
+import { reportTaskToChat } from "./orchestratorChat";
 import { turnFailureText, turnShowsAtStart } from "./orchestratorLive";
 import { rateLimiter } from "./ratelimits";
 import {
@@ -948,6 +949,13 @@ const escalateTurnFailure = async (
     title: "The orchestrator could not run",
     preview: text,
   });
+  // A task started from a chat says it's stuck there (wakes nobody).
+  await reportTaskToChat(
+    ctx,
+    thread,
+    "blocked",
+    `the orchestrator could not run (${turnFailureText(input.kind)})`
+  );
   await settle(ctx, owner);
 };
 

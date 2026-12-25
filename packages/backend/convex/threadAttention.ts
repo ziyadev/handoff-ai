@@ -12,6 +12,7 @@ import {
   resolveRequestRows,
   resolveRequestsBy,
 } from "./inboxNotify";
+import { reportTaskToChat } from "./orchestratorChat";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
 import {
@@ -223,6 +224,8 @@ export const requestHuman = internalMutation({
       recipients: asked.map((member) => member.userId),
     });
     await ctx.db.patch("threads", thread._id, { attention: "needs-you" });
+    // A task started from a chat asks there too, where the person is.
+    await reportTaskToChat(ctx, thread, "needs-person", text);
     const asker = await findAgent(ctx, thread._id, author);
     if (asker) {
       await setAgentStatus(

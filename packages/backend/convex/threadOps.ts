@@ -38,6 +38,7 @@ import {
   spendOwnerOf,
   threadBudgetNotices,
 } from "./orchestratorBudget";
+import { checkChatMessage, reportTaskToChat } from "./orchestratorChat";
 import { LIVE_WRITING_LABEL } from "./orchestratorLive";
 import { scheduleReflection } from "./orchestratorMemory";
 import {
@@ -95,6 +96,7 @@ import {
   FINDING_REF_MAX,
   FINDING_TITLE_MAX,
   findingValidator,
+  isChatThread,
   isIdleSession,
   isManuallySuspended,
   isParkedThread,
@@ -156,8 +158,11 @@ export const postAgentMessage = async (
   text: string,
   authorKey?: string
 ): Promise<Id<"threadActivities">> => {
-  const body = checkOrchestratorMessage(text);
   const thread = await requireThreadDoc(ctx, threadId);
+  // A Home chat takes full answers (markdown, code); a task, short lines.
+  const body = isChatThread(thread)
+    ? checkChatMessage(text)
+    : checkOrchestratorMessage(text);
   const author = await actorKeyOf(ctx, thread, authorKey);
   const id = await insertActivity(ctx, thread, {
     type: "message",
@@ -1899,6 +1904,8 @@ export const setThreadStatus = async (
   // Learn from it (orchestratorReflection.ts), once it settles.
   if (status === "done" || status === "failed") {
     await scheduleReflection(ctx, thread);
+    // A task started from a chat tells the chat how it ended.
+    await reportTaskToChat(ctx, { ...thread, status }, status);
   }
   return true;
 };

@@ -93,11 +93,24 @@ export const orchestratorDefaultMode = (
     : DEFAULT_PERMISSION_MODE;
 };
 
-/** The thread's override when set, else its lead's default. */
+/** What a mode is read from on a thread (a Home chat runs with full autonomy). */
+export interface ModeThread {
+  kind?: "chat" | "task";
+  permissionMode?: PermissionMode;
+}
+
+/** The mode a Home chat runs in unless people set one: no approval prompts. */
+export const CHAT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
+
+/** The thread's override when set, else (a chat: Never ask) its lead's default. */
 export const effectivePermissionMode = (
-  thread: { permissionMode?: PermissionMode },
+  thread: ModeThread,
   lead: ModeSource | null
-): PermissionMode => thread.permissionMode ?? orchestratorDefaultMode(lead);
+): PermissionMode =>
+  thread.permissionMode ??
+  (thread.kind === "chat"
+    ? CHAT_PERMISSION_MODE
+    : orchestratorDefaultMode(lead));
 
 /** A thread's effective mode, and whether people overrode it on the thread. */
 export interface ThreadPermission {
@@ -108,7 +121,7 @@ export interface ThreadPermission {
 
 /** The thread's override (explicit), else its lead's default. */
 export const threadPermission = (
-  thread: { permissionMode?: PermissionMode },
+  thread: ModeThread,
   lead: ModeSource | null
 ): ThreadPermission => ({
   mode: effectivePermissionMode(thread, lead),

@@ -387,6 +387,8 @@ const checkThread = async (
     !(thread && isScannedStatus(thread.status)) ||
     thread.updatedAt >= now - IDLE_MS ||
     isParkedThread(thread) ||
+    // A Home chat is a conversation, never stalled work.
+    thread.kind === "chat" ||
     (await leadPaused(ctx, thread))
   ) {
     return 0;

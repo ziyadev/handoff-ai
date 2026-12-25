@@ -618,6 +618,8 @@ const clipDraft = (text: string, max: number): string => {
  * message is about to post and clears the draft itself) until `open`.
  */
 export const createDraftReporter = (options: {
+  /** Longest draft written (default DRAFT_MAX; a Home chat's is longer). */
+  max?: number | undefined;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   write: (draft: string) => Promise<void>;
@@ -662,7 +664,7 @@ export const createDraftReporter = (options: {
       if (sealed) {
         return;
       }
-      pending = clipDraft(draft, DRAFT_MAX);
+      pending = clipDraft(draft, options.max ?? DRAFT_MAX);
       if (!draining) {
         draining = true;
         chain = drain();
@@ -729,8 +731,8 @@ const cutAtCount = (text: string, room: number): number => {
  * ellipsis after it. Drafts only grow at the end, so the cut stays put while
  * the rest streams in.
  */
-const frozenAtLimit = (text: string): string => {
-  const room = ORCHESTRATOR_MESSAGE_MAX - ELLIPSIS.length;
+const frozenAtLimit = (text: string, limit: number): string => {
+  const room = limit - ELLIPSIS.length;
   return clipDraft(text, cutAtCount(text, room)).trimEnd();
 };
 
@@ -740,12 +742,15 @@ const frozenAtLimit = (text: string): string => {
  * message cap frozen at the cap with a trailing ellipsis, so it never blinks
  * out mid-stream.
  */
-export const shownDraft = (draft: string): string => {
+export const shownDraft = (
+  draft: string,
+  limit: number = ORCHESTRATOR_MESSAGE_MAX
+): string => {
   const trimmed = draft.trim();
-  if (!trimmed || messageLength(trimmed) <= ORCHESTRATOR_MESSAGE_MAX) {
+  if (!trimmed || messageLength(trimmed) <= limit) {
     return trimmed;
   }
-  return `${frozenAtLimit(trimmed)}${ELLIPSIS}`;
+  return `${frozenAtLimit(trimmed, limit)}${ELLIPSIS}`;
 };
 
 /**
@@ -761,10 +766,13 @@ export const shownDraft = (draft: string): string => {
  */
 export const createDraftCapture = (options: {
   canShow: () => boolean;
+  /** The message cap (a Home chat's is longer); default a task's. */
+  limit?: number;
   onWriting: () => void;
   reporter: ReturnType<typeof createDraftReporter>;
 }) => {
   const { reporter } = options;
+  const limit = options.limit ?? ORCHESTRATOR_MESSAGE_MAX;
   const inputs = new Map<string, string>();
   let text = "";
   let postShown = false;
@@ -780,11 +788,11 @@ export const createDraftCapture = (options: {
     if (frozen?.source === source) {
       return;
     }
-    const shown = shownDraft(draft);
+    const shown = shownDraft(draft, limit);
     if (!shown) {
       return;
     }
-    if (messageLength(draft.trim()) > ORCHESTRATOR_MESSAGE_MAX) {
+    if (messageLength(draft.trim()) > limit) {
       frozen = { draft: shown, source };
     }
     reporter.set(shown);

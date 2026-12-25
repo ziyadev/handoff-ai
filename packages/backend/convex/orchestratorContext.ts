@@ -57,6 +57,7 @@ import {
   agentDisplayName,
   CLOSED_THREAD_STATUSES,
   clipLine,
+  isChatThread,
   threadKey,
   userIdOfKey,
 } from "./threadModel";
@@ -652,6 +653,7 @@ export const load = internalQuery({
       now,
       thread: {
         key: threadKey(thread.number),
+        ...(thread.kind === "chat" ? { kind: "chat" as const } : {}),
         title: thread.title,
         status: thread.status,
         attention: thread.attention,
@@ -742,7 +744,7 @@ export const load = internalQuery({
       orchestratorPaused: isPausedTurn(self, selfAgent),
       overBudget,
       specialistKey: selfAgent?.key,
-      threadTitle: `${threadKey(thread.number)} ${thread.title}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
+      threadTitle: `${isChatThread(thread) ? "Chat" : threadKey(thread.number)} ${thread.title}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
     };
   },
 });
