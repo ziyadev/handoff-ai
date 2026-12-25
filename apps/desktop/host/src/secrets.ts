@@ -16,6 +16,10 @@ export interface HostSecrets {
   CONVEX_INSTANCE_SECRET: string;
   /** Runtime vault key-encryption key (base64, 32 bytes; packages/runtime/src/crypto.ts). */
   CRED_KEY: string;
+  /** Password of this computer's account (local-account.ts; base64, 32 bytes). */
+  DESKTOP_ACCOUNT_PASSWORD: string;
+  /** Proves the app window to the web app's sign-in route (hex, 32 bytes). */
+  DESKTOP_SIGN_IN_KEY: string;
   /** AES-256-GCM key for integration credentials (base64, 32 bytes; convex/integrationCrypto.ts). */
   INTEGRATIONS_ENC_KEY: string;
   /** Bearer secret between Convex and the local runtime (base64, 32 bytes). */
@@ -29,6 +33,8 @@ const GENERATORS: Record<keyof HostSecrets, () => string> = {
   BETTER_AUTH_SECRET: base64Secret,
   CONVEX_INSTANCE_SECRET: hexSecret,
   CRED_KEY: base64Secret,
+  DESKTOP_ACCOUNT_PASSWORD: base64Secret,
+  DESKTOP_SIGN_IN_KEY: hexSecret,
   INTEGRATIONS_ENC_KEY: base64Secret,
   SERVICE_SECRET: base64Secret,
 };

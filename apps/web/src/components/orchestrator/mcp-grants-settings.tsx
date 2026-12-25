@@ -26,6 +26,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { RELOAD_TO_RETRY } from "#/lib/desktop.ts";
 import type {
   HandoffCatalogTool,
   HandoffGrant,
@@ -562,7 +563,7 @@ export const McpGrantsSettings = ({
   } else if (isError) {
     body = (
       <p className="text-fg-2 rounded-xl border px-3.5 py-3 text-sm">
-        Couldn't load the workspace MCPs. Reload the page to try again.
+        Couldn't load the workspace MCPs. {RELOAD_TO_RETRY}
       </p>
     );
   } else if (mcps.length === 0) {

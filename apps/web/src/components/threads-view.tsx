@@ -39,6 +39,7 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { OrchestratorId } from "#/lib/team-types.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -498,7 +499,7 @@ export const ThreadsView = ({
   } else if (isError) {
     body = (
       <EmptyState
-        description="Check your connection and reload the page."
+        description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
         title="Couldn't load threads"
         tone="error"

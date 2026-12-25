@@ -7,7 +7,7 @@ import type { MarkState } from "#/components/avatars/agent-mark.tsx";
 import { Logo } from "#/components/brand/logo.tsx";
 import { Character } from "#/components/site/character.tsx";
 import { ThemeToggle } from "#/components/theme-toggle.tsx";
-import { titleBarProps } from "#/lib/desktop.ts";
+import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 
 interface AuthLayoutProps {
   /** Who stands beside the form. */
@@ -40,12 +40,56 @@ const useFormMood = (form: RefObject<HTMLElement | null>): MarkState => {
 };
 
 /**
+ * The desktop app's version: an app window, not a web page. A title bar to
+ * drag, the logo and the form in the middle, no site links, no brand field.
+ */
+function DesktopAuthLayout({
+  children,
+  description,
+  footer,
+  title,
+}: Omit<AuthLayoutProps, "character">) {
+  return (
+    <div className="bg-background text-foreground flex h-dvh flex-col">
+      <header
+        className="flex h-(--topbar-h) shrink-0 items-center justify-end px-3"
+        {...titleBarProps}
+      >
+        <ThemeToggle />
+      </header>
+      <main className="flex min-h-0 flex-1 overflow-y-auto px-6">
+        <div className="animate-rise-in m-auto w-full max-w-[400px] pb-[8vh]">
+          <Logo size={30} />
+          <h1 className="mt-7 text-2xl leading-[1.2] font-semibold tracking-[-0.022em] text-balance">
+            {title}
+          </h1>
+          {description ? (
+            <p className="text-fg-2 mt-2 text-base leading-normal text-pretty">
+              {description}
+            </p>
+          ) : null}
+          <div className="mt-6">{children}</div>
+          {footer ? <p className="text-fg-2 mt-5 text-sm">{footer}</p> : null}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/**
  * Sign-in pages: the form on paper, and beside it an orange field with one
  * large character. It wakes up while someone fills in the form and works
  * once they send it. The page scrolls its own region because `body` is
  * `overflow: hidden`.
  */
-export function AuthLayout({
+export function AuthLayout(props: AuthLayoutProps) {
+  if (IS_DESKTOP) {
+    return <DesktopAuthLayout {...props} />;
+  }
+  return <SiteAuthLayout {...props} />;
+}
+
+function SiteAuthLayout({
   character = "handoff",
   children,
   description,

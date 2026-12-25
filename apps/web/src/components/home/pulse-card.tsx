@@ -13,6 +13,7 @@ import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Progress } from "#/components/ui/progress.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { RELOAD_TO_RETRY } from "#/lib/desktop.ts";
 import type { Pulse } from "#/lib/home.ts";
 import { usePulse } from "#/lib/home.ts";
 
@@ -181,7 +182,7 @@ const PulseBody = () => {
   if (isError) {
     return (
       <CardMessage
-        description="The weekly numbers didn't load. Reload the page to try again."
+        description={`The weekly numbers didn't load. ${RELOAD_TO_RETRY}`}
         icon={AlertCircleIcon}
         title="Couldn't load this week"
         tone="error"

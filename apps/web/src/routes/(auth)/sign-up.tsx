@@ -14,6 +14,7 @@ import {
   sanitizeRedirect,
 } from "#/lib/auth-guard.ts";
 import { MIN_PASSWORD_LENGTH, signUpSchema } from "#/lib/auth-schemas.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { searchParams, textParam } from "#/lib/search-params.ts";
 import { PUBLIC_PAGES, pageHead } from "#/lib/seo.ts";
 
@@ -23,6 +24,19 @@ export const Route = createFileRoute("/(auth)/sign-up")({
   head: () => pageHead(PUBLIC_PAGES.signUp),
   component: SignUpPage,
 });
+
+/**
+ * The desktop app makes its account by itself (apps/desktop/host/src/
+ * local-account.ts); this form is only reached by its URL there.
+ */
+const signUpDescription = (redirectTo: string | undefined): string => {
+  if (IS_DESKTOP) {
+    return "Your account stays on this computer.";
+  }
+  return comesFromInvite(redirectTo)
+    ? "Use the email your invite was sent to. You join the workspace next."
+    : "Hand work to AI coding agents and see what every thread costs.";
+};
 
 function SignUpPage() {
   const search = Route.useSearch();
@@ -63,11 +77,7 @@ function SignUpPage() {
   return (
     <AuthLayout
       character="release"
-      description={
-        comesFromInvite(search.redirect)
-          ? "Use the email your invite was sent to. You join the workspace next."
-          : "Hand work to AI coding agents and see what every thread costs."
-      }
+      description={signUpDescription(search.redirect)}
       footer={
         <>
           Already have an account?{" "}
@@ -80,7 +90,7 @@ function SignUpPage() {
           </Link>
         </>
       }
-      title="Create your account"
+      title={IS_DESKTOP ? "Create an account" : "Create your account"}
     >
       <AuthForm onSubmit={form.handleSubmit}>
         {formError ? <FormAlert>{formError}</FormAlert> : null}

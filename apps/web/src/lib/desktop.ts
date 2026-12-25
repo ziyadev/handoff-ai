@@ -38,3 +38,26 @@ export const DESKTOP_HIDDEN_PATHS: ReadonlySet<string> = new Set([
 export const titleBarProps: Readonly<Record<string, string>> = IS_DESKTOP
   ? { "data-desktop-titlebar": "", "data-tauri-drag-region": "deep" }
   : {};
+
+/**
+ * The desktop app's sign-in (routes/api/desktop/sign-in.ts): signs the window
+ * in to this computer's account, or goes to the password form when it can't.
+ */
+const DESKTOP_SIGN_IN_PATH = "/api/desktop/sign-in";
+
+export const desktopSignInHref = (redirectTo?: string): string =>
+  redirectTo
+    ? `${DESKTOP_SIGN_IN_PATH}?${new URLSearchParams({ redirect: redirectTo }).toString()}`
+    : DESKTOP_SIGN_IN_PATH;
+
+/**
+ * How to retry after something didn't load. The desktop app has no reload:
+ * everything runs on this computer, so reopening Handoff starts it afresh.
+ */
+export const RELOAD_TO_RETRY = IS_DESKTOP
+  ? "Quit and reopen Handoff to try again."
+  : "Reload the page to try again.";
+
+export const CHECK_CONNECTION_AND_RELOAD = IS_DESKTOP
+  ? "Quit and reopen Handoff to try again."
+  : "Check your connection and reload the page.";

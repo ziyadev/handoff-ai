@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ParsedLocation } from "@tanstack/react-router";
 import { redirect } from "@tanstack/react-router";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import {
   defaultPreferences,
   HOME_VIEWS,
@@ -90,4 +91,21 @@ export const redirectIfAuthenticated = async ({
         (await homePathOf(context.queryClient)),
     });
   }
+};
+
+/**
+ * `beforeLoad` of the pages that only work by email (reset a password,
+ * verify an address). The desktop app sends no email, so there they go to
+ * sign-in.
+ */
+export const skipEmailPagesOnDesktop = (): void => {
+  if (IS_DESKTOP) {
+    throw redirect({ href: "/sign-in" });
+  }
+};
+
+/** `redirectIfAuthenticated`, and `skipEmailPagesOnDesktop` for guests. */
+export const emailPageGuard = async (args: AuthGuardArgs): Promise<void> => {
+  await redirectIfAuthenticated(args);
+  skipEmailPagesOnDesktop();
 };

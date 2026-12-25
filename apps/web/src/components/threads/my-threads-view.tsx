@@ -8,6 +8,7 @@ import type { ThreadTableGroup } from "#/components/threads/table/thread-groups.
 import { ThreadTable } from "#/components/threads/table/thread-table.tsx";
 import { ThreadTableSkeleton } from "#/components/threads/table/thread-table-skeleton.tsx";
 import { useThreadListItems } from "#/components/threads-view.tsx";
+import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import { membersQuery } from "#/lib/workspace.ts";
@@ -128,7 +129,7 @@ export const MyThreadsView = () => {
   if (isError) {
     return (
       <EmptyState
-        description="Check your connection and reload the page."
+        description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
         title="Couldn't load threads"
         tone="error"
