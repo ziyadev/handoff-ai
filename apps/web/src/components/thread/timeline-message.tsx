@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
+import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import { CopyButton } from "#/components/thread/copy-button.tsx";
 import { MessageAttachments } from "#/components/thread/message-attachments.tsx";
 import { StreamingText } from "#/components/thread/streaming-text.tsx";
@@ -88,7 +89,7 @@ export const Authored = ({
   /** Optimistic: muted until the real activity replaces it. */
   pending?: boolean;
 }) => {
-  const tag = roleTag(author, byId);
+  const tag = useChatStyle() ? null : roleTag(author, byId);
   return (
     <div
       className={cn(
@@ -178,14 +179,45 @@ interface MessageRowProps {
   threadId?: Id<"threads">;
 }
 
+/** The viewer's own message in a chat: a bubble on the right, like a chat app. */
+export const ChatBubble = ({ item }: { item: MessageActivity }) => (
+  <div
+    className={cn(
+      "group/copy flex flex-col items-end pt-3 pb-1.5 transition-opacity duration-150",
+      item.pending && "opacity-70"
+    )}
+    data-copy-group
+  >
+    <p className="sr-only">
+      You, <time>{item.at}</time>
+    </p>
+    <div className="bg-surface-2 text-foreground max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5">
+      <Markdown className={MESSAGE_TEXT} text={item.body} />
+      {item.pending ? null : <MessageAttachments activityId={item.id} />}
+    </div>
+    <div className="mt-0.5 flex h-6 items-center gap-1 opacity-0 transition-opacity duration-140 group-hover/copy:opacity-100 focus-within:opacity-100">
+      <time className="text-fg-3 text-xs tabular-nums">{item.at}</time>
+      {item.pending ? (
+        <SendingHint />
+      ) : (
+        <CopyButton label="Copy message" text={item.body} />
+      )}
+    </div>
+  </div>
+);
+
 /** One message, or the reply that is about to be one. */
 export const MessageRow = memo(
   ({ byId, continued, item, slot, threadId }: MessageRowProps) => {
+    const chat = useChatStyle();
     const [streaming, setStreaming] = useState(slot !== undefined);
     const onSettled = useCallback(() => setStreaming(false), []);
     const authorId = item?.authorId ?? slot?.agentId ?? "";
     const author = byId.get(authorId);
     const agent = asAgent(author);
+    if (chat && item && item.authorId === chat.viewerId) {
+      return <ChatBubble item={item} />;
+    }
     return (
       <Authored
         aside={

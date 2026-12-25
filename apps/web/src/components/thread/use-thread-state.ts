@@ -501,15 +501,37 @@ export const useDriverInfo = () => {
   );
 };
 
+/** A thread by key (`HND-12`), or by id (a Home chat, which is a thread). */
+export type ThreadRef = string | { id: Id<"threads"> };
+
+export interface ThreadStateOptions {
+  /**
+   * Posts the viewer's message instead of `threads.sendMessage` (a chat sends
+   * through `chats.send`, which wakes its orchestrator). Resolves false after
+   * reporting a failure. The real row is then matched by its text.
+   */
+  post?: (body: string) => Promise<boolean>;
+}
+
 /**
- * Live state of one thread by key (`HND-12`): `loading` until the first
+ * Live state of one thread by key (`HND-12`) or id: `loading` until the first
  * result, `missing` when there's no such thread in this workspace, `failed`
  * when it couldn't be read.
  */
-export const useThreadState = (key: string) => {
+export const useThreadState = (
+  /** Undefined reads nothing yet (a chat before its first message). */
+  ref: ThreadRef | undefined,
+  options: ThreadStateOptions = {}
+) => {
   const now = useNow();
+  let getArgs: { id: Id<"threads"> } | { key: string } | "skip" = "skip";
+  if (typeof ref === "string") {
+    getArgs = { key: ref };
+  } else if (ref) {
+    getArgs = { id: ref.id };
+  }
   const { data: bundle, isError } = useQuery(
-    keepOpen(convexQuery(api.threads.get, { key }))
+    keepOpen(convexQuery(api.threads.get, getArgs))
   );
   const threadId = bundle?.thread._id;
   const {
@@ -661,6 +683,7 @@ export const useThreadState = (key: string) => {
   );
   const latestIds = useRef(knownIds);
   latestIds.current = knownIds;
+  const { post } = options;
   /**
    * Shows the message at once and posts it. Resolves false after toasting a
    * failure (the pending row is gone), so the composer can restore its text.
@@ -682,6 +705,15 @@ export const useThreadState = (key: string) => {
           threadId,
         },
       ]);
+      if (post) {
+        const posted = await post(body);
+        if (!posted) {
+          setPending((current) =>
+            current.filter((item) => item.key !== pendingKey)
+          );
+        }
+        return posted;
+      }
       const activityId = await postMessage(body);
       if (activityId === undefined) {
         setPending((current) =>
@@ -696,7 +728,7 @@ export const useThreadState = (key: string) => {
       );
       return true;
     },
-    [postMessage, threadId]
+    [post, postMessage, threadId]
   );
   const viewerId = mapId(viewerKey ?? "");
   const timelineItems = useMemo(

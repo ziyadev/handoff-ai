@@ -10,7 +10,6 @@ import { HarnessAlert } from "#/components/home/harness-alert.tsx";
 import { LiveThreadsCard } from "#/components/home/live-threads-card.tsx";
 import { MoreActivity } from "#/components/home/more-activity.tsx";
 import { NeedsYouCard } from "#/components/home/needs-you-card.tsx";
-import { useCurrentUser } from "#/lib/auth-user.ts";
 import { useLiveThreads, useNeedsYou } from "#/lib/home-cards.ts";
 import { useSetupStatus } from "#/lib/setup.ts";
 
@@ -23,14 +22,16 @@ interface HomeViewProps {
   role?: string;
 }
 
-/** Home: hand something off, answer what waits for you, see what's running. */
+/**
+ * New task: hand some work off to the agents (a task thread), answer what
+ * waits for you, see what's running. Home itself is the chat with Handoff.
+ */
 export const HomeView = ({
   compose,
   onComposed,
   orchestrator,
   role,
 }: HomeViewProps) => {
-  const [firstName] = useCurrentUser().name.split(" ");
   const [preset, setPreset] = useState<ComposerPreset>();
   const composerRef = useRef<ComposerHandle | null>(null);
   const focusComposer = useCallback(() => composerRef.current?.focus(), []);
@@ -58,7 +59,8 @@ export const HomeView = ({
 
   return (
     <AppPage
-      title={firstName ? `Hi ${firstName}, what's next?` : "What's next?"}
+      subtitle="Describe the work. Handoff plans it and hands it to your agents."
+      title="New task"
     >
       <div className="relative z-10">
         <HarnessAlert needsReconnect={setup?.harness.needsReconnect ?? []} />

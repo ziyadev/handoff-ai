@@ -273,13 +273,21 @@ try {
   await page.waitForLoadState("networkidle");
   await shot("01-signed-in");
 
+  step("Home is a chat with Handoff");
+  await page.goto(`${WEB}/dashboard`);
+  await page
+    .getByRole("heading", { name: "What are we working on?" })
+    .waitFor({ timeout: 30_000 });
+  await page.getByLabel("Message Handoff").waitFor();
+  await shot("01b-home-chat");
+
   step("the Claude Code login on this computer is used");
   await page.goto(`${WEB}/harnesses`);
   await page.waitForLoadState("networkidle");
   await shot("02-agents");
 
   step("add the project folder");
-  await page.goto(`${WEB}/dashboard`);
+  await page.goto(`${WEB}/threads/new`);
   await page.getByRole("button", { name: "Add a folder" }).first().click();
   await page.getByRole("textbox", { name: "Folder" }).fill(project);
   await page.getByRole("button", { name: "Add folder" }).click();
@@ -315,7 +323,7 @@ try {
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
 
   const newThread = async (text: string) => {
-    await page.goto(`${WEB}/dashboard`);
+    await page.goto(`${WEB}/threads/new`);
     await page.getByLabel("What should get done?").fill(text);
     await page.getByRole("button", { name: "Hand off" }).click();
     await page.waitForURL((url) => url.pathname.includes("/threads/"), {

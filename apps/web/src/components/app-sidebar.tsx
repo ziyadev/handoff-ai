@@ -555,7 +555,7 @@ export const AppSidebar = ({
             {IS_DESKTOP ? null : <MoreEntry badges={badges} />}
           </SidebarMenu>
         </SidebarGroup>
-        {IS_DESKTOP ? <SidebarChats /> : null}
+        <SidebarChats />
         {IS_DESKTOP ? <DesktopSections badges={badges} /> : null}
         <RecentThreads />
       </SidebarContent>
