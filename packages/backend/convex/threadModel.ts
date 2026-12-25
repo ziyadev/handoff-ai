@@ -2,6 +2,7 @@ import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { harnessIdValidator } from "./harnessProtocol";
+import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
 import { signalSourceKindValidator } from "./signalModel";
 
@@ -700,6 +701,8 @@ export const messageActivityValidator = v.object({
   type: v.literal("message"),
   authorId: v.string(),
   body: v.string(),
+  /** Files an agent's message presents (presentedFileModel.ts; desktop). */
+  attachments: presentedFilesField,
 });
 export const delegationActivityValidator = v.object({
   ...activityBase,
@@ -718,6 +721,8 @@ export const updateActivityValidator = v.object({
   facts: v.optional(v.array(factValidator)),
   summary: v.string(),
   sessionId: v.optional(v.id("sessions")),
+  /** Files the turn's final reply presents (presentedFileModel.ts; desktop). */
+  attachments: presentedFilesField,
 });
 /**
  * What an approval authorizes, so a yes for one action can't unlock another:
@@ -885,6 +890,8 @@ export const reportActivityValidator = v.object({
   type: v.literal("report"),
   authorId: v.string(),
   cost: v.number(),
+  /** Files the turn's final reply presents (presentedFileModel.ts; desktop). */
+  attachments: presentedFilesField,
   findings: v.array(findingValidator),
   summary: v.string(),
   toId: v.string(),
@@ -1283,6 +1290,8 @@ export const sessionItemValidator = v.union(
     type: v.literal("message"),
     authorId: v.string(),
     text: v.string(),
+    /** Files the agent's final reply presents (presentedFileModel.ts; desktop). */
+    attachments: presentedFilesField,
   }),
   v.object({
     ...sessionItemBase,

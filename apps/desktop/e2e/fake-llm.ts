@@ -85,6 +85,11 @@ export const PICKER_FALLBACK_REPLY =
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
 export const DIRECT_FOLDER_ASK = "Work on the folder called";
 export const DIRECT_DONE_REPLY = "Done: HELLO.md is in your folder.";
+/**
+ * In the direct folder's task: the stub agent (stub-claude.mjs) also makes a
+ * PNG, an MP4 and a Markdown file and links them in its final reply.
+ */
+export const PRESENT_FILES_MARK = "PRESENT-FILES";
 export const DIRECT_NOT_FOUND_REPLY = "find_folder didn't find the folder.";
 
 /** How chatTitles.ts's TITLE_SYSTEM_PROMPT starts. */
@@ -374,7 +379,7 @@ const directFolderScript = (
     return toolCall("delegate", {
       role: options.role,
       summary: "Add HELLO.md to the folder",
-      task: options.task,
+      task: `${options.task} ${PRESENT_FILES_MARK}: show me what you made.`,
       repository: `local/${name}`,
     });
   }

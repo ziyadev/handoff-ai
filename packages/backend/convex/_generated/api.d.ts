@@ -150,6 +150,8 @@ import type * as permissions from "../permissions.js";
 import type * as prFeedback from "../prFeedback.js";
 import type * as preferenceFields from "../preferenceFields.js";
 import type * as preferences from "../preferences.js";
+import type * as presentedFileModel from "../presentedFileModel.js";
+import type * as presentedFiles from "../presentedFiles.js";
 import type * as profile from "../profile.js";
 import type * as ratelimits from "../ratelimits.js";
 import type * as repoPrep from "../repoPrep.js";
@@ -386,6 +388,8 @@ declare const fullApi: ApiFromModules<{
   prFeedback: typeof prFeedback;
   preferenceFields: typeof preferenceFields;
   preferences: typeof preferences;
+  presentedFileModel: typeof presentedFileModel;
+  presentedFiles: typeof presentedFiles;
   profile: typeof profile;
   ratelimits: typeof ratelimits;
   repoPrep: typeof repoPrep;

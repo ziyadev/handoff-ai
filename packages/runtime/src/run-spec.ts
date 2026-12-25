@@ -14,6 +14,7 @@ import {
 import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import { parseMcpServers } from "./mcp.ts";
+import type { PresentedFile } from "./presented-files.ts";
 import { redact } from "./redact.ts";
 import type { Parsed } from "./repo-prep-spec.ts";
 import {
@@ -227,6 +228,11 @@ export interface TurnCommit {
 export interface RunResult {
   /** Cumulative diff vs the base branch (`base...HEAD`). */
   additions?: number;
+  /**
+   * Files the final text links or mentions that exist on this computer
+   * (local runtime only, presented-files.ts); absent = none.
+   */
+  attachments?: PresentedFile[];
   branch?: string;
   /** HEAD of the work branch; only set when this turn added commits. */
   commitSha?: string;

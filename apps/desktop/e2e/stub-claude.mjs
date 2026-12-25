@@ -5,6 +5,9 @@
 // directory (the agent's clone of the repository), calls the Handoff MCP
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
+// A prompt that says PRESENT-FILES (fake-llm.ts PRESENT_FILES_MARK) also gets
+// a PNG, an MP4 and a Markdown file, linked in the final reply by absolute
+// path the way agents present their work (Handoff shows them in the thread).
 // For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
 // that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
 
@@ -41,6 +44,30 @@ const listSkills = () => {
       : [];
   });
 };
+/** Same as fake-llm.ts PRESENT_FILES_MARK. */
+const PRESENT_FILES_MARK = "PRESENT-FILES";
+/** A 1x1 PNG. */
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+/** A 16x16, 0.2 s H.264 MP4 (ffmpeg lavfi color source, faststart). */
+const MP4_BASE64 =
+  "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMVbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAMgAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAj90cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAMgAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAADIAAAAAAABAAAAAAG3bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAACABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABYm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAASJzdGJsAAAAvnN0c2QAAAAAAAAAAQAAAK5hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANGF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAAAwAEAAADACg8SJZYAQAGaOvjyyLA/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAG+QAABvkAAAABhzdHRzAAAAAAAAAAEAAAABAAAIAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEAAAAUc3RzegAAAAAAAALKAAAAAQAAABRzdGNvAAAAAAAAAAEAAANFAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAAtJtZGF0AAACrQYF//+p3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTUgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD00MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAVZYiEAD///uZ1+BTY8h6SxAYgqcOB";
+
+/**
+ * Writes the presented files in `dir` and answers the reply that links
+ * them: a markdown file:// link, a bare path and a markdown path link.
+ */
+const presentFiles = (dir) => {
+  const png = join(dir, "preview.png");
+  const mp4 = join(dir, "clip.mp4");
+  const md = join(dir, "notes.md");
+  writeFileSync(png, Buffer.from(PNG_BASE64, "base64"));
+  writeFileSync(mp4, Buffer.from(MP4_BASE64, "base64"));
+  writeFileSync(md, "# Notes\n\nWhat the e2e agent made.\n");
+  const url = `file://${png.startsWith("/") ? "" : "/"}${png.replaceAll("\\", "/")}`;
+  return ` Here they are: [preview](${encodeURI(url)}), ${mp4} and [notes](${md}).`;
+};
+
 const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
 const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
 
@@ -172,11 +199,15 @@ const main = async () => {
     join(process.cwd(), fileName),
     `# Hello from Handoff\n\nWritten by the e2e stub agent.\nPrompt length: ${prompt.length}\n`
   );
+  const presented = prompt.includes(PRESENT_FILES_MARK)
+    ? presentFiles(process.cwd())
+    : "";
+  note(`presented: ${presented}`);
   emit({
     type: "assistant",
     message: {
       role: "assistant",
-      content: [{ type: "text", text: `Created ${fileName}.` }],
+      content: [{ type: "text", text: `Created ${fileName}.${presented}` }],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -202,7 +233,7 @@ const main = async () => {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: `Created ${fileName}.`,
+    result: `Created ${fileName}.${presented}`,
     num_turns: 1,
     duration_ms: 10,
     total_cost_usd: 0,

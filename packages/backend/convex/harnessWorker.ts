@@ -16,6 +16,8 @@ import {
   parseTokenConnect,
   parseWorkerError,
 } from "./harnessProtocol";
+import type { PresentedFile } from "./presentedFileModel";
+import { parsePresentedFiles } from "./presentedFileModel";
 import type { WorkerPermissionMode } from "./threadModel";
 import type { WorkerMcpServer } from "./workerMcp";
 
@@ -897,6 +899,30 @@ export const openLocalFolderRequest = async (
     throw malformed();
   }
   return localRefusal(json) ?? { ok: true };
+};
+
+/** How long statting the files a message links may take. */
+const RESOLVE_FILES_TIMEOUT_MS = 15_000;
+
+/**
+ * The files `text` presents that exist on the computer and may be shown
+ * (`POST /files/resolve`, desktop runtime). `roots` are the workspace's
+ * registered folders, which the runtime keeps as its allowlist.
+ */
+export const resolvePresentedFilesRequest = async (input: {
+  roots: string[];
+  text: string;
+}): Promise<PresentedFile[]> => {
+  const json = await callWorker(
+    "POST",
+    "/files/resolve",
+    input,
+    RESOLVE_FILES_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return parsePresentedFiles(json.attachments) ?? [];
 };
 
 /** Checks a folder on the computer (and optionally `git init`s it). */

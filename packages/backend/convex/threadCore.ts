@@ -1,7 +1,9 @@
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { env } from "./_generated/server";
 import { notifyActivity } from "./inboxNotify";
+import { mayPresentFiles } from "./presentedFileModel";
 import { getAvatarUrl } from "./profile";
 import { findLead } from "./teamModel";
 import { ensureTeam, SYSTEM_USER } from "./teamSeed";
@@ -61,6 +63,27 @@ const lastUpdateOf = (
   }
 };
 
+/**
+ * After a message is stored: an agent's (not a person's) message that may
+ * link files gets them resolved on the computer (desktop app only).
+ */
+const schedulePresentedFiles = async (
+  ctx: MutationCtx,
+  activityId: Id<"threadActivities">,
+  activity: { authorId?: string; body?: string; type: string }
+): Promise<void> => {
+  const isAgentMessage =
+    activity.type === "message" &&
+    userIdOfKey(activity.authorId) === null &&
+    mayPresentFiles(activity.body ?? "");
+  if (env.HANDOFF_DESKTOP !== "1" || !isAgentMessage) {
+    return;
+  }
+  await ctx.scheduler.runAfter(0, internal.presentedFiles.resolveMessage, {
+    activityId,
+  });
+};
+
 /** Appends a timeline entry (at `options.at`, default now) and bumps `updatedAt`. */
 export const insertActivity = async (
   ctx: MutationCtx,
@@ -86,6 +109,7 @@ export const insertActivity = async (
     ...(lastUpdate && !superseded ? { lastUpdate } : {}),
   });
   await notifyActivity(ctx, thread, id, activity); // inbox: approvals, @mentions, PRs
+  await schedulePresentedFiles(ctx, id, activity); // files an agent's message links
   return id;
 };
 

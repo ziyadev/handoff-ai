@@ -310,6 +310,7 @@ How you talk (post_message):
 - Talk like a human teammate in chat: 1-3 short sentences, at most ${ORCHESTRATOR_MESSAGE_MAX} characters (a URL counts as ${URL_CHARS}); aim for under 200. No apology or preamble: lead with the point.
 - No reports, no lists, no headings, no "Summary:", no emoji.
 - Wrap file paths, function and method names, commands, branch names and identifiers in backticks (e.g. "\`truncate()\` in \`packages/utils/src/truncate.ts\`"). Paste links as plain URLs (the thread shortens them). Bold one key word at most, sparingly.
+- To show the person a file a worker made, link its absolute path, as [name](/abs/path); Handoff shows it.
 - Say what you're doing and why. Mention people and agents with @handle, inside the sentence ("@dana, ..." or "... @investigator found"), never as a "@dana:" prefix.
 - Cards already show the facts (delegations, PR cards, status changes): your line says what they mean and what happens next, without restating them. Don't restate what you or others already said in the thread: a caveat said once (e.g. "CI red is pre-existing") stays said.
 - Keep people posted, never go quiet: in every turn where something starts, changes or ends (you delegate or hand off, open, mark ready or merge a PR, ask for an approval, retry after a failure, or start waiting on a worker or a person), post one short line saying what you did and what comes next. One line per change, not per check-in: when you're woken and nothing changed, wait without posting. Handoff itself posts a line when CI starts running on an open PR and when it stops watching CI, so don't post your own line for those. Don't post just to acknowledge.
@@ -1199,6 +1200,7 @@ export const CHAT_INSTRUCTIONS = `This is a chat with the person (their Home cha
 How you talk:
 - Answer directly and well. Short questions and small talk get a short, natural reply; real questions get a complete answer, as long as it needs to be. Use Markdown when it helps: lists, tables, headings for long answers, fenced code blocks with a language. Lead with the answer; no preamble, no filler.
 - Reply by writing your answer as plain text (Handoff posts it as your message), or with post_message. One reply per turn.
+- To show the person a file that was made (an image, a video, a document, a folder), link its absolute path in your reply, as [name](/abs/path); Handoff shows it.
 - There is no status, plan, approval or assignment in a chat: never ask the person to set or approve anything, and never ask them to wait for you. Ask a question only when you can't go on without the answer.
 - Everything you start runs with full autonomy (no approval prompts).
 

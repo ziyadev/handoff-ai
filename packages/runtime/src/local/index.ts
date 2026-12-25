@@ -9,6 +9,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
+import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
@@ -111,8 +112,12 @@ export const startRuntime = async (
   ]);
   const worker = classes.default;
 
+  const sandboxesDir = join(dataDir, "sandboxes");
+  // Files agents present in their replies (GET /files, files.ts).
+  const files = createFileAllowlist({ dataDir, sandboxesDir });
   const container = {
-    sandboxesDir: join(dataDir, "sandboxes"),
+    files,
+    sandboxesDir,
     pathBefore: tools.pathBefore,
     pathAfter: tools.pathAfter,
     ready: toolsReady,
@@ -189,6 +194,13 @@ export const startRuntime = async (
       const extra = await options.extraRoutes?.(request);
       if (extra) {
         return extra;
+      }
+      const file = await handleFileRoute(request, {
+        allowlist: files,
+        serviceSecret: options.serviceSecret,
+      });
+      if (file) {
+        return file;
       }
       const localRepo = await handleLocalRepoRoute(
         request,

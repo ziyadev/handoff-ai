@@ -11,7 +11,9 @@
  * and without a path (no folder dialog here) asks for the path instead of
  * hanging. Then "work on the folder called notes-folder" (a plain folder on
  * the Desktop, no git): the orchestrator finds it by name, adds it and
- * delegates, and the agent's file lands directly in that folder. In the Home
+ * delegates, and the agent's file lands directly in that folder; the PNG,
+ * MP4 and Markdown file its reply links are stored on the message and
+ * served by the runtime's GET /files (presented-files.ts). In the Home
  * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
  * chat-notes" starts a task linked in the chat (the folder found and added
  * by create_task), the agent writes the file and the task reports back into
@@ -80,6 +82,7 @@ import {
   makePlainFolder,
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
+import { expectPresentedFiles } from "./presented-files.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -629,6 +632,12 @@ try {
   if (readFileSync(join(directFolder, "todo.txt"), "utf8") !== "buy milk\n") {
     throw new Error("the plain folder's own file changed");
   }
+  // Its reply linked the PNG, MP4 and Markdown it made: stored and served.
+  await expectPresentedFiles({
+    adminKey: adminKeyOf(dataDir),
+    dataDir,
+    folder: directFolder,
+  });
 
   /** The task links on the Tasks page (chats never show there). */
   const taskLinks = async () => {

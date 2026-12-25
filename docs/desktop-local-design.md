@@ -74,6 +74,32 @@ Credentials live in `<dataDir>/llm/auth.json` (0600).
 Convex uses it when `LLM_GATEWAY_URL` (`http://127.0.0.1:14337/llm/v1`) is set;
 `OPENROUTER_API_KEY` stays as the fallback for server deployments.
 
+### Presented files (`packages/runtime/src/local/files.ts`)
+
+Agents and orchestrators present what they made by linking it in a normal
+reply (`[clip](file:///abs/clip.mp4)`, `[plan](/abs/plan.md)` or a bare
+absolute path; the agent and orchestrator prompts say so). The runtime finds
+those paths (`src/presented-files.ts`), stats them and reports the ones that
+exist with the turn result (`result.attachments`); an orchestrator message is
+resolved after it is stored (`POST /files/resolve`, `presentedFiles.ts`). The
+stored message (`threadActivities` message / update / report, the session's
+final `message` item) carries `attachments: { path, name, kind, size, mime }[]`.
+
+- `GET /files?path=<abs>&sig=<sig>`: the bytes, with `Content-Type`, `Range`
+  (206) and HEAD. `GET /files/list?path=&sig=`: a folder's entries, each with
+  its own `sig`. `sig` = base64url(HMAC-SHA256(SERVICE_SECRET,
+  `handoff-file:<path>`)), minted for signed-in members by the
+  `presentedFiles.urls` query; or `token` = base64url(HMAC-SHA256(SERVICE_SECRET,
+  `handoff-files`)) from the `presentedFiles.token` query, good for any
+  allowed path; the `SERVICE_SECRET` bearer works too. CORS answers the
+  loopback origins and exposes `Content-Range` / `Accept-Ranges`.
+- Only paths inside `<dataDir>/sandboxes` (agent workspaces and scratch
+  folders) and the registered folders are served, after realpath (no symlink
+  escapes), never credential folders. The roots are kept in
+  `<dataDir>/file-roots.json`, which the shell's `open_path` /
+  `reveal_path` commands (src-tauri/src/files.rs, `{ path }`; the web calls
+  them from apps/web/src/lib/local-files.ts) check too.
+
 ## Convex env set by the host on every launch
 
 `SITE_URL`, `BETTER_AUTH_SECRET`, `INTEGRATIONS_ENC_KEY`, `SERVICE_SECRET`,

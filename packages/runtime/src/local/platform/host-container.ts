@@ -8,6 +8,9 @@
  */
 import { mkdirSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import type { PresentedFile } from "../../presented-files.ts";
+import type { FileAllowlist } from "../files.ts";
+import { presentFiles } from "../files.ts";
 import type { ToolsStatus } from "../tools.ts";
 import { isManagedCli, MANAGED_CLIS } from "../tools.ts";
 import { applyEnvPrefix, parseEnvPrefix } from "./command-line.ts";
@@ -35,6 +38,8 @@ const PATH_PATTERN =
 const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
 
 export interface HostContainerOptions {
+  /** Where files a reply presents may come from (local/files.ts). */
+  files?: FileAllowlist;
   /** Directories appended to PATH (fallback shims). */
   pathAfter: string[];
   /** Directories prepended to PATH (managed CLIs and shims). */
@@ -78,6 +83,29 @@ export class HostContainer {
    */
   mountWorkFolder(hostFolder: string | undefined): void {
     this.#workFolder = hostFolder;
+    if (hostFolder) {
+      // A registered folder the agent works in: what it makes there may be shown.
+      this.#options.files?.addRoot(hostFolder);
+    }
+  }
+
+  /**
+   * The files a reply links or mentions that exist in this sandbox, the
+   * mounted folder or another allowed root (presented-files.ts). Container
+   * paths (`/home/agent/work/x`) are read as their host paths.
+   */
+  presentFiles(text: string): PresentedFile[] {
+    const { files } = this.#options;
+    if (!files) {
+      return [];
+    }
+    return presentFiles(files, text, {
+      extraRoots: [
+        this.#options.root,
+        ...(this.#workFolder ? [this.#workFolder] : []),
+      ],
+      mapPath: (path) => this.hostPath(path),
+    });
   }
 
   /** Host path of a container path (e.g. `/home/agent/work`). */
