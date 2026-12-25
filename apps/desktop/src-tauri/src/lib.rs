@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::webview::{NewWindowFeatures, NewWindowResponse};
+use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -167,7 +167,9 @@ fn call_page(app: &AppHandle, function: &str, args: &[serde_json::Value]) {
         .map(|value| value.to_string())
         .collect::<Vec<_>>()
         .join(",");
-    let _ = window.eval(format!("window.handoff && window.handoff.{function}({args})"));
+    let _ = window.eval(format!(
+        "window.handoff && window.handoff.{function}({args})"
+    ));
 }
 
 fn show_error(app: &AppHandle, message: &str) {
@@ -186,7 +188,11 @@ fn show_error(app: &AppHandle, message: &str) {
         }
         return;
     }
-    call_page(app, "showError", &[serde_json::json!(message), serde_json::json!(lines)]);
+    call_page(
+        app,
+        "showError",
+        &[serde_json::json!(message), serde_json::json!(lines)],
+    );
 }
 
 fn handle_stdout(app: &AppHandle, line: &str) {
@@ -198,10 +204,11 @@ fn handle_stdout(app: &AppHandle, line: &str) {
         host.ready.store(true, Ordering::SeqCst);
         *host.app_url.lock().unwrap() = Some(url.clone());
         tray::set_status(app, "Handoff is running");
+        // The quick window is built once this page (the desktop sign-in)
+        // has loaded: see `on_main_page_loaded`.
         if let Some(window) = main_window(app) {
-            let _ = window.navigate(url.clone());
+            let _ = window.navigate(url);
         }
-        quick::preload(app, &url);
     } else if let Some(text) = line.strip_prefix(STATUS_PREFIX) {
         host.remember(text);
         *host.status.lock().unwrap() = Some(text.to_owned());
@@ -215,7 +222,10 @@ fn handle_stdout(app: &AppHandle, line: &str) {
 }
 
 fn spawn_host(app: &AppHandle) -> Result<(), String> {
-    let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
     let resources = app
         .path()
         .resource_dir()
@@ -346,6 +356,27 @@ fn focus_main(app: &AppHandle) {
     }
 }
 
+/// The web app's pages, not the loading page nor the desktop sign-in route
+/// (which only redirects).
+fn is_web_app_page(url: &Url, base: &Url) -> bool {
+    url.origin() == base.origin() && !url.path().starts_with("/api/")
+}
+
+/// The main window finished loading a page of the web app: past the desktop
+/// sign-in, or a sign-in / sign-out (each is a full page load). The quick
+/// window follows it, so it has the same session.
+fn on_main_page_loaded(app: &AppHandle, url: &Url) {
+    let Some(base) = app_url(app) else {
+        return;
+    };
+    if is_web_app_page(url, &base) {
+        // Off the event loop: building a webview from an event handler
+        // deadlocks on Windows.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { quick::on_main_loaded(&app, &base) });
+    }
+}
+
 fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let start = dev_url().map_or_else(
         || WebviewUrl::App("index.html".into()),
@@ -361,8 +392,8 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Launched at login: start in the tray.
         .visible(!tray::started_in_background())
         // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
-        // Ctrl+F find, Ctrl+U source). The web app handles zoom itself and
-        // keeps the level (apps/web/src/lib/desktop-shell.ts).
+        // Ctrl+F find, Ctrl+U source), no zoom keys: the web app sets one fixed
+        // zoom level (apps/web/src/lib/desktop-shell.ts).
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false);
     // macOS: the app draws the title bar. The traffic lights float over the
@@ -371,7 +402,10 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+        .traffic_light_position(tauri::LogicalPosition::new(
+            TRAFFIC_LIGHTS.0,
+            TRAFFIC_LIGHTS.1,
+        ));
     // Windows and Linux: no native title bar either. The web app's top bar
     // (and the loading page's strip) is the drag region, with its own
     // minimize / maximize / close buttons. The shadow keeps the Windows 11
@@ -387,6 +421,11 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             false
         })
         .on_new_window(new_window_handler(app.clone()))
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                on_main_page_loaded(window.app_handle(), payload.url());
+            }
+        })
         .build()?;
     *app.state::<Host>().loading_url.lock().unwrap() = window.url().ok();
     // The close button hides to the tray; the host and the agents keep
@@ -446,7 +485,8 @@ pub fn run() {
             updater::download_update,
             updater::restart_to_update,
             quick::quick_prompt_hide,
-            quick::quick_prompt_dispatch
+            quick::quick_prompt_dispatch,
+            quick::quick_prompt_ready
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -462,9 +502,8 @@ pub fn run() {
                     show_error(&handle, &error);
                 }
                 updater::start(&handle);
-            } else if let Some(url) = dev_url() {
+            } else {
                 tray::set_status(&handle, "Handoff is running");
-                quick::preload(&handle, &url);
             }
             Ok(())
         })

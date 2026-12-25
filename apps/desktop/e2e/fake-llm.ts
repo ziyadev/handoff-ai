@@ -13,6 +13,8 @@
  *   there, wait for the worker, then say it's done.
  * In a Home chat (create_task offered) it is the chat assistant:
  * - "hi": a plain-text reply, no task;
+ * - "list the steps": a Markdown reply (a list, bold), streamed slowly in
+ *   pieces, so the test can watch it stream and land;
  * - "add a HELLO.md to the folder called <chatFolderName>": create_task
  *   with that folder (found and added by the backend), then a plain-text
  *   reply. The task it starts (its brief carries CHAT_TASK_MARK) delegates,
@@ -125,13 +127,35 @@ export const CHAT_TASK_REPLY =
   "On it: I started a task that adds HELLO.md to that folder.";
 export const CHAT_TASK_DONE = "HELLO.md is in your folder.";
 
+export const CHAT_LIST_ASK = "list the steps";
+/** Streamed a few words at a time (CHAT_LIST_PIECE_MS apart). */
+export const CHAT_LIST_REPLY =
+  "Here are the steps:\n\n- **Open** the folder you want to work in\n- Describe the change in a sentence or two\n- Review what Handoff did and **merge** it\n\nThat is all it takes.";
+const CHAT_LIST_PIECE_WORDS = 3;
+const CHAT_LIST_PIECE_MS = 120;
+const AFTER_SPACE = /(?<=\s)/u;
+
 /** A step of the script: a tool call, or a plain-text answer (ends a chat turn). */
-type Step = ToolCall | { text: string };
+type Step = ToolCall | { slow?: boolean; text: string };
+
+/** What the person wrote last (this turn's ask). */
+const lastAsk = (messages: ChatMessage[]): string => {
+  const last = messages.findLast((message) => message.role === "user");
+  return typeof last?.content === "string"
+    ? last.content
+    : JSON.stringify(last?.content ?? "");
+};
 
 /** The Home chat: answer "hi" in text; start the folder task with create_task. */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
+  const ask = lastAsk(request.messages);
+  // The turn's input can carry earlier chat messages too: the folder ask wins.
+  const listAsked = ask.includes(CHAT_LIST_ASK) && !ask.includes(CHAT_TASK_ASK);
+  if (listAsked && turn.length === 0) {
+    return { slow: true, text: CHAT_LIST_REPLY };
+  }
   if (!asked.includes(CHAT_TASK_ASK)) {
     return { text: CHAT_HI_REPLY };
   }
@@ -345,6 +369,58 @@ const textStream = (request: ChatRequest, text: string): Response => {
   });
 };
 
+const sleep = (ms: number) =>
+  new Promise((done) => {
+    setTimeout(done, ms);
+  });
+
+/** `text` streamed a few words at a time, like a real model writes. */
+const slowTextStream = (request: ChatRequest, text: string): Response => {
+  const base = {
+    id: `chatcmpl-e2e-${callCounter}`,
+    object: "chat.completion.chunk",
+    created: Math.floor(Date.now() / 1000),
+    model: request.model,
+  };
+  const words = text.split(AFTER_SPACE);
+  const pieces: string[] = [];
+  for (let at = 0; at < words.length; at += CHAT_LIST_PIECE_WORDS) {
+    pieces.push(words.slice(at, at + CHAT_LIST_PIECE_WORDS).join(""));
+  }
+  const encoder = new TextEncoder();
+  const data = (chunk: unknown) =>
+    encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
+  const body = new ReadableStream({
+    start: async (controller) => {
+      controller.enqueue(
+        data({
+          ...base,
+          choices: [{ index: 0, delta: { role: "assistant", content: "" } }],
+        })
+      );
+      for (const piece of pieces) {
+        // biome-ignore lint/performance/noAwaitInLoops: paced on purpose
+        await sleep(CHAT_LIST_PIECE_MS);
+        controller.enqueue(
+          data({ ...base, choices: [{ index: 0, delta: { content: piece } }] })
+        );
+      }
+      controller.enqueue(
+        data({
+          ...base,
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage,
+        })
+      );
+      controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
+
 const jsonResponse = (request: ChatRequest, call: ToolCall): Response =>
   Response.json({
     id: `chatcmpl-e2e-${callCounter}`,
@@ -432,6 +508,9 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
       const call = nextCall(request, options);
       if ("text" in call) {
         calls.push("text");
+        if (call.slow && request.stream) {
+          return slowTextStream(request, call.text);
+        }
         return request.stream
           ? textStream(request, call.text)
           : textJson(request, call.text);

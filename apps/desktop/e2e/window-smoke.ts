@@ -8,22 +8,26 @@
  * - the web app can call the update commands (capabilities/app-updates.json),
  *   the webview zoom and the title-bar maximize (desktop-window.json), and is
  *   refused the loading page's host commands,
- * - `<html data-desktop>` is set and the default zoom is applied,
- * - the hidden quick prompt window is built on `/quick` and shows the prompt,
+ * - `<html data-desktop>` is set and the fixed zoom (110%) is applied,
+ * - the quick prompt (Alt+Space, the same path as a tray double click) opens
+ *   from a cold start on `/quick`, signed in, with the palette's input and no
+ *   sign-in page, and Esc hides it again,
  * - closing the main window (its own close button) hides it to the tray
  *   instead of quitting,
  * - the shell logged no IPC permission or window-state errors.
  *
  * A wrong capability leaves every user on the loading page, so this runs in
  * CI (.github/workflows/desktop-e2e.yml). Needs a display (xvfb-run),
- * `tauri-driver` and `WebKitWebDriver` (apt: webkit2gtk-driver), and the app
+ * `tauri-driver`, `WebKitWebDriver` (apt: webkit2gtk-driver), `xdotool` (the
+ * global shortcut is a real key press) and `import` (ImageMagick, optional:
+ * a screenshot of the quick prompt), and the app
  * built with `bun run build:resources` and `bunx tauri build --debug
  * --no-bundle` in apps/desktop.
  *
  * Run: xvfb-run -a bun apps/desktop/e2e/window-smoke.ts
  * Env: E2E_APP (the app binary), E2E_OUT (logs), TAURI_DRIVER (its path).
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -52,12 +56,17 @@ const POLL_MS = 500;
 const ZOOM_STORAGE_KEY = "handoff:desktop-zoom";
 const ZOOM_TOLERANCE = 0.03;
 const TEST_ZOOM = 1.5;
-const DEFAULT_ZOOM_PATTERN = /const DEFAULT_ZOOM = (?<zoom>[\d.]+);/u;
+const DEFAULT_ZOOM_PATTERN = /const DESKTOP_ZOOM = (?<zoom>[\d.]+);/u;
+/** The quick prompt window's title (src-tauri/src/quick.rs). */
+const QUICK_TITLE = "Handoff quick prompt";
+const QUICK_TIMEOUT_MS = 30_000;
+/** Text of a sign-in page: never in the quick prompt. */
+const SIGN_IN_TEXT = /sign in/iu;
 /** Shell output that means a capability or the window-state plugin broke. */
 const BAD_LOG_PATTERN =
   /not allowed|denied|permission|window[-_]state|panicked/iu;
 
-/** The default zoom the web app applies (apps/web/src/lib/desktop-shell.ts). */
+/** The fixed zoom the web app applies (apps/web/src/lib/desktop-shell.ts). */
 const expectedDefaultZoom = (): number => {
   const source = readFileSync(
     join(DESKTOP, "..", "web", "src", "lib", "desktop-shell.ts"),
@@ -65,7 +74,7 @@ const expectedDefaultZoom = (): number => {
   );
   const match = DEFAULT_ZOOM_PATTERN.exec(source);
   if (!match?.groups?.zoom) {
-    throw new Error("DEFAULT_ZOOM not found in desktop-shell.ts");
+    throw new Error("DESKTOP_ZOOM not found in desktop-shell.ts");
   }
   return Number(match.groups.zoom);
 };
@@ -214,6 +223,25 @@ const expectZoom = async (expected: number, what: string) => {
   step(`${what}: zoom ${zoom.toFixed(2)}`);
 };
 
+/** Runs an X11 tool (xdotool, import) on the test's display. */
+const x11 = (command: string, args: string[]): string => {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  if (result.error) {
+    fail(`${command}: ${result.error.message}`);
+  }
+  return result.stdout ?? "";
+};
+
+/** Whether the quick prompt window is mapped (shown) on the display. */
+const quickVisible = (): boolean =>
+  x11("xdotool", ["search", "--onlyvisible", "--name", QUICK_TITLE]).trim()
+    .length > 0;
+
+/** Alt+Space: the global shortcut, which opens it like a tray double click. */
+const pressShortcut = () => {
+  x11("xdotool", ["key", "alt+space"]);
+};
+
 /** The loading page shows a host error: stop waiting and say why. */
 const failOnHostError = async () => {
   const state = await run(
@@ -223,6 +251,72 @@ const failOnHostError = async () => {
   if (error) {
     throw new FatalError(`the host failed: ${error}`);
   }
+};
+
+/**
+ * The quick prompt (src-tauri/src/quick.rs), opened by its shortcut as early
+ * as possible: it shows only once its page is ready and signed in. Leaves the
+ * session on the quick window.
+ */
+const checkQuickPrompt = async (mainHandle: string) => {
+  pressShortcut();
+  await waitFor("the quick prompt to show", QUICK_TIMEOUT_MS, () => {
+    if (quickVisible()) {
+      return Promise.resolve(true);
+    }
+    // Asked before the page was ready: it may have brought the main window
+    // up instead. Ask again until it shows.
+    pressShortcut();
+    return Promise.resolve(undefined);
+  });
+  const quickHandle = await waitFor(
+    "the quick prompt window",
+    QUICK_TIMEOUT_MS,
+    async () => {
+      const handles = (await webdriver(
+        "GET",
+        `/session/${session}/window/handles`
+      )) as string[];
+      return handles.find((handle) => handle !== mainHandle);
+    }
+  );
+  await webdriver("POST", `/session/${session}/window`, {
+    handle: quickHandle,
+  });
+  const quickUrl = await currentUrl();
+  if (!quickUrl.startsWith(`${APP_ORIGIN}/quick`)) {
+    fail(`the quick window is on ${quickUrl}, not /quick`);
+  }
+  const quickPage = (
+    await run(`return {
+      prompt: document.querySelector('[data-quick-prompt]') !== null,
+      input: document.querySelector('[data-quick-prompt] input') !== null,
+      text: document.body.innerText,
+    };`)
+  ).value as { prompt: boolean; input: boolean; text: string } | undefined;
+  if (!(quickPage?.prompt && quickPage.input)) {
+    fail(
+      `the quick prompt shows no palette input: ${JSON.stringify(quickPage)}`
+    );
+  }
+  if (SIGN_IN_TEXT.test(quickPage?.text ?? "")) {
+    fail(`the quick prompt shows a sign-in page: ${quickPage?.text}`);
+  }
+  step(`quick prompt shown on ${quickUrl}, palette input, signed in`);
+  // Still shown a moment later: no blur closed it.
+  await sleep(1500);
+  if (!quickVisible()) {
+    fail("the quick prompt hid itself right after showing");
+  }
+  if (spawnSync("import", ["-version"]).status === 0) {
+    x11("import", ["-window", "root", join(OUT, "quick-prompt.png")]);
+    step(`screenshot: ${join(OUT, "quick-prompt.png")}`);
+  }
+  x11("xdotool", ["key", "Escape"]);
+  await waitFor("Esc to hide the quick prompt", 10_000, () =>
+    Promise.resolve(quickVisible() ? undefined : true)
+  );
+  step("Esc hides the quick prompt");
 };
 
 const main = async () => {
@@ -263,6 +357,14 @@ const main = async () => {
   });
   step(`web app: ${appUrl}`);
 
+  // The quick prompt from a cold start: asked for as soon as the web app is
+  // up, before or while the main window signs in.
+  const mainHandle = String(
+    await webdriver("GET", `/session/${session}/window`)
+  );
+  await checkQuickPrompt(mainHandle);
+  await webdriver("POST", `/session/${session}/window`, { handle: mainHandle });
+
   const desktop = await waitFor("<html data-desktop>", 60_000, async () => {
     const reply = await run(
       "return document.readyState === 'complete' ? document.documentElement.dataset.desktop ?? null : null;"
@@ -294,14 +396,14 @@ const main = async () => {
   }
   step(`host_state from the web app refused: ${refused.error}`);
 
-  // Zoom (desktop-window.json): the default level, then a change.
+  // Zoom (desktop-window.json): the fixed level, then a change.
   const saved = await run("return localStorage.getItem(args[0]);", [
     ZOOM_STORAGE_KEY,
   ]);
   if (saved.value !== null) {
-    fail(`fresh profile has a saved zoom: ${String(saved.value)}`);
+    fail(`a zoom level is saved: ${String(saved.value)}`);
   }
-  await expectZoom(expectedDefaultZoom(), "default (nothing saved)");
+  await expectZoom(expectedDefaultZoom(), "fixed level");
   const zoomed = await invoke("plugin:webview|set_webview_zoom", {
     value: TEST_ZOOM,
   });
@@ -322,37 +424,6 @@ const main = async () => {
     );
   }
   step("internal_toggle_maximize allowed");
-
-  // The quick prompt window (src-tauri/src/quick.rs), preloaded hidden.
-  const mainHandle = String(
-    await webdriver("GET", `/session/${session}/window`)
-  );
-  const quickHandle = await waitFor(
-    "the quick prompt window",
-    60_000,
-    async () => {
-      const handles = (await webdriver(
-        "GET",
-        `/session/${session}/window/handles`
-      )) as string[];
-      return handles.find((handle) => handle !== mainHandle);
-    }
-  );
-  await webdriver("POST", `/session/${session}/window`, {
-    handle: quickHandle,
-  });
-  const quickUrl = await currentUrl();
-  if (!quickUrl.startsWith(`${APP_ORIGIN}/quick`)) {
-    fail(`the quick window is on ${quickUrl}, not /quick`);
-  }
-  await waitFor("the quick prompt", 60_000, async () => {
-    const shown = await run(
-      "return document.querySelector('[data-quick-prompt]') !== null || null;"
-    );
-    return shown.value ? true : undefined;
-  });
-  step(`quick prompt window on ${quickUrl}`);
-  await webdriver("POST", `/session/${session}/window`, { handle: mainHandle });
 
   // The caption close button (plugin:window|close) hides to the tray.
   const closed = await invoke("plugin:window|close");

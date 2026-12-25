@@ -201,6 +201,24 @@ export const commonPrefixLength = (a: string, b: string): number => {
   return index;
 };
 
+/**
+ * Where the reveal stands once the text it reveals changed to `target`,
+ * `shared` being the start both have in common. A rewrite mid-stream goes on
+ * from the shared start; the finished message (`ended`) takes over as it is,
+ * so a reply is never wiped and written out again as it lands.
+ */
+export const revealAfterChange = (
+  revealed: number,
+  shared: number,
+  target: string,
+  ended: boolean
+): number => {
+  if (revealed <= shared) {
+    return revealed;
+  }
+  return ended ? target.length : shared;
+};
+
 // ---- Words --------------------------------------------------------------------
 
 const WORDS = /\S+\s*|\s+/gu;

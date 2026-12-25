@@ -1,19 +1,16 @@
 /**
  * What makes the desktop build (apps/desktop) behave like an app rather than
  * a web page in a window: no browser context menu, reload, print or
- * back-to-the-loading-page, links and images that don't drag, and an app zoom
- * level (Ctrl/Cmd +, -, 0) kept between launches. The look lives in
- * `desktop.css`, scoped to `html[data-desktop]`. Only used when `IS_DESKTOP`.
+ * back-to-the-loading-page, links and images that don't drag, and one fixed
+ * zoom level (no Ctrl/Cmd +, -, 0, Ctrl + wheel or pinch zoom). The look
+ * lives in `desktop.css`, scoped to `html[data-desktop]`. Only used when
+ * `IS_DESKTOP`.
  */
 
-/** localStorage key of the zoom level (the origin is the same every launch). */
+/** Where earlier versions kept a zoom level of the user's; cleared on launch. */
 const ZOOM_STORAGE_KEY = "handoff:desktop-zoom";
-/** Chrome's zoom steps. */
-const ZOOM_STEPS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
-/** The desktop app opens zoomed in (125%): big, easy-to-read UI. Ctrl+0 comes back here. */
-const DEFAULT_ZOOM = 1.25;
-/** Pixels of Ctrl + wheel (or pinch) per zoom step. */
-const WHEEL_STEP_PX = 100;
+/** The desktop app's one zoom level (110%): big, easy-to-read UI. */
+export const DESKTOP_ZOOM = 1.1;
 /** Mouse buttons 4 and 5 (back, forward). */
 const BACK_BUTTON = 3;
 const FORWARD_BUTTON = 4;
@@ -37,19 +34,12 @@ const BLOCKED_KEYS = new Set([
 
 type Platform = "mac" | "windows" | "linux";
 
-interface TauriInternals {
-  invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
-}
-
-const tauri = (): TauriInternals | undefined =>
-  (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
-    .__TAURI_INTERNALS__;
-
 /**
  * Runs before first paint: marks `<html data-desktop="mac|windows|linux">`
- * and puts the saved zoom level back.
+ * and sets the fixed zoom level, also over a level an earlier version saved
+ * (the webview keeps it), whose key it clears.
  */
-export const desktopInitScript = `(function(){try{var u=navigator.userAgent;var r=document.documentElement;r.dataset.desktop=/Mac/.test(u)?"mac":/Windows/.test(u)?"windows":"linux";var z=parseFloat(localStorage.getItem("${ZOOM_STORAGE_KEY}")||"");if(!(z>0)){z=${DEFAULT_ZOOM};}var t=window.__TAURI_INTERNALS__;if(z!==1&&t){t.invoke("${SET_ZOOM_COMMAND}",{value:z}).catch(function(){});}}catch(e){}})();`;
+export const desktopInitScript = `(function(){try{var u=navigator.userAgent;var r=document.documentElement;r.dataset.desktop=/Mac/.test(u)?"mac":/Windows/.test(u)?"windows":"linux";try{localStorage.removeItem("${ZOOM_STORAGE_KEY}");}catch(e){}var t=window.__TAURI_INTERNALS__;if(t){t.invoke("${SET_ZOOM_COMMAND}",{value:${DESKTOP_ZOOM}}).catch(function(){});}}catch(e){}})();`;
 
 const platform = (): Platform => {
   const value = document.documentElement.dataset.desktop;
@@ -57,38 +47,6 @@ const platform = (): Platform => {
     return value;
   }
   return "linux";
-};
-
-const readZoom = (): number => {
-  try {
-    const value = Number.parseFloat(
-      localStorage.getItem(ZOOM_STORAGE_KEY) ?? ""
-    );
-    return value > 0 ? value : DEFAULT_ZOOM;
-  } catch {
-    return DEFAULT_ZOOM;
-  }
-};
-
-const applyZoom = async (value: number): Promise<void> => {
-  try {
-    localStorage.setItem(ZOOM_STORAGE_KEY, String(value));
-  } catch {
-    // Private storage off: the level still applies for this launch.
-  }
-  await tauri()
-    ?.invoke(SET_ZOOM_COMMAND, { value })
-    .catch(() => undefined);
-};
-
-/** The next zoom step in `direction` (1 in, -1 out) from `current`. */
-export const nextZoom = (current: number, direction: 1 | -1): number => {
-  if (direction > 0) {
-    return ZOOM_STEPS.find((step) => step > current + 0.001) ?? current;
-  }
-  return (
-    [...ZOOM_STEPS].reverse().find((step) => step < current - 0.001) ?? current
-  );
 };
 
 const isTextTarget = (target: EventTarget | null): boolean =>
@@ -111,35 +69,8 @@ const goBack = () => {
   }
 };
 
-const zoomBy = (direction: 1 | -1) =>
-  applyZoom(nextZoom(readZoom(), direction));
-
-const zoomKey = (key: string): 1 | -1 | 0 | null => {
-  if (key === "=" || key === "+") {
-    return 1;
-  }
-  if (key === "-" || key === "_") {
-    return -1;
-  }
-  if (key === "0") {
-    return 0;
-  }
-  return null;
-};
-
-const handleZoomKey = (event: KeyboardEvent): boolean => {
-  const zoom = zoomKey(event.key);
-  if (zoom === null) {
-    return false;
-  }
-  event.preventDefault();
-  if (zoom === 0) {
-    applyZoom(DEFAULT_ZOOM);
-  } else {
-    zoomBy(zoom);
-  }
-  return true;
-};
+/** Ctrl/Cmd with +, - or 0 would zoom the webview: the level is fixed. */
+const ZOOM_KEYS = new Set(["=", "+", "-", "_", "0"]);
 
 const onKeyDown = (event: KeyboardEvent) => {
   if (BLOCKED_KEYS.has(event.key)) {
@@ -161,27 +92,24 @@ const onKeyDown = (event: KeyboardEvent) => {
   if (!mod) {
     return;
   }
-  if (handleZoomKey(event)) {
-    return;
-  }
-  if (BLOCKED_MOD_KEYS.has(event.key.toLowerCase())) {
+  if (
+    ZOOM_KEYS.has(event.key) ||
+    BLOCKED_MOD_KEYS.has(event.key.toLowerCase())
+  ) {
     event.preventDefault();
   }
 };
 
-let wheelDelta = 0;
+/** Ctrl + wheel and trackpad pinch would zoom the webview: the level is fixed. */
 const onWheel = (event: WheelEvent) => {
-  if (!event.ctrlKey) {
-    return;
+  if (event.ctrlKey) {
+    event.preventDefault();
   }
-  // Ctrl + wheel and trackpad pinch: the app's zoom, in whole steps.
+};
+
+/** Safari-style pinch (macOS WebKit): no zoom either. */
+const onGesture = (event: Event) => {
   event.preventDefault();
-  wheelDelta += event.deltaY;
-  if (Math.abs(wheelDelta) < WHEEL_STEP_PX) {
-    return;
-  }
-  zoomBy(wheelDelta < 0 ? 1 : -1);
-  wheelDelta = 0;
 };
 
 const onContextMenu = (event: MouseEvent) => {
@@ -250,6 +178,8 @@ export const installDesktopShell = (): (() => void) => {
   const capture = { capture: true, signal };
   window.addEventListener("keydown", onKeyDown, capture);
   window.addEventListener("wheel", onWheel, { ...capture, passive: false });
+  window.addEventListener("gesturestart", onGesture, capture);
+  window.addEventListener("gesturechange", onGesture, capture);
   window.addEventListener("contextmenu", onContextMenu, capture);
   window.addEventListener("dragstart", onDragStart, capture);
   window.addEventListener("click", onClick, capture);
