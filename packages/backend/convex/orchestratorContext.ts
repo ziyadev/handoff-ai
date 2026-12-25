@@ -16,6 +16,7 @@ import { loadMemoryContext } from "./orchestratorMemory";
 import type {
   ContextAgent,
   ContextAssignee,
+  ContextChatTask,
   ContextPerson,
   ContextRepository,
   ContextRole,
@@ -200,6 +201,47 @@ const toContextRole = (role: Doc<"agentRoles">): ContextRole => ({
   permission: role.permission,
   approvals: role.approvals,
 });
+
+/**
+ * A Home chat's roster entry made after the chat started (most likely by one
+ * of its tasks): marked so the lead doesn't present it as pre-existing.
+ */
+const newInChatOf = (
+  thread: Doc<"threads">,
+  row: { _creationTime: number }
+): { newInChat?: true } =>
+  thread.kind === "chat" && row._creationTime > thread._creationTime
+    ? { newInChat: true }
+    : {};
+
+/** Tasks listed in a chat's turn state. */
+const CHAT_TASKS_MAX = 10;
+
+/**
+ * A chat's tasks (create_task), newest first, for its lead; nothing for a
+ * task thread or a specialist's turn.
+ */
+const chatTasksOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  lead: boolean
+): Promise<{ chatTasks?: ContextChatTask[] }> => {
+  if (!lead || thread.kind !== "chat") {
+    return {};
+  }
+  const tasks = await ctx.db
+    .query("threads")
+    .withIndex("by_parentChatId", (q) => q.eq("parentChatId", thread._id))
+    .order("desc")
+    .take(CHAT_TASKS_MAX);
+  return {
+    chatTasks: tasks.map((task) => ({
+      ref: threadKey(task.number),
+      title: task.title,
+      status: task.status,
+    })),
+  };
+};
 
 const RUN_ERROR_MAX = 120;
 
@@ -683,7 +725,10 @@ export const load = internalQuery({
         ? specialistContext(thread, self, { lead, spentUsd, handoff })
         : undefined,
       suggestedRole: selfAgent ? undefined : await suggestedRoleOf(ctx, thread),
-      roles: roles.map(toContextRole),
+      roles: roles.map((role) => ({
+        ...toContextRole(role),
+        ...newInChatOf(thread, role),
+      })),
       repositories: repositories.map(
         (repo): ContextRepository => ({
           fullName: repo.fullName,
@@ -707,6 +752,7 @@ export const load = internalQuery({
         charter: row.charter,
         scope: row.scope,
         paused: row.status === "paused",
+        ...newInChatOf(thread, row),
         roles: active
           .filter((role) => role.orchestratorId === row._id)
           .map((role) => ({ slug: role.slug, permission: role.permission })),
@@ -720,6 +766,7 @@ export const load = internalQuery({
       timeline: await loadTimelineTail(ctx, threadId),
       originalAsk,
       memory,
+      ...(await chatTasksOf(ctx, thread, selfAgent === null)),
       todos: selfAgent
         ? undefined
         : (await listTodoRows(ctx, threadId)).map((row) => ({
