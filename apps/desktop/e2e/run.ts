@@ -356,17 +356,16 @@ try {
 
   // A fill before the page hydrates is lost (slow Windows runners): fill until
   // the Hand off button turns on.
-  const fillTask = async (text: string) => {
-    const box = page.getByLabel("What should get done?");
-    const send = page.getByRole("button", { name: "Hand off" });
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await box.fill(text);
-      if (await send.isEnabled()) {
-        return;
-      }
-      await page.waitForTimeout(1000);
+  const fillTask = async (text: string, attemptsLeft = 10): Promise<void> => {
+    await page.getByLabel("What should get done?").fill(text);
+    if (await page.getByRole("button", { name: "Hand off" }).isEnabled()) {
+      return;
     }
-    throw new Error("the Hand off button never turned on");
+    if (attemptsLeft <= 1) {
+      throw new Error("the Hand off button never turned on");
+    }
+    await page.waitForTimeout(1000);
+    await fillTask(text, attemptsLeft - 1);
   };
 
   step("hand off a task");
