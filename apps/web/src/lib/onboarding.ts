@@ -20,7 +20,10 @@ export const ONBOARDING_HARNESSES = [
 ] as const;
 export type OnboardingHarnessId = (typeof ONBOARDING_HARNESSES)[number];
 
-/** What each agent is called here, and the terminal command that signs it in. */
+/**
+ * What each agent is called here, and the terminal command that signs it in
+ * (none: it installs and signs in right here, google-cli-sign-in.tsx).
+ */
 export const HARNESS_CHOICES: Readonly<
   Record<
     OnboardingHarnessId,
@@ -36,7 +39,7 @@ export const HARNESS_CHOICES: Readonly<
   antigravity: {
     label: "Antigravity",
     vendor: "Google",
-    signIn: ["agy login"],
+    signIn: [],
   },
   "github-copilot": {
     label: "GitHub Copilot",

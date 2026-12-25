@@ -20,10 +20,12 @@ import {
   detectCodex,
   detectCopilot,
   detectGemini,
+  installerCommand,
   parseCodexAuth,
   saveCodexTokens,
 } from "../src/local/host-logins.ts";
 import { startRuntime } from "../src/local/index.ts";
+import { readStoredApiKey } from "../src/local/llm-credentials.ts";
 
 const ACCESS = "sk-ant-oat01-host-access-token-AbCdEfGhIjKlMnOpQrStUv";
 const REFRESH = "sk-ant-ort01-host-refresh-token-AbCdEfGhIjKlMnOpQrStUv";
@@ -522,6 +524,119 @@ describe("Google logins", () => {
       appInstalled: false,
       method: "google",
     });
+  });
+
+  test("Antigravity: Install runs the installer named by HANDOFF_AGY_INSTALLER", async () => {
+    const home = tempHome();
+    const installer = join(home, "stub-install.sh");
+    // Google's install.sh puts agy in ~/.local/bin; this one does the same.
+    writeFileSync(
+      installer,
+      'echo "Downloading agy..."\nmkdir -p "$HOME/.local/bin"\nprintf "#!/bin/sh\\n" > "$HOME/.local/bin/agy"\nchmod +x "$HOME/.local/bin/agy"\necho "Installed"\n'
+    );
+    const logins = createHostLogins({
+      home,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        HANDOFF_AGY_INSTALLER: installer,
+      },
+      platform: "linux",
+      run: () => Promise.resolve({ code: 1, stdout: "" }),
+    });
+    expect((await logins.googleCli.state?.("antigravity"))?.installed).toBe(
+      false
+    );
+    const install = logins.googleCli.install?.("antigravity");
+    await install?.finished;
+    expect(install?.view()).toMatchObject({ status: "done" });
+    expect(existsSync(join(home, ".local", "bin", "agy"))).toBe(true);
+    expect(await logins.googleCli.state?.("antigravity")).toMatchObject({
+      installed: true,
+      signedIn: false,
+    });
+    expect(() => logins.googleCli.install?.("gemini-cli")).toThrow();
+  });
+
+  test("Gemini CLI: an API key saved in Settings wins, and goes to its runs", async () => {
+    const home = tempHome();
+    writeJson(join(home, ".gemini", "oauth_creds.json"), OAUTH);
+    const logins = createHostLogins({
+      home,
+      env: { PATH: "" },
+      platform: "linux",
+      run: noCommands,
+      storedApiKey: (providerId) =>
+        providerId === "google-gemini-cli" ? "AIza-saved" : undefined,
+    });
+    expect(await logins.googleCli.state?.("gemini-cli")).toEqual({
+      installed: false,
+      signedIn: true,
+      keySaved: true,
+      method: "api_key",
+    });
+    expect(await logins.runCredential("gemini-cli")).toEqual({
+      token: "",
+      env: { GEMINI_API_KEY: "AIza-saved" },
+      files: [],
+    });
+  });
+
+  test("Gemini CLI for the orchestrator: the saved key, selected over its own settings", async () => {
+    const home = tempHome();
+    const bin = join(home, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(
+      join(bin, "gemini"),
+      '#!/bin/sh\necho "key=$GEMINI_API_KEY"\ncat "$GEMINI_CLI_SYSTEM_SETTINGS_PATH"\n'
+    );
+    chmodSync(join(bin, "gemini"), 0o755);
+    writeJson(join(home, ".gemini", "settings.json"), {
+      security: { auth: { selectedType: "oauth-personal" } },
+    });
+    const logins = createHostLogins({
+      home,
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+      platform: "linux",
+      run: noCommands,
+      storedApiKey: () => "AIza-saved",
+    });
+    const result = await logins.googleCli.run("gemini", [], { stdin: "" });
+    expect(result.stdout).toBe(
+      'key=AIza-saved\n{"security":{"auth":{"selectedType":"gemini-api-key"}}}'
+    );
+  });
+
+  test("the installer runs in PowerShell on Windows, bash elsewhere", () => {
+    expect(installerCommand("win32", "C:\\t\\install.ps1", undefined)).toEqual({
+      program: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "C:\\t\\install.ps1",
+      ],
+    });
+    expect(installerCommand("darwin", "/t/install.sh", "/bin/bash")).toEqual({
+      program: "/bin/bash",
+      args: ["/t/install.sh"],
+    });
+    expect(installerCommand("linux", "/t/install.sh", undefined).program).toBe(
+      "/bin/sh"
+    );
+  });
+
+  test("a saved API key is read from the gateway's auth.json", () => {
+    const home = tempHome();
+    const file = join(home, "auth.json");
+    expect(readStoredApiKey(file, "google-gemini-cli")).toBeUndefined();
+    writeJson(file, {
+      "google-gemini-cli": { type: "api_key", key: "AIza-saved" },
+      anthropic: { type: "oauth", access: "x", refresh: "y", expires: 1 },
+    });
+    expect(readStoredApiKey(file, "google-gemini-cli")).toBe("AIza-saved");
+    expect(readStoredApiKey(file, "anthropic")).toBeUndefined();
   });
 
   test("Gemini CLI: state says how it is signed in; sign-out drops the OAuth file", async () => {

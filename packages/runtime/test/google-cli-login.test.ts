@@ -8,6 +8,7 @@ import {
   geminiAcpOutcome,
   lastMessage,
   signInUrl,
+  startCliInstall,
   startCliLogin,
 } from "../src/local/google-cli-login.ts";
 
@@ -221,6 +222,92 @@ lines.on("line", (line) => {
     expect(login.view()).toMatchObject({
       status: "error",
       message: "Sign-in cancelled",
+    });
+  });
+});
+
+describe("running a CLI's installer", () => {
+  const installWith = (dir: string, body: string, download?: () => never) => {
+    const target = join(dir, "bin", "agy");
+    const script = join(dir, "install.mjs");
+    writeFileSync(script, body);
+    return {
+      target,
+      install: startCliInstall({
+        script: download ?? (() => Promise.resolve(script)),
+        command: (path) => ({
+          program: process.execPath,
+          args: [path, target],
+        }),
+        cwd: dir,
+        env: { ...(process.env as Record<string, string>) },
+        installed: () => existsSync(target),
+        timeoutMs: 10_000,
+      }),
+    };
+  };
+
+  test("its progress while it runs, done once the CLI is there", async () => {
+    const dir = tempDir();
+    const { install } = installWith(
+      dir,
+      `import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+const target = process.argv[2];
+console.log("Downloading agy 1.6.4 for linux_amd64...");
+await new Promise((resolve) => setTimeout(resolve, 300));
+mkdirSync(dirname(target), { recursive: true });
+writeFileSync(target, "#!/bin/sh");
+console.log("Installed agy to " + target);
+`
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(install.view()).toMatchObject({
+      status: "pending",
+      progress: "Downloading agy 1.6.4 for linux_amd64...",
+    });
+    await install.finished;
+    expect(install.view()).toEqual({
+      status: "done",
+      needsCode: false,
+      message: "Installed",
+    });
+  });
+
+  test("a failing installer: its last line is the error", async () => {
+    const dir = tempDir();
+    const { install } = installWith(
+      dir,
+      `console.error("Error: checksum mismatch for agy.tar.gz");
+process.exit(1);
+`
+    );
+    await install.finished;
+    expect(install.view()).toMatchObject({
+      status: "error",
+      message: "Error: checksum mismatch for agy.tar.gz",
+    });
+  });
+
+  test("an installer that ends without the CLI is an error", async () => {
+    const dir = tempDir();
+    const { install } = installWith(dir, "console.log('done');\n");
+    await install.finished;
+    expect(install.view().message).toBe(
+      "The installer finished, but the CLI isn't where it said."
+    );
+  });
+
+  test("a download that fails says so", async () => {
+    const dir = tempDir();
+    const { install } = installWith(dir, "", () => {
+      throw new Error("https://antigravity.google/cli/install.sh answered 503");
+    });
+    await install.finished;
+    expect(install.view()).toMatchObject({
+      status: "error",
+      message:
+        "Couldn't download the installer: https://antigravity.google/cli/install.sh answered 503",
     });
   });
 });

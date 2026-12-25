@@ -45,6 +45,59 @@ export const installAgyStub = (dir: string, signedIn: boolean): void => {
 export const agyInstallerDir = (home: string): string =>
   join(home, ".local", "bin");
 
+/**
+ * A stand-in for Google's Antigravity CLI installer (no network), run by
+ * Settings > Install through HANDOFF_AGY_INSTALLER: it prints progress, fails
+ * the first time (the install guide fallback shows), then puts the signed-out
+ * `agy` stand-in where the real installer does.
+ */
+const writeAgyInstaller = (out: string, home: string): string => {
+  const staging = join(out, "agy-release");
+  installAgyStub(staging, false);
+  const dest = agyInstallerDir(home);
+  const failedOnce = join(out, "agy-installer-failed-once");
+  if (IS_WINDOWS) {
+    const script = join(out, "install-agy.ps1");
+    writeFileSync(
+      script,
+      [
+        'Write-Output "Downloading the Antigravity CLI (e2e)..."',
+        `if (-not (Test-Path '${failedOnce}')) {`,
+        "  Start-Sleep -Seconds 6",
+        `  New-Item -ItemType File -Path '${failedOnce}' | Out-Null`,
+        `  [Console]::Error.WriteLine("Error: couldn't reach the download server (e2e)")`,
+        "  exit 1",
+        "}",
+        `New-Item -ItemType Directory -Force -Path '${dest}' | Out-Null`,
+        `Copy-Item -Path '${staging}\\*' -Destination '${dest}' -Force`,
+        `Write-Output "Installed agy to ${dest}"`,
+        "",
+      ].join("\r\n")
+    );
+    return script;
+  }
+  const script = join(out, "install-agy.sh");
+  writeFileSync(
+    script,
+    [
+      "#!/bin/sh",
+      'echo "Downloading the Antigravity CLI (e2e)..."',
+      `if [ ! -f '${failedOnce}' ]; then`,
+      "  sleep 6",
+      `  touch '${failedOnce}'`,
+      `  echo "Error: couldn't reach the download server (e2e)" >&2`,
+      "  exit 1",
+      "fi",
+      `mkdir -p '${dest}'`,
+      `cp '${staging}/agy' '${dest}/agy'`,
+      `echo "Installed agy to ${dest}"`,
+      "",
+    ].join("\n")
+  );
+  chmodSync(script, 0o755);
+  return script;
+};
+
 /** Gemini CLI's Google login (`gemini` sign-in) in the fake home. */
 const writeGeminiLogin = (home: string): void => {
   mkdirSync(join(home, ".gemini"), { recursive: true });
@@ -193,15 +246,17 @@ export const makeFakeComputer = (
         chmodSync(join(bin, name), 0o755);
       }
     }
-    // `agy` isn't installed at first: the e2e installs it on PATH, then
-    // signs it in from Settings (google.ts).
+    // `agy` isn't installed at first: Settings > Install runs the stand-in
+    // installer (writeAgyInstaller), then signs it in (google.ts).
     installGoogleStub(bin, "gemini");
   }
+  const agyInstaller = writeAgyInstaller(out, home);
   const hostEnvironment = (): Record<string, string | undefined> => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       HOME: home,
       USERPROFILE: home,
+      HANDOFF_AGY_INSTALLER: agyInstaller,
       // No desktop session: the folder dialog can't open (and can't hang).
       // No one clicks a dialog here (Windows and macOS always have one).
       HANDOFF_FOLDER_DIALOG: "off",

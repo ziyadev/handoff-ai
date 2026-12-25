@@ -50,6 +50,7 @@ import type { CliLogin } from "./google-cli-login.ts";
 import {
   GEMINI_ACP_LOGIN,
   geminiAcpOutcome,
+  startCliInstall,
   startCliLogin,
 } from "./google-cli-login.ts";
 import { antigravityCliDirs, hasAntigravityApp } from "./google-cli-paths.ts";
@@ -112,6 +113,8 @@ export interface HostLoginOptions {
   platform?: NodeJS.Platform;
   /** Runs a host command (tests replace it). */
   run?: RunHostCommand;
+  /** An API key saved in Settings > AI subscription, per gateway provider. */
+  storedApiKey?: (providerId: string) => string | undefined;
 }
 
 export interface ClaudeHostLogin {
@@ -135,9 +138,14 @@ export interface GeminiHostLogin {
   account?: Account;
   env: Record<string, string>;
   files: { content: string; path: string }[];
-  /** Google sign-in (`oauth_creds.json`) or a key from the environment. */
+  /** Google sign-in (`oauth_creds.json`) or an API key / Vertex AI. */
   method: "google" | "api_key";
+  /** The key was saved in Settings (Handoff's own store). */
+  saved?: boolean;
 }
+
+/** The gateway provider Gemini CLI's saved API key is stored under. */
+export const GEMINI_KEY_PROVIDER = "google-gemini-cli";
 
 type Json = Record<string, unknown>;
 
@@ -218,6 +226,7 @@ interface Context {
   pathBefore: string[];
   platform: NodeJS.Platform;
   run: RunHostCommand;
+  storedApiKey: (providerId: string) => string | undefined;
 }
 
 const contextOf = (options: HostLoginOptions): Context => ({
@@ -227,6 +236,7 @@ const contextOf = (options: HostLoginOptions): Context => ({
   pathBefore: options.pathBefore ?? [],
   platform: options.platform ?? process.platform,
   run: options.run ?? runHostCommand,
+  storedApiKey: options.storedApiKey ?? (() => undefined),
 });
 
 /**
@@ -623,8 +633,20 @@ const geminiSelectedAuth = (ctx: Context): string | undefined => {
   return isRecord(auth) ? asString(auth.selectedType) : undefined;
 };
 
-/** The login Gemini CLI can run on, if there is one. */
+/**
+ * The login Gemini CLI can run on, if there is one: a key saved in Settings
+ * first (the user picked it in Handoff), then the CLI's own setup.
+ */
 const geminiLogin = (ctx: Context): GeminiHostLogin | undefined => {
+  const savedKey = ctx.storedApiKey(GEMINI_KEY_PROVIDER)?.trim();
+  if (savedKey) {
+    return {
+      env: { GEMINI_API_KEY: savedKey },
+      files: [],
+      method: "api_key",
+      saved: true,
+    };
+  }
   const selected = geminiSelectedAuth(ctx);
   const apiKey = ctx.env.GEMINI_API_KEY?.trim();
   const vertex = ctx.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
@@ -728,6 +750,7 @@ const googleCliState = async (
   return {
     installed,
     signedIn: Boolean(login),
+    ...(login?.saved ? { keySaved: true } : {}),
     ...(login ? { method: login.method } : {}),
     ...(email ? { account: email } : {}),
   };
@@ -815,6 +838,97 @@ const googleCliLogout = async (
       `${JSON.stringify({ ...accounts, active: null, old: [...old, active] }, null, 2)}\n`
     );
   }
+};
+
+/**
+ * Gemini CLI on an API key in the user's real home: the key, and system
+ * settings that select it over a Google sign-in picked in its own settings.
+ */
+const geminiKeyEnv =
+  (ctx: Context) =>
+  (cwd: string): Record<string, string> => {
+    const login = geminiLogin(ctx);
+    if (login?.method !== "api_key") {
+      return {};
+    }
+    const path = join(cwd, "gemini-system-settings.json");
+    const selectedType = login.env.GEMINI_API_KEY
+      ? "gemini-api-key"
+      : "vertex-ai";
+    writeFileSync(
+      path,
+      JSON.stringify({ security: { auth: { selectedType } } }),
+      { mode: 0o600 }
+    );
+    return { ...login.env, GEMINI_CLI_SYSTEM_SETTINGS_PATH: path };
+  };
+
+/** Google's official Antigravity CLI installers. */
+export const AGY_INSTALLERS = {
+  windows: "https://antigravity.google/cli/install.ps1",
+  unix: "https://antigravity.google/cli/install.sh",
+} as const;
+
+const INSTALLER_TIMEOUT_MS = 60_000;
+
+/** How the installer script runs (PowerShell on Windows, bash elsewhere). */
+export const installerCommand = (
+  platform: NodeJS.Platform,
+  path: string,
+  bash: string | undefined
+): { args: string[]; program: string } =>
+  platform === "win32"
+    ? {
+        program: "powershell.exe",
+        args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
+      }
+    : // install.sh is a bash script (pipefail, [[ ]]); sh if there's no bash.
+      { program: bash ?? "/bin/sh", args: [path] };
+
+/**
+ * Runs Google's official Antigravity CLI installer (Settings > Install):
+ * it puts `agy` in ~/.local/bin or %LOCALAPPDATA%\agy\bin, where Handoff
+ * looks for it. `HANDOFF_AGY_INSTALLER` names a local script to run instead
+ * (tests; no network).
+ */
+const googleCliInstall = (ctx: Context, cli: GoogleCliId): CliLogin => {
+  if (cli !== "antigravity") {
+    throw new Error(
+      "Handoff installs Gemini CLI by itself; install it yourself if that failed."
+    );
+  }
+  const cwd = mkdtempSync(join(tmpdir(), "handoff-install-"));
+  const env = userEnv(ctx);
+  const override = ctx.env.HANDOFF_AGY_INSTALLER;
+  const windows = ctx.platform === "win32";
+  const script = async (): Promise<string> => {
+    if (override) {
+      return override;
+    }
+    const url = windows ? AGY_INSTALLERS.windows : AGY_INSTALLERS.unix;
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(INSTALLER_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`${url} answered ${response.status}`);
+    }
+    const path = join(cwd, windows ? "install.ps1" : "install.sh");
+    writeFileSync(path, await response.text(), { mode: 0o700 });
+    return path;
+  };
+  const install = startCliInstall({
+    script,
+    command: (path) =>
+      installerCommand(ctx.platform, path, findCli(ctx, "bash")),
+    cwd,
+    env,
+    platform: ctx.platform,
+    installed: () => Boolean(findCli(ctx, "agy")),
+  });
+  install.finished
+    .finally(() => rmSync(cwd, { recursive: true, force: true }))
+    .catch(() => undefined);
+  return install;
 };
 
 // ---- Provider -----------------------------------------------------------------------
@@ -933,11 +1047,16 @@ const runUserCli = (
   ctx: Context,
   program: string,
   args: string[],
-  options: { signal?: AbortSignal; stdin: string }
+  options: {
+    /** Extra variables for this run, given its temporary folder. */
+    extraEnv?: (cwd: string) => Record<string, string>;
+    signal?: AbortSignal;
+    stdin: string;
+  }
 ): Promise<CliResult> =>
   new Promise((resolve) => {
-    const env = userEnv(ctx);
     const cwd = mkdtempSync(join(tmpdir(), "handoff-llm-"));
+    const env = { ...userEnv(ctx), ...options.extraEnv?.(cwd) };
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -1165,10 +1284,14 @@ export const createHostLogins = (
 
   const googleCli: GoogleCliRunner = {
     run: (program, args, runOptions) =>
-      runUserCli(ctx, program, args, runOptions),
+      runUserCli(ctx, program, args, {
+        ...runOptions,
+        ...(program === "gemini" ? { extraEnv: geminiKeyEnv(ctx) } : {}),
+      }),
     signedIn: async (cli) => (await status(cli)).connected,
     state: (cli) => googleCliState(ctx, cache, cli),
     login: (cli) => googleCliLogin(ctx, cache, cli),
+    install: (cli) => googleCliInstall(ctx, cli),
     logout: (cli) => googleCliLogout(ctx, cache, cli),
   };
   return {

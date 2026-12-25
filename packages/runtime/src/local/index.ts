@@ -12,6 +12,7 @@ import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
+import { readStoredApiKey } from "./llm-credentials.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { registerCloudflareShim } from "./plugin.ts";
 import type { ToolsStatus } from "./tools.ts";
@@ -141,6 +142,9 @@ export const startRuntime = async (
   const hostLogins = options.hostLogins !== false;
   const hostLoginProvider = hostLogins
     ? createHostLogins({
+        // Gemini CLI's API key saved in Settings > AI subscription.
+        storedApiKey: (providerId) =>
+          readStoredApiKey(join(dataDir, "llm", "auth.json"), providerId),
         ...options.hostLoginOptions,
         pathBefore: tools.pathBefore,
         pathAfter: tools.pathAfter,

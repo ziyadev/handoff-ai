@@ -162,6 +162,10 @@ const cliValidator = v.object({
   /** Antigravity: its desktop app is installed (it shares its sign-in). */
   appInstalled: v.optional(v.boolean()),
   account: v.optional(v.string()),
+  /** Handoff can run the CLI's official installer (Antigravity). */
+  canInstall: v.optional(v.boolean()),
+  /** Gemini CLI runs on an API key saved in Settings. */
+  keySaved: v.optional(v.boolean()),
 });
 
 const statusValidator = v.object({
@@ -192,6 +196,10 @@ const loginValidator = v.object({
   /** The flow waits for a pasted code / redirect URL. */
   needsCode: v.boolean(),
   promptMessage: v.optional(v.string()),
+  /** `install`: the CLI's installer runs instead of a sign-in. */
+  task: v.optional(v.literal("install")),
+  /** While it runs: the installer's last line. */
+  progress: v.optional(v.string()),
 });
 
 type LoginView = typeof loginValidator.type;
@@ -218,12 +226,16 @@ const toLoginView = (json: unknown): LoginView => {
     "userCode",
     "instructions",
     "promptMessage",
+    "progress",
   ] as const;
   for (const field of fields) {
     const value = text(body[field]);
     if (value) {
       view[field] = value;
     }
+  }
+  if (body.task === "install") {
+    view.task = "install";
   }
   return view;
 };
@@ -239,6 +251,8 @@ const toCliView = (value: unknown): typeof cliValidator.type | undefined => {
       ? { appInstalled: value.appInstalled }
       : {}),
     ...(account ? { account } : {}),
+    ...(value.canInstall === true ? { canInstall: true } : {}),
+    ...(value.keySaved === true ? { keySaved: true } : {}),
   };
 };
 
@@ -363,6 +377,22 @@ export const login = action({
         "/login",
         key ? { provider, apiKey: key } : { provider }
       )
+    );
+  },
+});
+
+/**
+ * Desktop: runs a Google CLI's official installer on this computer (the
+ * Antigravity CLI from antigravity.google). Poll `loginStatus` with the
+ * returned `loginId` until it is done.
+ */
+export const installCli = action({
+  args: { provider: v.literal("google-antigravity") },
+  returns: loginValidator,
+  handler: async (ctx, { provider }) => {
+    await requireManager(ctx);
+    return toLoginView(
+      await callAuth("POST", "/login", { provider, install: true })
     );
   },
 });

@@ -25,6 +25,8 @@ export interface CliLoginView {
   message?: string;
   /** The CLI waits for an authorization code pasted from the browser. */
   needsCode: boolean;
+  /** While it runs: the last line it printed (an install's progress). */
+  progress?: string;
   status: CliLoginStatus;
   /** Google's sign-in page, when the CLI printed it. */
   url?: string;
@@ -50,8 +52,8 @@ export interface CliLoginSpec {
   /** Reads one stdout line (the ACP responses). */
   onLine?: (line: string) => LineOutcome;
   platform?: NodeJS.Platform;
-  /** How often `signedIn` is checked while the sign-in is open. */
-  pollMs?: number;
+  /** How often `signedIn` is checked while it runs; false: only at the end. */
+  pollMs?: number | false;
   program: string;
   shell: boolean;
   /** Whether the CLI is signed in now (polled; the source of truth). */
@@ -62,6 +64,8 @@ export interface CliLoginSpec {
     args: string[],
     options: SpawnOptions
   ) => ChildProcess;
+  /** What runs, for its messages (default a sign-in). */
+  task?: "sign-in" | "install";
   timeoutMs?: number;
 }
 
@@ -117,8 +121,28 @@ const stop = (child: ChildProcess, platform: NodeJS.Platform): void => {
 };
 
 /** Runs a CLI's sign-in until it is signed in, fails or times out. */
+const WORDS = {
+  "sign-in": {
+    done: "Signed in",
+    early: "The sign-in closed before it finished. Try again.",
+    stopped: "The sign-in stopped",
+    slow: "The sign-in took too long. Try again.",
+    start: "Couldn't start the sign-in",
+    cancelled: "Sign-in cancelled",
+  },
+  install: {
+    done: "Installed",
+    early: "The installer finished, but the CLI isn't where it said.",
+    stopped: "The installer stopped",
+    slow: "The install took too long. Try again.",
+    start: "Couldn't start the installer",
+    cancelled: "Install cancelled",
+  },
+} as const;
+
 export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
   const platform = spec.platform ?? process.platform;
+  const words = WORDS[spec.task ?? "sign-in"];
   const state: CliLoginView = { status: "pending", needsCode: false };
   let output = "";
   let pending = "";
@@ -153,7 +177,7 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
   const check = async (): Promise<boolean> => {
     const signedIn = await spec.signedIn().catch(() => false);
     if (signedIn) {
-      finish("done", "Signed in");
+      finish("done", words.done);
     }
     return signedIn;
   };
@@ -180,7 +204,7 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
     for (const line of lines) {
       const outcome = spec.onLine(stripAnsi(line).trim());
       if (outcome === "done") {
-        finish("done", "Signed in");
+        finish("done", words.done);
       } else if (outcome) {
         finish("error", outcome.error);
       }
@@ -194,7 +218,7 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
     child.stdin?.write(`${line}\n`);
   }
   child.once("error", (error) => {
-    finish("error", `Couldn't start the sign-in: ${error.message}`);
+    finish("error", `${words.start}: ${error.message}`);
   });
   child.once("close", (code) => {
     if (state.status !== "pending") {
@@ -206,23 +230,31 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
           finish(
             "error",
             code === 0
-              ? "The sign-in closed before it finished. Try again."
-              : (lastMessage(output) ?? `The sign-in stopped (exit ${code}).`)
+              ? words.early
+              : (lastMessage(output) ?? `${words.stopped} (exit ${code}).`)
           );
         }
       })
       .catch(() => undefined);
   });
 
-  const poller = setInterval(() => {
-    check().catch(() => undefined);
-  }, spec.pollMs ?? POLL_MS);
+  const pollMs = spec.pollMs ?? POLL_MS;
+  const poller =
+    pollMs === false
+      ? undefined
+      : setInterval(() => {
+          check().catch(() => undefined);
+        }, pollMs);
   const timer = setTimeout(() => {
-    finish("error", "The sign-in took too long. Try again.");
+    finish("error", words.slow);
   }, spec.timeoutMs ?? TIMEOUT_MS);
 
   return {
-    view: () => ({ ...state }),
+    view: () => {
+      const progress =
+        state.status === "pending" ? lastMessage(output) : undefined;
+      return { ...state, ...(progress ? { progress } : {}) };
+    },
     finished,
     submitCode: (code) => {
       if (state.status === "pending") {
@@ -230,7 +262,82 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
         child.stdin?.write(`${code.trim()}\n`);
       }
     },
-    cancel: () => finish("error", "Sign-in cancelled"),
+    cancel: () => finish("error", words.cancelled),
+  };
+};
+
+export interface CliInstallSpec {
+  /** The installer's command for the script at `path`. */
+  command: (path: string) => { args: string[]; program: string };
+  cwd: string;
+  env: Record<string, string>;
+  /** Whether the CLI is installed now (checked when the installer ends). */
+  installed: () => boolean;
+  platform?: NodeJS.Platform;
+  /** The installer script's local path (downloaded, or a test's stand-in). */
+  script: () => Promise<string>;
+  /** Tests: spawns the installer. */
+  spawn?: CliLoginSpec["spawn"];
+  timeoutMs?: number;
+}
+
+/**
+ * Runs a CLI's official installer script: fetch it, run it, done when it
+ * exits and the CLI is there. Same view as a sign-in (its progress is the
+ * installer's last line).
+ */
+export const startCliInstall = (spec: CliInstallSpec): CliLogin => {
+  let run: CliLogin | undefined;
+  let failed: CliLoginView | undefined;
+  const preparing: CliLoginView = {
+    status: "pending",
+    needsCode: false,
+    progress: "Downloading Google's installer…",
+  };
+  const finished = Promise.resolve()
+    .then(() => spec.script())
+    .then(async (path) => {
+      if (failed) {
+        return;
+      }
+      const { program, args } = spec.command(path);
+      run = startCliLogin({
+        program,
+        args,
+        cwd: spec.cwd,
+        env: spec.env,
+        shell: false,
+        pollMs: false,
+        task: "install",
+        signedIn: () => Promise.resolve(spec.installed()),
+        ...(spec.platform ? { platform: spec.platform } : {}),
+        ...(spec.spawn ? { spawn: spec.spawn } : {}),
+        ...(spec.timeoutMs ? { timeoutMs: spec.timeoutMs } : {}),
+      });
+      await run.finished;
+    })
+    .catch((error: unknown) => {
+      failed ??= {
+        status: "error",
+        needsCode: false,
+        message: `Couldn't download the installer: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    });
+  return {
+    view: () => failed ?? run?.view() ?? { ...preparing },
+    finished,
+    submitCode: () => undefined,
+    cancel: () => {
+      if (run) {
+        run.cancel();
+        return;
+      }
+      failed ??= {
+        status: "error",
+        needsCode: false,
+        message: "Install cancelled",
+      };
+    },
   };
 };
 

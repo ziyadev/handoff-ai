@@ -3,6 +3,10 @@ import { cn } from "cn";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { HarnessTile } from "#/components/harnesses/harness-badges.tsx";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
+import {
+  GOOGLE_CLI_PROVIDER_OF,
+  GoogleCliSignIn,
+} from "#/components/settings/google-cli-sign-in.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import type { HarnessWithConnection } from "#/lib/harness-types.ts";
@@ -220,6 +224,16 @@ const SignInHelp = ({
   const reveal = useCallback((node: HTMLDivElement | null) => {
     node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
+  const googleCli = GOOGLE_CLI_PROVIDER_OF[id];
+  if (googleCli) {
+    // Google's CLIs install and sign in right here, like in Settings.
+    return (
+      <div className="ob-reveal bg-card rounded-xl border p-3" ref={reveal}>
+        <p className="mb-1 text-sm font-medium">Sign in to {label} once</p>
+        <GoogleCliSignIn id={googleCli} onChange={onRecheck} />
+      </div>
+    );
+  }
   const [first, ...then] = signIn;
   return (
     <div className="ob-reveal bg-card rounded-xl border p-3" ref={reveal}>

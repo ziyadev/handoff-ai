@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthContext, CredentialStore } from "@earendil-works/pi-ai";
@@ -369,6 +369,86 @@ describe("signing a Google CLI in from Settings", () => {
     expect(
       (await rows()).find((row) => row.id === "google-antigravity")
     ).toMatchObject({ signedIn: false });
+  });
+
+  test("Install runs the CLI's installer; its progress, then done", async () => {
+    let installed = false;
+    let view: CliLoginView = {
+      status: "pending",
+      needsCode: false,
+      progress: "Downloading agy 1.6.4…",
+    };
+    const asked: GoogleCliId[] = [];
+    const runner: GoogleCliRunner = {
+      ...fakeRunner([], () => ({ code: 0, stderr: "", stdout: "" })),
+      state: () => Promise.resolve({ installed, signedIn: false }),
+      install: (cli) => {
+        asked.push(cli);
+        return {
+          view: () => view,
+          finished: Promise.resolve(),
+          submitCode: () => undefined,
+          cancel: () => undefined,
+        };
+      },
+    };
+    const gateway = gatewayWith(runner);
+    const status = (await (await post(gateway, "/llm/auth/status")).json()) as {
+      providers: Row[];
+    };
+    expect(
+      status.providers.find((row) => row.id === "google-antigravity")
+    ).toMatchObject({ cli: { installed: false, canInstall: true } });
+    expect(
+      status.providers.find((row) => row.id === "google-gemini-cli")
+    ).toMatchObject({ supportsApiKey: true, cli: { canInstall: false } });
+
+    const started = (await (
+      await post(gateway, "/llm/auth/login", {
+        provider: "google-antigravity",
+        install: true,
+      })
+    ).json()) as { loginId: string };
+    expect(asked).toEqual(["antigravity"]);
+    expect(started).toMatchObject({
+      task: "install",
+      status: "pending",
+      progress: "Downloading agy 1.6.4…",
+    });
+    installed = true;
+    view = { status: "done", needsCode: false, message: "Installed" };
+    expect(
+      await (await post(gateway, `/llm/auth/login/${started.loginId}`)).json()
+    ).toMatchObject({ task: "install", status: "done" });
+  });
+
+  test("Gemini CLI: an API key saved like the others; removing it signs out", async () => {
+    const loggedOut: GoogleCliId[] = [];
+    const runner: GoogleCliRunner = {
+      ...fakeRunner([], () => ({ code: 0, stderr: "", stdout: "" })),
+      logout: (cli) => {
+        loggedOut.push(cli);
+        return Promise.resolve();
+      },
+    };
+    const gateway = gatewayWith(runner);
+    expect(
+      await (
+        await post(gateway, "/llm/auth/login", {
+          provider: "google-gemini-cli",
+          apiKey: " AIza-saved-key ",
+        })
+      ).json()
+    ).toMatchObject({ status: "done" });
+    const file = join(dataDir, "llm", "auth.json");
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+      "google-gemini-cli": { type: "api_key", key: "AIza-saved-key" },
+    });
+    await post(gateway, "/llm/auth/logout", { provider: "google-gemini-cli" });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({});
+    // No key left: sign-out is the CLI's Google sign-out.
+    await post(gateway, "/llm/auth/logout", { provider: "google-gemini-cli" });
+    expect(loggedOut).toEqual(["gemini-cli"]);
   });
 
   test("a CLI that can't start answers with why", async () => {

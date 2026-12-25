@@ -299,8 +299,10 @@ interface PendingPrompt {
 
 interface LoginSession {
   abort: AbortController;
-  /** A Google CLI's own sign-in (its state is the session's). */
+  /** A Google CLI's own sign-in or installer (its state is the session's). */
   cli?: CliLogin;
+  /** What `cli` runs. */
+  cliTask?: "sign-in" | "install";
   createdAt: number;
   id: string;
   instructions?: string;
@@ -316,7 +318,24 @@ interface LoginSession {
   verificationUri?: string;
 }
 
+const cliInstallView = (session: LoginSession, cli: CliLogin) => {
+  const view = cli.view();
+  return {
+    loginId: session.id,
+    provider: session.provider,
+    task: "install",
+    status: view.status,
+    ...(view.message ? { message: view.message } : {}),
+    ...(view.progress ? { progress: view.progress } : {}),
+    instructions: "Installing Google's Antigravity CLI…",
+    needsCode: false,
+  };
+};
+
 const cliLoginView = (session: LoginSession, cli: CliLogin) => {
+  if (session.cliTask === "install") {
+    return cliInstallView(session, cli);
+  }
   const view = cli.view();
   return {
     loginId: session.id,
@@ -741,10 +760,13 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       kind,
       source: state.signedIn ? `${cli} login` : null,
       supportsOAuth: Boolean(opts.googleCli?.login),
-      supportsApiKey: false,
+      // Gemini CLI also runs on a Gemini API key saved here.
+      supportsApiKey: cli === "gemini-cli",
       loginPending: loginPending(provider.id),
       cli: {
         installed: state.installed,
+        canInstall: cli === "antigravity" && Boolean(opts.googleCli?.install),
+        ...(state.keySaved ? { keySaved: true } : {}),
         ...(state.appInstalled === undefined
           ? {}
           : { appInstalled: state.appInstalled }),
@@ -811,14 +833,24 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     }
   };
 
-  /** Runs a Google CLI's own sign-in (opens the browser from the CLI). */
+  /**
+   * Runs a Google CLI's own sign-in (opens the browser from the CLI), or its
+   * official installer.
+   */
   const startCliLogin = async (
     providerId: string,
     cli: GoogleCliId,
-    start: (cli: GoogleCliId) => CliLogin
+    start: (cli: GoogleCliId) => CliLogin,
+    task: "sign-in" | "install" = "sign-in"
   ): Promise<Response> => {
-    endPending(providerId, "Replaced by a new sign-in");
+    endPending(
+      providerId,
+      task === "install"
+        ? "Replaced by an install"
+        : "Replaced by a new sign-in"
+    );
     const session = createLoginSession(providerId);
+    session.cliTask = task;
     try {
       session.cli = start(cli);
     } catch (error) {
@@ -830,8 +862,9 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
       });
     }
     logins.set(session.id, session);
-    // Its URL (or the end) usually shows within a moment.
-    const deadline = Date.now() + CLI_LOGIN_WAIT_MS;
+    // Its URL (or the end) usually shows within a moment; an install is
+    // followed by polling.
+    const deadline = Date.now() + (task === "install" ? 0 : CLI_LOGIN_WAIT_MS);
     while (
       Date.now() < deadline &&
       session.cli.view().status === "pending" &&
@@ -875,6 +908,35 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     return Response.json(loginView(session));
   };
 
+  /**
+   * A Google CLI: save Gemini CLI's API key (passed to it as GEMINI_API_KEY,
+   * host-logins.ts), run the CLI's installer, or its own sign-in.
+   */
+  const googleCliLogin = async (
+    providerId: string,
+    cli: GoogleCliId,
+    request: { apiKey: string; install: boolean }
+  ): Promise<Response | undefined> => {
+    if (cli === "gemini-cli" && request.apiKey) {
+      const key = request.apiKey;
+      await stored.modify(providerId, () =>
+        Promise.resolve({ type: "api_key" as const, key })
+      );
+      return Response.json({ status: "done", provider: providerId });
+    }
+    const install = opts.googleCli?.install;
+    if (request.install) {
+      if (!install) {
+        return errorJson(HTTP_BAD_REQUEST, "Installing isn't available here");
+      }
+      return await startCliLogin(providerId, cli, install, "install");
+    }
+    const startCli = opts.googleCli?.login;
+    if (startCli) {
+      return await startCliLogin(providerId, cli, startCli);
+    }
+  };
+
   const login = async (request: Request): Promise<Response> => {
     pruneLogins();
     const body = await readBody(request);
@@ -885,12 +947,17 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     if (!piProvider) {
       return errorJson(HTTP_BAD_REQUEST, `Unknown provider "${providerId}"`);
     }
-    const cli = GOOGLE_CLIS[providerId];
-    const startCli = opts.googleCli?.login;
-    if (cli && startCli) {
-      return await startCliLogin(providerId, cli, startCli);
-    }
     const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+    const cli = GOOGLE_CLIS[providerId];
+    const cliAnswer = cli
+      ? await googleCliLogin(providerId, cli, {
+          apiKey,
+          install: body?.install === true,
+        })
+      : undefined;
+    if (cliAnswer) {
+      return cliAnswer;
+    }
     if (apiKey) {
       if (!piProvider.auth.apiKey) {
         return errorJson(
@@ -951,6 +1018,11 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     }
     endPending(providerId, "Signed out");
     const cli = GOOGLE_CLIS[providerId];
+    // Gemini CLI on a key saved here: removing the key is its sign-out.
+    if (cli === "gemini-cli" && (await stored.read(providerId))) {
+      await stored.delete(providerId);
+      return Response.json({ status: "done", provider: providerId });
+    }
     const cliLogout = opts.googleCli?.logout;
     if (cli && cliLogout) {
       await cliLogout(cli);

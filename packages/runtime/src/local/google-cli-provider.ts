@@ -45,6 +45,8 @@ export interface CliResult {
 }
 
 export interface GoogleCliRunner {
+  /** Desktop: runs the CLI's official installer (Antigravity). */
+  install?: (cli: GoogleCliId) => CliLogin;
   /** Desktop: starts the CLI's own Google sign-in. */
   login?: (cli: GoogleCliId) => CliLogin;
   /** Desktop: signs the CLI out on this computer. */
@@ -67,7 +69,9 @@ export interface GoogleCliState {
   /** Antigravity: its desktop app is installed (it shares its sign-in). */
   appInstalled?: boolean;
   installed: boolean;
-  /** `api_key`: an API key / Vertex AI from the environment; no sign-out. */
+  /** Gemini CLI: an API key saved in Settings runs it. */
+  keySaved?: boolean;
+  /** `api_key`: an API key / Vertex AI; no Google sign-out. */
   method?: "google" | "api_key";
   signedIn: boolean;
 }

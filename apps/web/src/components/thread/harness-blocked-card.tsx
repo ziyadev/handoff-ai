@@ -9,7 +9,11 @@ import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { HOST_SIGN_IN_COMMANDS, IS_DESKTOP } from "#/lib/desktop.ts";
+import {
+  GOOGLE_SIGN_IN_PLACE,
+  HOST_SIGN_IN_COMMANDS,
+  IS_DESKTOP,
+} from "#/lib/desktop.ts";
 import type { HarnessBlockCode } from "#/lib/harness-blocks.ts";
 import {
   blockTitle,
@@ -34,8 +38,13 @@ export interface BlockedRun {
 const NONE: readonly string[] = [];
 const RETRY_FALLBACK = "Couldn't restart this run. Try again.";
 
+const GOOGLE_HARNESSES = new Set(["antigravity", "gemini-cli"]);
+
 /** Desktop: sign in once in a terminal; Handoff notices it by itself. */
 const desktopSignInText = (harnessId: string): string => {
+  if (GOOGLE_HARNESSES.has(harnessId)) {
+    return `Install it and sign in with Google in ${GOOGLE_SIGN_IN_PLACE}, then continue here.`;
+  }
   const command = HOST_SIGN_IN_COMMANDS[harnessId];
   return command
     ? `Sign in once in a terminal on this computer with \`${command}\`, then continue here.`
