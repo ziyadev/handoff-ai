@@ -1,4 +1,8 @@
-import { ArrowRight01Icon, Folder01Icon } from "@hugeicons/core-free-icons";
+import {
+  ArrowRight01Icon,
+  Folder01Icon,
+  Task01Icon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { useEffect, useState } from "react";
 import { StatusIcon } from "#/components/status-icon.tsx";
@@ -8,6 +12,11 @@ import {
   PipDot,
 } from "#/components/thread/thread-parts.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "#/components/ui/popover.tsx";
 import { shortDuration } from "#/lib/chat-home.ts";
 import type { ChatTask } from "#/lib/chats-api.ts";
 import { taskKey } from "#/lib/chats-api.ts";
@@ -132,5 +141,70 @@ export const TaskCard = ({ folder, session, task }: TaskCardProps) => {
       </div>
       {working ? <LiveBar className="absolute inset-x-0 bottom-0" /> : null}
     </article>
+  );
+};
+
+/**
+ * The chat header's "Tasks · N": every task this chat started, newest first,
+ * with its status and a way in. The flow shows each card only once, so this
+ * is the quick way back to one.
+ */
+export const ChatTasksMenu = ({
+  className,
+  tasks,
+}: {
+  className?: string;
+  tasks: readonly ChatTask[];
+}) => {
+  if (tasks.length === 0) {
+    return null;
+  }
+  const newestFirst = [...tasks].sort((a, b) => b.createdAt - a.createdAt);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          className={cn(
+            "text-fg-2 bg-surface-2/70 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring rounded-pill flex h-6 shrink-0 items-center gap-1 px-2 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2",
+            className
+          )}
+          type="button"
+        >
+          <Icon className="size-3.5" icon={Task01Icon} />
+          {`Tasks · ${tasks.length}`}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-1.5">
+        <p className="text-fg-3 px-2 pt-1 pb-1.5 text-xs font-medium">
+          Started in this chat
+        </p>
+        <ul className="flex max-h-72 flex-col overflow-y-auto">
+          {newestFirst.map((task) => {
+            const key = taskKey(task);
+            const status = toListStatus(task.status, "none");
+            return (
+              <li key={task._id}>
+                <ThreadLink
+                  className="hover:bg-surface-2 focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none focus-visible:ring-2"
+                  threadId={threadParam(key)}
+                >
+                  <StatusIcon
+                    className="size-3.5 shrink-0"
+                    status={listStatusGlyph[status]}
+                  />
+                  <span className="text-fg-3 shrink-0 font-mono text-[12px]">
+                    {key}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{task.title}</span>
+                  <span className="text-fg-3 shrink-0 text-xs">
+                    {listStatusLabel[status]}
+                  </span>
+                </ThreadLink>
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 };

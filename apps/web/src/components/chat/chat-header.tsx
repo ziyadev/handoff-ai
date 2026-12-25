@@ -5,7 +5,6 @@ import {
   MoreHorizontalIcon,
   PencilEdit02Icon,
   PlusSignIcon,
-  Task01Icon,
 } from "@hugeicons/core-free-icons";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
@@ -13,6 +12,7 @@ import type { ChangeEvent, KeyboardEvent } from "react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { useModKey } from "#/components/chat/chat-list.tsx";
+import { ChatTasksMenu } from "#/components/chat/chat-tasks.tsx";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,6 +33,7 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { chatLabel } from "#/lib/chats.ts";
+import type { ChatTask } from "#/lib/chats-api.ts";
 import { chatsApi } from "#/lib/chats-api.ts";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
@@ -107,8 +108,8 @@ interface ChatHeaderProps {
   chatId?: Id<"threads">;
   /** The folder the chat looks at, by name. */
   folder?: string;
-  /** Tasks this chat started. */
-  taskCount: number;
+  /** Tasks this chat started (the "Tasks · N" list). */
+  tasks: readonly ChatTask[];
   /** Undefined while the chat loads. */
   title?: string;
 }
@@ -121,7 +122,7 @@ interface ChatHeaderProps {
 export const ChatHeader = ({
   chatId,
   folder,
-  taskCount,
+  tasks,
   title,
 }: ChatHeaderProps) => {
   const navigate = useNavigate();
@@ -188,12 +189,7 @@ export const ChatHeader = ({
             <span className="truncate">{folder}</span>
           </span>
         ) : null}
-        {taskCount > 0 ? (
-          <span className="text-fg-3 bg-surface-2/70 rounded-pill flex h-6 shrink-0 items-center gap-1 px-2 text-xs tabular-nums max-sm:hidden">
-            <Icon className="size-3.5" icon={Task01Icon} />
-            {taskCount === 1 ? "1 task" : `${taskCount} tasks`}
-          </span>
-        ) : null}
+        <ChatTasksMenu tasks={tasks} />
       </div>
       <div className="relative flex shrink-0 items-center gap-0.5">
         <Link className={GHOST} title="New chat" to="/dashboard">

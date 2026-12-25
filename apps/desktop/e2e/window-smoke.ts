@@ -7,7 +7,8 @@
  *   the splash can call its host commands (capabilities/default.json),
  * - a fresh computer then gets the onboarding window on `/onboarding`
  *   (capabilities/onboarding.json), smaller than the main window, and the
- *   splash is gone; `finish_onboarding` replaces it with the main window,
+ *   splash is gone; going through its steps saves it, and
+ *   `finish_onboarding` replaces it with the main window, on Home,
  * - the main window is on the web app on 127.0.0.1:14000,
  * - the web app can call the update commands (capabilities/app-updates.json),
  *   the webview zoom and the title-bar maximize (desktop-window.json), and is
@@ -306,6 +307,42 @@ const checkSplash = async (): Promise<string> => {
   return splash;
 };
 
+/**
+ * Goes through the onboarding page like a person: Welcome, a name, Skip the
+ * agent (saves it: `onboarding.complete`), then waits for the last step.
+ */
+const completeOnboarding = async () => {
+  const result = await run(`
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    const until = async (what, probe) => {
+      for (let tries = 0; tries < 150; tries += 1) {
+        const value = probe();
+        if (value) return value;
+        await sleep(200);
+      }
+      throw new Error("timed out waiting for " + what);
+    };
+    const form = () => document.querySelector("[data-onboarding] form");
+    const byText = (text) =>
+      [...document.querySelectorAll("[data-onboarding] button, [data-onboarding] h1")]
+        .find((node) => node.textContent.trim().startsWith(text));
+    (await until("the welcome step", form)).requestSubmit();
+    const name = await until("the name field", () =>
+      document.querySelector('[data-onboarding] input[autocomplete="name"]'));
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setValue.call(name, "Smoke Test");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(300);
+    form().requestSubmit();
+    (await until("the agent step", () => byText("Skip"))).click();
+    await until("the last step", () => byText("You're all set"));
+    return true;
+  `);
+  if (!result.ok) {
+    fail(`onboarding didn't complete: ${result.error}`);
+  }
+};
+
 /** The onboarding window on a fresh computer; finishing it opens the main window. */
 const runOnboarding = async (splash: string): Promise<void> => {
   const onboarding = await waitFor(
@@ -357,8 +394,16 @@ const runOnboarding = async (splash: string): Promise<void> => {
   step("the splash closed");
   await sleep(1500);
   await screenshot("2-onboarding");
+  await completeOnboarding();
+  step("onboarding completed through its steps (name, agent)");
+  await screenshot("3-onboarding-done");
 
-  const finished = await invoke("finish_onboarding");
+  // The command closes the window it was called from, so its answer can be
+  // lost with it; a refusal comes back right away, before anything closes.
+  const finished = await invoke("finish_onboarding").catch(() => ({
+    ok: true,
+    error: undefined,
+  }));
   if (!finished.ok) {
     fail(`finish_onboarding refused: ${finished.error}`);
   }
@@ -394,7 +439,11 @@ const main = async () => {
         !url.startsWith(`${APP_ORIGIN}/api/`)
     )
   );
-  const appUrl = await currentUrl();
+  // Onboarding is done: the main window lands Home, not back on /onboarding.
+  const appUrl = await waitFor("the main window on Home", 60_000, async () => {
+    const url = await currentUrl();
+    return url.startsWith(`${APP_ORIGIN}/dashboard`) ? url : undefined;
+  });
   const mainRect = await windowRect();
   step(`main window: ${appUrl}, ${mainRect.width}x${mainRect.height}`);
 

@@ -265,7 +265,9 @@ export const MessageRow = memo(
         )}
         {item && !item.pending ? (
           <>
-            <ThreadRefCards text={item.body} />
+            {/* A chat shows each task's card once, under the reply that
+                started it (chat-conversation.tsx): mentions stay links. */}
+            {chat ? null : <ThreadRefCards text={item.body} />}
             <MessageAttachments activityId={item.id} />
           </>
         ) : null}

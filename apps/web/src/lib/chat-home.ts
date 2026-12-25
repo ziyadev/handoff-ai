@@ -154,38 +154,35 @@ export const folderTail = (path: string): string => {
 };
 
 /**
- * Where each task's card goes in a chat: after the last entry posted before
- * the task was created (keyed by that entry's id). Tasks older than every
- * entry go first (`before`); tasks newer than every entry go after the last.
+ * Where each task's card goes in a chat: once, under the reply that started
+ * it. That is Handoff's first message at or after the task's creation (the
+ * `create_task` call runs in the turn that then answers); `replies` are only
+ * Handoff's messages, oldest first. Later replies that just mention the task
+ * get no card of their own (their HND-n stays a link). A task whose reply
+ * isn't posted yet is `pending` (shown at the end, where the reply arrives).
  * Each list keeps the tasks oldest first.
  */
 export const placeTasks = <T extends { createdAt: number }>(
-  entries: readonly { id: string; time: number }[],
+  replies: readonly { id: string; time: number }[],
   tasks: readonly T[]
-): { after: Map<string, T[]>; before: T[] } => {
+): { after: Map<string, T[]>; pending: T[] } => {
   const after = new Map<string, T[]>();
-  const before: T[] = [];
+  const pending: T[] = [];
   const sorted = [...tasks].sort((a, b) => a.createdAt - b.createdAt);
   for (const task of sorted) {
-    let anchor: string | undefined;
-    for (const entry of entries) {
-      if (entry.time > task.createdAt) {
-        break;
-      }
-      anchor = entry.id;
-    }
-    if (anchor === undefined) {
-      before.push(task);
+    const reply = replies.find((entry) => entry.time >= task.createdAt);
+    if (reply === undefined) {
+      pending.push(task);
       continue;
     }
-    const list = after.get(anchor);
+    const list = after.get(reply.id);
     if (list) {
       list.push(task);
     } else {
-      after.set(anchor, [task]);
+      after.set(reply.id, [task]);
     }
   }
-  return { after, before };
+  return { after, pending };
 };
 
 /** A chat's last message as one plain line: links keep only their label. */

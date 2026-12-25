@@ -52,12 +52,13 @@ const useScrolled = (node: HTMLElement | null): boolean => {
 };
 
 /**
- * The chat's tasks as cards, each under the entry it followed, with its live
- * agent and its folder. `rest` holds those with no entry to follow yet.
+ * The chat's tasks as cards, each once, under the reply that started it, with
+ * its live agent and its folder. `rest` holds those whose reply isn't posted.
  */
 const useTaskCards = (
   activities: readonly Activity[],
-  tasks: readonly ChatTask[]
+  tasks: readonly ChatTask[],
+  viewerId: string | undefined
 ): { after: Map<string, ReactNode>; rest: ReactNode[] } => {
   const { items: sessions } = useLiveSessions();
   const { data: overview } = useQuery(repositoriesOverviewQuery);
@@ -83,13 +84,17 @@ const useTaskCards = (
         task={task}
       />
     );
-    const placed = placeTasks(activities, tasks);
+    const replies = activities.filter(
+      (item) =>
+        item.type === "message" && !item.pending && item.authorId !== viewerId
+    );
+    const placed = placeTasks(replies, tasks);
     const after = new Map<string, ReactNode>();
     for (const [id, list] of placed.after) {
       after.set(id, <div key={`tasks-${id}`}>{list.map(card)}</div>);
     }
-    return { after, rest: placed.before.map(card) };
-  }, [activities, overview, sessions, tasks]);
+    return { after, rest: placed.pending.map(card) };
+  }, [activities, overview, sessions, tasks, viewerId]);
 };
 
 /** Handoff is on it: its mark, thinking, before the first word arrives. */
@@ -183,7 +188,7 @@ export const ChatConversation = ({
     [scrollRef]
   );
   const scrolled = useScrolled(scrollEl);
-  const taskCards = useTaskCards(activities, tasks);
+  const taskCards = useTaskCards(activities, tasks, viewerId);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const live = useLiveAgents(state.agents, threadId);
   const { ask, asked, cancel } = useAskedAgents({

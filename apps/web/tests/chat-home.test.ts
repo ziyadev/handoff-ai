@@ -75,29 +75,46 @@ describe("folderTail", () => {
 });
 
 describe("placeTasks", () => {
-  const entries = [
+  // Handoff's replies only (the viewer's messages never carry a card).
+  const replies = [
     { id: "a", time: 10 },
     { id: "b", time: 20 },
     { id: "c", time: 30 },
   ];
 
-  test("each task follows the last entry before it", () => {
-    const { after, before } = placeTasks(entries, [
-      { id: "t3", createdAt: 40 },
-      { id: "t1", createdAt: 15 },
-      { id: "t2", createdAt: 20 },
-      { id: "t0", createdAt: 5 },
+  test("each task's card goes once, under the reply that started it", () => {
+    const { after, pending } = placeTasks(replies, [
+      { id: "t2", createdAt: 18 },
+      { id: "t1", createdAt: 5 },
+      { id: "t3", createdAt: 19 },
     ]);
-    expect(before.map((task) => task.id)).toEqual(["t0"]);
+    expect(pending).toEqual([]);
     expect(after.get("a")?.map((task) => task.id)).toEqual(["t1"]);
-    expect(after.get("b")?.map((task) => task.id)).toEqual(["t2"]);
-    expect(after.get("c")?.map((task) => task.id)).toEqual(["t3"]);
+    expect(after.get("b")?.map((task) => task.id)).toEqual(["t2", "t3"]);
+    expect(after.has("c")).toBe(false);
+    const cards = [...after.values()].flat().map((task) => task.id);
+    expect(cards.toSorted()).toEqual(["t1", "t2", "t3"]);
   });
 
-  test("no entries: every task goes first", () => {
-    const { after, before } = placeTasks([], [{ createdAt: 1 }]);
-    expect(before).toHaveLength(1);
+  test("later replies that mention a task get no card of their own", () => {
+    // Two tasks, then three replies that only talk about them.
+    const { after } = placeTasks(
+      [...replies, { id: "d", time: 40 }, { id: "e", time: 50 }],
+      [
+        { id: "HND-1", createdAt: 9 },
+        { id: "HND-2", createdAt: 25 },
+      ]
+    );
+    expect([...after.keys()]).toEqual(["a", "c"]);
+    expect(after.has("d")).toBe(false);
+    expect(after.has("e")).toBe(false);
+  });
+
+  test("a task whose reply isn't posted yet waits at the end", () => {
+    const { after, pending } = placeTasks(replies, [{ createdAt: 31 }]);
+    expect(pending).toHaveLength(1);
     expect(after.size).toBe(0);
+    expect(placeTasks([], [{ createdAt: 1 }]).pending).toHaveLength(1);
   });
 });
 

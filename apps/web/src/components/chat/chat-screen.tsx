@@ -264,7 +264,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
               <ChatHeader
                 chatId={chatId}
                 folder={folder}
-                taskCount={chat?.tasks.length ?? 0}
+                tasks={chat?.tasks ?? NO_TASKS}
                 title={chat?.title ?? firstText}
               />
             }
