@@ -10,6 +10,7 @@ import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
+import { buildChatSwitchTools } from "./orchestratorChatSwitch";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
 import { buildFolderTools } from "./orchestratorFolders";
@@ -77,6 +78,7 @@ import {
   buildOrchestratorTools,
   guardRefusals,
   newTurnState,
+  postAuthorOf,
 } from "./orchestratorTools";
 import { WAKE_TEXT_MAX } from "./orchestratorWake";
 import type { ReasoningEffort, WakePayload } from "./threadModel";
@@ -423,6 +425,10 @@ const ensureAgentThread = async (
   return agentThreadId;
 };
 
+/** In a chat, who the turn speaks as for all of it (its key at the start). */
+const chatSpeaker = (chat: boolean, key: string): string | undefined =>
+  chat ? key : undefined;
+
 /** Posts one message from the orchestrator taking the turn. */
 type PostReply = (text: string) => Promise<void>;
 
@@ -441,7 +447,7 @@ const replyPoster =
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,
       text,
-      authorKey: scope.agentKey,
+      authorKey: postAuthorOf(scope),
     });
   };
 
@@ -873,7 +879,11 @@ const buildTurnTools = async (
     tools: guardRefusals(
       guardToolInputs(
         chat
-          ? { ...chatToolset(all), ...buildTaskTools(ctx, bridge, chat) }
+          ? {
+              ...chatToolset(all),
+              ...buildTaskTools(ctx, bridge, chat),
+              ...buildChatSwitchTools(ctx, bridge, chat),
+            }
           : all
       ),
       scope.turn
@@ -1194,6 +1204,7 @@ const runTurn = async (
     turn: args.turn,
     beforePost: () => drafts.seal(),
     selfKey: setup.context.lead.key,
+    speakerKey: chatSpeaker(chat, setup.context.lead.key),
     handoff: handoffAccessOf(setup, parked),
     describeState: async () => {
       const fresh = await loadSetup(ctx, threadId, setup.specialistKey);

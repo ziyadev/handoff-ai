@@ -30,6 +30,10 @@
  * - "<TICKET_ASK>": create_task with status backlog (a ticket: a short
  *   title, the work only, the first task as related), then a one-line
  *   reply that links it.
+ * - talking to someone else (an @mentioned orchestrator, an agent role the
+ *   chat switched to): it answers as whoever its system prompt says it is
+ *   ("Hi! I'm Research Lead."); "talk to the <role>" makes Handoff hand the
+ *   chat over with switch_chat_to.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text; and names chats: a request
  * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
@@ -165,10 +169,38 @@ const createdLink = (messages: ChatMessage[]): string => {
   return (result ? messageText(result) : "").match(TASK_LINK)?.[0] ?? "";
 };
 
-/** The Home chat: answer "hi" in text; start the folder task with create_task. */
+export const CHAT_TALK_TO_ASK = "I want to talk to the";
+/** What someone other than Handoff answers in a chat. */
+export const chatHiFrom = (name: string) => `Hi! I'm ${name}.`;
+
+const SPEAKER = /You are (?<name>[^,."\\]+),/u;
+
+/** Who the chat's system prompt says is answering ("Handoff", "Research Lead"). */
+const speakerOf = (request: ChatRequest): string => {
+  const system = request.messages.find((message) => message.role === "system");
+  return (
+    (system && SPEAKER.exec(messageText(system))?.groups?.name) || "Handoff"
+  );
+};
+
+/**
+ * The Home chat: answer "hi" in text; start the folder task with
+ * create_task; hand the chat over on "talk to the <role>"; answer as
+ * whoever the chat talks to.
+ */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
+  const speaker = speakerOf(request);
+  if (speaker !== "Handoff") {
+    return { text: chatHiFrom(speaker) };
+  }
+  if (turn.includes("switch_chat_to")) {
+    return { text: "" };
+  }
+  if (lastUserText(request.messages).includes(CHAT_TALK_TO_ASK)) {
+    return toolCall("switch_chat_to", { to: options.role });
+  }
   if (lastUserText(request.messages).includes(STOP_ASK)) {
     return { slow: STORY_PACE, text: story().join(" ") };
   }

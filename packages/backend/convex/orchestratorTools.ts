@@ -543,9 +543,18 @@ export interface ToolScope {
   parked?: boolean;
   /** The acting orchestrator's own key (the lead's key when agentKey is absent). */
   selfKey?: string;
+  /**
+   * In a chat: the key the turn started as. Its posts stay credited to it
+   * even when the chat switches who it talks to mid-turn (chatTargets.ts).
+   */
+  speakerKey?: string;
   threadId: Id<"threads">;
   turn: TurnState;
 }
+
+/** Who the turn's own posts are by: the specialist, else the chat's speaker (else the lead). */
+export const postAuthorOf = (scope: ToolScope): string | undefined =>
+  scope.agentKey ?? scope.speakerKey;
 
 /** Tools only the lead has / only specialists have. */
 const LEAD_ONLY = new Set<OrchestratorToolName>([
@@ -904,7 +913,7 @@ export const orchestratorToolHandlers: {
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,
       text: body,
-      authorKey: scope.agentKey,
+      authorKey: postAuthorOf(scope),
     });
     scope.turn.posted += 1;
     return { posted: true };
@@ -1112,7 +1121,7 @@ export const orchestratorToolHandlers: {
         threadId: scope.threadId,
         question,
         detail,
-        authorKey: scope.agentKey,
+        authorKey: postAuthorOf(scope),
         ...(purpose ? { purpose: toPurpose(purpose) } : {}),
       }
     );
@@ -1296,7 +1305,7 @@ export const orchestratorToolHandlers: {
       {
         threadId: scope.threadId,
         question: normalizeMessage(question),
-        authorKey: scope.agentKey,
+        authorKey: postAuthorOf(scope),
         ...(user?.trim() ? { user: withoutAt(user) } : {}),
       }
     );

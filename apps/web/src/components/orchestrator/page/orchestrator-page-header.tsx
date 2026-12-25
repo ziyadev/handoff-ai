@@ -11,6 +11,7 @@ import {
 import { useTeamRoles } from "#/components/orchestrator/page/orchestrator-team.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import {
+  ChatWithButton,
   HandOffButton,
   WorkingBadge,
 } from "#/components/teammates/teammate-header.tsx";
@@ -119,6 +120,11 @@ export const OrchestratorPageHeader = ({
               <RoleStack roles={team} size={20} />
             </span>
           ) : null}
+          <ChatWithButton
+            kind="orchestrator"
+            name={orchestrator.name}
+            slug={orchestrator.slug}
+          />
           <HandOffButton
             label={`Hand work to ${orchestrator.name} from Home`}
           />

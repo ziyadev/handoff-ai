@@ -82,6 +82,7 @@ import {
   HUMAN_MESSAGE_MAX,
   handoffActivityValidator,
   isChatThread,
+  isLeadAgent,
   isParkedThread,
   lastUpdateValidator,
   liveValidator,
@@ -200,34 +201,31 @@ const humanValidator = v.object({
   isYou: v.boolean(),
 });
 
-const listAgents = async (
-  ctx: QueryCtx,
-  { _id: threadId, leadOrchestratorId }: Doc<"threads">
-) => {
+const listAgents = async (ctx: QueryCtx, thread: Doc<"threads">) => {
+  const threadId = thread._id;
   const agents = await ctx.db
     .query("threadAgents")
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
     .take(MAX_LIST_AGENTS);
   return await Promise.all(
-    agents.map(
-      async ({ key, name, kind, status, harnessId, orchestratorId }) => {
-        const isOrchestrator = kind === "orchestrator";
-        const isLead = isOrchestrator && orchestratorId === leadOrchestratorId;
-        const specialist =
-          isOrchestrator && !isLead
-            ? await ctx.db.get("orchestrators", orchestratorId)
-            : null;
-        return {
-          key,
-          name,
-          kind,
-          status,
-          harnessId,
-          isLead,
-          icon: specialist?.icon,
-        };
-      }
-    )
+    agents.map(async (agent) => {
+      const { key, name, kind, status, harnessId, orchestratorId } = agent;
+      const isOrchestrator = kind === "orchestrator";
+      const isLead = isLeadAgent(agent, thread);
+      const specialist =
+        isOrchestrator && !isLead
+          ? await ctx.db.get("orchestrators", orchestratorId)
+          : null;
+      return {
+        key,
+        name,
+        kind,
+        status,
+        harnessId,
+        isLead,
+        icon: specialist?.icon,
+      };
+    })
   );
 };
 
@@ -913,6 +911,8 @@ export const createManualThread = async (
     kind?: ThreadKind;
     /** The chat this task was started from (the orchestrator's create_task). */
     parentChatId?: Id<"threads">;
+    /** Runs right after the thread is created, before anyone wakes (chats.create picks who answers). */
+    onCreated?: (thread: Doc<"threads">) => Promise<Doc<"threads">>;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -938,7 +938,7 @@ export const createManualThread = async (
     );
   }
   const repository = await newThreadRepository(ctx, actor, args.repositoryId);
-  const thread = await createThread(ctx, {
+  const created = await createThread(ctx, {
     organizationId: actor.organizationId,
     title,
     status: parked ? "backlog" : "todo",
@@ -953,6 +953,7 @@ export const createManualThread = async (
       : { actingUserId: args.actingUserId }),
     leadModel: specialist ? undefined : model,
   });
+  const thread = args.onCreated ? await args.onCreated(created) : created;
   if (args.permissionMode) {
     await ctx.db.patch("threads", thread._id, {
       permissionMode: args.permissionMode,
@@ -1087,6 +1088,11 @@ const wakeTargets = (
   handles: readonly string[],
   askers: readonly string[] = []
 ): WakeTarget[] => {
+  // A chat's message is for whoever the chat talks to (chats.send switched
+  // to the one it @mentions): its lead, never a worker or a resting agent.
+  if (isChatThread(thread)) {
+    return [{ agentKey: undefined, workers: [] }];
+  }
   const mentioned = agents.filter((agent) => handles.includes(agent.key));
   const byKey = new Map(agents.map((agent) => [agent.key, agent]));
   const targets = new Map<string | undefined, string[]>();

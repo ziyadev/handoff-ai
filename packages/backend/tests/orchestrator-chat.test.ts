@@ -174,6 +174,7 @@ describe("chat prompt and tools", () => {
     "add_folder",
     "find_folder",
     "update_thread",
+    "switch_chat_to",
   ]);
 
   test("every tool the chat prompt names exists and isn't dropped in a chat", () => {

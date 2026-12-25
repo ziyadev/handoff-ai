@@ -10,12 +10,16 @@ import {
   useState,
 } from "react";
 import { TaskCard } from "#/components/chat/chat-tasks.tsx";
+import { asChatAnswerers } from "#/components/chat/composer/talk-to.ts";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
-import { MentionHandlesProvider } from "#/components/thread/thread-parts.tsx";
+import {
+  MentionHandlesProvider,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import { ThreadRefsProvider } from "#/components/thread/thread-refs.tsx";
 import { ThreadTimeline } from "#/components/thread/thread-timeline.tsx";
 import { ChatBubble } from "#/components/thread/timeline-message.tsx";
@@ -32,7 +36,11 @@ import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions } from "#/lib/home-cards.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import type { Activity, MessageActivity } from "#/lib/thread-types.ts";
+import type {
+  Activity,
+  MessageActivity,
+  Participant,
+} from "#/lib/thread-types.ts";
 import { formatClock, threadParam } from "#/lib/threads.ts";
 
 const SCROLLED_PX = 4;
@@ -98,21 +106,42 @@ const useTaskCards = (
   }, [activities, overview, sessions, tasks, viewerId]);
 };
 
-/** Handoff is on it: its mark, thinking, before the first word arrives. */
-const ThinkingRow = () => (
+/**
+ * Whoever answers is on it (Handoff, or the orchestrator or agent the chat
+ * talks to): its mark, thinking, before the first word arrives.
+ */
+const ThinkingRow = ({ answering }: { answering?: Participant }) => (
   <div
-    aria-label="Handoff is thinking"
+    aria-label={`${answering?.name ?? "Handoff"} is thinking`}
     className="flex items-center gap-2.5 pt-3 pb-2"
     role="status"
   >
     <span className="grid w-6 shrink-0 place-items-center">
-      <LeadAvatar size={24} state="thinking" />
+      {answering && !(answering.kind === "orchestrator" && answering.isLead) ? (
+        <ParticipantAvatar participant={answering} size={24} state="thinking" />
+      ) : (
+        <LeadAvatar size={24} state="thinking" />
+      )}
     </span>
     <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
       Thinking…
     </span>
   </div>
 );
+
+/**
+ * The typing rows a chat shows: whoever answers it now, and anyone just
+ * written to. One that handed the chat over and is still wrapping up its
+ * turn stays out of sight.
+ */
+const typingAgents = <T extends { id: string }>(
+  live: readonly T[],
+  answeringKey: string | undefined,
+  asked: ReadonlyMap<string, number>
+): readonly T[] =>
+  answeringKey
+    ? live.filter((agent) => agent.id === answeringKey || asked.has(agent.id))
+    : live;
 
 /** Bookkeeping a chat doesn't need to show (a thread's log keeps them). */
 const HIDDEN_EVENTS = new Set<string>(["opened", "status", "joined"]);
@@ -124,6 +153,8 @@ const isMessageBy = (item: Activity | undefined, authorId: string) =>
   item?.type === "message" && item.authorId === authorId;
 
 interface ChatConversationProps {
+  /** The agent key of whoever answers next (chats.get answering). */
+  answeringKey?: string;
   column: string;
   /** The first message, shown until the new chat's timeline has it. */
   firstText?: string;
@@ -132,6 +163,8 @@ interface ChatConversationProps {
   /** Over the messages; fades in a backdrop once they scroll under it. */
   header?: ReactNode;
   missing: boolean;
+  /** The agent key a message without an @mention reaches (chats.get replyKey). */
+  replyKey?: string | null;
   state: ThreadState;
   /** Tasks this chat started: cards in the flow. */
   tasks: readonly ChatTask[];
@@ -139,12 +172,14 @@ interface ChatConversationProps {
 
 /** The messages of one chat, as a chat: auto-scroll, jump to latest. */
 export const ChatConversation = ({
+  answeringKey,
   column,
   header,
   tasks,
   firstText,
   followUp,
   missing,
+  replyKey,
   state,
 }: ChatConversationProps) => {
   const navigate = useNavigate();
@@ -185,9 +220,13 @@ export const ChatConversation = ({
   const taskCards = useTaskCards(activities, tasks, viewerId);
   const openId = useOpeningEntry({ activities, ready, threadId, viewerId });
   const live = useLiveAgents(state.agents, threadId);
+  const answerers = useMemo(
+    () => asChatAnswerers(state.agents, replyKey),
+    [state.agents, replyKey]
+  );
   const { ask, asked, cancel } = useAskedAgents({
     activities,
-    agents: state.agents,
+    agents: answerers,
     parked: false,
   });
   const { sendMessage } = state;
@@ -291,9 +330,18 @@ export const ChatConversation = ({
                 {taskCards.rest}
                 {firstMessage ? <ChatBubble item={firstMessage} /> : null}
                 {threadId && ready ? (
-                  <TypingRows agents={live} asked={asked} />
+                  <TypingRows
+                    agents={typingAgents(live, answeringKey, asked)}
+                    asked={asked}
+                  />
                 ) : null}
-                {waiting ? <ThinkingRow /> : null}
+                {waiting ? (
+                  <ThinkingRow
+                    answering={
+                      answeringKey ? state.byId.get(answeringKey) : undefined
+                    }
+                  />
+                ) : null}
               </div>
             </div>
             <JumpToLatest

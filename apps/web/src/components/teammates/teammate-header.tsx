@@ -1,4 +1,4 @@
-import { SentIcon } from "@hugeicons/core-free-icons";
+import { MessageMultiple01Icon, SentIcon } from "@hugeicons/core-free-icons";
 import { Link, useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
@@ -57,6 +57,33 @@ export const HandOffButton = ({ label }: { label: string }) => {
       >
         <Icon icon={SentIcon} />
         Hand off work
+      </Link>
+    </Button>
+  );
+};
+
+/**
+ * "Chat": a new Home chat that talks to this orchestrator or agent directly
+ * (`/dashboard?with=role:<slug>`, chats.create talkTo).
+ */
+export const ChatWithButton = ({
+  kind,
+  name,
+  slug,
+}: {
+  kind: "orchestrator" | "role";
+  name: string;
+  slug: string;
+}) => {
+  const canCreate = useCan("thread:create");
+  if (!canCreate) {
+    return null;
+  }
+  return (
+    <Button asChild title={`Chat with ${name}`} variant="secondary">
+      <Link search={{ with: `${kind}:${slug}` }} to="/dashboard">
+        <Icon icon={MessageMultiple01Icon} />
+        Chat
       </Link>
     </Button>
   );

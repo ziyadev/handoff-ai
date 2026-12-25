@@ -17,7 +17,12 @@
  * by create_task), the agent writes the file and the task reports back into
  * the chat. A research question in a new chat starts a task with no folder:
  * its agent runs in an empty scratch workspace, reports findings, the task
- * closes on its own and the chat gets the findings. Last, "Generate" on the role draws an avatar with the model and
+ * closes on its own and the chat gets the findings. Then the chat talks to
+ * others directly: a second orchestrator (made on its settings page) answers
+ * a message that @mentions it, the next message is Handoff's again, Handoff
+ * hands the chat to the fixer role on request (switch_chat_to) and the
+ * switcher brings Handoff back; the fixer's Chat button starts a chat with
+ * it. Last, "Generate" on the role draws an avatar with the model and
  * the role keeps it, then About & updates, Appearance and the quick prompt.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
@@ -41,12 +46,14 @@ import {
   CHAT_HI_REPLY,
   CHAT_LIST_ASK,
   CHAT_LIST_REPLY,
+  CHAT_TALK_TO_ASK,
   CHAT_TASK_ASK,
   CHAT_TASK_DONE,
   CHAT_TASK_MARK,
   CHAT_TASK_REPLY,
   CHAT_TASK_TITLE,
   CHAT_TITLE,
+  chatHiFrom,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
@@ -742,6 +749,148 @@ try {
     .first()
     .waitFor({ timeout: 30_000 });
   await shot("23-chat-no-folder");
+
+  step("a second orchestrator, made on its settings page");
+  const SECOND = "Research Lead";
+  await page.goto(`${WEB}/settings/orchestrators?new=true`);
+  await page.getByLabel("Orchestrator name").fill(SECOND);
+  await page.getByRole("button", { name: "Create orchestrator" }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/orchestrators/"), {
+    timeout: 30_000,
+  });
+  const secondSlug = page.url().split("/orchestrators/")[1]?.split(/[?#]/u)[0];
+  if (!secondSlug) {
+    throw new Error(`no orchestrator page: ${page.url()}`);
+  }
+  step(`  created @${secondSlug}`);
+
+  step(
+    "@ in the chat lists orchestrators and agents; the mentioned one answers"
+  );
+  await page.goto(`${WEB}/dashboard`);
+  const talk = page.getByLabel("Message Handoff");
+  await talk.fill("@");
+  const menu = page.getByRole("listbox", { name: "Talk to" });
+  await menu.getByRole("option", { name: SECOND }).waitFor({ timeout: 30_000 });
+  await menu.getByRole("option", { name: "Fixer" }).first().waitFor();
+  await page.getByText("Orchestrators", { exact: true }).first().waitFor();
+  await page.getByText("Agents", { exact: true }).first().waitFor();
+  await shot("12a-mention-menu");
+  await menu.getByRole("option", { name: SECOND }).click();
+  if ((await talk.inputValue()) !== `@${secondSlug} `) {
+    throw new Error(`the pick typed "${await talk.inputValue()}"`);
+  }
+  await talk.pressSequentially("what's new?");
+  await talk.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const otherChat = page.url();
+  const fromSecond = page.getByText(chatHiFrom(SECOND)).first();
+  await fromSecond.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // Attributed to it: its name heads the reply.
+  const author = page
+    .locator("[data-copy-group]", { has: page.getByText(chatHiFrom(SECOND)) })
+    .getByText(SECOND, { exact: true });
+  await author.first().waitFor({ timeout: 30_000 });
+  await shot("12b-reply-from-second-orchestrator");
+
+  step("the next message goes back to Handoff");
+  await talk.fill("thanks");
+  await talk.press("Enter");
+  await page.getByText(CHAT_HI_REPLY).first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+
+  step("Handoff hands the chat to the fixer; it answers from then on");
+  await talk.fill(`${CHAT_TALK_TO_ASK} ${ROLE}`);
+  await talk.press("Enter");
+  await page.getByText("Here's Fixer.").first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const switcher = page.getByRole("button", { name: /^Talking to Fixer/u });
+  await switcher.waitFor({ timeout: 30_000 });
+  await talk.fill("hello");
+  // Sampled while Fixer answers: one typing row at most, and it's Fixer's
+  // (never a stale Handoff row from before the handover).
+  const typingRows = page.locator('[data-slot="agent-typing"]');
+  const seen: string[][] = [];
+  const hints = new Set<string>();
+  const fixerReply = page.getByText(chatHiFrom("Fixer")).first();
+  await talk.press("Enter");
+  const sampleUntilAnswered = async (deadline: number): Promise<void> => {
+    if (await fixerReply.isVisible()) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error("Fixer never answered");
+    }
+    seen.push(await typingRows.allInnerTexts());
+    // The composer names who answers, too (its rotating hints included).
+    hints.add((await talk.getAttribute("placeholder")) ?? "");
+    await page.waitForTimeout(100);
+    await sampleUntilAnswered(deadline);
+  };
+  await sampleUntilAnswered(Date.now() + STEP_TIMEOUT_MS);
+  // Settled: nobody else is left thinking.
+  await page.waitForTimeout(2500);
+  seen.push(await typingRows.allInnerTexts());
+  const bad = seen.find(
+    (rows) => rows.length > 1 || rows.some((row) => !row.includes("Fixer"))
+  );
+  if (bad) {
+    throw new Error(
+      `wrong typing rows after the handover: ${JSON.stringify(bad)}`
+    );
+  }
+  hints.add((await talk.getAttribute("placeholder")) ?? "");
+  if ([...hints].some((hint) => hint.includes("Handoff"))) {
+    throw new Error(`the composer still names Handoff: ${[...hints]}`);
+  }
+  step(
+    `  typing rows sampled ${seen.length}x, ${seen.filter((rows) => rows.length > 0).length} showing: only Fixer's`
+  );
+  await shot("12c-talking-to-fixer");
+  const handoffItem = page
+    .getByRole("menuitemradio", { name: /Handoff/u })
+    .first();
+  const openSwitcher = async (name: string) => {
+    await switcher.click();
+    await handoffItem.waitFor();
+    // Past the menu's open animation.
+    await page.waitForTimeout(600);
+    await shot(name);
+  };
+  await openSwitcher("12d-switcher-open");
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openSwitcher("12d-switcher-open-dark");
+  await handoffItem.click();
+  await page
+    .getByRole("button", { name: /^Talking to Handoff/u })
+    .waitFor({ timeout: 30_000 });
+  await talk.fill("@");
+  await page
+    .getByRole("listbox", { name: "Talk to" })
+    .getByRole("option", { name: SECOND })
+    .waitFor();
+  await page.waitForTimeout(400);
+  await shot("12a-mention-menu-dark");
+  await talk.fill("");
+  await page.goto(otherChat);
+  await page.getByText(chatHiFrom("Fixer")).first().waitFor({
+    timeout: 30_000,
+  });
+  await shot("12e-chat-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+
+  step("the fixer's Chat button starts a chat with it");
+  await page.goto(`${WEB}/agents/${ROLE}`);
+  await page.getByRole("link", { name: "Chat", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Talking to Fixer/u })
+    .waitFor({ timeout: 30_000 });
+  await shot("12f-new-chat-with-fixer");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

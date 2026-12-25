@@ -23,6 +23,20 @@ import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
 import type { ChatSettings } from "#/components/chat/chat-input.tsx";
 import { ChatInput } from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
+import type {
+  Talkable,
+  TalkTarget,
+} from "#/components/chat/composer/talk-to.ts";
+import {
+  answeringTalkable,
+  parseWithParam,
+  talkableFor,
+  targetOf,
+} from "#/components/chat/composer/talk-to.ts";
+import {
+  TalkToSwitcher,
+  useTalkables,
+} from "#/components/chat/composer/talk-to-switcher.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
 import type { ChatSuggestion } from "#/lib/chat-home.ts";
@@ -31,6 +45,7 @@ import {
   initialChatPhase,
   isDocked,
 } from "#/lib/chat-phase.ts";
+import type { ChatDetail } from "#/lib/chats-api.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import { folderTail } from "#/lib/repo-label.ts";
@@ -73,6 +88,8 @@ const useFocusOnOpen = (
 interface ChatSurfaceProps {
   /** The conversation to open; undefined starts a new one. */
   initialChatId?: Id<"threads">;
+  /** A new chat with this one (`?with=role:trend-scout`, an agent's Chat button). */
+  initialWith?: string;
   /** The first message created this chat: its URL can follow. */
   onCreated: (chatId: Id<"threads">) => void;
 }
@@ -82,7 +99,55 @@ interface ChatSurfaceProps {
  * composer that glides from the middle of the empty screen to the bottom on
  * the first message, and stays there.
  */
-const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
+/**
+ * Who the chat talks to: a new chat's pick (`?with=`, the switcher), or the
+ * open chat's (chats.get chatWith, chats.setOrchestrator).
+ */
+const useTalkTo = (
+  chat: ChatDetail | null | undefined,
+  initialWith: string | undefined
+) => {
+  const items = useTalkables();
+  const [picked, setPicked] = useState<TalkTarget | null>();
+  const setOrchestrator = useMutation(chatsApi.setOrchestrator);
+  const fromUrl = useMemo(() => {
+    const wanted = parseWithParam(initialWith);
+    const item = wanted
+      ? items.find(
+          (entry) => entry.kind === wanted.kind && entry.handle === wanted.slug
+        )
+      : undefined;
+    return item ? targetOf(item) : undefined;
+  }, [initialWith, items]);
+  const newChatTarget = picked === undefined ? (fromUrl ?? null) : picked;
+  const target = chat ? (chat.chatWith as TalkTarget | null) : newChatTarget;
+  const value = talkableFor(items, target);
+  const answering = chat ? answeringTalkable(items, chat.answering) : value;
+  const chatId = chat?._id;
+  const pick = useCallback(
+    (item: Talkable) => {
+      const next = targetOf(item);
+      if (!chatId) {
+        setPicked(next);
+        return;
+      }
+      setOrchestrator({
+        chatId,
+        target: next as Parameters<typeof setOrchestrator>[0]["target"],
+      }).catch((error: unknown) => {
+        toast.error(threadErrorMessage(error, "Couldn't switch. Try again."));
+      });
+    },
+    [chatId, setOrchestrator]
+  );
+  return { answering, items, newChatTarget, pick, value };
+};
+
+const ChatSurface = ({
+  initialChatId,
+  initialWith,
+  onCreated,
+}: ChatSurfaceProps) => {
   const [chatId, setChatId] = useState(initialChatId);
   const [phase, dispatch] = useReducer(
     chatPhaseReducer,
@@ -99,6 +164,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const create = useMutation(chatsApi.create);
   const send = useMutation(chatsApi.send);
   const { data: chat } = useQuery(chatQuery(chatId));
+  const talk = useTalkTo(chat, initialWith);
 
   const { clear: clearAttachments } = attachments;
   const post = useCallback(
@@ -165,6 +231,13 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
           ? { permissionMode: settings.permissionMode }
           : {}),
         ...(settings.modelId ? { modelId: settings.modelId } : {}),
+        ...(talk.newChatTarget
+          ? {
+              talkTo: talk.newChatTarget as NonNullable<
+                Parameters<typeof create>[0]["talkTo"]
+              >,
+            }
+          : {}),
         ...(attachmentIds.current.length > 0
           ? { attachmentIds: attachmentIds.current }
           : {}),
@@ -241,10 +314,21 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const missing =
     chatId !== undefined &&
     (state.status === "missing" || state.status === "failed");
+  const answeringName = talk.answering?.name ?? "Handoff";
   let placeholder = "Ask anything, or hand off some work…";
   if (docked) {
-    placeholder = "Reply to Handoff…";
+    placeholder = `Reply to ${answeringName}…`;
+  } else if (talk.value && !talk.value.isLead) {
+    placeholder = `Ask ${talk.value.name} anything…`;
   }
+  const switcher = (
+    <TalkToSwitcher
+      className="h-6 px-1.5"
+      items={talk.items}
+      onPick={talk.pick}
+      value={talk.value}
+    />
+  );
 
   return (
     <div
@@ -263,6 +347,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
       >
         {docked ? (
           <ChatConversation
+            answeringKey={chat?.answering.agentKey ?? undefined}
             column={COLUMN}
             firstText={firstText}
             followUp={followUpRef}
@@ -275,6 +360,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
               />
             }
             missing={missing}
+            replyKey={chat?.replyKey}
             state={state}
             tasks={chat?.tasks ?? NO_TASKS}
           />
@@ -304,12 +390,14 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
           repositoryId={repositoryId}
           sending={sending}
           settings={settings}
+          switcher={switcher}
           text={text}
           textareaRef={textareaRef}
         />
         {docked ? (
           <p className="text-fg-4 mt-1.5 text-center text-xs max-sm:hidden">
-            Handoff can start tasks for your agents. Each one opens under Tasks.
+            {answeringName} can start tasks for your agents. Each one opens
+            under Tasks.
           </p>
         ) : null}
       </div>
@@ -331,20 +419,32 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
  * none (`/dashboard`, a new chat). The surface is kept while a chat it just
  * created takes over the URL, so the first message's animation runs on.
  */
-export const ChatHome = ({ chatId }: { chatId?: Id<"threads"> }) => {
+export const ChatHome = ({
+  chatId,
+  talkWith,
+}: {
+  chatId?: Id<"threads">;
+  /** `?with=role:<slug>`: a new chat talks to that one. */
+  talkWith?: string;
+}) => {
   const navigate = useNavigate();
   const [session, setSession] = useState<{
     /** A chat this surface just created: its URL arriving is no new chat. */
     adopted?: Id<"threads">;
     chatId?: Id<"threads">;
     key: number;
-  }>({ chatId, key: 0 });
+    talkWith?: string;
+  }>({ chatId, key: 0, talkWith });
   if (session.chatId !== chatId) {
     const adopted = chatId !== undefined && chatId === session.adopted;
     setSession({
       chatId,
       key: adopted ? session.key : session.key + 1,
+      talkWith,
     });
+  } else if (chatId === undefined && session.talkWith !== talkWith) {
+    // "Chat" on another agent's page while a new chat is open.
+    setSession({ chatId, key: session.key + 1, talkWith });
   }
   useNewChatShortcut();
   const onCreated = useCallback(
@@ -361,6 +461,7 @@ export const ChatHome = ({ chatId }: { chatId?: Id<"threads"> }) => {
   return (
     <ChatSurface
       initialChatId={chatId}
+      initialWith={session.talkWith}
       key={session.key}
       onCreated={onCreated}
     />

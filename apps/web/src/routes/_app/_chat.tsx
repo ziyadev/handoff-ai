@@ -1,5 +1,5 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { createFileRoute, useParams } from "@tanstack/react-router";
+import { createFileRoute, useParams, useSearch } from "@tanstack/react-router";
 import { ChatHome } from "#/components/chat/chat-screen.tsx";
 
 // Home is one chat with Handoff: `/dashboard` (a new chat) and
@@ -11,5 +11,11 @@ export const Route = createFileRoute("/_app/_chat")({
 
 function ChatLayout() {
   const { chatId } = useParams({ strict: false });
-  return <ChatHome chatId={chatId as Id<"threads"> | undefined} />;
+  const search: { with?: string } = useSearch({ strict: false });
+  return (
+    <ChatHome
+      chatId={chatId as Id<"threads"> | undefined}
+      talkWith={chatId ? undefined : search.with}
+    />
+  );
 }
