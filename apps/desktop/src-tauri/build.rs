@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "restart_to_update",
     "quick_prompt_hide",
     "quick_prompt_dispatch",
+    "quick_prompt_ready",
 ];
 
 fn main() {
