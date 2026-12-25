@@ -354,10 +354,23 @@ try {
   await page.getByText("my-project").first().waitFor({ timeout: 30_000 });
   await shot("03-folder-added");
 
+  // A fill before the page hydrates is lost (slow Windows runners): fill until
+  // the Hand off button turns on.
+  const fillTask = async (text: string) => {
+    const box = page.getByLabel("What should get done?");
+    const send = page.getByRole("button", { name: "Hand off" });
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await box.fill(text);
+      if (await send.isEnabled()) {
+        return;
+      }
+      await page.waitForTimeout(1000);
+    }
+    throw new Error("the Hand off button never turned on");
+  };
+
   step("hand off a task");
-  await page
-    .getByLabel("What should get done?")
-    .fill("Add a HELLO.md with a greeting to the project.");
+  await fillTask("Add a HELLO.md with a greeting to the project.");
   await page.getByRole("button", { name: "Hand off" }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
     timeout: STEP_TIMEOUT_MS,
@@ -384,7 +397,7 @@ try {
 
   const newThread = async (text: string) => {
     await page.goto(`${WEB}/threads/new`);
-    await page.getByLabel("What should get done?").fill(text);
+    await fillTask(text);
     await page.getByRole("button", { name: "Hand off" }).click();
     await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
       timeout: STEP_TIMEOUT_MS,
