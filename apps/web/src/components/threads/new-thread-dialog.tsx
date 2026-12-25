@@ -37,6 +37,7 @@ import {
 } from "#/components/ui/select.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { threadErrorMessage, threadParam } from "#/lib/threads.ts";
 import { useCan } from "#/lib/workspace.ts";
 
@@ -45,9 +46,21 @@ const TEXTAREA_CLASS =
 
 /** Select value for "let Handoff pick" (the backend picks a prepared repo). */
 const AUTO_REPO = "auto";
+/** Select value for "No folder": research or discussion, nothing to ship. */
+const NO_FOLDER = "none";
+
+/** `api.threads.create`'s `repositoryId` for the select's value. */
+const repositoryArg = (repo: string): Id<"repositories"> | null | undefined => {
+  if (repo === NO_FOLDER) {
+    return null;
+  }
+  return repo === AUTO_REPO ? undefined : (repo as Id<"repositories">);
+};
 
 /** Where a new thread starts: `todo` wakes the lead, `backlog` parks it. */
 export type NewThreadStatus = "backlog" | "todo";
+
+const NO_FOLDER_CHOICE = `${NO_FOLDER_LABEL} (research / discussion)`;
 
 const isPriority = (value: string): value is ThreadPriority =>
   PRIORITIES.some((item) => item === value);
@@ -71,7 +84,7 @@ const NewThreadForm = ({
   const repositories = overview?.repositories ?? [];
   const [title, setTitle] = useState("");
   const [brief, setBrief] = useState("");
-  const [repo, setRepo] = useState<string>(AUTO_REPO);
+  const [repo, setRepo] = useState<string>(NO_FOLDER);
   const [priority, setPriority] = useState<ThreadPriority>("none");
   const [assignee, setAssignee] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
@@ -101,8 +114,7 @@ const NewThreadForm = ({
         const { key, threadId } = await create({
           title: title.trim(),
           brief: brief.trim(),
-          repositoryId:
-            repo === AUTO_REPO ? undefined : (repo as Id<"repositories">),
+          repositoryId: repositoryArg(repo),
           status,
           priority,
           startAt,
@@ -189,7 +201,7 @@ const NewThreadForm = ({
 
   const repoLabel =
     repositories.find((item) => item._id === repo)?.fullName ??
-    "Let Handoff pick";
+    (repo === AUTO_REPO ? "Let Handoff pick" : NO_FOLDER_CHOICE);
 
   return (
     <form className="flex flex-col gap-3.5" onSubmit={submit}>
@@ -216,18 +228,23 @@ const NewThreadForm = ({
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor="new-thread-repo">Repository</FieldLabel>
+        <FieldLabel htmlFor="new-thread-repo">
+          {IS_DESKTOP ? "Folder" : "Repository"}
+        </FieldLabel>
         <Select disabled={reposPending} onValueChange={setRepo} value={repo}>
           <SelectTrigger className="w-full" id="new-thread-repo">
             <SelectValue>{repoLabel}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
+            <SelectItem value={NO_FOLDER}>{NO_FOLDER_CHOICE}</SelectItem>
             {repositories.map((item) => (
               <SelectItem key={item._id} value={item._id}>
                 {item.fullName}
               </SelectItem>
             ))}
+            {repositories.length > 0 ? (
+              <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
+            ) : null}
           </SelectContent>
         </Select>
         {overview && repositories.length === 0 ? (
@@ -240,7 +257,7 @@ const NewThreadForm = ({
             >
               {IS_DESKTOP ? "Add one" : "Connect one"}
             </Link>{" "}
-            so agents can work on code.
+            when agents should work on code. Research and discussion need none.
           </FieldDescription>
         ) : null}
       </Field>

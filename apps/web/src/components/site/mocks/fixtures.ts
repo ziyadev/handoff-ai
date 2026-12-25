@@ -122,6 +122,7 @@ const card = (input: CardInput): BoardCard => {
       ? mockId<"repositories">(`repo-${input.repo}`)
       : undefined,
     repoFullName: input.repo,
+    hasFolder: input.repo !== undefined,
     lead: hasLead ? LEADS[lead] : null,
     agents: (input.workers ?? []).map((role) =>
       worker(role, lead, input.live === true)

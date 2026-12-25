@@ -31,6 +31,7 @@ import {
   PriorityPicker,
   priorityLabel,
 } from "#/components/threads/priority.tsx";
+import { ResearchTag } from "#/components/threads/research-tag.tsx";
 import type { ScheduleMode } from "#/components/threads/schedule-start.tsx";
 import {
   ScheduledStartBadge,
@@ -62,6 +63,7 @@ import {
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useOpenFolder } from "#/lib/open-folder.ts";
 import { repoLabel } from "#/lib/repo-label.ts";
+import { isFolderless, statusLabelFor } from "#/lib/thread-kind.ts";
 import type {
   HumanParticipant,
   Participant,
@@ -179,6 +181,7 @@ const StatusOption = ({
  */
 const StatusControl = ({
   attention,
+  folderless,
   live,
   onSchedule,
   onSetStatus,
@@ -187,6 +190,8 @@ const StatusControl = ({
   threadKey,
 }: {
   attention: "none" | "needs-you";
+  /** No folder or repository: "In review" reads "Findings ready". */
+  folderless: boolean;
   /** An agent on the thread is working right now. */
   live: boolean;
   /** Opens the schedule picker; omitted when the thread can't be scheduled. */
@@ -235,7 +240,7 @@ const StatusControl = ({
   const cancel = useCallback(() => setPending(null), []);
   // Needs-you wins over "In progress" while the thread is open (as in the list).
   const shown = toListStatus(status, attention);
-  const shownLabel = listStatusLabel[shown];
+  const shownLabel = statusLabelFor(shown, listStatusLabel[shown], folderless);
   const pill = (
     <>
       <StatusIcon className="size-3" status={listStatusGlyph[shown]} />
@@ -372,6 +377,22 @@ const SourceBadge = ({ source }: { source: ThreadDetail["source"] }) => {
         {content}
       </a>
     </Badge>
+  );
+};
+
+/** Where the work happens: the folder or repository, or "Research" without one. */
+const RepoTag = ({ hasFolder, repo }: { hasFolder: boolean; repo: string }) => {
+  if (isFolderless({ hasFolder })) {
+    return <ResearchTag />;
+  }
+  if (IS_DESKTOP && repo.startsWith("local/")) {
+    return <OpenFolderChip repo={repo} />;
+  }
+  return (
+    <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
+      <RepoKindIcon size={12} />
+      <span className="truncate font-mono text-[12px]">{repoLabel(repo)}</span>
+    </span>
   );
 };
 
@@ -513,9 +534,11 @@ export const ThreadHeader = ({
   const inBacklog = thread.status === "backlog";
   const scheduledAt = inBacklog ? thread.scheduledStartAt : undefined;
   const schedulable = canSchedule && inBacklog && threadId !== undefined;
+  const folderless = isFolderless(thread);
   const statusControl = (
     <StatusControl
       attention={attention}
+      folderless={folderless}
       live={live}
       onSchedule={schedulable ? openPicker : undefined}
       onSetStatus={onSetStatus}
@@ -562,16 +585,7 @@ export const ThreadHeader = ({
             )}
           </>
         )}
-        {IS_DESKTOP && thread.repo.startsWith("local/") ? (
-          <OpenFolderChip repo={thread.repo} />
-        ) : (
-          <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-            <RepoKindIcon size={12} />
-            <span className="truncate font-mono text-[12px]">
-              {repoLabel(thread.repo)}
-            </span>
-          </span>
-        )}
+        <RepoTag hasFolder={thread.hasFolder} repo={thread.repo} />
         {costNeedsLook(thread.budget) ? (
           <CostWarning budget={thread.budget} />
         ) : null}

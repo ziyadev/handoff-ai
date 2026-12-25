@@ -15,6 +15,7 @@ import {
   MessageBody,
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
+import { ResearchTag } from "#/components/threads/research-tag.tsx";
 import { SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import {
@@ -78,7 +79,9 @@ const LiveThreadRow = ({ thread }: { thread: LiveThread }) => (
                 {thread.repo}
               </span>
             </span>
-          ) : null}
+          ) : (
+            <ResearchTag />
+          )}
           <span className="shrink-0 tabular-nums">{thread.cost}</span>
         </span>
       </span>

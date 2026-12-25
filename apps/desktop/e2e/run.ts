@@ -534,7 +534,10 @@ try {
 
   step("add the project folder");
   await page.goto(`${WEB}/threads/new`);
-  await page.getByRole("button", { name: "Add a folder" }).first().click();
+  // A new task needs no folder ("No folder" is picked); the picker adds one.
+  await page.getByRole("button", { name: "Folder: No folder" }).click();
+  await shot("03a-no-folder-default");
+  await page.getByRole("option", { name: "Add a folder…" }).click();
   await page.getByRole("textbox", { name: "Folder" }).fill(project);
   await page.getByRole("button", { name: "Add folder" }).click();
   await page.getByText("my-project").first().waitFor({ timeout: 30_000 });

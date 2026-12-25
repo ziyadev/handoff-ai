@@ -17,6 +17,7 @@ import {
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -643,6 +644,8 @@ export interface ThreadListItem {
   key: string;
   lastUpdate?: { authorKey: string; text: string };
   priority: ThreadListRow["priority"];
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   repo: string;
   /** Epoch ms a backlog thread is set to start on its own. */
   scheduledStartAt?: number;
@@ -653,8 +656,6 @@ export interface ThreadListItem {
   title: string;
   updatedAt: number;
 }
-
-export const NO_REPO = "No repository";
 
 /** List agents carry less than thread agents: enough for the avatar stack. */
 const toListAgent = (
@@ -684,6 +685,7 @@ export const toListItem = (row: ThreadListRow): ThreadListItem => ({
   source: row.source.kind,
   sourceRef: row.source.issueKey,
   repo: row.repoFullName ?? NO_REPO,
+  hasFolder: row.hasFolder,
   agents: row.agents.map(toListAgent),
   assigneeUserId: row.assigneeUserId,
   cost: row.costUsd,

@@ -431,6 +431,8 @@ export interface ThreadDetail {
   participants: Participant[];
   /** Linear-style priority (`none` = not triaged). */
   priority: "urgent" | "high" | "medium" | "low" | "none";
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   repo: string;
   /** Epoch ms a backlog thread is set to start on its own. */
   scheduledStartAt?: number;

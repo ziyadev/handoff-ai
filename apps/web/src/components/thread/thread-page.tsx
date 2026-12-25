@@ -22,6 +22,7 @@ import {
   AgentsRail,
   PANEL_SHORTCUT,
 } from "#/components/thread/agents-panel.tsx";
+import { FindingsClosed } from "#/components/thread/findings-closed.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { TypingRows } from "#/components/thread/live-activity.tsx";
 import {
@@ -81,6 +82,11 @@ import {
   sessionControl,
   sessionDisplay,
 } from "#/lib/sessions.ts";
+import {
+  findingsEntryId,
+  isClosedStatus,
+  isFolderless,
+} from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -163,7 +169,7 @@ const toSessionData = (
   items: SessionItem[],
   run: { runs: readonly SessionView[]; session: SessionView | undefined },
   driver: SessionDriverInfo,
-  repo: string
+  repo: string | undefined
 ): SessionSheetData => {
   const { session } = run;
   const current = !session || session._id === agent.sessionId;
@@ -293,6 +299,33 @@ const LiveAgentsRail = ({
 }: ComponentProps<typeof AgentsRail> & LiveAgentsProps) => (
   <AgentsRail agents={useLiveAgents(agents, threadId)} {...props} />
 );
+
+/**
+ * Research tasks (no folder or repository): the agents' last word is the
+ * answer, and closing one needs no merge, just "Closed — findings above".
+ */
+const useFindings = ({ activities, byId, thread }: ReadyState) => {
+  const folderless = isFolderless(thread);
+  const closed = isClosedStatus(thread.status);
+  const answered = closed || thread.status === "review";
+  const findingsId = useMemo(
+    () =>
+      folderless && answered
+        ? findingsEntryId(activities, (id) => {
+            const author = byId.get(id);
+            return author !== undefined && author.kind !== "human";
+          })
+        : undefined,
+    [activities, answered, byId, folderless]
+  );
+  return {
+    /** Closed research task: "Closed — findings above" over the composer. */
+    closedResearch: folderless && closed,
+    findingsId,
+    /** The session sheet's "Repo" fact: none on a research task. */
+    sheetRepo: folderless ? undefined : thread.repo,
+  };
+};
 
 type ReadyState = ThreadState & {
   thread: NonNullable<ThreadState["thread"]>;
@@ -544,6 +577,8 @@ export const ThreadPage = ({
     },
     [release]
   );
+  const { closedResearch, findingsId, sheetRepo } = useFindings(state);
+
   const revealLatest = useCallback(
     (agentId: string) => {
       const latest = [...state.activities]
@@ -635,7 +670,7 @@ export const ThreadPage = ({
               transcript.items,
               { runs: agentRuns, session: shownRun },
               driverInfo(shownRun?.driver),
-              state.thread.repo
+              sheetRepo
             ),
             authors: state.byId,
           }
@@ -644,9 +679,9 @@ export const ThreadPage = ({
       agentRuns,
       driverInfo,
       sessionAgent,
+      sheetRepo,
       shownRun,
       state.byId,
-      state.thread.repo,
       transcript.items,
     ]
   );
@@ -730,6 +765,7 @@ export const ThreadPage = ({
                 <ThreadTimeline
                   activities={activities}
                   byId={state.byId}
+                  findingsId={findingsId}
                   newId={place.newId}
                   older={
                     state.hasOlder ? (
@@ -776,6 +812,14 @@ export const ThreadPage = ({
                 onShowInThread={planAnchorId ? showPlanInThread : undefined}
                 todos={state.todos}
                 variant="pinned"
+              />
+            ) : null}
+            {closedResearch ? (
+              <FindingsClosed
+                findingsId={findingsId}
+                onReveal={revealEntry}
+                onSetStatus={state.setStatus}
+                status={state.thread.status}
               />
             ) : null}
             <PendingApprovalBar

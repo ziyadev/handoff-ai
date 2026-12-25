@@ -2,9 +2,10 @@ import type { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { priorityRank } from "#/components/threads/priority.tsx";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type { ThreadListStatus, ThreadSource } from "#/lib/threads.ts";
-import { NO_REPO, toListStatus } from "#/lib/threads.ts";
+import { toListStatus } from "#/lib/threads.ts";
 
 // The board view of /threads (docs/plans/multica-learnings.md 1.1): one
 // `api.threadBoard.column` query per status column.

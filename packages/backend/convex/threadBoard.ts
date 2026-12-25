@@ -77,6 +77,8 @@ export const boardCardValidator = v.object({
   source: threadSourceValidator,
   repositoryId: v.optional(v.id("repositories")),
   repoFullName: v.optional(v.string()),
+  /** Works in a repository or folder; false = a research task. */
+  hasFolder: v.boolean(),
   lead: v.union(boardLeadValidator, v.null()),
   agents: v.array(boardAgentValidator),
   /** Plan progress: done items / items not cancelled (0/0 = no plan). */
@@ -353,6 +355,7 @@ export const column = query({
           source: thread.source,
           repositoryId: thread.repositoryId,
           repoFullName: thread.repoFullName,
+          hasFolder: thread.repositoryId !== undefined,
           lead: lead
             ? {
                 orchestratorId: lead._id,
