@@ -56,6 +56,8 @@ const itemValue = (item: Talkable) => `${item.kind}:${item.id}`;
 
 interface TalkToSwitcherProps {
   className?: string;
+  /** Just the avatar and name (a crowded composer strip); the label stays for screen readers. */
+  compact?: boolean;
   items: readonly Talkable[];
   onPick: (item: Talkable) => void;
   /** Who the chat talks to by default; undefined while loading. */
@@ -64,6 +66,7 @@ interface TalkToSwitcherProps {
 
 export const TalkToSwitcher = ({
   className,
+  compact = false,
   items,
   onPick,
   value,
@@ -92,9 +95,12 @@ export const TalkToSwitcher = ({
             className
           )}
           data-slot="chat-talk-to"
+          title={`Talking to ${value.name}`}
           type="button"
         >
-          <span className="shrink-0">Talking to</span>
+          <span className={cn("shrink-0", compact && "sr-only")}>
+            Talking to
+          </span>
           <TalkableAvatar item={value} size={16} />
           <span className="text-fg-2 truncate font-medium">{value.name}</span>
           <Icon className="text-fg-4 size-3 shrink-0" icon={ArrowDown01Icon} />

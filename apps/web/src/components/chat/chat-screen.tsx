@@ -324,6 +324,7 @@ const ChatSurface = ({
   const switcher = (
     <TalkToSwitcher
       className="h-6 px-1.5"
+      compact={docked}
       items={talk.items}
       onPick={talk.pick}
       value={talk.value}

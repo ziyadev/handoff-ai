@@ -775,6 +775,7 @@ try {
   await menu.getByRole("option", { name: "Fixer" }).first().waitFor();
   await page.getByText("Orchestrators", { exact: true }).first().waitFor();
   await page.getByText("Agents", { exact: true }).first().waitFor();
+  await page.waitForTimeout(400);
   await shot("12a-mention-menu");
   await menu.getByRole("option", { name: SECOND }).click();
   if ((await talk.inputValue()) !== `@${secondSlug} `) {
