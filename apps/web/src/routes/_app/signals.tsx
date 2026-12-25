@@ -27,6 +27,7 @@ import type { Stat } from "#/components/signals/stat-strip.tsx";
 import { StatStrip } from "#/components/signals/stat-strip.tsx";
 import { FilterTabs } from "#/components/threads/filter-tabs.tsx";
 import { Button } from "#/components/ui/button.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
 import { choiceParam, searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -191,7 +192,9 @@ const SignalFeed = ({
         <EmptyState
           description={
             sources.length === 0
-              ? "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive."
+              ? IS_DESKTOP
+                ? "Connect PostHog or Sentry, or send events from scripts on this computer, and alerts show up here."
+                : "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive."
               : "Your sources are connected. Signals show up here the moment an event arrives."
           }
           icon={CellularNetworkIcon}
@@ -317,10 +320,15 @@ function SignalsPage() {
 
   return (
     <AppPage
-      subtitle="Alerts and events from your tools, and how Handoff routed each one."
+      subtitle={
+        IS_DESKTOP
+          ? "Alerts from your tools, and the tasks Handoff opened for them."
+          : "Alerts and events from your tools, and how Handoff routed each one."
+      }
       title="Signals"
     >
-      <StatStrip label="Signals" stats={statCells} />
+      {/* The desktop app's tabs and filters carry the counts. */}
+      {IS_DESKTOP ? null : <StatStrip label="Signals" stats={statCells} />}
 
       <div className="mb-4">
         <FilterTabs
