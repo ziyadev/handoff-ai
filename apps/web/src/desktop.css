@@ -84,7 +84,8 @@ html[data-desktop="mac"] .desktop-drag-strip {
   display: block;
   height: 28px;
 }
-html[data-desktop="mac"] body:has([data-desktop-titlebar]) .desktop-drag-strip {
+html[data-desktop="mac"] body:has([data-desktop-titlebar]) .desktop-drag-strip,
+html[data-desktop="mac"] body:has([data-quick-prompt]) .desktop-drag-strip {
   display: none;
 }
 
@@ -109,4 +110,11 @@ html[data-desktop="mac"]
 html[data-desktop="mac"]
   header[data-desktop-titlebar]:not([data-slot="sidebar-inset"] *) {
   padding-left: calc(var(--desktop-traffic-lights-w) - 2.5rem);
+}
+
+/* The quick prompt window (routes/quick.tsx, a transparent window): only the
+   palette shows, floating over whatever is behind it. */
+html:has([data-quick-prompt]),
+html:has([data-quick-prompt]) body {
+  background: transparent;
 }

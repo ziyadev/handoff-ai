@@ -358,6 +358,43 @@ try {
     .getByText("Updates are checked and installed by the Handoff desktop app")
     .waitFor({ timeout: 30_000 });
   await shot("07-about-and-updates");
+
+  step("quick prompt: only the palette, over a transparent page");
+  // The same page (signed in), at the quick window's size.
+  const quick = page;
+  await quick.setViewportSize({ width: 760, height: 540 });
+  await quick.goto(`${WEB}/quick`);
+  const prompt = quick.getByPlaceholder("Ask Handoff or run a command…");
+  await prompt.waitFor({ timeout: 30_000 });
+  const background = await quick.evaluate(() =>
+    [document.documentElement, document.body]
+      .map((element) => getComputedStyle(element).backgroundColor)
+      .join(" ")
+  );
+  if (background !== "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)") {
+    throw new Error(`the quick prompt's page isn't transparent: ${background}`);
+  }
+  await quick.screenshot({
+    path: join(OUT, "08-quick-prompt.png"),
+    omitBackground: true,
+  });
+  // A command name runs the command; a sentence asks Handoff.
+  await prompt.fill("dark");
+  await quick
+    .getByRole("option")
+    .first()
+    .getByText("Mode: Dark")
+    .waitFor({ timeout: 10_000 });
+  await prompt.fill("why is the build slow on my laptop");
+  await quick
+    .getByRole("option")
+    .first()
+    .getByText("Ask Handoff:")
+    .waitFor({ timeout: 10_000 });
+  await quick.screenshot({
+    path: join(OUT, "09-quick-prompt-ask.png"),
+    omitBackground: true,
+  });
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {
