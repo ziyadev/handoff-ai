@@ -49,6 +49,11 @@ import { orchestratorsQuery } from "#/lib/team.ts";
 
 type SignalsTab = "feed" | "sources";
 
+/** What an empty feed says before any source is connected. */
+const NO_SOURCES_COPY = IS_DESKTOP
+  ? "Connect PostHog or Sentry, or send events from scripts on this computer, and alerts show up here."
+  : "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive.";
+
 export const Route = createFileRoute("/_app/signals")({
   // `?signal=<id>` opens the detail sheet, so it deep-links and Back closes it.
   // `?tab=sources` shows the sources; filters live in the URL too.
@@ -192,9 +197,7 @@ const SignalFeed = ({
         <EmptyState
           description={
             sources.length === 0
-              ? IS_DESKTOP
-                ? "Connect PostHog or Sentry, or send events from scripts on this computer, and alerts show up here."
-                : "Connect a webhook or a vendor like PostHog or Sentry, and alerts show up here as they arrive."
+              ? NO_SOURCES_COPY
               : "Your sources are connected. Signals show up here the moment an event arrives."
           }
           icon={CellularNetworkIcon}
