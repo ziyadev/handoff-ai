@@ -20,6 +20,7 @@ import type {
 } from "./threadModel";
 import {
   CHAT_THREAD_NUMBER,
+  isLeadAgent,
   isManuallySuspended,
   isRemoteControlLive,
   isTerminalSession,
@@ -458,11 +459,7 @@ export const leadKey = async (
   thread: Doc<"threads">
 ): Promise<string> => {
   const agents = await threadAgents(ctx, thread._id);
-  const lead = agents.find(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId === thread.leadOrchestratorId
-  );
+  const lead = agents.find((agent) => isLeadAgent(agent, thread));
   return lead?.key ?? "handoff";
 };
 

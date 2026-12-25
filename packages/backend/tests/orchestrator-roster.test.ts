@@ -541,3 +541,105 @@ describe("CI lines", () => {
     expect(statusLines()).toEqual([]);
   });
 });
+
+describe("Home chat grounding", () => {
+  /** A Home chat on the seeded team (chats.ts makes them for real). */
+  const openChat = async () => {
+    const { threadId } = await run<{ threadId: string }>(threads.create, {
+      title: "Chat",
+      brief: "Hi!",
+    });
+    await db.patch("threads", threadId, { kind: "chat" });
+    return threadId;
+  };
+
+  /** A specialist orchestrator made now (like a task's orchestrators_create). */
+  const insertSpecialist = async (slug: string, name: string) => {
+    const security = rows("orchestrators").find(
+      (row) => row.slug === "security"
+    );
+    const { _id, _creationTime, ...fields } = security ?? {};
+    return await db.insert("orchestrators", {
+      ...fields,
+      slug,
+      name,
+      charter: `${name}: makes cartoon explainer Shorts.`,
+      scope: [],
+    });
+  };
+
+  test("roles and orchestrators made after the chat started are marked new", async () => {
+    const chatId = await openChat();
+    await insertRole("video-editor", "handoff", { name: "Video editor" });
+    await insertSpecialist("video-studio", "Video Studio");
+    const { context } = await setupOf(chatId);
+    const roster = buildRoster(context);
+    expect(roster).toContain(
+      "- video-editor (Video editor) [read-only; claude-code/default] [new: added after this chat started]:"
+    );
+    expect(roster).toContain(
+      "- video-studio (Video Studio; specialist, hand_off) [new: added after this chat started]:"
+    );
+    // The seeded team was there before the chat: not marked.
+    expect(roster).toContain(
+      "- security (Security; specialist, hand_off): Audits risky changes"
+    );
+    expect(
+      context.roles.filter((role) => role.newInChat).map((role) => role.slug)
+    ).toEqual(["video-editor"]);
+  });
+
+  test("a task thread never marks its roster", async () => {
+    const threadId = await seededThread();
+    await insertRole("video-editor", "handoff");
+    await insertSpecialist("video-studio", "Video Studio");
+    const roster = buildRoster((await setupOf(threadId)).context);
+    expect(roster).toContain("video-studio");
+    expect(roster).not.toContain("[new:");
+  });
+
+  test("the chat's turn state lists the tasks it really started", async () => {
+    const chatId = await openChat();
+    const empty = turnStateMessage((await setupOf(chatId)).context);
+    expect(empty).toContain(
+      "Tasks started from this chat (newest first; the only tasks you started here):\n- none yet"
+    );
+    const first = await run<{ threadId: string }>(threads.create, {
+      title: "Build a video team",
+      brief: "Set up agents that make Shorts.",
+    });
+    const second = await run<{ threadId: string }>(threads.create, {
+      title: "Research thumbnails",
+      brief: "What works?",
+    });
+    await db.patch("threads", first.threadId, {
+      parentChatId: chatId,
+      status: "done",
+    });
+    await db.patch("threads", second.threadId, { parentChatId: chatId });
+    const numberOf = (id: string) =>
+      rows("threads").find((row) => row._id === id)?.number as number;
+    const state = turnStateMessage((await setupOf(chatId)).context);
+    const lines = state.split("\n").filter((line) => line.startsWith("- HND-"));
+    expect(lines[0]).toStartWith(
+      `- HND-${numberOf(second.threadId)} "Research thumbnails": `
+    );
+    expect(lines[1]).toBe(
+      `- HND-${numberOf(first.threadId)} "Build a video team": Done (closed)`
+    );
+    // A task thread has no such block.
+    const task = turnStateMessage((await setupOf(first.threadId)).context);
+    expect(task).not.toContain("Tasks started from this chat");
+  });
+
+  test("the chat's system prompt carries the grounding rules and the roster", async () => {
+    const chatId = await openChat();
+    const prompt = buildInstructions((await setupOf(chatId)).context);
+    expect(prompt).toContain("Stay grounded:");
+    expect(prompt).toContain(
+      "Never claim an action you didn't take with a tool"
+    );
+    expect(prompt).toContain("call message_task with its ref");
+    expect(prompt).toContain("Your team (the workspace's own roles");
+  });
+});

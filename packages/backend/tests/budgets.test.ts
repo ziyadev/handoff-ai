@@ -279,11 +279,12 @@ describe("monthly cap", () => {
 
     // Raising the cap lifts the block; no second cap notice this month.
     await db.patch("orchestrators", lead()._id, { monthlyCapUsd: 100 });
-    expect(
-      await errorText(
-        run(threadOps.delegate, { threadId, roleSlug: "fixer", task: "Fix" })
-      )
-    ).not.toContain("monthly cap");
+    const lifted = await run<{ sessionId: string }>(threadOps.delegate, {
+      threadId,
+      roleSlug: "fixer",
+      task: "Fix",
+    });
+    expect(lifted.sessionId).toBeTruthy();
   });
 
   test("no warn-at notice when Budget warning is off", async () => {

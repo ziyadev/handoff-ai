@@ -283,6 +283,7 @@ annotations) does the asking.
 | `memory_update`                  | W    | agent:manage       | none       | Correct or refine a fact, lesson or skill (title, text/steps, when-to-use, pinned) when it turned out wrong, vague or incomplete.                                                        |
 | `memory_archive`                 | W    | agent:manage       | none       | Archive a stale, wrong or duplicate fact, lesson or skill (out of the prompt; restorable with restore: true).                                                                            |
 | `skill_get`                      | R    | member             | none       | A saved skill's full steps (markdown) by name or id. Load it before planning work its when-to-use matches, then follow or adapt it.                                                      |
+| `skill_use`                      | R    | member             | none       | Loads an installed marketplace skill (skills.sh) by name: its SKILL.md instructions, or one of its files by path. Follow them when the work fits.                                        |
 
 <!-- tools:end -->
 

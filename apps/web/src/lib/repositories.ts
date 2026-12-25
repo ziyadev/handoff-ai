@@ -1,11 +1,13 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import { useQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { formatDateValue } from "#/lib/format-date.ts";
+import { repoLabelWith } from "#/lib/repo-label.ts";
 
 // Repositories: GitHub repos (via the Handoff GitHub App) that agents may
 // check out in their sandboxes. Everything lives in Convex
@@ -23,6 +25,18 @@ export type RepositoriesOverview = NonNullable<
   FunctionReturnType<typeof api.repositories.overview>
 >;
 export type Repository = RepositoriesOverview["repositories"][number];
+
+const NO_REPOSITORIES: readonly Repository[] = [];
+
+/**
+ * `repoLabel` for a thread's `repoFullName`, showing a local folder by its
+ * real name ("Mon Projet ü 文件", not its "Mon-Projet" identifier).
+ */
+export const useRepoLabel = (): ((fullName: string) => string) => {
+  const { data } = useQuery(repositoriesOverviewQuery);
+  const repos = data?.repositories ?? NO_REPOSITORIES;
+  return useCallback((fullName) => repoLabelWith(fullName, repos), [repos]);
+};
 export type GithubInstallation = RepositoriesOverview["installations"][number];
 export type AvailableAccount = FunctionReturnType<
   typeof api.githubApp.listAvailable

@@ -75,11 +75,14 @@ import {
   approvalActivityValidator,
   attentionValidator,
   BRIEF_MAX,
+  CHAT_HUMAN_MESSAGE_MAX,
   CLOSED_THREAD_STATUSES,
   delegationActivityValidator,
   eventActivityValidator,
   HUMAN_MESSAGE_MAX,
   handoffActivityValidator,
+  isChatThread,
+  isLeadAgent,
   isParkedThread,
   lastUpdateValidator,
   liveValidator,
@@ -165,6 +168,11 @@ const listRowValidator = v.object({
   source: threadSourceValidator,
   repositoryId: v.optional(v.id("repositories")),
   repoFullName: v.optional(v.string()),
+  /**
+   * The thread works in a repository or folder. False: a research task
+   * (no branch, pull request, merge or ship step; it closes with findings).
+   */
+  hasFolder: v.boolean(),
   costUsd: v.number(),
   budgetLimitUsd: v.number(),
   priority: threadPriorityValidator,
@@ -193,34 +201,31 @@ const humanValidator = v.object({
   isYou: v.boolean(),
 });
 
-const listAgents = async (
-  ctx: QueryCtx,
-  { _id: threadId, leadOrchestratorId }: Doc<"threads">
-) => {
+const listAgents = async (ctx: QueryCtx, thread: Doc<"threads">) => {
+  const threadId = thread._id;
   const agents = await ctx.db
     .query("threadAgents")
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", threadId))
     .take(MAX_LIST_AGENTS);
   return await Promise.all(
-    agents.map(
-      async ({ key, name, kind, status, harnessId, orchestratorId }) => {
-        const isOrchestrator = kind === "orchestrator";
-        const isLead = isOrchestrator && orchestratorId === leadOrchestratorId;
-        const specialist =
-          isOrchestrator && !isLead
-            ? await ctx.db.get("orchestrators", orchestratorId)
-            : null;
-        return {
-          key,
-          name,
-          kind,
-          status,
-          harnessId,
-          isLead,
-          icon: specialist?.icon,
-        };
-      }
-    )
+    agents.map(async (agent) => {
+      const { key, name, kind, status, harnessId, orchestratorId } = agent;
+      const isOrchestrator = kind === "orchestrator";
+      const isLead = isLeadAgent(agent, thread);
+      const specialist =
+        isOrchestrator && !isLead
+          ? await ctx.db.get("orchestrators", orchestratorId)
+          : null;
+      return {
+        key,
+        name,
+        kind,
+        status,
+        harnessId,
+        isLead,
+        icon: specialist?.icon,
+      };
+    })
   );
 };
 
@@ -261,6 +266,7 @@ export const list = query({
         source: thread.source,
         repositoryId: thread.repositoryId,
         repoFullName: thread.repoFullName,
+        hasFolder: thread.repositoryId !== undefined,
         costUsd: thread.costUsd,
         budgetLimitUsd: thread.budgetLimitUsd,
         priority: thread.priority ?? ("none" as const),
@@ -362,6 +368,12 @@ export const get = query({
       permissionModeOverridden: v.boolean(),
       /** The viewer's participant id (`user:<userId>`). */
       viewerKey: v.string(),
+      /**
+       * The thread works in a repository or folder. False: a research task
+       * (no branch, pull request, merge or ship step; it closes with its
+       * findings). Hide PR, merge and branch UI then.
+       */
+      hasFolder: v.boolean(),
     })
   ),
   handler: async (ctx, args) => {
@@ -408,6 +420,7 @@ export const get = query({
       })),
       ...(await permissionFields(ctx, thread)),
       viewerKey: userKey(actor.userId),
+      hasFolder: thread.repositoryId !== undefined,
     };
   },
 });
@@ -898,6 +911,8 @@ export const createManualThread = async (
     kind?: ThreadKind;
     /** The chat this task was started from (the orchestrator's create_task). */
     parentChatId?: Id<"threads">;
+    /** Runs right after the thread is created, before anyone wakes (chats.create picks who answers). */
+    onCreated?: (thread: Doc<"threads">) => Promise<Doc<"threads">>;
   } & ManualThreadPick,
   by?: ThreadAuthor
 ): Promise<{ key: string; threadId: Id<"threads"> }> => {
@@ -905,7 +920,11 @@ export const createManualThread = async (
   if (title.length === 0) {
     throw threadError("invalid", "Give the thread a title.");
   }
-  const brief = checkText("Brief", args.brief, BRIEF_MAX);
+  // A chat's brief is the person's first message.
+  const brief =
+    args.kind === "chat"
+      ? checkText("Message", args.brief, CHAT_HUMAN_MESSAGE_MAX)
+      : checkText("Brief", args.brief, BRIEF_MAX);
   const parked = args.status === "backlog";
   const { model, specialist } = await resolvePick(
     ctx,
@@ -919,7 +938,7 @@ export const createManualThread = async (
     );
   }
   const repository = await newThreadRepository(ctx, actor, args.repositoryId);
-  const thread = await createThread(ctx, {
+  const created = await createThread(ctx, {
     organizationId: actor.organizationId,
     title,
     status: parked ? "backlog" : "todo",
@@ -934,6 +953,7 @@ export const createManualThread = async (
       : { actingUserId: args.actingUserId }),
     leadModel: specialist ? undefined : model,
   });
+  const thread = args.onCreated ? await args.onCreated(created) : created;
   if (args.permissionMode) {
     await ctx.db.patch("threads", thread._id, {
       permissionMode: args.permissionMode,
@@ -1068,6 +1088,11 @@ const wakeTargets = (
   handles: readonly string[],
   askers: readonly string[] = []
 ): WakeTarget[] => {
+  // A chat's message is for whoever the chat talks to (chats.send switched
+  // to the one it @mentions): its lead, never a worker or a resting agent.
+  if (isChatThread(thread)) {
+    return [{ agentKey: undefined, workers: [] }];
+  }
   const mentioned = agents.filter((agent) => handles.includes(agent.key));
   const byKey = new Map(agents.map((agent) => [agent.key, agent]));
   const targets = new Map<string | undefined, string[]>();
@@ -1160,7 +1185,11 @@ export const postHumanMessage = async (
   forwardedTo: string[];
   wokeOrchestrator: boolean;
 }> => {
-  const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
+  const text = checkText(
+    "Message",
+    body,
+    isChatThread(thread) ? CHAT_HUMAN_MESSAGE_MAX : HUMAN_MESSAGE_MAX
+  );
   if (text.length === 0 && attachmentIds.length === 0) {
     throw threadError("invalid", "Write a message first.");
   }
@@ -1742,15 +1771,20 @@ export const moveThreadStatus = async (
   if (changed && status === "backlog") {
     await haltThreadWork(ctx, thread._id, author.key, "pause", true);
   }
-  const wake = changed
-    ? await statusWake(
-        ctx,
-        thread,
-        { fromBacklog, status },
-        author.name,
-        actor.userId
-      )
-    : null;
+  // A backlog ticket planned for a specialist: it gets the task now, and
+  // the lead isn't woken.
+  const handedOff =
+    changed && fromBacklog && (await handOffPlanned(ctx, thread, author));
+  const wake =
+    changed && !handedOff
+      ? await statusWake(
+          ctx,
+          thread,
+          { fromBacklog, status },
+          author.name,
+          actor.userId
+        )
+      : null;
   if (wake) {
     await wakeOrchestrator(ctx, thread._id, wake);
   }
@@ -1760,6 +1794,43 @@ export const moveThreadStatus = async (
     await startParkedTurns(ctx, thread._id);
   }
   return changed;
+};
+
+/**
+ * Leaving Backlog: hands the thread to its planned specialist (create_task's
+ * `orchestrator`) with its title and first message, and clears the plan.
+ * False when none was planned or it no longer takes hand-offs.
+ */
+const handOffPlanned = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  author: { key: string; name: string }
+): Promise<boolean> => {
+  const planned = thread.plannedOrchestratorId;
+  if (!planned) {
+    return false;
+  }
+  await ctx.db.patch("threads", thread._id, {
+    plannedOrchestratorId: undefined,
+  });
+  const specialist = await ctx.db.get("orchestrators", planned);
+  if (!takesHandoffs(specialist, thread.organizationId)) {
+    return false;
+  }
+  const first = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "message")
+    )
+    .first();
+  const body = first?.type === "message" ? first.body.trim() : "";
+  await handOffToSpecialist(ctx, thread, specialist, {
+    fromKey: author.key,
+    fromName: author.name,
+    reason: "planned when the ticket was created",
+    task: body ? `${thread.title}\n\n${body}` : thread.title,
+  });
+  return true;
 };
 
 /** Who turned approvals off, and how (wake text: "<name> <how>: ..."). */

@@ -20,6 +20,7 @@ import { sessionDisplay, toSessionSummary } from "#/lib/sessions.ts";
 import { setupStatusQuery } from "#/lib/setup.ts";
 import { sourceLabel as signalSourceLabel, useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   AgentParticipant,
   Participant,
@@ -29,7 +30,6 @@ import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
 import {
   formatAgoAt,
   formatClock,
-  NO_REPO,
   threadListQuery,
   threadParam,
   sourceLabel as threadSourceLabel,

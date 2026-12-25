@@ -47,6 +47,7 @@ import { ComposerMore } from "#/components/home/composer-more.tsx";
 import {
   AUTO_REPO,
   ConnectRepositoryNote,
+  NO_FOLDER,
   RepositoryChip,
   useLinkedRepository,
 } from "#/components/home/composer-repository.tsx";
@@ -65,7 +66,6 @@ import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
-import { useSetupStatus } from "#/lib/setup.ts";
 import { agentRolesQuery, useOrchestrators } from "#/lib/team.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
 import { prefetchThread } from "#/lib/thread-prefetch.ts";
@@ -141,12 +141,23 @@ const usePreset = (
 
 /**
  * The repository a new thread runs on: the one picked by hand, else the one a
- * pasted GitHub link names, else the workspace's default. While a link names
- * one that isn't connected (`missing`) there is none: sending asks first.
+ * pasted GitHub link names, else none ("No folder": research or discussion,
+ * nothing to ship). While a link names one that isn't connected (`missing`)
+ * there is none: sending asks first.
  */
+/** What `api.threads.create` gets for the chip's value. */
+const repositoryIdOf = (
+  value: string,
+  known: Id<"repositories"> | undefined
+): Id<"repositories"> | null | undefined => {
+  if (value === AUTO_REPO) {
+    return;
+  }
+  return known ?? null;
+};
+
 const useRepositoryChoice = (text: string) => {
   const { data: overview } = useQuery(repositoriesOverviewQuery);
-  const defaultId = useSetupStatus()?.defaultRepositoryId;
   const [picked, setPicked] = useState<string | undefined>();
   const [pastedUrl, setPastedUrl] = useState<string>();
   const url = pastedUrl && text.includes(pastedUrl) ? pastedUrl : undefined;
@@ -161,10 +172,8 @@ const useRepositoryChoice = (text: string) => {
     picked === undefined && linked?.status === "not_connected"
       ? linked
       : undefined;
-  const wanted = [picked, linkedId, missing ? undefined : defaultId].find(
-    (id) => typeof id === "string"
-  );
-  const known = repositories?.find((repo) => repo._id === wanted);
+  const value = picked ?? linkedId ?? NO_FOLDER;
+  const known = repositories?.find((repo) => repo._id === value);
 
   /** A newly pasted link wins over an earlier pick (not in the desktop app). */
   const readPaste = useCallback((pasted: string) => {
@@ -185,8 +194,11 @@ const useRepositoryChoice = (text: string) => {
     pick: setPicked,
     readPaste,
     repositories,
-    repositoryId: known?._id,
+    /** `null` = no folder on purpose; undefined = Handoff picks. */
+    repositoryId: repositoryIdOf(value, known?._id),
     reset,
+    /** The chip's value. */
+    value,
   };
 };
 
@@ -342,11 +354,12 @@ const ComposerForm = ({
       <ComposerFooter className="gap-0.5 px-2 pt-0.5 pb-2">
         <AttachButton onFiles={attachments.add} />
         <RepositoryChip
+          noFolder
           onChange={repository.pick}
           repositories={repository.repositories}
           text={text}
           unset={repository.missing !== undefined}
-          value={repository.repositoryId ?? AUTO_REPO}
+          value={repository.value}
         />
         <PermissionModePicker
           defaultMode={defaultMode}

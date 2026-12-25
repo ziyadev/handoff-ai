@@ -5,12 +5,44 @@
 // directory (the agent's clone of the repository), calls the Handoff MCP
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
+// For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
+// that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
+/** In the scratch prompt of a task without a repository (threadModel.ts). */
+const RESEARCH_PROMPT = "This task has no repository";
+/** Same as fake-llm.ts RESEARCH_FINDING. */
+const RESEARCH_FINDING = "Lead plus role agents";
+
+/** Skills in ~/.claude/skills, as Claude Code would load them (run.ts checks). */
+const listSkills = () => {
+  const root = join(
+    process.env.HOME ?? process.env.USERPROFILE ?? "",
+    ".claude",
+    "skills"
+  );
+  if (!existsSync(root)) {
+    return [];
+  }
+  return readdirSync(root).flatMap((name) => {
+    const file = join(root, name, "SKILL.md");
+    return existsSync(file)
+      ? [{ name, head: readFileSync(file, "utf8").slice(0, 400) }]
+      : [];
+  });
+};
+const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
+const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -69,21 +101,82 @@ const callMcp = async (server, id, method, params) => {
   return text;
 };
 
+/** A research task: no files, findings in report_result. */
+const reportResearch = async () => {
+  const leftovers = readdirSync(process.cwd());
+  note(`scratch entries: ${JSON.stringify(leftovers)}`);
+  emit({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Researched orchestrators." }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    },
+  });
+  const server = mcpServer();
+  if (server) {
+    await callMcp(server, 1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "e2e-stub", version: "1" },
+    });
+    await callMcp(server, 2, "tools/call", {
+      name: "report_result",
+      arguments: {
+        status: "done",
+        summary:
+          "An orchestrator is a lead model that delegates to role agents.",
+        facts: [],
+        findings: [
+          {
+            title: RESEARCH_FINDING,
+            severity: "info",
+            detail: `The lead plans and delegates; each agent works alone and reports (scratch was ${leftovers.length === 0 ? "empty" : "not empty"}).`,
+          },
+        ],
+      },
+    });
+  }
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "Researched orchestrators.",
+    num_turns: 1,
+    duration_ms: 10,
+    total_cost_usd: 0,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+};
+
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
+  note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
+  const research = prompt.includes(RESEARCH_PROMPT);
+  note(`research: ${research}`);
+  if (research) {
+    await reportResearch();
+    return;
+  }
+  const fileName = STRESS_FILE.exec(prompt)?.groups?.name ?? FILE_NAME;
+  const slowMs = Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0);
+  if (slowMs > 0) {
+    note(`working slowly for ${slowMs} ms`);
+    await new Promise((done) => setTimeout(done, slowMs));
+  }
 
   writeFileSync(
-    join(process.cwd(), FILE_NAME),
+    join(process.cwd(), fileName),
     `# Hello from Handoff\n\nWritten by the e2e stub agent.\nPrompt length: ${prompt.length}\n`
   );
   emit({
     type: "assistant",
     message: {
       role: "assistant",
-      content: [{ type: "text", text: `Created ${FILE_NAME}.` }],
+      content: [{ type: "text", text: `Created ${fileName}.` }],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -99,8 +192,8 @@ const main = async () => {
       name: "report_result",
       arguments: {
         status: "done",
-        summary: `Created ${FILE_NAME} with a greeting.`,
-        facts: [`Added ${FILE_NAME}`],
+        summary: `Created ${fileName} with a greeting.`,
+        facts: [`Added ${fileName}`],
       },
     });
   }
@@ -109,7 +202,7 @@ const main = async () => {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: `Created ${FILE_NAME}.`,
+    result: `Created ${fileName}.`,
     num_turns: 1,
     duration_ms: 10,
     total_cost_usd: 0,

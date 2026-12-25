@@ -32,7 +32,6 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { ChatModelPicker } from "#/components/chat/composer/chat-model-picker.tsx";
 import type {
   SlashCommand,
@@ -71,6 +70,11 @@ import {
   FolderPicker,
   useFolderActions,
 } from "#/components/chat/composer/folder-picker.tsx";
+import type { Talkable } from "#/components/chat/composer/talk-to.ts";
+import {
+  TalkableAvatar,
+  useTalkables,
+} from "#/components/chat/composer/talk-to-switcher.tsx";
 import {
   ChatComposer,
   ComposerStrip,
@@ -84,12 +88,10 @@ import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
 import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
 import { Icon } from "#/components/ui/icon.tsx";
-import type { MarkSource } from "#/lib/agent-marks.ts";
 import { chatQuery } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import { useAgentRoles } from "#/lib/team.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { useViewer } from "#/lib/viewer.ts";
 
@@ -122,6 +124,8 @@ export interface ChatInputProps {
   sending: boolean;
   /** A new chat's picks (model, permission mode). */
   settings?: ChatSettings;
+  /** Who the chat talks to ("Talking to …"), at the end of the footer strip. */
+  switcher?: ReactNode;
   text: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
@@ -299,15 +303,8 @@ const useChatDraft = (
   }, [key, text]);
 };
 
-interface MentionedRole {
-  handle: string;
-  id: string;
-  name: string;
-  role: MarkSource;
-}
-
 interface TrayRoleChipProps {
-  item: MentionedRole;
+  item: Talkable;
   onRemove: (handle: string) => void;
 }
 
@@ -316,7 +313,7 @@ const TrayRoleChip = ({ item, onRemove }: TrayRoleChipProps) => {
   const remove = useCallback(() => onRemove(item.handle), [item, onRemove]);
   return (
     <ComposerTrayChip
-      icon={<RoleAvatar role={item.role} size={14} />}
+      icon={<TalkableAvatar item={item} size={14} />}
       label={item.name}
       onRemove={remove}
       removeLabel={`Remove mention of ${item.name}`}
@@ -325,16 +322,16 @@ const TrayRoleChip = ({ item, onRemove }: TrayRoleChipProps) => {
 };
 
 interface MentionTrayProps {
-  mentioned: MentionedRole[];
+  mentioned: Talkable[];
   onRemove: (handle: string) => void;
 }
 
-/** Tray line: "With" then the `@mentioned` agents as removable chips. */
+/** Tray line: "Asking" then the `@mentioned` one(s), who answer this message. */
 const MentionTray = ({ mentioned, onRemove }: MentionTrayProps) => (
   <>
-    <span className="text-fg-3 shrink-0">With</span>
+    <span className="text-fg-3 shrink-0">Asking</span>
     <ul
-      aria-label="Agents brought in"
+      aria-label="Who answers this message"
       className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
     >
       {mentioned.map((item) => (
@@ -434,6 +431,7 @@ export const ChatInput = ({
   repositoryId,
   sending,
   settings = NO_SETTINGS,
+  switcher,
   text,
   textareaRef,
 }: ChatInputProps) => {
@@ -443,7 +441,7 @@ export const ChatInput = ({
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const { data: chat } = useQuery(chatQuery(chatId));
   const { data: defaults } = useQuery(composerDefaultsQuery);
-  const { roles } = useAgentRoles();
+  const talkables = useTalkables();
   const usage = useChatContextUsage(chatId);
   const repositories =
     overview === null ? NO_REPOSITORIES : overview?.repositories;
@@ -466,17 +464,6 @@ export const ChatInput = ({
     text.trim().length > 0 && !(attachments.uploading || attachments.failed);
 
   // ---- The `/` and `@` menus ------------------------------------------------
-  const mentionables = useMemo(
-    () =>
-      roles.map((role) => ({
-        id: role._id,
-        handle: role.slug,
-        name: role.name,
-        detail: role.purpose,
-        role,
-      })),
-    [roles]
-  );
   const commands = useMemo(
     () =>
       menu?.kind === "slash"
@@ -487,20 +474,22 @@ export const ChatInput = ({
   const mentions = useMemo(
     () =>
       menu?.kind === "mention"
-        ? filterMentionables(mentionables, menu.token.query)
+        ? filterMentionables(talkables, menu.token.query)
         : [],
-    [mentionables, menu]
+    [talkables, menu]
   );
   const menuItems = useMemo<ComposerMenuItem[]>(() => {
     if (menu?.kind === "slash") {
       return commands.map(commandItem);
     }
+    // @someone: they answer that message (chats.send), not Handoff.
     return mentions.map((item) => ({
-      id: item.id,
+      id: `${item.kind}-${item.id}`,
       label: item.name,
       detail: item.detail,
-      icon: <RoleAvatar role={item.role} size={18} />,
+      icon: <TalkableAvatar item={item} />,
       trailing: `@${item.handle}`,
+      group: item.kind === "role" ? "Agents" : "Orchestrators",
     }));
   }, [commands, mentions, menu]);
   const menuOpen = menu !== null && menuItems.length > 0;
@@ -783,10 +772,10 @@ export const ChatInput = ({
     [chat?.repositoryId, repositories]
   );
 
-  // Agents brought in with `@handle`: the tray lists them, like a thread's recipients.
+  // `@handle`: that orchestrator or agent answers this message (chats.send).
   const mentioned = useMemo(
-    () => mentionedIn(text, mentionables),
-    [mentionables, text]
+    () => mentionedIn(text, talkables),
+    [talkables, text]
   );
   const removeMention = useCallback(
     (handle: string) => onChange(withoutMention(text, handle)),
@@ -828,6 +817,7 @@ export const ChatInput = ({
           />
           {folderControl}
           {folder.dialog}
+          {switcher}
         </ComposerStrip>
       }
       header={
@@ -852,7 +842,7 @@ export const ChatInput = ({
         menuOpen ? (
           <ComposerMenu
             activeIndex={active}
-            heading={menu?.kind === "slash" ? "Commands" : "Bring in an agent"}
+            heading={menu?.kind === "slash" ? "Commands" : "Talk to"}
             id={listId}
             items={menuItems}
             onHover={setActiveIndex}
@@ -895,7 +885,7 @@ export const ChatInput = ({
             <Icon className="size-4" icon={SlashIcon} />
           </ComposerToolButton>
           <ComposerToolButton
-            label="Bring in an agent (@)"
+            label="Talk to an agent (@)"
             onClick={openMentions}
           >
             <Icon className="size-4" icon={AtIcon} />

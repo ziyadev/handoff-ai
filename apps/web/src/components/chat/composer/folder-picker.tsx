@@ -1,6 +1,6 @@
 import {
   ArrowDown01Icon,
-  Folder01Icon,
+  BubbleChatSearchIcon,
   FolderOpenIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
@@ -8,7 +8,6 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
-import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { useAddFolderDialog } from "#/components/repositories/add-folder-dialog.tsx";
 import { RepoTile } from "#/components/repositories/repo-parts.tsx";
 import {
@@ -33,22 +32,25 @@ import {
   useAddLocalFolder,
   useBrowseFolder,
 } from "#/lib/local-folders.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
+import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // The composer's folder picker (in its docked footer strip): which folder (repository) this chat's work is
-// about. Lists the added folders, "Let Handoff pick", "Find a folder…" (type
+// about. "No folder" first (the default: research and discussion need none,
+// and a folder named in the message is still found), the added folders,
+// "Find a folder…" (type
 // or browse a path) and, in the desktop app, "Browse…" straight to the
 // computer's own folder picker.
 
-/** Radio value for "let Handoff pick". */
+/** Radio value for "No folder" (Handoff still finds one named in the ask). */
 export const AUTO_FOLDER = "";
 
 const TRIGGER =
   "text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1 rounded-md px-1.5 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
 
-const repoLabel = (repo: Repository) =>
-  repo.kind === "local" ? repo.name : repo.fullName;
+const repoLabel = (repo: Repository) => repositoryLabel(repo);
 
 const repoWhere = (repo: Repository) => repo.localPath ?? repo.fullName;
 
@@ -123,10 +125,10 @@ export const FolderPicker = ({
     [repositories, value]
   );
   const noun = IS_DESKTOP ? "folder" : "repository";
-  const label = selected ? repoLabel(selected) : "Any folder";
+  const label = selected ? repoLabel(selected) : NO_FOLDER_LABEL;
   const where = selected
     ? repoWhere(selected)
-    : `Handoff picks the ${noun} from what you ask`;
+    : `Research and discussion need no ${noun}; name one and Handoff finds it`;
 
   return (
     <DropdownMenu onOpenChange={onOpenChange} open={open}>
@@ -146,7 +148,10 @@ export const FolderPicker = ({
                   size={13}
                 />
               ) : (
-                <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
+                <Icon
+                  className="size-3.5 shrink-0"
+                  icon={BubbleChatSearchIcon}
+                />
               )}
               <span className="truncate">{label}</span>
               <Icon
@@ -169,11 +174,11 @@ export const FolderPicker = ({
         <DropdownMenuLabel>Work in</DropdownMenuLabel>
         <DropdownMenuRadioGroup onValueChange={onChange} value={value}>
           <DropdownMenuRadioItem value={AUTO_FOLDER}>
-            <LeadAvatar size={16} />
+            <Icon className="text-fg-3 size-4" icon={BubbleChatSearchIcon} />
             <span className="flex min-w-0 flex-col">
-              <span>Let Handoff pick</span>
+              <span>{NO_FOLDER_LABEL}</span>
               <span className="text-fg-3 text-xs">
-                From what you ask, or none
+                Research, discussion, or name a {noun} when you ask
               </span>
             </span>
           </DropdownMenuRadioItem>
@@ -219,10 +224,10 @@ interface FolderBadgeProps {
 
 /** A started chat's folder: shown, not changed (the chat already works there). */
 export const FolderBadge = ({ repository }: FolderBadgeProps) => {
-  const label = repository ? repoLabel(repository) : "Any folder";
+  const label = repository ? repoLabel(repository) : NO_FOLDER_LABEL;
   const where = repository
     ? repoWhere(repository)
-    : "Handoff picks a folder for each task";
+    : "Tasks run without a folder unless you name one";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -239,7 +244,7 @@ export const FolderBadge = ({ repository }: FolderBadgeProps) => {
               size={13}
             />
           ) : (
-            <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
+            <Icon className="size-3.5 shrink-0" icon={BubbleChatSearchIcon} />
           )}
           <span className="truncate">{label}</span>
         </button>

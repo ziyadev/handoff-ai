@@ -1,6 +1,6 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
-import { Folder01Icon } from "@hugeicons/core-free-icons";
+import { BubbleChatSearchIcon, Folder01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useCallback, useMemo } from "react";
@@ -16,48 +16,84 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { saveComposerDraft } from "#/lib/composer-draft.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
+import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { useViewer } from "#/lib/viewer.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 /** Picker value for "let Handoff pick a repository". */
 export const AUTO_REPO = "";
+/** Picker value for "no folder": research or discussion, nothing to ship. */
+export const NO_FOLDER = "__no_folder__";
 /** Matches no option, so the chip shows its empty label. */
 const NOTHING_PICKED = "__none__";
 /** Picker glyph size (matches the orchestrator avatars). */
 const ICON_SIZE = 16;
 
-const repositoryGroups = (
-  repositories: readonly Repository[]
-): PickerGroup[] => [
-  {
-    id: "repositories",
-    heading: IS_DESKTOP ? "Folders" : "Repositories",
-    options: repositories.map((repo) => ({
-      id: repo._id,
-      label: repo.kind === "local" ? repo.name : repo.fullName,
+const noFolderGroup: PickerGroup = {
+  id: "none",
+  options: [
+    {
+      id: NO_FOLDER,
+      label: NO_FOLDER_LABEL,
       icon: (
-        <RepoTile
-          className="rounded-[5px]"
-          local={repo.kind === "local"}
+        <Icon
+          className="text-fg-3"
+          icon={BubbleChatSearchIcon}
           size={ICON_SIZE}
         />
       ),
-    })),
-  },
-  {
-    id: "auto",
-    options: [
-      {
-        id: AUTO_REPO,
-        label: "Let Handoff pick",
-        icon: <LeadAvatar size={ICON_SIZE} />,
-      },
-    ],
-  },
-];
+      meta: "Research, discussion",
+    },
+  ],
+};
+
+const folderGroups = (repositories: readonly Repository[]): PickerGroup[] =>
+  repositories.length === 0
+    ? []
+    : [
+        {
+          id: "repositories",
+          heading: IS_DESKTOP ? "Folders" : "Repositories",
+          options: repositories.map((repo) => ({
+            id: repo._id,
+            label: repositoryLabel(repo),
+            icon: (
+              <RepoTile
+                className="rounded-[5px]"
+                local={repo.kind === "local"}
+                size={ICON_SIZE}
+              />
+            ),
+          })),
+        },
+        {
+          id: "auto",
+          options: [
+            {
+              id: AUTO_REPO,
+              label: "Let Handoff pick",
+              icon: <LeadAvatar size={ICON_SIZE} />,
+            },
+          ],
+        },
+      ];
+
+const repositoryGroups = (
+  repositories: readonly Repository[],
+  withNone: boolean
+): PickerGroup[] => {
+  const groups = folderGroups(repositories);
+  return withNone ? [noFolderGroup, ...groups] : groups;
+};
 
 interface RepositoryChipProps {
+  /**
+   * Offer "No folder" (research / discussion) first; picked with
+   * `NO_FOLDER`. The picker shows even before there is any folder.
+   */
+  noFolder?: boolean;
   onChange: (id: string) => void;
   /** Undefined while loading. */
   repositories: readonly Repository[] | undefined;
@@ -91,13 +127,14 @@ const AddFolderChip = ({ onChange }: { onChange: (id: string) => void }) => {
  * ("Add a folder" in the desktop app).
  */
 export const RepositoryChip = (props: RepositoryChipProps) => {
-  if (IS_DESKTOP && props.repositories?.length === 0) {
+  if (IS_DESKTOP && props.repositories?.length === 0 && !props.noFolder) {
     return <AddFolderChip onChange={props.onChange} />;
   }
   return <GithubRepositoryChip {...props} />;
 };
 
 const GithubRepositoryChip = ({
+  noFolder = false,
   onChange,
   repositories,
   text,
@@ -114,31 +151,41 @@ const GithubRepositoryChip = ({
     beforeLeave: keepText,
   });
   const groups = useMemo(
-    () => repositoryGroups(repositories ?? []),
-    [repositories]
+    () => repositoryGroups(repositories ?? [], noFolder),
+    [noFolder, repositories]
   );
   // Desktop app: another folder is one click away from the picker.
   const { dialog: addFolderDialog, open: openAddFolder } =
     useAddFolderDialog(onChange);
-  const addFolderAction = useMemo(
-    () =>
-      IS_DESKTOP && canConnect
-        ? {
-            icon: <Icon className="size-4" icon={Folder01Icon} />,
-            label: "Add a folder…",
-            onSelect: openAddFolder,
-          }
-        : undefined,
-    [canConnect, openAddFolder]
-  );
+  const noRepositories = repositories?.length === 0;
+  const pickerAction = useMemo(() => {
+    if (!canConnect) {
+      return;
+    }
+    if (IS_DESKTOP) {
+      return {
+        icon: <Icon className="size-4" icon={Folder01Icon} />,
+        label: "Add a folder…",
+        onSelect: openAddFolder,
+      };
+    }
+    // "No folder" is picked; GitHub is one click away from the picker.
+    if (noRepositories) {
+      return {
+        icon: <RepoKindIcon size={14} />,
+        label: "Connect GitHub…",
+        onSelect: connect,
+      };
+    }
+  }, [canConnect, connect, noRepositories, openAddFolder]);
   if (repositories === undefined) {
     return <Skeleton className="h-6.5 w-24 rounded-md" />;
   }
-  if (repositories.length > 0) {
+  if (repositories.length > 0 || noFolder) {
     return (
       <>
         <EntityPicker
-          action={addFolderAction}
+          action={pickerAction}
           emptyLabel={IS_DESKTOP ? "No folder yet" : "No repo yet"}
           groups={groups}
           label={IS_DESKTOP ? "Folder" : "Repository"}
@@ -149,6 +196,7 @@ const GithubRepositoryChip = ({
           value={unset ? NOTHING_PICKED : value}
         />
         {addFolderDialog}
+        {dialog}
       </>
     );
   }

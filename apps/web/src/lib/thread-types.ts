@@ -381,14 +381,16 @@ export type LinkProvider =
   | "vercel"
   | "posthog"
   | "grafana"
-  | "webhook";
+  | "webhook"
+  | "handoff";
 
 export type ThreadLinkKind =
   | "signal"
   | "pull-request"
   | "issue"
   | "ticket"
-  | "release";
+  | "release"
+  | "task";
 
 /** Something outside Handoff attached to the thread (alert, PR, ticket…). */
 export interface ThreadLink {
@@ -422,6 +424,8 @@ export interface ThreadDetail {
    * warn-at, when its settings are loaded.
    */
   budget: { limit: number; used: number; warnAtPercent?: number };
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   /** Route param (lowercased key, "hnd-12"). */
   id: string;
   key: string;

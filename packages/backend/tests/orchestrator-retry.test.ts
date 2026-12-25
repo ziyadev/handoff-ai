@@ -495,6 +495,40 @@ describe("turn outcomes", () => {
     turn.toolCalls.push("delegate", "post_message", "delegate");
     expect(actedToolsOf(turn)).toEqual(["delegate", "post_message"]);
   });
+
+  test("a turn from before the desktop app last started is stale at once", () => {
+    const now = 1_000_000_000;
+    const state = { running: true, pendingWakes: 0, turnStartedAt: now - 1000 };
+    const before = process.env.HANDOFF_STARTED_AT;
+    try {
+      delete process.env.HANDOFF_STARTED_AT;
+      expect(orchestratorWake.isStaleState(state, now)).toBe(false);
+      process.env.HANDOFF_STARTED_AT = String(now - 500);
+      expect(orchestratorWake.isStaleState(state, now)).toBe(true);
+      expect(
+        orchestratorWake.isStaleState(
+          { ...state, turnStartedAt: now - 100 },
+          now
+        )
+      ).toBe(false);
+      expect(
+        orchestratorWake.isStaleState({ ...state, running: false }, now)
+      ).toBe(false);
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_STARTED_AT;
+      } else {
+        process.env.HANDOFF_STARTED_AT = before;
+      }
+    }
+  });
+
+  test("a reply posted as plain text counts as acting", () => {
+    const turn = newTurnState();
+    turn.toolCalls.push("wait");
+    turn.posted = 1;
+    expect(actedToolsOf(turn)).toEqual(["post_message"]);
+  });
 });
 
 describe("refused calls", () => {

@@ -17,7 +17,7 @@ import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
-import { repoLabel } from "#/lib/repo-label.ts";
+import { useRepoLabel } from "#/lib/repositories.ts";
 import { useNow } from "#/lib/signals.ts";
 import type { AgentParticipant } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
@@ -154,6 +154,7 @@ export const ThreadListHeader = () => (
 // DESIGN.md 5.8 list row, two lines: key + title, then source + last update.
 export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
   const now = useNow();
+  const repoLabel = useRepoLabel();
   const isDone = thread.status === "done" || thread.status === "cancelled";
   return (
     <li className="border-divider border-b last:border-b-0">

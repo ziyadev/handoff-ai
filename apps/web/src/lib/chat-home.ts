@@ -7,7 +7,6 @@ const SECOND_MS = 1000;
 const MINUTE_S = 60;
 const HOUR_S = 3600;
 const MAX_SUGGESTIONS = 4;
-const PATH_SEPARATORS = /[\\/]+/u;
 const MARKDOWN_LINK = /\[(?<label>[^\]\n]+)\]\([^)\s]*\)/gu;
 
 export type SuggestionKind =
@@ -145,12 +144,6 @@ export const shortDuration = (ms: number): string => {
   const hours = Math.floor(total / HOUR_S);
   const minutes = Math.floor((total % HOUR_S) / MINUTE_S);
   return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-};
-
-/** The last part of a folder path ("C:\\code\\app" -> "app"). */
-export const folderTail = (path: string): string => {
-  const parts = path.split(PATH_SEPARATORS).filter(Boolean);
-  return parts.at(-1) ?? path;
 };
 
 /**

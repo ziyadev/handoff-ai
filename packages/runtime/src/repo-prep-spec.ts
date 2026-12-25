@@ -299,6 +299,13 @@ export const resetCommand = (): string[] => [
   `rm -rf ${WORKDIR} && mkdir -p ${AGENT_HOME}`,
 ];
 
+/** An empty work tree (a session without a repository). */
+export const scratchCommand = (): string[] => [
+  "sh",
+  "-c",
+  `rm -rf ${WORKDIR} && mkdir -p ${WORKDIR} ${AGENT_HOME}`,
+];
+
 export const cloneCommand = ({ branch, cloneUrl }: PrepInput["repo"]) => [
   ...cleanEnvPrefix({}),
   "git",

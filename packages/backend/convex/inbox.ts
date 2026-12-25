@@ -35,6 +35,7 @@ import type { ActivityInput } from "./threadModel";
 import {
   agentDisplayName,
   changeRows,
+  isLeadAgent,
   threadKey,
   userIdOfKey,
 } from "./threadModel";
@@ -203,7 +204,7 @@ const actorOf = async (
       name: agent.name,
       image: null,
       icon: orchestrator?.icon,
-      isLead: agent.orchestratorId === thread.leadOrchestratorId,
+      isLead: isLeadAgent(agent, thread),
     };
   }
   return {

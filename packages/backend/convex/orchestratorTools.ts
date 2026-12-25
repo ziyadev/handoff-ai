@@ -97,7 +97,7 @@ export const orchestratorToolSchemas = {
       .string()
       .optional()
       .describe(
-        'Repository full name ("owner/repo"). Defaults to the thread repository.'
+        'Repository full name ("owner/repo"). Defaults to the thread repository. Without one (research, questions, discussion) the worker runs in an empty scratch workspace with no git.'
       ),
     todoIds: z
       .array(z.string())
@@ -543,9 +543,18 @@ export interface ToolScope {
   parked?: boolean;
   /** The acting orchestrator's own key (the lead's key when agentKey is absent). */
   selfKey?: string;
+  /**
+   * In a chat: the key the turn started as. Its posts stay credited to it
+   * even when the chat switches who it talks to mid-turn (chatTargets.ts).
+   */
+  speakerKey?: string;
   threadId: Id<"threads">;
   turn: TurnState;
 }
+
+/** Who the turn's own posts are by: the specialist, else the chat's speaker (else the lead). */
+export const postAuthorOf = (scope: ToolScope): string | undefined =>
+  scope.agentKey ?? scope.speakerKey;
 
 /** Tools only the lead has / only specialists have. */
 const LEAD_ONLY = new Set<OrchestratorToolName>([
@@ -707,9 +716,16 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 export const hasSideEffect = (name: string): boolean =>
   !(READ_ONLY_TOOLS.has(name) || name.startsWith("read_"));
 
-/** The side-effecting tools the turn called, in order (unique). */
+/**
+ * The side-effecting tools the turn called, in order (unique). A reply the
+ * turn posted as plain text (a chat's usual answer, no tool) counts as
+ * `post_message`: a retry that doesn't know about it posts it again.
+ */
 export const actedToolsOf = (turn: TurnState): string[] => [
-  ...new Set(turn.toolCalls.filter(hasSideEffect)),
+  ...new Set([
+    ...turn.toolCalls.filter(hasSideEffect),
+    ...(turn.posted > 0 ? ["post_message"] : []),
+  ]),
 ];
 
 class ToolRefusal extends Error {}
@@ -833,6 +849,10 @@ const handoffScope = (
 });
 
 /** The turn's action note for a delegation (a retry says so). */
+/** delegate's answer for a worker without a repository. */
+const NO_REPOSITORY_NOTE =
+  "No repository: the worker researches in an empty scratch workspace (no branch, commit or pull request). Its report is the result: post the findings in the thread.";
+
 const delegateNote = (result: {
   agentKey: string;
   followUp: boolean;
@@ -893,7 +913,7 @@ export const orchestratorToolHandlers: {
     await ctx.runMutation(internal.threadOps.postMessage, {
       threadId: scope.threadId,
       text: body,
-      authorKey: scope.agentKey,
+      authorKey: postAuthorOf(scope),
     });
     scope.turn.posted += 1;
     return { posted: true };
@@ -960,7 +980,9 @@ export const orchestratorToolHandlers: {
     const baseNote = result.note?.trim() ? [result.note.trim()] : [];
     return {
       agent: `@${result.agentKey}`,
-      branch: result.branch,
+      ...(result.branch
+        ? { branch: result.branch }
+        : { workspace: NO_REPOSITORY_NOTE }),
       ...(result.baseRef ? { baseRef: result.baseRef } : {}),
       note: [
         started,
@@ -1099,7 +1121,7 @@ export const orchestratorToolHandlers: {
         threadId: scope.threadId,
         question,
         detail,
-        authorKey: scope.agentKey,
+        authorKey: postAuthorOf(scope),
         ...(purpose ? { purpose: toPurpose(purpose) } : {}),
       }
     );
@@ -1283,7 +1305,7 @@ export const orchestratorToolHandlers: {
       {
         threadId: scope.threadId,
         question: normalizeMessage(question),
-        authorKey: scope.agentKey,
+        authorKey: postAuthorOf(scope),
         ...(user?.trim() ? { user: withoutAt(user) } : {}),
       }
     );

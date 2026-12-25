@@ -535,16 +535,23 @@ describe("thread permission mode", () => {
     const without = await make({ repositoryId: null });
     expect(without.repositoryId).toBeUndefined();
     expect(without.repoFullName).toBeUndefined();
-    // Nothing falls back to the default later: the lead has to name one.
-    const refused = await run(threadOps.delegate, {
-      threadId: without._id,
-      roleSlug: "fixer",
-      task: "Fix the login page.",
-    }).then(
-      () => "",
-      (error: { data?: { message?: string } }) => error.data?.message ?? ""
+    // Nothing falls back to the default later: without a repository the
+    // worker runs in a scratch workspace (a research task), no branch.
+    const scratch = await run<{ branch?: string; sessionId: string }>(
+      threadOps.delegate,
+      {
+        threadId: without._id,
+        roleSlug: "fixer",
+        task: "Fix the login page.",
+      }
     );
-    expect(refused).toContain("this thread has no repository yet");
+    expect(scratch.branch).toBeUndefined();
+    expect(thread(without._id).repositoryId).toBeUndefined();
+    const session = rows("sessions").find(
+      (row) => row._id === scratch.sessionId
+    );
+    expect(session?.repositoryId).toBeUndefined();
+    expect(session?.branch).toBeUndefined();
   });
 
   test("setPermissionMode stores the mode, posts one event and doesn't wake", async () => {

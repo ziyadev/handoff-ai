@@ -32,6 +32,8 @@ dir("home", "code", "shop-app", "node_modules", "budget-2026");
 dir("home", ".cache", "budget-2026");
 dir("home", "Library", "budget-2026");
 dir("home", "projects", "client", "website");
+dir("home", "Desktop", "проект");
+dir("home", "Documents", "Café Notes");
 writeFileSync(join(home, "Desktop", "budget.txt"), "not a folder\n");
 
 const linux = { home, platform: "linux" as const, env: {} };
@@ -48,6 +50,19 @@ test("match scores: exact > prefix > contains > words > close spelling", () => {
   expect(matchScore("budget-2026-final", "2026 budget")).toBe(50);
   expect(matchScore("website", "websitr")).toBe(35);
   expect(matchScore("website", "taxes")).toBe(0);
+});
+
+test("names in any script and with accents match", async () => {
+  expect(matchScore("проект", "проект")).toBe(100);
+  expect(matchScore("文件夹", "文件")).toBe(80);
+  expect(matchScore("Café Notes", "cafe notes")).toBe(100);
+  expect(matchScore("مشروع", "website")).toBe(0);
+  const found = await findFolders("the проект folder", linux);
+  expect(found.ok && found.candidates[0]?.path).toBe(
+    join(home, "Desktop", "проект").replaceAll("\\", "/")
+  );
+  const cafe = await findFolders("cafe notes", linux);
+  expect(cafe.ok && cafe.candidates[0]?.name).toBe("Café Notes");
 });
 
 test("well-known folders resolve to their real paths", () => {

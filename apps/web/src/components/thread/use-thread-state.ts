@@ -12,6 +12,7 @@ import { useTimeline } from "#/components/thread/use-timeline.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { useNow } from "#/lib/signals.ts";
 import { orchestratorsQuery } from "#/lib/team.ts";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -30,7 +31,6 @@ import {
   formatClock,
   formatOpened,
   keepOpen,
-  NO_REPO,
   orchestratorKeys,
   orchestratorModelsQuery,
   participantIdMapper,
@@ -121,6 +121,7 @@ const toDetail = (
     participants,
     priority: thread.priority ?? "none",
     repo: thread.repoFullName ?? NO_REPO,
+    hasFolder: bundle.hasFolder,
     scheduledStartAt: thread.scheduledStartAt,
     source: {
       icon: thread.source.kind,

@@ -63,12 +63,17 @@ let scheduled: { args: Record<string, unknown>; name: string }[];
 
 const argKeys = (args: unknown) => Object.keys((args ?? {}) as object).sort();
 
+/** Rate limits that are spent (the limiter answers "not ok"). */
+let spentLimits = new Set<string>();
+
 const callRef = (ref: unknown, args: unknown) => {
-  if (
-    (args as { config?: { rate?: unknown } } | undefined)?.config?.rate !==
-    undefined
-  ) {
-    return Promise.resolve({ ok: true, retryAfter: undefined });
+  const limit = (args ?? {}) as { config?: { rate?: unknown }; name?: string };
+  if (limit.config?.rate !== undefined) {
+    return Promise.resolve(
+      spentLimits.has(limit.name ?? "")
+        ? { ok: false, retryAfter: 60_000 }
+        : { ok: true, retryAfter: undefined }
+    );
   }
   const keys = argKeys(args).join(",");
   if (keys === "organizationId") {
@@ -128,6 +133,7 @@ beforeEach(() => {
   };
   scheduled = [];
   viewer = DANA;
+  spentLimits = new Set();
 });
 
 describe("chats", () => {
@@ -173,6 +179,23 @@ describe("chats", () => {
     );
   });
 
+  test("the hourly new-thread limit holds on the web, never on the desktop app", async () => {
+    spentLimits = new Set(["threadCreate"]);
+    expect(await errorText(createChat())).toStartWith("Too many changes.");
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      const chatId = await createChat();
+      expect(threadRow(chatId).kind).toBe("chat");
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  });
+
   test("send posts a message and wakes the lead again", async () => {
     const chatId = await createChat();
     const before = rows("orchestratorEvents").length;
@@ -188,6 +211,25 @@ describe("chats", () => {
     expect(rows("orchestratorEvents").at(-1)).toMatchObject({
       kind: "human-message",
     });
+  });
+
+  test("a long paste fits in a chat (up to 32k), not in a task", async () => {
+    const paste = "log line\n".repeat(2500).trim();
+    expect(paste.length).toBeGreaterThan(20_000);
+    const chatId = await createChat(paste);
+    await run(chats.send, { chatId, text: paste });
+    const bodies = rows("threadActivities")
+      .filter((row) => row.type === "message")
+      .map((row) => (row.body as string).length);
+    expect(bodies).toEqual([paste.length, paste.length]);
+    expect(
+      await errorText(run(chats.send, { chatId, text: "x".repeat(32_001) }))
+    ).toBe("Message is too long (max 32000).");
+    expect(
+      await errorText(
+        run(threads.create, { title: "Big", brief: paste, repositoryId: null })
+      )
+    ).toBe("Brief is too long (max 8000).");
   });
 
   test("list and get show only the viewer's chats, newest first", async () => {

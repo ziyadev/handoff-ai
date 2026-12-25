@@ -2,10 +2,10 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation } from "./_generated/server";
+import { env, internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
-import { reportTaskToChat } from "./orchestratorChat";
+import { isResearchThread, reportTaskToChat } from "./orchestratorChat";
 import { turnFailureText, turnShowsAtStart } from "./orchestratorLive";
 import { rateLimiter } from "./ratelimits";
 import {
@@ -17,7 +17,10 @@ import {
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
+  isChatThread,
+  isLeadAgent,
   isParkedThread,
+  isSpecialistOf,
   MAX_PENDING_EVENTS,
   STALE_TURN_MS,
   wakePayloadValidator,
@@ -188,20 +191,14 @@ interface TurnOwner {
 const leadAgentOf = (
   agents: readonly Doc<"threadAgents">[],
   thread: Doc<"threads">
-) =>
-  agents.find(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId === thread.leadOrchestratorId
-  ) ?? null;
+) => agents.find((agent) => isLeadAgent(agent, thread)) ?? null;
 
 /** Whether `agent` is a specialist (non-lead) orchestrator of the thread. */
 export const isSpecialistAgent = (
   agent: Doc<"threadAgents"> | null | undefined,
   thread: Doc<"threads">
 ): agent is Doc<"threadAgents"> =>
-  agent?.kind === "orchestrator" &&
-  agent.orchestratorId !== thread.leadOrchestratorId;
+  agent !== null && agent !== undefined && isSpecialistOf(agent, thread);
 
 /**
  * Resolves a wake target: `agentKey` of a specialist orchestrator agent, or
@@ -405,6 +402,24 @@ export const settleLead = async (ctx: MutationCtx, thread: Doc<"threads">) => {
     activityStartedAt: activity === undefined ? undefined : now,
     lastActiveAt: now,
   });
+  // A chat that switched who it talks to mid-turn (switch_chat_to): the
+  // one that answered before rests too.
+  if (isChatThread(thread)) {
+    for (const agent of agents) {
+      if (
+        agent._id !== lead._id &&
+        agent.kind === "orchestrator" &&
+        agent.status === "working"
+      ) {
+        // biome-ignore lint/performance/noAwaitInLoops: a chat has a few orchestrator rows.
+        await ctx.db.patch("threadAgents", agent._id, {
+          status: "done",
+          activity: undefined,
+          activityStartedAt: undefined,
+        });
+      }
+    }
+  }
 };
 
 /**
@@ -726,9 +741,24 @@ const startOrHold = async (
   return "held";
 };
 
-/** Whether a turn is past STALE_TURN_MS. */
-export const isStaleState = (state: OrchestratorState, now: number) =>
-  state.running && now - (state.turnStartedAt ?? 0) >= STALE_TURN_MS;
+/**
+ * When the desktop app last started this deployment (HANDOFF_STARTED_AT),
+ * 0 when unknown: a turn started before then died with the app (a crash,
+ * a kill, a restart mid-turn), so the next wake needn't wait STALE_TURN_MS.
+ */
+const deploymentStartedAt = (): number => {
+  const value = Number(env.HANDOFF_STARTED_AT ?? "");
+  return Number.isFinite(value) ? value : 0;
+};
+
+/** Whether a turn is past STALE_TURN_MS, or from before the app last started. */
+export const isStaleState = (state: OrchestratorState, now: number) => {
+  if (!state.running) {
+    return false;
+  }
+  const startedAt = state.turnStartedAt ?? 0;
+  return now - startedAt >= STALE_TURN_MS || startedAt < deploymentStartedAt();
+};
 
 /** Whether the thread's lead turn is past STALE_TURN_MS. */
 export const isStaleTurn = (thread: Doc<"threads">, now: number) =>
@@ -1139,6 +1169,12 @@ export const endTurn = async (
       : { waitingOn: owner.state.waitingOn }),
   });
   await settle(ctx, owner);
+  // A research task (no repository) the lead just answered closes itself.
+  if (!owner.specialist && isResearchThread(owner.thread)) {
+    await ctx.scheduler.runAfter(0, internal.taskResearch.closeIfAnswered, {
+      threadId,
+    });
+  }
   return "idle";
 };
 

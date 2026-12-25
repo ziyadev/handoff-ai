@@ -216,11 +216,11 @@ export const NEW_CHAT_PLACEHOLDERS: readonly string[] = [
   "Fix the failing tests in my project…",
   "What changed in my repo this week?",
   "Plan a refactor of the settings page…",
-  "Type / for commands, @ to bring in an agent",
+  "Type / for commands, @ to talk to one of your agents",
 ];
 
+/** After the chat's own "Reply to <whoever answers>…" (chat-screen.tsx). */
 export const REPLY_PLACEHOLDERS: readonly string[] = [
-  "Reply to Handoff…",
   "Ask a follow-up, or / for commands",
 ];
 
@@ -240,9 +240,18 @@ const NEW_CHAT = "new";
 export const chatDraftKey = (userId: string, chatId?: string): string =>
   `${DRAFT_PREFIX}:${userId}:${chatId ?? NEW_CHAT}`;
 
+/**
+ * Where a draft is kept. A chat's own draft: localStorage (kept across
+ * restarts). The new chat's: this window only (sessionStorage, kept across
+ * reloads), so text typed in one window never shows up, half-sent, in a new
+ * chat opened in another.
+ */
+const draftStore = (key: string): Storage =>
+  key.endsWith(`:${NEW_CHAT}`) ? sessionStorage : localStorage;
+
 export const readChatDraft = (key: string): string => {
   try {
-    return localStorage.getItem(key) ?? "";
+    return draftStore(key).getItem(key) ?? "";
   } catch {
     return "";
   }
@@ -250,10 +259,11 @@ export const readChatDraft = (key: string): string => {
 
 export const writeChatDraft = (key: string, text: string): void => {
   try {
+    const store = draftStore(key);
     if (text.trim().length > 0) {
-      localStorage.setItem(key, text);
+      store.setItem(key, text);
     } else {
-      localStorage.removeItem(key);
+      store.removeItem(key);
     }
   } catch {
     // Storage is off (private window): the draft just isn't kept.

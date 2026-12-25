@@ -245,6 +245,16 @@ const AGENT_STATUS: Record<ReportStatus, "done" | "needs-you"> = {
   needs_input: "needs-you",
 };
 
+/** A research worker's report card verdict. */
+const REPORT_VERDICT: Record<
+  ReportStatus,
+  "action-needed" | "blocked" | "clear"
+> = {
+  done: "clear",
+  blocked: "blocked",
+  needs_input: "action-needed",
+};
+
 const STATUS_LABEL: Record<ReportStatus, string> = {
   done: "done",
   blocked: "blocked",
@@ -295,33 +305,63 @@ export const postReportedUpdate = async (
   thread: Doc<"threads">,
   turn: ReportedTurn
 ): Promise<void> => {
+  const { report } = turn;
+  // A research worker (no repository) delivers findings, not commits: its
+  // report card shows them in the thread (and the chat's back-report).
+  const asFindings =
+    !(session.repositoryId || session.branch) && report.findings.length > 0;
+  const type = asFindings ? "report" : "update";
   const posted = await ctx.db
     .query("threadActivities")
     .withIndex("by_threadId_and_type_and_at", (q) =>
-      q.eq("threadId", thread._id).eq("type", "update").eq("at", turn.at)
+      q.eq("threadId", thread._id).eq("type", type).eq("at", turn.at)
     )
     .take(POSTED_LOOKUP);
   if (
-    posted.some((row) => row.type === "update" && row.sessionId === session._id)
+    posted.some(
+      (row) =>
+        (row.type === "update" && row.sessionId === session._id) ||
+        (row.type === "report" && row.authorKey === session.agentKey)
+    )
   ) {
     return;
   }
-  const { report } = turn;
-  await insertActivity(
-    ctx,
-    thread,
-    {
-      type: "update",
-      authorKey: session.agentKey,
-      authorId: session.agentKey,
-      summary: report.summary,
-      ...(turn.facts.length > 0 ? { facts: turn.facts } : {}),
-      sessionId: session._id,
-    },
-    { at: turn.at }
-  );
-  await markSessionReported(ctx, session, turn.at);
   const agent = await sessionAgent(ctx, session);
+  if (asFindings) {
+    await insertActivity(
+      ctx,
+      thread,
+      {
+        type: "report",
+        authorKey: session.agentKey,
+        authorId: session.agentKey,
+        toId: agent?.delegatedByKey ?? session.agentKey,
+        verdict: REPORT_VERDICT[report.status],
+        summary: report.summary,
+        findings: report.findings.map((finding, index) => ({
+          id: `f${index + 1}`,
+          ...finding,
+        })),
+        cost: session.costUsd,
+      },
+      { at: turn.at }
+    );
+  } else {
+    await insertActivity(
+      ctx,
+      thread,
+      {
+        type: "update",
+        authorKey: session.agentKey,
+        authorId: session.agentKey,
+        summary: report.summary,
+        ...(turn.facts.length > 0 ? { facts: turn.facts } : {}),
+        sessionId: session._id,
+      },
+      { at: turn.at }
+    );
+  }
+  await markSessionReported(ctx, session, turn.at);
   if (agent) {
     await setAgentStatus(
       ctx,

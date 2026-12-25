@@ -17,6 +17,7 @@ import {
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -349,8 +350,14 @@ export const toAgent = (
     (item) => item._id === agent.orchestratorId
   );
   const isOrchestrator = agent.kind === "orchestrator";
+  // An agent role a chat talks to answers on an orchestrator row (roleId
+  // set): never the lead. In a chat that switched orchestrators, the
+  // workspace's lead (Handoff) keeps its look.
   const isLead =
-    isOrchestrator && agent.orchestratorId === context.leadOrchestratorId;
+    isOrchestrator &&
+    agent.roleId === undefined &&
+    (orchestrator?.isLead ??
+      agent.orchestratorId === context.leadOrchestratorId);
   const leadKey = context.ownerKeys.get(context.leadOrchestratorId);
   return {
     id: agent.key,
@@ -397,7 +404,7 @@ export const toAgent = (
 export const orchestratorKeys = (agents: readonly Doc<"threadAgents">[]) =>
   new Map(
     agents
-      .filter((agent) => agent.kind === "orchestrator")
+      .filter((agent) => agent.kind === "orchestrator" && !agent.roleId)
       .map((agent) => [agent.orchestratorId as string, agent.key])
   );
 
@@ -636,6 +643,8 @@ export interface ThreadListItem {
   assigneeUserId?: string;
   cost: number;
   createdBy?: string;
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   /** Route param (`hnd-12`). */
   id: string;
   /** The viewer opened, was @mentioned in, or was asked to approve in it. */
@@ -653,8 +662,6 @@ export interface ThreadListItem {
   title: string;
   updatedAt: number;
 }
-
-export const NO_REPO = "No repository";
 
 /** List agents carry less than thread agents: enough for the avatar stack. */
 const toListAgent = (
@@ -684,6 +691,7 @@ export const toListItem = (row: ThreadListRow): ThreadListItem => ({
   source: row.source.kind,
   sourceRef: row.source.issueKey,
   repo: row.repoFullName ?? NO_REPO,
+  hasFolder: row.hasFolder,
   agents: row.agents.map(toListAgent),
   assigneeUserId: row.assigneeUserId,
   cost: row.costUsd,

@@ -132,6 +132,7 @@ import {
   gitAuthEnv,
   gitAuthHeader,
   resetCommand,
+  scratchCommand,
   secretsOf,
   WORKDIR,
 } from "./repo-prep-spec.ts";
@@ -164,6 +165,7 @@ import {
   discardCommand,
   fitRunCallback,
   headCommand,
+  isGitlessRepo,
   isTerminalRunEvent,
   MAX_MESSAGE_TEXT,
   MAX_RUN_ERROR,
@@ -187,6 +189,12 @@ import {
 } from "./run-spec.ts";
 import type { TurnSummary } from "./run-stream.ts";
 import { createTurnParser, headAndTail, turnCommand } from "./run-stream.ts";
+import type { RunSkill } from "./skills.ts";
+import {
+  MAX_RUN_SKILLS,
+  skillsWriteCommand,
+  skillsWriteInput,
+} from "./skills.ts";
 import { CONFLICTING_ENV } from "./tokens.ts";
 import {
   conversationPlan,
@@ -238,6 +246,8 @@ const STOP_SETTLE_MS = 15_000;
 const STDERR_TAIL_CHARS = 16_000;
 const LOG_TAIL = 2000;
 const STATE_KEY = "session";
+/** The role's skills (`/run/start`), one key each: they can be large. */
+const SKILL_KEY_PREFIX = "skill:";
 const SEAL_PROVIDER = "run-session";
 /** Remote Control: URL wait, liveness checks, lifetime, shutdown. */
 const RC_START_TIMEOUT_MS = 90_000;
@@ -461,6 +471,19 @@ const mountDirectFolder = (container: Container, cloneUrl: string): void => {
   container.mountWorkFolder(folder);
 };
 
+/** An empty work tree for a session without a repository (no git). */
+const prepareScratch = async (container: Container): Promise<void> => {
+  if (canMountWorkFolder(container)) {
+    container.mountWorkFolder(undefined);
+  }
+  const made = await runWithTimeout(container, scratchCommand(), {
+    timeoutMs: RESET_TIMEOUT_MS,
+  });
+  if (made.timedOut || made.exitCode !== 0) {
+    throw new RunFailure("Could not prepare the scratch workspace.");
+  }
+};
+
 const removeMcpConfig = async (container: Container): Promise<void> => {
   try {
     if (container.running) {
@@ -525,6 +548,32 @@ const writeMcpConfig = async (
   }
   await removeMcpConfig(container);
   return NO_MCP;
+};
+
+/**
+ * Writes the role's skills where the harness looks for them (skills.ts).
+ * Best effort: a turn without its skills still runs.
+ */
+const writeSkills = async (
+  container: Container,
+  harnessId: RunHarnessId,
+  skills: readonly RunSkill[]
+): Promise<void> => {
+  if (skills.length === 0) {
+    return;
+  }
+  try {
+    const result = await runWithTimeout(container, skillsWriteCommand(), {
+      env: { HOME: AGENT_HOME },
+      stdin: new Blob([skillsWriteInput(harnessId, skills)]).stream(),
+      timeoutMs: MCP_WRITE_TIMEOUT_MS,
+    });
+    if (result.exitCode !== 0 || result.timedOut) {
+      logWarning("run skills write failed:", result.stderr.slice(-LOG_TAIL));
+    }
+  } catch (error) {
+    logWarning("run skills write failed:", errorMessage(error));
+  }
 };
 
 /** The CLI conversation's files in the container (Claude Code only). */
@@ -899,6 +948,7 @@ export class RunSession {
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
     });
     this.secrets = secrets;
+    this.saveSkills(input.skills ?? []);
     await this.kick();
     return ok({ runnerName });
   }
@@ -2558,7 +2608,7 @@ export class RunSession {
     secretList: string[]
   ): Promise<string> {
     const state = this.load();
-    if (!state || state.repo.direct) {
+    if (!state || isGitlessRepo(state.repo)) {
       return "";
     }
     const clean = (text: string): string =>
@@ -2958,6 +3008,10 @@ export class RunSession {
       mountDirectFolder(container, state.repo.cloneUrl);
       return;
     }
+    if (state.repo.scratch) {
+      await prepareScratch(container);
+      return;
+    }
     const restored = state.snapshotKey
       ? await this.restoreSnapshot(container, state.snapshotKey, clean)
       : false;
@@ -3092,6 +3146,7 @@ export class RunSession {
     });
     const add = (items: SessionItem[]): void =>
       batcher.add(items.map((item) => cleanItem(item, secretList)));
+    await writeSkills(container, state.harnessId, this.loadSkills());
     const mcp = await writeMcpConfig(
       container,
       state.harnessId,
@@ -3117,6 +3172,7 @@ export class RunSession {
       ...(state.model ? { model: state.model } : {}),
       permissionMode: state.permissionMode ?? "bypassPermissions",
       ...(presetId ? { cliSessionId: presetId } : {}),
+      ...(state.repo.scratch ? { scratch: true } : {}),
     });
     let result: StreamResult<void>;
     try {
@@ -3179,7 +3235,8 @@ export class RunSession {
   /** HEAD before the turn, so the turn's own commits and diff are known. */
   private async currentHead(): Promise<string | undefined> {
     const container = getContainer(this.ctx);
-    if (!container.running || this.load()?.repo.direct) {
+    const repo = this.load()?.repo;
+    if (!container.running || (repo && isGitlessRepo(repo))) {
       return;
     }
     try {
@@ -3204,8 +3261,9 @@ export class RunSession {
     if (!(state && container.running)) {
       return { result: { pushed: false } };
     }
-    if (state.repo.direct) {
-      // The changes are already in the user's folder: nothing to commit.
+    if (isGitlessRepo(state.repo)) {
+      // A plain folder already has the changes, a scratch workspace keeps
+      // them: nothing to commit or push.
       return { result: { pushed: false, pushState: "nothing" } };
     }
     const clean = (text: string): string =>
@@ -3310,7 +3368,7 @@ export class RunSession {
     secretList: string[]
   ): Promise<{ result: Omit<RunResult, "text">; error?: string }> {
     const state = this.load();
-    if (state?.readOnly && !state.repo.direct) {
+    if (state?.readOnly && !isGitlessRepo(state.repo)) {
       return await this.discardReadOnly(input.turnStart, secretList);
     }
     return await this.commitAndPush(input, secrets, secretList);
@@ -3441,6 +3499,26 @@ export class RunSession {
     const secrets = JSON.parse(plaintext) as RunSecrets;
     this.secrets = secrets;
     return secrets;
+  }
+
+  private saveSkills(skills: readonly RunSkill[]): void {
+    skills.forEach((skill, index) => {
+      this.ctx.storage.kv.put(`${SKILL_KEY_PREFIX}${index}`, skill);
+    });
+  }
+
+  private loadSkills(): RunSkill[] {
+    const skills: RunSkill[] = [];
+    for (let index = 0; index < MAX_RUN_SKILLS; index += 1) {
+      const skill = this.ctx.storage.kv.get<RunSkill>(
+        `${SKILL_KEY_PREFIX}${index}`
+      );
+      if (!skill) {
+        break;
+      }
+      skills.push(skill);
+    }
+    return skills;
   }
 
   private load(): SessionState | undefined {
