@@ -17,6 +17,17 @@ export const CHAT_MESSAGE_MAX = 8000;
 export const CHAT_REPORT_DETAIL_MAX = 240;
 /** Recent messages of a task read for its last orchestrator line. */
 const LAST_LINE_SCAN = 20;
+/** Recent report cards of a research task read for its findings. */
+const FINDINGS_SCAN = 10;
+/** Findings quoted in a research task's back-report. */
+const MAX_CHAT_FINDINGS = 10;
+
+/**
+ * A research task: a task (or thread) without a repository or folder. It
+ * ends with findings, never a branch, pull request or merge.
+ */
+export const isResearchThread = (thread: Doc<"threads">): boolean =>
+  !(isChatThread(thread) || thread.repositoryId);
 
 /**
  * A chat reply: not empty, at most CHAT_MESSAGE_MAX characters. Markdown
@@ -83,6 +94,58 @@ const lastLeadLine = async (
   return row?.type === "message" ? row.body : undefined;
 };
 
+const findingLine = (finding: {
+  detail?: string;
+  ref?: string;
+  title: string;
+}): string => {
+  const ref = finding.ref ? ` (${finding.ref})` : "";
+  const detail = finding.detail ? `: ${finding.detail.trim()}` : "";
+  return `- **${finding.title.trim()}**${ref}${detail}`;
+};
+
+/**
+ * A research task's findings for its chat: the latest worker report cards
+ * (oldest first), as a markdown list under each summary. "" = none.
+ */
+const researchFindings = async (
+  ctx: MutationCtx,
+  task: Doc<"threads">
+): Promise<string> => {
+  const rows = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", task._id).eq("type", "report")
+    )
+    .order("desc")
+    .take(FINDINGS_SCAN);
+  const reports = rows.filter((row) => row.type === "report").reverse();
+  const blocks: string[] = [];
+  let shown = 0;
+  for (const report of reports) {
+    if (report.type !== "report" || shown >= MAX_CHAT_FINDINGS) {
+      continue;
+    }
+    const findings = report.findings.slice(0, MAX_CHAT_FINDINGS - shown);
+    shown += findings.length;
+    blocks.push([report.summary, ...findings.map(findingLine)].join("\n"));
+  }
+  return blocks.join("\n\n");
+};
+
+/** The back-report: the line, then (research task) its findings, capped. */
+const reportBody = (head: string, findings: string): string => {
+  if (!findings) {
+    return head;
+  }
+  const room = CHAT_MESSAGE_MAX - head.length - 2;
+  const text =
+    findings.length > room
+      ? `${findings.slice(0, room - 1).trimEnd()}…`
+      : findings;
+  return `${head}\n\n${text}`;
+};
+
 /**
  * Posts one short orchestrator message into the chat `task` was started
  * from (no-op for a task without one, or a gone / non-chat parent). Skips a
@@ -106,7 +169,11 @@ export const reportTaskToChat = async (
     (outcome === "done" || outcome === "failed"
       ? await lastLeadLine(ctx, task)
       : undefined);
-  const body = taskUpdateText(task, outcome, said);
+  const findings =
+    outcome === "done" && isResearchThread(task)
+      ? await researchFindings(ctx, task)
+      : "";
+  const body = reportBody(taskUpdateText(task, outcome, said), findings);
   const latest = await ctx.db
     .query("threadActivities")
     .withIndex("by_threadId_and_type_and_at", (q) =>

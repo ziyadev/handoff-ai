@@ -165,6 +165,11 @@ const listRowValidator = v.object({
   source: threadSourceValidator,
   repositoryId: v.optional(v.id("repositories")),
   repoFullName: v.optional(v.string()),
+  /**
+   * The thread works in a repository or folder. False: a research task
+   * (no branch, pull request, merge or ship step; it closes with findings).
+   */
+  hasFolder: v.boolean(),
   costUsd: v.number(),
   budgetLimitUsd: v.number(),
   priority: threadPriorityValidator,
@@ -261,6 +266,7 @@ export const list = query({
         source: thread.source,
         repositoryId: thread.repositoryId,
         repoFullName: thread.repoFullName,
+        hasFolder: thread.repositoryId !== undefined,
         costUsd: thread.costUsd,
         budgetLimitUsd: thread.budgetLimitUsd,
         priority: thread.priority ?? ("none" as const),
@@ -362,6 +368,12 @@ export const get = query({
       permissionModeOverridden: v.boolean(),
       /** The viewer's participant id (`user:<userId>`). */
       viewerKey: v.string(),
+      /**
+       * The thread works in a repository or folder. False: a research task
+       * (no branch, pull request, merge or ship step; it closes with its
+       * findings). Hide PR, merge and branch UI then.
+       */
+      hasFolder: v.boolean(),
     })
   ),
   handler: async (ctx, args) => {
@@ -408,6 +420,7 @@ export const get = query({
       })),
       ...(await permissionFields(ctx, thread)),
       viewerKey: userKey(actor.userId),
+      hasFolder: thread.repositoryId !== undefined,
     };
   },
 });
@@ -1742,15 +1755,20 @@ export const moveThreadStatus = async (
   if (changed && status === "backlog") {
     await haltThreadWork(ctx, thread._id, author.key, "pause", true);
   }
-  const wake = changed
-    ? await statusWake(
-        ctx,
-        thread,
-        { fromBacklog, status },
-        author.name,
-        actor.userId
-      )
-    : null;
+  // A backlog ticket planned for a specialist: it gets the task now, and
+  // the lead isn't woken.
+  const handedOff =
+    changed && fromBacklog && (await handOffPlanned(ctx, thread, author));
+  const wake =
+    changed && !handedOff
+      ? await statusWake(
+          ctx,
+          thread,
+          { fromBacklog, status },
+          author.name,
+          actor.userId
+        )
+      : null;
   if (wake) {
     await wakeOrchestrator(ctx, thread._id, wake);
   }
@@ -1760,6 +1778,43 @@ export const moveThreadStatus = async (
     await startParkedTurns(ctx, thread._id);
   }
   return changed;
+};
+
+/**
+ * Leaving Backlog: hands the thread to its planned specialist (create_task's
+ * `orchestrator`) with its title and first message, and clears the plan.
+ * False when none was planned or it no longer takes hand-offs.
+ */
+const handOffPlanned = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  author: { key: string; name: string }
+): Promise<boolean> => {
+  const planned = thread.plannedOrchestratorId;
+  if (!planned) {
+    return false;
+  }
+  await ctx.db.patch("threads", thread._id, {
+    plannedOrchestratorId: undefined,
+  });
+  const specialist = await ctx.db.get("orchestrators", planned);
+  if (!takesHandoffs(specialist, thread.organizationId)) {
+    return false;
+  }
+  const first = await ctx.db
+    .query("threadActivities")
+    .withIndex("by_threadId_and_type_and_at", (q) =>
+      q.eq("threadId", thread._id).eq("type", "message")
+    )
+    .first();
+  const body = first?.type === "message" ? first.body.trim() : "";
+  await handOffToSpecialist(ctx, thread, specialist, {
+    fromKey: author.key,
+    fromName: author.name,
+    reason: "planned when the ticket was created",
+    task: body ? `${thread.title}\n\n${body}` : thread.title,
+  });
+  return true;
 };
 
 /** Who turned approvals off, and how (wake text: "<name> <how>: ..."). */

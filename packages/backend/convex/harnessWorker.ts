@@ -435,18 +435,24 @@ export interface RunStart {
   prompt: string;
   /** The role is read-only: the runtime never commits or pushes its turns. */
   readOnly?: boolean;
-  repo: {
-    branch: string;
-    cloneUrl: string;
-    /** A local folder without git: the agent works in the folder itself. */
-    direct?: true;
-    /** Extra refs the runtime fetches before the turn. */
-    fetchRefs?: string[];
-    fullName: string;
-    /** Ref a new work branch starts from; absent = `branch`. */
-    startRef?: string;
-    workBranch: string;
-  };
+  /**
+   * The repository to clone, or `{ scratch: true }`: no repository (a
+   * research task), the agent works in an empty scratch directory.
+   */
+  repo:
+    | {
+        branch: string;
+        cloneUrl: string;
+        /** A local folder without git: the agent works in the folder itself. */
+        direct?: true;
+        /** Extra refs the runtime fetches before the turn. */
+        fetchRefs?: string[];
+        fullName: string;
+        /** Ref a new work branch starts from; absent = `branch`. */
+        startRef?: string;
+        workBranch: string;
+      }
+    | { scratch: true };
   sessionId: string;
   snapshotKey?: string;
 }

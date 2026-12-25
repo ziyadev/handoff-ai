@@ -188,6 +188,7 @@ import type * as signalVendors_vercel from "../signalVendors/vercel.js";
 import type * as signalVendors_vercelSetup from "../signalVendors/vercelSetup.js";
 import type * as signalVendors_webhook from "../signalVendors/webhook.js";
 import type * as signals from "../signals.js";
+import type * as taskResearch from "../taskResearch.js";
 import type * as taskThreads from "../taskThreads.js";
 import type * as teamAccess from "../teamAccess.js";
 import type * as teamActivity from "../teamActivity.js";
@@ -414,6 +415,7 @@ declare const fullApi: ApiFromModules<{
   "signalVendors/vercelSetup": typeof signalVendors_vercelSetup;
   "signalVendors/webhook": typeof signalVendors_webhook;
   signals: typeof signals;
+  taskResearch: typeof taskResearch;
   taskThreads: typeof taskThreads;
   teamAccess: typeof teamAccess;
   teamActivity: typeof teamActivity;

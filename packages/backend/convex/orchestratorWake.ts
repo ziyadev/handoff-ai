@@ -5,7 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentLive } from "./agentLive";
 import { notifyEscalation } from "./inboxNotify";
-import { reportTaskToChat } from "./orchestratorChat";
+import { isResearchThread, reportTaskToChat } from "./orchestratorChat";
 import { turnFailureText, turnShowsAtStart } from "./orchestratorLive";
 import { rateLimiter } from "./ratelimits";
 import {
@@ -1139,6 +1139,12 @@ export const endTurn = async (
       : { waitingOn: owner.state.waitingOn }),
   });
   await settle(ctx, owner);
+  // A research task (no repository) the lead just answered closes itself.
+  if (!owner.specialist && isResearchThread(owner.thread)) {
+    await ctx.scheduler.runAfter(0, internal.taskResearch.closeIfAnswered, {
+      threadId,
+    });
+  }
   return "idle";
 };
 

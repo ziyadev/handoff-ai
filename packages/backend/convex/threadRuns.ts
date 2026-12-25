@@ -34,7 +34,7 @@ import { markRemoteControlReconnect, refreshHostLogins } from "./harnesses";
 import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
 import { cliModelFor } from "./harnessModels";
 import { liveHarnessIdValidator } from "./harnessProtocol";
-import type { PrepInstance } from "./harnessWorker";
+import type { PrepInstance, RunStart } from "./harnessWorker";
 import {
   attemptErrorOf,
   isDefiniteRefusal,
@@ -89,6 +89,7 @@ import {
 } from "./threadCore";
 import {
   buildHarnessPrompt,
+  buildScratchHarnessPrompt,
   clipLine,
   isTerminalSession,
   threadKey,
@@ -180,7 +181,8 @@ const runTargetValidator = v.object({
   harnessId: liveHarnessIdValidator,
   modelId: v.string(),
   agentKey: v.string(),
-  branch: v.string(),
+  /** The work branch; absent without a repository (scratch workspace). */
+  branch: v.optional(v.string()),
   prompt: v.string(),
   workerPermissionMode: workerPermissionModeValidator,
   /** Container size: the role's, at least the repo's sandbox size. */
@@ -192,31 +194,70 @@ const runTargetValidator = v.object({
     v.literal("edit-code"),
     v.literal("open-prs")
   ),
-  repo: v.object({
-    fullName: v.string(),
-    cloneUrl: v.string(),
-    defaultBranch: v.string(),
-    /** GitHub ids a git token is minted for; null for a local folder (no token). */
-    git: v.union(
-      v.null(),
-      v.object({ githubRepoId: v.number(), installationId: v.number() })
-    ),
-    snapshotKey: v.optional(v.string()),
-    secrets: v.array(v.object({ name: v.string(), valueEnc: v.string() })),
-    /** Ref a new work branch starts from (sessionGit.runRepoFor). */
-    startRef: v.optional(v.string()),
-    /** Extra refs the runtime fetches before the turn. */
-    fetchRefs: v.optional(v.array(v.string())),
-    /** A local folder without git: the agent works in the folder itself. */
-    direct: v.optional(v.literal(true)),
-  }),
+  /** Null: no repository (a research task), an empty scratch workspace. */
+  repo: v.union(
+    v.null(),
+    v.object({
+      fullName: v.string(),
+      cloneUrl: v.string(),
+      defaultBranch: v.string(),
+      /** GitHub ids a git token is minted for; null for a local folder (no token). */
+      git: v.union(
+        v.null(),
+        v.object({ githubRepoId: v.number(), installationId: v.number() })
+      ),
+      snapshotKey: v.optional(v.string()),
+      secrets: v.array(v.object({ name: v.string(), valueEnc: v.string() })),
+      /** Ref a new work branch starts from (sessionGit.runRepoFor). */
+      startRef: v.optional(v.string()),
+      /** Extra refs the runtime fetches before the turn. */
+      fetchRefs: v.optional(v.array(v.string())),
+      /** A local folder without git: the agent works in the folder itself. */
+      direct: v.optional(v.literal(true)),
+    })
+  ),
 });
 type RunTarget = typeof runTargetValidator.type;
+
+type TargetLoad =
+  | RunTarget
+  | string
+  | { blocked: true; organizationId: string };
+
+/** The run target of a session without a repository: a scratch workspace. */
+const scratchTarget = async (
+  ctx: QueryCtx,
+  input: {
+    base: Omit<RunTarget, "branch" | "prompt" | "repo" | "instance">;
+    role: Doc<"agentRoles">;
+    session: Doc<"sessions">;
+    thread: Doc<"threads">;
+  }
+): Promise<RunTarget> => {
+  const { role, session, thread } = input;
+  const harnessPrompt = buildScratchHarnessPrompt({
+    instructions: role.instructions,
+    key: session.agentKey,
+    threadKey: threadKey(thread.number),
+    threadTitle: thread.title,
+    task: session.task,
+  });
+  const originalRequest = await originalRequestFor(ctx, thread);
+  return {
+    ...input.base,
+    secretsWithheld: false,
+    instance: resolveContainerSize(role.containerSize),
+    prompt: originalRequest
+      ? `${harnessPrompt}\n\n${originalRequest}`
+      : harnessPrompt,
+    repo: null,
+  };
+};
 
 const loadTarget = async (
   ctx: QueryCtx,
   sessionId: Id<"sessions">
-): Promise<RunTarget | string | { blocked: true; organizationId: string }> => {
+): Promise<TargetLoad> => {
   const session = await ctx.db.get("sessions", sessionId);
   if (session?.state !== "starting" || session.runnerName) {
     return "The session isn't waiting to start.";
@@ -231,12 +272,12 @@ const loadTarget = async (
   if (!(thread && role)) {
     return "The thread or agent role was removed.";
   }
-  if (!repository) {
-    return "The session has no repository.";
+  if (session.repositoryId && !repository) {
+    return "The session's repository was removed.";
   }
-  const ids = githubIdsOf(repository);
+  const ids = repository ? githubIdsOf(repository) : null;
   const installation = await installationOf(ctx.db, ids);
-  if (ids && !installation) {
+  if (repository && ids && !installation) {
     return `GitHub access to ${repository.fullName} was removed.`;
   }
   const { harnessId } = session;
@@ -254,6 +295,25 @@ const loadTarget = async (
     organizationId: session.organizationId,
     harnessId,
   });
+  const base = {
+    organizationId: session.organizationId,
+    runAsUserId,
+    harnessId,
+    modelId: resolveRunModel(
+      harnessId,
+      session.modelId,
+      connection?.defaultModelId
+    ),
+    agentKey: session.agentKey,
+    permission: role.permission,
+    secretsWithheld: false,
+    workerPermissionMode: workerPermissionMode(
+      await threadPermissionOf(ctx, thread)
+    ),
+  };
+  if (!repository) {
+    return await scratchTarget(ctx, { base, role, session, thread });
+  }
   const allSecrets = await ctx.db
     .query("repositorySecrets")
     .withIndex("by_repositoryId_and_name", (q) =>
@@ -278,24 +338,12 @@ const loadTarget = async (
   });
   const originalRequest = await originalRequestFor(ctx, thread);
   return {
-    organizationId: session.organizationId,
-    runAsUserId,
-    harnessId,
-    modelId: resolveRunModel(
-      harnessId,
-      session.modelId,
-      connection?.defaultModelId
-    ),
-    agentKey: session.agentKey,
+    ...base,
     branch,
-    permission: role.permission,
     secretsWithheld: withheld,
     instance: largerContainerSize(
       resolveContainerSize(role.containerSize),
       INSTANCE_BY_SIZE[repository.sandboxSize]
-    ),
-    workerPermissionMode: workerPermissionMode(
-      await threadPermissionOf(ctx, thread)
     ),
     prompt: originalRequest
       ? `${harnessPrompt}\n\n${originalRequest}`
@@ -516,6 +564,23 @@ export const recordStartFailure = internalMutation({
   },
 });
 
+/** The repo part of POST /run/start: the repository, else a scratch workspace. */
+const runRepoOf = (target: RunTarget): RunStart["repo"] => {
+  const { repo } = target;
+  if (!repo) {
+    return { scratch: true };
+  }
+  return {
+    fullName: repo.fullName,
+    cloneUrl: repo.cloneUrl,
+    branch: repo.defaultBranch,
+    workBranch: target.branch ?? "",
+    ...(repo.direct ? { direct: true as const } : {}),
+    ...(repo.startRef === undefined ? {} : { startRef: repo.startRef }),
+    ...(repo.fetchRefs === undefined ? {} : { fetchRefs: repo.fetchRefs }),
+  };
+};
+
 /**
  * Starts a delegated session: mints a repository-scoped GitHub token (write
  * access per the role's permission), builds the harness prompt and calls the
@@ -582,13 +647,14 @@ export const startSessionRun = internalAction({
       return null;
     }
     try {
+      const { repo } = target;
       const [gitToken, secretEnv] = await Promise.all([
         // A local folder is cloned and pushed through file://: no token.
-        target.repo.git
-          ? mintGitToken({ ...target.repo.git, permission: target.permission })
+        repo?.git
+          ? mintGitToken({ ...repo.git, permission: target.permission })
           : Promise.resolve(""),
         Promise.all(
-          target.repo.secrets.map(
+          (repo?.secrets ?? []).map(
             async (secret) =>
               [secret.name, await decryptSecret(secret.valueEnc)] as const
           )
@@ -604,20 +670,8 @@ export const startSessionRun = internalAction({
         harnessId: target.harnessId,
         // Catalog id -> the CLI's name; none = the harness default model.
         model: cliModelFor(target.harnessId, target.modelId),
-        repo: {
-          fullName: target.repo.fullName,
-          cloneUrl: target.repo.cloneUrl,
-          branch: target.repo.defaultBranch,
-          workBranch: target.branch,
-          ...(target.repo.direct ? { direct: true as const } : {}),
-          ...(target.repo.startRef === undefined
-            ? {}
-            : { startRef: target.repo.startRef }),
-          ...(target.repo.fetchRefs === undefined
-            ? {}
-            : { fetchRefs: target.repo.fetchRefs }),
-        },
-        snapshotKey: target.repo.snapshotKey,
+        repo: runRepoOf(target),
+        snapshotKey: repo?.snapshotKey,
         gitToken,
         env: Object.fromEntries(secretEnv),
         prompt, // workerMcp: target.prompt + MCP line

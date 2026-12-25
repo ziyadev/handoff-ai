@@ -6,11 +6,20 @@
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
+/** In the scratch prompt of a task without a repository (threadModel.ts). */
+const RESEARCH_PROMPT = "This task has no repository";
+/** Same as fake-llm.ts RESEARCH_FINDING. */
+const RESEARCH_FINDING = "Lead plus role agents";
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -69,11 +78,65 @@ const callMcp = async (server, id, method, params) => {
   return text;
 };
 
+/** A research task: no files, findings in report_result. */
+const reportResearch = async () => {
+  const leftovers = readdirSync(process.cwd());
+  note(`scratch entries: ${JSON.stringify(leftovers)}`);
+  emit({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Researched orchestrators." }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    },
+  });
+  const server = mcpServer();
+  if (server) {
+    await callMcp(server, 1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "e2e-stub", version: "1" },
+    });
+    await callMcp(server, 2, "tools/call", {
+      name: "report_result",
+      arguments: {
+        status: "done",
+        summary:
+          "An orchestrator is a lead model that delegates to role agents.",
+        facts: [],
+        findings: [
+          {
+            title: RESEARCH_FINDING,
+            severity: "info",
+            detail: `The lead plans and delegates; each agent works alone and reports (scratch was ${leftovers.length === 0 ? "empty" : "not empty"}).`,
+          },
+        ],
+      },
+    });
+  }
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "Researched orchestrators.",
+    num_turns: 1,
+    duration_ms: 10,
+    total_cost_usd: 0,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+};
+
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
+  const research = prompt.includes(RESEARCH_PROMPT);
+  note(`research: ${research}`);
+  if (research) {
+    await reportResearch();
+    return;
+  }
 
   writeFileSync(
     join(process.cwd(), FILE_NAME),
