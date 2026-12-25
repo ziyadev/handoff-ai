@@ -354,6 +354,12 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+    // Windows and Linux: no native title bar either. The web app's top bar
+    // (and the loading page's strip) is the drag region, with its own
+    // minimize / maximize / close buttons. The shadow keeps the Windows 11
+    // border, rounded corners, edge resizing and snapping.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false).shadow(true);
     let window = builder
         .on_navigation(|url| {
             if is_app_url(url) {

@@ -1,6 +1,8 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Plug01Icon,
@@ -65,6 +67,7 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import type { UserMenuProps } from "#/components/user-menu.tsx";
+import { useAppHistory } from "#/hooks/use-app-history.ts";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
@@ -374,6 +377,63 @@ const TopBar = ({
   </header>
 );
 
+const HistoryButton = ({
+  direction,
+  disabled,
+  onClick,
+}: {
+  direction: "Back" | "Forward";
+  disabled: boolean;
+  onClick: () => void;
+}) => (
+  <Button
+    aria-label={direction}
+    className="text-fg-3"
+    disabled={disabled}
+    onClick={onClick}
+    size="icon-sm"
+    title={direction}
+    variant="ghost"
+  >
+    <Icon
+      className="size-4"
+      icon={direction === "Back" ? ArrowLeft01Icon : ArrowRight01Icon}
+    />
+  </Button>
+);
+
+/**
+ * The desktop app's title bar, in place of the web top bar: the window's
+ * chrome (the sidebar's colour, the drag region, a double click maximizes;
+ * desktop.css keeps it clear of the traffic lights or caption buttons) with
+ * the sidebar toggle, back / forward through the app's pages and where you
+ * are. Search, New and the inbox live in the sidebar, the theme in Settings.
+ * Top-level pages show their name; deeper ones a short trail to their parents.
+ */
+const DesktopTitleBar = () => {
+  const { pathname } = useLocation();
+  const { back, canGoBack, canGoForward, forward } = useAppHistory();
+  return (
+    <header
+      className="bg-sidebar border-sidebar-border relative z-[5] flex h-(--desktop-titlebar-h) shrink-0 items-center gap-0.5 border-b pr-3 pl-2"
+      {...titleBarProps}
+    >
+      <SidebarTrigger className="text-fg-3" />
+      <HistoryButton direction="Back" disabled={!canGoBack} onClick={back} />
+      <HistoryButton
+        direction="Forward"
+        disabled={!canGoForward}
+        onClick={forward}
+      />
+      <Breadcrumb className="ml-2 min-w-0 flex-1 text-sm">
+        <BreadcrumbList className="flex-nowrap">
+          <PageCrumbs pathname={pathname} />
+        </BreadcrumbList>
+      </Breadcrumb>
+    </header>
+  );
+};
+
 // DESIGN.md 4.2 / 8.8: bottom tab bar below 640px with the sidebar's own rows;
 // "More" opens the drawer.
 const MobileTabBar = () => {
@@ -517,7 +577,11 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
               user={user}
             />
             <SidebarInset className="min-h-0 min-w-0">
-              <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+              {IS_DESKTOP ? (
+                <DesktopTitleBar />
+              ) : (
+                <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+              )}
               <ConnectionBar />
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <RouteProgress />
