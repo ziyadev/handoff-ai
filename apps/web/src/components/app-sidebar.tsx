@@ -17,6 +17,7 @@ import {
 } from "#/components/nav-items.ts";
 import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
 import { RecentThreads } from "#/components/sidebar/recent-threads.tsx";
+import { UpdateReadyEntry } from "#/components/sidebar/update-ready-entry.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
@@ -44,7 +45,7 @@ import {
 import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { UserMenu } from "#/components/user-menu.tsx";
 import { WorkspaceSwitcher } from "#/components/workspace-switcher.tsx";
-import { titleBarProps } from "#/lib/desktop.ts";
+import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
@@ -370,6 +371,7 @@ export const AppSidebar = ({
 
       <SidebarFooter className="border-sidebar-border gap-0 border-t px-2 pt-1.5 pb-2">
         <SidebarMenu>
+          {IS_DESKTOP ? <UpdateReadyEntry /> : null}
           <SettingsEntry badge={badges["/settings"]} />
         </SidebarMenu>
         <div className="mt-1">

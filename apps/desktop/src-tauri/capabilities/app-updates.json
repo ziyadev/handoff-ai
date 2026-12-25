@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "app-updates",
+  "description": "The web app on 127.0.0.1:14000 may read the installed version and the update state, check for an update, download it and restart into it (Settings > About & updates). Nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": [
+    "allow-update-status",
+    "allow-check-for-updates",
+    "allow-download-update",
+    "allow-restart-to-update"
+  ]
+}

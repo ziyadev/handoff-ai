@@ -62,6 +62,7 @@ import { Route as AppSettingsPreferencesRouteImport } from './routes/_app/settin
 import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings/profile'
 import { Route as AppSettingsRepositoriesRouteImport } from './routes/_app/settings/repositories'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
+import { Route as AppSettingsUpdatesRouteImport } from './routes/_app/settings/updates'
 import { Route as AppSettingsWorkspaceRouteImport } from './routes/_app/settings/workspace'
 import { Route as AppSignalsRevealRouteImport } from './routes/_app/signals_.reveal'
 import { Route as AppThreadsIndexRouteImport } from './routes/_app/threads.index'
@@ -335,6 +336,11 @@ const AppSettingsSecurityRoute = AppSettingsSecurityRouteImport.update({
   path: '/security',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsUpdatesRoute = AppSettingsUpdatesRouteImport.update({
+  id: '/updates',
+  path: '/updates',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsWorkspaceRoute = AppSettingsWorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -409,6 +415,7 @@ export interface FileRoutesByFullPath {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
+  '/settings/updates': typeof AppSettingsUpdatesRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
@@ -467,6 +474,7 @@ export interface FileRoutesByTo {
   '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/settings/security': typeof AppSettingsSecurityRoute
+  '/settings/updates': typeof AppSettingsUpdatesRoute
   '/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/signals/reveal': typeof AppSignalsRevealRoute
   '/threads/$threadId': typeof AppThreadsThreadIdRoute
@@ -528,6 +536,7 @@ export interface FileRoutesById {
   '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/repositories': typeof AppSettingsRepositoriesRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
+  '/_app/settings/updates': typeof AppSettingsUpdatesRoute
   '/_app/settings/workspace': typeof AppSettingsWorkspaceRoute
   '/_app/signals_/reveal': typeof AppSignalsRevealRoute
   '/_app/threads/$threadId': typeof AppThreadsThreadIdRoute
@@ -589,6 +598,7 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/repositories'
     | '/settings/security'
+    | '/settings/updates'
     | '/settings/workspace'
     | '/signals/reveal'
     | '/threads/$threadId'
@@ -647,6 +657,7 @@ export interface FileRouteTypes {
     | '/settings/profile'
     | '/settings/repositories'
     | '/settings/security'
+    | '/settings/updates'
     | '/settings/workspace'
     | '/signals/reveal'
     | '/threads/$threadId'
@@ -707,6 +718,7 @@ export interface FileRouteTypes {
     | '/_app/settings/profile'
     | '/_app/settings/repositories'
     | '/_app/settings/security'
+    | '/_app/settings/updates'
     | '/_app/settings/workspace'
     | '/_app/signals_/reveal'
     | '/_app/threads/$threadId'
@@ -1115,6 +1127,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsSecurityRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/updates': {
+      id: '/_app/settings/updates'
+      path: '/updates'
+      fullPath: '/settings/updates'
+      preLoaderRoute: typeof AppSettingsUpdatesRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/workspace': {
       id: '/_app/settings/workspace'
       path: '/workspace'
@@ -1169,6 +1188,7 @@ interface AppSettingsRouteChildren {
   AppSettingsProfileRoute: typeof AppSettingsProfileRoute
   AppSettingsRepositoriesRoute: typeof AppSettingsRepositoriesRoute
   AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
+  AppSettingsUpdatesRoute: typeof AppSettingsUpdatesRoute
   AppSettingsWorkspaceRoute: typeof AppSettingsWorkspaceRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
@@ -1189,6 +1209,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsProfileRoute: AppSettingsProfileRoute,
   AppSettingsRepositoriesRoute: AppSettingsRepositoriesRoute,
   AppSettingsSecurityRoute: AppSettingsSecurityRoute,
+  AppSettingsUpdatesRoute: AppSettingsUpdatesRoute,
   AppSettingsWorkspaceRoute: AppSettingsWorkspaceRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }

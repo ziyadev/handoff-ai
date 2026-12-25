@@ -421,7 +421,15 @@ pub fn run() {
         )
         .manage(Host::default())
         .manage(updater::Updates::default())
-        .invoke_handler(tauri::generate_handler![host_state, restart_host, open_logs])
+        .invoke_handler(tauri::generate_handler![
+            host_state,
+            restart_host,
+            open_logs,
+            updater::update_status,
+            updater::check_for_updates,
+            updater::download_update,
+            updater::restart_to_update
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             build_main_window(&handle)?;
