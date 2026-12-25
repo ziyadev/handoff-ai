@@ -19,7 +19,7 @@
  *    busy and started again on the same data: the app comes back signed in,
  *    the chats are intact, and the task ends (done, or failed with a reason).
  * 5. UI: NAV_ROUNDS quick moves between Home, Tasks, Settings and chats with
- *    no console errors and a JS heap that stays bounded; the zoom shortcuts.
+ *    no console errors and a JS heap that stays bounded; the fixed zoom (no shortcut changes it).
  *
  * Timings (boot, first reply, task completion, find_folder, navigation) go to
  * `<E2E_OUT>/summary.json`, screenshots next to it.
@@ -748,7 +748,7 @@ const runNavigation = async (page: Page) => {
   );
   check(
     finalHeap < warmHeap * HEAP_GROWTH_LIMIT + HEAP_SLACK_BYTES,
-    `navigation: heap ${summary.navigation.finalHeapMB} MB vs ${summary.navigation.warmHeapMB} MB warm`
+    `navigation: heap ${Math.round(finalHeap / 1024 / 1024)} MB vs ${Math.round(warmHeap / 1024 / 1024)} MB warm`
   );
   await shot(page, "50-after-navigation");
 };
@@ -777,31 +777,45 @@ const runZoom = async (browser: Browser, openUrl: string) => {
   });
   await page.goto(`${WEB}/threads`);
   await page.waitForLoadState("networkidle");
-  const zoom = () =>
-    page.evaluate(() => localStorage.getItem("handoff:desktop-zoom"));
+  const zoomCallsNow = async () => {
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __zoomCalls: [string, { value?: number }][] })
+          .__zoomCalls
+    );
+    return calls.filter(([command]) => command.includes("zoom"));
+  };
+  // One fixed level (desktop-shell.ts): set at launch, no shortcut moves it.
+  const atLaunch = await zoomCallsNow();
   await page.locator("body").click({ position: { x: 700, y: 450 } });
-  await page.keyboard.press("Control+=");
-  const zoomIn = await zoom();
-  await page.keyboard.press("Control+-");
-  await page.keyboard.press("Control+-");
-  const zoomOut = await zoom();
-  await page.keyboard.press("Control+0");
-  const zoomReset = await zoom();
-  const calls = await page.evaluate(
-    () =>
-      (window as unknown as { __zoomCalls: [string, { value: number }][] })
-        .__zoomCalls
+  for (const keys of ["Control+=", "Control+-", "Control+0"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one shortcut at a time.
+    await page.keyboard.press(keys);
+  }
+  await page.mouse.move(700, 450);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up("Control");
+  const after = await zoomCallsNow();
+  const saved = await page.evaluate(() =>
+    localStorage.getItem("handoff:desktop-zoom")
   );
-  const zoomCalls = calls.filter(([command]) => command.includes("zoom"));
-  summary.zoom = { zoomIn, zoomOut, zoomReset, calls: zoomCalls.length };
+  const launchLevels = atLaunch.map(([, args]) => args?.value);
+  summary.zoom = {
+    atLaunch: launchLevels,
+    afterShortcuts: after.length,
+    saved,
+  };
   note(JSON.stringify(summary.zoom));
-  check(zoomIn === "1.5", `zoom: Ctrl+= goes to 150% (${zoomIn})`);
-  check(zoomOut === "1.1", `zoom: Ctrl+- twice goes to 110% (${zoomOut})`);
-  check(zoomReset === "1.25", `zoom: Ctrl+0 goes back to 125% (${zoomReset})`);
   check(
-    zoomCalls.length >= 4,
-    `zoom: the window zoom was set (${zoomCalls.length}x)`
+    atLaunch.length > 0 && atLaunch.every(([, args]) => args?.value === 1.1),
+    `zoom: set to the fixed 110% at launch (${JSON.stringify(launchLevels)})`
   );
+  check(
+    after.length === atLaunch.length,
+    `zoom: Ctrl+=, Ctrl+-, Ctrl+0 and Ctrl+wheel change nothing (${after.length - atLaunch.length} more calls)`
+  );
+  check(saved === null, `zoom: no saved zoom level (${saved})`);
   await context.close();
 };
 

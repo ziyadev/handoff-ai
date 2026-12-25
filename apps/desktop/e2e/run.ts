@@ -360,6 +360,8 @@ try {
   step("Skills: find one on the (stub) skills.sh catalog, add it to the fixer");
   await page.goto(`${WEB}/skills`);
   await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();
+  await page.waitForLoadState("networkidle");
+  await shot("03a2-skills-page");
   await page.getByLabel("Search skills").fill("greeting");
   await page
     .getByRole("button", { name: new RegExp(E2E_SKILL.name, "u") })
@@ -707,6 +709,11 @@ try {
     .getByText(TICKET_REPLY_START)
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
+  // Landed: the reply is a message, no longer a streaming draft.
+  await page
+    .locator("[data-slot='draft']")
+    .first()
+    .waitFor({ state: "detached", timeout: 30_000 });
   await shot("21-chat-backlog-ticket");
   const ticketHref = await page
     .getByRole("article", { name: TASK_CARD })

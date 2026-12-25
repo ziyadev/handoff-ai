@@ -101,7 +101,7 @@ const fanoutStep = (
   const inGit = number % 2 === 1;
   return toolCall("create_task", {
     title: `Stress task ${number}`,
-    brief: `${TASK_MARK} ${id}-${number}: write STRESS-FILE:stress-${number}.txt and report.`,
+    description: `${TASK_MARK} ${id}-${number}: write STRESS-FILE:stress-${number}.txt and report.`,
     folder: inGit ? options.gitFolder : options.plainFolderName,
   });
 };
@@ -125,7 +125,7 @@ const chatStep = (request: ChatRequest, options: StressLlmOptions): Step => {
     if (!calledTools(request.messages).includes("create_task")) {
       return toolCall("create_task", {
         title: "Slow stress task",
-        brief: `${TASK_MARK} ${id}-slow: write STRESS-FILE:restart.txt after STRESS-SLOW:${SLOW_WORKER_MS} and report.`,
+        description: `${TASK_MARK} ${id}-slow: write STRESS-FILE:restart.txt after STRESS-SLOW:${SLOW_WORKER_MS} and report.`,
         folder: options.plainFolderName,
       });
     }
@@ -137,7 +137,7 @@ const chatStep = (request: ChatRequest, options: StressLlmOptions): Step => {
   if (asked.includes(GONE_ASK)) {
     return toolCall("create_task", {
       title: "Task in a deleted folder",
-      brief: `${TASK_MARK} ${id}-gone: write STRESS-FILE:gone.txt and report.`,
+      description: `${TASK_MARK} ${id}-gone: write STRESS-FILE:gone.txt and report.`,
       folder: options.goneFolder,
     });
   }
