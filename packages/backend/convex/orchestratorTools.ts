@@ -707,9 +707,16 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 export const hasSideEffect = (name: string): boolean =>
   !(READ_ONLY_TOOLS.has(name) || name.startsWith("read_"));
 
-/** The side-effecting tools the turn called, in order (unique). */
+/**
+ * The side-effecting tools the turn called, in order (unique). A reply the
+ * turn posted as plain text (a chat's usual answer, no tool) counts as
+ * `post_message`: a retry that doesn't know about it posts it again.
+ */
 export const actedToolsOf = (turn: TurnState): string[] => [
-  ...new Set(turn.toolCalls.filter(hasSideEffect)),
+  ...new Set([
+    ...turn.toolCalls.filter(hasSideEffect),
+    ...(turn.posted > 0 ? ["post_message"] : []),
+  ]),
 ];
 
 class ToolRefusal extends Error {}

@@ -99,6 +99,10 @@ const app = defineApp({
     // installs from (skillModel.ts). Unset = https://skills.sh; tests point
     // it at a fixture server.
     HANDOFF_SKILLS_URL: v.optional(v.string()),
+    // Desktop app: when the host last started this deployment (ms since the
+    // epoch). A turn marked running from before then died with the old
+    // process (orchestratorWake.ts isStaleState).
+    HANDOFF_STARTED_AT: v.optional(v.string()),
   },
 });
 

@@ -75,11 +75,13 @@ import {
   approvalActivityValidator,
   attentionValidator,
   BRIEF_MAX,
+  CHAT_HUMAN_MESSAGE_MAX,
   CLOSED_THREAD_STATUSES,
   delegationActivityValidator,
   eventActivityValidator,
   HUMAN_MESSAGE_MAX,
   handoffActivityValidator,
+  isChatThread,
   isParkedThread,
   lastUpdateValidator,
   liveValidator,
@@ -918,7 +920,11 @@ export const createManualThread = async (
   if (title.length === 0) {
     throw threadError("invalid", "Give the thread a title.");
   }
-  const brief = checkText("Brief", args.brief, BRIEF_MAX);
+  // A chat's brief is the person's first message.
+  const brief =
+    args.kind === "chat"
+      ? checkText("Message", args.brief, CHAT_HUMAN_MESSAGE_MAX)
+      : checkText("Brief", args.brief, BRIEF_MAX);
   const parked = args.status === "backlog";
   const { model, specialist } = await resolvePick(
     ctx,
@@ -1173,7 +1179,11 @@ export const postHumanMessage = async (
   forwardedTo: string[];
   wokeOrchestrator: boolean;
 }> => {
-  const text = checkText("Message", body, HUMAN_MESSAGE_MAX);
+  const text = checkText(
+    "Message",
+    body,
+    isChatThread(thread) ? CHAT_HUMAN_MESSAGE_MAX : HUMAN_MESSAGE_MAX
+  );
   if (text.length === 0 && attachmentIds.length === 0) {
     throw threadError("invalid", "Write a message first.");
   }

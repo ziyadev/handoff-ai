@@ -190,6 +190,25 @@ describe("chats", () => {
     });
   });
 
+  test("a long paste fits in a chat (up to 32k), not in a task", async () => {
+    const paste = "log line\n".repeat(2500).trim();
+    expect(paste.length).toBeGreaterThan(20_000);
+    const chatId = await createChat(paste);
+    await run(chats.send, { chatId, text: paste });
+    const bodies = rows("threadActivities")
+      .filter((row) => row.type === "message")
+      .map((row) => (row.body as string).length);
+    expect(bodies).toEqual([paste.length, paste.length]);
+    expect(
+      await errorText(run(chats.send, { chatId, text: "x".repeat(32_001) }))
+    ).toBe("Message is too long (max 32000).");
+    expect(
+      await errorText(
+        run(threads.create, { title: "Big", brief: paste, repositoryId: null })
+      )
+    ).toBe("Brief is too long (max 8000).");
+  });
+
   test("list and get show only the viewer's chats, newest first", async () => {
     const first = await createChat("First chat");
     const second = await createChat("Second chat");
