@@ -153,7 +153,10 @@ export const withParamOf = (item: Pick<Talkable, "handle" | "kind">): string =>
  * A chat's agents as its typing rows should see them: the one a message
  * without an @mention reaches (chats.get replyKey) counts as the lead, not
  * the workspace's lead, so a "thinking" row shows whoever really answers
- * after a switch. Unchanged when that one hasn't joined yet.
+ * after a switch. When that one isn't in `agents` yet (just handed over, or
+ * not joined), nobody counts: the lead flags there may be from before the
+ * switch, and the one who handed over must not show as thinking again.
+ * Unchanged only while replyKey isn't loaded (undefined).
  */
 export const asChatAnswerers = <
   T extends { id: string; isLead?: boolean; kind: string },
@@ -161,7 +164,7 @@ export const asChatAnswerers = <
   agents: readonly T[],
   replyKey: string | null | undefined
 ): T[] => {
-  if (!(replyKey && agents.some((agent) => agent.id === replyKey))) {
+  if (replyKey === undefined) {
     return [...agents];
   }
   return agents.map((agent) =>

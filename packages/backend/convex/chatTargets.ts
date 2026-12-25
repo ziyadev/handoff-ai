@@ -1,5 +1,6 @@
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { clearAgentLive } from "./agentLive";
 import { isCatalogModel } from "./orchestratorModels";
 import { findLead } from "./teamModel";
 import {
@@ -229,12 +230,36 @@ export const applyChatTarget = async (
   ) {
     return chat;
   }
+  await restFormerSpeaker(ctx, chat);
   await ensureAgentRow(ctx, chat, resolved);
   await ctx.db.patch("threads", chat._id, {
     leadOrchestratorId: resolved.orchestrator._id,
     chatRoleId: roleId,
   });
   return await reloadThread(ctx, chat._id);
+};
+
+/**
+ * The one answering until now stops showing as working, in the same
+ * mutation that hands the chat over: its turn may still be wrapping up in
+ * the background, but only the new speaker is live from here on
+ * (threadOps.setLive and setDraft drop a former speaker's later writes).
+ */
+const restFormerSpeaker = async (ctx: MutationCtx, chat: Doc<"threads">) => {
+  const former = (await threadAgents(ctx, chat._id)).find((agent) =>
+    isLeadAgent(agent, chat)
+  );
+  if (!former) {
+    return;
+  }
+  await clearAgentLive(ctx, chat._id, former.key);
+  if (former.status === "working") {
+    await ctx.db.patch("threadAgents", former._id, {
+      status: "done",
+      activity: undefined,
+      activityStartedAt: undefined,
+    });
+  }
 };
 
 /**

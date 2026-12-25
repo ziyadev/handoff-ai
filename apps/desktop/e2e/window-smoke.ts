@@ -130,6 +130,10 @@ const driver = spawn(TAURI_DRIVER, ["--port", String(DRIVER_PORT)], {
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_CACHE_HOME: join(home, ".cache"),
+    // No background update check (src-tauri/src/updater.rs): a newer
+    // release on GitHub would download mid-test and open its modal "Update
+    // ready" question, which takes every key from the quick prompt.
+    HANDOFF_BACKGROUND_UPDATE_CHECKS: "0",
   },
   stdio: ["ignore", "pipe", "pipe"],
   // Its own process group: the end of the test stops WebKitWebDriver and the
@@ -246,10 +250,15 @@ const x11 = (command: string, args: string[]): string => {
   return result.stdout ?? "";
 };
 
+/** The X ids of the quick prompt's mapped windows. */
+const quickWindowIds = (): string[] =>
+  x11("xdotool", ["search", "--onlyvisible", "--name", QUICK_TITLE])
+    .split("\n")
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+
 /** Whether the quick prompt window is mapped (shown) on the display. */
-const quickVisible = (): boolean =>
-  x11("xdotool", ["search", "--onlyvisible", "--name", QUICK_TITLE]).trim()
-    .length > 0;
+const quickVisible = (): boolean => quickWindowIds().length > 0;
 
 /** Alt+Space: the global shortcut, which opens it like a tray double click. */
 const pressShortcut = () => {
@@ -500,14 +509,18 @@ const checkQuickPrompt = async (mainHandle: string) => {
   // xvfb has no window manager: the app's focus request on the window it
   // just mapped is a no-op there, and the keyboard stays on the main window
   // the onboarding focused. Give the prompt the focus a desktop gives it.
-  x11("xdotool", [
-    "search",
-    "--onlyvisible",
-    "--name",
-    QUICK_TITLE,
-    "windowfocus",
-    "--sync",
-  ]);
+  // Only once the X focus is on it: Esc goes where the focus is.
+  await waitFor("the quick prompt to have the keyboard", 10_000, () => {
+    const focused = x11("xdotool", ["getwindowfocus", "getwindowname"]);
+    if (focused.trim() === QUICK_TITLE) {
+      return Promise.resolve(true);
+    }
+    const [quick] = quickWindowIds();
+    if (quick) {
+      x11("xdotool", ["windowfocus", "--sync", quick]);
+    }
+    return Promise.resolve(undefined);
+  });
   x11("xdotool", ["key", "Escape"]);
   await waitFor("Esc to hide the quick prompt", 10_000, () =>
     Promise.resolve(quickVisible() ? undefined : true)
