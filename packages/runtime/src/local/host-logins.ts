@@ -14,12 +14,25 @@
  *   at that directory (the CLI refreshes its own login there).
  * - GitHub Copilot: `COPILOT_GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_TOKEN`,
  *   then `gh auth token`, then a token in `~/.copilot/config.json`.
+ * - Google Antigravity CLI (`agy`, Google AI Pro / Ultra): `agy login
+ *   --status` (the login lives in the OS keyring). Runs get the keyring's
+ *   session variables, nothing else.
+ * - Gemini CLI: `~/.gemini/oauth_creds.json` (Google sign-in; copied into
+ *   the run's home for each turn and deleted after it: a refresh there
+ *   never invalidates the user's own login), else `GEMINI_API_KEY`, or
+ *   Vertex AI variables from the user's environment.
  *
  * Reads the real home directory and environment, never a sandbox's. Never
  * logs a secret.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { checkGitHubToken } from "../token-probe.ts";
@@ -31,6 +44,7 @@ import type {
   HostRunCredential,
   RunHarnessId,
 } from "../types.ts";
+import type { CliResult, GoogleCliRunner } from "./google-cli-provider.ts";
 import { resolveCommand } from "./platform/host-env.ts";
 
 /** Below this the Claude access token is refreshed before a run. */
@@ -101,6 +115,12 @@ export interface CodexHostLogin {
 
 export interface CopilotHostLogin {
   token: string;
+}
+
+export interface GeminiHostLogin {
+  account?: Account;
+  env: Record<string, string>;
+  files: { content: string; path: string }[];
 }
 
 type Json = Record<string, unknown>;
@@ -481,6 +501,118 @@ const copilotLogin = async (
   return fromConfig ? { token: fromConfig } : undefined;
 };
 
+// ---- Google: Antigravity CLI and Gemini CLI ------------------------------------
+
+/** Gemini CLI's home: `$GEMINI_CLI_HOME`, else the home directory. */
+const geminiHomeDir = (ctx: Context): string =>
+  join(ctx.env.GEMINI_CLI_HOME ?? ctx.home, ".gemini");
+
+/** The signed-in Google account both CLIs note in `google_accounts.json`. */
+const googleAccount = (ctx: Context): Account | undefined => {
+  const accounts = readJsonFile(
+    join(geminiHomeDir(ctx), "google_accounts.json")
+  );
+  return accountOf(isRecord(accounts) ? asString(accounts.active) : undefined);
+};
+
+/** Keyring session variables `agy` needs (Linux Secret Service over D-Bus). */
+const KEYRING_VARS = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"];
+
+/** Gemini CLI's Vertex AI / API-key variables, passed through when set. */
+const GEMINI_KEY_VARS = [
+  "GOOGLE_GENAI_USE_VERTEXAI",
+  "GOOGLE_API_KEY",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+];
+
+const pickEnv = (
+  ctx: Context,
+  names: readonly string[]
+): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const value = ctx.env[name];
+    if (value) {
+      out[name] = value;
+    }
+  }
+  return out;
+};
+
+export interface AntigravityHostLogin {
+  account?: Account;
+}
+
+/** The Antigravity CLI login on this computer (`agy login --status`). */
+const antigravityLogin = async (
+  ctx: Context,
+  cache?: CommandCache
+): Promise<AntigravityHostLogin | undefined> => {
+  const signedIn = await cached(cache, "agy-status", async () => {
+    const result = await runUserCommand(ctx, "agy", ["login", "--status"]);
+    return result.code === 0 ? "yes" : "";
+  });
+  if (!signedIn) {
+    return;
+  }
+  const account = googleAccount(ctx);
+  return account ? { account } : {};
+};
+
+/** `oauth_creds.json` with a refresh token: the CLI can renew it itself. */
+export const parseGeminiOauth = (value: unknown): string | undefined =>
+  isRecord(value) &&
+  (asString(value.refresh_token) ?? asString(value.access_token))
+    ? JSON.stringify(value)
+    : undefined;
+
+/** Which login Gemini CLI's own settings picked, if any. */
+const geminiSelectedAuth = (ctx: Context): string | undefined => {
+  const settings = readJsonFile(join(geminiHomeDir(ctx), "settings.json"));
+  const security = isRecord(settings) ? settings.security : undefined;
+  const auth = isRecord(security) ? security.auth : undefined;
+  return isRecord(auth) ? asString(auth.selectedType) : undefined;
+};
+
+/** The login Gemini CLI can run on, if there is one. */
+const geminiLogin = (ctx: Context): GeminiHostLogin | undefined => {
+  const selected = geminiSelectedAuth(ctx);
+  const apiKey = ctx.env.GEMINI_API_KEY?.trim();
+  const vertex = ctx.env.GOOGLE_GENAI_USE_VERTEXAI === "true";
+  const keyLogin = (): GeminiHostLogin | undefined => {
+    if (apiKey) {
+      return { env: { GEMINI_API_KEY: apiKey }, files: [] };
+    }
+    if (vertex) {
+      return { env: pickEnv(ctx, GEMINI_KEY_VARS), files: [] };
+    }
+  };
+  if (selected === "gemini-api-key" || selected === "vertex-ai") {
+    const login = keyLogin();
+    if (login) {
+      return login;
+    }
+  }
+  const oauth = parseGeminiOauth(
+    readJsonFile(join(geminiHomeDir(ctx), "oauth_creds.json"))
+  );
+  if (oauth) {
+    const account = googleAccount(ctx);
+    return {
+      // Code Assist Standard / Enterprise names its Cloud project here.
+      env: {
+        GOOGLE_GENAI_USE_GCA: "true",
+        ...pickEnv(ctx, ["GOOGLE_CLOUD_PROJECT"]),
+      },
+      files: [{ path: ".gemini/oauth_creds.json", content: oauth }],
+      ...(account ? { account } : {}),
+    };
+  }
+  return keyLogin();
+};
+
 /** The Claude Code login on this computer, if there is one. */
 export const detectClaude = (
   options: HostLoginOptions = {}
@@ -495,6 +627,17 @@ export const detectCodex = (
 export const detectCopilot = (
   options: HostLoginOptions = {}
 ): Promise<CopilotHostLogin | undefined> => copilotLogin(contextOf(options));
+
+/** The Antigravity CLI login on this computer, if there is one. */
+export const detectAntigravity = (
+  options: HostLoginOptions = {}
+): Promise<AntigravityHostLogin | undefined> =>
+  antigravityLogin(contextOf(options));
+
+/** The login Gemini CLI can run on, if there is one. */
+export const detectGemini = (
+  options: HostLoginOptions = {}
+): GeminiHostLogin | undefined => geminiLogin(contextOf(options));
 
 // ---- Provider -----------------------------------------------------------------------
 
@@ -524,6 +667,10 @@ const SIGN_IN_HINT: Record<RunHarnessId, string> = {
     "GitHub Copilot has no GitHub login on this computer. Run `gh auth login` (or `copilot` and /login) in a terminal, then try again.",
   cursor:
     "Cursor isn't supported with the logins on this computer yet. Use Claude Code, Codex or GitHub Copilot.",
+  antigravity:
+    "Google Antigravity isn't signed in on this computer. Install the Antigravity CLI, run `agy login` in a terminal, then try again.",
+  "gemini-cli":
+    "Gemini CLI isn't signed in on this computer. Run `gemini` in a terminal and sign in with Google (or set GEMINI_API_KEY), then try again.",
 };
 
 export const signInHint = (harnessId: RunHarnessId): string =>
@@ -592,9 +739,73 @@ export const saveCodexTokens = (
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 };
 
+/** An orchestrator request through a Google CLI never runs longer. */
+const CLI_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
+const MAX_CLI_OUTPUT = 8 * 1024 * 1024;
+
+/**
+ * Runs the user's own CLI like their terminal would (real home, their
+ * login), in an empty temporary folder, `stdin` piped in. Never throws.
+ */
+const runUserCli = (
+  ctx: Context,
+  program: string,
+  args: string[],
+  options: { signal?: AbortSignal; stdin: string }
+): Promise<CliResult> =>
+  new Promise((resolve) => {
+    const env = userEnv(ctx);
+    const cwd = mkdtempSync(join(tmpdir(), "handoff-llm-"));
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (code: number): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", stop);
+      rmSync(cwd, { recursive: true, force: true });
+      resolve({ code, stdout, stderr });
+    };
+    const resolved = resolveCommand(program, env.PATH);
+    const child = spawn(resolved, args, {
+      cwd,
+      env,
+      shell: ctx.platform === "win32" && IS_WINDOWS_SCRIPT.test(resolved),
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const stop = (): void => {
+      child.kill();
+    };
+    const timer = setTimeout(stop, CLI_REQUEST_TIMEOUT_MS);
+    options.signal?.addEventListener("abort", stop, { once: true });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < MAX_CLI_OUTPUT) {
+        stdout += chunk.toString("utf8");
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < MAX_CONFIG_BYTES) {
+        stderr += chunk.toString("utf8");
+      }
+    });
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(options.stdin);
+    child.once("error", (error) => {
+      stderr += error.message;
+      finish(-1);
+    });
+    child.once("close", (code) => finish(code ?? -1));
+  });
+
 export const createHostLogins = (
   options: HostLoginOptions = {}
 ): HostLogins & {
+  /** The Google CLIs for the orchestrator's gateway (google-cli-provider.ts). */
+  googleCli: GoogleCliRunner;
   gatewayCredential: (
     providerId: string
   ) => Promise<GatewayCredential | undefined>;
@@ -682,31 +893,52 @@ export const createHostLogins = (
       login = await claudeLogin(ctx);
     } else if (harnessId === "codex") {
       login = await codexLogin(ctx, cache);
+    } else if (harnessId === "antigravity") {
+      login = await antigravityLogin(ctx, cache);
+    } else if (harnessId === "gemini-cli") {
+      login = geminiLogin(ctx);
     }
     return login ? connectedAs(login.account) : { connected: false };
+  };
+
+  const required = <T>(login: T | undefined, harnessId: HarnessId): T => {
+    if (!login) {
+      throw new Error(signInHint(harnessId));
+    }
+    return login;
+  };
+
+  /** Per harness: what its CLI needs to run on this computer's login. */
+  const RUN_CREDENTIALS: Partial<
+    Record<RunHarnessId, () => Promise<HostRunCredential>>
+  > = {
+    "claude-code": async () => ({ token: await claudeToken(), env: {} }),
+    codex: async () => {
+      const login = required(await codexLogin(ctx, cache), "codex");
+      return { token: "", env: { CODEX_HOME: login.codexHome } };
+    },
+    "github-copilot": async () => {
+      const login = required(await copilotLogin(ctx, cache), "github-copilot");
+      return { token: login.token, env: {} };
+    },
+    antigravity: async () => {
+      required(await antigravityLogin(ctx, cache), "antigravity");
+      return { token: "", env: pickEnv(ctx, KEYRING_VARS) };
+    },
+    "gemini-cli": () => {
+      const login = required(geminiLogin(ctx), "gemini-cli");
+      return Promise.resolve({ token: "", env: login.env, files: login.files });
+    },
   };
 
   const runCredential = async (
     harnessId: RunHarnessId
   ): Promise<HostRunCredential> => {
-    if (harnessId === "claude-code") {
-      return { token: await claudeToken(), env: {} };
+    const credential = RUN_CREDENTIALS[harnessId];
+    if (!credential) {
+      throw new Error(signInHint(harnessId));
     }
-    if (harnessId === "codex") {
-      const login = await codexLogin(ctx, cache);
-      if (!login) {
-        throw new Error(signInHint("codex"));
-      }
-      return { token: "", env: { CODEX_HOME: login.codexHome } };
-    }
-    if (harnessId === "github-copilot") {
-      const login = await copilotLogin(ctx, cache);
-      if (!login) {
-        throw new Error(signInHint("github-copilot"));
-      }
-      return { token: login.token, env: {} };
-    }
-    throw new Error(signInHint(harnessId));
+    return await credential();
   };
 
   /**
@@ -749,5 +981,16 @@ export const createHostLogins = (
     }
   };
 
-  return { status, runCredential, gatewayCredential, saveGatewayCredential };
+  const googleCli: GoogleCliRunner = {
+    run: (program, args, runOptions) =>
+      runUserCli(ctx, program, args, runOptions),
+    signedIn: async (cli) => (await status(cli)).connected,
+  };
+  return {
+    status,
+    runCredential,
+    gatewayCredential,
+    saveGatewayCredential,
+    googleCli,
+  };
 };

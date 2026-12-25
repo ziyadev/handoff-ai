@@ -1,7 +1,7 @@
 /**
  * The fake computer the desktop e2e tests run the host on: a home with a
- * Claude Code login, the stand-in `claude` (and codex / copilot) CLI from
- * stub-claude.mjs, and helpers for git and plain folders.
+ * Claude Code and Gemini CLI logins, the stand-in `claude` (and codex /
+ * copilot) CLI from stub-claude.mjs, `gemini` / `agy` from stub-gemini.mjs, and helpers for git and plain folders.
  */
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -11,6 +11,42 @@ import { PINNED_CLIS } from "../../../../packages/runtime/src/local/tools.ts";
 const DAY_MS = 86_400_000;
 const IS_WINDOWS = process.platform === "win32";
 const STUB = join(import.meta.dir, "..", "stub-claude.mjs");
+const GEMINI_STUB = join(import.meta.dir, "..", "stub-gemini.mjs");
+
+/**
+ * Google's stand-in CLIs: `gemini` (stub-gemini.mjs; pinned or on PATH) and,
+ * on PATH only, `agy` (Antigravity CLI is never pinned).
+ */
+const installGoogleStubs = (bin: string, withAgy: boolean): void => {
+  const names = withAgy ? ["gemini", "agy"] : ["gemini"];
+  for (const name of names) {
+    if (IS_WINDOWS) {
+      copyFileSync(GEMINI_STUB, join(bin, `stub-${name}.mjs`));
+      writeFileSync(join(bin, `${name}.cmd`), npmShim(`stub-${name}.mjs`));
+    } else {
+      copyFileSync(GEMINI_STUB, join(bin, name));
+      chmodSync(join(bin, name), 0o755);
+    }
+  }
+};
+
+/** Gemini CLI's Google login (`gemini` sign-in) in the fake home. */
+const writeGeminiLogin = (home: string): void => {
+  mkdirSync(join(home, ".gemini"), { recursive: true });
+  writeFileSync(
+    join(home, ".gemini", "oauth_creds.json"),
+    JSON.stringify({
+      access_token: "ya29.e2e-fake-access-token-not-real",
+      refresh_token: "1//e2e-fake-refresh-token-not-real",
+      token_type: "Bearer",
+      expiry_date: Date.now() + DAY_MS,
+    })
+  );
+  writeFileSync(
+    join(home, ".gemini", "google_accounts.json"),
+    JSON.stringify({ active: "e2e@example.com", old: [] })
+  );
+};
 
 export const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -104,6 +140,7 @@ export const makeFakeComputer = (
     join(home, ".claude.json"),
     JSON.stringify({ oauthAccount: { emailAddress: "e2e@example.com" } })
   );
+  writeGeminiLogin(home);
   const bin =
     cliSource === "pinned"
       ? join(dataDir, "tools", "node_modules", ".bin")
@@ -127,6 +164,7 @@ export const makeFakeComputer = (
       copyFileSync(STUB, join(bin, "claude"));
       chmodSync(join(bin, "claude"), 0o755);
     }
+    installGoogleStubs(bin, false);
   } else {
     copyFileSync(STUB, join(bin, "stub-claude.mjs"));
     for (const name of ["claude", "codex", "copilot"]) {
@@ -137,6 +175,7 @@ export const makeFakeComputer = (
         chmodSync(join(bin, name), 0o755);
       }
     }
+    installGoogleStubs(bin, true);
   }
   const hostEnvironment = (): Record<string, string | undefined> => {
     const env: Record<string, string | undefined> = {

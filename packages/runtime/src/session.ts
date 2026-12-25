@@ -73,7 +73,7 @@ import {
   isLocalCloneUrl,
   pathOfFileUrl,
 } from "./local-repo-spec.ts";
-import type { McpServer } from "./mcp.ts";
+import type { McpFile, McpServer } from "./mcp.ts";
 import {
   mcpCleanupCommand,
   mcpSecrets,
@@ -188,7 +188,12 @@ import {
   turnCostUsd,
 } from "./run-spec.ts";
 import type { TurnSummary } from "./run-stream.ts";
-import { createTurnParser, headAndTail, turnCommand } from "./run-stream.ts";
+import {
+  createTurnParser,
+  googleContextFiles,
+  headAndTail,
+  turnCommand,
+} from "./run-stream.ts";
 import type { RunSkill } from "./skills.ts";
 import {
   MAX_RUN_SKILLS,
@@ -217,6 +222,7 @@ import type {
 import {
   errorMessage,
   fail,
+  isHostOnlyHarnessId,
   ok,
   RC_LEASE_KEY,
   REMOTE_CONTROL_PROVIDER,
@@ -508,19 +514,24 @@ interface McpTurn {
 const NO_MCP: McpTurn = { args: [], env: {}, written: false };
 
 /**
- * Writes a turn's MCP config files (mode 600, outside the work tree) and
- * returns the CLI flags; none without servers or when writing failed (the
- * turn then runs without MCP rather than failing).
+ * Writes a turn's MCP config files (mode 600, outside the work tree), plus
+ * its login and rules files (`extraFiles`: Gemini CLI's login, the Google
+ * CLIs' GEMINI.md), and returns the CLI flags; no flags without servers or
+ * when writing failed (the turn then runs without MCP rather than failing).
  */
 const writeMcpConfig = async (
   container: Container,
   harnessId: RunHarnessId,
   servers: readonly McpServer[],
   secretList: string[],
-  plan: boolean
+  plan: boolean,
+  extraFiles: readonly McpFile[] = []
 ): Promise<McpTurn> => {
-  const setup = mcpTurnSetup(harnessId, servers, plan);
-  if (!setup) {
+  const mcp = mcpTurnSetup(harnessId, servers, plan);
+  const setup = mcp
+    ? { ...mcp, files: [...mcp.files, ...extraFiles] }
+    : { args: [], files: [...extraFiles] };
+  if (!mcp && extraFiles.length === 0) {
     return NO_MCP;
   }
   const turn = { args: setup.args, env: setup.env ?? {}, written: true };
@@ -809,6 +820,19 @@ const withMessage = (
       }
     : {}),
 });
+
+/** Login files and context files the CLI reads this turn (Google CLIs). */
+const turnFiles = (
+  state: Pick<SessionState, "harnessId" | "permissionMode" | "repo">,
+  credential: HostRunCredential
+): McpFile[] => [
+  ...(credential.files ?? []),
+  ...googleContextFiles({
+    harnessId: state.harnessId,
+    plan: state.permissionMode === "plan",
+    scratch: state.repo.scratch === true,
+  }),
+];
 
 export class RunSession {
   private active?: ActiveDrain;
@@ -2716,9 +2740,9 @@ export class RunSession {
   }
 
   private async harnessToken(state: SessionState): Promise<string> {
-    if (state.harnessId === "codex") {
+    if (isHostOnlyHarnessId(state.harnessId)) {
       throw new RunFailure(
-        "Codex runs only on the desktop app for now.",
+        `${state.harnessId} runs only on the desktop app for now.`,
         "auth"
       );
     }
@@ -3152,7 +3176,8 @@ export class RunSession {
       state.harnessId,
       secrets.mcpServers ?? [],
       secretList,
-      state.permissionMode === "plan"
+      state.permissionMode === "plan",
+      turnFiles(state, credential)
     );
     // A conversation that had to start over gets the session's history.
     const firstOfNew =
@@ -3197,7 +3222,8 @@ export class RunSession {
       });
     } finally {
       if (mcp.written) {
-        // The files hold bearer tokens: gone as soon as the CLI exits.
+        // The files hold bearer tokens (and logins): gone as soon as the
+        // CLI exits.
         await removeMcpConfig(container);
       }
     }

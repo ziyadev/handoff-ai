@@ -2,7 +2,7 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { env } from "./_generated/server";
 import type { LiveHarnessId } from "./harnessProtocol";
-import { isLiveHarnessId } from "./harnessProtocol";
+import { isDesktopOnlyHarnessId, isLiveHarnessId } from "./harnessProtocol";
 import { WORKSPACE_RUN_AS } from "./threadModel";
 
 // Which of the workspace's harness connections can run a session, and which
@@ -18,9 +18,9 @@ import { WORKSPACE_RUN_AS } from "./threadModel";
  */
 export const isDesktop = (): boolean => env.HANDOFF_DESKTOP === "1";
 
-/** A harness a run can use on this deployment (Codex: desktop only). */
+/** A harness a run can use on this deployment (Codex, Google: desktop only). */
 export const isRunnableHarnessId = (id: string): id is LiveHarnessId =>
-  isLiveHarnessId(id) && (id !== "codex" || isDesktop());
+  isLiveHarnessId(id) && (!isDesktopOnlyHarnessId(id) || isDesktop());
 
 /** Stand-in order when a role's own harness isn't usable. */
 export const FALLBACK_ORDER: readonly LiveHarnessId[] = [
@@ -28,6 +28,8 @@ export const FALLBACK_ORDER: readonly LiveHarnessId[] = [
   "codex",
   "cursor",
   "github-copilot",
+  "antigravity",
+  "gemini-cli",
 ];
 
 /** Connection rows read per workspace (one per harness). */

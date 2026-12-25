@@ -488,6 +488,12 @@ describe("chat titles", () => {
     expect(chatTitles.titleModelFor("openai-codex/gpt-6.2-sol", true)).toBe(
       "openai-codex/gpt-6-luna"
     );
+    expect(
+      chatTitles.titleModelFor("google-antigravity/gemini-4-neon", true)
+    ).toBe("google-antigravity/gemini-helium");
+    expect(
+      chatTitles.titleModelFor("google-gemini-cli/gemini-3.1-pro-preview", true)
+    ).toBe("google-gemini-cli/gemini-3.8-flash");
     expect(chatTitles.titleModelFor(undefined, true)).toBe(
       "anthropic/claude-haiku-5-5"
     );

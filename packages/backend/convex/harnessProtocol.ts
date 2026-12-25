@@ -6,15 +6,18 @@ import { v } from "convex/values";
 // exports, no env reads, so it is unit-testable outside Convex.
 
 /**
- * Every harness id a stored row may carry. `codex` runs only on the
- * desktop app (on the Codex login on the user's computer); in the cloud it
- * stays parked (harnessFallback.isRunnableHarnessId).
+ * Every harness id a stored row may carry. `codex`, `antigravity` (Google
+ * Antigravity CLI) and `gemini-cli` run only on the desktop app (on the
+ * logins on the user's computer); in the cloud they stay parked
+ * (harnessFallback.isRunnableHarnessId).
  */
 export const HARNESS_IDS = [
   "claude-code",
   "codex",
   "github-copilot",
   "cursor",
+  "antigravity",
+  "gemini-cli",
 ] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 
@@ -30,11 +33,23 @@ export const LIVE_HARNESS_IDS = [
   "github-copilot",
   "cursor",
   "codex",
+  "antigravity",
+  "gemini-cli",
 ] as const;
 export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
 
 export const isLiveHarnessId = (id: string): id is LiveHarnessId =>
   (LIVE_HARNESS_IDS as readonly string[]).includes(id);
+
+/** Harnesses that only run on the desktop app's host logins. */
+export const DESKTOP_ONLY_HARNESS_IDS: readonly LiveHarnessId[] = [
+  "codex",
+  "antigravity",
+  "gemini-cli",
+];
+
+export const isDesktopOnlyHarnessId = (id: string): boolean =>
+  (DESKTOP_ONLY_HARNESS_IDS as readonly string[]).includes(id);
 
 export const ATTEMPT_STATUSES = [
   "starting",
@@ -59,7 +74,9 @@ export const harnessIdValidator = v.union(
   v.literal("claude-code"),
   v.literal("codex"),
   v.literal("github-copilot"),
-  v.literal("cursor")
+  v.literal("cursor"),
+  v.literal("antigravity"),
+  v.literal("gemini-cli")
 );
 
 /** Public function arguments: only harnesses that can run. */
@@ -67,7 +84,9 @@ export const liveHarnessIdValidator = v.union(
   v.literal("claude-code"),
   v.literal("github-copilot"),
   v.literal("cursor"),
-  v.literal("codex")
+  v.literal("codex"),
+  v.literal("antigravity"),
+  v.literal("gemini-cli")
 );
 
 export const attemptStatusValidator = v.union(
@@ -580,6 +599,10 @@ const TOKEN_SHAPE_MESSAGES: Record<LiveHarnessId, string> = {
     "That doesn't look like a Cursor API key. Create one in the Cursor dashboard under API Keys.",
   codex:
     "Codex doesn't connect with a token. It runs on the Codex login on your computer in the Handoff desktop app.",
+  antigravity:
+    "Google Antigravity doesn't connect with a token. It runs on the `agy` login on your computer in the Handoff desktop app.",
+  "gemini-cli":
+    "Gemini CLI doesn't connect with a token. It runs on the `gemini` login on your computer in the Handoff desktop app.",
 };
 
 /**

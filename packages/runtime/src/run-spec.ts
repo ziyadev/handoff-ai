@@ -544,7 +544,7 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   const { harnessId } = record;
   if (typeof harnessId !== "string" || !isRunHarnessId(harnessId)) {
     return fail(
-      "harnessId must be claude-code, github-copilot, cursor or codex."
+      "harnessId must be claude-code, github-copilot, cursor, codex, antigravity or gemini-cli."
     );
   }
   const model = parseModel(record.model);

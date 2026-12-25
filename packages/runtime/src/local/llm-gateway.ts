@@ -23,6 +23,12 @@ import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-co
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import type { GoogleCliRunner } from "./google-cli-provider.ts";
+import {
+  ANTIGRAVITY_PROVIDER,
+  GEMINI_CLI_PROVIDER,
+  googleCliProvider,
+} from "./google-cli-provider.ts";
 import { createFileCredentialStore } from "./llm-credentials.ts";
 import type {
   ImageLoader,
@@ -39,8 +45,9 @@ import {
 // Local LLM gateway (docs/desktop-local-design.md, "LLM gateway"): an
 // OpenAI-compatible chat-completions API over pi-ai, so the Convex
 // orchestrator runs on the user's Claude (Pro/Max) or ChatGPT (Plus/Pro,
-// Codex) subscription, GitHub Copilot, or an API key, instead of an
-// OpenRouter key. Mounted under /llm/ by the local runtime; every route needs
+// Codex) subscription, GitHub Copilot, a Google AI Pro / Ultra subscription
+// (through the Antigravity CLI's own login, google-cli-provider.ts), or an
+// API key, instead of an OpenRouter key. Mounted under /llm/ by the local runtime; every route needs
 // `Authorization: Bearer <serviceSecret>`. Credentials: <dataDir>/llm/auth.json.
 
 export interface GatewayProvider {
@@ -69,6 +76,16 @@ export const GATEWAY_PROVIDERS: readonly GatewayProvider[] = [
     label: "GitHub Copilot",
     defaultModel: "claude-sonnet-5.5",
   },
+  {
+    id: ANTIGRAVITY_PROVIDER.id,
+    label: ANTIGRAVITY_PROVIDER.name,
+    defaultModel: "gemini-4-neon",
+  },
+  {
+    id: GEMINI_CLI_PROVIDER.id,
+    label: GEMINI_CLI_PROVIDER.name,
+    defaultModel: "gemini-3.1-pro-preview",
+  },
   { id: "openai", label: "OpenAI API", defaultModel: "gpt-6.2-sol" },
   {
     id: "openrouter",
@@ -85,6 +102,8 @@ export interface HostCredentials {
 
 export interface LlmGatewayOptions {
   dataDir: string;
+  /** Desktop: the Google CLIs on this computer (their own logins). */
+  googleCli?: GoogleCliRunner;
   /** Desktop: the Claude / Codex logins on this computer. */
   hostCredentials?: HostCredentials;
   /** Tests: an image loader instead of fetch. */
@@ -434,6 +453,10 @@ export const createLlmGateway = (opts: LlmGatewayOptions): LlmGateway => {
     ? withHostCredentials(stored, opts.hostCredentials)
     : stored;
   const models = (opts.models ?? createDefaultModels)(credentials);
+  if (opts.googleCli) {
+    models.setProvider(googleCliProvider(ANTIGRAVITY_PROVIDER, opts.googleCli));
+    models.setProvider(googleCliProvider(GEMINI_CLI_PROVIDER, opts.googleCli));
+  }
   const providers = opts.providers ?? GATEWAY_PROVIDERS;
   const loadImage = opts.loadImage ?? defaultImageLoader;
   const getDeviceId = deviceIdReader(llmDir);

@@ -21,7 +21,9 @@ import { resolveActive } from "./workspaces";
 export const onboardingHarnessValidator = v.union(
   v.literal("claude-code"),
   v.literal("codex"),
-  v.literal("github-copilot")
+  v.literal("github-copilot"),
+  v.literal("antigravity"),
+  v.literal("gemini-cli")
 );
 export type OnboardingHarness = Infer<typeof onboardingHarnessValidator>;
 
@@ -31,16 +33,20 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
 /**
  * The lead orchestrator's model per favourite agent, in the desktop app (the
- * local gateway serves the Claude and ChatGPT subscriptions). Copilot has no
+ * local gateway serves the Claude, ChatGPT and Google subscriptions). Copilot has no
  * orchestrator model, so the lead keeps its own.
  */
 const LEAD_MODEL: Partial<Record<OnboardingHarness, string>> = {
   "claude-code": GATEWAY_DEFAULT_MODEL,
   codex: "openai-codex/gpt-6.2-sol",
+  antigravity: "google-antigravity/gemini-4-neon",
+  "gemini-cli": "google-gemini-cli/gemini-3.1-pro-preview",
 };
 const LEAD_MODEL_PREFIX: Partial<Record<OnboardingHarness, string>> = {
   "claude-code": "anthropic/",
   codex: "openai-codex/",
+  antigravity: "google-antigravity/",
+  "gemini-cli": "google-gemini-cli/",
 };
 
 const findRow = async (ctx: MutationCtx, userId: string) =>

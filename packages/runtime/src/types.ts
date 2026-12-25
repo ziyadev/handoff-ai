@@ -6,6 +6,8 @@ export const HARNESS_IDS = [
   "codex",
   "github-copilot",
   "cursor",
+  "antigravity",
+  "gemini-cli",
 ] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 
@@ -21,11 +23,28 @@ export const isTokenHarnessId = (id: string): id is TokenHarnessId =>
   (TOKEN_HARNESS_IDS as readonly string[]).includes(id);
 
 /**
- * Harnesses a session can run on: the token harnesses, plus Codex where the
- * runtime runs on the computer's own Codex login (the local runtime,
- * `HOST_LOGINS`). The Cloudflare Worker refuses Codex runs.
+ * Harnesses that run only on a login already on the user's computer (the
+ * local runtime, `HOST_LOGINS`): Codex, and Google's Antigravity CLI (`agy`)
+ * and Gemini CLI (`gemini`). The Cloudflare Worker refuses their runs.
  */
-export const RUN_HARNESS_IDS = [...TOKEN_HARNESS_IDS, "codex"] as const;
+export const HOST_ONLY_HARNESS_IDS = [
+  "codex",
+  "antigravity",
+  "gemini-cli",
+] as const;
+export type HostOnlyHarnessId = (typeof HOST_ONLY_HARNESS_IDS)[number];
+
+export const isHostOnlyHarnessId = (id: string): id is HostOnlyHarnessId =>
+  (HOST_ONLY_HARNESS_IDS as readonly string[]).includes(id);
+
+/**
+ * Harnesses a session can run on: the token harnesses, plus the host-only
+ * ones where the runtime runs on the computer's own logins.
+ */
+export const RUN_HARNESS_IDS = [
+  ...TOKEN_HARNESS_IDS,
+  ...HOST_ONLY_HARNESS_IDS,
+] as const;
 export type RunHarnessId = (typeof RUN_HARNESS_IDS)[number];
 
 export const isRunHarnessId = (id: string): id is RunHarnessId =>
@@ -220,6 +239,12 @@ export interface HostLoginStatus {
  */
 export interface HostRunCredential {
   env: Record<string, string>;
+  /**
+   * Login files the CLI reads from its home, written into the run's home
+   * (mode 600) before every turn and deleted after it. Paths are relative
+   * to the agent's home (Gemini CLI: `.gemini/oauth_creds.json`).
+   */
+  files?: { content: string; path: string }[];
   token: string;
 }
 

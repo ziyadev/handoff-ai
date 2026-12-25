@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { win32 } from "node:path";
 import type { McpServer } from "../src/mcp.ts";
 import {
+  ANTIGRAVITY_MCP_FILE,
   CLAUDE_MCP_FILE,
   COPILOT_MCP_FILE,
   CURSOR_MCP_FILE,
+  GEMINI_SETTINGS_FILE,
   HANDOFF_SERVER_NAME,
+  LOGIN_FILES,
   MAX_MCP_SERVERS,
   mcpCleanupCommand,
   mcpSecrets,
@@ -274,6 +277,9 @@ describe("mcp config per harness", () => {
       CLAUDE_MCP_FILE,
       COPILOT_MCP_FILE,
       CURSOR_MCP_FILE,
+      ANTIGRAVITY_MCP_FILE,
+      GEMINI_SETTINGS_FILE,
+      ...LOGIN_FILES,
     ]);
   });
 

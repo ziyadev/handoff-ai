@@ -1,7 +1,10 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { ContainerSize } from "@handoff/backend/convex/containerSizes";
 import type { LiveHarnessId } from "@handoff/backend/convex/harnessProtocol";
-import { LIVE_HARNESS_IDS } from "@handoff/backend/convex/harnessProtocol";
+import {
+  isDesktopOnlyHarnessId,
+  LIVE_HARNESS_IDS,
+} from "@handoff/backend/convex/harnessProtocol";
 import type {
   MatchClause,
   MatchField,
@@ -81,10 +84,10 @@ export type TeamErrorCode =
 
 /** Harnesses a role can run on: the live ones (Codex is parked). */
 export type RoleHarnessId = LiveHarnessId;
-/** Codex runs only on the desktop app (the Codex login on the computer). */
+/** Codex and Google run only on the desktop app (the computer's logins). */
 export const roleHarnessIds: readonly RoleHarnessId[] = IS_DESKTOP
   ? LIVE_HARNESS_IDS
-  : LIVE_HARNESS_IDS.filter((id) => id !== "codex");
+  : LIVE_HARNESS_IDS.filter((id) => !isDesktopOnlyHarnessId(id));
 
 // ---- Roles ---------------------------------------------------------------------------
 

@@ -102,7 +102,7 @@ export const approvalGateValidator = v.union(
   v.literal("prod-queries"),
   v.literal("pr-ready")
 );
-/** Roles run on live harnesses only (Codex is parked). */
+/** Roles run on live harnesses only (Codex and Google: desktop app only). */
 export const roleHarnessValidator = liveHarnessIdValidator;
 
 export type Autonomy = Infer<typeof autonomyValidator>;

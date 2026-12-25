@@ -35,7 +35,11 @@
  *   not be refreshed", "Session expired. Please run /login to sign in
  *   again."; the assistant line carries `error: "authentication_failed"`.
  *   Copilot: "Authentication token found but could not be validated";
- *   Cursor: "The provided API key is invalid."
+ *   Cursor: "The provided API key is invalid."; Antigravity CLI (headless
+ *   docs): "authentication required"; Gemini CLI: "Please set an Auth
+ *   method".
+ * - Google usage limits: Antigravity reports a model's quota as exhausted,
+ *   Gemini CLI "You have exhausted your capacity on this model".
  */
 
 export type RunErrorCode = "auth" | "usage_limit";
@@ -80,6 +84,8 @@ const AUTH_TEXT = [
   /authentication token found but could not be validated/iu,
   /no authentication information found/iu,
   /\bprovided API key is invalid\b/iu,
+  /\bauthentication required\b/iu,
+  /\bplease set an auth method\b/iu,
 ];
 
 /** A server throttle that says outright it isn't the plan's limit. */
@@ -94,6 +100,7 @@ const USAGE_TEXT = [
   /\busage is paused for your organization\b/iu,
   /\bquota (?:exceeded|exhausted|reached)\b/iu,
   /\bpremium requests? (?:limit (?:reached|exceeded)|exhausted)\b/iu,
+  /\bexhausted your (?:capacity|quota)\b/iu,
 ];
 
 const EPOCH_RESET = /usage limit reached\|(?<epoch>\d{9,13})\b/iu;

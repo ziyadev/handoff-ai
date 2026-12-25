@@ -18,7 +18,7 @@ function AiSubscriptionPage() {
   const { data: mode } = useQuery(llmModeQuery);
   return (
     <SettingsPage
-      description="Which AI account the orchestrators think with: your Claude or ChatGPT subscription, GitHub Copilot, or an API key."
+      description="Which AI account the orchestrators think with: your Claude, ChatGPT or Google subscription, GitHub Copilot, or an API key."
       title="AI subscription"
     >
       {mode?.gateway ? (

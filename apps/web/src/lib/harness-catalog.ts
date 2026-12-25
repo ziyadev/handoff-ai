@@ -5,6 +5,7 @@ import type {
   HarnessFeatureId,
   HarnessPermission,
 } from "#/lib/harness-types.ts";
+import { DESKTOP_ONLY_HARNESS_IDS } from "#/lib/harness-types.ts";
 import type { ModelOption } from "#/lib/models.ts";
 import { getModelsForHarness } from "#/lib/models.ts";
 
@@ -17,11 +18,13 @@ import { getModelsForHarness } from "#/lib/models.ts";
 // Single-token model (docs/harness-auth-plan.md): Claude, GitHub Copilot and
 // Cursor connect once with one static token each (stored encrypted, injected
 // into every task container). Only those three are listed as available, plus
-// OpenCode as coming soon; Codex stays parked in the backend but isn't listed. UI copy says "Claude" / "Claude Agent", not "Claude Code".
+// OpenCode as coming soon; Codex, Antigravity and Gemini CLI run only in the
+// desktop app (on the computer's logins) and aren't listed elsewhere. UI copy says "Claude" / "Claude Agent", not "Claude Code".
 
 const claude = getModelsForHarness("claude-code");
 const openai = getModelsForHarness("codex");
 const gemini = getModelsForHarness("gemini-cli");
+const antigravity = getModelsForHarness("antigravity");
 
 export const featureInfo: Record<
   HarnessFeatureId,
@@ -224,7 +227,7 @@ const allDefinitions: readonly HarnessDefinition[] = [
       "Runs the GitHub Copilot CLI in a sandbox using the connected Copilot plan. Connect it with a fine-grained GitHub token that can make Copilot requests; premium requests count against that plan.",
     runtimes: ["cloud"],
     availability: "available",
-    models: [claude[1], openai[0], gemini[0]].filter(
+    models: [claude[1], openai[0], antigravity[0]].filter(
       (model): model is ModelOption => model !== undefined
     ),
     features: ["sandbox", "pull-requests", "streaming-logs", "reasoning"],
@@ -301,6 +304,83 @@ const allDefinitions: readonly HarnessDefinition[] = [
     repoAccess: false,
     docsUrl: "https://developers.openai.com/codex/cli",
     sourceUrl: "https://developers.openai.com/codex/cli",
+    previews: ["thread", "terminal", "diff"],
+  },
+  {
+    id: "antigravity",
+    name: "Google Antigravity",
+    vendor: "Google",
+    icon: "gemini-cli",
+    description:
+      "Google's agent (Antigravity CLI), on your Google AI plan on this computer.",
+    overview:
+      "Runs the Antigravity CLI (`agy`) on your computer with your repository checked out, signed in with your Google AI Pro or Ultra plan: Gemini Neon, Hydrogen and Helium. Available in the Handoff desktop app.",
+    runtimes: ["local"],
+    availability: "available",
+    models: antigravity,
+    features: ["local-files", "streaming-logs", "mcp", "web-search"],
+    authMethods: [
+      {
+        kind: "cli",
+        label: "Antigravity login on this computer",
+        provider: "Google",
+        description: "Sign in once with `agy login`; Handoff uses that login.",
+        recommended: true,
+      },
+    ],
+    requirements: [
+      "A Google AI Pro or Ultra plan",
+      "The Antigravity CLI (antigravity.google/download)",
+    ],
+    permissions: [
+      ...localPermissions,
+      billing(
+        "Google AI plan",
+        "Runs count toward the signed-in plan's usage limits. Handoff doesn't charge for model usage."
+      ),
+    ],
+    repoAccess: false,
+    docsUrl: "https://antigravity.google/docs/cli",
+    sourceUrl: "https://antigravity.google/docs/cli/headless",
+    previews: ["thread", "terminal", "diff"],
+  },
+  {
+    id: "gemini-cli",
+    name: "Gemini CLI",
+    vendor: "Google",
+    icon: "gemini-cli",
+    description:
+      "Google's open-source Gemini CLI, on the Gemini login on this computer.",
+    overview:
+      "Runs Gemini CLI on your computer with your repository checked out, signed in with Gemini Code Assist or a Gemini API key. Available in the Handoff desktop app.",
+    runtimes: ["local"],
+    availability: "available",
+    models: gemini,
+    features: ["local-files", "streaming-logs", "mcp", "web-search"],
+    authMethods: [
+      {
+        kind: "cli",
+        label: "Gemini CLI login on this computer",
+        provider: "Google",
+        description:
+          "Sign in once by running `gemini`; Handoff uses that login.",
+        recommended: true,
+      },
+    ],
+    requirements: [
+      "Gemini Code Assist Standard or Enterprise, or a Gemini API key",
+    ],
+    permissions: [
+      ...localPermissions,
+      billing(
+        "Google plan",
+        "Runs count toward the signed-in plan or key. Handoff doesn't charge for model usage."
+      ),
+    ],
+    repoAccess: false,
+    docsUrl: "https://geminicli.com/docs",
+    packageName: "@google/gemini-cli",
+    sourceUrl: "https://github.com/google-gemini/gemini-cli",
     previews: ["thread", "terminal", "diff"],
   },
   {
@@ -392,11 +472,26 @@ const HOST_LOGIN_METHODS: Readonly<Record<string, HarnessAuthMethod>> = {
       "Sign in once with `gh auth login` (or /login in `copilot`); Handoff uses that login.",
     recommended: true,
   },
+  antigravity: {
+    kind: "cli",
+    label: "Antigravity login on this computer",
+    provider: "Google",
+    description: "Sign in once with `agy login`; Handoff uses that login.",
+    recommended: true,
+  },
+  "gemini-cli": {
+    kind: "cli",
+    label: "Gemini CLI login on this computer",
+    provider: "Google",
+    description: "Sign in once by running `gemini`; Handoff uses that login.",
+    recommended: true,
+  },
 };
 
 /**
  * The desktop app runs every agent on this computer with the logins already
- * on it: Claude Code, Codex and GitHub Copilot; the rest is coming soon.
+ * on it: Claude Code, Codex, GitHub Copilot, Antigravity and Gemini CLI;
+ * the rest is coming soon.
  */
 const onThisComputer = (definition: HarnessDefinition): HarnessDefinition => {
   const method = HOST_LOGIN_METHODS[definition.id];
@@ -440,10 +535,12 @@ const onThisComputer = (definition: HarnessDefinition): HarnessDefinition => {
   };
 };
 
-/** The catalog this build shows (Codex only in the desktop app). */
+/** The catalog this build shows (Codex and Google only in the desktop app). */
 export const harnessDefinitions: readonly HarnessDefinition[] = IS_DESKTOP
   ? allDefinitions.map(onThisComputer)
-  : allDefinitions.filter((definition) => definition.id !== "codex");
+  : allDefinitions.filter(
+      (definition) => !DESKTOP_ONLY_HARNESS_IDS.has(definition.id)
+    );
 
 const definitionsById = new Map(
   harnessDefinitions.map((definition) => [definition.id, definition])

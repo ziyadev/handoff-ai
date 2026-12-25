@@ -94,6 +94,7 @@ const statusText = (state: LoginState): string => {
 const ICONS: Record<OnboardingHarnessId, string> = {
   "claude-code": "claude-code",
   codex: "codex",
+  antigravity: "gemini-cli",
   "github-copilot": "copilot",
 };
 
@@ -257,7 +258,7 @@ interface HarnessStepProps {
   states: Record<OnboardingHarnessId, LoginState>;
 }
 
-/** "Pick your favorite agent": the three cards and how to sign one in. */
+/** "Pick your favorite agent": the cards and how to sign one in. */
 export const HarnessStepBody = ({
   onRecheck,
   onSelect,

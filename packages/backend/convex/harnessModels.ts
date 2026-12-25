@@ -14,6 +14,10 @@ import { isLiveHarnessId } from "./harnessProtocol";
 //   (dotted versions, e.g. `claude-sonnet-5.5`).
 // - Cursor CLI 2026.11.19: `cursor-agent --list-models` needs a login, so the
 //   ids are the ones Cursor itself printed when it rejected `gpt-6.2-sol`.
+// - Antigravity CLI (`agy`, desktop only): the model slugs of
+//   antigravity.google/docs/models (`agy models` lists the plan's).
+// - Gemini CLI 0.74.1 (desktop only): the model names in its bundle
+//   (`gemini-3.1-pro-preview`, `gemini-3.8-flash`, ...).
 
 export const HARNESS_DEFAULT_MODEL = "default";
 
@@ -85,6 +89,23 @@ export const HARNESS_MODELS: Record<LiveHarnessId, readonly HarnessModel[]> = {
     model("openai", "gpt-5.3-codex", "GPT-5.3 Codex"),
     harnessDefault("openai"),
   ],
+  // Google AI Pro / Ultra: Antigravity CLI.
+  antigravity: [
+    model("google", "gemini-4-neon", "Gemini Neon"),
+    model("google", "gemini-4-hydrogen", "Gemini Hydrogen"),
+    model("google", "gemini-helium", "Gemini Helium"),
+    model("google", "gemini-pro-orchestrator", "Gemini Pro Orchestrator"),
+    harnessDefault("google"),
+  ],
+  // Gemini Code Assist / API key: Gemini CLI.
+  "gemini-cli": [
+    model("google", "gemini-3.1-pro-preview", "Gemini 3.1 Pro"),
+    model("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
+    model("google", "gemini-3.5-flash", "Gemini 3.5 Flash"),
+    model("google", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+    model("google", "gemini-2.5-pro", "Gemini 2.5 Pro"),
+    harnessDefault("google"),
+  ],
   cursor: [
     model("anthropic", "claude-opus-4-7-high", "Claude Opus 4.7 High"),
     model("anthropic", "claude-opus-4-7-xhigh", "Claude Opus 4.7 Extra High"),
@@ -102,6 +123,8 @@ const HARNESS_LABELS: Record<string, string> = {
   "github-copilot": "GitHub Copilot",
   cursor: "Cursor",
   codex: "Codex",
+  antigravity: "Google Antigravity",
+  "gemini-cli": "Gemini CLI",
 };
 
 /** Display name of a harness id (`cursor` -> "Cursor"). */
