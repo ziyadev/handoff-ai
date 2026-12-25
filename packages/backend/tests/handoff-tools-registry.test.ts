@@ -61,6 +61,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
   agentMarks:
     "Draws an avatar for the picker and stores nothing; saving it goes through roles and orchestrators.",
   avatars: "The signed-in user's own profile picture.",
+  chats:
+    "The signed-in member's own Home chats with the orchestrator; tasks go through the thread tools.",
   workspaceLogo: "Looks up the workspace's own logo on the web.",
   llmGateway:
     "Signing the desktop app's local runtime in to an AI subscription (browser OAuth, API keys); secrets never go through MCP.",

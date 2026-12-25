@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { takeTasks } from "../taskThreads";
 import type { TeamMember } from "../teamWorkload";
 import { teamMembers } from "../teamWorkload";
 import {
@@ -79,21 +80,22 @@ export const threadsList = readTool({
     const { organizationId } = scope;
     const limit = input.limit ?? DEFAULT_LIMIT;
     const { status } = input;
-    const rows = status
-      ? await ctx.db
-          .query("threads")
-          .withIndex("by_organizationId_and_status_and_updatedAt", (q) =>
-            q.eq("organizationId", organizationId).eq("status", status)
-          )
-          .order("desc")
-          .take(limit)
-      : await ctx.db
-          .query("threads")
-          .withIndex("by_organizationId_and_updatedAt", (q) =>
-            q.eq("organizationId", organizationId)
-          )
-          .order("desc")
-          .take(limit);
+    const rows = await takeTasks(
+      status
+        ? ctx.db
+            .query("threads")
+            .withIndex("by_organizationId_and_status_and_updatedAt", (q) =>
+              q.eq("organizationId", organizationId).eq("status", status)
+            )
+            .order("desc")
+        : ctx.db
+            .query("threads")
+            .withIndex("by_organizationId_and_updatedAt", (q) =>
+              q.eq("organizationId", organizationId)
+            )
+            .order("desc"),
+      limit
+    );
     return { threads: rows.map(threadRow) };
   },
 });

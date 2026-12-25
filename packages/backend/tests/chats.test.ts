@@ -1,0 +1,307 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { getFunctionName } from "convex/server";
+import { ConvexError } from "convex/values";
+import { FakeDb } from "./fake-db";
+
+// Home chats (chats.ts): a chat is a `kind: "chat"` thread. It wakes the
+// lead like a task thread, takes no HND number, runs in Never ask, is
+// private to its creator and stays out of every task list and count.
+
+const ORG = "org_1";
+const DANA = "user_dana";
+const SAM = "user_sam";
+const MEMBERS = [
+  {
+    memberId: "m1",
+    userId: DANA,
+    role: "owner",
+    createdAt: 1,
+    name: "Dana Lee",
+    email: "dana@example.com",
+    image: null,
+  },
+  {
+    memberId: "m2",
+    userId: SAM,
+    role: "member",
+    createdAt: 2,
+    name: "Sam Ortiz",
+    email: "sam@example.com",
+    image: null,
+  },
+];
+
+let viewer = DANA;
+const active = () => ({
+  userId: viewer,
+  access: { organization: { id: ORG } },
+  permissions: { thread: ["create", "handoff"] },
+  isFallback: false,
+});
+
+mock.module("../convex/workspaces", () => ({
+  resolveActive: () => Promise.resolve(active()),
+  requireActive: () => Promise.resolve(active()),
+  requirePermission: () => Promise.resolve(active()),
+}));
+
+const chats = await import("../convex/chats");
+const threads = await import("../convex/threads");
+const threadCleanup = await import("../convex/threadCleanup");
+const nav = await import("../convex/nav");
+const navRecent = await import("../convex/navRecent");
+const { searchThreads } = await import("../convex/threadSearch");
+const { parseThreadKey } = await import("../convex/threadModel");
+
+type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
+type Row = Record<string, unknown> & { _id: string };
+
+let db: FakeDb;
+let ctx: Record<string, unknown>;
+let scheduled: { args: Record<string, unknown>; name: string }[];
+
+const argKeys = (args: unknown) => Object.keys((args ?? {}) as object).sort();
+
+const callRef = (ref: unknown, args: unknown) => {
+  if (
+    (args as { config?: { rate?: unknown } } | undefined)?.config?.rate !==
+    undefined
+  ) {
+    return Promise.resolve({ ok: true, retryAfter: undefined });
+  }
+  const keys = argKeys(args).join(",");
+  if (keys === "organizationId") {
+    return Promise.resolve(MEMBERS);
+  }
+  if (keys === "organizationId,userId") {
+    const member = MEMBERS.find(
+      (row) => row.userId === (args as { userId: string }).userId
+    );
+    return Promise.resolve(
+      member
+        ? { memberId: member.memberId, role: member.role, dynamicRoles: [] }
+        : null
+    );
+  }
+  throw new Error(`unexpected call ${getFunctionName(ref as never)}`);
+};
+
+const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
+  (await (fn as { _handler: Handler })._handler(ctx, args)) as T;
+
+const rows = (table: string) => db.rows(table) as Row[];
+const threadRow = (id: string) =>
+  rows("threads").find((row) => row._id === id) as Row;
+
+const errorText = async (promise: Promise<unknown>): Promise<string> => {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof ConvexError) {
+      return (error.data as { message: string }).message;
+    }
+    return (error as Error).message;
+  }
+  throw new Error("expected an error");
+};
+
+const createChat = async (text = "What's the plan for today?") =>
+  (await run<{ chatId: string }>(chats.create, { text })).chatId;
+
+beforeEach(() => {
+  db = new FakeDb();
+  Object.assign(db, {
+    normalizeId: (table: string, id: string) =>
+      id.startsWith(`${table}:`) ? id : null,
+  });
+  ctx = {
+    db,
+    runQuery: callRef,
+    runMutation: callRef,
+    scheduler: {
+      runAfter: (_ms: number, ref: unknown, args: Record<string, unknown>) => {
+        scheduled.push({ name: getFunctionName(ref as never), args });
+        return Promise.resolve("job");
+      },
+    },
+  };
+  scheduled = [];
+  viewer = DANA;
+});
+
+describe("chats", () => {
+  test("create opens a chat, posts the message and wakes the lead", async () => {
+    const chatId = await createChat();
+    const chat = threadRow(chatId);
+    expect(chat).toMatchObject({
+      kind: "chat",
+      number: 0,
+      title: "What's the plan for today?",
+      permissionMode: "bypassPermissions",
+      createdBy: DANA,
+    });
+    expect(chat.repositoryId).toBeUndefined();
+    const messages = rows("threadActivities").filter(
+      (row) => row.type === "message"
+    );
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.body).toBe("What's the plan for today?");
+    expect(
+      scheduled.filter((job) => job.name === "orchestratorRuntime:turn")
+    ).toHaveLength(1);
+    const events = rows("orchestratorEvents");
+    expect(events.at(-1)).toMatchObject({ kind: "thread-created" });
+    // A chat consumes no task number.
+    const task = await run<{ key: string }>(threads.create, {
+      title: "Fix login",
+      brief: "",
+      repositoryId: null,
+    });
+    expect(task.key).toBe("HND-1");
+  });
+
+  test("long first messages make a short title", async () => {
+    const chatId = await createChat(
+      "Can you look into why the checkout page is so slow on mobile devices since last week's deploy?"
+    );
+    const title = threadRow(chatId).title as string;
+    expect(title.length).toBeLessThanOrEqual(61);
+    expect(title.endsWith("…")).toBe(true);
+    expect(await errorText(run(chats.create, { text: "   " }))).toBe(
+      "Write a message first."
+    );
+  });
+
+  test("send posts a message and wakes the lead again", async () => {
+    const chatId = await createChat();
+    const before = rows("orchestratorEvents").length;
+    await run(chats.send, { chatId, text: "And tomorrow?" });
+    const messages = rows("threadActivities").filter(
+      (row) => row.type === "message"
+    );
+    expect(messages.map((row) => row.body)).toEqual([
+      "What's the plan for today?",
+      "And tomorrow?",
+    ]);
+    expect(rows("orchestratorEvents").length).toBe(before + 1);
+    expect(rows("orchestratorEvents").at(-1)).toMatchObject({
+      kind: "human-message",
+    });
+  });
+
+  test("list and get show only the viewer's chats, newest first", async () => {
+    const first = await createChat("First chat");
+    const second = await createChat("Second chat");
+    await db.patch("threads", first, { updatedAt: Date.now() + 1000 });
+    viewer = SAM;
+    await createChat("Sam's chat");
+    expect(await run(chats.list)).toHaveLength(1);
+    expect(await run(chats.get, { chatId: first })).toBeNull();
+    expect(
+      await errorText(run(chats.send, { chatId: first, text: "hi" }))
+    ).toBe("Chat not found.");
+    viewer = DANA;
+    const list = await run<{ _id: string; preview: string | null }[]>(
+      chats.list
+    );
+    expect(list.map((row) => row._id)).toEqual([first, second]);
+    expect(list[0]?.preview).toBe("First chat");
+    // A task thread isn't a chat.
+    const task = await run<{ threadId: string }>(threads.create, {
+      title: "Fix login",
+      brief: "",
+      repositoryId: null,
+    });
+    expect(await run(chats.get, { chatId: task.threadId })).toBeNull();
+    expect(
+      await errorText(run(chats.send, { chatId: task.threadId, text: "x" }))
+    ).toBe("Chat not found.");
+  });
+
+  test("get lists the tasks started from the chat", async () => {
+    const chatId = await createChat();
+    const { createManualThread } = threads;
+    await createManualThread(
+      ctx as never,
+      { organizationId: ORG, userId: DANA },
+      {
+        title: "Fix login",
+        brief: "",
+        repositoryId: null,
+        parentChatId: chatId as never,
+      }
+    );
+    const got = await run<{ tasks: { key: string; title: string }[] }>(
+      chats.get,
+      { chatId }
+    );
+    expect(got.tasks).toEqual([
+      expect.objectContaining({ key: "HND-1", title: "Fix login" }),
+    ]);
+  });
+
+  test("rename and remove", async () => {
+    const chatId = await createChat();
+    await run(chats.rename, { chatId, title: "  Daily plan " });
+    expect(threadRow(chatId).title).toBe("Daily plan");
+    expect(await errorText(run(chats.rename, { chatId, title: " " }))).toBe(
+      "Give the chat a title."
+    );
+    viewer = SAM;
+    expect(await errorText(run(chats.remove, { chatId }))).toBe(
+      "Chat not found."
+    );
+    viewer = DANA;
+    await run(chats.remove, { chatId });
+    expect(threadRow(chatId)).toBeUndefined();
+    const job = scheduled.findLast(
+      (row) => row.name === "threadCleanup:deleteThreadBatch"
+    );
+    expect(job).toBeDefined();
+    // The batch deletes its rows until none are left.
+    for (let i = 0; i < 5; i += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: batches run in order.
+      await run(threadCleanup.deleteThreadBatch, { threadId: chatId });
+    }
+    expect(
+      rows("threadActivities").filter((row) => row.threadId === chatId)
+    ).toHaveLength(0);
+    expect(await run(chats.list)).toHaveLength(0);
+  });
+
+  test("chats stay out of task lists, counts and search", async () => {
+    await createChat("Checkout question");
+    const task = await run<{ threadId: string }>(threads.create, {
+      title: "Checkout fails",
+      brief: "",
+      repositoryId: null,
+    });
+    const listed = await run<{ _id: string }[]>(threads.list, {});
+    expect(listed.map((row) => row._id)).toEqual([task.threadId]);
+    const todo = await run<{ _id: string }[]>(threads.list, {
+      status: "todo",
+    });
+    expect(todo.map((row) => row._id)).toEqual([task.threadId]);
+    const counts = await run<{ myOpenThreads: number }>(nav.counts);
+    expect(counts.myOpenThreads).toBe(1);
+    const hits = await searchThreads(ctx as never, {
+      organizationId: ORG,
+      query: "checkout",
+    });
+    expect(hits.map((row) => row._id)).toEqual([task.threadId]);
+    const found = await navRecent.findThreadsByTitle(
+      ctx as never,
+      ORG,
+      "checkout"
+    );
+    expect(found.map((row) => row.key)).toEqual(["HND-1"]);
+    expect(rows("inboxItems")).toHaveLength(0);
+    expect(parseThreadKey("HND-0")).toBeNull();
+  });
+
+  test("a mention in a chat reaches nobody's inbox", async () => {
+    const chatId = await createChat();
+    await run(chats.send, { chatId, text: "@sam have a look" });
+    expect(rows("inboxItems")).toHaveLength(0);
+  });
+});

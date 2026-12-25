@@ -14,10 +14,12 @@ import type {
   OrchestratorModelChoice,
   SessionItemInput,
   StoredPriority,
+  ThreadKind,
   ThreadSource,
   ThreadStatus,
 } from "./threadModel";
 import {
+  CHAT_THREAD_NUMBER,
   isManuallySuspended,
   isRemoteControlLive,
   isTerminalSession,
@@ -147,9 +149,13 @@ export interface NewThread {
    */
   actingUserId?: string | null;
   createdBy?: string;
+  /** Unset = a task. A chat takes no `HND-N` number (CHAT_THREAD_NUMBER). */
+  kind?: ThreadKind;
   /** Thread-level model / effort for the lead (composer hand off). */
   leadModel?: OrchestratorModelChoice;
   organizationId: string;
+  /** The chat a task was started from (chats.ts). */
+  parentChatId?: Id<"threads">;
   /** Unset = `none`. */
   priority?: StoredPriority;
   repository: Doc<"repositories"> | null;
@@ -207,7 +213,10 @@ export const createThread = async (
   input: NewThread
 ): Promise<Doc<"threads">> => {
   const lead = await requireLead(ctx, input.organizationId, input.createdBy);
-  const number = await nextThreadNumber(ctx, input.organizationId);
+  const isChat = input.kind === "chat";
+  const number = isChat
+    ? CHAT_THREAD_NUMBER
+    : await nextThreadNumber(ctx, input.organizationId);
   const actingUserId = await firstActingUser(ctx, input);
   const now = Date.now();
   const threadId = await ctx.db.insert("threads", {
@@ -229,6 +238,8 @@ export const createThread = async (
     // Its first workers run on this member's harness connection (runAs.ts).
     // Unset (signal threads, agent splits of such threads) = nobody yet.
     ...(actingUserId ? { actingUserId } : {}),
+    ...(isChat ? { kind: "chat" as const } : {}),
+    ...(input.parentChatId ? { parentChatId: input.parentChatId } : {}),
     createdAt: now,
     updatedAt: now,
   });

@@ -275,6 +275,19 @@ export const workerPermissionModeValidator = v.union(
 );
 export type WorkerPermissionMode = Infer<typeof workerPermissionModeValidator>;
 
+export const threadKindValidator = v.union(
+  v.literal("task"),
+  v.literal("chat")
+);
+export type ThreadKind = Infer<typeof threadKindValidator>;
+
+/** True for a Home chat (chats.ts): kept out of every task list and count. */
+export const isChatThread = (thread: Pick<Doc<"threads">, "kind">): boolean =>
+  thread.kind === "chat";
+
+/** Chats never take a `HND-N` number; every chat shares this one. */
+export const CHAT_THREAD_NUMBER = 0;
+
 export const threadFields = {
   organizationId: v.string(),
   /** Per-workspace sequence; key = `HND-${number}`. */
@@ -354,6 +367,13 @@ export const threadFields = {
   ),
   /** Worker sessions' summed usage cost (USD), kept apart from `costUsd`. */
   workerUsageUsd: v.optional(v.number()),
+  /**
+   * `chat` = a Home conversation with the orchestrator (chats.ts), never
+   * listed or counted as a task. Unset = `task`.
+   */
+  kind: v.optional(threadKindValidator),
+  /** The chat a task thread was started from (create_task in a chat). */
+  parentChatId: v.optional(v.id("threads")),
   createdAt: v.number(),
   updatedAt: v.number(),
 };
@@ -1270,7 +1290,12 @@ const THREAD_KEY = /^HND-(?<number>\d{1,9})$/iu;
 /** `HND-12` -> 12 (null for anything else). */
 export const parseThreadKey = (key: string): number | null => {
   const match = THREAD_KEY.exec(key.trim())?.groups?.number;
-  return match === undefined ? null : Number(match);
+  if (match === undefined) {
+    return null;
+  }
+  const number = Number(match);
+  // `HND-0` is every chat's placeholder number, never a task key.
+  return number === CHAT_THREAD_NUMBER ? null : number;
 };
 
 const MENTION = /(?:^|[^\w@])@(?<handle>[a-z0-9][\w-]{0,63})/giu;
