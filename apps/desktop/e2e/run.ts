@@ -11,7 +11,13 @@
  * and without a path (no folder dialog here) asks for the path instead of
  * hanging. Then "work on the folder called notes-folder" (a plain folder on
  * the Desktop, no git): the orchestrator finds it by name, adds it and
- * delegates, and the agent's file lands directly in that folder. In the Home
+ * delegates, and the agent's file lands directly in that folder; the PNG,
+ * MP4 and Markdown file its reply links are stored on the message and
+ * served by the runtime's GET /files (presented-files.ts), and show as a
+ * strip under its update that opens each in the viewer; a research task's
+ * files (made in its scratch sandbox) still open after the sandbox is gone,
+ * and Handoff linking them in the Home chat shows them there, folder too
+ * (presented-files-ui.ts). In the Home
  * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
  * chat-notes" starts a task linked in the chat (the folder found and added
  * by create_task), the agent writes the file and the task reports back into
@@ -83,6 +89,13 @@ import {
   makePlainFolder,
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
+import { expectPresentedFiles } from "./presented-files.ts";
+import {
+  expectChatStrip,
+  expectKeptAfterSandbox,
+  expectThreadStrip,
+  openFilesWindow,
+} from "./presented-files-ui.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -657,6 +670,16 @@ try {
   if (readFileSync(join(directFolder, "todo.txt"), "utf8") !== "buy milk\n") {
     throw new Error("the plain folder's own file changed");
   }
+  // Its reply linked the PNG, MP4 and Markdown it made: stored and served.
+  await expectPresentedFiles({
+    adminKey: adminKeyOf(dataDir),
+    dataDir,
+    folder: directFolder,
+  });
+  step("presented files: the strip under the update, each opens in the viewer");
+  const directThreadUrl = page.url();
+  const filesPage = await openFilesWindow(browser, openUrl);
+  await expectThreadStrip(filesPage, { out: OUT, threadUrl: directThreadUrl });
 
   /** The task links on the Tasks page (chats never show there). */
   const taskLinks = async () => {
@@ -862,6 +885,25 @@ try {
     .waitFor({ timeout: 30_000 });
   await page.getByText("Findings", { exact: true }).first().waitFor();
   await shot("20-research-task");
+
+  step(
+    "presented files: a scratch task's files still open after its sandbox is gone"
+  );
+  await expectKeptAfterSandbox(filesPage, {
+    adminKey,
+    dataDir,
+    out: OUT,
+    taskUrl: page.url(),
+  });
+
+  step("presented files: Handoff links them in the Home chat; folder viewer");
+  await expectChatStrip(filesPage, {
+    folder: directFolder,
+    folderName: DIRECT_FOLDER_NAME,
+    out: OUT,
+    web: WEB,
+  });
+  await filesPage.close();
 
   step("Home chat: a backlog ticket, straight to the point, nothing starts");
   const ticketCallsBefore = llm.calls.length;

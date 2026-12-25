@@ -40,6 +40,16 @@ export const useAskedAgents = ({
     [agents, parked]
   );
   const cancel = useCallback(() => setAsked([]), []);
+  /** Stops expecting an answer from one agent (it was handed off). */
+  const forget = useCallback(
+    (agentId: string) =>
+      setAsked((current) =>
+        current.some((item) => item.agentId === agentId)
+          ? current.filter((item) => item.agentId !== agentId)
+          : current
+      ),
+    []
+  );
 
   useEffect(() => {
     setAsked((current) => {
@@ -88,5 +98,6 @@ export const useAskedAgents = ({
       [asked]
     ),
     cancel,
+    forget,
   };
 };

@@ -85,6 +85,8 @@ import type { StagedUpload } from "./multipart.ts";
 import { stageMultipartUpload } from "./multipart.ts";
 import type { Outbox } from "./outbox.ts";
 import { createOutbox } from "./outbox.ts";
+import type { PresentedFile } from "./presented-files.ts";
+import { canPresentFiles } from "./presented-files.ts";
 import { logWarning } from "./redact.ts";
 import type {
   LoginReadBack,
@@ -392,6 +394,8 @@ interface SessionState {
   suspendSnapshot?: SuspendSnapshot;
   /** `origin/<base>` head the last prompt was told about (git sync). */
   syncedBaseHead?: string;
+  /** The session's thread: where files it presents from its sandbox are kept. */
+  threadId?: string;
   /** Turns started so far; item ids are `t<turn>-<n>`. */
   turns: number;
   userId: string;
@@ -459,6 +463,27 @@ const turnError = (
   if (result.exitCode !== 0) {
     const output = headAndTail(result.stderrTail.trim(), LOG_TAIL);
     return `The CLI exited with code ${result.exitCode}${output ? `: ${output}` : "."}`;
+  }
+};
+
+/**
+ * The turn's final text, plus the files it presents (links or mentions of
+ * absolute paths) statted on this computer: never fatal, none elsewhere.
+ */
+const finalTextOf = (
+  container: Container,
+  text: string,
+  threadId: string | undefined
+): { attachments?: PresentedFile[]; text: string } => {
+  if (!canPresentFiles(container)) {
+    return { text };
+  }
+  try {
+    const attachments = container.presentFiles(text, threadId);
+    return attachments.length > 0 ? { text, attachments } : { text };
+  } catch (error) {
+    logWarning("presenting files failed:", errorMessage(error));
+    return { text };
   }
 };
 
@@ -970,6 +995,7 @@ export class RunSession {
       ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
       ...(input.readOnly ? { readOnly: true } : {}),
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
+      ...(input.threadId ? { threadId: input.threadId } : {}),
     });
     this.secrets = secrets;
     this.saveSkills(input.skills ?? []);
@@ -2592,7 +2618,11 @@ export class RunSession {
       );
       const latest = this.load() ?? state;
       const result: RunResult = {
-        text: clampHead(scrub(summary.finalText, secretList), MAX_MESSAGE_TEXT),
+        ...finalTextOf(
+          getContainer(this.ctx),
+          clampHead(scrub(summary.finalText, secretList), MAX_MESSAGE_TEXT),
+          latest.threadId
+        ),
         ...git.result,
         ...(summary.costUsd === undefined ? {} : { costUsd: summary.costUsd }),
         ...(summary.timedOut ? { cutOff: "timeout" as const } : {}),

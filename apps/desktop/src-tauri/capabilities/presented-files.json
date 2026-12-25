@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "presented-files",
+  "description": "The web app on 127.0.0.1:14000 may open a file an agent presented in a thread with the computer's default app, or show it in its folder (Finder, Explorer, the file manager). The shell only opens paths inside the agents' workspaces and the folders registered in Handoff (src/files.rs). Nothing else.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": ["allow-open-path", "allow-reveal-path"]
+}

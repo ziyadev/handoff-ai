@@ -516,3 +516,48 @@ describe("a cut-off turn is continued", () => {
     expect(sessionRow(sessionId).continuations).toBe(0);
   });
 });
+
+describe("files a turn presents (desktop)", () => {
+  const clip = {
+    path: "/home/dana/out/clip.mp4",
+    name: "clip.mp4",
+    kind: "video",
+    size: 1000,
+    mime: "video/mp4",
+  };
+  const messages = (sessionId: string) =>
+    rows("sessionItems").filter(
+      (row) => row.sessionId === sessionId && row.type === "message"
+    );
+
+  test("go on the final message and the update card", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(sessionId, {}, { attachments: [clip] });
+    await postCards();
+    expect(messages(sessionId).at(-1)).toMatchObject({
+      text: "Fixed the checkout bug.",
+      attachments: [clip],
+    });
+    expect(updateCards()).toMatchObject([{ attachments: [clip] }]);
+  });
+
+  test("an already streamed final message gets them, once", async () => {
+    const { sessionId } = await runningWorker();
+    await callback(sessionId, {
+      event: "items",
+      items: [{ type: "message", text: "Fixed the checkout bug." }],
+    });
+    await turnFinished(sessionId, {}, { attachments: [clip] });
+    const stored = messages(sessionId);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ attachments: [clip] });
+  });
+
+  test("none: no field", async () => {
+    const { sessionId } = await runningWorker();
+    await turnFinished(sessionId);
+    await postCards();
+    expect(messages(sessionId).at(-1)?.attachments).toBeUndefined();
+    expect(updateCards()[0]?.attachments).toBeUndefined();
+  });
+});

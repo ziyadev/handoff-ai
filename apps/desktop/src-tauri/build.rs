@@ -3,7 +3,8 @@
 /// (capabilities/default.json), the onboarding window its own
 /// (capabilities/onboarding.json), the web app the update ones
 /// (capabilities/app-updates.json), the quick prompt its own
-/// (capabilities/quick-prompt.json).
+/// (capabilities/quick-prompt.json), the main window open / reveal for
+/// presented files (capabilities/presented-files.json).
 const COMMANDS: &[&str] = &[
     "host_state",
     "restart_host",
@@ -17,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "finish_onboarding",
     "onboarding_window_ready",
     "quick_prompt_ready",
+    "open_path",
+    "reveal_path",
 ];
 
 fn main() {

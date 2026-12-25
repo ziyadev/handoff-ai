@@ -80,6 +80,9 @@ export class LocalNamespace<T extends AlarmCapable> {
           pathBefore: this.#options.container.pathBefore,
           pathAfter: this.#options.container.pathAfter,
           ready: this.#options.container.ready,
+          ...(this.#options.container.files
+            ? { files: this.#options.container.files }
+            : {}),
         })
       : undefined;
     const object = new LocalObject(

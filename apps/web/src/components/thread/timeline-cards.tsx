@@ -15,6 +15,9 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { IntegrationIcon } from "#/components/brand-icons/brand-icon.tsx";
+import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
+import { FileChip } from "#/components/files/file-chip.tsx";
+import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { Disclosure } from "#/components/thread/disclosure.tsx";
 import {
@@ -26,6 +29,7 @@ import {
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { localPathOf } from "#/lib/presented-files.ts";
 import type {
   AgentParticipant,
   ApprovalChange,
@@ -458,6 +462,25 @@ interface ReportCardProps {
   workerCount: number;
 }
 
+const LINE_SUFFIX = /:\d+(?::\d+)?$/u;
+
+/**
+ * Where a finding points: a file the report presents as a chip that opens
+ * it, else the text.
+ */
+const FindingRef = ({ value }: { value: string }) => {
+  const text = (
+    <span className="text-fg-3 mt-0.5 block font-mono text-[12px] [overflow-wrap:anywhere]">
+      {value}
+    </span>
+  );
+  const path = localPathOf(value.replace(LINE_SUFFIX, ""));
+  if (!path) {
+    return text;
+  }
+  return <FileChip path={path}>{text}</FileChip>;
+};
+
 /** A specialist reports back to the lead: verdict, findings, cost. */
 export const ReportCard = ({
   duration,
@@ -476,82 +499,83 @@ export const ReportCard = ({
   ].filter(Boolean);
 
   return (
-    <article
-      aria-label={`Report to ${toName}`}
-      className="bg-card overflow-hidden rounded-xl border"
-    >
-      <header className="flex items-center gap-2 px-3.5 pt-3 pb-1.5">
-        <p className="text-fg-3 text-2xs font-semibold tracking-[0.06em] uppercase">
-          {findingCount === 0
-            ? "No findings"
-            : countLabel(findingCount, "finding")}
-        </p>
-        <Badge className="ml-auto" variant={verdict.variant}>
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full bg-current"
-          />
-          {verdict.label}
-        </Badge>
-      </header>
-      <p className="px-3.5 pb-3 text-base leading-[1.55] [overflow-wrap:anywhere]">
-        <InlineMarkdown text={report.summary} />
-      </p>
-      {findingCount > 0 ? (
-        <ul aria-label="Findings" className="border-divider border-t">
-          {report.findings.map((finding) => (
-            <li
-              className="border-divider grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 border-b px-3.5 py-2 last:border-b-0"
-              key={finding.id}
-            >
-              <span className="text-fg-2 flex h-5 items-center gap-1.5 text-xs font-medium">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    severityDot[finding.severity]
-                  )}
-                />
-                {severityText[finding.severity]}
-              </span>
-              <span className="min-w-0">
-                <span className="block text-sm leading-5 font-[450] [overflow-wrap:anywhere]">
-                  <InlineMarkdown text={finding.title} />
-                </span>
-                {finding.detail ? (
-                  <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
-                    <InlineMarkdown text={finding.detail} />
-                  </span>
-                ) : null}
-                {finding.ref ? (
-                  <span className="text-fg-3 mt-0.5 block font-mono text-[12px] [overflow-wrap:anywhere]">
-                    {finding.ref}
-                  </span>
-                ) : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <footer className="border-divider text-fg-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2 text-xs">
-        <span className="tabular-nums">{meta.join(" · ")}</span>
-        {reviewed ? (
-          <span className="text-fg-2 ml-auto flex items-center gap-1.5">
-            <Icon
+    <FilesScope files={report.attachments}>
+      <article
+        aria-label={`Report to ${toName}`}
+        className="bg-card overflow-hidden rounded-xl border"
+      >
+        <header className="flex items-center gap-2 px-3.5 pt-3 pb-1.5">
+          <p className="text-fg-3 text-2xs font-semibold tracking-[0.06em] uppercase">
+            {findingCount === 0
+              ? "No findings"
+              : countLabel(findingCount, "finding")}
+          </p>
+          <Badge className="ml-auto" variant={verdict.variant}>
+            <span
               aria-hidden="true"
-              className="text-green size-3"
-              icon={Tick02Icon}
+              className="size-1.5 rounded-full bg-current"
             />
-            Reviewed by
-            <span className="text-foreground inline-flex items-center gap-1 font-medium">
-              <ParticipantAvatar participant={to} size={14} />
-              {toName}
+            {verdict.label}
+          </Badge>
+        </header>
+        <div className="px-3.5 pb-3">
+          <p className="text-base leading-[1.55] [overflow-wrap:anywhere]">
+            <InlineMarkdown text={report.summary} />
+          </p>
+          <AttachmentStrip files={report.attachments} />
+        </div>
+        {findingCount > 0 ? (
+          <ul aria-label="Findings" className="border-divider border-t">
+            {report.findings.map((finding) => (
+              <li
+                className="border-divider grid grid-cols-[80px_minmax(0,1fr)] gap-x-2 border-b px-3.5 py-2 last:border-b-0"
+                key={finding.id}
+              >
+                <span className="text-fg-2 flex h-5 items-center gap-1.5 text-xs font-medium">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      severityDot[finding.severity]
+                    )}
+                  />
+                  {severityText[finding.severity]}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm leading-5 font-[450] [overflow-wrap:anywhere]">
+                    <InlineMarkdown text={finding.title} />
+                  </span>
+                  {finding.detail ? (
+                    <span className="text-fg-2 mt-0.5 block text-xs leading-[1.5]">
+                      <InlineMarkdown text={finding.detail} />
+                    </span>
+                  ) : null}
+                  {finding.ref ? <FindingRef value={finding.ref} /> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <footer className="border-divider text-fg-3 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t px-3.5 py-2 text-xs">
+          <span className="tabular-nums">{meta.join(" · ")}</span>
+          {reviewed ? (
+            <span className="text-fg-2 ml-auto flex items-center gap-1.5">
+              <Icon
+                aria-hidden="true"
+                className="text-green size-3"
+                icon={Tick02Icon}
+              />
+              Reviewed by
+              <span className="text-foreground inline-flex items-center gap-1 font-medium">
+                <ParticipantAvatar participant={to} size={14} />
+                {toName}
+              </span>
             </span>
-          </span>
-        ) : (
-          <span className="ml-auto">Waiting for {toName} to review</span>
-        )}
-      </footer>
-    </article>
+          ) : (
+            <span className="ml-auto">Waiting for {toName} to review</span>
+          )}
+        </footer>
+      </article>
+    </FilesScope>
   );
 };

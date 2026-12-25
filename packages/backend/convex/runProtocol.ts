@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import type { PresentedFile } from "./presentedFileModel";
+import { parsePresentedFiles, presentedFilesField } from "./presentedFileModel";
 
 // The runtime Worker's harness-run callback (POST /harness/callback with
 // `kind: "run"`, docs/threads-runtime-design.md "Runtime Worker"). Hand-rolled
@@ -130,11 +132,15 @@ export const runResultValidator = v.object({
   historyRewritten: v.optional(v.boolean()),
   /** A read-only role's turn left changes; the runtime discarded them. */
   discardedChanges: v.optional(v.boolean()),
+  /** Files the final text presents, statted on the computer (desktop). */
+  attachments: presentedFilesField,
 });
 
 export interface RunResult {
   /** Cumulative diff vs the base branch. */
   additions?: number;
+  /** Files the final text presents, statted on the computer (desktop). */
+  attachments?: PresentedFile[];
   branch?: string;
   /** Work branch HEAD (newer runtimes: only when the turn added commits). */
   commitSha?: string;
@@ -350,6 +356,7 @@ const parseResult = (raw: unknown): RunResult | undefined => {
         ? raw.historyRewritten
         : undefined,
     discardedChanges: raw.discardedChanges === true ? true : undefined,
+    attachments: parsePresentedFiles(raw.attachments),
   };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined) {

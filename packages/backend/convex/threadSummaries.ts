@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation } from "./_generated/server";
 import { completeText } from "./llmGateway";
 import { wakeOwner } from "./orchestratorWake";
+import { presentedFilesField } from "./presentedFileModel";
 import {
   addCost,
   findAgent,
@@ -103,6 +104,8 @@ const postFields = {
   /** The turn-finished time: the card's `at` and its idempotency key. */
   at: v.number(),
   facts: v.optional(v.array(factValidator)),
+  /** Files the turn's final reply presents (presentedFileModel.ts). */
+  attachments: presentedFilesField,
   /** The turn's commits didn't reach GitHub: the card says "(not pushed)". */
   notPushed: v.optional(v.boolean()),
   /** An agent-driven turn: the worker finishes and the orchestrator wakes. */
@@ -157,6 +160,7 @@ export const postUpdate = internalMutation({
         authorId: session.agentKey,
         summary,
         ...(args.facts && args.facts.length > 0 ? { facts: args.facts } : {}),
+        ...(args.attachments ? { attachments: args.attachments } : {}),
         sessionId: session._id,
       },
       { at: args.at }
