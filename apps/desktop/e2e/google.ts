@@ -168,7 +168,11 @@ const checkAntigravitySignIn = async (page: Page, check: GoogleCheck) => {
   await page
     .getByText("Waiting for you to sign in in your browser…")
     .waitFor({ timeout: 60_000 });
-  if (!existsSync(join(check.agyDir, "agy"))) {
+  // On Windows the stand-in is an npm-style `agy.cmd` shim.
+  const installedAgy = ["agy", "agy.cmd"].some((name) =>
+    existsSync(join(check.agyDir, name))
+  );
+  if (!installedAgy) {
     throw new Error(`the installer didn't put agy in ${check.agyDir}`);
   }
   const openPage = page.getByRole("link", { name: "Open sign-in page" });
