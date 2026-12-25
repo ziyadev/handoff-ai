@@ -8,13 +8,17 @@
 //   and prints Gemini CLI's stream-json events.
 // - `gemini --output-format json` (the orchestrator's gateway): answers the
 //   chat with GEMINI_CHAT_REPLY as the `{text, tool_calls}` JSON it asks for.
-// - `agy login --status` (installed as `agy`): signed in.
+// - `agy` (installed as `agy`): `login --status` answers from a marker file
+//   next to it (`agy-signed-in`); `login` prints its sign-in URL like the
+//   real CLI, "signs in" after AGY_LOGIN_DELAY_MS (writes the marker) and
+//   exits; `logout` removes the marker.
 
 import {
   appendFileSync,
   existsSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -31,6 +35,11 @@ const TITLE_PROMPT_START = "You name chat conversations.";
 
 const script = process.argv[1] ?? process.execPath;
 const LOG = join(dirname(script), "stub-gemini.log");
+const AGY_SIGNED_IN = join(dirname(script), "agy-signed-in");
+/** Long enough for the e2e to see (and photograph) the sign-in in progress. */
+const AGY_LOGIN_DELAY_MS = 6000;
+const AGY_AUTH_URL =
+  "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=e2e.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocalhost%3A38373%2Fauth%2Fcallback&response_type=code&state=e2e";
 const note = (text) => {
   try {
     appendFileSync(LOG, `${new Date().toISOString()} ${text}\n`);
@@ -189,19 +198,49 @@ const gatewayAnswer = (prompt) => {
   );
 };
 
+/** The `agy` stand-in: sign-in status, sign-in and sign-out. */
+const agy = async (args) => {
+  const [command, flag] = args;
+  if (command === "login" && flag === "--status") {
+    const signedIn = existsSync(AGY_SIGNED_IN);
+    note(`agy login --status: ${signedIn ? "signed in" : "signed out"}`);
+    if (!signedIn) {
+      process.stderr.write(
+        "Error: not signed in; run 'agy login' to sign in\n"
+      );
+      process.exit(1);
+    }
+    return;
+  }
+  if (command === "login") {
+    note("agy login: started");
+    process.stdout.write(
+      `Opening your browser to sign in with Google...\nIf the browser doesn't open automatically, visit:\n\n  ${AGY_AUTH_URL}\n\nWaiting for sign-in to complete...\n`
+    );
+    await new Promise((resolve) => setTimeout(resolve, AGY_LOGIN_DELAY_MS));
+    writeFileSync(AGY_SIGNED_IN, "e2e@example.com\n");
+    note("agy login: signed in");
+    process.stdout.write("Signed in.\n");
+    return;
+  }
+  if (command === "logout") {
+    rmSync(AGY_SIGNED_IN, { force: true });
+    note("agy logout");
+    return;
+  }
+  process.stderr.write(
+    "The e2e agy stub only answers `agy login [--status]` and `agy logout`.\n"
+  );
+  process.exit(1);
+};
+
 const main = async () => {
   note(
     `argv: ${basename(script)} ${JSON.stringify(process.argv.slice(2)).slice(0, 600)}`
   );
   if (AGY.test(basename(script))) {
-    if (process.argv.includes("login")) {
-      process.stdout.write("Signed in.\n");
-      return;
-    }
-    process.stderr.write(
-      "The e2e agy stub only answers `agy login --status`.\n"
-    );
-    process.exit(1);
+    await agy(process.argv.slice(2));
+    return;
   }
   const prompt = await readStdin();
   if (argAfter("--output-format") === "stream-json") {

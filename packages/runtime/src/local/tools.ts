@@ -16,7 +16,9 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { antigravityCliDirs } from "./google-cli-paths.ts";
 import { resolveCommand } from "./platform/host-env.ts";
 
 /** Same versions as container/Dockerfile (Gemini CLI runs on the desktop app only). */
@@ -114,10 +116,21 @@ export const prepareTools = (dataDir: string): ToolDirs => {
           resolveCommand("sh", hostPathEnv()),
         ])
       : [];
-  // The user's own CLIs (on PATH) win; the pinned ones fill the gaps.
+  // The user's own CLIs (on PATH) win; the pinned ones fill the gaps, then
+  // where the Antigravity CLI's installer puts `agy` (often not on PATH).
+  const agyDirs = antigravityCliDirs({
+    env: process.env,
+    home: homedir(),
+    platform: process.platform,
+  });
   return {
     pathBefore: [pre],
-    pathAfter: [join(toolsDir, "node_modules", ".bin"), post, ...windowsBash],
+    pathAfter: [
+      join(toolsDir, "node_modules", ".bin"),
+      post,
+      ...windowsBash,
+      ...agyDirs,
+    ],
   };
 };
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthContext, CredentialStore } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai";
+import type { CliLoginView } from "../src/local/google-cli-login.ts";
 import type {
   CliResult,
   GoogleCliId,
@@ -274,5 +275,119 @@ describe("orchestrator on a Google CLI", () => {
     );
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(await response.text()).toContain("Please set an Auth method");
+  });
+});
+
+interface Row {
+  cli?: unknown;
+  id: string;
+  signedIn: boolean;
+}
+
+describe("signing a Google CLI in from Settings", () => {
+  test("status, sign-in through the CLI, then sign-out", async () => {
+    const signedIn = new Set<GoogleCliId>();
+    let view: CliLoginView = { status: "pending", needsCode: false };
+    const codes: string[] = [];
+    const loggedOut: GoogleCliId[] = [];
+    const runner: GoogleCliRunner = {
+      ...fakeRunner([], () => ({ code: 0, stderr: "", stdout: "" })),
+      signedIn: (cli) => Promise.resolve(signedIn.has(cli)),
+      state: (cli) =>
+        Promise.resolve({
+          installed: cli === "antigravity",
+          signedIn: signedIn.has(cli),
+          ...(cli === "antigravity" ? { appInstalled: true } : {}),
+        }),
+      login: () => {
+        view = {
+          status: "pending",
+          needsCode: false,
+          url: "https://accounts.google.com/o/oauth2/auth?x=1",
+        };
+        return {
+          view: () => view,
+          finished: Promise.resolve(),
+          submitCode: (code) => {
+            codes.push(code);
+          },
+          cancel: () => undefined,
+        };
+      },
+      logout: (cli) => {
+        loggedOut.push(cli);
+        signedIn.delete(cli);
+        return Promise.resolve();
+      },
+    };
+    const gateway = gatewayWith(runner);
+    const rows = async () =>
+      (
+        (await (await post(gateway, "/llm/auth/status")).json()) as {
+          providers: Row[];
+        }
+      ).providers;
+    expect(
+      (await rows()).find((row) => row.id === "google-antigravity")
+    ).toMatchObject({
+      signedIn: false,
+      supportsOAuth: true,
+      cli: { installed: true, appInstalled: true },
+    });
+    expect(
+      (await rows()).find((row) => row.id === "google-gemini-cli")
+    ).toMatchObject({ cli: { installed: false } });
+
+    const started = (await (
+      await post(gateway, "/llm/auth/login", { provider: "google-antigravity" })
+    ).json()) as { loginId: string; status: string; url: string };
+    expect(started).toMatchObject({
+      status: "pending",
+      url: "https://accounts.google.com/o/oauth2/auth?x=1",
+      needsCode: false,
+    });
+    expect(
+      (await rows()).find((row) => row.id === "google-antigravity")
+    ).toMatchObject({ loginPending: true });
+
+    await post(gateway, `/llm/auth/login/${started.loginId}/code`, {
+      code: "4/0Ab",
+    });
+    expect(codes).toEqual(["4/0Ab"]);
+
+    signedIn.add("antigravity");
+    view = { status: "done", needsCode: false, message: "Signed in" };
+    expect(
+      await (await post(gateway, `/llm/auth/login/${started.loginId}`)).json()
+    ).toMatchObject({ status: "done" });
+    expect(
+      (await rows()).find((row) => row.id === "google-antigravity")
+    ).toMatchObject({ signedIn: true, kind: "oauth", loginPending: false });
+
+    await post(gateway, "/llm/auth/logout", { provider: "google-antigravity" });
+    expect(loggedOut).toEqual(["antigravity"]);
+    expect(
+      (await rows()).find((row) => row.id === "google-antigravity")
+    ).toMatchObject({ signedIn: false });
+  });
+
+  test("a CLI that can't start answers with why", async () => {
+    const runner: GoogleCliRunner = {
+      ...fakeRunner([], () => ({ code: 0, stderr: "", stdout: "" })),
+      login: () => {
+        throw new Error(
+          "The Antigravity CLI isn't installed on this computer."
+        );
+      },
+    };
+    const body = await (
+      await post(gatewayWith(runner), "/llm/auth/login", {
+        provider: "google-antigravity",
+      })
+    ).json();
+    expect(body).toMatchObject({
+      status: "error",
+      message: "The Antigravity CLI isn't installed on this computer.",
+    });
   });
 });

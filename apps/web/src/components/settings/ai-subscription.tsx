@@ -5,7 +5,7 @@ import {
   ReloadIcon,
 } from "@hugeicons/core-free-icons";
 import { useAction } from "convex/react";
-import type { ChangeEvent, FormEvent } from "react";
+import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { Spinner } from "#/components/harnesses/harness-ui.tsx";
@@ -13,6 +13,17 @@ import {
   SettingsRow,
   SettingsSection,
 } from "#/components/settings/settings-page.tsx";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "#/components/ui/alert-dialog.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -22,9 +33,10 @@ import { useCan } from "#/lib/workspace.ts";
 
 // Settings > AI subscription (desktop app): sign the local runtime's LLM
 // gateway in to a Claude / ChatGPT / Copilot subscription (browser OAuth),
-// show the Google CLI logins it uses, or save an API key. The browser can't reach the runtime, so every call goes
-// through Convex actions (api.llmGateway.*), which call it with the service
-// secret.
+// sign Google's CLIs in with their own Google sign-in (the runtime runs it),
+// or save an API key. The browser can't reach the runtime, so every call
+// goes through Convex actions (api.llmGateway.*), which call it with the
+// service secret.
 
 type Status = typeof api.llmGateway.status._returnType;
 type Provider = Status["providers"][number];
@@ -33,6 +45,8 @@ type ProviderId =
   | "anthropic"
   | "openai-codex"
   | "github-copilot"
+  | "google-antigravity"
+  | "google-gemini-cli"
   | "openai"
   | "openrouter";
 
@@ -45,22 +59,46 @@ const SUBSCRIPTIONS: readonly { id: ProviderId; hint: string }[] = [
   { id: "github-copilot", hint: "Any GitHub Copilot plan." },
 ];
 
+interface CliLogin {
+  hint: string;
+  id: ProviderId;
+  /** The official install page ("Install" when the CLI isn't found). */
+  installUrl: string;
+  /** Shown when it isn't installed. */
+  missing: string;
+  /** Shown when it isn't installed but the desktop app is. */
+  missingWithApp?: string;
+  /** Sign-out confirmation, when it signs out more than this row. */
+  signOutWarning?: string;
+}
+
 /**
- * Google: its CLIs' own logins on this computer (the gateway runs them).
- * Nothing to sign in here: a terminal command does it.
+ * Google: its CLIs' own Google sign-in on this computer (the gateway runs
+ * the CLIs). "Sign in" runs the CLI's sign-in, which opens the browser.
  */
-const CLI_LOGINS: readonly { command: string; hint: string; id: string }[] = [
+const CLI_LOGINS: readonly CliLogin[] = [
   {
     id: "google-antigravity",
     hint: "Google AI Pro or Ultra (Gemini Neon, Hydrogen), through the Antigravity CLI.",
-    command: "agy login",
+    installUrl: "https://antigravity.google/docs/cli/install",
+    missing:
+      "Install the Antigravity CLI (agy), then sign in here. Already installed? Press Refresh.",
+    missingWithApp:
+      "Found the Antigravity app, but not its CLI (agy). Install the CLI: it uses the app's sign-in, so it's signed in right away.",
+    signOutWarning:
+      "This signs out the Antigravity CLI on this computer. The Antigravity app shares that sign-in, so it signs out too.",
   },
   {
     id: "google-gemini-cli",
     hint: "Gemini Code Assist or a Gemini API key, through Gemini CLI.",
-    command: "gemini",
+    installUrl: "https://geminicli.com/docs/get-started/installation/",
+    missing:
+      "Gemini CLI isn't installed yet (Handoff installs it on start). Install it yourself, or press Refresh in a minute.",
   },
 ];
+
+const isCliLogin = (id: ProviderId): boolean =>
+  CLI_LOGINS.some((login) => login.id === id);
 
 const API_KEYS: readonly {
   id: ProviderId;
@@ -198,9 +236,12 @@ const CodeForm = ({ loginId }: { loginId: string }) => {
 };
 
 const LoginPanel = ({
+  codeWhenAsked = false,
   login,
   onCancel,
 }: {
+  /** Only offer the code field once the flow asks for a code. */
+  codeWhenAsked?: boolean;
   login: LoginView;
   onCancel: () => void;
 }) => (
@@ -233,7 +274,7 @@ const LoginPanel = ({
         Cancel
       </Button>
     </div>
-    {login.loginId && !login.userCode ? (
+    {login.loginId && !login.userCode && (login.needsCode || !codeWhenAsked) ? (
       <CodeForm loginId={login.loginId} />
     ) : null}
   </div>
@@ -272,31 +313,118 @@ const SubscriptionRow = ({
   );
 };
 
+const SignOutButton = ({
+  disabled,
+  onSignOut,
+  title,
+  warning,
+}: {
+  disabled: boolean;
+  onSignOut: () => void;
+  title: string;
+  warning?: string;
+}) => {
+  if (!warning) {
+    return (
+      <Button
+        disabled={disabled}
+        onClick={onSignOut}
+        size="sm"
+        variant="secondary"
+      >
+        Sign out
+      </Button>
+    );
+  }
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button disabled={disabled} size="sm" variant="secondary">
+          Sign out
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Sign out of {title}?</AlertDialogTitle>
+          <AlertDialogDescription>{warning}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={onSignOut}>Sign out</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
+
+/** What a Google CLI row says under its name. */
+const cliDescription = (login: CliLogin, provider: Provider): string => {
+  if (!provider.cli?.installed) {
+    return provider.cli?.appInstalled && login.missingWithApp
+      ? login.missingWithApp
+      : login.missing;
+  }
+  if (provider.signedIn && provider.cli.account) {
+    return `${login.hint} Signed in as ${provider.cli.account}.`;
+  }
+  return login.hint;
+};
+
 const CliLoginRow = ({
-  command,
-  hint,
+  busy,
+  canManage,
+  login,
+  onSignIn,
+  onSignOut,
   provider,
 }: {
-  command: string;
-  hint: string;
+  busy: boolean;
+  canManage: boolean;
+  login: CliLogin;
+  onSignIn: () => void;
+  onSignOut: () => void;
   provider: Provider;
-}) => (
-  <SettingsRow description={hint} title={provider.label}>
-    {provider.signedIn ? (
-      <Badge variant="green">
-        <Icon icon={CheckmarkCircle02Icon} />
-        Signed in
-      </Badge>
-    ) : (
-      <>
-        <Badge variant="secondary">Not signed in</Badge>
-        <code className="bg-sunken rounded-md border px-1.5 py-0.5 font-mono text-xs">
-          {command}
-        </code>
-      </>
-    )}
-  </SettingsRow>
-);
+}) => {
+  const installed = provider.cli?.installed === true;
+  let badge = <StatusBadge provider={provider} />;
+  let action: ReactNode = null;
+  if (!installed) {
+    badge = <Badge variant="secondary">Not installed</Badge>;
+    action = (
+      <Button asChild size="sm" variant="secondary">
+        <a href={login.installUrl} rel="noopener noreferrer" target="_blank">
+          Install
+          <Icon icon={LinkSquare02Icon} />
+        </a>
+      </Button>
+    );
+  } else if (!provider.signedIn) {
+    action = (
+      <Button disabled={busy} onClick={onSignIn} size="sm">
+        {busy ? <Spinner /> : null}
+        Sign in
+      </Button>
+    );
+  } else if (provider.kind !== "api_key") {
+    action = (
+      <SignOutButton
+        disabled={busy}
+        onSignOut={onSignOut}
+        title={provider.label}
+        warning={login.signOutWarning}
+      />
+    );
+  }
+  return (
+    <SettingsRow
+      description={cliDescription(login, provider)}
+      title={provider.label}
+    >
+      {badge}
+      {canManage || !installed ? action : null}
+    </SettingsRow>
+  );
+};
 
 const ApiKeyRow = ({
   label,
@@ -391,10 +519,12 @@ export const AiSubscriptionSettings = () => {
         return;
       }
       if (view.status === "done") {
+        toast.success("Signed in");
         onLoginDone();
         return;
       }
-      if (view.url) {
+      // A Google CLI opens the browser itself.
+      if (view.url && !isCliLogin(id)) {
         openExternal(view.url);
       }
       setLoginProvider(id);
@@ -470,19 +600,51 @@ export const AiSubscriptionSettings = () => {
         })}
       </SettingsSection>
       <SettingsSection
-        description="Your Google plan runs through Google's own CLI on this computer. Sign in once in a terminal, then press Refresh below."
+        description={
+          <span className="flex items-center gap-1.5">
+            Your Google plan runs through Google's own CLI on this computer,
+            with its Google sign-in.
+            <Button
+              aria-label="Refresh Google sign-ins"
+              disabled={loading}
+              onClick={refresh}
+              size="icon-xs"
+              title="Refresh"
+              variant="ghost"
+            >
+              {loading ? <Spinner /> : <Icon icon={ReloadIcon} />}
+            </Button>
+          </span>
+        }
         title="Google"
       >
-        {CLI_LOGINS.map(({ command, hint, id }) => {
-          const provider = status.providers.find((entry) => entry.id === id);
-          return provider ? (
-            <CliLoginRow
-              command={command}
-              hint={hint}
-              key={id}
-              provider={provider}
-            />
-          ) : null;
+        {CLI_LOGINS.map((cliLogin) => {
+          const { id } = cliLogin;
+          const provider = providerOf(id);
+          if (!provider) {
+            return null;
+          }
+          return (
+            <div key={id}>
+              <CliLoginRow
+                busy={
+                  starting === id || (login !== null && loginProvider === id)
+                }
+                canManage={canManage}
+                login={cliLogin}
+                onSignIn={signIn(id)}
+                onSignOut={remove(id)}
+                provider={provider}
+              />
+              {login?.status === "pending" && loginProvider === id ? (
+                <LoginPanel
+                  codeWhenAsked
+                  login={login}
+                  onCancel={cancelLogin}
+                />
+              ) : null}
+            </div>
+          );
         })}
       </SettingsSection>
       <SettingsSection

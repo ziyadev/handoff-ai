@@ -13,22 +13,37 @@ const IS_WINDOWS = process.platform === "win32";
 const STUB = join(import.meta.dir, "..", "stub-claude.mjs");
 const GEMINI_STUB = join(import.meta.dir, "..", "stub-gemini.mjs");
 
-/**
- * Google's stand-in CLIs: `gemini` (stub-gemini.mjs; pinned or on PATH) and,
- * on PATH only, `agy` (Antigravity CLI is never pinned).
- */
-const installGoogleStubs = (bin: string, withAgy: boolean): void => {
-  const names = withAgy ? ["gemini", "agy"] : ["gemini"];
-  for (const name of names) {
-    if (IS_WINDOWS) {
-      copyFileSync(GEMINI_STUB, join(bin, `stub-${name}.mjs`));
-      writeFileSync(join(bin, `${name}.cmd`), npmShim(`stub-${name}.mjs`));
-    } else {
-      copyFileSync(GEMINI_STUB, join(bin, name));
-      chmodSync(join(bin, name), 0o755);
-    }
+/** One of Google's stand-in CLIs (stub-gemini.mjs) as `name` in `bin`. */
+const installGoogleStub = (bin: string, name: "gemini" | "agy"): void => {
+  mkdirSync(bin, { recursive: true });
+  if (IS_WINDOWS) {
+    copyFileSync(GEMINI_STUB, join(bin, `stub-${name}.mjs`));
+    writeFileSync(join(bin, `${name}.cmd`), npmShim(`stub-${name}.mjs`));
+  } else {
+    copyFileSync(GEMINI_STUB, join(bin, name));
+    chmodSync(join(bin, name), 0o755);
   }
 };
+
+/**
+ * The Antigravity CLI stand-in `agy` in `dir`, signed in or not (its
+ * sign-in shared with the Antigravity app lives in a marker next to it).
+ */
+export const installAgyStub = (dir: string, signedIn: boolean): void => {
+  installGoogleStub(dir, "agy");
+  if (signedIn) {
+    writeFileSync(join(dir, "agy-signed-in"), "e2e@example.com\n");
+  }
+};
+
+/**
+ * Where the official Antigravity CLI installer puts `agy` on macOS and
+ * Linux, off a desktop app's PATH: `~/.local/bin` (one of the places the
+ * runtime looks on Windows too; the real host's %LOCALAPPDATA% is left
+ * alone).
+ */
+export const agyInstallerDir = (home: string): string =>
+  join(home, ".local", "bin");
 
 /** Gemini CLI's Google login (`gemini` sign-in) in the fake home. */
 const writeGeminiLogin = (home: string): void => {
@@ -164,7 +179,10 @@ export const makeFakeComputer = (
       copyFileSync(STUB, join(bin, "claude"));
       chmodSync(join(bin, "claude"), 0o755);
     }
-    installGoogleStubs(bin, false);
+    installGoogleStub(bin, "gemini");
+    // Antigravity is never pinned: here it is where its installer puts it,
+    // off PATH, already signed in (as by the Antigravity app).
+    installAgyStub(agyInstallerDir(home), true);
   } else {
     copyFileSync(STUB, join(bin, "stub-claude.mjs"));
     for (const name of ["claude", "codex", "copilot"]) {
@@ -175,7 +193,9 @@ export const makeFakeComputer = (
         chmodSync(join(bin, name), 0o755);
       }
     }
-    installGoogleStubs(bin, true);
+    // `agy` isn't installed at first: the e2e installs it on PATH, then
+    // signs it in from Settings (google.ts).
+    installGoogleStub(bin, "gemini");
   }
   const hostEnvironment = (): Record<string, string | undefined> => {
     const env: Record<string, string | undefined> = {

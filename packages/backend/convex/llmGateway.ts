@@ -150,9 +150,19 @@ const providerValidator = v.union(
   v.literal("anthropic"),
   v.literal("openai-codex"),
   v.literal("github-copilot"),
+  v.literal("google-antigravity"),
+  v.literal("google-gemini-cli"),
   v.literal("openai"),
   v.literal("openrouter")
 );
+
+/** A Google CLI row: the CLI on this computer (desktop app). */
+const cliValidator = v.object({
+  installed: v.boolean(),
+  /** Antigravity: its desktop app is installed (it shares its sign-in). */
+  appInstalled: v.optional(v.boolean()),
+  account: v.optional(v.string()),
+});
 
 const statusValidator = v.object({
   providers: v.array(
@@ -164,6 +174,7 @@ const statusValidator = v.object({
       supportsOAuth: v.boolean(),
       supportsApiKey: v.boolean(),
       loginPending: v.boolean(),
+      cli: v.optional(cliValidator),
     })
   ),
   /** The model unknown/unavailable requests fall back to (null: none signed in). */
@@ -217,23 +228,41 @@ const toLoginView = (json: unknown): LoginView => {
   return view;
 };
 
+const toCliView = (value: unknown): typeof cliValidator.type | undefined => {
+  if (!isRecord(value)) {
+    return;
+  }
+  const account = text(value.account);
+  return {
+    installed: value.installed === true,
+    ...(typeof value.appInstalled === "boolean"
+      ? { appInstalled: value.appInstalled }
+      : {}),
+    ...(account ? { account } : {}),
+  };
+};
+
 const toStatusView = (json: unknown): StatusView => {
   const body = isRecord(json) ? json : {};
   const providers = Array.isArray(body.providers) ? body.providers : [];
   return {
     defaultModel: text(body.defaultModel) ?? null,
-    providers: providers.filter(isRecord).map((provider) => ({
-      id: String(provider.id),
-      label: String(provider.label),
-      signedIn: provider.signedIn === true,
-      kind:
-        provider.kind === "oauth" || provider.kind === "api_key"
-          ? provider.kind
-          : null,
-      supportsOAuth: provider.supportsOAuth === true,
-      supportsApiKey: provider.supportsApiKey === true,
-      loginPending: provider.loginPending === true,
-    })),
+    providers: providers.filter(isRecord).map((provider) => {
+      const cli = toCliView(provider.cli);
+      return {
+        id: String(provider.id),
+        label: String(provider.label),
+        signedIn: provider.signedIn === true,
+        kind:
+          provider.kind === "oauth" || provider.kind === "api_key"
+            ? provider.kind
+            : null,
+        supportsOAuth: provider.supportsOAuth === true,
+        supportsApiKey: provider.supportsApiKey === true,
+        loginPending: provider.loginPending === true,
+        ...(cli ? { cli } : {}),
+      };
+    }),
   };
 };
 
