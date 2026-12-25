@@ -33,7 +33,6 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { ChatModePicker } from "#/components/chat/composer/chat-mode-picker.tsx";
 import { ChatModelPicker } from "#/components/chat/composer/chat-model-picker.tsx";
 import type {
@@ -70,6 +69,10 @@ import {
   useFolderActions,
 } from "#/components/chat/composer/folder-picker.tsx";
 import {
+  TalkableAvatar,
+  useTalkables,
+} from "#/components/chat/composer/talk-to-switcher.tsx";
+import {
   AttachmentChip,
   ComposerFooter,
   ComposerFrame,
@@ -86,7 +89,6 @@ import { chatQuery } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import { useAgentRoles } from "#/lib/team.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { useViewer } from "#/lib/viewer.ts";
 
@@ -273,7 +275,7 @@ export const ChatInput = ({
   const { data: overview } = useQuery(repositoriesOverviewQuery);
   const { data: chat } = useQuery(chatQuery(chatId));
   const { data: defaults } = useQuery(composerDefaultsQuery);
-  const { roles } = useAgentRoles();
+  const talkables = useTalkables();
   const usage = useChatContextUsage(chatId);
   const setThreadMode = useMutation(api.threads.setPermissionMode);
   const setChatModel = useMutation(api.chats.setModel);
@@ -299,17 +301,6 @@ export const ChatInput = ({
     attachments.failed;
 
   // ---- The `/` and `@` menus ------------------------------------------------
-  const mentionables = useMemo(
-    () =>
-      roles.map((role) => ({
-        id: role._id,
-        handle: role.slug,
-        name: role.name,
-        detail: role.purpose,
-        role,
-      })),
-    [roles]
-  );
   const commands = useMemo(
     () =>
       menu?.kind === "slash"
@@ -320,20 +311,22 @@ export const ChatInput = ({
   const mentions = useMemo(
     () =>
       menu?.kind === "mention"
-        ? filterMentionables(mentionables, menu.token.query)
+        ? filterMentionables(talkables, menu.token.query)
         : [],
-    [mentionables, menu]
+    [talkables, menu]
   );
   const menuItems = useMemo<ComposerMenuItem[]>(() => {
     if (menu?.kind === "slash") {
       return commands.map(commandItem);
     }
+    // @someone: they answer that message (chats.send), not Handoff.
     return mentions.map((item) => ({
-      id: item.id,
+      id: `${item.kind}-${item.id}`,
       label: item.name,
       detail: item.detail,
-      icon: <RoleAvatar role={item.role} size={18} />,
+      icon: <TalkableAvatar item={item} />,
       trailing: `@${item.handle}`,
+      group: item.kind === "role" ? "Agents" : "Orchestrators",
     }));
   }, [commands, mentions, menu]);
   const menuOpen = menu !== null && menuItems.length > 0;
@@ -667,7 +660,7 @@ export const ChatInput = ({
       {menuOpen ? (
         <ComposerMenu
           activeIndex={active}
-          heading={menu?.kind === "slash" ? "Commands" : "Bring in an agent"}
+          heading={menu?.kind === "slash" ? "Commands" : "Talk to"}
           id={listId}
           items={menuItems}
           onHover={setActiveIndex}
@@ -730,7 +723,7 @@ export const ChatInput = ({
             <Icon className="size-4" icon={SlashIcon} />
           </ComposerToolButton>
           <ComposerToolButton
-            label="Bring in an agent (@)"
+            label="Talk to an agent (@)"
             onClick={openMentions}
           >
             <Icon className="size-4" icon={AtIcon} />

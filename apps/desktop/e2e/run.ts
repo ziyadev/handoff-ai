@@ -14,7 +14,11 @@
  * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
  * chat-notes" starts a task linked in the chat (the folder found and added
  * by create_task), the agent writes the file and the task reports back into
- * the chat. Last, "Generate" on the role draws an avatar with the model and
+ * the chat. Then the chat talks to others directly: a second orchestrator
+ * (made on its settings page) answers a message that @mentions it, the next
+ * message is Handoff's again, Handoff hands the chat to the fixer role on
+ * request (switch_chat_to) and the switcher brings Handoff back; the
+ * fixer's Chat button starts a chat with it. Last, "Generate" on the role draws an avatar with the model and
  * the role keeps it, then About & updates, Appearance and the quick prompt.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
@@ -39,11 +43,13 @@ import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
+  CHAT_TALK_TO_ASK,
   CHAT_TASK_ASK,
   CHAT_TASK_DONE,
   CHAT_TASK_MARK,
   CHAT_TASK_REPLY,
   CHAT_TASK_TITLE,
+  chatHiFrom,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
@@ -504,6 +510,101 @@ try {
   }
   await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
   await shot("11-tasks-page");
+
+  step("a second orchestrator, made on its settings page");
+  const SECOND = "Research Lead";
+  await page.goto(`${WEB}/settings/orchestrators?new=true`);
+  await page.getByLabel("Orchestrator name").fill(SECOND);
+  await page.getByRole("button", { name: "Create orchestrator" }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/orchestrators/"), {
+    timeout: 30_000,
+  });
+  const secondSlug = page.url().split("/orchestrators/")[1]?.split(/[?#]/u)[0];
+  if (!secondSlug) {
+    throw new Error(`no orchestrator page: ${page.url()}`);
+  }
+  step(`  created @${secondSlug}`);
+
+  step(
+    "@ in the chat lists orchestrators and agents; the mentioned one answers"
+  );
+  await page.goto(`${WEB}/dashboard`);
+  const talk = page.getByLabel("Message Handoff");
+  await talk.fill("@");
+  const menu = page.getByRole("listbox", { name: "Talk to" });
+  await menu.getByRole("option", { name: SECOND }).waitFor({ timeout: 30_000 });
+  await menu.getByRole("option", { name: "Fixer" }).first().waitFor();
+  await page.getByText("Orchestrators", { exact: true }).first().waitFor();
+  await page.getByText("Agents", { exact: true }).first().waitFor();
+  await shot("12a-mention-menu");
+  await menu.getByRole("option", { name: SECOND }).click();
+  if ((await talk.inputValue()) !== `@${secondSlug} `) {
+    throw new Error(`the pick typed "${await talk.inputValue()}"`);
+  }
+  await talk.pressSequentially("what's new?");
+  await talk.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const otherChat = page.url();
+  const fromSecond = page.getByText(chatHiFrom(SECOND)).first();
+  await fromSecond.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // Attributed to it: its name heads the reply.
+  const author = page
+    .locator("[data-copy-group]", { has: page.getByText(chatHiFrom(SECOND)) })
+    .getByText(SECOND, { exact: true });
+  await author.first().waitFor({ timeout: 30_000 });
+  await shot("12b-reply-from-second-orchestrator");
+
+  step("the next message goes back to Handoff");
+  await talk.fill("thanks");
+  await talk.press("Enter");
+  await page.getByText(CHAT_HI_REPLY).first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+
+  step("Handoff hands the chat to the fixer; it answers from then on");
+  await talk.fill(`${CHAT_TALK_TO_ASK} ${ROLE}`);
+  await talk.press("Enter");
+  await page.getByText("Here's Fixer.").first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const switcher = page.getByRole("button", { name: /^Talking to Fixer/u });
+  await switcher.waitFor({ timeout: 30_000 });
+  await talk.fill("hello");
+  await talk.press("Enter");
+  await page.getByText(chatHiFrom("Fixer")).first().waitFor({
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await shot("12c-talking-to-fixer");
+  await switcher.click();
+  await page
+    .getByRole("menuitemradio", { name: /Handoff/u })
+    .first()
+    .waitFor();
+  await shot("12d-switcher-open");
+  await page
+    .getByRole("menuitemradio", { name: /Handoff/u })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: /^Talking to Handoff/u })
+    .waitFor({ timeout: 30_000 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(otherChat);
+  await page.getByText(chatHiFrom("Fixer")).first().waitFor({
+    timeout: 30_000,
+  });
+  await shot("12e-chat-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+
+  step("the fixer's Chat button starts a chat with it");
+  await page.goto(`${WEB}/agents/${ROLE}`);
+  await page.getByRole("link", { name: "Chat", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Talking to Fixer/u })
+    .waitFor({ timeout: 30_000 });
+  await shot("12f-new-chat-with-fixer");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

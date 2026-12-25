@@ -189,7 +189,7 @@ export const NEW_CHAT_PLACEHOLDERS: readonly string[] = [
   "Fix the failing tests in my project…",
   "What changed in my repo this week?",
   "Plan a refactor of the settings page…",
-  "Type / for commands, @ to bring in an agent",
+  "Type / for commands, @ to talk to one of your agents",
 ];
 
 export const REPLY_PLACEHOLDERS: readonly string[] = [

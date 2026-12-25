@@ -10,6 +10,7 @@ import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
 import { isGatewayMode, modelEndpoint } from "./llmGateway";
 import { CHAT_MESSAGE_MAX, checkChatMessage } from "./orchestratorChat";
+import { buildChatSwitchTools } from "./orchestratorChatSwitch";
 import { buildCiTools } from "./orchestratorCiTools";
 import type { TurnSetup } from "./orchestratorContext";
 import { buildFolderTools } from "./orchestratorFolders";
@@ -852,7 +853,11 @@ const buildTurnTools = async (
     tools: guardRefusals(
       guardToolInputs(
         chat
-          ? { ...chatToolset(all), ...buildTaskTools(ctx, bridge, chat) }
+          ? {
+              ...chatToolset(all),
+              ...buildTaskTools(ctx, bridge, chat),
+              ...buildChatSwitchTools(ctx, bridge, chat),
+            }
           : all
       ),
       scope.turn

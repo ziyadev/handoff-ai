@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback, useEffect } from "react";
+import { Fragment, useCallback, useEffect } from "react";
 import { keepFocus } from "#/components/composer/composer-frame.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 
@@ -10,6 +10,8 @@ import { Kbd } from "#/components/ui/kbd.tsx";
 
 export interface ComposerMenuItem {
   detail?: string;
+  /** A small heading over the first item of each group ("Orchestrators"). */
+  group?: string;
   icon: ReactNode;
   id: string;
   label: string;
@@ -125,15 +127,25 @@ export const ComposerMenu = ({
         role="listbox"
       >
         {items.map((item, index) => (
-          <MenuOption
-            active={index === activeIndex}
-            index={index}
-            item={item}
-            key={item.id}
-            listId={id}
-            onHover={onHover}
-            onPick={onPick}
-          />
+          <Fragment key={item.id}>
+            {item.group && item.group !== items[index - 1]?.group ? (
+              <p
+                className="text-fg-4 text-2xs px-2 pt-2 pb-0.5 font-medium"
+                data-slot="composer-menu-group"
+                role="presentation"
+              >
+                {item.group}
+              </p>
+            ) : null}
+            <MenuOption
+              active={index === activeIndex}
+              index={index}
+              item={item}
+              listId={id}
+              onHover={onHover}
+              onPick={onPick}
+            />
+          </Fragment>
         ))}
       </div>
       <p

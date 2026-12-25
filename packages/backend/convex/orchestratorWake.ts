@@ -17,7 +17,10 @@ import {
 import type { OrchestratorState, WakePayload } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
+  isChatThread,
+  isLeadAgent,
   isParkedThread,
+  isSpecialistOf,
   MAX_PENDING_EVENTS,
   STALE_TURN_MS,
   wakePayloadValidator,
@@ -188,20 +191,14 @@ interface TurnOwner {
 const leadAgentOf = (
   agents: readonly Doc<"threadAgents">[],
   thread: Doc<"threads">
-) =>
-  agents.find(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId === thread.leadOrchestratorId
-  ) ?? null;
+) => agents.find((agent) => isLeadAgent(agent, thread)) ?? null;
 
 /** Whether `agent` is a specialist (non-lead) orchestrator of the thread. */
 export const isSpecialistAgent = (
   agent: Doc<"threadAgents"> | null | undefined,
   thread: Doc<"threads">
 ): agent is Doc<"threadAgents"> =>
-  agent?.kind === "orchestrator" &&
-  agent.orchestratorId !== thread.leadOrchestratorId;
+  agent !== null && agent !== undefined && isSpecialistOf(agent, thread);
 
 /**
  * Resolves a wake target: `agentKey` of a specialist orchestrator agent, or
@@ -405,6 +402,24 @@ export const settleLead = async (ctx: MutationCtx, thread: Doc<"threads">) => {
     activityStartedAt: activity === undefined ? undefined : now,
     lastActiveAt: now,
   });
+  // A chat that switched who it talks to mid-turn (switch_chat_to): the
+  // one that answered before rests too.
+  if (isChatThread(thread)) {
+    for (const agent of agents) {
+      if (
+        agent._id !== lead._id &&
+        agent.kind === "orchestrator" &&
+        agent.status === "working"
+      ) {
+        // biome-ignore lint/performance/noAwaitInLoops: a chat has a few orchestrator rows.
+        await ctx.db.patch("threadAgents", agent._id, {
+          status: "done",
+          activity: undefined,
+          activityStartedAt: undefined,
+        });
+      }
+    }
+  }
 };
 
 /**

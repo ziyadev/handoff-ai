@@ -1,6 +1,6 @@
 import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { harnessIdValidator } from "./harnessProtocol";
 import type { Severity } from "./signalModel";
 import { signalSourceKindValidator } from "./signalModel";
@@ -285,6 +285,50 @@ export type ThreadKind = Infer<typeof threadKindValidator>;
 export const isChatThread = (thread: Pick<Doc<"threads">, "kind">): boolean =>
   thread.kind === "chat";
 
+/** Who a Home chat talks to: one of the workspace's orchestrators or agent roles. */
+export const chatTargetValidator = v.union(
+  v.object({
+    kind: v.literal("orchestrator"),
+    orchestratorId: v.id("orchestrators"),
+  }),
+  v.object({ kind: v.literal("role"), roleId: v.id("agentRoles") })
+);
+
+export type ChatTarget =
+  | { kind: "orchestrator"; orchestratorId: Id<"orchestrators"> }
+  | { kind: "role"; roleId: Id<"agentRoles"> };
+
+type LeadMatch = Pick<
+  Doc<"threadAgents">,
+  "kind" | "orchestratorId" | "roleId"
+>;
+type LeadThread = Pick<
+  Doc<"threads">,
+  "chatRoleId" | "kind" | "leadOrchestratorId"
+>;
+
+/**
+ * The thread's lead agent row: its lead orchestrator's, and in a chat the
+ * one of the persona answering now (`chatRoleId`; unset = the orchestrator
+ * itself). A chat keeps the rows of whoever it talked to before, resting.
+ */
+export const isLeadAgent = (agent: LeadMatch, thread: LeadThread): boolean =>
+  agent.kind === "orchestrator" &&
+  agent.orchestratorId === thread.leadOrchestratorId &&
+  (thread.kind !== "chat" || agent.roleId === thread.chatRoleId);
+
+/**
+ * A specialist (non-lead) orchestrator of a task thread. A chat has none
+ * (no hand_off there): the orchestrators it talked to before just rest.
+ */
+export const isSpecialistOf = (
+  agent: Pick<Doc<"threadAgents">, "kind" | "orchestratorId">,
+  thread: Pick<Doc<"threads">, "kind" | "leadOrchestratorId">
+): boolean =>
+  agent.kind === "orchestrator" &&
+  agent.orchestratorId !== thread.leadOrchestratorId &&
+  thread.kind !== "chat";
+
 /** Chats never take a `HND-N` number; every chat shares this one. */
 export const CHAT_THREAD_NUMBER = 0;
 
@@ -374,6 +418,17 @@ export const threadFields = {
   kind: v.optional(threadKindValidator),
   /** The chat a task thread was started from (create_task in a chat). */
   parentChatId: v.optional(v.id("threads")),
+  /**
+   * Chats only: who the person talks to by default (the composer's
+   * "Talking to" switcher, switch_chat_to). Unset = the workspace's lead.
+   * The one answering right now is `leadOrchestratorId` (+ `chatRoleId`).
+   */
+  chatWith: v.optional(chatTargetValidator),
+  /**
+   * Chats only: the agent role answering as the lead right now (a persona
+   * agent row with this `roleId`); unset = the lead orchestrator itself.
+   */
+  chatRoleId: v.optional(v.id("agentRoles")),
   createdAt: v.number(),
   updatedAt: v.number(),
 };

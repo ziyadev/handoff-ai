@@ -18,6 +18,10 @@
  *   reply. The task it starts (its brief carries CHAT_TASK_MARK) delegates,
  *   waits for the worker, says it's done and sets itself done, which posts
  *   the back-report line into the chat.
+ * - talking to someone else (an @mentioned orchestrator, an agent role the
+ *   chat switched to): it answers as whoever its system prompt says it is
+ *   ("Hi! I'm Research Lead."); "talk to the <role>" makes Handoff hand the
+ *   chat over with switch_chat_to.
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text.
  * No real model is involved.
@@ -125,13 +129,53 @@ export const CHAT_TASK_REPLY =
   "On it: I started a task that adds HELLO.md to that folder.";
 export const CHAT_TASK_DONE = "HELLO.md is in your folder.";
 
+export const CHAT_TALK_TO_ASK = "I want to talk to the";
+/** What someone other than Handoff answers in a chat. */
+export const chatHiFrom = (name: string) => `Hi! I'm ${name}.`;
+
 /** A step of the script: a tool call, or a plain-text answer (ends a chat turn). */
 type Step = ToolCall | { text: string };
 
-/** The Home chat: answer "hi" in text; start the folder task with create_task. */
+const textOf = (message: ChatMessage): string =>
+  typeof message.content === "string"
+    ? message.content
+    : JSON.stringify(message.content ?? "");
+
+const SPEAKER = /You are (?<name>[^,."\\]+),/u;
+
+/** Who the chat's system prompt says is answering ("Handoff", "Research Lead"). */
+const speakerOf = (request: ChatRequest): string => {
+  const system = request.messages.find((message) => message.role === "system");
+  return (system && SPEAKER.exec(textOf(system))?.groups?.name) || "Handoff";
+};
+
+/** The turn's wake ("New events: …"), not the thread state that rides with it. */
+const lastAsk = (messages: ChatMessage[]): string => {
+  const user = messages.findLast(
+    (message) =>
+      message.role === "user" && textOf(message).includes("New events:")
+  );
+  return user ? textOf(user) : "";
+};
+
+/**
+ * The Home chat: answer "hi" in text; start the folder task with
+ * create_task; hand the chat over on "talk to the <role>"; answer as
+ * whoever the chat talks to.
+ */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
+  const speaker = speakerOf(request);
+  if (speaker !== "Handoff") {
+    return { text: chatHiFrom(speaker) };
+  }
+  if (turn.includes("switch_chat_to")) {
+    return { text: "" };
+  }
+  if (lastAsk(request.messages).includes(CHAT_TALK_TO_ASK)) {
+    return toolCall("switch_chat_to", { to: options.role });
+  }
   if (!asked.includes(CHAT_TASK_ASK)) {
     return { text: CHAT_HI_REPLY };
   }

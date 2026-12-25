@@ -283,6 +283,18 @@ export const ParticipantAvatar = ({
     );
   }
   const state = heldState ?? (showState ? markStateOf(participant) : undefined);
+  // An agent role a Home chat talks to directly: the role's own mark.
+  if (participant.kind === "orchestrator" && participant.roleId) {
+    return (
+      <WorkerAvatar
+        className={className}
+        name={participant.name}
+        roleId={participant.roleId}
+        size={size}
+        state={state}
+      />
+    );
+  }
   if (participant.kind === "orchestrator" || !participant.harness) {
     const lead = participant.kind === "orchestrator" && participant.isLead;
     return (

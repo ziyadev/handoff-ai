@@ -7,7 +7,10 @@ import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
-import { MentionHandlesProvider } from "#/components/thread/thread-parts.tsx";
+import {
+  MentionHandlesProvider,
+  ParticipantAvatar,
+} from "#/components/thread/thread-parts.tsx";
 import { ThreadRefsProvider } from "#/components/thread/thread-refs.tsx";
 import { ThreadTimeline } from "#/components/thread/thread-timeline.tsx";
 import { ChatBubble } from "#/components/thread/timeline-message.tsx";
@@ -18,22 +21,35 @@ import { useSteadyParticipants } from "#/components/thread/use-steady-participan
 import type { ThreadState } from "#/components/thread/use-thread-state.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
-import type { Activity, MessageActivity } from "#/lib/thread-types.ts";
+import type {
+  Activity,
+  MessageActivity,
+  Participant,
+} from "#/lib/thread-types.ts";
 import { formatClock } from "#/lib/threads.ts";
 
-/** Handoff is on it: its mark, thinking, before the first word arrives. */
+/**
+ * Whoever answers is on it (Handoff, or the orchestrator or agent the chat
+ * talks to): its mark, thinking, before the first word arrives.
+ */
 const ThinkingRow = ({
+  answering,
   landingRef,
 }: {
+  answering?: Participant;
   landingRef?: RefObject<HTMLSpanElement | null>;
 }) => (
   <div
-    aria-label="Handoff is thinking"
+    aria-label={`${answering?.name ?? "Handoff"} is thinking`}
     className="flex items-center gap-2.5 pt-3 pb-2"
     role="status"
   >
     <span className="grid w-6 shrink-0 place-items-center" ref={landingRef}>
-      <LeadAvatar size={24} state="thinking" />
+      {answering && !(answering.kind === "orchestrator" && answering.isLead) ? (
+        <ParticipantAvatar participant={answering} size={24} state="thinking" />
+      ) : (
+        <LeadAvatar size={24} state="thinking" />
+      )}
     </span>
     <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
       Thinking…
@@ -51,6 +67,8 @@ const isMessageBy = (item: Activity | undefined, authorId: string) =>
   item?.type === "message" && item.authorId === authorId;
 
 interface ChatConversationProps {
+  /** The agent key of whoever answers next (chats.get answering). */
+  answeringKey?: string;
   column: string;
   /** The first message, shown until the new chat's timeline has it. */
   firstText?: string;
@@ -64,6 +82,7 @@ interface ChatConversationProps {
 
 /** The messages of one chat, as a chat: auto-scroll, jump to latest. */
 export const ChatConversation = ({
+  answeringKey,
   column,
   firstText,
   followUp,
@@ -211,7 +230,14 @@ export const ChatConversation = ({
                 {threadId && ready ? (
                   <TypingRows agents={live} asked={asked} />
                 ) : null}
-                {waiting ? <ThinkingRow landingRef={landingRef} /> : null}
+                {waiting ? (
+                  <ThinkingRow
+                    answering={
+                      answeringKey ? state.byId.get(answeringKey) : undefined
+                    }
+                    landingRef={landingRef}
+                  />
+                ) : null}
               </div>
             </div>
             <JumpToLatest

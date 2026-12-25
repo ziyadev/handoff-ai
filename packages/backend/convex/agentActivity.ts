@@ -1,5 +1,9 @@
 import type { Doc } from "./_generated/dataModel";
-import { CLOSED_THREAD_STATUSES, isTerminalSession } from "./threadModel";
+import {
+  CLOSED_THREAD_STATUSES,
+  isLeadAgent,
+  isTerminalSession,
+} from "./threadModel";
 
 // Whether a thread agent's `working` status is real activity, for the
 // "working now" reads (teamActivity.workingNow, the board's `live`, the
@@ -17,9 +21,7 @@ export const orchestratorTurnRunning = (
   agent: Doc<"threadAgents">,
   thread: Doc<"threads">
 ): boolean => {
-  const isLead =
-    agent.kind === "orchestrator" &&
-    agent.orchestratorId === thread.leadOrchestratorId;
+  const isLead = isLeadAgent(agent, thread);
   const state = isLead ? thread.orchestrator : agent.turn;
   return state?.running === true;
 };

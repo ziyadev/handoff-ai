@@ -349,8 +349,14 @@ export const toAgent = (
     (item) => item._id === agent.orchestratorId
   );
   const isOrchestrator = agent.kind === "orchestrator";
+  // An agent role a chat talks to answers on an orchestrator row (roleId
+  // set): never the lead. In a chat that switched orchestrators, the
+  // workspace's lead (Handoff) keeps its look.
   const isLead =
-    isOrchestrator && agent.orchestratorId === context.leadOrchestratorId;
+    isOrchestrator &&
+    agent.roleId === undefined &&
+    (orchestrator?.isLead ??
+      agent.orchestratorId === context.leadOrchestratorId);
   const leadKey = context.ownerKeys.get(context.leadOrchestratorId);
   return {
     id: agent.key,
@@ -397,7 +403,7 @@ export const toAgent = (
 export const orchestratorKeys = (agents: readonly Doc<"threadAgents">[]) =>
   new Map(
     agents
-      .filter((agent) => agent.kind === "orchestrator")
+      .filter((agent) => agent.kind === "orchestrator" && !agent.roleId)
       .map((agent) => [agent.orchestratorId as string, agent.key])
   );
 

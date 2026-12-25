@@ -14,6 +14,8 @@ import type { WaitOn } from "./orchestratorLive";
 import { WAIT_MINUTES_MAX, WAIT_ON } from "./orchestratorLive";
 import { loadMemoryContext } from "./orchestratorMemory";
 import type {
+  ChatContext,
+  ChatPeer,
   ContextAgent,
   ContextAssignee,
   ContextPerson,
@@ -31,6 +33,7 @@ import {
 import { isPausedTurn } from "./orchestratorSetup";
 import { recordWait } from "./orchestratorWake";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
+import { activeOrchestrators } from "./teamModel";
 import type { TeamMember } from "./teamWorkload";
 import {
   availabilityOf,
@@ -58,6 +61,8 @@ import {
   CLOSED_THREAD_STATUSES,
   clipLine,
   isChatThread,
+  isLeadAgent,
+  isSpecialistOf,
   threadKey,
   userIdOfKey,
 } from "./threadModel";
@@ -230,7 +235,7 @@ const toContextAgent = async (
   ctx: QueryCtx,
   agent: Doc<"threadAgents">,
   roleSlugs: Map<Id<"agentRoles">, string>,
-  leadOrchestratorId: Id<"orchestrators">
+  thread: Doc<"threads">
 ): Promise<ContextAgent> => {
   const session = agent.sessionId
     ? await ctx.db.get("sessions", agent.sessionId)
@@ -242,9 +247,7 @@ const toContextAgent = async (
   return {
     key: agent.key,
     kind: agent.kind,
-    specialist:
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId !== leadOrchestratorId,
+    specialist: isSpecialistOf(agent, thread),
     delegatedBy: agent.delegatedByKey,
     name: agentDisplayName(agent.name, agent.key),
     status: agent.status,
@@ -484,12 +487,7 @@ const turnModel = (
   self: Doc<"orchestrators">
 ): { modelId: string; reasoningEffort?: ReasoningEffort } => {
   const ownRow =
-    selfAgent ??
-    agents.find(
-      (agent) =>
-        agent.kind === "orchestrator" &&
-        agent.orchestratorId === thread.leadOrchestratorId
-    );
+    selfAgent ?? agents.find((agent) => isLeadAgent(agent, thread));
   return {
     modelId: ownRow?.modelPinned ? ownRow.modelId : self.modelId,
     reasoningEffort: ownRow?.reasoningEffort,
@@ -567,6 +565,65 @@ const memoryOf = async (
  */
 
 /** The thread as the turn's logs name it: "HND-12 Fix login", or "Chat <title>". */
+/**
+ * A Home chat's turn: who answers (Handoff, another orchestrator, or an
+ * agent role with its own instructions) and the others the person can
+ * switch the chat to (chatTargets.ts). Undefined for a task.
+ */
+const chatContextOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">,
+  roles: readonly Doc<"agentRoles">[]
+): Promise<ChatContext | undefined> => {
+  if (!isChatThread(thread)) {
+    return;
+  }
+  const persona = thread.chatRoleId
+    ? await ctx.db.get("agentRoles", thread.chatRoleId)
+    : null;
+  const orchestrators = await activeOrchestrators(ctx, thread.organizationId);
+  const peers: ChatPeer[] = [
+    ...orchestrators
+      .filter((row) => persona !== null || row._id !== self._id)
+      .map((row) => ({
+        kind: "orchestrator" as const,
+        slug: row.slug,
+        name: row.name,
+        about: row.charter,
+      })),
+    ...roles
+      .filter((role) => role._id !== persona?._id)
+      .map((role) => ({
+        kind: "role" as const,
+        slug: role.slug,
+        name: role.name,
+        about: role.purpose,
+      })),
+  ];
+  if (persona) {
+    return {
+      as: "role",
+      peers,
+      persona: {
+        name: persona.name,
+        purpose: persona.purpose,
+        instructions: persona.instructions,
+      },
+    };
+  }
+  return { as: self.isLead ? "lead" : "orchestrator", peers };
+};
+
+/** The name and charter a turn speaks with: an agent role's in a chat with it. */
+const profileOf = (
+  self: Doc<"orchestrators">,
+  chat: ChatContext | undefined
+): { charter: string; name: string } =>
+  chat?.persona
+    ? { name: chat.persona.name, charter: chat.persona.purpose }
+    : { name: self.name, charter: self.charter };
+
 const turnThreadName = (thread: Doc<"threads">): string =>
   `${isChatThread(thread) ? "Chat" : threadKey(thread.number)} ${thread.title}`;
 
@@ -587,10 +644,7 @@ export const load = internalQuery({
     const agents = await threadAgents(ctx, threadId);
     const selfAgent = agentKey
       ? (agents.find(
-          (agent) =>
-            agent.key === agentKey &&
-            agent.kind === "orchestrator" &&
-            agent.orchestratorId !== thread.leadOrchestratorId
+          (agent) => agent.key === agentKey && isSpecialistOf(agent, thread)
         ) ?? null)
       : null;
     if (agentKey && !selfAgent) {
@@ -654,7 +708,10 @@ export const load = internalQuery({
     const escalation = await escalationRoute(ctx, thread, self, members);
     const originalAsk = await originalAskOf(ctx, thread);
     const memory = await memoryOf(ctx, thread, self, originalAsk);
+    // A chat has no specialists: its turns are always the lead's.
+    const chat = await chatContextOf(ctx, thread, self, active);
     const context: TurnContext = {
+      chat,
       now,
       thread: {
         key: threadKey(thread.number),
@@ -675,8 +732,7 @@ export const load = internalQuery({
       },
       lead: {
         key: selfAgent?.key ?? lead,
-        name: self.name,
-        charter: self.charter,
+        ...profileOf(self, chat),
         scope: self.scope,
       },
       specialist: selfAgent
@@ -712,9 +768,7 @@ export const load = internalQuery({
           .map((role) => ({ slug: role.slug, permission: role.permission })),
       })),
       agents: await Promise.all(
-        agents.map((agent) =>
-          toContextAgent(ctx, agent, roleSlugs, thread.leadOrchestratorId)
-        )
+        agents.map((agent) => toContextAgent(ctx, agent, roleSlugs, thread))
       ),
       people: await teamPeople(ctx, thread.organizationId, members, now),
       timeline: await loadTimelineTail(ctx, threadId),
@@ -768,10 +822,7 @@ const actingOrchestrator = async (
 ): Promise<Doc<"orchestrators"> | null> => {
   if (agentKey) {
     const agent = await findAgent(ctx, thread._id, agentKey);
-    if (
-      agent?.kind === "orchestrator" &&
-      agent.orchestratorId !== thread.leadOrchestratorId
-    ) {
+    if (agent && isSpecialistOf(agent, thread)) {
       return await ctx.db.get("orchestrators", agent.orchestratorId);
     }
   }
@@ -1347,8 +1398,7 @@ const waitBlockers = async (
   );
   const specialists = agents.filter(
     (row) =>
-      row.kind === "orchestrator" &&
-      row.orchestratorId !== thread.leadOrchestratorId &&
+      isSpecialistOf(row, thread) &&
       row.status === "working" &&
       (agent === undefined || row.key === agent)
   );

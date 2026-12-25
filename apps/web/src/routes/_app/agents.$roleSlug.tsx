@@ -16,6 +16,7 @@ import { PageData } from "#/components/page-data.tsx";
 import { RoleActivity } from "#/components/teammates/role-activity.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import {
+  ChatWithButton,
   HandOffButton,
   TeammateHeader,
   WorkingBadge,
@@ -130,6 +131,7 @@ const RoleTeammate = ({
       <TeammateHeader
         actions={
           <>
+            <ChatWithButton kind="role" name={role.name} slug={role.slug} />
             <HandOffButton
               label={`Hand off work; ${owner?.name ?? "the lead"} delegates to ${role.name}`}
             />

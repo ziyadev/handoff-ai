@@ -3,6 +3,12 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import {
+  applyChatTarget,
+  mentionedChatTarget,
+  resolveChatTarget,
+  storedTarget,
+} from "./chatTargets";
 import { memberPermissions } from "./handoffTools/actor";
 import { isCatalogModel } from "./orchestratorModels";
 import { hasCapability } from "./permissions";
@@ -15,10 +21,12 @@ import {
   threadReader,
 } from "./threadAccess";
 import { threadAgents } from "./threadCore";
-import type { PermissionMode } from "./threadModel";
+import type { ChatTarget, PermissionMode } from "./threadModel";
 import {
+  chatTargetValidator,
   clipLine,
   isChatThread,
+  isLeadAgent,
   permissionModeValidator,
   TITLE_MAX,
   threadError,
@@ -141,10 +149,8 @@ const chatLeadAgent = async (
   ctx: QueryCtx | MutationCtx,
   chat: Doc<"threads">
 ): Promise<Doc<"threadAgents"> | null> =>
-  (await threadAgents(ctx, chat._id)).find(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId === chat.leadOrchestratorId
+  (await threadAgents(ctx, chat._id)).find((agent) =>
+    isLeadAgent(agent, chat)
   ) ?? null;
 
 /** An orchestrator model id from the catalog, or `invalid`. */
@@ -234,6 +240,15 @@ export const get = query({
       modelId: v.union(v.string(), v.null()),
       /** True when the chat picked `modelId` (setModel), not the lead's setting. */
       modelPinned: v.boolean(),
+      /** Who the chat talks to by default (the switcher); null = the workspace's lead. */
+      chatWith: v.union(chatTargetValidator, v.null()),
+      /** Who answers right now: the default, or the one the last message @mentioned. */
+      answering: v.object({
+        orchestratorId: v.id("orchestrators"),
+        roleId: v.union(v.id("agentRoles"), v.null()),
+        /** Its agent key in this chat (the author of its replies); null before it joined. */
+        agentKey: v.union(v.string(), v.null()),
+      }),
     })
   ),
   handler: async (ctx, { chatId }) => {
@@ -259,6 +274,12 @@ export const get = query({
         ? leadAgent.modelId
         : (lead?.modelId ?? leadAgent?.modelId ?? null),
       modelPinned: leadAgent?.modelPinned === true,
+      chatWith: chat.chatWith ?? null,
+      answering: {
+        orchestratorId: chat.leadOrchestratorId,
+        roleId: chat.chatRoleId ?? null,
+        agentKey: leadAgent?.key ?? null,
+      },
       title: chat.title,
       updatedAt: chat.updatedAt,
       ...(chat.repositoryId ? { repositoryId: chat.repositoryId } : {}),
@@ -289,17 +310,28 @@ export const create = mutation({
     permissionMode: v.optional(permissionModeValidator),
     /** The composer's model for the lead in this chat; omitted = the lead's own. */
     modelId: v.optional(v.string()),
+    /** Who the chat talks to (the switcher, an agent's Chat button); omitted = the lead. */
+    talkTo: v.optional(chatTargetValidator),
   },
   returns: v.object({ chatId: v.id("threads") }),
   handler: async (
     ctx,
-    { text, repositoryId, attachmentIds, permissionMode, modelId }
+    { text, repositoryId, attachmentIds, permissionMode, modelId, talkTo }
   ) => {
     const actor = await requireThreadWriter(ctx, "threadCreate");
     if (text.trim().length === 0 && (attachmentIds ?? []).length === 0) {
       throw threadError("invalid", "Write a message first.");
     }
     await requirePermissionModeSetter(ctx, permissionMode);
+    const chatWith = talkTo
+      ? storedTarget(await resolveChatTarget(ctx, actor.organizationId, talkTo))
+      : null;
+    const mentioned = await mentionedChatTarget(
+      ctx,
+      actor.organizationId,
+      text
+    );
+    const first = mentioned ?? chatWith;
     const { threadId } = await createManualThread(ctx, actor, {
       kind: "chat",
       title: chatTitleFrom(text).slice(0, TITLE_MAX),
@@ -310,6 +342,12 @@ export const create = mutation({
       ...(modelId === undefined ? {} : { modelId: checkChatModel(modelId) }),
       attachmentIds,
       source: { kind: "manual", label: "Chat" },
+      onCreated: async (chat) => {
+        if (chatWith) {
+          await ctx.db.patch("threads", chat._id, { chatWith });
+        }
+        return first ? await applyChatTarget(ctx, chat, first) : chat;
+      },
     });
     return { chatId: threadId };
   },
@@ -326,7 +364,14 @@ export const send = mutation({
   handler: async (ctx, { chatId, text, attachmentIds }) => {
     const actor = await requireThreadWriter(ctx);
     const chat = await requireChat(ctx, actor, chatId);
-    await postHumanMessage(ctx, actor, chat, text, attachmentIds);
+    // An @mentioned orchestrator or agent answers this message; otherwise
+    // whoever the chat talks to by default (back from a one-off mention).
+    const target: ChatTarget | null =
+      (await mentionedChatTarget(ctx, actor.organizationId, text)) ??
+      chat.chatWith ??
+      null;
+    const current = await applyChatTarget(ctx, chat, target);
+    await postHumanMessage(ctx, actor, current, text, attachmentIds);
     return null;
   },
 });
@@ -364,6 +409,31 @@ export const setModel = mutation({
       // An effort picked for another model may not fit this one.
       reasoningEffort: undefined,
     });
+    return null;
+  },
+});
+
+/**
+ * Who the chat talks to from now on (the composer's "Talking to"
+ * switcher): one of the workspace's own orchestrators or agent roles,
+ * `null` = the workspace's lead (Handoff). No wake: the next message goes
+ * to it.
+ */
+export const setOrchestrator = mutation({
+  args: {
+    chatId: v.id("threads"),
+    target: v.union(chatTargetValidator, v.null()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { chatId, target }) => {
+    const actor = await requireThreadWriter(ctx);
+    const chat = await requireChat(ctx, actor, chatId);
+    const resolved = await resolveChatTarget(ctx, actor.organizationId, target);
+    const chatWith = storedTarget(resolved);
+    await ctx.db.patch("threads", chat._id, {
+      chatWith: chatWith ?? undefined,
+    });
+    await applyChatTarget(ctx, chat, chatWith);
     return null;
   },
 });

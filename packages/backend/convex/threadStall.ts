@@ -12,7 +12,12 @@ import {
 } from "./orchestratorWake";
 import { postEvent } from "./threadCore";
 import type { OrchestratorState } from "./threadModel";
-import { isChatThread, isParkedThread } from "./threadModel";
+import {
+  isChatThread,
+  isLeadAgent,
+  isParkedThread,
+  isSpecialistOf,
+} from "./threadModel";
 
 // Thread stall detector (cron, every 15 minutes). An open thread (To do, In
 // progress, In review) idle for IDLE_MS with nothing running, nothing pending
@@ -162,11 +167,7 @@ export const classify = async (
     .query("threadAgents")
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", thread._id))
     .take(MAX_AGENTS_READ);
-  const specialists = agents.filter(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId !== thread.leadOrchestratorId
-  );
+  const specialists = agents.filter((agent) => isSpecialistOf(agent, thread));
   // A `starting` session (queued or not) counts as running.
   const sessionRunning = sessions.some(
     (session) => session.state === "starting" || session.state === "running"
@@ -362,10 +363,7 @@ const leadPaused = async (
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", thread._id))
     .take(MAX_AGENTS_READ);
   return agents.some(
-    (agent) =>
-      agent.kind === "orchestrator" &&
-      agent.orchestratorId === thread.leadOrchestratorId &&
-      agent.status === "paused"
+    (agent) => isLeadAgent(agent, thread) && agent.status === "paused"
   );
 };
 

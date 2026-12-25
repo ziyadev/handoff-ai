@@ -46,6 +46,7 @@ import { teamReader } from "./teamAccess";
 import { activeOrchestrators, activeRoles } from "./teamModel";
 import { activeAutoApprove } from "./threadAutoApprove";
 import { findAgent, threadPermissionOf } from "./threadCore";
+import { isSpecialistOf } from "./threadModel";
 import {
   mcpWriteAutoApproved,
   permissionGate,
@@ -261,10 +262,7 @@ const actingOrchestrator = async (
 ): Promise<Doc<"orchestrators"> | null> => {
   if (agentKey) {
     const agent = await findAgent(ctx, thread._id, agentKey);
-    if (
-      agent?.kind === "orchestrator" &&
-      agent.orchestratorId !== thread.leadOrchestratorId
-    ) {
+    if (agent && isSpecialistOf(agent, thread)) {
       return await ctx.db.get("orchestrators", agent.orchestratorId);
     }
     return null;
