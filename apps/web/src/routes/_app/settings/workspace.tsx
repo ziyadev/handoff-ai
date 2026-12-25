@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { PageData } from "#/components/page-data.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
+import { webOnlySettingsPage } from "#/components/settings/settings-nav.tsx";
 import {
   SettingsForm,
   SettingsNote,
@@ -31,6 +32,7 @@ import { activeWorkspaceQuery, useActiveWorkspace } from "#/lib/workspace.ts";
 const PAGE_QUERIES = [activeWorkspaceQuery];
 
 export const Route = createFileRoute("/_app/settings/workspace")({
+  beforeLoad: () => webOnlySettingsPage(),
   head: () => ({ meta: seo({ title: "Workspace settings" }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   component: WorkspaceGeneralPageRoute,

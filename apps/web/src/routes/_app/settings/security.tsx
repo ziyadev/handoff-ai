@@ -5,6 +5,7 @@ import {
   RevokeOtherSessionsButton,
   SessionsList,
 } from "#/components/settings/account/sessions-list.tsx";
+import { webOnlySettingsPage } from "#/components/settings/settings-nav.tsx";
 import {
   SettingsPage,
   SettingsRow,
@@ -13,6 +14,7 @@ import {
 import { seo } from "#/lib/seo.ts";
 
 export const Route = createFileRoute("/_app/settings/security")({
+  beforeLoad: () => webOnlySettingsPage("/settings/profile"),
   head: () => ({ meta: seo({ title: "Security" }) }),
   component: SecurityPage,
 });

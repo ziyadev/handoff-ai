@@ -3,8 +3,11 @@ import { cn } from "cn";
 import type { FormEvent, ReactNode } from "react";
 import { useCallback } from "react";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
-// Building blocks for the settings pages (DESIGN.md 10.1 / 10.3).
+// Building blocks for the settings pages (DESIGN.md 10.1 / 10.3). The desktop
+// app draws them as a native Preferences window (DESIGN.md 10.5): each
+// section is a captioned, bordered group of rows instead of a ruled heading.
 
 interface SettingsPageProps {
   /** Optional row of buttons under the lead (e.g. "Invite member"). */
@@ -27,7 +30,9 @@ export const SettingsPage = ({
 }: SettingsPageProps) => (
   <div
     className={cn(
-      "animate-rise-in max-nav:px-4 max-nav:pt-5 max-nav:pb-24 px-10 pt-8 pb-20",
+      "max-nav:px-4 max-nav:pt-5 max-nav:pb-24 px-10 pt-8 pb-20",
+      // A Preferences window switches panes in place; the web page rises in.
+      IS_DESKTOP ? null : "animate-rise-in",
       wide ? "max-w-[1080px]" : "max-w-[780px]"
     )}
   >
@@ -50,7 +55,7 @@ interface SettingsSectionProps {
 }
 
 /** `.sblock`: an `h2` with a hairline under it, then rows or a form. */
-export const SettingsSection = ({
+const WebSection = ({
   title,
   description,
   tone = "default",
@@ -72,6 +77,34 @@ export const SettingsSection = ({
     {children}
   </section>
 );
+
+/** Desktop: a caption over a bordered group; its last row drops its rule. */
+const DesktopSection = ({
+  title,
+  description,
+  tone = "default",
+  className,
+  children,
+}: SettingsSectionProps) => (
+  <section className={cn("mt-7 first:mt-0", className)}>
+    <h2
+      className={cn(
+        "mb-1.5 px-1 text-base font-semibold",
+        tone === "danger" && "text-red"
+      )}
+    >
+      {title}
+    </h2>
+    {description ? (
+      <p className="text-fg-2 mb-2.5 px-1 text-sm">{description}</p>
+    ) : null}
+    <div className="bg-card rounded-xl border px-4 [&>*:last-child]:border-b-0">
+      {children}
+    </div>
+  </section>
+);
+
+export const SettingsSection = IS_DESKTOP ? DesktopSection : WebSection;
 
 interface SettingsRowProps {
   children?: ReactNode;
@@ -140,7 +173,11 @@ export const SettingsForm = ({
   );
   return (
     <form
-      className={cn("mt-4 flex max-w-[440px] flex-col gap-3.5", className)}
+      className={cn(
+        "mt-4 flex max-w-[440px] flex-col gap-3.5",
+        IS_DESKTOP && "mb-4",
+        className
+      )}
       onSubmit={handleSubmit}
     >
       {children}

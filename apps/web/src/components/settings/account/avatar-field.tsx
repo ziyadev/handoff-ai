@@ -13,6 +13,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { authClient } from "#/lib/auth-client.ts";
 import { authErrorMessage } from "#/lib/auth-errors.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 // Keep in sync with packages/backend/convex/profile.ts (shared limits).
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -198,7 +199,8 @@ export const AvatarField = ({ id, name, image }: AvatarFieldProps) => {
             </Button>
           ) : null}
         </div>
-        <GithubPhotoForm />
+        {/* The desktop app has no GitHub; a picture comes from a file. */}
+        {IS_DESKTOP ? null : <GithubPhotoForm />}
         <p className="text-fg-3 text-xs">PNG, JPEG, WebP or GIF, up to 2 MB.</p>
       </div>
       <input

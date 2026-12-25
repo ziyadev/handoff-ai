@@ -35,6 +35,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
@@ -350,7 +351,8 @@ export const usePaletteGroups = ({
             icon: Moon02Icon,
             run: () => setPreference("dark"),
           },
-          ...THEMES.map((theme) => ({
+          // The desktop app has one theme (lib/appearance.ts shownAppearance).
+          ...(IS_DESKTOP ? [] : THEMES).map((theme) => ({
             id: `theme-preset-${theme}`,
             label: `Change theme: ${THEME_PRESETS[theme].name}`,
             icon: PaintBoardIcon,

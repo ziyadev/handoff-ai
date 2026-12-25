@@ -7,6 +7,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { currentUserQuery } from "#/lib/auth-user.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { loadFont } from "#/lib/fonts.ts";
 import { createLocalStore, oneOf, useLocalStore } from "#/lib/local-store.ts";
 import {
@@ -125,6 +126,22 @@ export const appearanceStore = createLocalStore(
   validate
 );
 
+/**
+ * The desktop app has one look, Handoff's own theme in light or dark: theme
+ * presets, fonts, corners and accents stay stored (the web uses them) but
+ * never apply there.
+ */
+export const shownAppearance = (value: Appearance): Appearance =>
+  IS_DESKTOP
+    ? {
+        ...value,
+        theme: DEFAULT_THEME,
+        font: undefined,
+        radius: undefined,
+        accent: "theme",
+      }
+    : value;
+
 /** Font and radius after applying the theme's defaults. */
 export const resolveAppearance = (value: Appearance) => {
   const preset = THEME_PRESETS[value.theme] ?? THEME_PRESETS[DEFAULT_THEME];
@@ -160,7 +177,7 @@ const syncThemeColor = (
   value: Appearance,
   dark = document.documentElement.classList.contains("dark")
 ) => {
-  const { preset } = resolveAppearance(value);
+  const { preset } = resolveAppearance(shownAppearance(value));
   const color = dark ? preset.appBg.dark : preset.appBg.light;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta && color) {
@@ -168,7 +185,8 @@ const syncThemeColor = (
   }
 };
 
-const applyAppearance = (value: Appearance) => {
+const applyAppearance = (stored: Appearance) => {
+  const value = shownAppearance(stored);
   const root = document.documentElement;
   const { preset, font, radius } = resolveAppearance(value);
   root.dataset.theme = preset.id;
@@ -205,7 +223,7 @@ const initPresets = Object.fromEntries(
 // presets), plus the theme-color meta. Mirrors `applyAppearance`. A
 // non-default font is applied after hydration once its faces load (lib/fonts.ts),
 // so first paint uses Inter instead of invisible or fallback text.
-export const appearanceInitScript = `(function(){try{var P=${JSON.stringify(initPresets)};var a={};try{a=JSON.parse(localStorage.getItem("${APPEARANCE_STORAGE_KEY}")||"{}")||{};}catch(e){}var t=P[a.theme]?a.theme:"${DEFAULT_THEME}";var p=P[t];var m=null;try{m=localStorage.getItem("${THEME_STORAGE_KEY}");}catch(e){}var k=p.d===1||(m==="dark"||m==="light"?m==="dark":window.matchMedia("${SYSTEM_QUERY}").matches);var r=document.documentElement;r.classList.toggle("dark",k);var d=r.dataset;var f=a.font||p.f;d.theme=t;d.radius=a.radius||p.r;d.font=f==="system"||f==="geist"?f:"inter";d.accent=a.accent||"theme";d.density=a.density||"comfortable";d.sidebarDensity=a.sidebarDensity||"comfortable";d.motion=a.motion||"system";var c=document.querySelector('meta[name="theme-color"]');if(c){c.setAttribute("content",k?p.k:p.l);}}catch(e){}})();`;
+export const appearanceInitScript = `(function(){try{var P=${JSON.stringify(initPresets)};var a={};try{a=JSON.parse(localStorage.getItem("${APPEARANCE_STORAGE_KEY}")||"{}")||{};}catch(e){}${IS_DESKTOP ? "a.theme=a.font=a.radius=a.accent=undefined;" : ""}var t=P[a.theme]?a.theme:"${DEFAULT_THEME}";var p=P[t];var m=null;try{m=localStorage.getItem("${THEME_STORAGE_KEY}");}catch(e){}var k=p.d===1||(m==="dark"||m==="light"?m==="dark":window.matchMedia("${SYSTEM_QUERY}").matches);var r=document.documentElement;r.classList.toggle("dark",k);var d=r.dataset;var f=a.font||p.f;d.theme=t;d.radius=a.radius||p.r;d.font=f==="system"||f==="geist"?f:"inter";d.accent=a.accent||"theme";d.density=a.density||"comfortable";d.sidebarDensity=a.sidebarDensity||"comfortable";d.motion=a.motion||"system";var c=document.querySelector('meta[name="theme-color"]');if(c){c.setAttribute("content",k?p.k:p.l);}}catch(e){}})();`;
 
 const readOwner = () => {
   try {
@@ -415,7 +433,7 @@ export const useAppearance = () => {
     [setLocal, save]
   );
 
-  return { appearance, setAppearance };
+  return { appearance: shownAppearance(appearance), setAppearance };
 };
 
 /**
@@ -473,5 +491,9 @@ export const useAppearanceSettings = () => {
     [setAppearance]
   );
 
-  return { appearance, setAppearance, selectTheme };
+  return {
+    appearance: shownAppearance(appearance),
+    setAppearance,
+    selectTheme,
+  };
 };
