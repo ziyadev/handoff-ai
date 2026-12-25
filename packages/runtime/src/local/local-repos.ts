@@ -21,6 +21,9 @@
  *   pushed branch, shaped like GitHub's compare / contents answers (the
  *   orchestrator's read_diff and read_file on a local folder).
  *
+ * - `POST /local-repo/open` `{ path }`: shows the folder in the computer's
+ *   file manager (open-folder.ts).
+ *
  * All need the `SERVICE_SECRET` bearer like every other runtime route.
  * Expected refusals answer 200 `{ ok: false, code, message }`.
  */
@@ -38,6 +41,7 @@ import {
 import { isSafeBranch } from "../repo-prep-spec.ts";
 import { findFolders } from "./find-folders.ts";
 import { pickFolder } from "./folder-picker.ts";
+import { openFolder } from "./open-folder.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -798,6 +802,7 @@ const COMPARE_PATH = "/local-repo/compare";
 const FILE_PATH = "/local-repo/file";
 const PICK_PATH = "/local-repo/pick";
 const FIND_PATH = "/local-repo/find";
+const OPEN_PATH = "/local-repo/open";
 const ROUTES = new Set([
   FIND_PATH,
   INSPECT_PATH,
@@ -805,6 +810,7 @@ const ROUTES = new Set([
   COMPARE_PATH,
   FILE_PATH,
   PICK_PATH,
+  OPEN_PATH,
 ]);
 
 /**
@@ -844,6 +850,9 @@ export const handleLocalRepoRoute = async (
         )
       : [];
     return Response.json(await findFolders(record.query, { extraPaths }));
+  }
+  if (pathname === OPEN_PATH) {
+    return Response.json(await openFolder(record.path));
   }
   if (pathname === INSPECT_PATH) {
     return Response.json(

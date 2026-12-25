@@ -30,6 +30,7 @@ import {
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useStartGithubInstall } from "#/lib/repositories.ts";
 import type {
   SignalSourceId,
@@ -148,16 +149,21 @@ const PickKind = ({
         </DialogDescription>
       </DialogHeader>
       <ul className="grid gap-2 overflow-y-auto px-4 py-3.5 sm:grid-cols-2">
-        {sourceKinds.map((kind) => (
-          <KindTile
-            disabledReason={
-              kind === "github" && hasGithub ? "Already connected." : undefined
-            }
-            key={kind}
-            kind={kind}
-            onPick={onPick}
-          />
-        ))}
+        {/* The desktop app has no GitHub App to receive events through. */}
+        {sourceKinds
+          .filter((kind) => !(IS_DESKTOP && kind === "github"))
+          .map((kind) => (
+            <KindTile
+              disabledReason={
+                kind === "github" && hasGithub
+                  ? "Already connected."
+                  : undefined
+              }
+              key={kind}
+              kind={kind}
+              onPick={onPick}
+            />
+          ))}
       </ul>
     </>
   );
@@ -276,9 +282,18 @@ const LocalOnlyHint = () => (
   <Alert variant="warn">
     <Icon icon={Alert02Icon} />
     <AlertDescription className="text-fg-2 leading-[1.5]">
-      Vendors can&rsquo;t reach localhost, so auto-setup is off. Run{" "}
-      <code className="font-mono text-xs">bun run dev --tunnel</code> to get a
-      public URL, or set it up by hand to test with curl.
+      {IS_DESKTOP ? (
+        <>
+          Vendors can&rsquo;t reach this computer, so auto-setup is off. Send
+          events from scripts on this computer, or test with curl.
+        </>
+      ) : (
+        <>
+          Vendors can&rsquo;t reach localhost, so auto-setup is off. Run{" "}
+          <code className="font-mono text-xs">bun run dev --tunnel</code> to get
+          a public URL, or set it up by hand to test with curl.
+        </>
+      )}
     </AlertDescription>
   </Alert>
 );

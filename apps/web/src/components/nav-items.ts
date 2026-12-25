@@ -69,8 +69,8 @@ export const primaryNav: NavItem[] = [
   { label: "Home", icon: Home03Icon, to: "/dashboard", goKey: "d" },
   { label: "Inbox", icon: InboxIcon, to: "/inbox", goKey: "i" },
   {
-    // Desktop app: Home is the chat with the orchestrator; threads are tasks.
-    label: IS_DESKTOP ? "Tasks" : "Threads",
+    // Home is the chat with the orchestrator; threads are tasks.
+    label: "Tasks",
     icon: MessageMultiple01Icon,
     to: "/threads",
     goKey: "t",
@@ -189,7 +189,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/dashboard": "Home",
   "/inbox": "Inbox",
   "/my-threads": "My threads",
-  "/threads": IS_DESKTOP ? "Tasks" : "Threads",
+  "/threads": "Tasks",
   "/signals": "Signals",
   "/routines": "Routines",
   "/sessions": "Sessions",

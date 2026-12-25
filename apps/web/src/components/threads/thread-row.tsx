@@ -17,6 +17,7 @@ import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { repoLabel } from "#/lib/repo-label.ts";
 import { useNow } from "#/lib/signals.ts";
 import type { AgentParticipant } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadSource } from "#/lib/threads.ts";
@@ -141,7 +142,7 @@ export const ThreadListHeader = () => (
     className="text-fg-3 border-border flex h-8 items-center gap-3 border-b px-3.5 text-xs font-medium max-sm:hidden"
   >
     <span className="w-1.5" />
-    <span className="flex-1">Thread</span>
+    <span className="flex-1">Task</span>
     <span className="w-[76px]">Agents</span>
     <span className="max-wide:hidden w-[132px]">Repo</span>
     <span className="w-12 text-right">Cost</span>
@@ -204,7 +205,7 @@ export const ThreadRow = ({ thread }: { thread: ThreadListItem }) => {
           <AgentStack agents={thread.agents} />
         </span>
         <span className="text-fg-2 max-wide:hidden w-[132px] shrink-0 truncate text-xs">
-          {thread.repo}
+          {repoLabel(thread.repo)}
         </span>
         <span className="text-fg-2 w-12 shrink-0 text-right text-xs tabular-nums max-sm:hidden">
           {formatUsd(thread.cost)}
@@ -230,7 +231,7 @@ const SKELETON_ROWS = ["a", "b", "c", "d", "e"] as const;
 /** Rows of placeholders at the list's row height (DESIGN.md 5.18). */
 export const ThreadListSkeleton = () => (
   <div aria-busy="true" className="overflow-hidden rounded-xl border">
-    <span className="sr-only">Loading threads</span>
+    <span className="sr-only">Loading tasks</span>
     <ThreadListHeader />
     {SKELETON_ROWS.map((item) => (
       <div

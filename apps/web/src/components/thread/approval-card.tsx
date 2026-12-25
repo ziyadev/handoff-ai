@@ -40,7 +40,7 @@ const outcomeOf = (
         icon: RefreshIcon,
         text:
           approval.supersededReason === "bypass"
-            ? "No longer needed: this thread stopped asking"
+            ? "No longer needed: this task stopped asking"
             : "Replaced by a newer request below",
         tone: "text-fg-4",
       };

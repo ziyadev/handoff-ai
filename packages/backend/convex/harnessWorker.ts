@@ -872,6 +872,25 @@ export const findLocalFoldersRequest = async (input: {
   };
 };
 
+/** How long starting the file manager may take. */
+const OPEN_FOLDER_TIMEOUT_MS = 15_000;
+
+/** Shows a local folder in the computer's file manager. */
+export const openLocalFolderRequest = async (
+  path: string
+): Promise<{ ok: true } | { code: string; message: string; ok: false }> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/open",
+    { path },
+    OPEN_FOLDER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return localRefusal(json) ?? { ok: true };
+};
+
 /** Checks a folder on the computer (and optionally `git init`s it). */
 export const inspectLocalRepoRequest = async (input: {
   initGit: boolean;

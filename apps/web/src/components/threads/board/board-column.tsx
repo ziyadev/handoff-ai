@@ -84,7 +84,7 @@ const CollapsedColumn = ({
   setNodeRef: (node: HTMLElement | null) => void;
 }) => (
   <section
-    aria-label={`${def.label}, no threads`}
+    aria-label={`${def.label}, no tasks`}
     className={cn(
       COLUMN_FRAME,
       "relative flex w-11 shrink-0 flex-col items-center gap-2 py-2.5 transition-colors",
@@ -157,7 +157,7 @@ export const BoardColumn = ({
           />
         ))
       ) : (
-        <li className="sr-only">No threads</li>
+        <li className="sr-only">No tasks</li>
       );
   } else {
     body = SKELETON_CARDS.map((item) => (
@@ -186,12 +186,12 @@ export const BoardColumn = ({
           <span className="text-fg-3 font-medium tabular-nums">
             <span className="sr-only">, </span>
             {count}
-            <span className="sr-only"> threads</span>
+            <span className="sr-only"> tasks</span>
           </span>
         )}
         {onAdd ? (
           <Button
-            aria-label={`New thread in ${def.label}`}
+            aria-label={`New task in ${def.label}`}
             className="ml-auto opacity-55 group-hover:opacity-100 focus-visible:opacity-100"
             onClick={add}
             size="icon-xs"
@@ -222,7 +222,7 @@ export const BoardColumn = ({
           type="button"
         >
           <Icon className="size-3.5" icon={Add01Icon} />
-          New thread
+          New task
         </button>
       ) : null}
       {hasMore && limit >= COLUMN_MAX ? (

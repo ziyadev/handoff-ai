@@ -47,7 +47,7 @@ const toneOf = (budget: ThreadDetail["budget"]): Tone => {
 /** What the tooltip says about the cap under the breakdown. */
 const capNote = (budget: ThreadDetail["budget"], tone: Tone) => {
   if (budget.limit <= 0) {
-    return "No budget cap on this thread.";
+    return "No budget cap on this task.";
   }
   if (tone === "danger") {
     return "Over budget: the orchestrator stops until someone raises the budget or takes over.";
@@ -129,7 +129,7 @@ export const ThreadCost = ({ budget, participants }: ThreadCostProps) => {
   const tone = toneOf(budget);
   const rows = costRows(participants, used);
   return (
-    <section aria-label="Thread cost">
+    <section aria-label="Task cost">
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <h3 className="font-medium">Cost</h3>
         <span className={cn("text-xs tabular-nums", TEXT_TONE[tone])}>

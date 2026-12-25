@@ -237,7 +237,7 @@ const TIMELINE_SKELETON = ["a", "b", "c"] as const;
 /** Header + timeline placeholders while the thread loads (DESIGN.md 5.18). */
 export const ThreadPageSkeleton = () => (
   <div aria-busy="true" className="flex h-full min-h-0 flex-col">
-    <span className="sr-only">Loading thread</span>
+    <span className="sr-only">Loading task</span>
     <div className="max-nav:px-4 flex flex-col gap-2.5 border-b px-6 pt-5 pb-3.5">
       <Skeleton className="rounded-pill h-3 w-14" />
       <Skeleton className="rounded-pill h-6 w-[min(420px,80%)]" />
@@ -801,7 +801,7 @@ export const ThreadPage = ({
           </div>
         </div>
         <aside
-          aria-label="In this thread"
+          aria-label="In this task"
           className={cn(
             "bg-background wide:flex relative hidden w-(--panel-w) shrink-0 flex-col border-l outline-none",
             panel.animate &&
@@ -854,7 +854,7 @@ const ThreadFailed = () => (
   <EmptyState
     description="Something went wrong on our side. It opens by itself once it loads."
     icon={Alert02Icon}
-    title="Couldn't load this thread"
+    title="Couldn't load this task"
     tone="error"
   >
     <Button onClick={reloadPage} size="sm" variant="secondary">

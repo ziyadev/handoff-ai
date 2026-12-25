@@ -28,6 +28,7 @@ import {
 import {
   attemptErrorOf,
   inspectLocalRepoRequest,
+  openLocalFolderRequest,
   pickLocalFolderRequest,
   workerConfigured,
 } from "./harnessWorker";
@@ -601,6 +602,68 @@ export const pickLocalFolder = action({
         code: "unavailable",
         message: `${attemptErrorOf(error).message} Type the folder's path instead.`,
       };
+    }
+  },
+});
+
+/** The folder on this computer behind a local repository, for the viewer. */
+export const localFolderPath = internalQuery({
+  args: { fullName: v.string() },
+  returns: v.union(v.null(), v.string()),
+  handler: async (ctx, args) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return null;
+    }
+    const rows = await workspaceRepositories(
+      ctx,
+      current.access.organization.id
+    );
+    const row = rows.find(
+      (item) =>
+        isLocalRepository(item) &&
+        item.fullName.toLowerCase() === args.fullName.toLowerCase()
+    );
+    return row?.localPath ?? null;
+  },
+});
+
+/**
+ * "Open folder" (desktop app only): shows a local repository's folder in the
+ * computer's file manager. Any member may; it only opens a window.
+ */
+export const openLocalFolder = action({
+  args: { fullName: v.string() },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), message: v.string() })
+  ),
+  handler: async (ctx, args) => {
+    if (env.HANDOFF_DESKTOP !== "1") {
+      throw new ConvexError(
+        "Local folders are only available in the desktop app."
+      );
+    }
+    const path: string | null = await ctx.runQuery(
+      internal.repositories.localFolderPath,
+      { fullName: args.fullName }
+    );
+    if (!path) {
+      return { ok: false as const, message: "That folder isn't in Handoff." };
+    }
+    if (!workerConfigured()) {
+      return {
+        ok: false as const,
+        message: "The local runtime isn't running yet. Try again in a moment.",
+      };
+    }
+    try {
+      const result = await openLocalFolderRequest(path);
+      return result.ok
+        ? { ok: true as const }
+        : { ok: false as const, message: result.message };
+    } catch (error) {
+      return { ok: false as const, message: attemptErrorOf(error).message };
     }
   },
 });

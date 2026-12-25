@@ -21,6 +21,7 @@ import {
 import { AgentStack, SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { colorFor } from "#/lib/person-color.ts";
+import { REPO_NOUN } from "#/lib/repo-label.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import {
   formatAgoAt,
@@ -58,7 +59,7 @@ const statusTextClass: Record<ThreadListStatus, string> = {
 /** Header cells, in grid order, with the same hide classes as the rows. */
 export const ThreadTableHeader = () => (
   <div aria-hidden="true" className={HEADER_ROW_CLASS}>
-    <span className={cn(HEADER_CELL_CLASS, "max-nav:pl-4 pl-6")}>Thread</span>
+    <span className={cn(HEADER_CELL_CLASS, "max-nav:pl-4 pl-6")}>Task</span>
     <span className={cn(HEADER_CELL_CLASS, COLUMN_HIDE.status)}>Status</span>
     <span className={cn(HEADER_CELL_CLASS, COLUMN_HIDE.priority)}>
       Priority
@@ -75,7 +76,7 @@ export const ThreadTableHeader = () => (
       <Icon className="text-fg-3 size-3.5 @4xl:hidden" icon={UserIcon} />
       <span className="hidden @4xl:inline">Assignee</span>
     </span>
-    <span className={cn(HEADER_CELL_CLASS, COLUMN_HIDE.repo)}>Repo</span>
+    <span className={cn(HEADER_CELL_CLASS, COLUMN_HIDE.repo)}>{REPO_NOUN}</span>
     <span className={cn(HEADER_CELL_CLASS, COLUMN_HIDE.cost, "justify-end")}>
       Cost
     </span>

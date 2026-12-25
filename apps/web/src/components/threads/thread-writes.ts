@@ -125,7 +125,7 @@ export const useSetThreadStatus = () => {
         return true;
       } catch (error) {
         toast.error(
-          threadErrorMessage(error, "Couldn't move the thread. Try again.")
+          threadErrorMessage(error, "Couldn't move the task. Try again.")
         );
         return false;
       }

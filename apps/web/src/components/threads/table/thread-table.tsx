@@ -82,13 +82,13 @@ const GroupSection = ({
             <span className="text-fg-3 font-medium tabular-nums">
               <span className="sr-only">, </span>
               {group.threads.length}
-              <span className="sr-only"> threads</span>
+              <span className="sr-only"> tasks</span>
             </span>
           </button>
         </h2>
         {canAdd ? (
           <Button
-            aria-label={`New thread in ${group.title}`}
+            aria-label={`New task in ${group.title}`}
             className="max-nav:right-2 absolute top-1/2 right-4 -translate-y-1/2 opacity-60 group-hover/grp:opacity-100 focus-visible:opacity-100"
             onClick={add}
             size="icon-xs"

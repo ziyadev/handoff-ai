@@ -214,7 +214,7 @@ export const BoardView = ({
       sensors={sensors}
     >
       <section
-        aria-label="Thread board"
+        aria-label="Task board"
         className="max-nav:-mx-4 max-nav:px-4 relative -mx-6 flex items-stretch gap-3 overflow-x-auto border-t px-6 pt-3.5 pb-6"
         ref={fill.ref}
         style={{ height: fill.height }}

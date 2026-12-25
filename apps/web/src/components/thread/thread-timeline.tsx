@@ -811,7 +811,7 @@ export const ThreadTimeline = ({
   return (
     <ThreadAttachmentsProvider threadId={threadId}>
       {opened ? older : null}
-      <ol aria-label="Thread activity">
+      <ol aria-label="Task activity">
         {entries.slice(start, entries.length - hidden)}
       </ol>
     </ThreadAttachmentsProvider>

@@ -173,7 +173,7 @@ export const usePaletteGroups = ({
     () => [
       {
         id: "threads",
-        heading: searching ? "Threads" : "Recent threads",
+        heading: searching ? "Tasks" : "Recent tasks",
         items: threads.map((thread) => ({
           id: `${THREAD_ITEM_PREFIX}${thread.key}`,
           label: thread.title,

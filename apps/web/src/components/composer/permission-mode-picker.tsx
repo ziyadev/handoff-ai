@@ -1,7 +1,7 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import {
-  PERMISSION_MODE_INFO,
   PERMISSION_MODES,
+  PERMISSION_MODE_INFO as SHARED_MODE_INFO,
 } from "@handoff/backend/convex/threadPermissions";
 import {
   ArrowDown01Icon,
@@ -28,7 +28,27 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useCan } from "#/lib/workspace.ts";
+
+/**
+ * The shared mode wording; the desktop app has no pull requests or checks:
+ * agents hand back a branch that gets merged into the folder.
+ */
+const PERMISSION_MODE_INFO: typeof SHARED_MODE_INFO = IS_DESKTOP
+  ? {
+      ...SHARED_MODE_INFO,
+      acceptEdits: {
+        ...SHARED_MODE_INFO.acceptEdits,
+        description:
+          "Edits code on its own. Asks before merging into the folder and other tools.",
+      },
+      bypassPermissions: {
+        ...SHARED_MODE_INFO.bypassPermissions,
+        description: "Does everything on its own, merging into the folder too.",
+      },
+    }
+  : SHARED_MODE_INFO;
 
 // Composer permission-mode picker (DESIGN.md 12 Composer): how much agents may
 // do without asking, in plain words (PERMISSION_MODE_INFO). The value is

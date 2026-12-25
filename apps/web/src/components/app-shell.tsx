@@ -121,8 +121,8 @@ const isAppPath = (pathname: string): pathname is AppPath =>
 
 // DESIGN.md 8.6: crumbs start on the gutter; below 640px only the page shows.
 // Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1); thread pages
-// get a "Threads" crumb and the thread key; a session workspace gets
-// "Threads / HND-88 / Fixer", the thread crumb linking back to the thread.
+// get a "Tasks" crumb and the thread key; a session workspace gets
+// "Tasks / HND-88 / Fixer", the thread crumb linking back to the thread.
 const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
 const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
 // An orchestrator page gets "Orchestrators / Security" (the list lives in Settings).

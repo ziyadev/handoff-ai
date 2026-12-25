@@ -127,7 +127,7 @@ export const ThreadRefCards = ({ text }: { text: string }) => {
   const more = refs.length - shown.length;
   return (
     <ul
-      aria-label="Referenced threads"
+      aria-label="Referenced tasks"
       className="mt-1.5 flex max-w-[420px] flex-col gap-1"
     >
       {shown.map((ref) => {
