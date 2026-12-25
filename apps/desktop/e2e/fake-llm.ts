@@ -150,7 +150,11 @@ const lastAsk = (messages: ChatMessage[]): string => {
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
-  if (lastAsk(request.messages).includes(CHAT_LIST_ASK) && turn.length === 0) {
+  const ask = lastAsk(request.messages);
+  // The turn's input can carry earlier chat messages too: the folder ask wins.
+  const listAsked =
+    ask.includes(CHAT_LIST_ASK) && !ask.includes(CHAT_TASK_ASK);
+  if (listAsked && turn.length === 0) {
     return { slow: true, text: CHAT_LIST_REPLY };
   }
   if (!asked.includes(CHAT_TASK_ASK)) {
