@@ -3,8 +3,13 @@
  * app through tauri-driver (WebDriver over WebKitWebDriver) with a fresh
  * HOME / data dir, and checks what only a real window can show:
  *
- * - the loading page can call its host commands (capabilities/default.json),
- * - the window leaves the loading page for the web app on 127.0.0.1:14000,
+ * - the launch opens the small splash first (src-tauri/src/startup.rs), and
+ *   the splash can call its host commands (capabilities/default.json),
+ * - a fresh computer then gets the onboarding window on `/onboarding`
+ *   (capabilities/onboarding.json), smaller than the main window, and the
+ *   splash is gone; going through its steps saves it, and
+ *   `finish_onboarding` replaces it with the main window, on Home,
+ * - the main window is on the web app on 127.0.0.1:14000,
  * - the web app can call the update commands (capabilities/app-updates.json),
  *   the webview zoom and the title-bar maximize (desktop-window.json), and is
  *   refused the loading page's host commands,
@@ -16,7 +21,7 @@
  *   instead of quitting,
  * - the shell logged no IPC permission or window-state errors.
  *
- * A wrong capability leaves every user on the loading page, so this runs in
+ * A wrong capability leaves every user on the splash, so this runs in
  * CI (.github/workflows/desktop-e2e.yml). Needs a display (xvfb-run),
  * `tauri-driver`, `WebKitWebDriver` (apt: webkit2gtk-driver), `xdotool` (the
  * global shortcut is a real key press) and `import` (ImageMagick, optional:
@@ -24,8 +29,12 @@
  * built with `bun run build:resources` and `bunx tauri build --debug
  * --no-bundle` in apps/desktop.
  *
- * Run: xvfb-run -a bun apps/desktop/e2e/window-smoke.ts
- * Env: E2E_APP (the app binary), E2E_OUT (logs), TAURI_DRIVER (its path).
+ * Run: xvfb-run -a -s "-screen 0 1600x1000x24" bun apps/desktop/e2e/window-smoke.ts
+ * Env: E2E_APP (the app binary), E2E_OUT (logs and a screenshot of each
+ * window), TAURI_DRIVER (its path).
+ *
+ * The fresh data dir is a fresh install: the host's real `onboarding:status`
+ * check (apps/desktop/host/src/onboarding.ts) decides the onboarding window.
  */
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -49,6 +58,11 @@ const TAURI_DRIVER =
 const DRIVER_PORT = 4444;
 const DRIVER = `http://127.0.0.1:${DRIVER_PORT}`;
 const APP_ORIGIN = "http://127.0.0.1:14000";
+const ONBOARDING_PATH = "/onboarding";
+/** The splash and onboarding windows (src-tauri/src/startup.rs), in px at scale 1. */
+const SPLASH_MAX = { width: 340, height: 400 };
+const ONBOARDING_SIZE = { width: 440, height: 600 };
+const SIZE_TOLERANCE = 24;
 /** First start: the Convex backend starts and the functions are pushed. */
 const APP_TIMEOUT_MS = 240_000;
 const DRIVER_TIMEOUT_MS = 30_000;
@@ -242,7 +256,7 @@ const pressShortcut = () => {
   x11("xdotool", ["key", "alt+space"]);
 };
 
-/** The loading page shows a host error: stop waiting and say why. */
+/** The splash shows a host error: stop waiting and say why. */
 const failOnHostError = async () => {
   const state = await run(
     "return await window.__TAURI__?.core.invoke('host_state');"
@@ -251,6 +265,180 @@ const failOnHostError = async () => {
   if (error) {
     throw new FatalError(`the host failed: ${error}`);
   }
+};
+
+interface Rect {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}
+
+const windowRect = async () =>
+  (await webdriver("GET", `/session/${session}/window/rect`)) as Rect;
+
+const handles = async () =>
+  (await webdriver("GET", `/session/${session}/window/handles`)) as string[];
+
+const switchTo = (handle: string) =>
+  webdriver("POST", `/session/${session}/window`, { handle });
+
+/** A screenshot of the current window's page, for people to look at. */
+const screenshot = async (name: string) => {
+  const shot = (await webdriver(
+    "GET",
+    `/session/${session}/screenshot`
+  )) as string;
+  writeFileSync(join(OUT, `${name}.png`), Buffer.from(shot, "base64"));
+};
+
+/** The first window (other than `except`) whose URL passes `test`. */
+const findWindow = async (
+  test: (url: string) => boolean,
+  except: string[] = []
+): Promise<string | undefined> => {
+  for (const handle of await handles()) {
+    if (except.includes(handle)) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one window at a time, the driver has one current window
+    await switchTo(handle);
+    if (test(await currentUrl())) {
+      return handle;
+    }
+  }
+};
+
+const near = (value: number, expected: number) =>
+  Math.abs(value - expected) <= SIZE_TOLERANCE;
+
+/** The splash: small, on the local page, with its host commands. */
+const checkSplash = async (): Promise<string> => {
+  const splash = String(await webdriver("GET", `/session/${session}/window`));
+  const url = await currentUrl();
+  if (url.startsWith(APP_ORIGIN)) {
+    fail(`the first window is the web app (${url}), not the splash`);
+  }
+  const rect = await windowRect();
+  if (rect.width > SPLASH_MAX.width || rect.height > SPLASH_MAX.height) {
+    fail(`the splash is ${rect.width}x${rect.height}, not a small window`);
+  }
+  const state = await run(
+    "return await window.__TAURI__.core.invoke('host_state');"
+  );
+  if (!state.ok) {
+    fail(`splash: host_state refused: ${state.error}`);
+  }
+  await screenshot("1-splash");
+  const { status } = state.value as { status?: string | null };
+  step(`splash ${url}, ${rect.width}x${rect.height}: ${status ?? "starting"}`);
+  return splash;
+};
+
+/**
+ * Goes through the onboarding page like a person: Welcome, a name, Skip the
+ * agent (saves it: `onboarding.complete`), then waits for the last step.
+ */
+const completeOnboarding = async () => {
+  const result = await run(`
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    const until = async (what, probe) => {
+      for (let tries = 0; tries < 150; tries += 1) {
+        const value = probe();
+        if (value) return value;
+        await sleep(200);
+      }
+      throw new Error("timed out waiting for " + what);
+    };
+    const form = () => document.querySelector("[data-onboarding] form");
+    const byText = (text) =>
+      [...document.querySelectorAll("[data-onboarding] button, [data-onboarding] h1")]
+        .find((node) => node.textContent.trim().startsWith(text));
+    (await until("the welcome step", form)).requestSubmit();
+    const name = await until("the name field", () =>
+      document.querySelector('[data-onboarding] input[autocomplete="name"]'));
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setValue.call(name, "Smoke Test");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(300);
+    form().requestSubmit();
+    (await until("the agent step", () => byText("Skip"))).click();
+    await until("the last step", () => byText("You're all set"));
+    return true;
+  `);
+  if (!result.ok) {
+    fail(`onboarding didn't complete: ${result.error}`);
+  }
+};
+
+/** The onboarding window on a fresh computer; finishing it opens the main window. */
+const runOnboarding = async (splash: string): Promise<void> => {
+  const onboarding = await waitFor(
+    "the onboarding window",
+    APP_TIMEOUT_MS,
+    async () => {
+      const found = await findWindow((url) =>
+        url.startsWith(`${APP_ORIGIN}${ONBOARDING_PATH}`)
+      );
+      if (found) {
+        return found;
+      }
+      const all = await handles();
+      if (all.includes(splash)) {
+        await switchTo(splash);
+        await failOnHostError();
+      }
+    }
+  );
+  const rect = await windowRect();
+  if (
+    !(
+      near(rect.width, ONBOARDING_SIZE.width) &&
+      near(rect.height, ONBOARDING_SIZE.height)
+    )
+  ) {
+    fail(`the onboarding window is ${rect.width}x${rect.height}`);
+  }
+  step(
+    `onboarding window on ${await currentUrl()}, ${rect.width}x${rect.height}`
+  );
+
+  const ready = await invoke("onboarding_window_ready");
+  if (!ready.ok) {
+    fail(`onboarding_window_ready refused: ${ready.error}`);
+  }
+  const hostState = await invoke("host_state");
+  if (hostState.ok) {
+    fail("the onboarding window may call host_state: capabilities leak");
+  }
+  const updates = await invoke("update_status");
+  if (updates.ok) {
+    fail("the onboarding window may call update_status: capabilities leak");
+  }
+  step("onboarding window: its commands allowed, the others refused");
+  await waitFor("the splash to close", 15_000, async () =>
+    (await handles()).includes(splash) ? undefined : true
+  );
+  step("the splash closed");
+  await sleep(1500);
+  await screenshot("2-onboarding");
+  await completeOnboarding();
+  step("onboarding completed through its steps (name, agent)");
+  await screenshot("3-onboarding-done");
+
+  // The command closes the window it was called from, so its answer can be
+  // lost with it; a refusal comes back right away, before anything closes.
+  const finished = await invoke("finish_onboarding").catch(() => ({
+    ok: true,
+    error: undefined,
+  }));
+  if (!finished.ok) {
+    fail(`finish_onboarding refused: ${finished.error}`);
+  }
+  await waitFor("the onboarding window to close", 15_000, async () =>
+    (await handles()).includes(onboarding) ? undefined : true
+  );
+  step("finish_onboarding: the onboarding window closed");
 };
 
 /**
@@ -273,11 +461,8 @@ const checkQuickPrompt = async (mainHandle: string) => {
     "the quick prompt window",
     QUICK_TIMEOUT_MS,
     async () => {
-      const handles = (await webdriver(
-        "GET",
-        `/session/${session}/window/handles`
-      )) as string[];
-      return handles.find((handle) => handle !== mainHandle);
+      const open = await handles();
+      return open.find((handle) => handle !== mainHandle);
     }
   );
   await webdriver("POST", `/session/${session}/window`, {
@@ -312,6 +497,17 @@ const checkQuickPrompt = async (mainHandle: string) => {
     x11("import", ["-window", "root", join(OUT, "quick-prompt.png")]);
     step(`screenshot: ${join(OUT, "quick-prompt.png")}`);
   }
+  // xvfb has no window manager: the app's focus request on the window it
+  // just mapped is a no-op there, and the keyboard stays on the main window
+  // the onboarding focused. Give the prompt the focus a desktop gives it.
+  x11("xdotool", [
+    "search",
+    "--onlyvisible",
+    "--name",
+    QUICK_TITLE,
+    "windowfocus",
+    "--sync",
+  ]);
   x11("xdotool", ["key", "Escape"]);
   await waitFor("Esc to hide the quick prompt", 10_000, () =>
     Promise.resolve(quickVisible() ? undefined : true)
@@ -334,34 +530,26 @@ const main = async () => {
   session = created.sessionId;
   step("window open");
 
-  // The loading page (tauri://localhost) and its host commands.
-  const first = await currentUrl();
-  if (first.startsWith(APP_ORIGIN)) {
-    step("already on the web app, loading page not seen");
-  } else {
-    const state = await run(
-      "return await window.__TAURI__.core.invoke('host_state');"
-    );
-    if (!state.ok) {
-      fail(`loading page: host_state refused: ${state.error}`);
-    }
-    step(`loading page ${first}: host_state ${JSON.stringify(state.value)}`);
-  }
+  const splash = await checkSplash();
+  await runOnboarding(splash);
 
-  const appUrl = await waitFor("the web app", APP_TIMEOUT_MS, async () => {
-    const url = await currentUrl();
-    if (url.startsWith(APP_ORIGIN)) {
-      return url;
-    }
-    await failOnHostError();
-  });
-  step(`web app: ${appUrl}`);
-
-  // The quick prompt from a cold start: asked for as soon as the web app is
-  // up, before or while the main window signs in.
-  const mainHandle = String(
-    await webdriver("GET", `/session/${session}/window`)
+  const mainHandle = await waitFor("the main window", 60_000, async () =>
+    findWindow(
+      (url) =>
+        url.startsWith(APP_ORIGIN) &&
+        !url.startsWith(`${APP_ORIGIN}/quick`) &&
+        !url.startsWith(`${APP_ORIGIN}/api/`)
+    )
   );
+  // Onboarding is done: the main window lands Home, not back on /onboarding.
+  const appUrl = await waitFor("the main window on Home", 60_000, async () => {
+    const url = await currentUrl();
+    return url.startsWith(`${APP_ORIGIN}/dashboard`) ? url : undefined;
+  });
+  const mainRect = await windowRect();
+  step(`main window: ${appUrl}, ${mainRect.width}x${mainRect.height}`);
+
+  // The quick prompt, once the main window has signed in after onboarding.
   await checkQuickPrompt(mainHandle);
   await webdriver("POST", `/session/${session}/window`, { handle: mainHandle });
 
@@ -389,7 +577,10 @@ const main = async () => {
     `update_status: ${reply?.currentVersion}, ${reply?.status?.state ?? "?"}`
   );
 
-  // The loading page's commands stay off limits to the web app.
+  await sleep(1500);
+  await screenshot("3-main");
+
+  // The splash's commands stay off limits to the web app.
   const refused = await invoke("host_state");
   if (refused.ok) {
     fail("the web app may call host_state: capabilities/default.json leaks");
@@ -431,10 +622,7 @@ const main = async () => {
     fail(`plugin:window|close refused: ${closed.error}`);
   }
   await sleep(1000);
-  const left = (await webdriver(
-    "GET",
-    `/session/${session}/window/handles`
-  )) as string[];
+  const left = await handles();
   if (!left.includes(mainHandle)) {
     fail("closing the window quit the app instead of hiding it to the tray");
   }

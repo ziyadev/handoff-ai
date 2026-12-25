@@ -1,7 +1,6 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { PlusSignIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type { RefObject } from "react";
@@ -18,28 +17,46 @@ import { toast } from "sonner";
 import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
-import { ChatHero, ChatStarters } from "#/components/chat/chat-hero.tsx";
+import { ChatHeader } from "#/components/chat/chat-header.tsx";
+import { ChatHero } from "#/components/chat/chat-hero.tsx";
+import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
+import type { ChatSettings } from "#/components/chat/chat-input.tsx";
 import { ChatInput } from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
-import { ChatTasks } from "#/components/chat/chat-tasks.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
-import { Icon } from "#/components/ui/icon.tsx";
+import type { ChatSuggestion } from "#/lib/chat-home.ts";
+import { folderTail } from "#/lib/chat-home.ts";
 import {
   chatPhaseReducer,
   initialChatPhase,
   isDocked,
 } from "#/lib/chat-phase.ts";
-import { chatLabel } from "#/lib/chats.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
+import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
+import { sentMessage } from "#/lib/timeline-rows.ts";
 
 type FollowUp = (text: string) => Promise<boolean>;
 /** Until the conversation has mounted, nothing can be sent. */
 const notReady: FollowUp = () => Promise.resolve(false);
 
 const COLUMN = "mx-auto w-full max-w-[800px] px-6 max-nav:px-4";
+const NO_TASKS: readonly never[] = [];
+
+/** The folder a chat looks at, by name. */
+const useFolderName = (id: string | undefined): string | undefined => {
+  const { data: overview } = useQuery(repositoriesOverviewQuery);
+  if (!id) {
+    return;
+  }
+  const repo = overview?.repositories.find((item) => item._id === id);
+  if (!repo) {
+    return;
+  }
+  return repo.localPath ? folderTail(repo.localPath) : repo.name;
+};
 
 /** Focuses the composer when the screen opens empty (Home, "New chat"). */
 const useFocusOnOpen = (
@@ -75,6 +92,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const [sending, setSending] = useState(false);
   const [firstText, setFirstText] = useState<string>();
   const [repositoryId, setRepositoryId] = useState<Id<"repositories">>();
+  const [settings, setSettings] = useState<ChatSettings>({});
   const attachments = useAttachments();
   const attachmentIds = useRef(attachments.attachmentIds);
   attachmentIds.current = attachments.attachmentIds;
@@ -111,7 +129,8 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   const dockRef = useRef<HTMLDivElement>(null);
   const greetingRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLSpanElement>(null);
-  const landingRef = useRef<HTMLSpanElement>(null);
+  const startersRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const followUpRef = useRef<FollowUp>(notReady);
   useFocusOnOpen(textareaRef, initialChatId === undefined);
@@ -121,7 +140,11 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
     const reducedMotion = prefersReducedMotion();
     let snapshot: FlightSnapshot | undefined;
     if (dock && !reducedMotion) {
-      snapshot = snapshotFlight(dock, greetingRef.current, markRef.current);
+      snapshot = snapshotFlight(dock, [
+        markRef.current,
+        greetingRef.current,
+        startersRef.current,
+      ]);
     }
     flushSync(() => {
       setFirstText(body);
@@ -129,7 +152,7 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
       dispatch({ type: "send", reducedMotion });
     });
     if (dock && snapshot) {
-      playFlight(snapshot, dock, landingRef.current)
+      playFlight(snapshot, dock, [contentRef.current])
         .then(() => dispatch({ type: "docked" }))
         .catch(() => dispatch({ type: "docked" }));
     }
@@ -138,6 +161,10 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
       const created = await create({
         text: body,
         ...(repositoryId ? { repositoryId } : {}),
+        ...(settings.permissionMode
+          ? { permissionMode: settings.permissionMode }
+          : {}),
+        ...(settings.modelId ? { modelId: settings.modelId } : {}),
         ...(attachmentIds.current.length > 0
           ? { attachmentIds: attachmentIds.current }
           : {}),
@@ -174,19 +201,41 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
     startChat(body).catch(() => undefined);
   };
 
+  const { activities, viewerId } = state;
+  const recallMessage = useCallback(
+    (back: number) => sentMessage(activities, viewerId, back),
+    [activities, viewerId]
+  );
   const pickRepository = useCallback((id: string) => {
     setRepositoryId(id ? (id as Id<"repositories">) : undefined);
   }, []);
-  const pickStarter = useCallback((starter: string) => {
-    setText(starter);
+  const focusAtEnd = useCallback(() => {
     const field = textareaRef.current;
     if (field) {
       field.focus();
       requestAnimationFrame(() =>
-        field.setSelectionRange(starter.length, starter.length)
+        field.setSelectionRange(field.value.length, field.value.length)
       );
     }
   }, []);
+  const pickStarter = useCallback(
+    (suggestion: ChatSuggestion) => {
+      setText(suggestion.text);
+      if (suggestion.repositoryId) {
+        setRepositoryId(suggestion.repositoryId as Id<"repositories">);
+      }
+      focusAtEnd();
+    },
+    [focusAtEnd]
+  );
+  const askFolder = useCallback(
+    (id: string) => {
+      setRepositoryId(id as Id<"repositories">);
+      focusAtEnd();
+    },
+    [focusAtEnd]
+  );
+  const folder = useFolderName(chat?.repositoryId);
 
   const docked = isDocked(phase);
   const missing =
@@ -198,24 +247,36 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden max-sm:pb-12">
-      {docked ? (
-        <ChatTopBar title={chat ? chatLabel(chat.title) : undefined} />
-      ) : null}
+    <div
+      className={cn(
+        "relative flex h-full min-h-0 flex-col max-sm:pb-12",
+        // The empty screen scrolls as one page in a small window.
+        docked ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"
+      )}
+    >
       <div
         className={cn(
-          "relative flex min-h-0 flex-col",
-          docked ? "flex-1" : "flex-[1_1_0] justify-end"
+          "relative flex flex-col",
+          docked ? "min-h-0 flex-1" : "shrink-0 grow basis-0 justify-end"
         )}
+        ref={contentRef}
       >
         {docked ? (
           <ChatConversation
             column={COLUMN}
             firstText={firstText}
             followUp={followUpRef}
-            landingRef={landingRef}
+            header={
+              <ChatHeader
+                chatId={chatId}
+                folder={folder}
+                tasks={chat?.tasks ?? NO_TASKS}
+                title={chat?.title ?? firstText}
+              />
+            }
             missing={missing}
             state={state}
+            tasks={chat?.tasks ?? NO_TASKS}
           />
         ) : (
           <ChatHero
@@ -230,16 +291,19 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
         className={cn(COLUMN, "shrink-0", docked ? "pb-4" : "pt-1")}
         ref={dockRef}
       >
-        {docked ? <ChatTasks tasks={chat?.tasks ?? []} /> : null}
         <ChatInput
           attachments={attachments}
+          chatId={chatId}
           docked={docked}
           onChange={setText}
           onRepositoryChange={chatId ? undefined : pickRepository}
+          onSettingsChange={setSettings}
           onSubmit={submit}
           placeholder={placeholder}
+          recallMessage={recallMessage}
           repositoryId={repositoryId}
           sending={sending}
+          settings={settings}
           text={text}
           textareaRef={textareaRef}
         />
@@ -250,31 +314,17 @@ const ChatSurface = ({ initialChatId, onCreated }: ChatSurfaceProps) => {
         ) : null}
       </div>
       {docked ? null : (
-        <div className="flex-[1.35_1_0]">
-          <ChatStarters className={COLUMN} onPick={pickStarter} />
+        <div className="shrink-0 grow-[1.7] basis-0" ref={startersRef}>
+          <ChatHomeBoard
+            className={COLUMN}
+            onAskFolder={askFolder}
+            onPick={pickStarter}
+          />
         </div>
       )}
     </div>
   );
 };
-
-const NEW_CHAT_HINT = "New chat";
-
-/** The conversation's title and "New chat", over the messages. */
-const ChatTopBar = ({ title }: { title: string | undefined }) => (
-  <header className="border-divider flex h-11 shrink-0 items-center gap-2 border-b px-4">
-    <h1 className="text-fg-2 min-w-0 flex-1 truncate text-sm font-medium">
-      {title ?? ""}
-    </h1>
-    <Link
-      className="text-fg-2 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring flex h-7.5 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2"
-      to="/dashboard"
-    >
-      <Icon className="size-4" icon={PlusSignIcon} />
-      {NEW_CHAT_HINT}
-    </Link>
-  </header>
-);
 
 /**
  * Home: one chat with Handoff. `chatId` from the URL (`/chat/$chatId`), or

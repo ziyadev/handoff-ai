@@ -1,117 +1,113 @@
 import { DOCK_EASING, DOCK_MS, dockOffset } from "#/lib/chat-phase.ts";
 
-// The send moment, as DOM animations (Web Animations API): the composer
-// glides from the middle to the bottom (FLIP), the greeting floats up and
-// fades, and the Handoff mark flies from the hero into the avatar slot of
-// the reply that is coming (a shared element). Everything here runs after
-// the layout has already switched, from snapshots taken just before it.
+// The send moment, as DOM animations (Web Animations API). The composer is
+// the same element throughout: it glides from the middle to the bottom
+// (FLIP, transform only). The greeting, the mark and the starters float up
+// and fade from snapshots pinned where they were, and the conversation (the
+// first message, Handoff thinking) fades in just behind the composer.
+// Everything here runs after the layout has already switched, from
+// snapshots taken just before it.
 
 /** Where things were, taken just before the layout switches. */
 export interface FlightSnapshot {
   dockTop: number;
-  greeting?: { node: HTMLElement; rect: DOMRect };
-  mark?: { node: HTMLElement; rect: DOMRect };
+  /** Copies of what leaves (greeting, mark, starters), pinned where they were. */
+  leaving: { node: HTMLElement; rect: DOMRect }[];
 }
 
 const GHOST_LAYER_STYLE =
   "position:fixed;inset:0;pointer-events:none;z-index:60;overflow:visible";
 
+/** Ease-out for what leaves: quick off, no lingering. */
+const LEAVE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+const LEAVE_MS = 240;
+/** What arrives waits for the composer to clear the middle. */
+const ARRIVE_DELAY_MS = 140;
+const ARRIVE_MS = 280;
+
 export const snapshotFlight = (
   dock: HTMLElement,
-  greeting: HTMLElement | null,
-  mark: HTMLElement | null
+  leaving: readonly (HTMLElement | null)[]
 ): FlightSnapshot => ({
   dockTop: dock.getBoundingClientRect().top,
-  greeting: greeting
-    ? {
-        node: greeting.cloneNode(true) as HTMLElement,
-        rect: greeting.getBoundingClientRect(),
-      }
-    : undefined,
-  mark: mark
-    ? {
-        node: mark.cloneNode(true) as HTMLElement,
-        rect: mark.getBoundingClientRect(),
-      }
-    : undefined,
+  leaving: leaving.flatMap((node) => {
+    if (!node) {
+      return [];
+    }
+    const rect = node.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) {
+      return [];
+    }
+    return [{ node: node.cloneNode(true) as HTMLElement, rect }];
+  }),
 });
 
 /** A copy of a node pinned where it was, on a layer above the page. */
 const pin = (layer: HTMLElement, node: HTMLElement, rect: DOMRect) => {
-  node.style.cssText = `position:absolute;margin:0;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;transform-origin:0 0`;
+  node.style.cssText = `position:absolute;margin:0;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
+  // A copy would replay its entrance (rise-in) and flash in before fading out.
+  for (const part of [node, ...node.querySelectorAll<HTMLElement>("*")]) {
+    part.style.animation = "none";
+  }
   layer.append(node);
   return node;
 };
 
 /**
- * Plays the send transition; resolves when it has finished. `target` is the
- * avatar slot the mark lands in (hidden until it does).
+ * Plays the send transition; resolves when it has finished. `arriving` are
+ * the new layout's parts that fade in (the conversation, the top bar).
  */
 export const playFlight = async (
   snapshot: FlightSnapshot,
   dock: HTMLElement,
-  target: HTMLElement | null
+  arriving: readonly (HTMLElement | null)[]
 ): Promise<void> => {
-  const timing = { duration: DOCK_MS, easing: DOCK_EASING };
   const offset = dockOffset(snapshot.dockTop, dock.getBoundingClientRect().top);
   const animations: Animation[] = [
     dock.animate(
       [{ transform: `translateY(${offset}px)` }, { transform: "none" }],
-      timing
+      { duration: DOCK_MS, easing: DOCK_EASING }
     ),
   ];
+  // The composer passes over what is leaving, never under it.
+  const { position, zIndex } = dock.style;
+  dock.style.position = "relative";
+  dock.style.zIndex = "61";
   const layer = document.createElement("div");
   layer.setAttribute("aria-hidden", "true");
   layer.style.cssText = GHOST_LAYER_STYLE;
   document.body.append(layer);
 
-  if (snapshot.greeting) {
-    const ghost = pin(layer, snapshot.greeting.node, snapshot.greeting.rect);
+  for (const { node, rect } of snapshot.leaving) {
+    const ghost = pin(layer, node, rect);
     animations.push(
       ghost.animate(
         [
-          { opacity: 1, transform: "none", filter: "blur(0)" },
-          {
-            opacity: 0,
-            transform: "translateY(-28px) scale(0.98)",
-            filter: "blur(4px)",
-          },
+          { opacity: 1, transform: "none" },
+          { opacity: 0, transform: "translateY(-16px)" },
         ],
-        { duration: DOCK_MS * 0.7, easing: "cubic-bezier(0.4, 0, 1, 1)" }
+        { duration: LEAVE_MS, easing: LEAVE_EASING, fill: "forwards" }
       )
     );
   }
 
-  const to = target?.getBoundingClientRect();
-  if (snapshot.mark && target && to && to.width > 0) {
-    const from = snapshot.mark.rect;
-    const ghost = pin(layer, snapshot.mark.node, from);
-    const scale = to.width / from.width;
-    const dx = to.left - from.left;
-    const dy = to.top - from.top;
-    animations.push(
-      ghost.animate(
-        [
-          { transform: "none", opacity: 1 },
+  for (const node of arriving) {
+    if (node) {
+      animations.push(
+        node.animate(
+          [
+            { opacity: 0, transform: "translateY(10px)" },
+            { opacity: 1, transform: "none" },
+          ],
           {
-            transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 24}px) scale(${(1 + scale) / 2})`,
-            opacity: 1,
-            offset: 0.5,
-          },
-          {
-            transform: `translate(${dx}px, ${dy}px) scale(${scale})`,
-            opacity: 1,
-          },
-        ],
-        { duration: DOCK_MS * 1.35, easing: "cubic-bezier(0.45, 0, 0.2, 1)" }
-      ),
-      target.animate(
-        [{ opacity: 0 }, { opacity: 0, offset: 0.96 }, { opacity: 1 }],
-        {
-          duration: DOCK_MS * 1.35,
-        }
-      )
-    );
+            delay: ARRIVE_DELAY_MS,
+            duration: ARRIVE_MS,
+            easing: LEAVE_EASING,
+            fill: "backwards",
+          }
+        )
+      );
+    }
   }
 
   try {
@@ -120,5 +116,7 @@ export const playFlight = async (
     // Cancelled (the page went away): nothing to settle.
   } finally {
     layer.remove();
+    dock.style.position = position;
+    dock.style.zIndex = zIndex;
   }
 };

@@ -1,0 +1,331 @@
+/* First-run onboarding (components/onboarding, routes/onboarding.tsx): a small
+   window, one step per screen. The logo plays the handoff: the posts rise,
+   the ball drops onto the left one, then arcs over into the notch of the
+   right one and back. Every animation stops under reduced motion. */
+
+/* The page fills the small window: no app chrome of its own. */
+html:has([data-onboarding]),
+html:has([data-onboarding]) body {
+  overflow: hidden;
+}
+html[data-desktop] body:has([data-onboarding]) .desktop-drag-strip,
+html[data-desktop] body:has([data-onboarding]) .desktop-window-controls {
+  display: none;
+}
+
+/* ---- The animated mark (onboarding-logo.tsx) ----------------------------- */
+
+/* Origins are in the mark's own units (viewBox 6 6 88 88): the floor under
+   the posts, the bottom of the ball, the notch. */
+/* The posts grow up from the floor, left then right. */
+.ob-logo[data-intro] .ob-post {
+  transform-origin: 50px 91px;
+  animation: ob-post-rise 720ms var(--ease-spring) both;
+}
+.ob-logo[data-intro] .ob-post[data-side="right"] {
+  animation-delay: 120ms;
+}
+
+/* The ball drops onto the left post and settles. */
+.ob-logo[data-intro] .ob-ball-drop {
+  animation: ob-ball-drop 900ms 380ms both;
+}
+
+/* The handoff, on a loop: x and y move on their own curves (a real arc). */
+.ob-logo[data-play="loop"] .ob-ball-x {
+  animation: ob-handoff-x 5.6s 1.6s ease-in-out infinite;
+}
+.ob-logo[data-play="loop"] .ob-ball-y {
+  animation: ob-handoff-y 5.6s 1.6s infinite;
+}
+.ob-logo[data-play="loop"] .ob-ball {
+  transform-origin: 36.5px 48.8px;
+  animation: ob-handoff-squash 5.6s 1.6s infinite;
+}
+
+/* Done: one handoff, and the ball stays in the notch. */
+.ob-logo[data-play="land"] .ob-ball-x {
+  animation: ob-land-x 1100ms 500ms ease-in-out both;
+}
+.ob-logo[data-play="land"] .ob-ball-y {
+  animation: ob-land-y 1100ms 500ms both;
+}
+.ob-logo[data-play="land"] .ob-ball {
+  transform-origin: 36.5px 48.8px;
+  animation: ob-land-squash 1100ms 500ms both;
+}
+
+/* A soft ring where the ball lands (done) or rests (welcome). */
+.ob-logo .ob-glow {
+  opacity: 0;
+  transform-origin: 62.5px 65.5px;
+}
+.ob-logo[data-play="land"] .ob-glow {
+  animation: ob-glow 1600ms 1450ms var(--ease-out-quint) both;
+}
+
+/* Small marks in the step header breathe. */
+.ob-logo[data-play="breathe"] .ob-ball {
+  transform-origin: 36.5px 34.3px;
+  animation: ob-breathe 3.2s ease-in-out infinite;
+}
+
+@keyframes ob-post-rise {
+  from {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+@keyframes ob-ball-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-70px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  20% {
+    opacity: 1;
+  }
+  55% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  72% {
+    transform: translateY(-9px);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  86% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+  }
+  93% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* From the left post (0, 0) to the notch (26, 31.3) in the 88-unit box. */
+@keyframes ob-handoff-x {
+  0%,
+  30% {
+    transform: translateX(0);
+  }
+  48%,
+  70% {
+    transform: translateX(26px);
+  }
+  88%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes ob-handoff-y {
+  0%,
+  30% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  38% {
+    transform: translateY(-16px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  48% {
+    transform: translateY(31.3px);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  51% {
+    transform: translateY(28.5px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  54%,
+  70% {
+    transform: translateY(31.3px);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  78% {
+    transform: translateY(-20px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  88% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  91% {
+    transform: translateY(-2.5px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  94%,
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes ob-handoff-squash {
+  0%,
+  47%,
+  50%,
+  87%,
+  90%,
+  100% {
+    transform: none;
+  }
+  48.5% {
+    transform: scale(1.08, 0.9);
+  }
+  88.5% {
+    transform: scale(1.06, 0.92);
+  }
+}
+
+@keyframes ob-land-x {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(26px);
+  }
+}
+
+@keyframes ob-land-y {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  40% {
+    transform: translateY(-18px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  80% {
+    transform: translateY(31.3px);
+    animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1);
+  }
+  90% {
+    transform: translateY(28.5px);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  100% {
+    transform: translateY(31.3px);
+  }
+}
+
+@keyframes ob-land-squash {
+  0%,
+  78%,
+  86%,
+  100% {
+    transform: none;
+  }
+  81% {
+    transform: scale(1.1, 0.88);
+  }
+}
+
+@keyframes ob-glow {
+  from {
+    opacity: 0.55;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+@keyframes ob-breathe {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+/* ---- Steps (onboarding-flow.tsx) ----------------------------------------- */
+
+/* A step slides in from the side it comes from, its parts one after another. */
+.ob-step [data-ob-item] {
+  animation: ob-step-in 460ms var(--ease-out-quint) both;
+  animation-delay: calc(var(--ob-i, 0) * 55ms);
+}
+.ob-step[data-direction="back"] [data-ob-item] {
+  animation-name: ob-step-in-back;
+}
+
+@keyframes ob-step-in {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+
+@keyframes ob-step-in-back {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+}
+
+/* The progress dots: the current one stretches into a pill. */
+.ob-dot {
+  transition:
+    width 380ms var(--ease-spring),
+    background-color 240ms var(--ease-out-quint);
+}
+
+/* A choice that becomes the selection. */
+.ob-choice[data-selected] .ob-check {
+  animation: ob-pop 420ms var(--ease-spring) both;
+}
+
+@keyframes ob-pop {
+  0% {
+    transform: scale(0.55);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* What changes under a card (sign-in steps, a found folder) unfolds. */
+.ob-reveal {
+  animation: ob-reveal 320ms var(--ease-out-quint) both;
+}
+
+@keyframes ob-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-logo *,
+  .ob-step [data-ob-item],
+  .ob-reveal,
+  .ob-check {
+    animation: none !important;
+  }
+  /* Done keeps its meaning without motion: the ball rests in the notch. */
+  .ob-logo[data-play="land"] .ob-ball-x {
+    transform: translateX(26px);
+  }
+  .ob-logo[data-play="land"] .ob-ball-y {
+    transform: translateY(31.3px);
+  }
+}
+[data-motion="reduce"] .ob-logo[data-play="land"] .ob-ball-x {
+  transform: translateX(26px);
+}
+[data-motion="reduce"] .ob-logo[data-play="land"] .ob-ball-y {
+  transform: translateY(31.3px);
+}

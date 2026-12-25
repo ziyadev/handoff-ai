@@ -16,6 +16,7 @@ import { Route as ChangelogRouteImport } from './routes/changelog'
 import { Route as DownloadRouteImport } from './routes/download'
 import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as QuickRouteImport } from './routes/quick'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
@@ -106,6 +107,11 @@ const FeaturesRoute = FeaturesRouteImport.update({
 const HowItWorksRoute = HowItWorksRouteImport.update({
   id: '/how-it-works',
   path: '/how-it-works',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -403,6 +409,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/quick': typeof QuickRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -467,6 +474,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/quick': typeof QuickRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -532,6 +540,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/onboarding': typeof OnboardingRoute
   '/privacy': typeof PrivacyRoute
   '/quick': typeof QuickRoute
   '/robots.txt': typeof RobotsDottxtRoute
@@ -599,6 +608,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/how-it-works'
+    | '/onboarding'
     | '/privacy'
     | '/quick'
     | '/robots.txt'
@@ -663,6 +673,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/how-it-works'
+    | '/onboarding'
     | '/privacy'
     | '/quick'
     | '/robots.txt'
@@ -727,6 +738,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/how-it-works'
+    | '/onboarding'
     | '/privacy'
     | '/quick'
     | '/robots.txt'
@@ -794,6 +806,7 @@ export interface RootRouteChildren {
   DownloadRoute: typeof DownloadRoute
   FeaturesRoute: typeof FeaturesRoute
   HowItWorksRoute: typeof HowItWorksRoute
+  OnboardingRoute: typeof OnboardingRoute
   PrivacyRoute: typeof PrivacyRoute
   QuickRoute: typeof QuickRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
@@ -860,6 +873,13 @@ declare module '@tanstack/react-router' {
       path: '/how-it-works'
       fullPath: '/how-it-works'
       preLoaderRoute: typeof HowItWorksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -1383,6 +1403,7 @@ const rootRouteChildren: RootRouteChildren = {
   DownloadRoute: DownloadRoute,
   FeaturesRoute: FeaturesRoute,
   HowItWorksRoute: HowItWorksRoute,
+  OnboardingRoute: OnboardingRoute,
   PrivacyRoute: PrivacyRoute,
   QuickRoute: QuickRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,

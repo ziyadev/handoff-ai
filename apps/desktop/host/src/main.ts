@@ -9,7 +9,9 @@
  *
  * Starts, in order: the Convex local backend (:13210/:13211), its env vars and
  * functions, the local runtime (:14337) and the web app (:14000), then prints
- * `HANDOFF_READY <url>`. Progress goes to stdout as `HANDOFF_STATUS <text>`,
+ * `HANDOFF_READY <url>` (after `HANDOFF_ONBOARDING <url>` when the first-run
+ * onboarding still has to run: the shell opens that URL in a small window
+ * first). Progress goes to stdout as `HANDOFF_STATUS <text>`,
  * a fatal error as `HANDOFF_ERROR <text>`; logs go to stderr and
  * `<dataDir>/logs/host.log`.
  */
@@ -32,6 +34,7 @@ import type { DesktopSignIn } from "./local-account.ts";
 import { DESKTOP_SIGN_IN_GLOBAL, ensureLocalAccount } from "./local-account.ts";
 import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
+import { onboardingNeeded } from "./onboarding.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
@@ -41,6 +44,8 @@ const JWKS_ATTEMPTS = 10;
 const JWKS_RETRY_MS = 500;
 
 const ERROR_PREFIX = "HANDOFF_ERROR";
+const ONBOARDING_PREFIX = "HANDOFF_ONBOARDING";
+const ONBOARDING_PATH = "/onboarding";
 const SHUTDOWN_COMMAND = "shutdown";
 
 let backend: ConvexBackend | undefined;
@@ -221,12 +226,25 @@ const start = async (): Promise<void> => {
   }
   await startWebServer(paths.webEntry);
 
+  status("Almost there");
   // Only the shell reads stdout: the window opens signed in. The log gets
   // the plain URL, never the key.
-  const openUrl = signIn
-    ? `${WEB_URL}/api/desktop/sign-in?key=${signIn.key}`
-    : WEB_URL;
-  process.stdout.write(`${READY_PREFIX} ${openUrl}\n`);
+  const signInUrl = (redirect?: string): string => {
+    if (!signIn) {
+      return `${WEB_URL}${redirect ?? ""}`;
+    }
+    const search = new URLSearchParams({ key: signIn.key });
+    if (redirect) {
+      search.set("redirect", redirect);
+    }
+    return `${WEB_URL}/api/desktop/sign-in?${search.toString()}`;
+  };
+  if (await onboardingNeeded(signIn)) {
+    process.stdout.write(
+      `${ONBOARDING_PREFIX} ${signInUrl(ONBOARDING_PATH)}\n`
+    );
+  }
+  process.stdout.write(`${READY_PREFIX} ${signInUrl()}\n`);
   log("host", `ready: ${WEB_URL}`);
 };
 

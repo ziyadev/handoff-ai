@@ -203,6 +203,8 @@ export const orchestratorStateValidator = v.object({
   retryAt: v.optional(v.number()),
   /** What failed and is being retried (e.g. a provider or a timeout). */
   retryKind: v.optional(v.string()),
+  /** The `turnSeq` a person stopped (orchestratorStop.ts); the turn ends early. */
+  stopSeq: v.optional(v.number()),
   /** What the orchestrator is waiting on between turns, e.g. a worker or a timer. */
   waitingOn: v.optional(
     v.object({
@@ -293,6 +295,14 @@ export const threadFields = {
   /** Per-workspace sequence; key = `HND-${number}`. */
   number: v.number(),
   title: v.string(),
+  /**
+   * Chats only (chatTitles.ts): where the title came from. `auto` (or unset):
+   * the first message; `ai`: the fast model named it; `user`: renamed by the
+   * person, never replaced.
+   */
+  titleSource: v.optional(
+    v.union(v.literal("auto"), v.literal("ai"), v.literal("user"))
+  ),
   status: threadStatusValidator,
   attention: attentionValidator,
   source: threadSourceValidator,
@@ -564,6 +574,8 @@ export const EVENT_KINDS = [
   // The thread plan (threadTodos.ts) got its first open item / settled.
   "plan-started",
   "plan-finished",
+  // A person stopped the orchestrator's turn (orchestratorStop.ts).
+  "stopped",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const eventKindValidator = v.union(
@@ -578,7 +590,8 @@ export const eventKindValidator = v.union(
   v.literal("recalled"),
   v.literal("escalated"),
   v.literal("plan-started"),
-  v.literal("plan-finished")
+  v.literal("plan-finished"),
+  v.literal("stopped")
 );
 
 /** Plan counts on a plan-started / plan-finished event. */

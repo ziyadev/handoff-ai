@@ -1,4 +1,3 @@
-import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   Add01Icon,
   ArrowDown01Icon,
@@ -11,7 +10,6 @@ import {
   RepeatIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { useQuery } from "@tanstack/react-query";
 import {
   Link,
   useHydrated,
@@ -74,7 +72,6 @@ import type { UserMenuProps } from "#/components/user-menu.tsx";
 import { useAppHistory } from "#/hooks/use-app-history.ts";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
-import { chatQuery } from "#/lib/chats-api.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
@@ -133,7 +130,7 @@ const AGENT_PATH = /^\/agents\/(?<slug>[^/]+)/u;
 // A routine's page gets "Routines / Weekly dependency audit".
 const ROUTINE_PATH = /^\/routines\/(?<id>[^/]+)/u;
 
-// A Home chat gets its title; the task composer "Tasks / New task".
+// A Home chat is Home (its title is in the chat's header); the task composer "Tasks / New task".
 const CHAT_PATH = /^\/chat\/(?<id>[^/]+)/u;
 const NEW_TASK_PATH = "/threads/new";
 
@@ -248,16 +245,12 @@ const SessionCrumbs = ({ id }: { id: string }) => {
   );
 };
 
-const ChatCrumb = ({ id }: { id: string }) => {
-  const { data: chat, isPending } = useQuery(chatQuery(id as Id<"threads">));
-  return <PageCrumb>{useCrumbName(chat?.title, isPending)}</PageCrumb>;
-};
-
 /** The trail after the workspace; each kind of page reads only its own data. */
 const PageCrumbs = ({ pathname }: { pathname: string }) => {
-  const chat = CHAT_PATH.exec(pathname)?.groups?.id;
-  if (chat !== undefined) {
-    return <ChatCrumb id={chat} />;
+  // A chat's title is in its own header (chat-header.tsx): the bar only says
+  // which part of the app this is.
+  if (CHAT_PATH.test(pathname)) {
+    return <PageCrumb>Home</PageCrumb>;
   }
   const orchestrator = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
   if (orchestrator !== undefined) {

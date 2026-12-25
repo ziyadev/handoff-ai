@@ -3,8 +3,9 @@
  * data dir and a fake home that has a Claude Code login, a stand-in `claude`
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
  * Drives the real web app in Chromium: open it the way the desktop window
- * does (signed in to this computer's account, no form), see the computer's Claude
- * login, add a local folder, hand off a task, and checks that the agent's
+ * does (signed in to this computer's account, no form), go through the first-run
+ * onboarding (name, the Claude Code login found and picked; no folder step)
+ * to the Home chat, see the computer's Claude login, add a local folder, hand off a task, and checks that the agent's
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
@@ -48,11 +49,15 @@ import {
   CHAT_TASK_MARK,
   CHAT_TASK_REPLY,
   CHAT_TASK_TITLE,
+  CHAT_TITLE,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
+  STOP_ASK,
+  STOP_STORY_END,
+  STOP_STORY_START,
   startFakeLlm,
 } from "./fake-llm.ts";
 import {
@@ -86,6 +91,9 @@ const SHORT_WINDOW = { width: 1400, height: 420 };
 const WINDOW = { width: 1400, height: 900 };
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
 
+/** The name typed during onboarding. */
+const ONBOARDING_NAME = "Dana";
+
 const step = (text: string) => {
   process.stdout.write(`\n▶ ${text}\n`);
 };
@@ -103,6 +111,8 @@ const DIRECT_FOLDER_NAME = "notes-folder";
 const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
 /** A plain folder the Home chat names for its task. */
 const CHAT_FOLDER_NAME = "chat-notes";
+/** A task card in the Home chat ("Task HND-3"). */
+const TASK_CARD = /^Task HND-\d+$/u;
 const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
@@ -432,8 +442,50 @@ try {
   if (!openUrl.includes("/api/desktop/sign-in?key=")) {
     throw new Error(`the host opens ${openUrl}, not the desktop sign-in`);
   }
+  step("first run: onboarding in a small window, then Home");
+  // The onboarding window's size at the app's 125% zoom.
+  const onboarding = await browser.newPage({
+    viewport: { width: 352, height: 480 },
+    deviceScaleFactor: 1.25,
+  });
+  const obShot = (name: string) =>
+    onboarding.screenshot({ path: join(OUT, `${name}.png`) });
+  await onboarding.goto(openUrl);
+  await onboarding.waitForURL((url) => url.pathname === "/onboarding", {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  await onboarding
+    .getByRole("heading", { name: "Welcome to Handoff" })
+    .waitFor({ timeout: 30_000 });
+  await obShot("01a-onboarding-welcome");
+  await onboarding.keyboard.press("Enter");
+  const nameField = onboarding.getByLabel("Your name");
+  await nameField.waitFor();
+  await nameField.fill(ONBOARDING_NAME);
+  await onboarding.getByLabel("Email").fill("dana@example.com");
+  await obShot("01b-onboarding-name");
+  await nameField.press("Enter");
+  // The fake home is signed in to Claude Code: it's found and suggested.
+  await onboarding
+    .getByText("Signed in as e2e@example.com")
+    .waitFor({ timeout: 60_000 });
+  await obShot("01c-onboarding-harness");
+  await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
+  // No folder step: folders are found later, from the chat.
+  await onboarding
+    .getByRole("heading", { name: `You're all set, ${ONBOARDING_NAME}` })
+    .waitFor({ timeout: 30_000 });
+  await obShot("01d-onboarding-done");
+  // No desktop shell here: Open Handoff goes Home.
+  await onboarding.getByRole("button", { name: "Open Handoff" }).click();
+  await onboarding.waitForURL((url) => url.pathname === "/dashboard", {
+    timeout: 30_000,
+  });
+  await onboarding.close();
+
+  step("then the main window: signed in, straight to the Home chat");
   await page.goto(openUrl);
-  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
+  await page.waitForURL((url) => url.pathname === "/dashboard", {
     timeout: STEP_TIMEOUT_MS,
   });
   await page.waitForLoadState("networkidle");
@@ -593,6 +645,8 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("08-chat-hi");
+  // The fast model names the chat (it was "hi" until then).
+  await page.getByText(CHAT_TITLE).first().waitFor({ timeout: 30_000 });
   if (llm.calls.includes("create_task")) {
     throw new Error('"hi" started a task');
   }
@@ -626,8 +680,9 @@ try {
       .first()
       .waitFor({ timeout: STEP_TIMEOUT_MS })
   );
+  // The task's card in the chat's flow.
   const chip = page
-    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("article", { name: TASK_CARD })
     .getByRole("link")
     .first();
   await chip.waitFor({ timeout: STEP_TIMEOUT_MS });
@@ -662,6 +717,47 @@ try {
   await page.setViewportSize({ ...SHORT_WINDOW, height: 300 });
   await expectWheelScrolls(page, "tasks page");
   await page.setViewportSize(WINDOW);
+
+  step("Home chat: Stop ends a reply halfway, the next message works");
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByLabel("Message Handoff").fill(STOP_ASK);
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  // The reply streams in; meanwhile the send button is Stop.
+  await page
+    .getByText(STOP_STORY_START)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const stopButton = page.getByRole("button", { name: "Stop", exact: true });
+  await stopButton.waitFor({ timeout: 30_000 });
+  await stopButton.hover();
+  await shot("12a-chat-stop-button");
+  const stoppedAt = Date.now();
+  await stopButton.click();
+  await page.getByText("Stopped", { exact: true }).first().waitFor({
+    timeout: 30_000,
+  });
+  const stopMs = Date.now() - stoppedAt;
+  step(`stopped in ${stopMs} ms`);
+  await stopButton.waitFor({ state: "detached", timeout: 30_000 });
+  // What it had written stays; the rest never came.
+  await page.getByText(STOP_STORY_START).first().waitFor({ timeout: 10_000 });
+  if ((await page.getByText(STOP_STORY_END).count()) > 0) {
+    throw new Error("the stopped reply ran to its end");
+  }
+  if ((await page.getByLabel("Handoff is thinking").count()) > 0) {
+    throw new Error("Handoff still shows thinking after Stop");
+  }
+  await shot("12b-chat-stopped");
+  await page.getByLabel("Message Handoff").fill("hi");
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("12c-chat-after-stop");
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"

@@ -1,12 +1,14 @@
 //! Handoff desktop shell.
 //!
-//! Runs the host (`resources/host.js`) with the bundled bun sidecar, shows the
-//! local loading page (`src/index.html`) until the host prints
-//! `HANDOFF_READY <url>`, then points the main window at the local web app.
+//! Runs the host (`resources/host.js`) with the bundled bun sidecar, shows a
+//! small splash window (`src/index.html`) until the host prints
+//! `HANDOFF_READY <url>`, then opens the first-run onboarding or the main
+//! window on the local web app (startup.rs).
 //! Everything else (Convex, the runtime, the web server) lives in the host; see
 //! docs/desktop-local-design.md.
 
 mod quick;
+mod startup;
 mod tray;
 mod updater;
 
@@ -15,10 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
-use tauri::{
-    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::webview::{NewWindowFeatures, NewWindowResponse};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_window_state::StateFlags;
@@ -29,6 +29,7 @@ const APP_PORT: u16 = 14_000;
 const READY_PREFIX: &str = "HANDOFF_READY ";
 const STATUS_PREFIX: &str = "HANDOFF_STATUS ";
 const ERROR_PREFIX: &str = "HANDOFF_ERROR ";
+const ONBOARDING_PREFIX: &str = "HANDOFF_ONBOARDING ";
 /// Log lines kept for the error screen.
 const LOG_LINES: usize = 80;
 /// How long the host gets to stop the backend cleanly before it is killed.
@@ -36,10 +37,6 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(6);
 /// `HANDOFF_DEV_URL=http://localhost:4000 tauri dev`: skip the host and load
 /// the dev stack (`bun run dev`) instead.
 const DEV_URL_ENV: &str = "HANDOFF_DEV_URL";
-/// macOS: where the traffic lights sit in the overlay title bar, centred on
-/// the web app's 52px top bar (--topbar-h, apps/web/src/styles.css).
-#[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS: (f64, f64) = (16.0, 26.0);
 
 #[derive(Default)]
 struct Host {
@@ -47,20 +44,21 @@ struct Host {
     exited: Arc<AtomicBool>,
     quitting: AtomicBool,
     ready: AtomicBool,
-    /// Set when the host failed: shown by the loading page.
+    /// Set when the host failed: shown by the splash.
     error: Mutex<Option<String>>,
     /// Last `HANDOFF_ERROR` line, the reason given when the host exits.
     last_error: Mutex<Option<String>>,
     status: Mutex<Option<String>>,
     log: Mutex<VecDeque<String>>,
-    /// The loading page's URL (`tauri://localhost/index.html` or
-    /// `http://tauri.localhost/index.html` on Windows).
-    loading_url: Mutex<Option<Url>>,
     /// The web app's URL once the host is ready (`HANDOFF_READY <url>`).
     app_url: Mutex<Option<Url>>,
+    /// `HANDOFF_ONBOARDING <url>`, read by the `HANDOFF_READY` that follows.
+    onboarding_next: Mutex<Option<Url>>,
+    /// The first-run onboarding's URL while it still has to be finished.
+    onboarding: Mutex<Option<Url>>,
 }
 
-/// What the loading page shows; it asks on load, then gets pushed updates.
+/// What the splash shows; it asks on load, then gets pushed updates.
 #[derive(serde::Serialize)]
 struct HostState {
     status: Option<String>,
@@ -157,9 +155,9 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(MAIN_WINDOW)
 }
 
-/// Calls a function of the loading page (`window.handoff.*` in src/index.html).
+/// Calls a function of the splash (`window.handoff.*` in src/index.html).
 fn call_page(app: &AppHandle, function: &str, args: &[serde_json::Value]) {
-    let Some(window) = main_window(app) else {
+    let Some(window) = app.get_webview_window(startup::SPLASH_WINDOW) else {
         return;
     };
     let args = args
@@ -178,16 +176,11 @@ fn show_error(app: &AppHandle, message: &str) {
     *host.app_url.lock().unwrap() = None;
     tray::set_status(app, "Stopped: open Handoff for details");
     quick::hide(app);
+    host.ready.store(false, Ordering::SeqCst);
     let lines: Vec<String> = host.log.lock().unwrap().iter().cloned().collect();
-    // After READY the window shows the web app: go back to the loading page,
-    // which asks for the error (`host_state`) when it loads.
-    if host.ready.swap(false, Ordering::SeqCst) {
-        let loading = host.loading_url.lock().unwrap().clone();
-        if let (Some(window), Some(url)) = (main_window(app), loading) {
-            let _ = window.navigate(url);
-        }
-        return;
-    }
+    // The splash shows the error: a new one asks for it (`host_state`) when
+    // it loads, one already open gets it now.
+    startup::on_failure(app);
     call_page(
         app,
         "showError",
@@ -204,11 +197,9 @@ fn handle_stdout(app: &AppHandle, line: &str) {
         host.ready.store(true, Ordering::SeqCst);
         *host.app_url.lock().unwrap() = Some(url.clone());
         tray::set_status(app, "Handoff is running");
-        // The quick window is built once this page (the desktop sign-in)
-        // has loaded: see `on_main_page_loaded`.
-        if let Some(window) = main_window(app) {
-            let _ = window.navigate(url);
-        }
+        startup::on_ready(app, &url);
+    } else if let Some(url) = line.strip_prefix(ONBOARDING_PREFIX) {
+        *host.onboarding_next.lock().unwrap() = Url::parse(url.trim()).ok();
     } else if let Some(text) = line.strip_prefix(STATUS_PREFIX) {
         host.remember(text);
         *host.status.lock().unwrap() = Some(text.to_owned());
@@ -260,6 +251,7 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
     *host.last_error.lock().unwrap() = None;
     *host.error.lock().unwrap() = None;
     *host.status.lock().unwrap() = None;
+    *host.onboarding_next.lock().unwrap() = None;
     host.log.lock().unwrap().clear();
     *host.child.lock().unwrap() = Some(child);
     tray::set_status(app, "Starting…");
@@ -348,12 +340,10 @@ fn open_logs(app: AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The tray icon, a second launch, the Dock: the main window, or the
+/// onboarding or splash before it.
 fn focus_main(app: &AppHandle) {
-    if let Some(window) = main_window(app) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    startup::focus(app);
 }
 
 /// The web app's pages, not the loading page nor the desktop sign-in route
@@ -365,7 +355,7 @@ fn is_web_app_page(url: &Url, base: &Url) -> bool {
 /// The main window finished loading a page of the web app: past the desktop
 /// sign-in, or a sign-in / sign-out (each is a full page load). The quick
 /// window follows it, so it has the same session.
-fn on_main_page_loaded(app: &AppHandle, url: &Url) {
+pub(crate) fn on_main_page_loaded(app: &AppHandle, url: &Url) {
     let Some(base) = app_url(app) else {
         return;
     };
@@ -375,69 +365,6 @@ fn on_main_page_loaded(app: &AppHandle, url: &Url) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { quick::on_main_loaded(&app, &base) });
     }
-}
-
-fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let start = dev_url().map_or_else(
-        || WebviewUrl::App("index.html".into()),
-        WebviewUrl::External,
-    );
-    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, start)
-        .title("Handoff")
-        // The first launch; after that tauri-plugin-window-state restores the
-        // size and position the window had when it was last closed.
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(960.0, 620.0)
-        .center()
-        // Launched at login: start in the tray.
-        .visible(!tray::started_in_background())
-        // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
-        // Ctrl+F find, Ctrl+U source), no zoom keys: the web app sets one fixed
-        // zoom level (apps/web/src/lib/desktop-shell.ts).
-        .browser_accelerator_keys(false)
-        .zoom_hotkeys_enabled(false);
-    // macOS: the app draws the title bar. The traffic lights float over the
-    // web app's top bar, which is the window's drag region.
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(
-            TRAFFIC_LIGHTS.0,
-            TRAFFIC_LIGHTS.1,
-        ));
-    // Windows and Linux: no native title bar either. The web app's top bar
-    // (and the loading page's strip) is the drag region, with its own
-    // minimize / maximize / close buttons. The shadow keeps the Windows 11
-    // border, rounded corners, edge resizing and snapping.
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.decorations(false).shadow(true);
-    let window = builder
-        .on_navigation(|url| {
-            if is_app_url(url) {
-                return true;
-            }
-            open_in_browser(url);
-            false
-        })
-        .on_new_window(new_window_handler(app.clone()))
-        .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                on_main_page_loaded(window.app_handle(), payload.url());
-            }
-        })
-        .build()?;
-    *app.state::<Host>().loading_url.lock().unwrap() = window.url().ok();
-    // The close button hides to the tray; the host and the agents keep
-    // running. "Quit Handoff" in the tray menu quits.
-    let handle = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            tray::hide_main(&handle);
-        }
-    });
-    Ok(window)
 }
 
 pub fn run() {
@@ -486,24 +413,34 @@ pub fn run() {
             updater::restart_to_update,
             quick::quick_prompt_hide,
             quick::quick_prompt_dispatch,
+            startup::finish_onboarding,
+            startup::onboarding_window_ready,
             quick::quick_prompt_ready
         ])
         .setup(|app| {
             let handle = app.handle().clone();
-            build_main_window(&handle)?;
             // Before the tray: its menu shows the shortcut.
             quick::register_shortcut(&handle);
             if let Err(error) = tray::build(&handle) {
                 eprintln!("tray icon unavailable: {error}");
             }
-            if dev_url().is_none() {
+            if let Some(url) = dev_url() {
+                startup::build_main_window(
+                    &handle,
+                    WebviewUrl::External(url.clone()),
+                    !tray::started_in_background(),
+                )?;
+                tray::set_status(&handle, "Handoff is running");
+            } else {
+                // Launched at login: straight to the tray, no splash.
+                if !tray::started_in_background() {
+                    startup::show_splash(&handle);
+                }
                 if let Err(error) = spawn_host(&handle) {
                     handle.state::<Host>().remember(&error);
                     show_error(&handle, &error);
                 }
                 updater::start(&handle);
-            } else {
-                tray::set_status(&handle, "Handoff is running");
             }
             Ok(())
         })
@@ -511,6 +448,11 @@ pub fn run() {
         .expect("error while building the Handoff app");
 
     app.run(|app, event| match event {
+        // Windows come and go (the splash, the onboarding): the app only
+        // quits when asked to (Quit, the splash or onboarding closing).
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
         RunEvent::Exit => {
             stop_host(app);
             updater::install_on_exit(app);

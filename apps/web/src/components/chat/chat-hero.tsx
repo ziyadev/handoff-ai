@@ -1,14 +1,11 @@
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
-import { Icon } from "#/components/ui/icon.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
-import { CHAT_SUGGESTIONS, chatLabel, greetingFor } from "#/lib/chats.ts";
-import { chatListQuery } from "#/lib/chats-api.ts";
+import { greetingFor } from "#/lib/chats.ts";
+import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 
 const MARK_PX = 64;
@@ -41,6 +38,50 @@ const useListening = (
     );
     return () => breath.cancel();
   }, [listening, ref]);
+};
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+/** One quiet line under the question: what runs and what waits, live. */
+const StatusLine = () => {
+  const sessions = useLiveSessions();
+  const needsYou = useNeedsYou();
+  if (sessions.isPending || needsYou.isPending) {
+    return <span className="h-6.5" />;
+  }
+  const waiting = needsYou.items.length;
+  const { running } = sessions;
+  if (running === 0 && waiting === 0) {
+    return (
+      <p className="text-fg-3 animate-in fade-in-0 flex h-6.5 items-center gap-1.5 text-sm">
+        <span className="bg-green size-1.5 rounded-full" />
+        All quiet. Your agents are ready when you are.
+      </p>
+    );
+  }
+  return (
+    <p className="animate-in fade-in-0 flex h-6.5 items-center gap-1 text-sm">
+      {running > 0 ? (
+        <Link
+          className="text-fg-2 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring rounded-pill flex items-center gap-1.5 px-2 py-0.5 transition-colors outline-none focus-visible:ring-2"
+          to="/sessions"
+        >
+          <span className="bg-st-progress live-dot size-1.5 rounded-full" />
+          {plural(running, "agent working", "agents working")}
+        </Link>
+      ) : null}
+      {waiting > 0 ? (
+        <Link
+          className="text-fg-2 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring rounded-pill flex items-center gap-1.5 px-2 py-0.5 transition-colors outline-none focus-visible:ring-2"
+          to="/inbox"
+        >
+          <span className="bg-brand size-1.5 rounded-full" />
+          {plural(waiting, "thing needs you", "things need you")}
+        </Link>
+      ) : null}
+    </p>
+  );
 };
 
 /** "Good evening, Sam", read once on the client (no hydration mismatch). */
@@ -97,60 +138,9 @@ export const ChatHero = ({
           What are we working on?
         </h1>
       </div>
-    </div>
-  );
-};
-
-/** Starters under the empty composer, and the way back to the last chat. */
-export const ChatStarters = ({
-  className,
-  onPick,
-}: {
-  className?: string;
-  onPick: (text: string) => void;
-}) => {
-  const { data: chats } = useQuery(chatListQuery);
-  const latest = chats?.[0];
-  const pick = useCallback((text: string) => () => onPick(text), [onPick]);
-  return (
-    <div
-      className={cn(
-        "animate-rise-in flex flex-col items-center gap-4 pt-4 [animation-delay:80ms]",
-        className
-      )}
-    >
-      <ul
-        aria-label="Ideas to start with"
-        className="flex flex-wrap justify-center gap-2"
-      >
-        {CHAT_SUGGESTIONS.map((suggestion) => (
-          <li key={suggestion.label}>
-            <button
-              className="border-border text-fg-2 hover:border-border-strong hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring rounded-pill h-7.5 border px-3 text-sm transition-colors outline-none focus-visible:ring-2"
-              onClick={pick(suggestion.text)}
-              type="button"
-            >
-              {suggestion.label}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {latest ? (
-        <Link
-          className="text-fg-3 hover:text-foreground focus-visible:ring-ring group flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-sm transition-colors outline-none focus-visible:ring-2"
-          params={{ chatId: latest._id }}
-          to="/chat/$chatId"
-        >
-          <span className="shrink-0">Continue</span>
-          <span className="text-fg-2 group-hover:text-foreground min-w-0 truncate font-medium">
-            {chatLabel(latest.title)}
-          </span>
-          <Icon
-            className="size-3.5 shrink-0 transition-transform duration-140 group-hover:translate-x-0.5"
-            icon={ArrowRight01Icon}
-          />
-        </Link>
-      ) : null}
+      <div className="mt-2.5 flex justify-center">
+        <StatusLine />
+      </div>
     </div>
   );
 };

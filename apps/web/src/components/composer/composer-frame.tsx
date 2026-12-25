@@ -4,6 +4,7 @@ import {
   Attachment01Icon,
   Cancel01Icon,
   Loading03Icon,
+  StopIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ChangeEvent, ComponentProps, MouseEvent, ReactNode } from "react";
@@ -565,6 +566,8 @@ interface ComposerSubmitProps extends Omit<SendButtonProps, "shortcut"> {
   contextUsage?: ContextUsage;
   /** Quiet content before the pickers (e.g. the keyboard hint). */
   hint?: ReactNode;
+  /** Set while the agent works: the button stops it instead of sending. */
+  onStop?: () => void;
 }
 
 /**
@@ -575,13 +578,39 @@ export const ComposerSubmit = ({
   action,
   contextUsage,
   hint,
+  onStop,
   ...send
 }: ComposerSubmitProps) => (
   <span className="ml-auto flex items-center gap-1 pl-2">
     {hint}
     {contextUsage ? <ContextRing usage={contextUsage} /> : null}
-    <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
+    {onStop ? (
+      <StopButton onClick={onStop} />
+    ) : (
+      <SendButton {...send} shortcut={`↵ ${action} · ⇧↵ new line`} />
+    )}
   </span>
+);
+
+/** The send disc while the agent works: a square that stops it (Esc). */
+export const StopButton = ({ onClick }: { onClick: () => void }) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <Button
+        aria-label="Stop"
+        className="ease-out-quint animate-in fade-in-0 zoom-in-90 relative size-8 rounded-full p-0 transition-[background-color,scale] duration-180 active:scale-[0.92] motion-reduce:animate-none [&_svg]:size-3.5"
+        data-slot="composer-stop"
+        onClick={onClick}
+        onMouseDown={keepFocus}
+      >
+        <Icon icon={StopIcon} />
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent>
+      Stop
+      <span className="text-fg-inv/70 ml-1.5 font-mono">Esc</span>
+    </TooltipContent>
+  </Tooltip>
 );
 
 // Empty: a muted `surface-3` disc on the popover card. Ready: the filled primary disc. Sending: primary.

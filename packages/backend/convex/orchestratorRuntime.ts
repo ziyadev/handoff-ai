@@ -278,6 +278,7 @@ const playTurn = async (
       const { runOrchestratorTurn } = await loading.agent;
       result = await runOrchestratorTurn(ctx, threadId, events, {
         agentKey,
+        turnSeq,
         granted: loading.granted,
         setup: currentSetup(loading.setup, thread, () =>
           loadSetup(ctx, threadId, agentKey)

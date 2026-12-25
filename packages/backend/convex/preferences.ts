@@ -107,6 +107,13 @@ export const deleteForUser = internalMutation({
     if (digest) {
       await ctx.db.delete("inboxDigests", digest._id);
     }
+    const onboarding = await ctx.db
+      .query("userOnboarding")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (onboarding) {
+      await ctx.db.delete("userOnboarding", onboarding._id);
+    }
     return null;
   },
 });

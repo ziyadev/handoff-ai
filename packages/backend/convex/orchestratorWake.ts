@@ -1454,6 +1454,53 @@ const turnOwners = async (
   ];
 };
 
+/** What `stopLeadTurn` did. */
+export type StopTurnResult = "cancelled" | "idle" | "stopping";
+
+/**
+ * A person pressed Stop (orchestratorStop.ts): a running lead turn is
+ * flagged (`stopSeq`); the turn notices within a second, aborts its model
+ * call and ends (orchestratorAgent.ts). A turn not started yet (a held
+ * message, a queued wake, a retry backoff) is dropped with its events.
+ * Workers the lead started keep running.
+ */
+export const stopLeadTurn = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">
+): Promise<StopTurnResult> => {
+  const owner: TurnOwner = {
+    thread,
+    specialist: null,
+    state: thread.orchestrator,
+  };
+  const { state } = owner;
+  if (state.running && !isStaleState(state, Date.now())) {
+    if (state.turnSeq !== undefined && state.stopSeq !== state.turnSeq) {
+      await writeState(ctx, owner, { ...state, stopSeq: state.turnSeq });
+    }
+    return "stopping";
+  }
+  const queued =
+    state.running ||
+    state.heldSince !== undefined ||
+    state.pendingWakes > 0 ||
+    state.retryAt !== undefined;
+  if (!queued) {
+    return "idle";
+  }
+  await dropPendingEvents(ctx, thread._id, undefined);
+  const {
+    retryAt: _retryAt,
+    retryAttempt: _retryAttempt,
+    retryKind: _retryKind,
+    turnStartedAt: _turnStartedAt,
+    ...rest
+  } = unheld(state);
+  await writeState(ctx, owner, { ...rest, running: false, pendingWakes: 0 });
+  await settle(ctx, owner);
+  return "cancelled";
+};
+
 /**
  * A thread was closed or parked: its orchestrators go quiet. With `dropWakes` (a
  * person or another thread closed it) every queue's pending events are

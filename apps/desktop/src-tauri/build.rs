@@ -1,6 +1,7 @@
 /// App commands (`#[tauri::command]` in src/). Listing them makes Tauri check
-/// each call against the capabilities: the loading page gets the host ones
-/// (capabilities/default.json), the web app the update ones
+/// each call against the capabilities: the splash gets the host ones
+/// (capabilities/default.json), the onboarding window its own
+/// (capabilities/onboarding.json), the web app the update ones
 /// (capabilities/app-updates.json), the quick prompt its own
 /// (capabilities/quick-prompt.json).
 const COMMANDS: &[&str] = &[
@@ -13,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "restart_to_update",
     "quick_prompt_hide",
     "quick_prompt_dispatch",
+    "finish_onboarding",
+    "onboarding_window_ready",
     "quick_prompt_ready",
 ];
 

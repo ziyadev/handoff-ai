@@ -256,6 +256,11 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
 /// once it is when it still loads, and never when it is not signed in (the
 /// main window comes up instead, so a sign-in page never floats here).
 pub fn show(app: &AppHandle) {
+    // The first-run onboarding comes first: the prompt needs the app set up.
+    if crate::startup::onboarding_pending(app) {
+        crate::focus_main(app);
+        return;
+    }
     let window = match quick_window(app) {
         Some(window) => window,
         None => {

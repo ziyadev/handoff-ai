@@ -42,7 +42,7 @@ import { threadErrorMessage } from "#/lib/threads.ts";
 const MAC = /Mac|iPhone|iPad/u;
 
 /** ⌘ on Apple keyboards, Ctrl elsewhere; read on the client. */
-const useModKey = () => {
+export const useModKey = () => {
   const [mod, setMod] = useState("Ctrl");
   useEffect(() => {
     if (MAC.test(navigator.userAgent)) {
