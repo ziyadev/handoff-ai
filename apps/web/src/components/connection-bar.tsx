@@ -3,6 +3,7 @@ import { useConvex, useConvexAuth } from "convex/react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 /** How long the first connection may take before the app says so. */
 const STALL_MS = 15_000;
@@ -28,6 +29,26 @@ const useSocketConnected = () => {
     return convex.subscribeToConnectionState(update);
   }, [convex]);
   return connected;
+};
+
+/**
+ * What the bar says. On the desktop app the "connection" is Handoff's own
+ * background service on this computer, not the internet.
+ */
+const barMessage = (connected: boolean, wasHealthy: boolean): string => {
+  if (connected) {
+    return IS_DESKTOP
+      ? "Still starting up…"
+      : "Still signing you in to live data…";
+  }
+  if (!wasHealthy) {
+    return IS_DESKTOP
+      ? "Still starting Handoff's background service…"
+      : "Still connecting…";
+  }
+  return IS_DESKTOP
+    ? "Lost touch with Handoff's background service. Reconnecting… Messages you send go out once it's back."
+    : "Connection lost. Reconnecting… Messages you send go out once it's back.";
 };
 
 /**
@@ -60,12 +81,7 @@ export const ConnectionBar = () => {
   if (!stalled) {
     return null;
   }
-  let message = "Still signing you in to live data…";
-  if (!isWebSocketConnected) {
-    message = wasHealthy
-      ? "Connection lost. Reconnecting… Messages you send go out once it's back."
-      : "Still connecting…";
-  }
+  const message = barMessage(isWebSocketConnected, wasHealthy);
   return (
     <div
       className="flex items-center gap-2.5 border-b bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-3.5 py-[7px] text-sm"

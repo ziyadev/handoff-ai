@@ -12,6 +12,7 @@ import {
   setThreadPinned,
   threadHitValidator,
 } from "./navRecent";
+import { onlyTasks } from "./taskThreads";
 import type { ThreadActor } from "./threadAccess";
 import { requireThread, threadReader } from "./threadAccess";
 import type { SessionState, ThreadStatus } from "./threadModel";
@@ -122,7 +123,9 @@ const myOpenThreads = async (ctx: QueryCtx, actor: ThreadActor) => {
         .take(NAV_COUNT_CAP),
     ])
   );
-  return capped(new Set(lists.flat().map((thread) => thread._id)).size);
+  return capped(
+    new Set(onlyTasks(lists.flat()).map((thread) => thread._id)).size
+  );
 };
 
 const liveSessions = async (ctx: QueryCtx, organizationId: string) => {

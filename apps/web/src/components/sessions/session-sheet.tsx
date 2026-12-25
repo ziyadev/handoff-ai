@@ -5,6 +5,7 @@ import {
   Cancel01Icon,
   ComputerPhoneSyncIcon,
   ComputerTerminal01Icon,
+  FolderOpenIcon,
   MessageMultiple01Icon,
   MoreHorizontalIcon,
   PauseIcon,
@@ -92,7 +93,9 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { harnessIdFromName } from "#/lib/models.ts";
+import { useOpenFolder } from "#/lib/open-folder.ts";
 import {
   BUSY_REASON,
   canOfferRemoteControl,
@@ -130,15 +133,20 @@ const SessionDetails = ({ session }: { session: SessionSheetData }) => {
     value: string | undefined;
   }[] = [
     { label: "Model", value: session.model },
-    { label: "Repo", value: session.repo, mono: true },
+    { label: IS_DESKTOP ? "Folder" : "Repo", value: session.repo, mono: true },
     { label: "Branch", value: session.branch, mono: true },
     {
       label: "Pull request",
       value: session.pr ? `#${session.pr.number}` : undefined,
       href: session.pr?.url,
     },
-    { label: "VM", value: sandbox?.vm, mono: true },
-    { label: "Region", value: sandbox?.region },
+    // The desktop app runs agents on this computer: no VM or region.
+    ...(IS_DESKTOP
+      ? []
+      : [
+          { label: "VM", value: sandbox?.vm, mono: true },
+          { label: "Region", value: sandbox?.region },
+        ]),
   ];
   const shown = facts.filter((fact) => fact.value);
   const summary = [session.branch, session.pr ? `#${session.pr.number}` : null]
@@ -216,6 +224,15 @@ const SessionMenu = ({
   const ask = useCallback(() => setConfirming(true), []);
   const askToStop = useAskOrRun(ask, onStop);
   const canStop = session.harness !== undefined && !session.ended;
+  const { open: openLocal, pending: opening } = useOpenFolder();
+  // Desktop app: the session's local folder, shown in the file manager.
+  const localRepo =
+    IS_DESKTOP && session.repo?.startsWith("local/") ? session.repo : undefined;
+  const openFolder = useCallback(async () => {
+    if (localRepo) {
+      await openLocal(localRepo);
+    }
+  }, [localRepo, openLocal]);
   return (
     <>
       <DropdownMenu>
@@ -233,7 +250,7 @@ const SessionMenu = ({
                   to="/threads/$threadId"
                 >
                   <Icon icon={MessageMultiple01Icon} />
-                  Open thread
+                  Open task
                   <span className="text-fg-3 ml-auto font-mono text-[12px]">
                     {session.thread.key}
                   </span>
@@ -241,6 +258,12 @@ const SessionMenu = ({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
+          ) : null}
+          {localRepo ? (
+            <DropdownMenuItem disabled={opening} onSelect={openFolder}>
+              <Icon icon={FolderOpenIcon} />
+              Open folder
+            </DropdownMenuItem>
           ) : null}
           {canContinue ? (
             <DropdownMenuItem
@@ -282,8 +305,9 @@ const SessionMenu = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Stop {session.agent}'s session?</AlertDialogTitle>
             <AlertDialogDescription>
-              The agent stops mid-task and its sandbox shuts down. Its
-              transcript stays in the thread. This can't be undone.
+              {IS_DESKTOP
+                ? "The agent stops mid-task on this computer. Its branch and transcript stay. This can't be undone."
+                : "The agent stops mid-task and its sandbox shuts down. Its transcript stays in the task. This can't be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -452,13 +476,14 @@ export const TranscriptEmpty = ({ session }: { session: SessionSheetData }) => {
   if (!session.sessionId) {
     title = "No session";
     description =
-      "This agent runs inside Handoff. Its messages are in the thread.";
+      "This agent runs inside Handoff. Its messages are in the task.";
   } else if (session.ended) {
     description = "The session ended before the agent wrote anything.";
   } else if (session.live) {
     title = "Starting up";
-    description =
-      "The sandbox is getting ready. Steps show up here as they run.";
+    description = IS_DESKTOP
+      ? "The agent is starting on this computer. Steps show up here as they run."
+      : "The sandbox is getting ready. Steps show up here as they run.";
   }
   return (
     <EmptyState

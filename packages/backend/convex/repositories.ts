@@ -17,6 +17,7 @@ import {
 } from "./githubCleanup";
 import {
   githubAccountTypeValidator,
+  isDirectFolder,
   isLocalRepository,
   prepStepValidator,
   repositoryKindValidator,
@@ -27,6 +28,7 @@ import {
 import {
   attemptErrorOf,
   inspectLocalRepoRequest,
+  openLocalFolderRequest,
   pickLocalFolderRequest,
   workerConfigured,
 } from "./harnessWorker";
@@ -545,6 +547,7 @@ export const addLocal = action({
         branch: inspected.branch,
         folderName: inspected.name,
         cloneUrl: inspected.cloneUrl,
+        direct: inspected.direct,
       });
     return { ok: true as const, ...added };
   },
@@ -603,6 +606,68 @@ export const pickLocalFolder = action({
   },
 });
 
+/** The folder on this computer behind a local repository, for the viewer. */
+export const localFolderPath = internalQuery({
+  args: { fullName: v.string() },
+  returns: v.union(v.null(), v.string()),
+  handler: async (ctx, args) => {
+    const current = await resolveActive(ctx);
+    if (!current?.access) {
+      return null;
+    }
+    const rows = await workspaceRepositories(
+      ctx,
+      current.access.organization.id
+    );
+    const row = rows.find(
+      (item) =>
+        isLocalRepository(item) &&
+        item.fullName.toLowerCase() === args.fullName.toLowerCase()
+    );
+    return row?.localPath ?? null;
+  },
+});
+
+/**
+ * "Open folder" (desktop app only): shows a local repository's folder in the
+ * computer's file manager. Any member may; it only opens a window.
+ */
+export const openLocalFolder = action({
+  args: { fullName: v.string() },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), message: v.string() })
+  ),
+  handler: async (ctx, args) => {
+    if (env.HANDOFF_DESKTOP !== "1") {
+      throw new ConvexError(
+        "Local folders are only available in the desktop app."
+      );
+    }
+    const path: string | null = await ctx.runQuery(
+      internal.repositories.localFolderPath,
+      { fullName: args.fullName }
+    );
+    if (!path) {
+      return { ok: false as const, message: "That folder isn't in Handoff." };
+    }
+    if (!workerConfigured()) {
+      return {
+        ok: false as const,
+        message: "The local runtime isn't running yet. Try again in a moment.",
+      };
+    }
+    try {
+      const result = await openLocalFolderRequest(path);
+      return result.ok
+        ? { ok: true as const }
+        : { ok: false as const, message: result.message };
+    } catch (error) {
+      return { ok: false as const, message: attemptErrorOf(error).message };
+    }
+  },
+});
+
 /** Inserts a checked local folder (once per path) with a unique `local/<name>`. */
 export const insertLocalRepository = internalMutation({
   args: {
@@ -612,6 +677,8 @@ export const insertLocalRepository = internalMutation({
     branch: v.string(),
     folderName: v.string(),
     cloneUrl: v.string(),
+    /** No git: agents work in the folder itself (no branches). */
+    direct: v.optional(v.boolean()),
   },
   returns: v.object({
     repositoryId: v.id("repositories"),
@@ -625,7 +692,18 @@ export const insertLocalRepository = internalMutation({
         row.localPath !== undefined &&
         samePath(row.localPath, args.path)
     );
+    const direct = args.direct === true;
     if (existing) {
+      // The person set up git there since (or removed it): follow the folder.
+      if (isDirectFolder(existing) !== direct) {
+        await ctx.db.patch("repositories", existing._id, {
+          localMode: direct ? "direct" : undefined,
+          defaultBranch: args.branch,
+          cloneUrl: args.cloneUrl,
+          htmlUrl: args.cloneUrl,
+          updatedAt: Date.now(),
+        });
+      }
       return { repositoryId: existing._id, alreadyAdded: true };
     }
     if (rows.length >= MAX_REPOSITORIES) {
@@ -644,6 +722,7 @@ export const insertLocalRepository = internalMutation({
       organizationId: args.organizationId,
       kind: "local",
       localPath: args.path,
+      ...(direct ? { localMode: "direct" as const } : {}),
       owner: LOCAL_OWNER,
       name,
       fullName: `${LOCAL_OWNER}/${name}`,

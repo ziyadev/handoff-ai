@@ -19,8 +19,11 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "#/components/ui/sidebar.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { RecentSections, RecentThread } from "#/lib/recent-threads.ts";
 import { flattenSections } from "#/lib/recent-threads.ts";
+
+const RECENT_LABEL = IS_DESKTOP ? "Recent tasks" : "Recent threads";
 
 const SECTIONS = [
   { id: "needsYou", label: "Needs you" },
@@ -136,7 +139,7 @@ const RecentList = ({
           onClick={onNavigate}
           to="/threads"
         >
-          All threads
+          {IS_DESKTOP ? "All tasks" : "All threads"}
         </Link>
       </SidebarGroup>
     </nav>
@@ -160,11 +163,11 @@ const RailRecent = ({ sections }: { sections: RecentSections }) => {
             <SidebarMenuButton
               asChild
               isActive={open}
-              tooltip={{ children: "Recent threads" }}
+              tooltip={{ children: RECENT_LABEL }}
             >
-              <PopoverTrigger aria-label="Recent threads">
+              <PopoverTrigger aria-label={RECENT_LABEL}>
                 <Icon icon={Clock01Icon} />
-                <span>Recent threads</span>
+                <span>{RECENT_LABEL}</span>
               </PopoverTrigger>
             </SidebarMenuButton>
             <PopoverContent

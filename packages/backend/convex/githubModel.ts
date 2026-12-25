@@ -156,6 +156,9 @@ export const repositoryFields = {
   kind: v.optional(repositoryKindValidator),
   // Absolute path of a local repository's work tree (as the computer spells it).
   localPath: v.optional(v.string()),
+  // A local folder without git ("direct"): agents work in the folder itself
+  // (no clone, branch or merge); unset = a git folder (branch flow).
+  localMode: v.optional(v.literal("direct")),
   // Unset for local repositories (GitHub repositories always have both).
   installationId: v.optional(v.id("githubInstallations")),
   // GitHub's numeric repository id: the identity (owner/name change on
@@ -218,6 +221,12 @@ interface RepositoryIdentity {
   installationId?: Id<"githubInstallations">;
   kind?: "github" | "local";
 }
+
+/** A local folder without git: agents work in it in place (no branches). */
+export const isDirectFolder = (row: {
+  kind?: "github" | "local";
+  localMode?: "direct";
+}) => row.kind === "local" && row.localMode === "direct";
 
 /** A folder on the desktop app's computer (no GitHub, no PRs, no CI). */
 export const isLocalRepository = (row: { kind?: "github" | "local" }) =>

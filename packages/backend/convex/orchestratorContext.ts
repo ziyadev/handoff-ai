@@ -57,6 +57,7 @@ import {
   agentDisplayName,
   CLOSED_THREAD_STATUSES,
   clipLine,
+  isChatThread,
   threadKey,
   userIdOfKey,
 } from "./threadModel";
@@ -564,6 +565,11 @@ const memoryOf = async (
  * Everything one turn needs (null when the thread or the orchestrator is
  * gone). `agentKey` names a specialist orchestrator agent; absent = the lead.
  */
+
+/** The thread as the turn's logs name it: "HND-12 Fix login", or "Chat <title>". */
+const turnThreadName = (thread: Doc<"threads">): string =>
+  `${isChatThread(thread) ? "Chat" : threadKey(thread.number)} ${thread.title}`;
+
 export const load = internalQuery({
   args: {
     threadId: v.id("threads"),
@@ -652,6 +658,7 @@ export const load = internalQuery({
       now,
       thread: {
         key: threadKey(thread.number),
+        ...(thread.kind === "chat" ? { kind: "chat" as const } : {}),
         title: thread.title,
         status: thread.status,
         attention: thread.attention,
@@ -685,6 +692,7 @@ export const load = internalQuery({
             ? {
                 local: true,
                 ...(repo.localPath ? { localPath: repo.localPath } : {}),
+                ...(repo.localMode === "direct" ? { direct: true } : {}),
               }
             : {}),
           snapshotReady: repo.snapshot !== undefined,
@@ -742,7 +750,7 @@ export const load = internalQuery({
       orchestratorPaused: isPausedTurn(self, selfAgent),
       overBudget,
       specialistKey: selfAgent?.key,
-      threadTitle: `${threadKey(thread.number)} ${thread.title}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
+      threadTitle: `${turnThreadName(thread)}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
     };
   },
 });

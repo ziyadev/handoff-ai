@@ -15,6 +15,7 @@ import {
   agentStatusValidator,
   attentionValidator,
   BOARD_PRIORITY_ORDER,
+  isChatThread,
   threadKey,
   threadPriorityValidator,
   threadSourceKindValidator,
@@ -113,6 +114,7 @@ interface ColumnFilters {
 }
 
 const keepThread = (thread: Doc<"threads">, filters: ColumnFilters) =>
+  !isChatThread(thread) &&
   (filters.repositoryId === undefined ||
     thread.repositoryId === filters.repositoryId) &&
   (filters.sourceKind === undefined ||

@@ -12,7 +12,7 @@ import {
 } from "./orchestratorWake";
 import { postEvent } from "./threadCore";
 import type { OrchestratorState } from "./threadModel";
-import { isParkedThread } from "./threadModel";
+import { isChatThread, isParkedThread } from "./threadModel";
 
 // Thread stall detector (cron, every 15 minutes). An open thread (To do, In
 // progress, In review) idle for IDLE_MS with nothing running, nothing pending
@@ -387,6 +387,8 @@ const checkThread = async (
     !(thread && isScannedStatus(thread.status)) ||
     thread.updatedAt >= now - IDLE_MS ||
     isParkedThread(thread) ||
+    // A Home chat is a conversation, never stalled work.
+    thread.kind === "chat" ||
     (await leadPaused(ctx, thread))
   ) {
     return 0;
@@ -415,7 +417,10 @@ const scanPage = async (
     .take(STALL_PAGE);
   // Threads not woken yet go first: a capped run doesn't spend its turns
   // re-waking the same oldest threads while newer ones wait.
-  const open = page.filter((thread) => !isParkedThread(thread));
+  // Chats (chats.ts) wait on their person by design: never a stall.
+  const open = page.filter(
+    (thread) => !(isParkedThread(thread) || isChatThread(thread))
+  );
   return {
     ids: [
       ...open.filter((thread) => thread.stall === undefined),

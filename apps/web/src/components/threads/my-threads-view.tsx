@@ -8,6 +8,7 @@ import type { ThreadTableGroup } from "#/components/threads/table/thread-groups.
 import { ThreadTable } from "#/components/threads/table/thread-table.tsx";
 import { ThreadTableSkeleton } from "#/components/threads/table/thread-table-skeleton.tsx";
 import { useThreadListItems } from "#/components/threads-view.tsx";
+import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import { membersQuery } from "#/lib/workspace.ts";
@@ -62,15 +63,15 @@ const TAB_LABELS: Record<MineTab, string> = {
 const EMPTY_COPY: Record<MineTab, { description: string; title: string }> = {
   assigned: {
     title: "Nothing assigned to you",
-    description: "Threads someone assigns to you, or you take, show up here.",
+    description: "Tasks someone assigns to you, or you take, show up here.",
   },
   involved: {
-    title: "No threads yet",
-    description: "Threads you open, or are brought into, show up here.",
+    title: "No tasks yet",
+    description: "Tasks you open, or are brought into, show up here.",
   },
   created: {
-    title: "You haven't opened a thread",
-    description: "Threads you open show up here.",
+    title: "You haven't opened a task",
+    description: "Tasks you open show up here.",
   },
 };
 
@@ -128,9 +129,9 @@ export const MyThreadsView = () => {
   if (isError) {
     return (
       <EmptyState
-        description="Check your connection and reload the page."
+        description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
-        title="Couldn't load threads"
+        title="Couldn't load tasks"
         tone="error"
       />
     );
@@ -139,7 +140,7 @@ export const MyThreadsView = () => {
   return (
     <div className="flex flex-col gap-4">
       <FilterTabs
-        label="My threads"
+        label="My tasks"
         onChange={setPicked}
         options={options}
         value={tab}

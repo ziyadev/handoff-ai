@@ -16,6 +16,7 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { SubmitButton } from "#/components/auth/auth-controls.tsx";
 import { PageData } from "#/components/page-data.tsx";
+import { webOnlySettingsPage } from "#/components/settings/settings-nav.tsx";
 import {
   SettingsNote,
   SettingsPage,
@@ -47,6 +48,7 @@ import {
 const PAGE_QUERIES = [activeWorkspaceQuery, rolesQuery];
 
 export const Route = createFileRoute("/_app/settings/permissions")({
+  beforeLoad: () => webOnlySettingsPage(),
   head: () => ({ meta: seo({ title: "Permissions" }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   component: PermissionsPageRoute,

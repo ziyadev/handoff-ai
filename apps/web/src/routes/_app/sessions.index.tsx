@@ -26,6 +26,7 @@ import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { useSessionTranscript } from "#/components/thread/use-thread-state.ts";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
+import { CHECK_CONNECTION_AND_RELOAD, IS_DESKTOP } from "#/lib/desktop.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
 import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -52,7 +53,7 @@ export const Route = createFileRoute("/_app/sessions/")({
 
 type Tab = "live" | "waiting" | "idle" | "paused" | "finished";
 
-// Tabs follow the displayed state. "Live" is every session whose sandbox is
+// Tabs follow the displayed state. "Live" is every session whose worker is
 // still up (so Idle is a subset of it, like Waiting and Paused); Idle gets its
 // own tab rather than joining Finished because an idle session isn't over: it
 // can still take a follow-up.
@@ -77,7 +78,7 @@ const TABS: {
 ];
 
 const emptyCopy: Record<Tab, string> = {
-  live: "No worker is running right now. Sessions start when the orchestrator delegates work in a thread.",
+  live: "No worker is running right now. Sessions start when the orchestrator delegates work in a task.",
   waiting:
     "No session is waiting on a person. A session waits here while a person drives it between turns.",
   idle: "No session is idle. A worker goes idle after it finishes a turn, and can take a follow-up.",
@@ -193,7 +194,7 @@ function SessionsPage() {
   } else if (isError) {
     list = (
       <EmptyState
-        description="Check your connection and reload the page."
+        description={CHECK_CONNECTION_AND_RELOAD}
         icon={AlertCircleIcon}
         title="Couldn't load sessions"
         tone="error"
@@ -214,7 +215,7 @@ function SessionsPage() {
           aria-hidden="true"
           className={`text-fg-3 grid min-h-8 items-center border-b px-3.5 text-xs font-medium @max-3xl:hidden ${SESSION_COLUMNS}`}
         >
-          <span className="col-start-2">Agent · thread</span>
+          <span className="col-start-2">Agent · task</span>
           <span>State</span>
           <span>Agent · branch</span>
           <span className="text-right">Cost</span>
@@ -235,10 +236,15 @@ function SessionsPage() {
 
   return (
     <AppPage
-      subtitle="Every worker agent session across threads, each in its own sandbox."
+      subtitle={
+        IS_DESKTOP
+          ? "Every coding agent run on this computer, across tasks."
+          : "Every worker agent session across tasks, each in its own sandbox."
+      }
       title="Sessions"
     >
-      <StatStrip label="Sessions summary" stats={stats} />
+      {/* The desktop app's tabs carry the counts; no summary cards. */}
+      {IS_DESKTOP ? null : <StatStrip label="Sessions summary" stats={stats} />}
 
       <ToggleGroup
         aria-label="Session state"

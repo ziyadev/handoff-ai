@@ -2,12 +2,20 @@
  * Desktop end-to-end test: the built host (src-tauri/resources) with a fresh
  * data dir and a fake home that has a Claude Code login, a stand-in `claude`
  * CLI (stub-claude.mjs) and a scripted orchestrator model (fake-llm.ts).
- * Drives the real web app in Chromium: sign up, see the computer's Claude
+ * Drives the real web app in Chromium: open it the way the desktop window
+ * does (signed in to this computer's account, no form), see the computer's Claude
  * login, add a local folder, hand off a task, and checks that the agent's
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
- * hanging.
+ * hanging. Then "work on the folder called notes-folder" (a plain folder on
+ * the Desktop, no git): the orchestrator finds it by name, adds it and
+ * delegates, and the agent's file lands directly in that folder. In the Home
+ * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
+ * chat-notes" starts a task linked in the chat (the folder found and added
+ * by create_task), the agent writes the file and the task reports back into
+ * the chat. Last, "Generate" on the role draws an avatar with the model and
+ * the role keeps it, then About & updates, Appearance and the quick prompt.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -15,6 +23,7 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -28,6 +37,15 @@ import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
+  AVATAR_MARK,
+  CHAT_HI_REPLY,
+  CHAT_TASK_ASK,
+  CHAT_TASK_DONE,
+  CHAT_TASK_MARK,
+  CHAT_TASK_REPLY,
+  CHAT_TASK_TITLE,
+  DIRECT_DONE_REPLY,
+  DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
@@ -68,6 +86,12 @@ const home = join(OUT, "home");
 const dataDir = join(OUT, "data");
 const project = join(OUT, "my-project");
 const secondProject = join(OUT, "second-project");
+/** A plain folder (no git) on the fake Desktop, found by name. */
+const DIRECT_FOLDER_NAME = "notes-folder";
+const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
+/** A plain folder the Home chat names for its task. */
+const CHAT_FOLDER_NAME = "chat-notes";
+const chatFolder = join(home, "Desktop", CHAT_FOLDER_NAME);
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
   join(home, ".claude", ".credentials.json"),
@@ -194,8 +218,15 @@ git(
   "init"
 );
 
+mkdirSync(directFolder, { recursive: true });
+writeFileSync(join(directFolder, "todo.txt"), "buy milk\n");
+mkdirSync(chatFolder, { recursive: true });
+writeFileSync(join(chatFolder, "ideas.txt"), "a chat-made task\n");
+
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
+  chatFolder: { name: CHAT_FOLDER_NAME, path: chatFolder },
+  directFolder: { name: DIRECT_FOLDER_NAME, path: directFolder },
   folderPath: secondProject,
   port: FAKE_LLM_PORT,
   role: ROLE,
@@ -204,6 +235,9 @@ const llm = startFakeLlm({
 
 step(`starting the host (data: ${dataDir})`);
 const hostLog: string[] = [];
+const READY_LINE = /HANDOFF_READY (?<url>\S+)/u;
+/** The URL the Tauri shell opens: it signs the window in. */
+let openUrl = "";
 const host = spawn(
   BUN,
   [
@@ -220,7 +254,9 @@ const ready = new Promise<void>((done, fail) => {
   const onData = (chunk: Buffer) => {
     const text = chunk.toString();
     hostLog.push(text);
-    if (text.includes("HANDOFF_READY") || text.includes("ready:")) {
+    const url = READY_LINE.exec(text)?.groups?.url;
+    if (url) {
+      openUrl = url;
       done();
     }
   };
@@ -261,17 +297,49 @@ try {
   const shot = (name: string) =>
     page.screenshot({ path: join(OUT, `${name}.png`) });
 
-  step("sign up");
-  await page.goto(`${WEB}/sign-up`);
-  await page.getByLabel("Name").fill("E2E Tester");
-  await page.getByLabel("Email").fill("tester@example.com");
-  await page.getByLabel("Password").fill("correct-horse-battery-1");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.waitForURL((url) => !url.pathname.includes("sign-up"), {
+  step("no key: the password form, not a silent sign-in");
+  await page.goto(`${WEB}/api/desktop/sign-in?key=wrong`);
+  await page.getByLabel("Password").waitFor({ timeout: 30_000 });
+  await shot("00-no-key");
+
+  step("open the app like the desktop window: signed in, no form");
+  if (!openUrl.includes("/api/desktop/sign-in?key=")) {
+    throw new Error(`the host opens ${openUrl}, not the desktop sign-in`);
+  }
+  await page.goto(openUrl);
+  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
     timeout: STEP_TIMEOUT_MS,
   });
   await page.waitForLoadState("networkidle");
   await shot("01-signed-in");
+
+  step("sign out, then back in with one click (the key is in a cookie)");
+  const signedOut = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    return response.ok;
+  });
+  if (!signedOut) {
+    throw new Error("signing out failed");
+  }
+  await page.goto(`${WEB}/sign-in?signedOut=true`);
+  await page.getByRole("link", { name: "Sign in", exact: true }).waitFor();
+  await shot("01b-signed-out-page");
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => !url.pathname.includes("sign-in"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+
+  step("Home is a chat with Handoff");
+  await page.goto(`${WEB}/dashboard`);
+  await page
+    .getByRole("heading", { name: "What are we working on?" })
+    .waitFor({ timeout: 30_000 });
+  await page.getByLabel("Message Handoff").waitFor();
+  await shot("01c-home-chat");
 
   step("the Claude Code login on this computer is used");
   await page.goto(`${WEB}/harnesses`);
@@ -279,19 +347,31 @@ try {
   await shot("02-agents");
 
   step("add the project folder");
-  await page.goto(`${WEB}/dashboard`);
+  await page.goto(`${WEB}/threads/new`);
   await page.getByRole("button", { name: "Add a folder" }).first().click();
   await page.getByRole("textbox", { name: "Folder" }).fill(project);
   await page.getByRole("button", { name: "Add folder" }).click();
   await page.getByText("my-project").first().waitFor({ timeout: 30_000 });
   await shot("03-folder-added");
 
+  // A fill before the page hydrates is lost (slow Windows runners): fill until
+  // the Hand off button turns on.
+  const fillTask = async (text: string, attemptsLeft = 10): Promise<void> => {
+    await page.getByLabel("What should get done?").fill(text);
+    if (await page.getByRole("button", { name: "Hand off" }).isEnabled()) {
+      return;
+    }
+    if (attemptsLeft <= 1) {
+      throw new Error("the Hand off button never turned on");
+    }
+    await page.waitForTimeout(1000);
+    await fillTask(text, attemptsLeft - 1);
+  };
+
   step("hand off a task");
-  await page
-    .getByLabel("What should get done?")
-    .fill("Add a HELLO.md with a greeting to the project.");
+  await fillTask("Add a HELLO.md with a greeting to the project.");
   await page.getByRole("button", { name: "Hand off" }).click();
-  await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+  await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
     timeout: STEP_TIMEOUT_MS,
   });
   step(`thread open: ${page.url()}`);
@@ -315,10 +395,10 @@ try {
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
 
   const newThread = async (text: string) => {
-    await page.goto(`${WEB}/dashboard`);
-    await page.getByLabel("What should get done?").fill(text);
+    await page.goto(`${WEB}/threads/new`);
+    await fillTask(text);
     await page.getByRole("button", { name: "Hand off" }).click();
-    await page.waitForURL((url) => url.pathname.includes("/threads/"), {
+    await page.waitForURL((url) => url.pathname.startsWith("/threads/hnd-"), {
       timeout: STEP_TIMEOUT_MS,
     });
     step(`thread open: ${page.url()}`);
@@ -341,6 +421,137 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("06-picker-fallback");
+
+  step("a plain folder named in a thread: found, added, worked on in place");
+  await newThread(
+    `${DIRECT_FOLDER_ASK} ${DIRECT_FOLDER_NAME} and add a HELLO.md there.`
+  );
+  await page
+    .getByText(DIRECT_DONE_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("07-direct-folder-done");
+  const direct = readFileSync(join(directFolder, "HELLO.md"), "utf8");
+  process.stdout.write(`  ${directFolder}/HELLO.md:\n${direct}\n`);
+  if (existsSync(join(directFolder, ".git"))) {
+    throw new Error("git was set up in the plain folder");
+  }
+  if (readFileSync(join(directFolder, "todo.txt"), "utf8") !== "buy milk\n") {
+    throw new Error("the plain folder's own file changed");
+  }
+
+  /** The task links on the Tasks page (chats never show there). */
+  const taskLinks = async () => {
+    await page.goto(`${WEB}/threads`);
+    await page.waitForLoadState("networkidle");
+    await page
+      .locator('a[href^="/threads/hnd-"]')
+      .first()
+      .waitFor({ timeout: 30_000 });
+    return await page.locator('a[href^="/threads/hnd-"]').count();
+  };
+  const tasksBefore = await taskLinks();
+
+  step('Home chat: "hi" gets an answer, and no task');
+  await page.goto(`${WEB}/dashboard`);
+  const message = page.getByLabel("Message Handoff");
+  await message.fill("hi");
+  await message.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  step(`chat open: ${page.url()}`);
+  const chatUrl = page.url();
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("08-chat-hi");
+  if (llm.calls.includes("create_task")) {
+    throw new Error('"hi" started a task');
+  }
+  const tasksAfterHi = await taskLinks();
+  if (tasksAfterHi !== tasksBefore) {
+    throw new Error(
+      `the chat shows on the Tasks page (${tasksBefore} -> ${tasksAfterHi})`
+    );
+  }
+
+  step("Home chat: a folder task, linked in the chat, reports back");
+  await page.goto(chatUrl);
+  await page.getByText(CHAT_HI_REPLY).first().waitFor({ timeout: 30_000 });
+  await page
+    .getByLabel("Message Handoff")
+    .fill(`Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`);
+  await page.getByLabel("Message Handoff").press("Enter");
+  await page
+    .getByText(CHAT_TASK_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const chip = page
+    .getByRole("navigation", { name: "Tasks from this chat" })
+    .getByRole("link")
+    .first();
+  await chip.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // The back-report: "[HND-n](…) "<title>" is done: <the task's last words>".
+  await page
+    .getByText(`is done: ${CHAT_TASK_DONE}`)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("09-chat-task-reported");
+  const chatHello = readFileSync(join(chatFolder, "HELLO.md"), "utf8");
+  process.stdout.write(`  ${chatFolder}/HELLO.md:\n${chatHello}\n`);
+  if (existsSync(join(chatFolder, ".git"))) {
+    throw new Error("git was set up in the chat's plain folder");
+  }
+  // The task opens beside the chat.
+  await chip.click();
+  await page
+    .getByText(`${CHAT_TASK_MARK} `)
+    .first()
+    .waitFor({ timeout: 30_000 });
+  await shot("10-chat-task-page");
+  if ((await taskLinks()) !== tasksBefore + 1) {
+    throw new Error("the chat's task isn't on the Tasks page");
+  }
+  await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
+  await shot("11-tasks-page");
+
+  step(
+    "Generate an avatar for the role: the model draws it, the role keeps it"
+  );
+  await page.goto(`${WEB}/agents/${ROLE}`);
+  await page.getByRole("button", { name: "Edit role" }).click();
+  await page.getByRole("button", { name: "Generate" }).click();
+  // The model's own drawing (not the composer's stand-in).
+  await page
+    .getByText(AVATAR_MARK.why)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("12-avatar-drawn");
+  await page.getByRole("button", { name: "Use it" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page
+    .getByRole("button", { name: "Save changes" })
+    .waitFor({ state: "detached", timeout: 30_000 });
+  await page.reload();
+  await page.getByRole("button", { name: "Edit role" }).click();
+  const drawn = page.getByRole("radio", { name: "Drawn for this agent" });
+  await drawn.waitFor({ state: "attached", timeout: 30_000 });
+  if (!(await drawn.isChecked())) {
+    throw new Error("the drawn avatar wasn't saved on the role");
+  }
+  const rendered = await page
+    .locator("label", { has: drawn })
+    .locator("svg path, svg rect, svg circle")
+    .count();
+  if (rendered === 0) {
+    throw new Error("the drawn avatar didn't render");
+  }
+  await shot("13-avatar-saved");
+  if (!llm.calls.includes("draw_mark")) {
+    throw new Error("Generate never asked the model");
+  }
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
   const log = hostLog.join("");
   if (CLI_SOURCE !== "pinned" && log.includes("tools: installing")) {
@@ -348,6 +559,58 @@ try {
       `the runtime installed CLIs although they're on PATH:\n${log}`
     );
   }
+
+  step("About & updates: no Tauri API in a browser, no crash");
+  await page.goto(`${WEB}/settings/updates`);
+  await page
+    .getByRole("heading", { name: "About & updates" })
+    .waitFor({ timeout: 30_000 });
+  await page
+    .getByText("Updates are checked and installed by the Handoff desktop app")
+    .waitFor({ timeout: 30_000 });
+  await shot("14-about-and-updates");
+  await page.goto(`${WEB}/settings/appearance`);
+  await page.getByRole("heading", { name: "Appearance" }).first().waitFor({
+    timeout: 30_000,
+  });
+  await shot("15-settings-appearance");
+
+  step("quick prompt: only the palette, over a transparent page");
+  // The same page (signed in), at the quick window's size.
+  const quick = page;
+  await quick.setViewportSize({ width: 760, height: 540 });
+  await quick.goto(`${WEB}/quick`);
+  const prompt = quick.getByPlaceholder("Ask Handoff or run a command…");
+  await prompt.waitFor({ timeout: 30_000 });
+  const background = await quick.evaluate(() =>
+    [document.documentElement, document.body]
+      .map((element) => getComputedStyle(element).backgroundColor)
+      .join(" ")
+  );
+  if (background !== "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)") {
+    throw new Error(`the quick prompt's page isn't transparent: ${background}`);
+  }
+  await quick.screenshot({
+    path: join(OUT, "16-quick-prompt.png"),
+    omitBackground: true,
+  });
+  // A command name runs the command; a sentence asks Handoff.
+  await prompt.fill("dark");
+  await quick
+    .getByRole("option")
+    .first()
+    .getByText("Mode: Dark")
+    .waitFor({ timeout: 10_000 });
+  await prompt.fill("why is the build slow on my laptop");
+  await quick
+    .getByRole("option")
+    .first()
+    .getByText("Ask Handoff:")
+    .waitFor({ timeout: 10_000 });
+  await quick.screenshot({
+    path: join(OUT, "17-quick-prompt-ask.png"),
+    omitBackground: true,
+  });
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {

@@ -10,6 +10,7 @@ import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import type { SessionDriverView } from "#/components/sessions/session-types.ts";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { getModelsForHarness } from "#/lib/models.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import type {
@@ -375,7 +376,9 @@ export const useSessionActions = (
       stop: (id: string) =>
         run(
           () => stopMutation({ sessionId: asSessionId(id) }),
-          `Stopped ${agentOf(id)}'s session. Its sandbox is shutting down.`,
+          IS_DESKTOP
+            ? `Stopped ${agentOf(id)}'s session.`
+            : `Stopped ${agentOf(id)}'s session. Its sandbox is shutting down.`,
           "Couldn't stop the session."
         ),
       suspend: (id: string) =>

@@ -203,7 +203,7 @@ export const IdleFooter = ({
   } else {
     content = (
       <span className="text-fg-3 text-sm">
-        Runs inside Handoff · @mention it in the thread
+        Runs inside Handoff · @mention it in the task
       </span>
     );
   }

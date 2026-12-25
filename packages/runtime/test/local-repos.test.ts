@@ -1,6 +1,13 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runWithTimeout } from "../src/container.ts";
@@ -191,6 +198,59 @@ test("the host container never rewrites file:// URLs", () => {
   expect(container.mapText("x=/tmp/a", false)).toBe(`x=${sandboxTmp}/a`);
 });
 
+test("a mounted work folder: /home/agent/work is the user's folder", async () => {
+  const folder = join(root, "direct-mount");
+  mkdirSync(folder);
+  const container = new HostContainer({
+    root: join(root, "box-direct"),
+    pathBefore: [],
+    pathAfter: [],
+  });
+  const sandboxWork = container.hostPath("/home/agent/work");
+  container.mountWorkFolder(folder);
+  expect(container.hostPath("/home/agent/work")).toBe(folder);
+  expect(container.mapText("cat /home/agent/work/a.txt", false)).toBe(
+    `cat ${folder}/a.txt`
+  );
+  // Only the work tree: the rest of the home and look-alikes stay in the box.
+  expect(container.hostPath("/home/agent/workspace")).not.toContain(folder);
+  expect(container.hostPath("/home/agent/.claude")).not.toContain(folder);
+  container.start();
+  const exec = await runWithTimeout(
+    container,
+    ["sh", "-c", "printf hi > note.txt"],
+    { cwd: "/home/agent/work", timeoutMs: 10_000 }
+  );
+  expect(exec.exitCode).toBe(0);
+  expect(readFileSync(join(folder, "note.txt"), "utf8")).toBe("hi");
+  await container.destroy();
+  // Destroying the sandbox never touches the folder, and unmounts it.
+  expect(readFileSync(join(folder, "note.txt"), "utf8")).toBe("hi");
+  expect(container.hostPath("/home/agent/work")).toBe(sandboxWork);
+});
+
+test("repo.direct: only for a local folder", () => {
+  const body = (cloneUrl: string) => ({
+    organizationId: "org_1",
+    userId: "user-1",
+    sessionId: "sess1",
+    harnessId: "claude-code",
+    repo: {
+      fullName: "local/notes",
+      cloneUrl,
+      branch: "main",
+      workBranch: "handoff/hnd-1-fixer",
+      direct: true,
+    },
+    gitToken: "",
+    prompt: "Tidy up",
+  });
+  process.env[LOCAL_REPOS_ENV] = "1";
+  const local = parseRunStart(body("file:///home/me/notes"));
+  expect(local.ok && local.value.repo.direct).toBe(true);
+  expect(parseRunStart(body("https://github.com/a/b.git")).ok).toBe(false);
+});
+
 describe("inspect", () => {
   test("a git repository: top level, branch, name, file URL", async () => {
     const dir = makeRepo("inspect-me");
@@ -202,15 +262,24 @@ describe("inspect", () => {
       branch: "main",
       name: "inspect-me",
       cloneUrl: fileUrlOf(dir),
+      direct: false,
     });
   });
 
-  test("a plain folder: not_a_repo, then git init + first commit", async () => {
+  test("a plain folder: direct (no git set up); git init only when asked", async () => {
     const dir = join(root, "plain folder");
     mkdirSync(dir);
     writeFileSync(join(dir, "notes.txt"), "x\n");
     const first = await inspectLocalRepo({ path: dir });
-    expect(first).toMatchObject({ ok: false, code: "not_a_repo" });
+    expect(first).toEqual({
+      ok: true,
+      direct: true,
+      path: dir,
+      branch: "main",
+      name: "plain folder",
+      cloneUrl: fileUrlOf(dir),
+    });
+    expect(existsSync(join(dir, ".git"))).toBe(false);
     const second = await inspectLocalRepo({ path: dir, initGit: true });
     expect(second).toMatchObject({ ok: true, branch: "main", path: dir });
     expect(git(dir, "log", "--format=%s")).toBe("Initial commit");

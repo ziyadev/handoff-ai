@@ -1,12 +1,17 @@
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   Add01Icon,
   ArrowDown01Icon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  Folder01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Plug01Icon,
   RepeatIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
+import { useQuery } from "@tanstack/react-query";
 import {
   Link,
   useHydrated,
@@ -27,6 +32,7 @@ import {
   pageTitle,
   primaryNav,
 } from "#/components/nav-items.ts";
+import { QuickActionBridge } from "#/components/quick-prompt/quick-action-bridge.tsx";
 import { RouteProgress } from "#/components/route-progress.tsx";
 import {
   RecentThreadsProvider,
@@ -65,8 +71,10 @@ import {
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
 import type { UserMenuProps } from "#/components/user-menu.tsx";
+import { useAppHistory } from "#/hooks/use-app-history.ts";
 import { useShellShortcuts } from "#/hooks/use-go-shortcuts.ts";
 import { useAppearance } from "#/lib/appearance.ts";
+import { chatQuery } from "#/lib/chats-api.ts";
 import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { useDateFormatSync } from "#/lib/format-date.ts";
 import { useReconcileConnections } from "#/lib/harnesses.ts";
@@ -114,8 +122,8 @@ const isAppPath = (pathname: string): pathname is AppPath =>
 
 // DESIGN.md 8.6: crumbs start on the gutter; below 640px only the page shows.
 // Settings sub-pages get a "Settings" crumb (DESIGN.md 10.1); thread pages
-// get a "Threads" crumb and the thread key; a session workspace gets
-// "Threads / HND-88 / Fixer", the thread crumb linking back to the thread.
+// get a "Tasks" crumb and the thread key; a session workspace gets
+// "Tasks / HND-88 / Fixer", the thread crumb linking back to the thread.
 const THREAD_PATH = /^\/threads\/(?<id>[^/]+)/u;
 const SESSION_PATH = /^\/sessions\/(?<id>[^/]+)/u;
 // An orchestrator page gets "Orchestrators / Security" (the list lives in Settings).
@@ -125,7 +133,14 @@ const AGENT_PATH = /^\/agents\/(?<slug>[^/]+)/u;
 // A routine's page gets "Routines / Weekly dependency audit".
 const ROUTINE_PATH = /^\/routines\/(?<id>[^/]+)/u;
 
+// A Home chat gets its title; the task composer "Tasks / New task".
+const CHAT_PATH = /^\/chat\/(?<id>[^/]+)/u;
+const NEW_TASK_PATH = "/threads/new";
+
 const crumbTitle = (pathname: string, threadId: string | undefined) => {
+  if (pathname === NEW_TASK_PATH) {
+    return "New task";
+  }
   if (threadId !== undefined) {
     return keyFromParam(threadId) ?? "Not found";
   }
@@ -221,7 +236,7 @@ const SessionCrumbs = ({ id }: { id: string }) => {
   return (
     <>
       <Crumb>
-        <Link to="/threads">Threads</Link>
+        <Link to="/threads">{pageTitle["/threads"]}</Link>
       </Crumb>
       <Crumb>
         <Link params={{ threadId: session.thread.id }} to="/threads/$threadId">
@@ -233,8 +248,17 @@ const SessionCrumbs = ({ id }: { id: string }) => {
   );
 };
 
+const ChatCrumb = ({ id }: { id: string }) => {
+  const { data: chat, isPending } = useQuery(chatQuery(id as Id<"threads">));
+  return <PageCrumb>{useCrumbName(chat?.title, isPending)}</PageCrumb>;
+};
+
 /** The trail after the workspace; each kind of page reads only its own data. */
 const PageCrumbs = ({ pathname }: { pathname: string }) => {
+  const chat = CHAT_PATH.exec(pathname)?.groups?.id;
+  if (chat !== undefined) {
+    return <ChatCrumb id={chat} />;
+  }
   const orchestrator = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
   if (orchestrator !== undefined) {
     return <OrchestratorCrumbs slug={orchestrator} />;
@@ -261,7 +285,7 @@ const PageCrumbs = ({ pathname }: { pathname: string }) => {
       ) : null}
       {thread === undefined ? null : (
         <Crumb>
-          <Link to="/threads">Threads</Link>
+          <Link to="/threads">{pageTitle["/threads"]}</Link>
         </Crumb>
       )}
       <PageCrumb>{crumbTitle(pathname, thread)}</PageCrumb>
@@ -318,10 +342,18 @@ const NewMenu = ({ onNewThread }: { onNewThread: () => void }) => {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
-              <Link to={CONNECTIONS_PATH}>
-                <Icon icon={Plug01Icon} />
-                Connection
-              </Link>
+              {/* Desktop app: what you connect is a folder on this computer. */}
+              {IS_DESKTOP ? (
+                <Link search={{ add: true }} to={CONNECTIONS_PATH}>
+                  <Icon icon={Folder01Icon} />
+                  Folder
+                </Link>
+              ) : (
+                <Link to={CONNECTIONS_PATH}>
+                  <Icon icon={Plug01Icon} />
+                  Connection
+                </Link>
+              )}
             </DropdownMenuItem>
           </>
         ) : null}
@@ -373,6 +405,63 @@ const TopBar = ({
     <ThemeToggle />
   </header>
 );
+
+const HistoryButton = ({
+  direction,
+  disabled,
+  onClick,
+}: {
+  direction: "Back" | "Forward";
+  disabled: boolean;
+  onClick: () => void;
+}) => (
+  <Button
+    aria-label={direction}
+    className="text-fg-3"
+    disabled={disabled}
+    onClick={onClick}
+    size="icon-sm"
+    title={direction}
+    variant="ghost"
+  >
+    <Icon
+      className="size-4"
+      icon={direction === "Back" ? ArrowLeft01Icon : ArrowRight01Icon}
+    />
+  </Button>
+);
+
+/**
+ * The desktop app's title bar, in place of the web top bar: the window's
+ * chrome (the sidebar's colour, the drag region, a double click maximizes;
+ * desktop.css keeps it clear of the traffic lights or caption buttons) with
+ * the sidebar toggle, back / forward through the app's pages and where you
+ * are. Search, New and the inbox live in the sidebar, the theme in Settings.
+ * Top-level pages show their name; deeper ones a short trail to their parents.
+ */
+const DesktopTitleBar = () => {
+  const { pathname } = useLocation();
+  const { back, canGoBack, canGoForward, forward } = useAppHistory();
+  return (
+    <header
+      className="bg-sidebar border-sidebar-border relative z-[5] flex h-(--desktop-titlebar-h) shrink-0 items-center gap-0.5 border-b pr-3 pl-2"
+      {...titleBarProps}
+    >
+      <SidebarTrigger className="text-fg-3" />
+      <HistoryButton direction="Back" disabled={!canGoBack} onClick={back} />
+      <HistoryButton
+        direction="Forward"
+        disabled={!canGoForward}
+        onClick={forward}
+      />
+      <Breadcrumb className="ml-2 min-w-0 flex-1 text-sm">
+        <BreadcrumbList className="flex-nowrap">
+          <PageCrumbs pathname={pathname} />
+        </BreadcrumbList>
+      </Breadcrumb>
+    </header>
+  );
+};
 
 // DESIGN.md 4.2 / 8.8: bottom tab bar below 640px with the sidebar's own rows;
 // "More" opens the drawer.
@@ -510,6 +599,12 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
               onOpenPalette={openPalette}
               onOpenShortcuts={openShortcuts}
             />
+            {IS_DESKTOP ? (
+              <QuickActionBridge
+                onNewThread={newThread}
+                onOpenShortcuts={openShortcuts}
+              />
+            ) : null}
             <AppSidebar
               onNewThread={newThread}
               onOpenPalette={openPalette}
@@ -517,7 +612,11 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
               user={user}
             />
             <SidebarInset className="min-h-0 min-w-0">
-              <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+              {IS_DESKTOP ? (
+                <DesktopTitleBar />
+              ) : (
+                <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+              )}
               <ConnectionBar />
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <RouteProgress />

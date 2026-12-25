@@ -68,7 +68,11 @@ import {
   syncCommand,
   syncPromptLine,
 } from "./git-sync.ts";
-import { isLocalCloneUrl } from "./local-repo-spec.ts";
+import {
+  canMountWorkFolder,
+  isLocalCloneUrl,
+  pathOfFileUrl,
+} from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import {
   mcpCleanupCommand,
@@ -443,6 +447,20 @@ const turnError = (
 };
 
 /** Deletes the MCP config files (they hold bearer tokens). */
+/**
+ * A direct folder (no git, desktop app): the user's folder itself becomes
+ * the agent's work tree. Only the local runtime's container can do that.
+ */
+const mountDirectFolder = (container: Container, cloneUrl: string): void => {
+  const folder = pathOfFileUrl(cloneUrl);
+  if (!(folder && canMountWorkFolder(container))) {
+    throw new RunFailure(
+      "Working directly in a folder needs the Handoff desktop app."
+    );
+  }
+  container.mountWorkFolder(folder);
+};
+
 const removeMcpConfig = async (container: Container): Promise<void> => {
   try {
     if (container.running) {
@@ -1255,7 +1273,9 @@ export class RunSession {
     state: SessionState
   ): Promise<SuspendSnapshot | undefined> {
     const container = getContainer(this.ctx);
-    if (!container.running) {
+    // A direct folder is the user's own: never archived (the transcript is
+    // kept in R2 after every turn).
+    if (!container.running || state.repo.direct) {
       return;
     }
     const key = sessionSnapshotKey(state);
@@ -2538,7 +2558,7 @@ export class RunSession {
     secretList: string[]
   ): Promise<string> {
     const state = this.load();
-    if (!state) {
+    if (!state || state.repo.direct) {
       return "";
     }
     const clean = (text: string): string =>
@@ -2761,13 +2781,14 @@ export class RunSession {
     }
     const clean = (text: string): string =>
       cleanLog(text, secretList, LOG_TAIL);
-    const resumed = state.suspendSnapshot
-      ? await this.restoreSessionSnapshot(
-          container,
-          state.suspendSnapshot,
-          clean
-        )
-      : false;
+    const resumed =
+      state.suspendSnapshot && !state.repo.direct
+        ? await this.restoreSessionSnapshot(
+            container,
+            state.suspendSnapshot,
+            clean
+          )
+        : false;
     if (!resumed) {
       await this.checkoutRepo(container, state, secrets, clean);
     }
@@ -2933,6 +2954,10 @@ export class RunSession {
     secrets: RunSecrets,
     clean: (text: string) => string
   ): Promise<void> {
+    if (state.repo.direct) {
+      mountDirectFolder(container, state.repo.cloneUrl);
+      return;
+    }
     const restored = state.snapshotKey
       ? await this.restoreSnapshot(container, state.snapshotKey, clean)
       : false;
@@ -3154,7 +3179,7 @@ export class RunSession {
   /** HEAD before the turn, so the turn's own commits and diff are known. */
   private async currentHead(): Promise<string | undefined> {
     const container = getContainer(this.ctx);
-    if (!container.running) {
+    if (!container.running || this.load()?.repo.direct) {
       return;
     }
     try {
@@ -3178,6 +3203,10 @@ export class RunSession {
     const state = this.load();
     if (!(state && container.running)) {
       return { result: { pushed: false } };
+    }
+    if (state.repo.direct) {
+      // The changes are already in the user's folder: nothing to commit.
+      return { result: { pushed: false, pushState: "nothing" } };
     }
     const clean = (text: string): string =>
       cleanLog(text, secretList, LOG_TAIL);
@@ -3280,7 +3309,8 @@ export class RunSession {
     secrets: RunSecrets,
     secretList: string[]
   ): Promise<{ result: Omit<RunResult, "text">; error?: string }> {
-    if (this.load()?.readOnly) {
+    const state = this.load();
+    if (state?.readOnly && !state.repo.direct) {
       return await this.discardReadOnly(input.turnStart, secretList);
     }
     return await this.commitAndPush(input, secrets, secretList);

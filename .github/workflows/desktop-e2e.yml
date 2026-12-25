@@ -84,3 +84,71 @@ jobs:
             ${{ runner.temp }}/handoff-e2e/*.log
             ${{ runner.temp }}/handoff-e2e/data/logs/**
           if-no-files-found: ignore
+
+  # The real Tauri window (not Chromium): the loading page hands over to the
+  # web app and the capabilities let each page call what it needs. A wrong
+  # capability leaves every user on the loading page.
+  window:
+    name: Linux window smoke test
+    # 24.04: newer images renamed the WebKit WebDriver package.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - name: Linux build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb dbus-x11
+          sudo apt-get install -y webkit2gtk-driver || sudo apt-get install -y webkitgtk-webdriver
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - run: bun install --frozen-lockfile
+
+      - name: Cache downloaded binaries (convex-local-backend, bun)
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/.cache/*.zip
+          key: desktop-downloads-x86_64-unknown-linux-gnu-${{ hashFiles('apps/desktop/scripts/build-resources.ts') }}
+
+      - name: Build resources
+        working-directory: apps/desktop
+        run: bun run build:resources --target x86_64-unknown-linux-gnu
+
+      - name: Build the app (debug, no installer)
+        working-directory: apps/desktop
+        run: bunx tauri build --debug --no-bundle
+
+      - name: Run the window smoke test
+        env:
+          E2E_OUT: ${{ runner.temp }}/handoff-window
+        run: |
+          mkdir -p "$E2E_OUT"
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bun apps/desktop/e2e/window-smoke.ts
+
+      - name: Upload screenshot and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-window-smoke
+          path: |
+            ${{ runner.temp }}/handoff-window/*.png
+            ${{ runner.temp }}/handoff-window/*.log
+            ${{ runner.temp }}/handoff-window/home/.local/share/ai.handoff.desktop/logs/**
+          if-no-files-found: ignore

@@ -35,6 +35,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import { useSidebar } from "#/components/ui/sidebar.tsx";
 import { useAppearanceSettings } from "#/lib/appearance.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { flattenSections, useThreadSearch } from "#/lib/recent-threads.ts";
 import { isLive, useWorkspaceSessions } from "#/lib/sessions.ts";
 import {
@@ -172,7 +173,7 @@ export const usePaletteGroups = ({
     () => [
       {
         id: "threads",
-        heading: searching ? "Threads" : "Recent threads",
+        heading: searching ? "Tasks" : "Recent tasks",
         items: threads.map((thread) => ({
           id: `${THREAD_ITEM_PREFIX}${thread.key}`,
           label: thread.title,
@@ -208,12 +209,17 @@ export const usePaletteGroups = ({
             icon: ComputerTerminal01Icon,
             run: () => navigate({ to: "/sessions" }),
           },
-          {
-            id: "triage-signals",
-            label: "Triage new signals",
-            icon: CellularNetworkIcon,
-            run: () => navigate({ to: "/signals" }),
-          },
+          // Signals need a public URL vendors can reach: not on a desktop.
+          ...(IS_DESKTOP
+            ? []
+            : [
+                {
+                  id: "triage-signals",
+                  label: "Triage new signals",
+                  icon: CellularNetworkIcon,
+                  run: () => navigate({ to: "/signals" }),
+                },
+              ]),
         ],
       },
       {
@@ -275,9 +281,12 @@ export const usePaletteGroups = ({
           },
           {
             id: "connect",
-            label: "Connect a coding agent, GitHub or MCP server…",
+            label: IS_DESKTOP
+              ? "Add a folder, coding agent or MCP server…"
+              : "Connect a coding agent, GitHub or MCP server…",
             icon: ConnectIcon,
-            search: "harness repository integration claude cursor copilot",
+            search:
+              "harness repository folder integration claude cursor copilot",
             run: () => navigate({ to: CONNECTIONS_PATH }),
           },
         ],
@@ -314,18 +323,23 @@ export const usePaletteGroups = ({
                 setActiveWorkspace(item.id);
               },
             })),
-          {
-            id: "members",
-            label: "Members",
-            icon: UserMultipleIcon,
-            run: () => navigate({ to: "/settings/members" }),
-          },
-          {
-            id: "copy-workspace-url",
-            label: "Copy workspace URL",
-            icon: Link04Icon,
-            run: copyWorkspaceUrl,
-          },
+          // One person on one computer: no team, and no URL to share.
+          ...(IS_DESKTOP
+            ? []
+            : [
+                {
+                  id: "members",
+                  label: "Members",
+                  icon: UserMultipleIcon,
+                  run: () => navigate({ to: "/settings/members" }),
+                },
+                {
+                  id: "copy-workspace-url",
+                  label: "Copy workspace URL",
+                  icon: Link04Icon,
+                  run: copyWorkspaceUrl,
+                },
+              ]),
         ],
       },
       {
@@ -350,7 +364,8 @@ export const usePaletteGroups = ({
             icon: Moon02Icon,
             run: () => setPreference("dark"),
           },
-          ...THEMES.map((theme) => ({
+          // The desktop app has one theme (lib/appearance.ts shownAppearance).
+          ...(IS_DESKTOP ? [] : THEMES).map((theme) => ({
             id: `theme-preset-${theme}`,
             label: `Change theme: ${THEME_PRESETS[theme].name}`,
             icon: PaintBoardIcon,
@@ -438,7 +453,11 @@ export const PaletteItemIcon = ({ item }: { item: PaletteItem }) => {
 /** Trailing hint for an entry: kbd chips or a mono key. */
 export const PaletteItemHint = ({ item }: { item: PaletteItem }) => {
   if (item.meta) {
-    return <CommandShortcut className="font-mono">{item.meta}</CommandShortcut>;
+    return (
+      <CommandShortcut className="shrink-0 font-mono whitespace-nowrap">
+        {item.meta}
+      </CommandShortcut>
+    );
   }
   if (item.keys) {
     // Chords are a leader plus one key; split so `G G` never repeats a key.

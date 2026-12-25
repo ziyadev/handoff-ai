@@ -22,6 +22,13 @@ import { seo } from "#/lib/seo.ts";
 import { agentRolesQuery } from "#/lib/team.ts";
 import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
+// The desktop app's Connections are this computer's folders and the coding
+// agents' logins on it (DESIGN.md 10.5).
+const PAGE_TITLE = IS_DESKTOP ? "Folders & logins" : "Connections";
+const PAGE_DESCRIPTION = IS_DESKTOP
+  ? "The project folders, coding agent logins and tools Handoff uses on this computer."
+  : "What Handoff can work with. Connect once; everyone in this workspace uses it.";
+
 const PAGE_QUERIES = [
   activeWorkspaceQuery,
   repositoriesOverviewQuery,
@@ -49,7 +56,7 @@ export const Route = createFileRoute("/_app/settings/connections")({
     run: textParam,
     thread: textParam,
   }),
-  head: () => ({ meta: seo({ title: "Connections" }) }),
+  head: () => ({ meta: seo({ title: PAGE_TITLE }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   component: ConnectionsRoute,
 });
@@ -104,10 +111,7 @@ function ConnectionsPage() {
   );
 
   return (
-    <SettingsPage
-      description="What Handoff can work with. Connect once; everyone in this workspace uses it."
-      title="Connections"
-    >
+    <SettingsPage description={PAGE_DESCRIPTION} title={PAGE_TITLE}>
       {IS_DESKTOP ? (
         <LocalFoldersSection
           add={add === true}

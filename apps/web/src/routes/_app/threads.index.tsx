@@ -10,6 +10,7 @@ import {
 import { MyThreadsView } from "#/components/threads/my-threads-view.tsx";
 import { NewThreadButton, ThreadsView } from "#/components/threads-view.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { prefetchOnClient } from "#/lib/route-data.ts";
 import { choiceParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -33,7 +34,7 @@ export const Route = createFileRoute("/_app/threads/")({
       membersQuery,
       orchestratorsQuery
     ),
-  head: () => ({ meta: seo({ title: "Threads" }) }),
+  head: () => ({ meta: seo({ title: "Tasks" }) }),
   component: ThreadsPage,
 });
 
@@ -50,7 +51,7 @@ const tabClass = (active: boolean) =>
 
 const ThreadTabs = ({ mine }: { mine: boolean }) => (
   <nav
-    aria-label="Whose threads"
+    aria-label="Whose tasks"
     className="bg-surface-3 mb-4 flex w-fit gap-0.5 rounded-md p-0.5"
   >
     <Link
@@ -59,7 +60,7 @@ const ThreadTabs = ({ mine }: { mine: boolean }) => (
       search={ALL_TAB}
       to="/threads"
     >
-      All threads
+      All tasks
     </Link>
     <Link className={tabClass(mine)} search={MINE_TAB} to="/threads">
       Mine
@@ -69,7 +70,7 @@ const ThreadTabs = ({ mine }: { mine: boolean }) => (
 
 function ThreadsPage() {
   const { tab, view: linked } = Route.useSearch();
-  const mine = tab === "mine";
+  const mine = tab === "mine" && !IS_DESKTOP;
   const { email } = useCurrentUser();
   const [stored, setStored] = useThreadsViewPreference(email);
   const navigate = useNavigate({ from: Route.fullPath });
@@ -88,11 +89,16 @@ function ThreadsPage() {
   return (
     <AppPage
       actions={<NewThreadButton />}
-      subtitle="Every problem gets a thread: signals, agents and the people who need to weigh in."
-      title="Threads"
+      subtitle={
+        IS_DESKTOP
+          ? "Work you handed off to agents on this computer."
+          : "Every problem gets a task: signals, agents and the people who need to weigh in."
+      }
+      title="Tasks"
       wide
     >
-      <ThreadTabs mine={mine} />
+      {/* One person uses the desktop app: every thread is theirs. */}
+      {IS_DESKTOP ? null : <ThreadTabs mine={mine} />}
       {mine ? (
         <MyThreadsView />
       ) : (

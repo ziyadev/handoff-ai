@@ -3,11 +3,15 @@
    a native app rather than a page in a browser. Sizes and the type scale stay
    in styles.css; nothing here applies on the web. */
 
-/* Mac title bar: the traffic lights float over the app (TitleBarStyle::Overlay,
-   apps/desktop/src-tauri/src/lib.rs), centred on the top bar (--topbar-h). */
+/* The desktop title bar (components/app-shell.tsx DesktopTitleBar). On macOS
+   the traffic lights float over it (TitleBarStyle::Overlay,
+   apps/desktop/src-tauri/src/lib.rs). */
 :root {
-  --desktop-titlebar-h: var(--topbar-h);
+  --desktop-titlebar-h: 40px;
   --desktop-traffic-lights-w: 78px;
+  /* Windows and Linux caption buttons: as tall as the title bar. */
+  --desktop-caption-w: 46px;
+  --desktop-caption-h: var(--desktop-titlebar-h);
 }
 
 @layer base {
@@ -73,19 +77,73 @@ html[data-desktop] .cursor-pointer {
 }
 
 /* Pages without a title bar of their own still move the window by their top
-   edge on macOS (components/desktop/desktop-shell.tsx). */
+   edge (components/desktop/desktop-shell.tsx). */
 .desktop-drag-strip {
-  display: none;
-}
-html[data-desktop="mac"] .desktop-drag-strip {
   position: fixed;
   inset: 0 0 auto;
   z-index: 40;
-  display: block;
+  display: none;
   height: 28px;
 }
-html[data-desktop="mac"] body:has([data-desktop-titlebar]) .desktop-drag-strip {
+html[data-desktop] .desktop-drag-strip {
+  display: block;
+}
+html[data-desktop] body:has([data-desktop-titlebar]) .desktop-drag-strip,
+html[data-desktop] body:has([data-quick-prompt]) .desktop-drag-strip {
   display: none;
+}
+
+/* Windows and Linux: the window has no native title bar
+   (apps/desktop/src-tauri/src/lib.rs), so the app draws the caption buttons
+   at its top right (components/desktop/window-controls.tsx), sized and
+   coloured like Windows 11's: 46px wide, a grey hover, a red close. They sit
+   above dialogs too, so the window can always be closed. */
+.desktop-window-controls {
+  display: none;
+}
+html[data-desktop]:not([data-desktop="mac"]) .desktop-window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  height: var(--desktop-caption-h);
+  pointer-events: auto;
+}
+.desktop-window-controls button {
+  display: grid;
+  place-items: center;
+  width: var(--desktop-caption-w);
+  height: 100%;
+  padding: 0;
+  color: var(--foreground);
+  background: transparent;
+  border: 0;
+  transition: background-color 120ms linear;
+}
+.desktop-window-controls:not([data-focused]) button {
+  color: var(--fg-3);
+}
+.desktop-window-controls button:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.desktop-window-controls button:active {
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+.desktop-window-controls button[data-close]:hover {
+  color: #fff;
+  background: #c42b1c;
+}
+.desktop-window-controls button[data-close]:active {
+  color: rgb(255 255 255 / 0.8);
+  background: rgb(196 43 28 / 0.9);
+}
+
+/* Title bars keep their own buttons clear of the caption buttons. */
+html[data-desktop]:not([data-desktop="mac"]) header[data-desktop-titlebar],
+html[data-desktop]:not([data-desktop="mac"]) [data-peek-header] {
+  padding-right: calc(3 * var(--desktop-caption-w) + 8px);
 }
 
 /* macOS: room for the traffic lights. The sidebar starts below them, level
@@ -109,4 +167,14 @@ html[data-desktop="mac"]
 html[data-desktop="mac"]
   header[data-desktop-titlebar]:not([data-slot="sidebar-inset"] *) {
   padding-left: calc(var(--desktop-traffic-lights-w) - 2.5rem);
+}
+
+/* The quick prompt window (routes/quick.tsx, a transparent window): only the
+   palette shows, floating over whatever is behind it. */
+html:has([data-quick-prompt]),
+html:has([data-quick-prompt]) body {
+  background: transparent;
+}
+html[data-desktop] body:has([data-quick-prompt]) .desktop-window-controls {
+  display: none;
 }

@@ -304,7 +304,7 @@ const readDraft = (text: string, links: ResolvedLink[]): Draft => {
 const draftHint: Record<Exclude<Draft["status"], "ready">, string> = {
   empty: "GitHub pull requests and issues, Linear tickets, Sentry issues.",
   invalid: "That isn't a GitHub, Linear or Sentry link.",
-  duplicate: "Already linked to this thread.",
+  duplicate: "Already linked to this task.",
 };
 
 /** One-row preview of what "Link" will add. */

@@ -6,6 +6,8 @@
 //! Everything else (Convex, the runtime, the web server) lives in the host; see
 //! docs/desktop-local-design.md.
 
+mod quick;
+mod tray;
 mod updater;
 
 use std::collections::VecDeque;
@@ -13,10 +15,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
 use tauri::webview::{NewWindowFeatures, NewWindowResponse};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_window_state::StateFlags;
@@ -54,6 +56,8 @@ struct Host {
     /// The loading page's URL (`tauri://localhost/index.html` or
     /// `http://tauri.localhost/index.html` on Windows).
     loading_url: Mutex<Option<Url>>,
+    /// The web app's URL once the host is ready (`HANDOFF_READY <url>`).
+    app_url: Mutex<Option<Url>>,
 }
 
 /// What the loading page shows; it asks on load, then gets pushed updates.
@@ -89,6 +93,11 @@ fn is_app_url(url: &Url) -> bool {
         },
         _ => false,
     }
+}
+
+/// The web app's URL: the dev stack's, or the host's once it is ready.
+fn app_url(app: &AppHandle) -> Option<Url> {
+    dev_url().or_else(|| app.state::<Host>().app_url.lock().unwrap().clone())
 }
 
 fn dev_url() -> Option<Url> {
@@ -164,6 +173,9 @@ fn call_page(app: &AppHandle, function: &str, args: &[serde_json::Value]) {
 fn show_error(app: &AppHandle, message: &str) {
     let host = app.state::<Host>();
     *host.error.lock().unwrap() = Some(message.to_owned());
+    *host.app_url.lock().unwrap() = None;
+    tray::set_status(app, "Stopped: open Handoff for details");
+    quick::hide(app);
     let lines: Vec<String> = host.log.lock().unwrap().iter().cloned().collect();
     // After READY the window shows the web app: go back to the loading page,
     // which asks for the error (`host_state`) when it loads.
@@ -184,9 +196,12 @@ fn handle_stdout(app: &AppHandle, line: &str) {
             return;
         };
         host.ready.store(true, Ordering::SeqCst);
+        *host.app_url.lock().unwrap() = Some(url.clone());
+        tray::set_status(app, "Handoff is running");
         if let Some(window) = main_window(app) {
-            let _ = window.navigate(url);
+            let _ = window.navigate(url.clone());
         }
+        quick::preload(app, &url);
     } else if let Some(text) = line.strip_prefix(STATUS_PREFIX) {
         host.remember(text);
         *host.status.lock().unwrap() = Some(text.to_owned());
@@ -237,6 +252,7 @@ fn spawn_host(app: &AppHandle) -> Result<(), String> {
     *host.status.lock().unwrap() = None;
     host.log.lock().unwrap().clear();
     *host.child.lock().unwrap() = Some(child);
+    tray::set_status(app, "Starting…");
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -342,6 +358,8 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 820.0)
         .min_inner_size(960.0, 620.0)
         .center()
+        // Launched at login: start in the tray.
+        .visible(!tray::started_in_background())
         // Windows: no browser shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
         // Ctrl+F find, Ctrl+U source). The web app handles zoom itself and
         // keeps the level (apps/web/src/lib/desktop-shell.ts).
@@ -354,6 +372,12 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
+    // Windows and Linux: no native title bar either. The web app's top bar
+    // (and the loading page's strip) is the drag region, with its own
+    // minimize / maximize / close buttons. The shadow keeps the Windows 11
+    // border, rounded corners, edge resizing and snapping.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false).shadow(true);
     let window = builder
         .on_navigation(|url| {
             if is_app_url(url) {
@@ -365,34 +389,16 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_new_window(new_window_handler(app.clone()))
         .build()?;
     *app.state::<Host>().loading_url.lock().unwrap() = window.url().ok();
+    // The close button hides to the tray; the host and the agents keep
+    // running. "Quit Handoff" in the tray menu quits.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            tray::hide_main(&handle);
+        }
+    });
     Ok(window)
-}
-
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open Handoff", true, None::<&str>)?;
-    let logs = MenuItem::with_id(app, "logs", "Show logs", true, None::<&str>)?;
-    let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Handoff", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &logs, &updates, &quit])?;
-    let mut tray = TrayIconBuilder::with_id("handoff")
-        .tooltip("Handoff")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => focus_main(app),
-            "logs" => {
-                let _ = open_logs(app.clone());
-            }
-            "updates" => {
-                tauri::async_runtime::spawn(updater::check(app.clone(), true));
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    Ok(())
 }
 
 pub fn run() {
@@ -406,6 +412,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // "Launch at login" in the tray menu; it starts Handoff in the tray.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(tray::BACKGROUND_ARG)
+                .build(),
+        )
         // Size, position and maximized state of the main window, kept between
         // launches (sign-in popups are never remembered).
         .plugin(
@@ -421,11 +435,25 @@ pub fn run() {
         )
         .manage(Host::default())
         .manage(updater::Updates::default())
-        .invoke_handler(tauri::generate_handler![host_state, restart_host, open_logs])
+        .manage(quick::Quick::default())
+        .manage(tray::Tray::default())
+        .invoke_handler(tauri::generate_handler![
+            host_state,
+            restart_host,
+            open_logs,
+            updater::update_status,
+            updater::check_for_updates,
+            updater::download_update,
+            updater::restart_to_update,
+            quick::quick_prompt_hide,
+            quick::quick_prompt_dispatch
+        ])
         .setup(|app| {
             let handle = app.handle().clone();
             build_main_window(&handle)?;
-            if let Err(error) = build_tray(&handle) {
+            // Before the tray: its menu shows the shortcut.
+            quick::register_shortcut(&handle);
+            if let Err(error) = tray::build(&handle) {
                 eprintln!("tray icon unavailable: {error}");
             }
             if dev_url().is_none() {
@@ -434,16 +462,23 @@ pub fn run() {
                     show_error(&handle, &error);
                 }
                 updater::start(&handle);
+            } else if let Some(url) = dev_url() {
+                tray::set_status(&handle, "Handoff is running");
+                quick::preload(&handle, &url);
             }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building the Handoff app");
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        RunEvent::Exit => {
             stop_host(app);
             updater::install_on_exit(app);
         }
+        // macOS: a click on the Dock icon brings the hidden window back.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => focus_main(app),
+        _ => {}
     });
 }

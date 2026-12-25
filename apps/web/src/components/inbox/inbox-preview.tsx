@@ -294,9 +294,7 @@ const AssignmentBody = ({
       </p>
     ) : null}
     {detail.current ? null : (
-      <p className="text-fg-3 text-sm">
-        This thread has since been reassigned.
-      </p>
+      <p className="text-fg-3 text-sm">This task has since been reassigned.</p>
     )}
   </>
 );
@@ -528,7 +526,7 @@ const OpenSubjectButton = ({ item }: { item: InboxView }) => {
     return (
       <Button asChild size="sm" variant="secondary">
         <ThreadLink hash={link.hash} threadId={link.params.threadId}>
-          Open thread
+          Open task
         </ThreadLink>
       </Button>
     );

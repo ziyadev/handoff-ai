@@ -13,6 +13,7 @@ import {
   loadSummary,
   loadText,
 } from "./routingModel";
+import { onlyTasks } from "./taskThreads";
 import { clipLine, memberHandles } from "./threadModel";
 
 // Reads shared by member profiles, assignment, the board and the
@@ -120,7 +121,7 @@ export const openAssignedThreads = async (
         .take(LOAD_READ_LIMIT)
     )
   );
-  return perStatus.flat();
+  return onlyTasks(perStatus.flat());
 };
 
 export interface Workload {

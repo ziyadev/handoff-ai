@@ -14,6 +14,7 @@ import { hasCapability } from "./permissions";
 import { getAvatarUrl } from "./profile";
 import type { RankedOwner, RoutingWork } from "./routingModel";
 import { rankOwners } from "./routingModel";
+import { onlyTasks } from "./taskThreads";
 import type { TeamMember } from "./teamWorkload";
 import {
   availabilityOf,
@@ -579,8 +580,7 @@ export const assignedToMe = query({
           .take(want)
       )
     );
-    return perStatus
-      .flat()
+    return onlyTasks(perStatus.flat())
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, want)
       .map((thread) => ({

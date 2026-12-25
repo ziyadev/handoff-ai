@@ -3,10 +3,14 @@
  * `startRuntime`; the Cloudflare Worker has no such routes):
  *
  * - `POST /local-repo/inspect` `{ path, initGit? }`: checks that `path` is an
- *   absolute folder holding a git work tree and answers its top level, the
+ *   absolute folder and answers, for a git work tree, its top level, the
  *   checked-out branch, the folder name and the `file://` URL runs clone
- *   from. A plain folder (no git) is refused with `not_a_repo` unless
- *   `initGit` is set: then it gets `git init` and a first commit.
+ *   from. A plain folder (no git, or no commit yet) is a `direct` folder:
+ *   agents work in it in place, and nothing is set up in it. Only an
+ *   explicit `initGit` runs `git init` and a first commit instead.
+ * - `POST /local-repo/find` `{ query, extraPaths? }`: folders on the
+ *   computer matching a name or a well-known folder ("my desktop"), best
+ *   first (find-folders.ts).
  * - `POST /local-repo/merge` `{ path, branch, base }`: merges a pushed
  *   Handoff work branch into `base` in the user's folder: in place when
  *   `base` is checked out (refused while that work tree has uncommitted
@@ -17,13 +21,16 @@
  *   pushed branch, shaped like GitHub's compare / contents answers (the
  *   orchestrator's read_diff and read_file on a local folder).
  *
+ * - `POST /local-repo/open` `{ path }`: shows the folder in the computer's
+ *   file manager (open-folder.ts).
+ *
  * All need the `SERVICE_SECRET` bearer like every other runtime route.
  * Expected refusals answer 200 `{ ok: false, code, message }`.
  */
 
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { badRequest, errorResponse, isAuthorized, readJson } from "../http.ts";
 import {
@@ -32,7 +39,9 @@ import {
   normalizeLocalPath,
 } from "../local-repo-spec.ts";
 import { isSafeBranch } from "../repo-prep-spec.ts";
+import { findFolders } from "./find-folders.ts";
 import { pickFolder } from "./folder-picker.ts";
+import { openFolder } from "./open-folder.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -54,6 +63,12 @@ export type LocalRepoInspection =
   | {
       branch: string;
       cloneUrl: string;
+      /**
+       * Not a git repository (or one without commits): agents work in the
+       * folder itself, like a person would, with no branch or clone.
+       * `branch` is then only a placeholder.
+       */
+      direct: boolean;
       name: string;
       ok: true;
       path: string;
@@ -201,6 +216,65 @@ const initialCommit = async (path: string): Promise<GitResult> => {
   ]);
 };
 
+/** Branch name a direct (non-git) folder is recorded with. */
+export const DIRECT_FOLDER_BRANCH = "main";
+
+/** A folder agents work in directly (no git). */
+const directFolder = (path: string): LocalRepoInspection => ({
+  ok: true,
+  path,
+  branch: DIRECT_FOLDER_BRANCH,
+  name: folderNameOf(path),
+  cloneUrl: fileUrlOf(path),
+  direct: true,
+});
+
+const samePath = (a: string, b: string): boolean =>
+  a.replaceAll("\\", "/").toLowerCase() ===
+  b.replaceAll("\\", "/").toLowerCase();
+
+/**
+ * Whether git's top level is the home folder while the person named a
+ * folder inside it (a dotfiles repository in the home folder): their
+ * Desktop or Documents is then not that repository.
+ */
+const isHomeRepository = (toplevel: string, path: string): boolean =>
+  samePath(toplevel, homedir()) && !samePath(toplevel, path);
+
+/**
+ * `git rev-parse --show-toplevel` for a folder; a folder outside any work
+ * tree is a direct folder (or, with `initGit`, gets `git init` first).
+ */
+const workTreeTop = async (
+  path: string,
+  initGit: boolean
+): Promise<GitResult | LocalRepoInspection> => {
+  const top = await runGit(["-C", path, "rev-parse", "--show-toplevel"]);
+  if (top.code === 0) {
+    return top;
+  }
+  const bare = await runGit(["-C", path, "rev-parse", "--is-bare-repository"]);
+  if (bare.code === 0 && bare.stdout.trim() === "true") {
+    return {
+      ok: false,
+      code: "unsupported",
+      message: "That's a bare repository: pick the folder you work in.",
+    };
+  }
+  if (!initGit) {
+    return directFolder(path);
+  }
+  const init = await runGit(["-C", path, "init", "-q", "-b", "main"]);
+  if (init.code !== 0) {
+    return {
+      ok: false,
+      code: "unsupported",
+      message: `git init failed: ${clip(init.stderr)}`,
+    };
+  }
+  return await runGit(["-C", path, "rev-parse", "--show-toplevel"]);
+};
+
 export const inspectLocalRepo = async (input: {
   initGit?: boolean;
   path: unknown;
@@ -217,37 +291,9 @@ export const inspectLocalRepo = async (input: {
       message: `There is no folder at ${path} on this computer.`,
     };
   }
-  let top = await runGit(["-C", path, "rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) {
-    const bare = await runGit([
-      "-C",
-      path,
-      "rev-parse",
-      "--is-bare-repository",
-    ]);
-    if (bare.code === 0 && bare.stdout.trim() === "true") {
-      return {
-        ok: false,
-        code: "unsupported",
-        message: "That's a bare repository: pick the folder you work in.",
-      };
-    }
-    if (!input.initGit) {
-      return {
-        ok: false,
-        code: "not_a_repo",
-        message: `${path} isn't a git repository yet.`,
-      };
-    }
-    const init = await runGit(["-C", path, "init", "-q", "-b", "main"]);
-    if (init.code !== 0) {
-      return {
-        ok: false,
-        code: "unsupported",
-        message: `git init failed: ${clip(init.stderr)}`,
-      };
-    }
-    top = await runGit(["-C", path, "rev-parse", "--show-toplevel"]);
+  const top = await workTreeTop(path, input.initGit === true);
+  if ("ok" in top) {
+    return top;
   }
   const toplevel = normalizeLocalPath(top.stdout.trim());
   if (top.code !== 0 || !toplevel.ok) {
@@ -257,13 +303,12 @@ export const inspectLocalRepo = async (input: {
       message: `Couldn't read the repository at ${path}: ${clip(top.stderr)}`,
     };
   }
+  if (!input.initGit && isHomeRepository(toplevel.path, path)) {
+    return directFolder(path);
+  }
   if (!(await hasCommit(toplevel.path))) {
     if (!input.initGit) {
-      return {
-        ok: false,
-        code: "not_a_repo",
-        message: `${toplevel.path} has no commits yet.`,
-      };
+      return directFolder(path);
     }
     const commit = await initialCommit(toplevel.path);
     if (commit.code !== 0) {
@@ -288,6 +333,7 @@ export const inspectLocalRepo = async (input: {
     branch,
     name: folderNameOf(toplevel.path),
     cloneUrl: fileUrlOf(toplevel.path),
+    direct: false,
   };
 };
 
@@ -755,12 +801,16 @@ const MERGE_PATH = "/local-repo/merge";
 const COMPARE_PATH = "/local-repo/compare";
 const FILE_PATH = "/local-repo/file";
 const PICK_PATH = "/local-repo/pick";
+const FIND_PATH = "/local-repo/find";
+const OPEN_PATH = "/local-repo/open";
 const ROUTES = new Set([
+  FIND_PATH,
   INSPECT_PATH,
   MERGE_PATH,
   COMPARE_PATH,
   FILE_PATH,
   PICK_PATH,
+  OPEN_PATH,
 ]);
 
 /**
@@ -792,6 +842,17 @@ export const handleLocalRepoRoute = async (
         typeof record.title === "string" ? record.title : undefined
       )
     );
+  }
+  if (pathname === FIND_PATH) {
+    const extraPaths = Array.isArray(record.extraPaths)
+      ? record.extraPaths.filter(
+          (path): path is string => typeof path === "string"
+        )
+      : [];
+    return Response.json(await findFolders(record.query, { extraPaths }));
+  }
+  if (pathname === OPEN_PATH) {
+    return Response.json(await openFolder(record.path));
   }
   if (pathname === INSPECT_PATH) {
     return Response.json(

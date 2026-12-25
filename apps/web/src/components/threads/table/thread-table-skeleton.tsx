@@ -16,7 +16,7 @@ const SKELETON_ROWS = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
 /** The table's shape while threads load (DESIGN.md 5.18). */
 export const ThreadTableSkeleton = () => (
   <div aria-busy="true" className={TABLE_WRAPPER_CLASS}>
-    <span className="sr-only">Loading threads</span>
+    <span className="sr-only">Loading tasks</span>
     <div aria-hidden="true" className={TABLE_COLUMNS_CLASS}>
       <ThreadTableHeader />
       <div className="bg-sunken border-divider max-nav:pl-4 flex h-9 items-center border-b pl-6">

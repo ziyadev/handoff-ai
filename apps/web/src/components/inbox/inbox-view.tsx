@@ -40,7 +40,7 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
   },
   mentions: {
     title: "No unread mentions",
-    description: "Messages that @mention you in a thread show up here.",
+    description: "Messages that @mention you in a task show up here.",
   },
   requests: {
     title: "No open requests",
@@ -53,7 +53,7 @@ const emptyCopy: Record<InboxFilter, { description: string; title: string }> = {
   },
   failures: {
     title: "No failures",
-    description: "Failed runs and threads you're on show up here.",
+    description: "Failed runs and tasks you're on show up here.",
   },
   read: {
     title: "Nothing read yet",

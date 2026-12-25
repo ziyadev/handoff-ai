@@ -232,7 +232,7 @@ export const SchedulePanel = ({
   );
   return (
     <div className="flex flex-col gap-2.5 p-2.5">
-      <p className="text-sm font-medium">Start this thread at</p>
+      <p className="text-sm font-medium">Start this task at</p>
       <div className="flex flex-wrap gap-1.5">
         {quick.map((item) => (
           <QuickPick

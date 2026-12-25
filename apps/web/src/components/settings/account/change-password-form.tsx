@@ -16,6 +16,7 @@ import {
   MIN_PASSWORD_LENGTH,
   PASSWORDS_DONT_MATCH,
 } from "#/lib/auth-schemas.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 // Re-checked whenever either new-password field changes.
 const confirmPasswordValidators = {
@@ -134,14 +135,17 @@ export const ChangePasswordForm = () => {
             />
           )}
         </form.Field>
-        <form.Field name="revokeOtherSessions">
-          {(field) => (
-            <CheckboxField
-              field={field}
-              label="Sign out of all other sessions"
-            />
-          )}
-        </form.Field>
+        {/* One person on one computer: no other sessions to sign out. */}
+        {IS_DESKTOP ? null : (
+          <form.Field name="revokeOtherSessions">
+            {(field) => (
+              <CheckboxField
+                field={field}
+                label="Sign out of all other sessions"
+              />
+            )}
+          </form.Field>
+        )}
         <SubmitButton
           className="w-auto self-start"
           pending={isSubmitting}

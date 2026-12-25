@@ -115,7 +115,7 @@ const NewThreadForm = ({
             toast.error(
               threadErrorMessage(
                 error,
-                "Opened the thread, but couldn't assign it."
+                "Opened the task, but couldn't assign it."
               )
             );
           }
@@ -146,7 +146,7 @@ const NewThreadForm = ({
         return true;
       } catch (error) {
         toast.error(
-          threadErrorMessage(error, "Couldn't open the thread. Try again.")
+          threadErrorMessage(error, "Couldn't open the task. Try again.")
         );
         setSaving(false);
         return false;
@@ -183,7 +183,7 @@ const NewThreadForm = ({
     open(other).catch(() => undefined);
   }, [open, other]);
   const primaryIdle =
-    initialStatus === "backlog" ? "Save to backlog" : "Open thread";
+    initialStatus === "backlog" ? "Save to backlog" : "Open task";
   const primaryLabel = saving ? "Saving…" : primaryIdle;
   const otherLabel = other === "backlog" ? "Save to backlog" : "Open now";
 
@@ -271,12 +271,12 @@ const NewThreadForm = ({
           value={assignee}
         />
         <FieldDescription>
-          Optional. They are told when the thread opens.
+          Optional. They are told when the task opens.
         </FieldDescription>
       </Field>
       {canCreate ? null : (
         <p className="text-fg-3 text-sm">
-          Your role can't open threads in this workspace.
+          Your role can't open tasks in this workspace.
         </p>
       )}
       <DialogFooter className="-mx-4 -mb-4 border-t px-4 py-3">
@@ -327,7 +327,7 @@ export const NewThreadDialog = ({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent>
         <DialogHeader className="text-left">
-          <DialogTitle>New thread</DialogTitle>
+          <DialogTitle>New task</DialogTitle>
           <DialogDescription>
             Describe the problem. The orchestrator plans it and hands pieces to
             worker agents; you get pulled in for approvals and reviews.

@@ -1,8 +1,5 @@
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
-import {
-  PERMISSION_MODE_INFO,
-  PERMISSION_MODES,
-} from "@handoff/backend/convex/threadPermissions";
+import { PERMISSION_MODES } from "@handoff/backend/convex/threadPermissions";
 import {
   CheckListIcon,
   FileEditIcon,
@@ -13,6 +10,7 @@ import { cn } from "cn";
 import { useCallback, useId } from "react";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { permissionModeInfo } from "#/lib/permission-modes.ts";
 
 const modeIcon: Record<PermissionMode, AppIcon> = {
   plan: CheckListIcon,
@@ -33,7 +31,7 @@ const ModeCard = ({
   onSelect: (mode: PermissionMode) => void;
 }) => {
   const select = useCallback(() => onSelect(mode), [mode, onSelect]);
-  const info = PERMISSION_MODE_INFO[mode];
+  const info = permissionModeInfo[mode];
   const danger = mode === "bypassPermissions";
   return (
     <label

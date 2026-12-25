@@ -78,13 +78,13 @@ export const actionText = (item: InboxView): string => {
         : `opened PR${number}`;
     }
     case "assignment":
-      return "assigned you this thread";
+      return "assigned you this task";
     case "connection":
       return connectionActionText(item);
     case "routine":
       return "stopped a routine";
     default:
-      return item.sessionId ? "failed" : "moved the thread to Failed";
+      return item.sessionId ? "failed" : "moved the task to Failed";
   }
 };
 

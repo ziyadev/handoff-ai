@@ -25,7 +25,7 @@ import {
   mergePullRequest as mergeOnGithub,
   requireGithubAppConfig,
 } from "./github";
-import { isLocalRepository } from "./githubModel";
+import { isDirectFolder, isLocalRepository } from "./githubModel";
 import { mergeLocalBranchRequest } from "./harnessWorker";
 import type { PrFile, PrReview } from "./mergeSafety";
 import {
@@ -1002,6 +1002,11 @@ export const localMergeGate = internalQuery({
       : null;
     if (!repository) {
       return { error: "The session's repository was removed." };
+    }
+    if (isDirectFolder(repository)) {
+      return {
+        error: `${repository.fullName} is a plain folder: workers change it directly, so their changes are already there. Nothing to merge.`,
+      };
     }
     if (!(isLocalRepository(repository) && repository.localPath)) {
       return {

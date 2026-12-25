@@ -99,7 +99,7 @@ export const SuspendedNote = ({ suspended }: { suspended: SuspendedInfo }) => {
       </p>
       {suspended.reason === "parked" ? (
         <p className="mt-1">
-          Paused because the thread was moved to Backlog. It resumes when the
+          Paused because the task was moved to Backlog. It resumes when the
           thread leaves Backlog.
         </p>
       ) : null}

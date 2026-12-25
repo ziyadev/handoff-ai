@@ -813,6 +813,14 @@ describe("local folders (desktop app)", () => {
     );
   });
 
+  test("openLocalFolder is refused outside the desktop app", async () => {
+    expect(
+      await message(
+        run(repositories.openLocalFolder, { fullName: "local/app" })
+      )
+    ).toContain("desktop app");
+  });
+
   test("addLocal is refused outside the desktop app", async () => {
     expect(
       await message(run(repositories.addLocal, { path: "/home/me/app" }))

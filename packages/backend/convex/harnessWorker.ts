@@ -438,6 +438,8 @@ export interface RunStart {
   repo: {
     branch: string;
     cloneUrl: string;
+    /** A local folder without git: the agent works in the folder itself. */
+    direct?: true;
     /** Extra refs the runtime fetches before the turn. */
     fetchRefs?: string[];
     fullName: string;
@@ -740,6 +742,8 @@ export type LocalRepoInspection =
   | {
       branch: string;
       cloneUrl: string;
+      /** Not a git repository: agents work in the folder itself. */
+      direct: boolean;
       name: string;
       ok: true;
       path: string;
@@ -805,6 +809,88 @@ export const pickLocalFolderRequest = async (
   return { ok: true, path };
 };
 
+/** A folder on the computer that matches a search (`/local-repo/find`). */
+export interface LocalFolderCandidate {
+  /** A git repository (agents work on a branch); else they work in it directly. */
+  git: boolean;
+  name: string;
+  path: string;
+  /** 100 = exact name or a well-known folder; lower = a looser match. */
+  score: number;
+}
+
+const FIND_FOLDERS_TIMEOUT_MS = 15_000;
+
+const candidateOf = (value: unknown): LocalFolderCandidate | null => {
+  if (!isRecordValue(value)) {
+    return null;
+  }
+  const path = stringField(value, "path");
+  if (!path) {
+    return null;
+  }
+  return {
+    path,
+    name: stringField(value, "name") || path,
+    git: value.git === true,
+    score: typeof value.score === "number" ? value.score : 0,
+  };
+};
+
+/**
+ * Looks for folders on the computer by name or well-known name ("my
+ * desktop"), best match first. `extraPaths`: folders already added.
+ */
+export const findLocalFoldersRequest = async (input: {
+  extraPaths?: string[];
+  query: string;
+}): Promise<
+  | { candidates: LocalFolderCandidate[]; ok: true }
+  | { code: string; message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/find",
+    input,
+    FIND_FOLDERS_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return refusal;
+  }
+  if (!Array.isArray(json.candidates)) {
+    throw malformed();
+  }
+  return {
+    ok: true,
+    candidates: json.candidates
+      .map(candidateOf)
+      .filter((candidate) => candidate !== null),
+  };
+};
+
+/** How long starting the file manager may take. */
+const OPEN_FOLDER_TIMEOUT_MS = 15_000;
+
+/** Shows a local folder in the computer's file manager. */
+export const openLocalFolderRequest = async (
+  path: string
+): Promise<{ ok: true } | { code: string; message: string; ok: false }> => {
+  const json = await callWorker(
+    "POST",
+    "/local-repo/open",
+    { path },
+    OPEN_FOLDER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return localRefusal(json) ?? { ok: true };
+};
+
 /** Checks a folder on the computer (and optionally `git init`s it). */
 export const inspectLocalRepoRequest = async (input: {
   initGit: boolean;
@@ -829,6 +915,7 @@ export const inspectLocalRepoRequest = async (input: {
     branch: stringField(json, "branch"),
     name: stringField(json, "name"),
     cloneUrl: stringField(json, "cloneUrl"),
+    direct: json.direct === true,
   };
   if (!(result.path && result.branch && result.cloneUrl)) {
     throw malformed();

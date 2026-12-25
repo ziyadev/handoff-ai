@@ -42,6 +42,7 @@ import {
   resolveAppearance,
   useAppearanceSettings,
 } from "#/lib/appearance.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { loadFont } from "#/lib/fonts.ts";
 import { seo } from "#/lib/seo.ts";
 import type { Theme, ThemePreference } from "#/lib/theme.ts";
@@ -59,7 +60,7 @@ import {
 
 export const Route = createFileRoute("/_app/settings/appearance")({
   head: () => ({ meta: seo({ title: "Appearance" }) }),
-  component: AppearancePage,
+  component: AppearanceRoute,
 });
 
 /** CSS font stacks for previewing each pairing by name (Font select). */
@@ -283,9 +284,123 @@ const OverrideRow = ({
   </SettingsRow>
 );
 
+/** Density and motion: how much fits and how much moves (both builds). */
+const DensitySection = () => {
+  const { appearance, setAppearance } = useAppearanceSettings();
+  const { preset } = resolveAppearance(appearance);
+  const setSidebarDensity = useCallback(
+    (sidebarDensity: Density) => setAppearance({ sidebarDensity }),
+    [setAppearance]
+  );
+  const setDensity = useCallback(
+    (density: Density) => setAppearance({ density }),
+    [setAppearance]
+  );
+  const setMotion = useCallback(
+    (motion: string) => {
+      if (motion === "system" || motion === "reduce") {
+        setAppearance({ motion: motion as Motion });
+      }
+    },
+    [setAppearance]
+  );
+  return (
+    <SettingsSection title="Density">
+      <SettingsRow
+        description="Compact fits more agents and projects on screen."
+        title="Sidebar density"
+      >
+        <DensitySegment
+          label="Sidebar density"
+          onChange={setSidebarDensity}
+          value={appearance.sidebarDensity}
+        />
+      </SettingsRow>
+      <SettingsRow
+        description={
+          preset.density === "compact"
+            ? `Row height in lists and card padding on boards. ${preset.name} suggests Compact.`
+            : "Row height in lists and card padding on boards."
+        }
+        title="Thread display"
+      >
+        <DensitySegment
+          label="Thread display"
+          onChange={setDensity}
+          value={appearance.density}
+        />
+      </SettingsRow>
+      <SettingsRow
+        description="Reduce animations for drawers, dialogs, and transitions."
+        htmlFor="motion"
+        title="Motion"
+      >
+        <Select onValueChange={setMotion} value={appearance.motion}>
+          <SelectTrigger className="min-w-[180px]" id="motion">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end" position="popper">
+            <SelectGroup>
+              <SelectItem value="system">Follow system</SelectItem>
+              <SelectItem value="reduce">Reduce motion</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+    </SettingsSection>
+  );
+};
+
+/** Light, dark or the system's: the mode switch shared by both builds. */
+const ModeToggle = ({ disabled = false }: { disabled?: boolean }) => {
+  const { preference, setPreference } = useThemePreference();
+  const handleMode = useCallback(
+    (next: string) => {
+      if (next === "light" || next === "dark" || next === "system") {
+        setPreference(next);
+      }
+    },
+    [setPreference]
+  );
+  return (
+    <ToggleGroup
+      aria-label="Mode"
+      disabled={disabled}
+      onValueChange={handleMode}
+      type="single"
+      value={disabled ? "dark" : preference}
+    >
+      {modeOptions.map((option) => (
+        <ToggleGroupItem key={option.value} value={option.value}>
+          <Icon icon={option.icon} />
+          {option.label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+};
+
+// DESIGN.md 10.5: the desktop app keeps Handoff's own theme; only the mode,
+// density and motion are choices.
+const DesktopAppearancePage = () => (
+  <SettingsPage
+    description="Light, dark, or follow your computer. Changes apply right away."
+    title="Appearance"
+  >
+    <SettingsSection title="Theme">
+      <SettingsRow
+        description="Follow system switches with your computer's setting."
+        title="Mode"
+      >
+        <ModeToggle />
+      </SettingsRow>
+    </SettingsSection>
+    <DensitySection />
+  </SettingsPage>
+);
+
 function AppearancePage() {
   const { theme: mode } = useTheme();
-  const { preference, setPreference } = useThemePreference();
   const { appearance, setAppearance, selectTheme } = useAppearanceSettings();
   const { preset, font, radius } = resolveAppearance(appearance);
   const darkOnly = isDarkOnly(preset.id);
@@ -309,15 +424,6 @@ function AppearancePage() {
       });
     },
     [selectTheme, setAppearance]
-  );
-
-  const handleMode = useCallback(
-    (next: string) => {
-      if (next === "light" || next === "dark" || next === "system") {
-        setPreference(next);
-      }
-    },
-    [setPreference]
   );
 
   const setFont = useCallback(
@@ -357,22 +463,6 @@ function AppearancePage() {
   const resetAll = useCallback(
     () =>
       setAppearance({ font: undefined, radius: undefined, accent: "theme" }),
-    [setAppearance]
-  );
-  const setSidebarDensity = useCallback(
-    (sidebarDensity: Density) => setAppearance({ sidebarDensity }),
-    [setAppearance]
-  );
-  const setDensity = useCallback(
-    (density: Density) => setAppearance({ density }),
-    [setAppearance]
-  );
-  const setMotion = useCallback(
-    (motion: string) => {
-      if (motion === "system" || motion === "reduce") {
-        setAppearance({ motion: motion as Motion });
-      }
-    },
     [setAppearance]
   );
 
@@ -431,20 +521,7 @@ function AppearancePage() {
           }
           title="Mode"
         >
-          <ToggleGroup
-            aria-label="Mode"
-            disabled={darkOnly}
-            onValueChange={handleMode}
-            type="single"
-            value={darkOnly ? "dark" : preference}
-          >
-            {modeOptions.map((option) => (
-              <ToggleGroupItem key={option.value} value={option.value}>
-                <Icon icon={option.icon} />
-                {option.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <ModeToggle disabled={darkOnly} />
         </SettingsRow>
       </SettingsSection>
 
@@ -538,49 +615,11 @@ function AppearancePage() {
         </CollapsibleContent>
       </Collapsible>
 
-      <SettingsSection title="Density">
-        <SettingsRow
-          description="Compact fits more agents and projects on screen."
-          title="Sidebar density"
-        >
-          <DensitySegment
-            label="Sidebar density"
-            onChange={setSidebarDensity}
-            value={appearance.sidebarDensity}
-          />
-        </SettingsRow>
-        <SettingsRow
-          description={
-            preset.density === "compact"
-              ? `Row height in lists and card padding on boards. ${preset.name} suggests Compact.`
-              : "Row height in lists and card padding on boards."
-          }
-          title="Thread display"
-        >
-          <DensitySegment
-            label="Thread display"
-            onChange={setDensity}
-            value={appearance.density}
-          />
-        </SettingsRow>
-        <SettingsRow
-          description="Reduce animations for drawers, dialogs, and transitions."
-          htmlFor="motion"
-          title="Motion"
-        >
-          <Select onValueChange={setMotion} value={appearance.motion}>
-            <SelectTrigger className="min-w-[180px]" id="motion">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end" position="popper">
-              <SelectGroup>
-                <SelectItem value="system">Follow system</SelectItem>
-                <SelectItem value="reduce">Reduce motion</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingsRow>
-      </SettingsSection>
+      <DensitySection />
     </SettingsPage>
   );
+}
+
+function AppearanceRoute() {
+  return IS_DESKTOP ? <DesktopAppearancePage /> : <AppearancePage />;
 }

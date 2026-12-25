@@ -466,7 +466,7 @@ export const ThreadPlan = ({
               size="sm"
               variant="ghost"
             >
-              Show in thread
+              Show in task
             </Button>
           ) : null}
         </div>

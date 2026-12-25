@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import { AppPage } from "#/components/app-page.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { InboxView } from "#/components/inbox/inbox-view.tsx";
+import { CHECK_CONNECTION_AND_RELOAD } from "#/lib/desktop.ts";
 import type { InboxFilter } from "#/lib/inbox.ts";
 import { choiceParam, searchParams } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -68,7 +69,7 @@ function InboxError() {
   return (
     <AppPage subtitle={SUBTITLE} title="Inbox">
       <EmptyState
-        description="Your inbox didn't load. Check your connection and reload the page."
+        description={`Your inbox didn't load. ${CHECK_CONNECTION_AND_RELOAD}`}
         icon={InboxIcon}
         title="Couldn't load the inbox"
         tone="error"

@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { compose, markSlug } from "./compose";
 import { MARK_SCHEMA, repairPrompt, SYSTEM_PROMPT, userPrompt } from "./prompt";
 import { TEXT_MAX } from "./schema";
@@ -62,8 +63,10 @@ const readMark = (text: string, name: string): unknown => {
 };
 
 /**
- * One draft and up to two repairs, then the composer. Never throws, and never
- * returns a mark from the model that failed a check.
+ * One draft and up to two repairs, then the composer. Never returns a mark
+ * from the model that failed a check. Throws only a ConvexError from the
+ * model (the person has to fix something first, e.g. sign in); any other
+ * failure gets the composer.
  */
 export const generateMark = async (
   subject: MarkSubject,
@@ -106,7 +109,10 @@ export const generateMark = async (
       [{ role: "user", content: userPrompt(name, description, taken) }],
       1
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof ConvexError) {
+      throw error;
+    }
     // The model is unreachable; the composer doesn't need it.
     return composed(0);
   }

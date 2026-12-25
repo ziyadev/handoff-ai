@@ -31,6 +31,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import { RELOAD_TO_RETRY } from "#/lib/desktop.ts";
 import type {
   MemoryEntry,
   MemoryKind,
@@ -346,7 +347,7 @@ const MemoryList = ({
   if (isError) {
     return (
       <EmptyState
-        description="Something went wrong reading this orchestrator's memory. Reload the page to try again."
+        description={`Something went wrong reading this orchestrator's memory. ${RELOAD_TO_RETRY}`}
         icon={AlertCircleIcon}
         title="Couldn't load memory"
         tone="error"

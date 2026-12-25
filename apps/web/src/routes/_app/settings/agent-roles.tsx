@@ -5,6 +5,7 @@ import type { RoleLastRun } from "#/components/agent-roles/role-card.tsx";
 import {
   RoleCard,
   RoleCardSkeleton,
+  RoleRow,
 } from "#/components/agent-roles/role-card.tsx";
 import { TeamAvatar } from "#/components/agent-roles/role-parts.tsx";
 import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
@@ -15,6 +16,7 @@ import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { prefetch } from "#/lib/route-data.ts";
 import { searchParams, textParam } from "#/lib/search-params.ts";
 import { seo } from "#/lib/seo.ts";
@@ -162,7 +164,19 @@ const TeamGroup = ({
           </Button>
         </span>
       </div>
-      {roles.length > 0 ? (
+      {roles.length > 0 && IS_DESKTOP ? (
+        <ul className="divide-divider bg-card divide-y overflow-hidden rounded-lg border">
+          {roles.map((role) => (
+            <RoleRow
+              key={role._id}
+              lastRun={lastRuns.get(role._id)}
+              role={role}
+              working={working.get(role._id)}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {roles.length > 0 && !IS_DESKTOP ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">
           {roles.map((role, index) => (
             <RoleCard
@@ -174,11 +188,12 @@ const TeamGroup = ({
             />
           ))}
         </div>
-      ) : (
+      ) : null}
+      {roles.length === 0 ? (
         <p className="text-fg-3 rounded-xl border border-dashed px-3.5 py-3 text-sm">
           No roles on this team yet.
         </p>
-      )}
+      ) : null}
     </section>
   );
 };

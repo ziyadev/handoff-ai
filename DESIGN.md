@@ -858,6 +858,16 @@ Body copy is 17px, never under 14px. No eyebrows, no numbered steps, no icons in
 - **Workspace › Permissions:** the *Role permissions* matrix (Owner locked; Admin / Member / Guest editable by `role:manage`) with Save / Discard, then a "Your access" note. Workspace-wide toggles are not built yet.
 - **State:** every page is backed by the server (Better Auth organizations, Convex `userPreferences`); there is no mock state in settings.
 
+### 10.5 Desktop app (`IS_DESKTOP`)
+
+The desktop app is one person on their own computer, so Settings is the app's **Preferences window**, not a workspace admin page. The web build is unchanged.
+
+- **Window:** the `/settings` layout renders a Radix dialog over the app (`components/settings/settings-window.tsx`): dimmed, lightly blurred `bg-overlay` backdrop; a centred `w-[min(1040px,100vw-48px)] h-[min(720px,100vh-48px)] rounded-2xl border shadow-pop bg-background` window, a 236px `bg-sidebar` section list titled "Settings" on the left and the section scrolling on the right; a 32px close button top-right. Esc, the close button or a backdrop click return to the page it was opened from (else Home). Sections are still routes, so every `/settings/*` link opens the window on that section; Ctrl+, (Cmd+, on macOS) opens it from anywhere.
+- **Nav:** *App* (General = the Preferences page, Appearance; About & updates goes last here), *Agents* (Folders & logins = Connections, AI subscription, Orchestrators, Agent roles), *Account* (Profile), *Advanced* (Connect AI clients = MCP server, API tokens). `/settings` lands on General.
+- **Hidden:** Security (browser sessions, linked accounts), Workspace › General (name and URL), Members, Permissions; their routes redirect to General (Security to Profile). Profile drops ownership, the email-verified badge and the GitHub photo, and has a Password row whose form opens in place. General drops the account-sync note and the email digest and ends with *Data & logs* (app data and logs folders, copyable). The repository sheet has no Sandbox size.
+- **Appearance:** one theme, Handoff's own, in Light, Dark or System. No theme gallery, font, corner or accent choices (stored values are ignored by `shownAppearance`, and the command palette offers no theme presets); Density and Motion stay.
+- **Look:** each section is a caption (`h2 text-base font-semibold px-1`, optional `text-sm text-fg-2` note) over a grouped box `rounded-xl border bg-card px-4`; rows inside keep their `border-divider` rule (label and description left, control right) and the last one drops it, like the Connections rows. Sections switch in place (no rise-in animation).
+
 ---
 
 ## 11. Brand (Handoff extension)

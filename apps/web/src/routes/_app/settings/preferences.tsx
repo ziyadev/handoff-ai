@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { PageData } from "#/components/page-data.tsx";
+import { DataLocationSection } from "#/components/settings/data-location.tsx";
 import {
   SettingsNote,
   SettingsPage,
@@ -16,6 +17,7 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Switch } from "#/components/ui/switch.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { Preferences } from "#/lib/preferences.ts";
 import {
   DATE_FORMATS,
@@ -30,8 +32,14 @@ import { seo } from "#/lib/seo.ts";
 
 const PAGE_QUERIES = [storedPreferencesQuery];
 
+// The desktop app's first settings pane (DESIGN.md 10.5).
+const PAGE_TITLE = IS_DESKTOP ? "General" : "Preferences";
+const PAGE_DESCRIPTION = IS_DESKTOP
+  ? "How Handoff behaves on this computer."
+  : "Personal defaults for how you work.";
+
 export const Route = createFileRoute("/_app/settings/preferences")({
-  head: () => ({ meta: seo({ title: "Preferences" }) }),
+  head: () => ({ meta: seo({ title: PAGE_TITLE }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
   component: PreferencesPageRoute,
 });
@@ -133,15 +141,14 @@ function PreferencesPageRoute() {
 
 function PreferencesPage() {
   return (
-    <SettingsPage
-      description="Personal defaults for how you work."
-      title="Preferences"
-    >
-      <SettingsNote className="mb-5">
-        Saved to your account, so they follow you to every device.
-      </SettingsNote>
+    <SettingsPage description={PAGE_DESCRIPTION} title={PAGE_TITLE}>
+      {IS_DESKTOP ? null : (
+        <SettingsNote className="mb-5">
+          Saved to your account, so they follow you to every device.
+        </SettingsNote>
+      )}
 
-      <SettingsSection title="General">
+      <SettingsSection title={IS_DESKTOP ? "Startup & threads" : "General"}>
         <SettingsRow
           description="The page you see when Handoff opens."
           htmlFor="homeView"
@@ -217,7 +224,11 @@ function PreferencesPage() {
           <PrefSwitch prefKey="notifyMentions" />
         </SettingsRow>
         <SettingsRow
-          description="When a pull request on your thread is ready for review."
+          description={
+            IS_DESKTOP
+              ? "When an agent's branch on your thread is ready for review."
+              : "When a pull request on your thread is ready for review."
+          }
           htmlFor="notifyAssignments"
           title="Reviews"
         >
@@ -237,14 +248,19 @@ function PreferencesPage() {
         >
           <PrefSwitch prefKey="notifyRunFailures" />
         </SettingsRow>
-        <SettingsRow
-          description="An email of your unread inbox items, every weekday at 8:00 UTC. Skipped when there's nothing new."
-          htmlFor="notifyDigest"
-          title="Daily digest"
-        >
-          <PrefSwitch prefKey="notifyDigest" />
-        </SettingsRow>
+        {/* No email leaves the desktop app. */}
+        {IS_DESKTOP ? null : (
+          <SettingsRow
+            description="An email of your unread inbox items, every weekday at 8:00 UTC. Skipped when there's nothing new."
+            htmlFor="notifyDigest"
+            title="Daily digest"
+          >
+            <PrefSwitch prefKey="notifyDigest" />
+          </SettingsRow>
+        )}
       </SettingsSection>
+
+      {IS_DESKTOP ? <DataLocationSection /> : null}
     </SettingsPage>
   );
 }

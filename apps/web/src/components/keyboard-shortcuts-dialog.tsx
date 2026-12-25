@@ -7,6 +7,7 @@ import {
   DialogTitle,
 } from "#/components/ui/dialog.tsx";
 import { Kbd, ShortcutHintsProvider } from "#/components/ui/kbd.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 
 interface Shortcut {
   keys: string[];
@@ -34,6 +35,35 @@ const sessionWorkspace: Shortcut[] = [
   { label: "Toggle conversation", keys: ["]"] },
 ];
 
+/** The desktop app's window (lib/desktop-shell.ts). */
+const windowKeys: Shortcut[] = [
+  { label: "Zoom in", keys: ["⌘", "+"] },
+  { label: "Zoom out", keys: ["⌘", "−"] },
+  { label: "Actual size", keys: ["⌘", "0"] },
+];
+
+/** Windows and Linux spell the Mac modifier symbols out. */
+const PC_KEYS: Readonly<Record<string, string>> = {
+  "⌘": "Ctrl",
+  "⇧": "Shift",
+  "⌥": "Alt",
+};
+
+/**
+ * The keys as this computer labels them. The desktop app knows its OS
+ * (`<html data-desktop>`, lib/desktop-shell.ts); the web keeps the Mac
+ * symbols.
+ */
+const keyLabel = (key: string): string => {
+  if (!IS_DESKTOP) {
+    return key;
+  }
+  if (document.documentElement.dataset.desktop === "mac") {
+    return key === "Alt" ? "⌥" : key;
+  }
+  return PC_KEYS[key] ?? key;
+};
+
 const navigation: Shortcut[] = goTargets.map((item) => ({
   label: item.label,
   keys: ["G", item.goKey?.toUpperCase() ?? ""],
@@ -55,7 +85,7 @@ const ShortcutRows = ({ title, rows }: { title: string; rows: Shortcut[] }) => (
             {row.keys.map((key, index) => (
               // `G G` repeats a key.
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list.
-              <Kbd key={`${index}-${key}`}>{key}</Kbd>
+              <Kbd key={`${index}-${key}`}>{keyLabel(key)}</Kbd>
             ))}
           </span>
         </li>
@@ -87,6 +117,9 @@ export const KeyboardShortcutsDialog = ({
           <ShortcutRows rows={general} title="General" />
           <ShortcutRows rows={navigation} title="Go to" />
           <ShortcutRows rows={sessionWorkspace} title="Session workspace" />
+          {IS_DESKTOP ? (
+            <ShortcutRows rows={windowKeys} title="Window" />
+          ) : null}
         </div>
       </ShortcutHintsProvider>
     </DialogContent>

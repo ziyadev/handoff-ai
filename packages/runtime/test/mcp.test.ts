@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { win32 } from "node:path";
 import type { McpServer } from "../src/mcp.ts";
 import {
   CLAUDE_MCP_FILE,
@@ -237,7 +238,12 @@ describe("mcp config per harness", () => {
     });
     expect(setup?.cursorDeny).toEqual(["Mcp(posthog:dashboard-delete)"]);
     expect(JSON.parse(mcpWriteInput(setup ?? { args: [], files: [] }))).toEqual(
-      { files: setup?.files, cursorDeny: ["Mcp(posthog:dashboard-delete)"] }
+      {
+        files: [
+          { path: ".cursor/mcp.json", content: setup?.files[0]?.content },
+        ],
+        cursorDeny: ["Mcp(posthog:dashboard-delete)"],
+      }
     );
   });
 
@@ -403,5 +409,67 @@ describe("plan-mode MCP allow list", () => {
       mcpTurnSetup("github-copilot", servers)?.files[0]?.content ?? "{}"
     );
     expect(bypass.mcpServers.sentry.tools).toEqual(["*"]);
+  });
+});
+
+/**
+ * Runs the MCP write script as the desktop app's host container would on
+ * Windows: argv's `/home/agent` rewritten to a forward-slash sandbox path,
+ * stdin untouched, Node's `path` being `path.win32`.
+ */
+const runWriteScriptOnWindows = (
+  stdin: string
+): { error?: string; written: Map<string, string> } => {
+  const sandbox = "D:/a/_temp/sandboxes/TaskRunner-s1";
+  const script = (mcpWriteCommand()[2] ?? "").replaceAll(
+    '"/home/agent',
+    `"${sandbox}/home/agent`
+  );
+  const written = new Map<string, string>();
+  const fakeFs = {
+    readFileSync: (file: unknown) => {
+      if (file === 0) {
+        return stdin;
+      }
+      throw new Error("ENOENT");
+    },
+    mkdirSync: () => undefined,
+    writeFileSync: (file: string, content: string) => {
+      written.set(file, content);
+    },
+    chmodSync: () => undefined,
+  };
+  const modules: Record<string, unknown> = {
+    "node:fs": fakeFs,
+    "node:path": win32,
+  };
+  try {
+    new Function("require", script)((name: string) => modules[name]);
+    return { written };
+  } catch (error) {
+    return { error: (error as Error).message, written };
+  }
+};
+
+describe("mcp config write on a Windows host", () => {
+  test("writes into the sandbox's home, not the drive root", () => {
+    const setup = mcpTurnSetup("claude-code", [server()]);
+    const run = runWriteScriptOnWindows(
+      mcpWriteInput(setup ?? { args: [], files: [] })
+    );
+    expect(run.error).toBeUndefined();
+    expect([...run.written.keys()]).toEqual([
+      "D:\\a\\_temp\\sandboxes\\TaskRunner-s1\\home\\agent\\.handoff-mcp\\claude.json",
+    ]);
+  });
+
+  test("still refuses paths outside the home or inside the work tree", () => {
+    for (const path of ["../escape.json", "work/.mcp.json", "C:/x.json"]) {
+      const run = runWriteScriptOnWindows(
+        JSON.stringify({ files: [{ path, content: "{}" }] })
+      );
+      expect(run.error).toStartWith("refusing to write");
+      expect(run.written.size).toBe(0);
+    }
   });
 });

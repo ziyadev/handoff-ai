@@ -25,8 +25,8 @@ export interface PendingStatusMove {
 
 const describe = (status: ThreadStatus, label: string) =>
   status === "backlog"
-    ? "Agents are still working on this thread. Parking it pauses them — their work is saved — until you move it out of Backlog."
-    : `Agents are still working on this thread. Moving it to ${label} stops them, and the orchestrator won't restart the work.`;
+    ? "Agents are still working on this task. Parking it pauses them — their work is saved — until you move it out of Backlog."
+    : `Agents are still working on this task. Moving it to ${label} stops them, and the orchestrator won't restart the work.`;
 
 interface ConfirmStatusDialogProps {
   onCancel: () => void;
@@ -55,7 +55,7 @@ export const ConfirmStatusDialog = ({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {parks ? "Park this thread?" : `Move ${pending?.key} to ${label}?`}
+            {parks ? "Park this task?" : `Move ${pending?.key} to ${label}?`}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {describe(status, label)}

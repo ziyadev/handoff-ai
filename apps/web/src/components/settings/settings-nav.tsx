@@ -4,11 +4,13 @@ import {
   BotIcon,
   Building06Icon,
   CableIcon,
+  Download04Icon,
   FilterHorizontalIcon,
   Key01Icon,
   PaintBoardIcon,
   Plug01Icon,
   SecurityCheckIcon,
+  Settings01Icon,
   Shield01Icon,
   SparklesIcon,
   UserIcon,
@@ -16,7 +18,7 @@ import {
   WorkflowCircle03Icon,
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, redirect, useLocation } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { SettingsPath } from "#/components/nav-items.ts";
 import { CONNECTIONS_PATH } from "#/components/nav-items.ts";
@@ -29,6 +31,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "#/components/ui/sidebar.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
 
 export interface SettingsNavItem {
@@ -44,7 +47,7 @@ export interface SettingsNavGroup {
 
 // DESIGN.md 10.2. Account and Workspace hold what everyone needs; Advanced is
 // optional tuning, so it sits last.
-export const settingsNavGroups: SettingsNavGroup[] = [
+const webNavGroups: SettingsNavGroup[] = [
   {
     label: "Account",
     items: [
@@ -86,6 +89,76 @@ export const settingsNavGroups: SettingsNavGroup[] = [
     ],
   },
 ];
+
+// DESIGN.md 10.5. The desktop app is one person on their own computer: no
+// members, roles, workspace address or browser sessions, so its Preferences
+// are the app itself, the agents it runs, and the person signed in.
+const desktopNavGroups: SettingsNavGroup[] = [
+  {
+    label: "App",
+    items: [
+      { label: "General", icon: Settings01Icon, to: "/settings/preferences" },
+      { label: "Appearance", icon: PaintBoardIcon, to: "/settings/appearance" },
+      {
+        label: "About & updates",
+        icon: Download04Icon,
+        to: "/settings/updates",
+      },
+    ],
+  },
+  {
+    label: "Agents",
+    items: [
+      { label: "Folders & logins", icon: Plug01Icon, to: CONNECTIONS_PATH },
+      {
+        label: "AI subscription",
+        icon: SparklesIcon,
+        to: "/settings/ai-subscription",
+      },
+      {
+        label: "Orchestrators",
+        icon: WorkflowCircle03Icon,
+        to: "/settings/orchestrators",
+      },
+      { label: "Agent roles", icon: BotIcon, to: "/settings/agent-roles" },
+    ],
+  },
+  {
+    label: "Account",
+    items: [{ label: "Profile", icon: UserIcon, to: "/settings/profile" }],
+  },
+  {
+    label: "Advanced",
+    items: [
+      {
+        label: "Connect AI clients",
+        icon: CableIcon,
+        to: "/settings/mcp-server",
+      },
+      { label: "API tokens", icon: Key01Icon, to: "/settings/api-tokens" },
+    ],
+  },
+];
+
+export const settingsNavGroups: SettingsNavGroup[] = IS_DESKTOP
+  ? desktopNavGroups
+  : webNavGroups;
+
+/** Where `/settings` lands: Profile on the web, General in the desktop app. */
+export const SETTINGS_HOME: SettingsPath = IS_DESKTOP
+  ? "/settings/preferences"
+  : "/settings/profile";
+
+/**
+ * `beforeLoad` of a web-only settings page (members, permissions, workspace
+ * address, browser sessions): the desktop app goes to `to` instead, so old
+ * links and menu entries never land on a team or cloud page.
+ */
+export const webOnlySettingsPage = (to: SettingsPath = SETTINGS_HOME) => {
+  if (IS_DESKTOP) {
+    throw redirect({ to });
+  }
+};
 
 export const settingsNavItems: SettingsNavItem[] = settingsNavGroups.flatMap(
   (group) => group.items
@@ -154,26 +227,39 @@ const NavEntry = ({ item }: { item: SettingsNavItem }) => {
 // row recipes (eyebrow h-6, 1px row gap, 14px between groups). Its top padding
 // matches the body's `pt-8`, so the first eyebrow sits on the page h1's line.
 // Below 900px it becomes a horizontal scroll strip with the eyebrows hidden.
-export const SettingsNav = () => (
+// In the desktop app's Settings window (`inWindow`, DESIGN.md 10.5) it is the
+// window's sidebar: titled, tinted, and never a strip.
+export const SettingsNav = ({ inWindow = false }: { inWindow?: boolean }) => (
   <nav
     aria-label="Settings"
-    className="bg-background max-nav:scrollbar-none max-nav:flex max-nav:items-center max-nav:gap-1 max-nav:overflow-x-auto max-nav:border-r-0 max-nav:border-b max-nav:px-3 max-nav:py-2 overflow-y-auto border-r pt-8 pb-6"
+    className={
+      inWindow
+        ? "bg-sidebar overflow-y-auto border-r pt-5 pb-4"
+        : "bg-background max-nav:scrollbar-none max-nav:flex max-nav:items-center max-nav:gap-1 max-nav:overflow-x-auto max-nav:border-r-0 max-nav:border-b max-nav:px-3 max-nav:py-2 overflow-y-auto border-r pt-8 pb-6"
+    }
   >
+    {inWindow ? (
+      <p className="mb-4 px-4 text-lg font-semibold tracking-[-0.01em]">
+        Settings
+      </p>
+    ) : null}
     {settingsNavGroups.map((group, index) => (
       <SidebarGroup
-        className="max-nav:contents mt-3.5 first:mt-0"
+        className={
+          inWindow ? "mt-3.5 first:mt-0" : "max-nav:contents mt-3.5 first:mt-0"
+        }
         key={group.label}
       >
-        {index > 0 ? (
+        {index > 0 && !inWindow ? (
           <span
             aria-hidden="true"
             className="bg-border max-nav:block mx-1 hidden h-4 w-px shrink-0"
           />
         ) : null}
-        <SidebarGroupLabel className="max-nav:hidden">
+        <SidebarGroupLabel className={inWindow ? undefined : "max-nav:hidden"}>
           {group.label}
         </SidebarGroupLabel>
-        <SidebarMenu className="max-nav:contents">
+        <SidebarMenu className={inWindow ? undefined : "max-nav:contents"}>
           {group.items.map((item) => (
             <NavEntry item={item} key={item.to} />
           ))}

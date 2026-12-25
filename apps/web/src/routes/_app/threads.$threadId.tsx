@@ -30,7 +30,7 @@ export const Route = createFileRoute("/_app/threads/$threadId")({
   },
   head: ({ params }) => ({
     meta: seo({
-      title: keyFromParam(params.threadId) ?? "Thread not found",
+      title: keyFromParam(params.threadId) ?? "Task not found",
     }),
   }),
   component: ThreadDetailRoute,
@@ -40,7 +40,7 @@ const NotFound = () => (
   <EmptyState
     description="It may have been deleted, or the link is from another workspace."
     icon={MessageMultiple01Icon}
-    title="Thread not found"
+    title="Task not found"
   >
     <Button asChild size="sm" variant="secondary">
       <Link to="/threads">Back to threads</Link>

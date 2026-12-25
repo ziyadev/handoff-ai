@@ -388,6 +388,29 @@ const positiveNumber = (value: unknown): number | undefined =>
 const finiteNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
+/**
+ * `response_format` as an instruction: pi-ai has no structured output, so
+ * without this a json_schema request (e.g. "Generate" avatar) reaches the
+ * model with no schema at all.
+ */
+export const responseFormatInstruction = (
+  format: unknown
+): string | undefined => {
+  if (!isRecord(format)) {
+    return;
+  }
+  if (format.type === "json_object") {
+    return "Answer with only a JSON object: no prose, no code fences.";
+  }
+  if (format.type !== "json_schema" || !isRecord(format.json_schema)) {
+    return;
+  }
+  const { schema } = format.json_schema;
+  return isRecord(schema)
+    ? `Answer with only a JSON object that matches this JSON schema: no prose, no code fences.\n${JSON.stringify(schema)}`
+    : "Answer with only a JSON object: no prose, no code fences.";
+};
+
 /** A chat-completions body -> a pi request for `model`. */
 export const parseChatRequest = async (
   body: Record<string, unknown>,
@@ -400,12 +423,17 @@ export const parseChatRequest = async (
     loadImage
   );
   const selection = selectTools(toTools(body.tools), body.tool_choice);
-  if (selection.instruction) {
-    messages.push({
-      role: "system",
-      content: selection.instruction,
-      timestamp: Date.now(),
-    });
+  for (const instruction of [
+    selection.instruction,
+    responseFormatInstruction(body.response_format),
+  ]) {
+    if (instruction) {
+      messages.push({
+        role: "system",
+        content: instruction,
+        timestamp: Date.now(),
+      });
+    }
   }
   const context: Context = {
     messages,

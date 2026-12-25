@@ -20,6 +20,7 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { UserAvatar } from "#/components/entity-avatars.tsx";
 import { PageData } from "#/components/page-data.tsx";
+import { webOnlySettingsPage } from "#/components/settings/settings-nav.tsx";
 import {
   SettingsPage,
   SettingsPanel,
@@ -59,6 +60,7 @@ import {
 const PAGE_QUERIES = [activeWorkspaceQuery, membersQuery];
 
 export const Route = createFileRoute("/_app/settings/members")({
+  beforeLoad: () => webOnlySettingsPage(),
   validateSearch: searchParams({ invite: flagParam }),
   head: () => ({ meta: seo({ title: "Members" }) }),
   loader: ({ context }) => prefetch(context.queryClient, ...PAGE_QUERIES),
