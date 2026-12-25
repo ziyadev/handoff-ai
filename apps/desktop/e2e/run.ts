@@ -51,6 +51,11 @@ import {
   PICKER_FALLBACK_REPLY,
   startFakeLlm,
 } from "./fake-llm.ts";
+import {
+  expectWheelScrolls,
+  expectWheelUpWhileFollowing,
+  openAndCloseMenu,
+} from "./wheel.ts";
 
 const DESKTOP = resolve(import.meta.dir, "..");
 const RESOURCES = join(DESKTOP, "src-tauri", "resources");
@@ -72,6 +77,9 @@ const FAKE_LLM_PORT = 14_999;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
 const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
+/** A short window, so a short chat already scrolls. */
+const SHORT_WINDOW = { width: 1400, height: 420 };
+const WINDOW = { width: 1400, height: 900 };
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
 
 const step = (text: string) => {
@@ -291,9 +299,7 @@ try {
   ).trim();
   await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
 
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 900 },
-  });
+  const page = await browser.newPage({ viewport: WINDOW });
   const shot = (name: string) =>
     page.screenshot({ path: join(OUT, `${name}.png`) });
 
@@ -480,14 +486,18 @@ try {
   step("Home chat: a folder task, linked in the chat, reports back");
   await page.goto(chatUrl);
   await page.getByText(CHAT_HI_REPLY).first().waitFor({ timeout: 30_000 });
-  await page
-    .getByLabel("Message Handoff")
-    .fill(`Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`);
+  await page.setViewportSize(SHORT_WINDOW);
+  const taskAsk = `Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`;
+  await page.getByLabel("Message Handoff").fill(taskAsk);
   await page.getByLabel("Message Handoff").press("Enter");
-  await page
-    .getByText(CHAT_TASK_REPLY)
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.getByText(taskAsk).first().waitFor({ timeout: 30_000 });
+  // The mouse wheel works while the reply comes in, and holds.
+  await expectWheelUpWhileFollowing(page, () =>
+    page
+      .getByText(CHAT_TASK_REPLY)
+      .first()
+      .waitFor({ timeout: STEP_TIMEOUT_MS })
+  );
   const chip = page
     .getByRole("navigation", { name: "Tasks from this chat" })
     .getByRole("link")
@@ -499,6 +509,11 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("09-chat-task-reported");
+  step("the mouse wheel scrolls the chat, also after a menu was open");
+  await expectWheelScrolls(page, "chat");
+  await openAndCloseMenu(page);
+  await expectWheelScrolls(page, "chat after a menu");
+  await page.setViewportSize(WINDOW);
   const chatHello = readFileSync(join(chatFolder, "HELLO.md"), "utf8");
   process.stdout.write(`  ${chatFolder}/HELLO.md:\n${chatHello}\n`);
   if (existsSync(join(chatFolder, ".git"))) {
@@ -516,6 +531,9 @@ try {
   }
   await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
   await shot("11-tasks-page");
+  await page.setViewportSize({ ...SHORT_WINDOW, height: 300 });
+  await expectWheelScrolls(page, "tasks page");
+  await page.setViewportSize(WINDOW);
 
   step(
     "Generate an avatar for the role: the model draws it, the role keeps it"
