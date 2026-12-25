@@ -138,6 +138,18 @@ export const hideQuickPrompt = async (): Promise<void> => {
     .catch(() => undefined);
 };
 
+/**
+ * The quick prompt page painted: the shell shows the window only after this,
+ * and only when signed in (otherwise the main window comes up instead).
+ */
+export const reportQuickPromptReady = async (
+  signedIn: boolean
+): Promise<void> => {
+  await tauri()
+    ?.invoke("quick_prompt_ready", { signedIn })
+    .catch(() => undefined);
+};
+
 /** Hides the quick prompt and runs `action` in the main window. */
 export const dispatchQuickAction = async (
   action: QuickAction

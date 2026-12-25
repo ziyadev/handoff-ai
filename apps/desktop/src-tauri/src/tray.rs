@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -31,6 +31,15 @@ pub struct Tray {
     /// Bumped by every click; a pending single click acts only if no later
     /// click (or double click) came.
     clicks: AtomicU64,
+    /// The last double click. Windows reports a double click as down, up,
+    /// double click, up: the last up is not a new click.
+    double_at: Mutex<Option<Instant>>,
+}
+
+/// A click that only ends a double click (its button-up, on Windows): it must
+/// not open the main window over the quick prompt the double click opened.
+fn ends_double_click(double_at: Option<Instant>, now: Instant) -> bool {
+    double_at.is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK_WAIT)
 }
 
 /// Launched at login: start hidden in the tray.
@@ -47,6 +56,9 @@ pub fn set_status(app: &AppHandle, text: &str) {
 
 fn on_click(app: &AppHandle) {
     let tray = app.state::<Tray>();
+    if ends_double_click(*tray.double_at.lock().unwrap(), Instant::now()) {
+        return;
+    }
     let click = tray.clicks.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -58,7 +70,9 @@ fn on_click(app: &AppHandle) {
 }
 
 fn on_double_click(app: &AppHandle) {
-    app.state::<Tray>().clicks.fetch_add(1, Ordering::SeqCst);
+    let tray = app.state::<Tray>();
+    *tray.double_at.lock().unwrap() = Some(Instant::now());
+    tray.clicks.fetch_add(1, Ordering::SeqCst);
     quick::show(app);
 }
 
@@ -179,5 +193,24 @@ pub fn hide_main(app: &AppHandle) {
         .show();
     if let Err(error) = result {
         eprintln!("tray note: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ends_double_click, DOUBLE_CLICK_WAIT};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_up_after_a_double_click_is_not_a_click() {
+        let now = Instant::now();
+        assert!(!ends_double_click(None, now));
+        // Windows: down, up, double click, up (a few ms later).
+        assert!(ends_double_click(
+            Some(now),
+            now + Duration::from_millis(20)
+        ));
+        // A later single click opens the main window again.
+        assert!(!ends_double_click(Some(now), now + DOUBLE_CLICK_WAIT));
     }
 }
