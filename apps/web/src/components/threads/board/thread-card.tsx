@@ -15,6 +15,7 @@ import { CardAvatars } from "#/components/threads/board/card-avatars.tsx";
 import {
   PlanProgress,
   RepoChip,
+  ResearchChip,
   WorkingChip,
 } from "#/components/threads/board/card-chips.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
@@ -36,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { isFolderless } from "#/lib/thread-kind.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import { threadParam } from "#/lib/threads.ts";
 
@@ -61,21 +63,19 @@ const costTitle = (card: BoardCard) =>
 /** The card's content; also the drag ghost. */
 export const ThreadCardBody = ({ card }: { card: BoardCard }) => {
   const needsYou = card.attention === "needs-you" && !isClosed(card.status);
-  const hasLabels = card.live || needsYou || card.repoFullName !== undefined;
+  const folderless = isFolderless(card);
   return (
     <>
-      {hasLabels ? (
-        <span className="flex min-w-0 flex-wrap items-center gap-1 pr-7">
-          {needsYou ? <Badge variant="brand">Needs you</Badge> : null}
-          {card.live ? <WorkingChip /> : null}
-          {card.repoFullName ? <RepoChip fullName={card.repoFullName} /> : null}
-        </span>
-      ) : null}
+      <span className="flex min-w-0 flex-wrap items-center gap-1 pr-7">
+        {needsYou ? <Badge variant="brand">Needs you</Badge> : null}
+        {card.live ? <WorkingChip /> : null}
+        {folderless ? <ResearchChip /> : null}
+        {card.repoFullName ? <RepoChip fullName={card.repoFullName} /> : null}
+      </span>
       <span
         className={cn(
           "text-base leading-[1.4] font-[450] break-words",
-          isClosed(card.status) && "text-fg-3 line-through",
-          hasLabels ? null : "pr-7"
+          isClosed(card.status) && "text-fg-3 line-through"
         )}
       >
         {card.title}

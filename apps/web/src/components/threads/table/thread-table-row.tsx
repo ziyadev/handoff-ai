@@ -7,6 +7,7 @@ import { liveOf, TypingHint } from "#/components/thread/live-activity.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import { formatUsd, MessageBody } from "#/components/thread/thread-parts.tsx";
 import { PriorityIcon, priorityLabel } from "#/components/threads/priority.tsx";
+import { ResearchTag } from "#/components/threads/research-tag.tsx";
 import { ScheduledStartBadge } from "#/components/threads/schedule-start.tsx";
 import {
   CELL_CLASS,
@@ -22,12 +23,12 @@ import { AgentStack, SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { colorFor } from "#/lib/person-color.ts";
 import { REPO_NOUN } from "#/lib/repo-label.ts";
+import { isFolderless, NO_REPO, statusLabelFor } from "#/lib/thread-kind.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import {
   formatAgoAt,
   listStatusGlyph,
   listStatusLabel,
-  NO_REPO,
   sourceLabel,
 } from "#/lib/threads.ts";
 
@@ -255,10 +256,7 @@ const RepoCell = ({ repo }: { repo: string }) => {
   if (repo === NO_REPO) {
     return (
       <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)}>
-        <span aria-hidden="true" className="text-fg-4 text-sm">
-          —
-        </span>
-        <span className="sr-only">{NO_REPO}</span>
+        <ResearchTag />
       </span>
     );
   }
@@ -314,6 +312,11 @@ export const ThreadTableRow = ({
   const member = thread.assigneeUserId
     ? members.get(thread.assigneeUserId)
     : undefined;
+  const statusLabel = statusLabelFor(
+    thread.status,
+    listStatusLabel[thread.status],
+    isFolderless(thread)
+  );
   return (
     <li>
       <ThreadLink
@@ -327,7 +330,7 @@ export const ThreadTableRow = ({
           <span
             className={cn("truncate text-sm", statusTextClass[thread.status])}
           >
-            {listStatusLabel[thread.status]}
+            {statusLabel}
           </span>
         </span>
         <PriorityCell thread={thread} />
@@ -354,9 +357,7 @@ export const ThreadTableRow = ({
           )}
         >
           <PhoneAssignee member={member} userId={thread.assigneeUserId} />
-          <span className="sr-only">
-            {listStatusLabel[thread.status]}, updated{" "}
-          </span>
+          <span className="sr-only">{statusLabel}, updated </span>
           <time
             className="whitespace-nowrap"
             dateTime={new Date(thread.updatedAt).toISOString()}

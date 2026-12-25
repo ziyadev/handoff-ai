@@ -17,6 +17,7 @@ import {
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
+import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
@@ -653,8 +654,6 @@ export interface ThreadListItem {
   title: string;
   updatedAt: number;
 }
-
-export const NO_REPO = "No repository";
 
 /** List agents carry less than thread agents: enough for the avatar stack. */
 const toListAgent = (

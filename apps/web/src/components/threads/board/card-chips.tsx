@@ -1,7 +1,11 @@
-import { CheckListIcon } from "@hugeicons/core-free-icons";
+import {
+  BubbleChatSearchIcon,
+  CheckListIcon,
+} from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { RESEARCH_TAG } from "#/lib/thread-kind.ts";
 
 // Label chips and plan progress for the board card (table-spec section 3).
 
@@ -23,6 +27,17 @@ export const RepoChip = ({ fullName }: { fullName: string }) => (
   <span className={CHIP_CLASS} title={fullName}>
     <RepoKindIcon size={12} />
     <span className="truncate">{repoName(fullName)}</span>
+  </span>
+);
+
+/** Label chip for a task with no folder or repository (research / discussion). */
+export const ResearchChip = () => (
+  <span
+    className={cn(CHIP_CLASS, "text-fg-3")}
+    title="Research or discussion: no folder or repository"
+  >
+    <Icon aria-hidden="true" icon={BubbleChatSearchIcon} size={12} />
+    {RESEARCH_TAG}
   </span>
 );
 

@@ -1,6 +1,7 @@
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   ArrowTurnBackwardIcon,
+  BubbleChatSearchIcon,
   CheckListIcon,
   CheckmarkCircle02Icon,
   CircleDotIcon,
@@ -704,8 +705,17 @@ const RowBody = ({
   );
 };
 
+/** Over the agents' answer on a research task (no folder or repository). */
+const FindingsLabel = () => (
+  <div className="text-fg-3 flex items-center gap-1.5 pt-2 pl-[34px] text-xs font-medium">
+    <Icon className="text-brand size-3.5" icon={BubbleChatSearchIcon} />
+    Findings
+  </div>
+);
+
 export const ThreadTimeline = ({
   activities,
+  findingsId,
   newId,
   older,
   openId,
@@ -718,6 +728,8 @@ export const ThreadTimeline = ({
   onRecall,
 }: TimelineActions & {
   activities: Activity[];
+  /** Research tasks: the agents' answer, labelled "Findings". */
+  findingsId?: string;
   /** The first entry the reader hasn't seen: a line marks it. */
   newId?: string;
   /** Loads what comes before; shown once all it opened with is. */
@@ -781,6 +793,9 @@ export const ThreadTimeline = ({
           {newId !== undefined && newId === (item ?? run?.[0])?.id ? (
             <NewLine />
           ) : null}
+          {findingsId !== undefined && item?.id === findingsId ? (
+            <FindingsLabel />
+          ) : null}
           <RowBody
             // Only a hand-off says how its specialist is doing.
             byId={item?.type === "handoff" ? byId : faces}
@@ -799,6 +814,7 @@ export const ThreadTimeline = ({
     context,
     entrances,
     faces,
+    findingsId,
     newId,
     onOpenSession,
     onRecall,
