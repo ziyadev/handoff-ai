@@ -20,8 +20,15 @@ import { taskLink, taskPath } from "./orchestratorChat";
 import { resolveFolderForTask } from "./orchestratorFolders";
 import type { McpBridgeOptions } from "./orchestratorMcp";
 import { toolErrorMessage } from "./orchestratorTools";
-import { leadKey, workspaceRepositories } from "./threadCore";
-import { isChatThread, threadError, threadKey } from "./threadModel";
+import { wakeOrchestrator } from "./orchestratorWake";
+import { insertActivity, leadKey, workspaceRepositories } from "./threadCore";
+import {
+  CLOSED_THREAD_STATUSES,
+  isChatThread,
+  parseThreadKey,
+  threadError,
+  threadKey,
+} from "./threadModel";
 import { CHAT_PERMISSION_MODE } from "./threadPermissions";
 import { createManualThread } from "./threads";
 
@@ -233,7 +240,117 @@ const runCreateTask = async (
   }
 };
 
-/** The lead's create_task tool, in a chat only. */
+// ---- message_task --------------------------------------------------------------
+
+export const MESSAGE_TASK_TOOL_DESCRIPTION =
+  'Send a message to a running task you started from this chat (listed under "Tasks started from this chat"): a change, an addition or an answer from the person. It is posted in the task and wakes its lead. Only after this call may you say the task was told something.';
+
+const MESSAGE_MAX = 4000;
+
+export const messageTaskToolSchema = z.object({
+  task: z.string().min(1).max(40).describe('The task\'s ref, like "HND-12".'),
+  message: z
+    .string()
+    .min(1)
+    .max(MESSAGE_MAX)
+    .describe(
+      "What the task should know or change, complete on its own (quote the person when it's their words). The task can't see this chat."
+    ),
+});
+
+export type MessageTaskInput = z.infer<typeof messageTaskToolSchema>;
+
+/** The wake kind of a message relayed from a chat into one of its tasks. */
+export const CHAT_MESSAGE_WAKE = "chat-message";
+
+/**
+ * Posts `message` in task `task` (a ref like "HND-12") started from chat
+ * `chatId`, as the task's lead, and wakes that lead. Refused for a task of
+ * another chat, an unknown ref or a closed task.
+ */
+export const messageTaskFromChat = internalMutation({
+  args: {
+    chatId: v.id("threads"),
+    task: v.string(),
+    message: v.string(),
+  },
+  returns: v.object({ ref: v.string(), link: v.string() }),
+  handler: async (ctx, args) => {
+    const chat = await ctx.db.get("threads", args.chatId);
+    if (!(chat && isChatThread(chat))) {
+      throw threadError("invalid", "message_task works only in a chat.");
+    }
+    const number = parseThreadKey(args.task);
+    const task =
+      number === null
+        ? null
+        : await ctx.db
+            .query("threads")
+            .withIndex("by_organizationId_and_number", (q) =>
+              q.eq("organizationId", chat.organizationId).eq("number", number)
+            )
+            .unique();
+    if (!task || task.parentChatId !== chat._id) {
+      throw threadError(
+        "not_found",
+        `No task "${args.task.slice(0, 40)}" was started from this chat. Use a ref listed under "Tasks started from this chat".`
+      );
+    }
+    const ref = threadKey(task.number);
+    if (CLOSED_THREAD_STATUSES.has(task.status)) {
+      throw threadError(
+        "invalid",
+        `${ref} is closed. Start a new task with create_task instead.`
+      );
+    }
+    const body = args.message.trim().slice(0, MESSAGE_MAX);
+    if (!body) {
+      throw threadError("invalid", "The message is empty.");
+    }
+    const author = await leadKey(ctx, task);
+    await insertActivity(ctx, task, {
+      type: "message",
+      authorKey: author,
+      authorId: author,
+      body,
+    });
+    await wakeOrchestrator(ctx, task._id, {
+      kind: CHAT_MESSAGE_WAKE,
+      text: `From the Home chat this task was started from (relayed by you, the chat's lead): ${body}`,
+    });
+    return { ref, link: taskLink(task.number) };
+  },
+});
+
+const runMessageTask = async (
+  ctx: ActionCtx,
+  options: McpBridgeOptions,
+  input: MessageTaskInput
+): Promise<Record<string, unknown>> => {
+  options.turn.toolCalls.push("message_task");
+  options.report(`Messaging ${input.task.trim().toUpperCase()}`);
+  try {
+    const sent = await ctx.runMutation(
+      internal.orchestratorTasks.messageTaskFromChat,
+      {
+        chatId: options.threadId,
+        task: input.task,
+        message: input.message,
+      }
+    );
+    options.turn.actions.push(`Messaged ${sent.link}.`);
+    return {
+      ok: true,
+      ref: sent.ref,
+      link: sent.link,
+      next: `Tell the person in one sentence that ${sent.link} got the message.`,
+    };
+  } catch (error) {
+    return { ok: false, error: toolErrorMessage(error) };
+  }
+};
+
+/** The lead's create_task and message_task tools, in a chat only. */
 export const buildTaskTools = (
   ctx: ActionCtx,
   options: McpBridgeOptions,
@@ -247,6 +364,11 @@ export const buildTaskTools = (
       description: CREATE_TASK_TOOL_DESCRIPTION,
       inputSchema: createTaskToolSchema,
       execute: async (input) => await runCreateTask(ctx, options, input),
+    }),
+    message_task: aiTool({
+      description: MESSAGE_TASK_TOOL_DESCRIPTION,
+      inputSchema: messageTaskToolSchema,
+      execute: async (input) => await runMessageTask(ctx, options, input),
     }),
   };
 };

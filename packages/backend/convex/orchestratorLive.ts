@@ -35,6 +35,8 @@ const REPLY_WAKE_KINDS: ReadonlySet<string> = new Set([
   "worker-question",
   "thread-created",
   "handoff",
+  // A message relayed from the Home chat into one of its tasks.
+  "chat-message",
 ]);
 
 /** Whether a turn on events of these kinds is shown from its start. */

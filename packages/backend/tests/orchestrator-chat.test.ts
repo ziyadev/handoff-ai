@@ -34,6 +34,9 @@ const { CHAT_DROPPED_TOOLS, chatToolset } = await import(
 const { CHAT_INSTRUCTIONS, DESKTOP_CHAT_GUIDANCE } = await import(
   "../convex/orchestratorPrompt"
 );
+const { buildTaskTools, CHAT_MESSAGE_WAKE } = await import(
+  "../convex/orchestratorTasks"
+);
 const { checkChatMessage, taskUpdateText, CHAT_MESSAGE_MAX } = await import(
   "../convex/orchestratorChat"
 );
@@ -167,6 +170,7 @@ describe("chat prompt and tools", () => {
     ...toolNamesFor(false),
     ...Object.keys(buildInspectTools({} as never, {} as never)),
     "create_task",
+    "message_task",
     "add_folder",
     "find_folder",
     "update_thread",
@@ -266,6 +270,117 @@ describe("create_task", () => {
       brief: "Do it.",
     });
     await expect(startTask(threadId)).rejects.toThrow();
+  });
+});
+
+describe("grounding rules", () => {
+  test("no claims without a tool, no invented resources, small talk stays small", () => {
+    expect(CHAT_INSTRUCTIONS).toContain(
+      "Never claim an action you didn't take with a tool"
+    );
+    expect(CHAT_INSTRUCTIONS).toContain(
+      "Never invent agents, roles, orchestrators, tasks"
+    );
+    expect(CHAT_INSTRUCTIONS).toContain(
+      'check "Your team" in your profile: it is the complete, current list'
+    );
+    expect(CHAT_INSTRUCTIONS).toContain("[new: added after this chat started]");
+    expect(CHAT_INSTRUCTIONS).toContain(
+      "Thanks, a greeting or other small talk: reply in a sentence, with no tool calls"
+    );
+    // A running task is changed with the real tool, not by telling the
+    // person to go there.
+    expect(CHAT_INSTRUCTIONS).toContain("call message_task with its ref");
+  });
+});
+
+describe("message_task", () => {
+  const sendTo = (chatId: string, task: string, message: string) =>
+    run<{ link: string; ref: string }>(orchestratorTasks.messageTaskFromChat, {
+      chatId,
+      task,
+      message,
+    });
+
+  test("posts in the task as its lead and wakes the lead", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const before = eventsOf(created.threadId).length;
+    const sent = await sendTo(
+      chatId,
+      created.ref.toLowerCase(),
+      'Dana adds: "only the customer login page".'
+    );
+    expect(sent).toEqual({ ref: created.ref, link: created.link });
+    const last = messagesOf(created.threadId).at(-1);
+    expect(last?.body).toBe('Dana adds: "only the customer login page".');
+    expect(last?.authorKey).not.toBe(`user:${DANA}`);
+    const wakes = eventsOf(created.threadId).slice(before);
+    expect(wakes.map((row) => row.kind)).toEqual([CHAT_MESSAGE_WAKE]);
+    expect(String(wakes[0]?.text)).toContain("only the customer login page");
+    // The chat itself isn't woken (no ping-pong).
+    expect(eventsOf(chatId).some((row) => row.kind === CHAT_MESSAGE_WAKE)).toBe(
+      false
+    );
+  });
+
+  test("reaches only this chat's open tasks", async () => {
+    const chatId = await openChat();
+    const otherChat = await openChat();
+    const created = await startTask(chatId);
+    await expect(sendTo(otherChat, created.ref, "hi")).rejects.toThrow(
+      "No task"
+    );
+    await expect(sendTo(chatId, "HND-999", "hi")).rejects.toThrow("No task");
+    await expect(sendTo(chatId, "video studio", "hi")).rejects.toThrow(
+      "No task"
+    );
+    await run(threadOps.setStatus, {
+      threadId: created.threadId,
+      status: "done",
+    });
+    await expect(sendTo(chatId, created.ref, "one more thing")).rejects.toThrow(
+      "is closed"
+    );
+  });
+
+  test("the tool is a chat lead's only, and records what it did", async () => {
+    expect(
+      Object.keys(
+        buildTaskTools({} as never, { agentKey: "qa" } as never, true)
+      )
+    ).toEqual([]);
+    expect(
+      Object.keys(buildTaskTools({} as never, {} as never, false))
+    ).toEqual([]);
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const turn = { toolCalls: [] as string[], actions: [] as string[] };
+    const tools = buildTaskTools(
+      ctx as never,
+      {
+        threadId: chatId,
+        turn,
+        report: () => undefined,
+      } as never,
+      true
+    );
+    expect(Object.keys(tools).sort()).toEqual(["create_task", "message_task"]);
+    const { execute } = tools.message_task as unknown as {
+      execute: (input: unknown) => Promise<Record<string, unknown>>;
+    };
+    const ok = await execute({
+      task: created.ref,
+      message: "Use the blue theme.",
+    });
+    expect(ok.ok).toBe(true);
+    expect(turn.toolCalls).toEqual(["message_task"]);
+    expect(turn.actions).toEqual([`Messaged ${created.link}.`]);
+    // A refusal is a tool result the model reads, not a thrown error, and
+    // records no action.
+    const refused = await execute({ task: "HND-404", message: "x" });
+    expect(refused.ok).toBe(false);
+    expect(turn.actions).toHaveLength(1);
   });
 });
 
