@@ -125,10 +125,19 @@ test("the thinking row follows who the chat talks to, not the workspace lead", (
   ).toEqual(["fixer"]);
   expect(answerersOf("hello", switched, false)).toEqual(["fixer"]);
   expect(answerersOf("@handoff hi", switched, false)).toEqual(["handoff"]);
-  // Not joined yet (or unknown): left as it is.
+  // Not in the agents yet (just handed over, or not joined): nobody shows as
+  // asked, never the one who handed over.
   expect(
     answerersOf("hello", asChatAnswerers(agents, "nobody"), false)
+  ).toEqual([]);
+  expect(answerersOf("hello", asChatAnswerers(agents, null), false)).toEqual(
+    []
+  );
+  // A mention still asks the one it names.
+  expect(
+    answerersOf("@handoff hi", asChatAnswerers(agents, "nobody"), false)
   ).toEqual(["handoff"]);
+  // Not loaded yet: left as it is.
   expect(
     answerersOf("hello", asChatAnswerers(agents, undefined), false)
   ).toEqual(["handoff"]);

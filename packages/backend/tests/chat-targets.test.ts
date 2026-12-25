@@ -401,6 +401,67 @@ describe("chat targets", () => {
       await errorText(run(chatSwitch.switchChatTo, { chatId, to: lead().slug }))
     ).toContain("already talks to you");
   });
+
+  test("the handover ends the former speaker's live state; its late steps are dropped", async () => {
+    await seedTeam();
+    const chatId = await createChat();
+    const threadOps = await import("../convex/threadOps");
+    const agentRow = (key: string) =>
+      rows("threadAgents").find(
+        (row) => row.threadId === chatId && row.key === key
+      ) as Row;
+    const liveRows = () =>
+      rows("agentLive").filter((row) => row.threadId === chatId);
+    const handoff = lead().slug as string;
+    const step = (label: string) => ({
+      phase: "tool" as const,
+      label,
+      at: NOW,
+      step: 1,
+    });
+    // Handoff mid-turn: working, its live step showing.
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: step("Using switch_chat_to"),
+      visible: true,
+    });
+    expect(agentRow(handoff).status).toBe("working");
+    expect(liveRows()).toHaveLength(1);
+    await run(chatSwitch.switchChatTo, { chatId, to: "trend-scout" });
+    // Same mutation: Handoff rests and its live row is gone.
+    expect(agentRow(handoff)).toMatchObject({ status: "done" });
+    expect(agentRow(handoff).activity).toBeUndefined();
+    expect(liveRows()).toHaveLength(0);
+    // Its turn wrapping up afterwards writes nothing, visible or not.
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: step("Looking up the chat"),
+    });
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: step("Thinking"),
+      visible: true,
+    });
+    await run(threadOps.setDraft, {
+      threadId: chatId,
+      agentKey: handoff,
+      draft: "one more thing",
+    });
+    expect(liveRows()).toHaveLength(0);
+    expect(agentRow(handoff).status).toBe("done");
+    // The one answering now still shows its steps.
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: "trend-scout",
+      live: step("Thinking"),
+      visible: true,
+    });
+    expect(liveRows().map((row) => row.agentKey)).toEqual(["trend-scout"]);
+    expect(agentRow("trend-scout").status).toBe("working");
+  });
 });
 
 describe("chat prompt", () => {

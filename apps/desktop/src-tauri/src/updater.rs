@@ -18,6 +18,10 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// Let the host start before the first check.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
+/// Set to `0` to skip the background checks (the window smoke test: a real
+/// release on GitHub must not pop a dialog up mid-test). Settings and the
+/// tray menu still check.
+const BACKGROUND_CHECKS_ENV: &str = "HANDOFF_BACKGROUND_UPDATE_CHECKS";
 
 /// What Settings > About & updates shows (`update_status`). The background
 /// check, the tray menu and the page all move this one state, so a download
@@ -73,6 +77,8 @@ pub struct Updates {
     busy: AtomicBool,
     /// The restart question is open.
     asking: AtomicBool,
+    /// The restart question waits for the quick prompt to close.
+    deferred: AtomicBool,
 }
 
 fn set_status(app: &AppHandle, status: Status) {
@@ -157,6 +163,12 @@ fn ask_to_restart(app: &AppHandle) {
     else {
         return;
     };
+    // The question is a modal dialog: over the quick prompt it would take its
+    // keyboard (Esc, typing) away. It waits for the prompt to close.
+    if crate::quick::is_shown(app) {
+        updates.deferred.store(true, Ordering::SeqCst);
+        return;
+    }
     if updates.asking.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -177,6 +189,22 @@ fn ask_to_restart(app: &AppHandle) {
                 let _ = install_and_restart(&handle);
             }
         });
+}
+
+/// The quick prompt closed: a restart question it held back asks now.
+pub fn after_quick_prompt(app: &AppHandle) {
+    if app
+        .state::<Updates>()
+        .deferred
+        .swap(false, Ordering::SeqCst)
+    {
+        ask_to_restart(app);
+    }
+}
+
+/// The restart question is open (a modal dialog).
+pub fn asking(app: &AppHandle) -> bool {
+    app.state::<Updates>().asking.load(Ordering::SeqCst)
 }
 
 /// Checks for a newer release and downloads it. `manual` (tray menu) also
@@ -396,6 +424,10 @@ pub fn restart_to_update(app: AppHandle) -> Result<(), String> {
 
 /// Background checks: shortly after launch, then every few hours.
 pub fn start(app: &AppHandle) {
+    if std::env::var(BACKGROUND_CHECKS_ENV).is_ok_and(|value| value == "0") {
+        log(app, "background update checks are off");
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;

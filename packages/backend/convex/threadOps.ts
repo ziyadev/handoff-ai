@@ -98,6 +98,7 @@ import {
   findingValidator,
   isChatThread,
   isIdleSession,
+  isLeadAgent,
   isManuallySuspended,
   isParkedThread,
   isRemoteControlLive,
@@ -2609,6 +2610,17 @@ export const recordCost = internalMutation({
 });
 
 /**
+ * A chat's former speaker: the chat was handed to someone else
+ * (chatTargets.applyChatTarget) while its turn was still wrapping up. Its
+ * late live steps and drafts are dropped, so only the one answering now
+ * shows as working.
+ */
+const formerSpeaker = (
+  agent: Doc<"threadAgents">,
+  thread: Doc<"threads">
+): boolean => isChatThread(thread) && !isLeadAgent(agent, thread);
+
+/**
  * An orchestrator agent's live progress during its turn (`agentLive` row), or unset
  * it (`live` omitted) when the turn ends. `agentKey` absent = the lead.
  */
@@ -2645,6 +2657,9 @@ export const setLive = internalMutation({
       agentKey ?? (await leadKey(ctx, thread))
     );
     if (agent?.kind !== "orchestrator") {
+      return null;
+    }
+    if (live && formerSpeaker(agent, thread)) {
       return null;
     }
     if (live) {
@@ -2686,7 +2701,7 @@ export const setDraft = internalMutation({
       threadId,
       agentKey ?? (await leadKey(ctx, thread))
     );
-    if (agent?.kind !== "orchestrator") {
+    if (agent?.kind !== "orchestrator" || formerSpeaker(agent, thread)) {
       return null;
     }
     const created = await writeAgentDraft(ctx, thread, agent.key, draft, {
