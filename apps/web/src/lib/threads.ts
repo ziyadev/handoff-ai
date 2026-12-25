@@ -16,6 +16,7 @@ import {
 } from "#/lib/format-date.ts";
 import { getHarness, getModelsForHarness } from "#/lib/models.ts";
 import { colorFor } from "#/lib/person-color.ts";
+import { presentedFilesOf } from "#/lib/presented-files.ts";
 import type { OrchestratorView } from "#/lib/team-types.ts";
 import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
@@ -481,6 +482,7 @@ export const toActivity = (
       return {
         ...base,
         type: "message",
+        attachments: presentedFilesOf(row),
         authorId: map(row.authorId),
         body: row.body,
       };
@@ -497,6 +499,7 @@ export const toActivity = (
       return {
         ...base,
         type: "update",
+        attachments: presentedFilesOf(row),
         authorId: map(row.authorId),
         facts: row.facts ?? [],
         summary: row.summary,
@@ -566,6 +569,7 @@ export const toActivity = (
       return {
         ...base,
         type: "report",
+        attachments: presentedFilesOf(row),
         authorId: map(row.authorId),
         cost: row.cost,
         findings: row.findings,

@@ -1,7 +1,10 @@
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { env } from "./_generated/server";
 import { notifyActivity } from "./inboxNotify";
+import type { PresentedFile } from "./presentedFileModel";
+import { mayPresentFiles } from "./presentedFileModel";
 import { getAvatarUrl } from "./profile";
 import { findLead } from "./teamModel";
 import { ensureTeam, SYSTEM_USER } from "./teamSeed";
@@ -61,6 +64,54 @@ const lastUpdateOf = (
   }
 };
 
+/**
+ * After a message is stored: an agent's (not a person's) message that may
+ * link files gets them resolved on the computer (desktop app only).
+ */
+const schedulePresentedFiles = async (
+  ctx: MutationCtx,
+  activityId: Id<"threadActivities">,
+  activity: { authorId?: string; body?: string; type: string }
+): Promise<void> => {
+  const isAgentMessage =
+    activity.type === "message" &&
+    userIdOfKey(activity.authorId) === null &&
+    mayPresentFiles(activity.body ?? "");
+  if (env.HANDOFF_DESKTOP !== "1" || !isAgentMessage) {
+    return;
+  }
+  await ctx.scheduler.runAfter(0, internal.presentedFiles.resolveMessage, {
+    activityId,
+  });
+};
+
+/**
+ * Remembers the paths a thread presented (message, update, report or
+ * transcript attachments): `presentedFiles.urls` signs only those.
+ */
+export const notePresentedPaths = async (
+  ctx: MutationCtx,
+  thread: { _id: Id<"threads">; organizationId: string },
+  files: readonly PresentedFile[] | undefined
+): Promise<void> => {
+  for (const { path } of files ?? []) {
+    // biome-ignore lint/performance/noAwaitInLoops: at most MAX_PRESENTED_FILES.
+    const known = await ctx.db
+      .query("presentedPaths")
+      .withIndex("by_organizationId_and_path", (q) =>
+        q.eq("organizationId", thread.organizationId).eq("path", path)
+      )
+      .first();
+    if (!known) {
+      await ctx.db.insert("presentedPaths", {
+        organizationId: thread.organizationId,
+        threadId: thread._id,
+        path,
+      });
+    }
+  }
+};
+
 /** Appends a timeline entry (at `options.at`, default now) and bumps `updatedAt`. */
 export const insertActivity = async (
   ctx: MutationCtx,
@@ -85,7 +136,11 @@ export const insertActivity = async (
     updatedAt: now,
     ...(lastUpdate && !superseded ? { lastUpdate } : {}),
   });
+  if ("attachments" in activity) {
+    await notePresentedPaths(ctx, thread, activity.attachments);
+  }
   await notifyActivity(ctx, thread, id, activity); // inbox: approvals, @mentions, PRs
+  await schedulePresentedFiles(ctx, id, activity); // files an agent's message links
   return id;
 };
 

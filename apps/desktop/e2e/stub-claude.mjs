@@ -5,6 +5,9 @@
 // directory (the agent's clone of the repository), calls the Handoff MCP
 // `report_result` tool from the --mcp-config file, and prints Claude Code's
 // stream-json events. No model is involved.
+// A prompt that says PRESENT-FILES (fake-llm.ts PRESENT_FILES_MARK) also gets
+// a PNG, an MP4 and a Markdown file, linked in the final reply by absolute
+// path the way agents present their work (Handoff shows them in the thread).
 // For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
 // that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
 
@@ -16,6 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
@@ -41,6 +45,256 @@ const listSkills = () => {
       : [];
   });
 };
+/** Same as fake-llm.ts PRESENT_FILES_MARK. */
+const PRESENT_FILES_MARK = "PRESENT-FILES";
+/**
+ * A 2 s, 320x180 H.264 MP4 (ffmpeg testsrc2, 8 fps, baseline, faststart):
+ * long enough to seek, which the viewer does over Range requests.
+ */
+const MP4_BASE64 = [
+  "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANCbW9vdgAAAGxtdmhkAAAAAAAAAAAA",
+  "AAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAA",
+  "AABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAApF0cmFrAAAAXHRraGQAAAADAAAA",
+  "AAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAA",
+  "AAAAAAAAAABAAAAAAUAAAAC0AAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAAAAABAAAA",
+  "AAIJbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZp",
+  "ZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABtG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAA",
+  "ACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAXRzdGJsAAAAvHN0c2QAAAAAAAAA",
+  "AQAAAKxhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAUAAtABIAAAASAAAAAAAAAABDExhdmMg",
+  "bGlieDI2NAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAMmF2Y0MBQsAL/+EAGWdCwAvZAUGfnwEQ",
+  "AAADABAAAAMBAPFCpIABAAZoy4BJLIAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAACQyAAA",
+  "kMgAAAAYc3R0cwAAAAAAAAABAAAAEAAACAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAA",
+  "AAAAAAEAAAABAAAAEAAAAAEAAABUc3RzegAAAAAAAAAAAAAAEAAACCEAAAHwAAACOwAAAc4AAAHE",
+  "AAABogAAAhwAAAHWAAACIwAAAb8AAAH0AAABZgAAAcYAAAH7AAAB/gAAAcUAAAAUc3RjbwAAAAAA",
+  "AAABAAADcgAAAD11ZHRhAAAANW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAA",
+  "AAAAAAAACGlsc3QAAAAIZnJlZQAAJDptZGF0AAACbwYF//9r3EXpvebZSLeWLNgg2SPu73gyNjQg",
+  "LSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHls",
+  "ZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlv",
+  "bnM6IGNhYmFjPTAgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDExMSBtZT1oZXgg",
+  "c3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNo",
+  "cm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bz",
+  "a2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTYgbG9va2FoZWFkX3RocmVhZHM9MSBz",
+  "bGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBh",
+  "dD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MTYga2V5",
+  "aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9MTYgcmM9",
+  "Y3JmIG1idHJlZT0xIGNyZj00NC4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9",
+  "NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAFqmWIhH/iNwYEci8UaSYb4b80lPajDVI4knrz",
+  "7wiEyhPgEATZyQ4DQpXRRWRJFCpYelcetETER/dte14b4K0l/PX1l5pjxv0hH5o+Q2bJVWUU0iJu",
+  "Iwtvivw7Olmfn6xVki9QpNhqpPGl66gEzWNKisnMxGwid6k7fm9puesJGPc+9WgSUilCBTCJkDHl",
+  "HfXMIorIAIuc0pLiHOXhcxZYrKIxEdw+iDorssn39CqJanE70J0Z7E4MIwniaemn//EUtixFuYtD",
+  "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",
+  "+oA=",
+].join("");
+
+const PNG_WIDTH = 480;
+const PNG_HEIGHT = 300;
+
+const pngChunk = (type, data) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "ascii");
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, tail]);
+};
+
+/** A 480x300 chart-like PNG: a soft gradient with five bars. */
+const chartPng = () => {
+  const row = 1 + PNG_WIDTH * 3;
+  const pixels = Buffer.alloc(row * PNG_HEIGHT);
+  const bars = [0.35, 0.6, 0.45, 0.8, 0.65];
+  for (let y = 0; y < PNG_HEIGHT; y += 1) {
+    for (let x = 0; x < PNG_WIDTH; x += 1) {
+      const at = y * row + 1 + x * 3;
+      const slot = Math.floor((x - 40) / 84);
+      const inBar =
+        slot >= 0 &&
+        slot < bars.length &&
+        (x - 40) % 84 < 56 &&
+        y > PNG_HEIGHT - 30 - bars[slot] * (PNG_HEIGHT - 60) &&
+        y < PNG_HEIGHT - 30;
+      pixels[at] = inBar ? 70 : 238 - Math.round((y / PNG_HEIGHT) * 30);
+      pixels[at + 1] = inBar
+        ? 110 + slot * 20
+        : 242 - Math.round((y / PNG_HEIGHT) * 20);
+      pixels[at + 2] = inBar ? 230 : 250;
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(PNG_WIDTH, 0);
+  header.writeUInt32BE(PNG_HEIGHT, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(pixels)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+};
+
+/**
+ * Writes the presented files in `dir` and answers the reply that links
+ * them: a markdown file:// link, a bare path and a markdown path link.
+ */
+const presentFiles = (dir) => {
+  const png = join(dir, "preview.png");
+  const mp4 = join(dir, "clip.mp4");
+  const md = join(dir, "notes.md");
+  writeFileSync(png, chartPng());
+  writeFileSync(mp4, Buffer.from(MP4_BASE64, "base64"));
+  writeFileSync(md, "# Notes\n\nWhat the e2e agent made.\n");
+  const url = `file://${png.startsWith("/") ? "" : "/"}${png.replaceAll("\\", "/")}`;
+  return ` Here they are: [preview](${encodeURI(url)}), ${mp4} and [notes](${md}).`;
+};
+
 const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
 const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
 
@@ -101,15 +355,24 @@ const callMcp = async (server, id, method, params) => {
   return text;
 };
 
-/** A research task: no files, findings in report_result. */
-const reportResearch = async () => {
+/**
+ * A research task: findings in report_result. With PRESENT-FILES it also
+ * makes the PNG, MP4 and Markdown file in its scratch folder and links them.
+ */
+const reportResearch = async (prompt) => {
   const leftovers = readdirSync(process.cwd());
   note(`scratch entries: ${JSON.stringify(leftovers)}`);
+  const presented = prompt.includes(PRESENT_FILES_MARK)
+    ? presentFiles(process.cwd())
+    : "";
+  note(`presented: ${presented}`);
   emit({
     type: "assistant",
     message: {
       role: "assistant",
-      content: [{ type: "text", text: "Researched orchestrators." }],
+      content: [
+        { type: "text", text: `Researched orchestrators.${presented}` },
+      ],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -141,7 +404,7 @@ const reportResearch = async () => {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: "Researched orchestrators.",
+    result: `Researched orchestrators.${presented}`,
     num_turns: 1,
     duration_ms: 10,
     total_cost_usd: 0,
@@ -158,7 +421,7 @@ const main = async () => {
   const research = prompt.includes(RESEARCH_PROMPT);
   note(`research: ${research}`);
   if (research) {
-    await reportResearch();
+    await reportResearch(prompt);
     return;
   }
   const fileName = STRESS_FILE.exec(prompt)?.groups?.name ?? FILE_NAME;
@@ -172,11 +435,15 @@ const main = async () => {
     join(process.cwd(), fileName),
     `# Hello from Handoff\n\nWritten by the e2e stub agent.\nPrompt length: ${prompt.length}\n`
   );
+  const presented = prompt.includes(PRESENT_FILES_MARK)
+    ? presentFiles(process.cwd())
+    : "";
+  note(`presented: ${presented}`);
   emit({
     type: "assistant",
     message: {
       role: "assistant",
-      content: [{ type: "text", text: `Created ${fileName}.` }],
+      content: [{ type: "text", text: `Created ${fileName}.${presented}` }],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -202,7 +469,7 @@ const main = async () => {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: `Created ${fileName}.`,
+    result: `Created ${fileName}.${presented}`,
     num_turns: 1,
     duration_ms: 10,
     total_cost_usd: 0,

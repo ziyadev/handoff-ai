@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The splash window's local page only (tauri://localhost): its host commands (state, restart, logs), moving the frameless window and closing it (its Quit button quits Handoff). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json), moving, zooming or closing its window (desktop-window.json), the update commands (app-updates.json) and, in the onboarding window, finishing the onboarding (onboarding.json).",
+  "description": "The splash window's local page only (tauri://localhost): its host commands (state, restart, logs), moving the frameless window and closing it (its Quit button quits Handoff). The web app on 127.0.0.1:14000 gets no Tauri IPC beyond the folder picker (folder-picker.json), moving, zooming or closing its window (desktop-window.json), the update commands (app-updates.json), opening or revealing a presented file (presented-files.json) and, in the onboarding window, finishing the onboarding (onboarding.json).",
   "windows": ["splash"],
   "permissions": [
     "core:default",

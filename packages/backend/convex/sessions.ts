@@ -54,6 +54,7 @@ import {
   findAgent,
   forwardToSession,
   memberName,
+  notePresentedPaths,
   postEvent,
   sessionAgent,
   setAgentStatus,
@@ -1343,7 +1344,7 @@ const RECENT_ITEMS = 20;
 const SUMMARY_SOURCE_MAX = 4000;
 
 /** Whether the session's latest `message` item is the agent's, with `text`. */
-const isLatestAgentMessage = async (
+const latestAgentMessage = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
   text: string
@@ -1354,11 +1355,48 @@ const isLatestAgentMessage = async (
     .order("desc")
     .take(RECENT_ITEMS);
   const last = recent.find((item) => item.type === "message");
-  return (
-    last?.type === "message" &&
+  return last?.type === "message" &&
     last.authorId === session.agentKey &&
     last.text.trim() === text
+    ? last
+    : null;
+};
+
+/**
+ * The turn's final message in the session transcript, with the files it
+ * presents. The runtime streams it as an `items` post first (already stored
+ * by now), so the result text is only added when it isn't the agent's
+ * latest message; then the files go on that one.
+ */
+const storeFinalMessage = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  result: RunResult
+): Promise<void> => {
+  const text = result.text.trim();
+  const { attachments } = result;
+  await notePresentedPaths(
+    ctx,
+    { _id: session.threadId, organizationId: session.organizationId },
+    attachments
   );
+  const echoed = await latestAgentMessage(ctx, session, text);
+  if (echoed) {
+    if (attachments) {
+      await ctx.db.patch("sessionItems", echoed._id, { attachments });
+    }
+    return;
+  }
+  if (text) {
+    await appendSessionItems(ctx, session, [
+      {
+        type: "message",
+        authorId: session.agentKey,
+        text,
+        ...(attachments ? { attachments } : {}),
+      },
+    ]);
+  }
 };
 
 /** Commits a human-driven turn pushed (the runtime's list, else HEAD). */
@@ -1482,6 +1520,7 @@ const postAgentTurnUpdate = async (
     const fresh = (await ctx.db.get("threads", thread._id)) ?? thread;
     await postReportedUpdate(ctx, session, fresh, {
       at: Date.now(),
+      ...(result.attachments ? { attachments: result.attachments } : {}),
       report: pushFailed
         ? { ...report, summary: notPushedSummary(report.summary) }
         : report,
@@ -1503,6 +1542,7 @@ const postAgentTurnUpdate = async (
       text: text.slice(0, SUMMARY_SOURCE_MAX),
       fallback: clampSummary(text) || "Finished its turn.",
       ...(facts.length > 0 ? { facts } : {}),
+      ...(result.attachments ? { attachments: result.attachments } : {}),
       ...(pushFailed ? { notPushed: true } : {}),
       ...(turn.continuing ? {} : { wake }),
     }
@@ -1802,16 +1842,7 @@ const finishTurn = async (
   event: RunEvent
 ) => {
   const result: RunResult = event.result ?? { text: "", pushed: false };
-  const text = result.text.trim();
-  // The runtime streams the final message as an `items` post first (already
-  // stored by now), so only add the result text when it isn't the agent's
-  // latest message.
-  const echoed = await isLatestAgentMessage(ctx, session, text);
-  if (text && !echoed) {
-    await appendSessionItems(ctx, session, [
-      { type: "message", authorId: session.agentKey, text },
-    ]);
-  }
+  await storeFinalMessage(ctx, session, result);
   const branch = result.branch ?? session.branch;
   const pushFailed = isPushFailure(event, result);
   const now = Date.now();

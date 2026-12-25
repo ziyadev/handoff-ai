@@ -74,6 +74,41 @@ Credentials live in `<dataDir>/llm/auth.json` (0600).
 Convex uses it when `LLM_GATEWAY_URL` (`http://127.0.0.1:14337/llm/v1`) is set;
 `OPENROUTER_API_KEY` stays as the fallback for server deployments.
 
+### Presented files (`packages/runtime/src/local/files.ts`)
+
+Agents and orchestrators present what they made by linking it in a normal
+reply (`[clip](file:///abs/clip.mp4)`, `[plan](/abs/plan.md)` or a bare
+absolute path; the agent and orchestrator prompts say so). The runtime finds
+those paths (`src/presented-files.ts`), stats them and reports the ones that
+exist with the turn result (`result.attachments`); an orchestrator message is
+resolved after it is stored (`POST /files/resolve`, `presentedFiles.ts`). The
+stored message (`threadActivities` message / update / report, the session's
+final `message` item) carries `attachments: { path, name, kind, size, mime }[]`.
+
+A sandbox (a clone or scratch folder) is wiped when its session ends, so a file
+presented from one is copied first to `<dataDir>/presented/<threadId>/<hash>/`
+and the attachment points at the copy (`source`: the path the reply named,
+which the inline chips match). Past 200 MB (a folder in all) it stays where it
+is, marked `ephemeral`. Files in registered folders are never copied.
+
+- `GET /files?path=<abs>&token=<token>`: the bytes, with `Content-Type`,
+  `Range` (206) and HEAD. `GET /files/list?path=&token=`:
+  `{ ok, path, entries: [{ name, path, kind, size, mime, sig }] }`. The web
+  app adds `token` = base64url(HMAC-SHA256(SERVICE_SECRET, `handoff-files`))
+  from the `presentedFiles.token` query (workspace members, one cached query),
+  good for any allowed path. Alternatively a per-path `sig` =
+  base64url(HMAC-SHA256(SERVICE_SECRET, `handoff-file:<path>`)) from
+  `presentedFiles.urls`, which signs only paths a thread of the caller's
+  workspace presented (or inside a presented folder; `presentedPaths` table);
+  the `SERVICE_SECRET` bearer works too. CORS answers the
+  loopback origins and exposes `Content-Range` / `Accept-Ranges`.
+- Only paths inside `<dataDir>/sandboxes` (agent workspaces and scratch
+  folders), `<dataDir>/presented` and the registered folders are served, after realpath (no symlink
+  escapes), never credential folders. The roots are kept in
+  `<dataDir>/file-roots.json`, which the shell's `open_path` /
+  `reveal_path` commands (src-tauri/src/files.rs, `{ path }`; the web calls
+  them from apps/web/src/lib/local-files.ts) check too.
+
 ## Convex env set by the host on every launch
 
 `SITE_URL`, `BETTER_AUTH_SECRET`, `INTEGRATIONS_ENC_KEY`, `SERVICE_SECRET`,

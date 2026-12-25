@@ -243,11 +243,21 @@ export const ChatConversation = ({
     () => asChatAnswerers(state.agents, replyKey),
     [state.agents, replyKey]
   );
-  const { ask, asked, cancel } = useAskedAgents({
+  const { ask, asked, cancel, forget } = useAskedAgents({
     activities,
     agents: answerers,
     parked: false,
   });
+  // A handover: the orchestrator that was answering is out of the chat,
+  // even while its own turn (the handover) wraps up, so the ask that woke
+  // it no longer puts a typing row up next to the new answerer's.
+  const [lastAnswering, setLastAnswering] = useState(answeringKey);
+  if (lastAnswering !== answeringKey) {
+    setLastAnswering(answeringKey);
+    if (lastAnswering) {
+      forget(lastAnswering);
+    }
+  }
   const { sendMessage } = state;
   useImperativeHandle(
     followUp,

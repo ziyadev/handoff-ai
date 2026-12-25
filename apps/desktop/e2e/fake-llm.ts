@@ -93,6 +93,19 @@ export const PICKER_FALLBACK_REPLY =
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
 export const DIRECT_FOLDER_ASK = "Work on the folder called";
 export const DIRECT_DONE_REPLY = "Done: HELLO.md is in your folder.";
+/**
+ * In the direct folder's task: the stub agent (stub-claude.mjs) also makes a
+ * PNG, an MP4 and a Markdown file and links them in its final reply.
+ */
+export const PRESENT_FILES_MARK = "PRESENT-FILES";
+/** In the Home chat: Handoff links what the direct folder's agent made. */
+export const SHOW_FILES_ASK = "show me what the agent made in";
+/** Handoff's answer: the three files and the folder itself, by path. */
+export const showFilesReply = (folder: string): string => {
+  const slashes = folder.replaceAll("\\", "/");
+  const fileUrl = `file://${slashes.startsWith("/") ? "" : "/"}${encodeURI(slashes)}`;
+  return `Here's what it made: [the chart](${folder}/preview.png), ${folder}/clip.mp4, [the notes](${fileUrl}/notes.md) and [the whole folder](${folder}).`;
+};
 export const DIRECT_NOT_FOUND_REPLY = "find_folder didn't find the folder.";
 
 /** How chatTitles.ts's TITLE_SYSTEM_PROMPT starts. */
@@ -213,6 +226,9 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   if (lastUserText(request.messages).includes(CHAT_TALK_TO_ASK)) {
     return toolCall("switch_chat_to", { to: options.role });
   }
+  if (lastUserText(request.messages).includes(SHOW_FILES_ASK)) {
+    return { text: showFilesReply(options.directFolder.path) };
+  }
   if (lastUserText(request.messages).includes(STOP_ASK)) {
     return { slow: STORY_PACE, text: story().join(" ") };
   }
@@ -305,7 +321,7 @@ const researchTaskScript = (
     return toolCall("delegate", {
       role: options.role,
       summary: "Research orchestrators with agents",
-      task: "Research how an orchestrator with role agents is built and report the findings.",
+      task: `Research how an orchestrator with role agents is built and report the findings. ${PRESENT_FILES_MARK}: show the chart and clip you made.`,
     });
   }
   if (turn.includes("delegate")) {
@@ -386,7 +402,7 @@ const directFolderScript = (
     return toolCall("delegate", {
       role: options.role,
       summary: "Add HELLO.md to the folder",
-      task: options.task,
+      task: `${options.task} ${PRESENT_FILES_MARK}: show me what you made.`,
       repository: `local/${name}`,
     });
   }

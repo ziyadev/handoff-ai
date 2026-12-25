@@ -27,6 +27,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
+import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
@@ -280,9 +282,12 @@ const Update = ({
     byId={byId}
     label="Update"
   >
-    <p className="text-base leading-[1.55]">
-      <InlineMarkdown text={item.summary} />
-    </p>
+    <FilesScope files={item.attachments}>
+      <p className="text-base leading-[1.55]">
+        <InlineMarkdown text={item.summary} />
+      </p>
+      <AttachmentStrip files={item.attachments} />
+    </FilesScope>
     {item.facts.length > 0 && (
       <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
         {item.facts.map((fact) => (

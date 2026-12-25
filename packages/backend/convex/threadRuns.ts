@@ -178,6 +178,8 @@ const mintGitToken = async (git: {
 
 const runTargetValidator = v.object({
   organizationId: v.string(),
+  /** Files the agent presents from its sandbox are kept for this thread. */
+  threadId: v.id("threads"),
   /** The role's skills from the marketplace (skillTables.ts). */
   skills: v.array(runSkillValidator),
   /** Always `workspace` (WORKSPACE_RUN_AS): the workspace connection. */
@@ -301,6 +303,7 @@ const loadTarget = async (
   });
   const base = {
     organizationId: session.organizationId,
+    threadId: session.threadId,
     skills: await skillsForRole(ctx, session.roleId),
     runAsUserId,
     harnessId,
@@ -681,6 +684,7 @@ export const startSessionRun = internalAction({
         // Catalog id -> the CLI's name; none = the harness default model.
         model: cliModelFor(target.harnessId, target.modelId),
         repo: runRepoOf(target),
+        threadId: target.threadId,
         snapshotKey: repo?.snapshotKey,
         gitToken,
         env: Object.fromEntries(secretEnv),

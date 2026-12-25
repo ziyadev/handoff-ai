@@ -6,6 +6,7 @@ import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
 import { notifyHumanRequest, requestRecipients } from "./inboxNotify";
 import { wakeOwner } from "./orchestratorWake";
+import type { PresentedFile } from "./presentedFileModel";
 import { rateLimiter } from "./ratelimits";
 import { FINISHED_THREAD, settleAttention } from "./threadAttention";
 import {
@@ -288,6 +289,8 @@ export const reportWakeText = (
 
 export interface ReportedTurn {
   at: number;
+  /** Files the turn's final reply presents (presentedFileModel.ts). */
+  attachments?: PresentedFile[];
   facts: Fact[];
   report: WorkerReport;
   wake: { branch?: string; filesChanged?: number; pushed: boolean };
@@ -343,6 +346,7 @@ export const postReportedUpdate = async (
           ...finding,
         })),
         cost: session.costUsd,
+        ...(turn.attachments ? { attachments: turn.attachments } : {}),
       },
       { at: turn.at }
     );
@@ -356,6 +360,7 @@ export const postReportedUpdate = async (
         authorId: session.agentKey,
         summary: report.summary,
         ...(turn.facts.length > 0 ? { facts: turn.facts } : {}),
+        ...(turn.attachments ? { attachments: turn.attachments } : {}),
         sessionId: session._id,
       },
       { at: turn.at }

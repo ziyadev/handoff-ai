@@ -14,6 +14,7 @@ import {
 import { isLocalCloneUrl } from "./local-repo-spec.ts";
 import type { McpServer } from "./mcp.ts";
 import { parseMcpServers } from "./mcp.ts";
+import type { PresentedFile } from "./presented-files.ts";
 import { redact } from "./redact.ts";
 import type { Parsed } from "./repo-prep-spec.ts";
 import {
@@ -118,6 +119,8 @@ export interface RunStartInput extends Owner {
   /** The role's skills, written into the agent's home before each turn. */
   skills?: RunSkill[];
   snapshotKey?: string;
+  /** The session's thread (files presented from the sandbox are kept for it). */
+  threadId?: string;
 }
 
 export interface RunMessageInput extends Owner {
@@ -227,6 +230,11 @@ export interface TurnCommit {
 export interface RunResult {
   /** Cumulative diff vs the base branch (`base...HEAD`). */
   additions?: number;
+  /**
+   * Files the final text links or mentions that exist on this computer
+   * (local runtime only, presented-files.ts); absent = none.
+   */
+  attachments?: PresentedFile[];
   branch?: string;
   /** HEAD of the work branch; only set when this turn added commits. */
   commitSha?: string;
@@ -312,6 +320,8 @@ const MAX_FETCH_REFS = 20;
 const MAX_MESSAGE_ID_LENGTH = 128;
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/u;
+/** Convex ids are 32 characters; anything this long is not one. */
+const MAX_THREAD_ID = 64;
 const FULL_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]*$/u;
 const SNAPSHOT_FILE = /^[A-Za-z0-9_-]+\.tar\.zst$/u;
@@ -534,6 +544,33 @@ const parseContainerSize = (value: unknown): Parsed<ContainerSize> => {
     : fail(`instance must be one of ${CONTAINER_SIZES.join(", ")}.`);
 };
 
+/** The optional extras of a start: the role's skills and the session's thread. */
+const parseStartExtras = (
+  record: Record<string, unknown>
+): Parsed<Pick<RunStartInput, "skills" | "threadId">> => {
+  const skills = parseRunSkills(record.skills);
+  if (!skills.ok) {
+    return skills;
+  }
+  const { threadId } = record;
+  const validThread =
+    threadId === undefined ||
+    (typeof threadId === "string" &&
+      SAFE_ID.test(threadId) &&
+      threadId.length <= MAX_THREAD_ID);
+  if (!validThread) {
+    return fail("Invalid threadId.");
+  }
+  return {
+    ok: true,
+    value: {
+      ...(skills.value.length > 0 ? { skills: skills.value } : {}),
+      // An id, never a path: files the agent presents are kept under it.
+      ...(typeof threadId === "string" ? { threadId } : {}),
+    },
+  };
+};
+
 /** Validates a `POST /run/start` body. */
 export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   const ref = parseSessionRef(body);
@@ -588,15 +625,15 @@ export const parseRunStart = (body: unknown): Parsed<RunStartInput> => {
   if (!mcpServers.ok) {
     return mcpServers;
   }
-  const skills = parseRunSkills(record.skills);
-  if (!skills.ok) {
-    return skills;
+  const extras = parseStartExtras(record);
+  if (!extras.ok) {
+    return extras;
   }
   return {
     ok: true,
     value: {
       ...ref.value,
-      ...(skills.value.length > 0 ? { skills: skills.value } : {}),
+      ...extras.value,
       harnessId,
       repo: repo.value,
       gitToken: record.gitToken,
