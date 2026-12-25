@@ -6,11 +6,13 @@ import {
   filterMentionables,
   isBigPaste,
   mentionAt,
+  mentionedIn,
   pastedFileName,
   rotatingPlaceholder,
   SLASH_COMMANDS,
   slashAt,
   spliceText,
+  withoutMention,
 } from "../src/components/chat/composer/composer-logic.ts";
 
 test("a slash command opens only as the whole message", () => {
@@ -89,4 +91,15 @@ test("placeholders rotate and wrap", () => {
 test("drafts are kept per person and per chat", () => {
   expect(chatDraftKey("u1")).toBe("handoff:chat-draft:u1:new");
   expect(chatDraftKey("u1", "t9")).toBe("handoff:chat-draft:u1:t9");
+});
+
+test("the tray lists each mentioned agent once and removing one drops its token", () => {
+  const roles = [
+    { id: "1", handle: "tester", name: "Tester" },
+    { id: "2", handle: "writer", name: "Writer" },
+  ];
+  const text = "@writer and @tester, then @writer again (mail@tester.dev)";
+  expect(mentionedIn(text, roles).map((role) => role.id)).toEqual(["2", "1"]);
+  expect(withoutMention("@writer fix it", "writer")).toBe("fix it");
+  expect(withoutMention("ask @tester now", "tester")).toBe("ask now");
 });

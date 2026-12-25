@@ -22,7 +22,8 @@ import {
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { orchestratorModelsQuery } from "#/lib/threads.ts";
 
-// Which model Handoff (the lead orchestrator) thinks with in this chat. The
+// Which model Handoff (the lead orchestrator) thinks with in this chat, in
+// the composer's docked footer strip (sized like the permission-mode picker). The
 // desktop app lists the Claude / ChatGPT subscription models signed in on
 // this computer; "Handoff's default" follows the lead's own setting.
 
@@ -81,12 +82,12 @@ export const ChatModelPicker = ({
           <DropdownMenuTrigger asChild>
             <button
               aria-label={`Model: ${label}`}
-              className="text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-7 max-w-[190px] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+              className="text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6 max-w-[180px] min-w-0 items-center gap-1 rounded-md px-1.5 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
               data-slot="composer-model"
               type="button"
             >
               {current ? (
-                <ProviderIcon provider={brandOf(current.id)} size={14} />
+                <ProviderIcon provider={brandOf(current.id)} size={13} />
               ) : null}
               <span className="truncate">{label}</span>
               <Icon
@@ -101,7 +102,7 @@ export const ChatModelPicker = ({
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
-        align="end"
+        align="start"
         className="w-[280px] max-w-[calc(100vw-16px)]"
         collisionPadding={8}
         side="top"

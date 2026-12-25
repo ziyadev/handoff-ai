@@ -150,6 +150,33 @@ export const filterMentionables = <T extends Mentionable>(
   );
 };
 
+const MENTION_TOKEN = /(?:^|\s)@(?<handle>[\w-]+)/gu;
+
+/** The items `@mentioned` in the text, in order of first mention. */
+export const mentionedIn = <T extends Mentionable>(
+  text: string,
+  items: readonly T[]
+): T[] => {
+  const found: T[] = [];
+  for (const match of text.matchAll(MENTION_TOKEN)) {
+    const handle = match.groups?.handle?.toLowerCase();
+    const item = items.find((each) => each.handle.toLowerCase() === handle);
+    if (item && !found.includes(item)) {
+      found.push(item);
+    }
+  }
+  return found;
+};
+
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** Removes every `@handle` token (and one following space) from the text. */
+export const withoutMention = (text: string, handle: string): string =>
+  text
+    .replace(new RegExp(`(^|\\s)@${escapeRegExp(handle)}\\b ?`, "gu"), "$1")
+    .trimStart();
+
 /** `text` with `[from, to)` replaced, and where the caret lands after it. */
 export const spliceText = (
   text: string,

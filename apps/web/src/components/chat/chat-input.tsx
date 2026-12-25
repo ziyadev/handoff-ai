@@ -15,7 +15,6 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { cn } from "cn";
 import { useMutation } from "convex/react";
 import type {
   ChangeEvent,
@@ -34,7 +33,6 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { RoleAvatar } from "#/components/agent-roles/role-avatar.tsx";
-import { ChatModePicker } from "#/components/chat/composer/chat-mode-picker.tsx";
 import { ChatModelPicker } from "#/components/chat/composer/chat-model-picker.tsx";
 import type {
   SlashCommand,
@@ -47,6 +45,7 @@ import {
   filterMentionables,
   isBigPaste,
   mentionAt,
+  mentionedIn,
   NEW_CHAT_PLACEHOLDERS,
   pastedFileName,
   REPLY_PLACEHOLDERS,
@@ -56,6 +55,7 @@ import {
   slashAt,
   spliceText,
   TASK_PREFIX,
+  withoutMention,
   writeChatDraft,
 } from "#/components/chat/composer/composer-logic.ts";
 import type { ComposerMenuItem } from "#/components/chat/composer/composer-menu.tsx";
@@ -70,18 +70,19 @@ import {
   useFolderActions,
 } from "#/components/chat/composer/folder-picker.tsx";
 import {
+  ChatComposer,
+  ComposerStrip,
+} from "#/components/composer/chat-composer.tsx";
+import {
   AttachmentChip,
-  ComposerFooter,
-  ComposerFrame,
-  ComposerHeader,
-  ComposerSubmit,
-  ComposerTextarea,
   ComposerToolButton,
+  ComposerTrayChip,
 } from "#/components/composer/composer-frame.tsx";
 import type { ContextUsage } from "#/components/composer/context-ring.tsx";
 import { formatTokens } from "#/components/composer/context-ring.tsx";
 import type { AttachmentsState } from "#/components/composer/use-attachments.ts";
 import { Icon } from "#/components/ui/icon.tsx";
+import type { MarkSource } from "#/lib/agent-marks.ts";
 import { chatQuery } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
 import type { Repository } from "#/lib/repositories.ts";
@@ -241,6 +242,118 @@ const useChatDraft = (
   }, [key, text]);
 };
 
+interface MentionedRole {
+  handle: string;
+  id: string;
+  name: string;
+  role: MarkSource;
+}
+
+interface TrayRoleChipProps {
+  item: MentionedRole;
+  onRemove: (handle: string) => void;
+}
+
+/** An `@mentioned` agent in the tray; removing it removes the mention. */
+const TrayRoleChip = ({ item, onRemove }: TrayRoleChipProps) => {
+  const remove = useCallback(() => onRemove(item.handle), [item, onRemove]);
+  return (
+    <ComposerTrayChip
+      icon={<RoleAvatar role={item.role} size={14} />}
+      label={item.name}
+      onRemove={remove}
+      removeLabel={`Remove mention of ${item.name}`}
+    />
+  );
+};
+
+interface MentionTrayProps {
+  mentioned: MentionedRole[];
+  onRemove: (handle: string) => void;
+}
+
+/** Tray line: "With" then the `@mentioned` agents as removable chips. */
+const MentionTray = ({ mentioned, onRemove }: MentionTrayProps) => (
+  <>
+    <span className="text-fg-3 shrink-0">With</span>
+    <ul
+      aria-label="Agents brought in"
+      className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+    >
+      {mentioned.map((item) => (
+        <TrayRoleChip item={item} key={item.id} onRemove={onRemove} />
+      ))}
+    </ul>
+  </>
+);
+
+interface ChatSettingsControlArgs {
+  chat: ChatModeAndModel | null | undefined;
+  chatId: Id<"threads"> | undefined;
+  /** A new chat's permission mode before one is picked (chats.composerDefaults). */
+  defaultMode: PermissionMode | undefined;
+  onSettingsChange: ((settings: ChatSettings) => void) | undefined;
+  settings: ChatSettings;
+}
+
+interface ChatModeAndModel {
+  modelId?: string | null;
+  modelPinned?: boolean;
+  permissionMode?: PermissionMode;
+}
+
+/**
+ * The chat's permission mode and Handoff's model: a new chat keeps its picks
+ * in `settings` until chats.create; a started chat changes them right away.
+ */
+const useChatSettingsControl = ({
+  chat,
+  chatId,
+  defaultMode,
+  onSettingsChange,
+  settings,
+}: ChatSettingsControlArgs) => {
+  const setThreadMode = useMutation(api.threads.setPermissionMode);
+  const setChatModel = useMutation(api.chats.setModel);
+  const permissionMode = chatId
+    ? chat?.permissionMode
+    : (settings.permissionMode ?? defaultMode);
+  const changeMode = useCallback(
+    (mode: PermissionMode | null) => {
+      // No "follow the default" item here (no defaultMode), so null never comes.
+      if (!mode) {
+        return;
+      }
+      if (!chatId) {
+        onSettingsChange?.({ ...settings, permissionMode: mode });
+        return;
+      }
+      setThreadMode({ threadId: chatId, mode }).catch((error: unknown) =>
+        toast.error(threadErrorMessage(error, "Couldn't change that."))
+      );
+    },
+    [chatId, onSettingsChange, setThreadMode, settings]
+  );
+  let modelValue: string | null | undefined = settings.modelId;
+  if (chatId) {
+    modelValue = chat?.modelPinned ? chat.modelId : null;
+  }
+  const changeModel = useCallback(
+    (modelId: string | null) => {
+      if (!chatId) {
+        onSettingsChange?.({ ...settings, modelId });
+        return;
+      }
+      setChatModel({ chatId, modelId }).catch((error: unknown) =>
+        toast.error(threadErrorMessage(error, "Couldn't switch the model."))
+      );
+    },
+    [chatId, onSettingsChange, setChatModel, settings]
+  );
+
+  return { changeMode, changeModel, modelValue, permissionMode };
+};
+
 type OpenMenu =
   | { kind: "mention"; token: TokenQuery }
   | { kind: "slash"; token: TokenQuery };
@@ -275,8 +388,6 @@ export const ChatInput = ({
   const { data: defaults } = useQuery(composerDefaultsQuery);
   const { roles } = useAgentRoles();
   const usage = useChatContextUsage(chatId);
-  const setThreadMode = useMutation(api.threads.setPermissionMode);
-  const setChatModel = useMutation(api.chats.setModel);
   const repositories =
     overview === null ? NO_REPOSITORIES : overview?.repositories;
   const [folderOpen, setFolderOpen] = useState(false);
@@ -292,11 +403,8 @@ export const ChatInput = ({
   );
   const folder = useFolderActions(onRepositoryChange);
 
-  const blocked =
-    text.trim().length === 0 ||
-    sending ||
-    attachments.uploading ||
-    attachments.failed;
+  const canSubmit =
+    text.trim().length > 0 && !(attachments.uploading || attachments.failed);
 
   // ---- The `/` and `@` menus ------------------------------------------------
   const mentionables = useMemo(
@@ -483,10 +591,10 @@ export const ChatInput = ({
 
   // ---- Text events -----------------------------------------------------------
   const change = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => {
+    (value: string, caret: number) => {
       recalled.current = null;
-      onChange(event.target.value);
-      refreshMenu(event.target.value, event.target.selectionStart);
+      onChange(value);
+      refreshMenu(value, caret);
     },
     [onChange, refreshMenu]
   );
@@ -499,16 +607,18 @@ export const ChatInput = ({
       if (files.length > 0 && !pasted) {
         event.preventDefault();
         addFiles(files);
-        return;
+        return true;
       }
-      if (isBigPaste(pasted)) {
-        event.preventDefault();
-        const name = pastedFileName(
-          attachments.attachments.map((item) => item.file.name)
-        );
-        addFiles([new File([pasted], name, { type: "text/plain" })]);
-        toast(`Long paste attached as ${name}`);
+      if (!isBigPaste(pasted)) {
+        return files.length === 0;
       }
+      event.preventDefault();
+      const name = pastedFileName(
+        attachments.attachments.map((item) => item.file.name)
+      );
+      addFiles([new File([pasted], name, { type: "text/plain" })]);
+      toast(`Long paste attached as ${name}`);
+      return true;
     },
     [addFiles, attachments.attachments]
   );
@@ -572,26 +682,9 @@ export const ChatInput = ({
   );
 
   const keyDown = useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (
-        event.nativeEvent.isComposing ||
-        menuKey(event) ||
-        stepRecall(event)
-      ) {
-        return;
-      }
-      if (event.key === "Escape") {
-        event.currentTarget.blur();
-        return;
-      }
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        if (!blocked) {
-          onSubmit();
-        }
-      }
-    },
-    [blocked, menuKey, onSubmit, stepRecall]
+    (event: KeyboardEvent<HTMLTextAreaElement>) =>
+      menuKey(event) || stepRecall(event),
+    [menuKey, stepRecall]
   );
 
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -608,42 +701,28 @@ export const ChatInput = ({
   );
   const openFiles = useCallback(() => fileInputRef.current?.click(), []);
 
-  // ---- Settings: model and permission mode -------------------------------------
-  const permissionMode = chatId
-    ? chat?.permissionMode
-    : (settings.permissionMode ?? defaults?.permissionMode);
-  const changeMode = useCallback(
-    (mode: PermissionMode) => {
-      if (!chatId) {
-        onSettingsChange?.({ ...settings, permissionMode: mode });
-        return;
-      }
-      setThreadMode({ threadId: chatId, mode }).catch((error: unknown) =>
-        toast.error(threadErrorMessage(error, "Couldn't change that."))
-      );
-    },
-    [chatId, onSettingsChange, setThreadMode, settings]
-  );
-  let modelValue: string | null | undefined = settings.modelId;
-  if (chatId) {
-    modelValue = chat?.modelPinned ? chat.modelId : null;
-  }
-  const changeModel = useCallback(
-    (modelId: string | null) => {
-      if (!chatId) {
-        onSettingsChange?.({ ...settings, modelId });
-        return;
-      }
-      setChatModel({ chatId, modelId }).catch((error: unknown) =>
-        toast.error(threadErrorMessage(error, "Couldn't switch the model."))
-      );
-    },
-    [chatId, onSettingsChange, setChatModel, settings]
-  );
+  const { changeMode, changeModel, modelValue, permissionMode } =
+    useChatSettingsControl({
+      chat,
+      chatId,
+      defaultMode: defaults?.permissionMode,
+      onSettingsChange,
+      settings,
+    });
 
   const chatRepository = useMemo(
     () => repositories?.find((repo) => repo._id === chat?.repositoryId),
     [chat?.repositoryId, repositories]
+  );
+
+  // Agents brought in with `@handle`: the tray lists them, like a thread's recipients.
+  const mentioned = useMemo(
+    () => mentionedIn(text, mentionables),
+    [mentionables, text]
+  );
+  const removeMention = useCallback(
+    (handle: string) => onChange(withoutMention(text, handle)),
+    [onChange, text]
   );
 
   let folderControl: ReactNode = null;
@@ -663,53 +742,71 @@ export const ChatInput = ({
   }
 
   return (
-    <div className="relative" data-slot="chat-input">
-      {menuOpen ? (
-        <ComposerMenu
-          activeIndex={active}
-          heading={menu?.kind === "slash" ? "Commands" : "Bring in an agent"}
-          id={listId}
-          items={menuItems}
-          onHover={setActiveIndex}
-          onPick={pick}
-          placement={docked ? "above" : "below"}
-        />
-      ) : null}
-      <ComposerFrame onFiles={attachments.add}>
-        <ComposerHeader
-          className="px-2.5 pt-2.5 pb-0"
-          open={attachments.attachments.length > 0}
+    <ChatComposer
+      action="send"
+      canSubmit={canSubmit}
+      className="w-full"
+      footer={
+        <ComposerStrip
+          action="send"
+          contextUsage={usage}
+          onPermissionModeChange={changeMode}
+          permissionMode={permissionMode}
         >
-          {attachments.attachments.map((attachment) => (
-            <AttachmentChip
-              attachment={attachment}
-              key={attachment.id}
-              onRemove={attachments.remove}
-            />
-          ))}
-        </ComposerHeader>
-        <ComposerTextarea
-          aria-activedescendant={activeId}
-          aria-autocomplete="list"
-          aria-controls={menuOpen ? listId : undefined}
-          aria-expanded={menuOpen}
-          aria-label="Message Handoff"
-          className={cn(
-            "px-4 leading-[1.5]",
-            docked
-              ? "max-h-[40vh] min-h-[calc(1lh+24px)] pt-3.5 pb-2"
-              : "max-h-[40vh] min-h-[calc(2lh+28px)] pt-4 pb-3 text-lg"
-          )}
-          onBlur={closeMenu}
-          onChange={change}
-          onKeyDown={keyDown}
-          onPaste={paste}
-          placeholder={shownPlaceholder}
-          ref={textareaRef}
-          role="combobox"
-          value={text}
-        />
-        <ComposerFooter className="flex-nowrap gap-0.5 px-2 pt-0.5 pb-2">
+          <ChatModelPicker
+            leadModelId={defaults?.modelId}
+            onChange={changeModel}
+            value={modelValue}
+          />
+          {folderControl}
+          {folder.dialog}
+        </ComposerStrip>
+      }
+      header={
+        attachments.attachments.length > 0
+          ? attachments.attachments.map((attachment) => (
+              <AttachmentChip
+                attachment={attachment}
+                key={attachment.id}
+                onRemove={attachments.remove}
+              />
+            ))
+          : undefined
+      }
+      label="Message Handoff"
+      minLines={docked ? undefined : 2}
+      onChange={change}
+      onFiles={attachments.add}
+      onKeyDown={keyDown}
+      onPaste={paste}
+      onSubmit={onSubmit}
+      overlay={
+        menuOpen ? (
+          <ComposerMenu
+            activeIndex={active}
+            heading={menu?.kind === "slash" ? "Commands" : "Bring in an agent"}
+            id={listId}
+            items={menuItems}
+            onHover={setActiveIndex}
+            onPick={pick}
+            placement={docked ? "above" : "below"}
+          />
+        ) : null
+      }
+      placeholder={shownPlaceholder}
+      sending={sending}
+      submitLabel="Send"
+      textareaProps={{
+        "aria-activedescendant": activeId,
+        "aria-autocomplete": "list",
+        "aria-controls": menuOpen ? listId : undefined,
+        "aria-expanded": menuOpen,
+        onBlur: closeMenu,
+        role: "combobox",
+      }}
+      textareaRef={textareaRef}
+      tools={
+        <>
           <ComposerToolButton
             label="Attach files or images"
             onClick={openFiles}
@@ -735,26 +832,14 @@ export const ChatInput = ({
           >
             <Icon className="size-4" icon={AtIcon} />
           </ComposerToolButton>
-          {folderControl}
-          {folder.dialog}
-          <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-1">
-            <ChatModelPicker
-              leadModelId={defaults?.modelId}
-              onChange={changeModel}
-              value={modelValue}
-            />
-            <ChatModePicker onChange={changeMode} value={permissionMode} />
-          </span>
-          <ComposerSubmit
-            action="send"
-            contextUsage={usage}
-            disabled={blocked}
-            label="Send"
-            loading={sending}
-            onClick={onSubmit}
-          />
-        </ComposerFooter>
-      </ComposerFrame>
-    </div>
+        </>
+      }
+      tray={
+        mentioned.length > 0 ? (
+          <MentionTray mentioned={mentioned} onRemove={removeMention} />
+        ) : null
+      }
+      value={text}
+    />
   );
 };

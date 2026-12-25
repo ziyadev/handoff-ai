@@ -66,6 +66,8 @@ export interface ChatComposerProps {
   onFiles?: (files: File[]) => void;
   /** Runs before the built-in keys; return true when it handled the key. */
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Runs before the built-in paste (files); return true when it handled it. */
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => boolean;
   onSubmit: () => void;
   /** Floating layer anchored to the frame (mention list), rendered above it. */
   overlay?: ReactNode;
@@ -203,6 +205,7 @@ export const ChatComposer = ({
   onChange,
   onFiles,
   onKeyDown,
+  onPaste,
   onSubmit,
   overlay,
   placeholder,
@@ -250,15 +253,18 @@ export const ChatComposer = ({
     [onChange]
   );
 
-  const onPaste = useCallback(
+  const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      if (onPaste?.(event)) {
+        return;
+      }
       const pasted = Array.from(event.clipboardData.files);
       if (onFiles && pasted.length > 0) {
         event.preventDefault();
         onFiles(pasted);
       }
     },
-    [onFiles]
+    [onFiles, onPaste]
   );
 
   return (
@@ -274,7 +280,7 @@ export const ChatComposer = ({
           className="max-h-[40vh] min-h-[calc(1lh+20px)] px-3.5 pt-3.5 pb-1.5 leading-[1.45]"
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          onPaste={onPaste}
+          onPaste={handlePaste}
           placeholder={placeholder}
           ref={textareaRef}
           style={lineStyle(minLines, maxLines)}

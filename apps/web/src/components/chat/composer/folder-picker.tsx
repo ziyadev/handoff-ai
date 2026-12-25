@@ -36,7 +36,7 @@ import {
 import type { Repository } from "#/lib/repositories.ts";
 import { useCan } from "#/lib/workspace.ts";
 
-// The composer's folder chip: which folder (repository) this chat's work is
+// The composer's folder picker (in its docked footer strip): which folder (repository) this chat's work is
 // about. Lists the added folders, "Let Handoff pick", "Find a folder…" (type
 // or browse a path) and, in the desktop app, "Browse…" straight to the
 // computer's own folder picker.
@@ -45,7 +45,7 @@ import { useCan } from "#/lib/workspace.ts";
 export const AUTO_FOLDER = "";
 
 const TRIGGER =
-  "text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-7 max-w-[200px] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
+  "text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1 rounded-md px-1.5 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
 
 const repoLabel = (repo: Repository) =>
   repo.kind === "local" ? repo.name : repo.fullName;
@@ -143,10 +143,10 @@ export const FolderPicker = ({
                 <RepoTile
                   className="rounded-[4px]"
                   local={selected.kind === "local"}
-                  size={14}
+                  size={13}
                 />
               ) : (
-                <Icon className="size-4 shrink-0" icon={Folder01Icon} />
+                <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
               )}
               <span className="truncate">{label}</span>
               <Icon
@@ -236,10 +236,10 @@ export const FolderBadge = ({ repository }: FolderBadgeProps) => {
             <RepoTile
               className="rounded-[4px]"
               local={repository.kind === "local"}
-              size={14}
+              size={13}
             />
           ) : (
-            <Icon className="size-4 shrink-0" icon={Folder01Icon} />
+            <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
           )}
           <span className="truncate">{label}</span>
         </button>
