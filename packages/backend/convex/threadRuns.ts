@@ -71,6 +71,8 @@ import { originalRequestFor } from "./sessionBrief";
 import { admit } from "./sessionCapacity";
 import { runRepoFor } from "./sessionGit";
 import { endRemoteControl, failSession } from "./sessions";
+import { skillsPromptLine } from "./skillModel";
+import { runSkillValidator, skillsForRole } from "./skillTables";
 import {
   markReady,
   patchPrActivity,
@@ -176,6 +178,8 @@ const mintGitToken = async (git: {
 
 const runTargetValidator = v.object({
   organizationId: v.string(),
+  /** The role's skills from the marketplace (skillTables.ts). */
+  skills: v.array(runSkillValidator),
   /** Always `workspace` (WORKSPACE_RUN_AS): the workspace connection. */
   runAsUserId: v.string(),
   harnessId: liveHarnessIdValidator,
@@ -297,6 +301,7 @@ const loadTarget = async (
   });
   const base = {
     organizationId: session.organizationId,
+    skills: await skillsForRole(ctx, session.roleId),
     runAsUserId,
     harnessId,
     modelId: resolveRunModel(
@@ -663,7 +668,12 @@ export const startSessionRun = internalAction({
       // ---- workerMcp: workspace MCP servers (fresh tokens) + prompt line ----
       const mcp = await workerMcpForSession(ctx, sessionId, { plan });
       const mcpLine = mcpPromptLine(mcp.names, mcp.warnings);
-      const prompt = mcpLine ? `${target.prompt}\n\n${mcpLine}` : target.prompt;
+      // Skills from the marketplace (skillTables.ts), written into the agent's home.
+      const { skills } = target;
+      const skillsLine = skillsPromptLine(target.harnessId, skills);
+      const prompt = [target.prompt, mcpLine, skillsLine]
+        .filter(Boolean)
+        .join("\n\n");
       // ---- end workerMcp ----
       const { runnerName } = await startRunRequest(identity, {
         sessionId,
@@ -676,6 +686,11 @@ export const startSessionRun = internalAction({
         env: Object.fromEntries(secretEnv),
         prompt, // workerMcp: target.prompt + MCP line
         mcpServers: mcp.servers, // workerMcp
+        ...(skills.length > 0
+          ? {
+              skills: skills.map(({ name, files }) => ({ name, files })),
+            }
+          : {}),
         permissionMode: target.workerPermissionMode,
         // A read-only role's turns are never committed or pushed.
         readOnly: target.permission === "read-only",

@@ -1,6 +1,7 @@
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
 import { resolveAssignmentRows } from "./inboxNotify";
+import { deleteWorkspaceSkills } from "./skillTables";
 import { MAX_PROFILES, profileRow } from "./teamWorkload";
 
 // Removes a deleted workspace's team: orchestrators, agent roles and rules,
@@ -16,6 +17,7 @@ export const deleteWorkspaceTeam = async (
   ctx: MutationCtx,
   organizationId: string
 ) => {
+  await deleteWorkspaceSkills(ctx, organizationId);
   // Archived rows aren't capped, so iterate instead of `.take()`.
   for await (const rule of ctx.db
     .query("orchestratorRules")

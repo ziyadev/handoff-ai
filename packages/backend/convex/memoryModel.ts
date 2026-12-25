@@ -223,6 +223,11 @@ export interface ContextMemoryEntry {
 
 /** What orchestratorContext.load gathers (each list in priority order). */
 export interface MemoryContext {
+  /**
+   * Skills from the skills.sh marketplace installed on this orchestrator
+   * (skills.ts); loaded with skill_use.
+   */
+  installedSkills?: { description: string; name: string }[];
   /** Pinned facts and lessons first, then the ones relevant to this thread, then recent. */
   notes: ContextMemoryEntry[];
   /** Pinned first, then most used / recent. */

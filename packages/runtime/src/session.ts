@@ -189,6 +189,12 @@ import {
 } from "./run-spec.ts";
 import type { TurnSummary } from "./run-stream.ts";
 import { createTurnParser, headAndTail, turnCommand } from "./run-stream.ts";
+import type { RunSkill } from "./skills.ts";
+import {
+  MAX_RUN_SKILLS,
+  skillsWriteCommand,
+  skillsWriteInput,
+} from "./skills.ts";
 import { CONFLICTING_ENV } from "./tokens.ts";
 import {
   conversationPlan,
@@ -240,6 +246,8 @@ const STOP_SETTLE_MS = 15_000;
 const STDERR_TAIL_CHARS = 16_000;
 const LOG_TAIL = 2000;
 const STATE_KEY = "session";
+/** The role's skills (`/run/start`), one key each: they can be large. */
+const SKILL_KEY_PREFIX = "skill:";
 const SEAL_PROVIDER = "run-session";
 /** Remote Control: URL wait, liveness checks, lifetime, shutdown. */
 const RC_START_TIMEOUT_MS = 90_000;
@@ -540,6 +548,32 @@ const writeMcpConfig = async (
   }
   await removeMcpConfig(container);
   return NO_MCP;
+};
+
+/**
+ * Writes the role's skills where the harness looks for them (skills.ts).
+ * Best effort: a turn without its skills still runs.
+ */
+const writeSkills = async (
+  container: Container,
+  harnessId: RunHarnessId,
+  skills: readonly RunSkill[]
+): Promise<void> => {
+  if (skills.length === 0) {
+    return;
+  }
+  try {
+    const result = await runWithTimeout(container, skillsWriteCommand(), {
+      env: { HOME: AGENT_HOME },
+      stdin: new Blob([skillsWriteInput(harnessId, skills)]).stream(),
+      timeoutMs: MCP_WRITE_TIMEOUT_MS,
+    });
+    if (result.exitCode !== 0 || result.timedOut) {
+      logWarning("run skills write failed:", result.stderr.slice(-LOG_TAIL));
+    }
+  } catch (error) {
+    logWarning("run skills write failed:", errorMessage(error));
+  }
 };
 
 /** The CLI conversation's files in the container (Claude Code only). */
@@ -914,6 +948,7 @@ export class RunSession {
       ...(input.snapshotKey ? { snapshotKey: input.snapshotKey } : {}),
     });
     this.secrets = secrets;
+    this.saveSkills(input.skills ?? []);
     await this.kick();
     return ok({ runnerName });
   }
@@ -3111,6 +3146,7 @@ export class RunSession {
     });
     const add = (items: SessionItem[]): void =>
       batcher.add(items.map((item) => cleanItem(item, secretList)));
+    await writeSkills(container, state.harnessId, this.loadSkills());
     const mcp = await writeMcpConfig(
       container,
       state.harnessId,
@@ -3463,6 +3499,26 @@ export class RunSession {
     const secrets = JSON.parse(plaintext) as RunSecrets;
     this.secrets = secrets;
     return secrets;
+  }
+
+  private saveSkills(skills: readonly RunSkill[]): void {
+    skills.forEach((skill, index) => {
+      this.ctx.storage.kv.put(`${SKILL_KEY_PREFIX}${index}`, skill);
+    });
+  }
+
+  private loadSkills(): RunSkill[] {
+    const skills: RunSkill[] = [];
+    for (let index = 0; index < MAX_RUN_SKILLS; index += 1) {
+      const skill = this.ctx.storage.kv.get<RunSkill>(
+        `${SKILL_KEY_PREFIX}${index}`
+      );
+      if (!skill) {
+        break;
+      }
+      skills.push(skill);
+    }
+    return skills;
   }
 
   private load(): SessionState | undefined {

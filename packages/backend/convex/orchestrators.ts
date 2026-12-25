@@ -12,6 +12,7 @@ import {
 } from "./orchestratorModels";
 import { effectivePermissions, hasCapability } from "./permissions";
 import { checkMatch } from "./signalMatch";
+import { removeTargetSkills } from "./skillTables";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamMember, requireTeamWriter, teamReader } from "./teamAccess";
 import type { OrchestratorPatch, RuleInput } from "./teamModel";
@@ -692,6 +693,7 @@ export const archiveOrchestrator = async (
       .filter((other) => other !== null)
       .map((other) => touchOrchestrator(ctx, other, actor.userId)),
   ]);
+  await removeTargetSkills(ctx, { kind: "orchestrator", id: doc._id });
   await ctx.db.patch("orchestrators", doc._id, {
     archivedAt: now,
     revision: doc.revision + 1,

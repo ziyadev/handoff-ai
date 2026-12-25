@@ -95,6 +95,10 @@ const app = defineApp({
     LLM_GATEWAY_URL: v.optional(v.string()),
     // "1" on the desktop app's bundled local deployment (docs/desktop-local-design.md).
     HANDOFF_DESKTOP: v.optional(v.string()),
+    // Base URL of the skills.sh catalog the Skills marketplace lists and
+    // installs from (skillModel.ts). Unset = https://skills.sh; tests point
+    // it at a fixture server.
+    HANDOFF_SKILLS_URL: v.optional(v.string()),
   },
 });
 

@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { harnessLabel, isHarnessModel } from "./harnessModels";
+import { removeTargetSkills } from "./skillTables";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamWriter, teamReader } from "./teamAccess";
 import type { AgentRolePatch } from "./teamModel";
@@ -238,6 +239,7 @@ export const archiveRole = async (
   doc: Doc<"agentRoles">
 ): Promise<void> => {
   const now = Date.now();
+  await removeTargetSkills(ctx, { kind: "role", id: doc._id });
   const rules = await rulesAssigningRole(ctx, doc._id);
   const orchestrators = await Promise.all(
     [...new Set(rules.map((rule) => rule.orchestratorId))].map(

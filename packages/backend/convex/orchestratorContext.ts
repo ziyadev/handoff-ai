@@ -32,6 +32,7 @@ import {
 import { isPausedTurn } from "./orchestratorSetup";
 import { recordWait } from "./orchestratorWake";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
+import { orchestratorSkillIndex } from "./skillTables";
 import type { TeamMember } from "./teamWorkload";
 import {
   availabilityOf,
@@ -597,11 +598,14 @@ const memoryOf = async (
 ): Promise<MemoryContext | undefined> =>
   handoffGrantFor(self).mode === "off"
     ? undefined
-    : await loadMemoryContext(ctx, {
-        organizationId: thread.organizationId,
-        orchestratorId: self._id,
-        queryText: `${thread.title}\n${originalAsk ?? ""}`,
-      });
+    : {
+        ...(await loadMemoryContext(ctx, {
+          organizationId: thread.organizationId,
+          orchestratorId: self._id,
+          queryText: `${thread.title}\n${originalAsk ?? ""}`,
+        })),
+        installedSkills: await orchestratorSkillIndex(ctx, self._id),
+      };
 
 /**
  * Everything one turn needs (null when the thread or the orchestrator is

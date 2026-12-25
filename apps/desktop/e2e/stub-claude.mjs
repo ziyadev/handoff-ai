@@ -8,6 +8,7 @@
 
 import {
   appendFileSync,
+  existsSync,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -20,6 +21,24 @@ const FILE_NAME = "HELLO.md";
 const RESEARCH_PROMPT = "This task has no repository";
 /** Same as fake-llm.ts RESEARCH_FINDING. */
 const RESEARCH_FINDING = "Lead plus role agents";
+
+/** Skills in ~/.claude/skills, as Claude Code would load them (run.ts checks). */
+const listSkills = () => {
+  const root = join(
+    process.env.HOME ?? process.env.USERPROFILE ?? "",
+    ".claude",
+    "skills"
+  );
+  if (!existsSync(root)) {
+    return [];
+  }
+  return readdirSync(root).flatMap((name) => {
+    const file = join(root, name, "SKILL.md");
+    return existsSync(file)
+      ? [{ name, head: readFileSync(file, "utf8").slice(0, 400) }]
+      : [];
+  });
+};
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -129,6 +148,7 @@ const reportResearch = async () => {
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
+  note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
   const research = prompt.includes(RESEARCH_PROMPT);

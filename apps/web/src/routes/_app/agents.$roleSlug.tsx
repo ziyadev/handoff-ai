@@ -13,6 +13,7 @@ import { RoleSheet } from "#/components/agent-roles/role-sheet.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import { PageData } from "#/components/page-data.tsx";
+import { TargetSkills } from "#/components/skills/target-skills.tsx";
 import { RoleActivity } from "#/components/teammates/role-activity.tsx";
 import { useWorkingNow } from "#/components/teammates/teammate-data.ts";
 import {
@@ -159,6 +160,7 @@ const RoleTeammate = ({
         subtitle={role.purpose || undefined}
       />
       <RoleActivity roleId={role._id} working={working} />
+      <TargetSkills target={{ kind: "role", id: role._id }} />
       <RoleSheet
         canManage={canManage}
         defaultOwnerId={role.orchestratorId}

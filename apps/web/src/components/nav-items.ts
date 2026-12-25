@@ -8,6 +8,7 @@ import {
   Plug01Icon,
   RepeatIcon,
   Settings01Icon,
+  SparklesIcon,
   UserCircleIcon,
 } from "@hugeicons/core-free-icons";
 import type { ComponentType } from "react";
@@ -44,6 +45,7 @@ export type AppPath =
   | "/sessions"
   | "/agents"
   | "/orchestrators"
+  | "/skills"
   | "/settings"
   | SettingsPath;
 
@@ -93,6 +95,8 @@ export const workspaceNav: NavItem[] = [
     to: "/settings/orchestrators",
     goKey: "o",
   },
+  // The skills.sh marketplace: skills to give agent roles and orchestrators.
+  { label: "Skills", icon: SparklesIcon, to: "/skills", goKey: "k" },
 ];
 
 /**
@@ -158,6 +162,7 @@ export const desktopNavSections: NavSection[] = [
     items: [
       navByPath("/settings/orchestrators"),
       navByPath("/settings/agent-roles"),
+      navByPath("/skills"),
       navByPath("/sessions"),
     ],
   },
@@ -195,6 +200,7 @@ export const pageTitle: Record<AppPath, string> = {
   "/sessions": "Sessions",
   "/agents": "Agent roles",
   "/orchestrators": "Orchestrators",
+  "/skills": "Skills",
   "/settings": "Settings",
   "/settings/profile": "Profile",
   "/settings/preferences": "Preferences",

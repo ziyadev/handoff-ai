@@ -454,6 +454,8 @@ export interface RunStart {
       }
     | { scratch: true };
   sessionId: string;
+  /** The role's skills (skills.ts), written into the agent's home. */
+  skills?: { files: { content: string; path: string }[]; name: string }[];
   snapshotKey?: string;
 }
 
