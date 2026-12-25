@@ -94,7 +94,8 @@ export const researchAnswered = async (
     "message",
     (key) => key === lead
   );
-  return answered !== undefined && answered > reported;
+  // Same millisecond counts: the lead can only answer once it read the report.
+  return answered !== undefined && answered >= reported;
 };
 
 /**
