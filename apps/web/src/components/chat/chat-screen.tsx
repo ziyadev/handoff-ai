@@ -26,7 +26,6 @@ import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
 import { useAttachments } from "#/components/composer/use-attachments.ts";
 import { useThreadState } from "#/components/thread/use-thread-state.ts";
 import type { ChatSuggestion } from "#/lib/chat-home.ts";
-import { folderTail } from "#/lib/chat-home.ts";
 import {
   chatPhaseReducer,
   initialChatPhase,
@@ -34,6 +33,7 @@ import {
 } from "#/lib/chat-phase.ts";
 import { chatQuery, chatsApi } from "#/lib/chats-api.ts";
 import { prefersReducedMotion } from "#/lib/reduced-motion.ts";
+import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 import { sentMessage } from "#/lib/timeline-rows.ts";

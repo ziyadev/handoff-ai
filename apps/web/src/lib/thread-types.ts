@@ -424,6 +424,8 @@ export interface ThreadDetail {
    * warn-at, when its settings are loaded.
    */
   budget: { limit: number; used: number; warnAtPercent?: number };
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   /** Route param (lowercased key, "hnd-12"). */
   id: string;
   key: string;
@@ -431,8 +433,6 @@ export interface ThreadDetail {
   participants: Participant[];
   /** Linear-style priority (`none` = not triaged). */
   priority: "urgent" | "high" | "medium" | "low" | "none";
-  /** Works in a folder or repository; false = research (thread-kind.ts). */
-  hasFolder: boolean;
   repo: string;
   /** Epoch ms a backlog thread is set to start on its own. */
   scheduledStartAt?: number;

@@ -16,6 +16,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { saveComposerDraft } from "#/lib/composer-draft.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { useViewer } from "#/lib/viewer.ts";
@@ -57,7 +58,7 @@ const folderGroups = (repositories: readonly Repository[]): PickerGroup[] =>
           heading: IS_DESKTOP ? "Folders" : "Repositories",
           options: repositories.map((repo) => ({
             id: repo._id,
-            label: repo.kind === "local" ? repo.name : repo.fullName,
+            label: repositoryLabel(repo),
             icon: (
               <RepoTile
                 className="rounded-[5px]"

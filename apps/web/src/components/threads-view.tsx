@@ -40,8 +40,7 @@ import {
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { CHECK_CONNECTION_AND_RELOAD, IS_DESKTOP } from "#/lib/desktop.ts";
-import { repoLabel } from "#/lib/repo-label.ts";
-import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
+import { repositoriesOverviewQuery, useRepoLabel } from "#/lib/repositories.ts";
 import type { OrchestratorId } from "#/lib/team-types.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
 import type {
@@ -197,6 +196,7 @@ const RepoFilter = ({
   repos: string[];
   value: string;
 }) => {
+  const repoLabel = useRepoLabel();
   const all = IS_DESKTOP ? "All folders" : "All repos";
   const picked = repos.find((repo) => repo === value);
   const label = picked ? repoLabel(picked) : all;

@@ -13,6 +13,7 @@ import {
 import { RepoSheet } from "#/components/repositories/repo-sheet.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { RepositoriesOverview } from "#/lib/repositories.ts";
 
 const Note = ({ children }: { children: string }) => (
@@ -103,7 +104,7 @@ export const LocalFoldersSection = ({
               meta={repo.localPath ?? repo.fullName}
               search={{ repo: repo._id }}
               status={<SetupStatusBadge setup={repo.setup} />}
-              title={repo.kind === "local" ? repo.name : repo.fullName}
+              title={repositoryLabel(repo)}
             />
           ))}
         </ConnectionRows>

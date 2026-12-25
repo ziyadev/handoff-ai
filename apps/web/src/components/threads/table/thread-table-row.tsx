@@ -23,7 +23,8 @@ import { AgentStack, SourceIcon } from "#/components/threads/thread-row.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { colorFor } from "#/lib/person-color.ts";
 import { REPO_NOUN } from "#/lib/repo-label.ts";
-import { isFolderless, NO_REPO, statusLabelFor } from "#/lib/thread-kind.ts";
+import { useRepoLabel } from "#/lib/repositories.ts";
+import { isFolderless, statusLabelFor } from "#/lib/thread-kind.ts";
 import type { ThreadListItem, ThreadListStatus } from "#/lib/threads.ts";
 import {
   formatAgoAt,
@@ -256,15 +257,24 @@ const AssigneeCell = ({
   );
 };
 
-const RepoCell = ({ repo }: { repo: string }) => {
-  if (repo === NO_REPO) {
+const RepoCell = ({
+  hasFolder,
+  repo,
+}: {
+  hasFolder: boolean;
+  repo: string;
+}) => {
+  const repoLabel = useRepoLabel();
+  if (isFolderless({ hasFolder })) {
     return (
       <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)}>
         <ResearchTag />
       </span>
     );
   }
-  const shortName = repo.slice(repo.indexOf("/") + 1);
+  const shortName = repo.startsWith("local/")
+    ? repoLabel(repo)
+    : repo.slice(repo.indexOf("/") + 1);
   return (
     <span className={cn(CELL_CLASS, COLUMN_HIDE.repo)} title={repo}>
       <RepoKindIcon size={12} />
@@ -344,7 +354,7 @@ export const ThreadTableRow = ({
           ) : null}
         </span>
         <AssigneeCell member={member} userId={thread.assigneeUserId} />
-        <RepoCell repo={thread.repo} />
+        <RepoCell hasFolder={thread.hasFolder} repo={thread.repo} />
         <span
           className={cn(
             CELL_CLASS,

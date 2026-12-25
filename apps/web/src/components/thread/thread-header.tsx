@@ -62,7 +62,7 @@ import {
 } from "#/components/ui/tooltip.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { useOpenFolder } from "#/lib/open-folder.ts";
-import { repoLabel } from "#/lib/repo-label.ts";
+import { useRepoLabel } from "#/lib/repositories.ts";
 import { isFolderless, statusLabelFor } from "#/lib/thread-kind.ts";
 import type {
   HumanParticipant,
@@ -388,6 +388,11 @@ const RepoTag = ({ hasFolder, repo }: { hasFolder: boolean; repo: string }) => {
   if (IS_DESKTOP && repo.startsWith("local/")) {
     return <OpenFolderChip repo={repo} />;
   }
+  return <RepoName repo={repo} />;
+};
+
+const RepoName = ({ repo }: { repo: string }) => {
+  const repoLabel = useRepoLabel();
   return (
     <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
       <RepoKindIcon size={12} />
@@ -399,6 +404,7 @@ const RepoTag = ({ hasFolder, repo }: { hasFolder: boolean; repo: string }) => {
 /** Desktop app: the thread's folder, a click shows it in the file manager. */
 const OpenFolderChip = ({ repo }: { repo: string }) => {
   const { open, pending } = useOpenFolder();
+  const repoLabel = useRepoLabel();
   const onClick = useCallback(() => open(repo), [open, repo]);
   return (
     <Tooltip>

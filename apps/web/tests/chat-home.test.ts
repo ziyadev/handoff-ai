@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  folderTail,
   homeSuggestions,
   placeTasks,
   recentPreview,
   shortDuration,
 } from "../src/lib/chat-home.ts";
+import { folderTail } from "../src/lib/repo-label.ts";
 
 describe("homeSuggestions", () => {
   test("a new workspace gets the general ideas", () => {

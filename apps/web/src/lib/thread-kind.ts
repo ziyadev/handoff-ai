@@ -21,8 +21,7 @@ interface FolderFacts {
  * The thread runs on no folder or repository (research / discussion). The
  * backend's `hasFolder` is the one source of truth for this.
  */
-export const isFolderless = (thread: FolderFacts): boolean =>
-  !thread.hasFolder;
+export const isFolderless = (thread: FolderFacts): boolean => !thread.hasFolder;
 
 const CLOSED = new Set(["done", "failed", "cancelled"]);
 

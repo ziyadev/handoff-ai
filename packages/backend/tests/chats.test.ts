@@ -63,12 +63,17 @@ let scheduled: { args: Record<string, unknown>; name: string }[];
 
 const argKeys = (args: unknown) => Object.keys((args ?? {}) as object).sort();
 
+/** Rate limits that are spent (the limiter answers "not ok"). */
+let spentLimits = new Set<string>();
+
 const callRef = (ref: unknown, args: unknown) => {
-  if (
-    (args as { config?: { rate?: unknown } } | undefined)?.config?.rate !==
-    undefined
-  ) {
-    return Promise.resolve({ ok: true, retryAfter: undefined });
+  const limit = (args ?? {}) as { config?: { rate?: unknown }; name?: string };
+  if (limit.config?.rate !== undefined) {
+    return Promise.resolve(
+      spentLimits.has(limit.name ?? "")
+        ? { ok: false, retryAfter: 60_000 }
+        : { ok: true, retryAfter: undefined }
+    );
   }
   const keys = argKeys(args).join(",");
   if (keys === "organizationId") {
@@ -128,6 +133,7 @@ beforeEach(() => {
   };
   scheduled = [];
   viewer = DANA;
+  spentLimits = new Set();
 });
 
 describe("chats", () => {
@@ -171,6 +177,23 @@ describe("chats", () => {
     expect(await errorText(run(chats.create, { text: "   " }))).toBe(
       "Write a message first."
     );
+  });
+
+  test("the hourly new-thread limit holds on the web, never on the desktop app", async () => {
+    spentLimits = new Set(["threadCreate"]);
+    expect(await errorText(createChat())).toStartWith("Too many changes.");
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      const chatId = await createChat();
+      expect(threadRow(chatId).kind).toBe("chat");
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
   });
 
   test("send posts a message and wakes the lead again", async () => {

@@ -52,20 +52,15 @@ import {
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
-  STOP_ASK,
-  STOP_STORY_END,
-  STOP_STORY_START,
   RESEARCH_ANSWER,
   RESEARCH_ASK,
   RESEARCH_FINDING,
   RESEARCH_REPLY,
+  STOP_ASK,
+  STOP_STORY_END,
+  STOP_STORY_START,
   startFakeLlm,
 } from "./fake-llm.ts";
-import {
-  expectWheelScrolls,
-  expectWheelUpWhileFollowing,
-  openAndCloseMenu,
-} from "./wheel.ts";
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 import {
   git,
@@ -74,6 +69,11 @@ import {
   makePlainFolder,
 } from "./lib/fake-computer.ts";
 import { adminKeyOf, startHost, WEB } from "./lib/host.ts";
+import {
+  expectWheelScrolls,
+  expectWheelUpWhileFollowing,
+  openAndCloseMenu,
+} from "./wheel.ts";
 
 const FAKE_LLM_PORT = 14_999;
 /** A task thread page (not a chat). */
@@ -664,7 +664,11 @@ try {
   // The agent ran in a scratch folder in Handoff's own data, not the user's.
   const researchLog = readFileSync(join(bin, "stub-claude.log"), "utf8");
   const research = researchLog.lastIndexOf("research: true");
-  const cwd = researchLog.slice(0, research).split("cwd: ").at(-1)?.split("\n")[0];
+  const cwd = researchLog
+    .slice(0, research)
+    .split("cwd: ")
+    .at(-1)
+    ?.split("\n")[0];
   process.stdout.write(`  research agent cwd: ${cwd}\n`);
   if (!(research > 0 && cwd?.startsWith(dataDir))) {
     throw new Error(

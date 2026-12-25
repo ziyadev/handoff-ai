@@ -29,7 +29,6 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import type { ChatSuggestion, SuggestionKind } from "#/lib/chat-home.ts";
 import {
-  folderTail,
   homeSuggestions,
   recentPreview,
   shortDuration,
@@ -43,6 +42,7 @@ import type {
   NeedsYouKind,
 } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
+import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
 import { formatAgo, repositoriesOverviewQuery } from "#/lib/repositories.ts";
 

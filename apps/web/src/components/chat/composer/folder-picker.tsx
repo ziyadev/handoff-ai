@@ -32,8 +32,9 @@ import {
   useAddLocalFolder,
   useBrowseFolder,
 } from "#/lib/local-folders.ts";
-import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
+import { repositoryLabel } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
+import { NO_FOLDER_LABEL } from "#/lib/thread-kind.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // The composer's folder picker (in its docked footer strip): which folder (repository) this chat's work is
@@ -49,8 +50,7 @@ export const AUTO_FOLDER = "";
 const TRIGGER =
   "text-fg-2 hover:text-foreground hover:bg-surface-2 data-[state=open]:bg-surface-2 inline-flex h-6 max-w-[200px] min-w-0 items-center gap-1 rounded-md px-1.5 text-xs outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]";
 
-const repoLabel = (repo: Repository) =>
-  repo.kind === "local" ? repo.name : repo.fullName;
+const repoLabel = (repo: Repository) => repositoryLabel(repo);
 
 const repoWhere = (repo: Repository) => repo.localPath ?? repo.fullName;
 

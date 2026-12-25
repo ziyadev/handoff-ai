@@ -1,5 +1,6 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { isDesktop } from "./harnessFallback";
 import type { PermissionMap } from "./permissions";
 import { rateLimiter } from "./ratelimits";
 import type { PermissionMode } from "./threadModel";
@@ -65,6 +66,12 @@ const enforce = async (
   name: LimitName,
   actor: ThreadActor
 ) => {
+  // The desktop app is one person on their own computer: new threads and
+  // chats there are never throttled (the web app's limit guards a shared
+  // deployment).
+  if (name === "threadCreate" && isDesktop()) {
+    return;
+  }
   const status = await rateLimiter.limit(ctx, name, {
     key: `${actor.organizationId}:${actor.userId}`,
   });

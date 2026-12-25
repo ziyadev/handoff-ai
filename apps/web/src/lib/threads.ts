@@ -637,6 +637,8 @@ export interface ThreadListItem {
   assigneeUserId?: string;
   cost: number;
   createdBy?: string;
+  /** Works in a folder or repository; false = research (thread-kind.ts). */
+  hasFolder: boolean;
   /** Route param (`hnd-12`). */
   id: string;
   /** The viewer opened, was @mentioned in, or was asked to approve in it. */
@@ -644,8 +646,6 @@ export interface ThreadListItem {
   key: string;
   lastUpdate?: { authorKey: string; text: string };
   priority: ThreadListRow["priority"];
-  /** Works in a folder or repository; false = research (thread-kind.ts). */
-  hasFolder: boolean;
   repo: string;
   /** Epoch ms a backlog thread is set to start on its own. */
   scheduledStartAt?: number;

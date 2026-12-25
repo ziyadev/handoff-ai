@@ -26,10 +26,11 @@ import { useSteadyParticipants } from "#/components/thread/use-steady-participan
 import type { ThreadState } from "#/components/thread/use-thread-state.ts";
 import { Button } from "#/components/ui/button.tsx";
 import { useStickToBottom } from "#/hooks/use-stick-to-bottom.ts";
-import { folderTail, placeTasks } from "#/lib/chat-home.ts";
+import { placeTasks } from "#/lib/chat-home.ts";
 import type { ChatTask } from "#/lib/chats-api.ts";
 import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions } from "#/lib/home-cards.ts";
+import { folderTail } from "#/lib/repo-label.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { Activity, MessageActivity } from "#/lib/thread-types.ts";
 import { formatClock, threadParam } from "#/lib/threads.ts";
