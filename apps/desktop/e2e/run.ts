@@ -598,6 +598,11 @@ try {
   }
 
   step("Home chat: a Markdown reply streams in and lands as it streamed");
+  await page.goto(chatUrl);
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
   await watchStreamedReply(page, shot);
 
   step("Home chat: a folder task, linked in the chat, reports back");
