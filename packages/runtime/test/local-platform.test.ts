@@ -6,6 +6,12 @@ import { FileBucket } from "../src/local/platform/file-bucket.ts";
 import { HostContainer } from "../src/local/platform/host-container.ts";
 import { LocalNamespace } from "../src/local/platform/namespace.ts";
 import { LocalStorage } from "../src/local/platform/storage.ts";
+import {
+  CLAUDE_MCP_FILE,
+  mcpTurnSetup,
+  mcpWriteCommand,
+  mcpWriteInput,
+} from "../src/mcp.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-local-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -122,4 +128,26 @@ test("file bucket: put, get, list, multipart, delete", async () => {
   ).toEqual(["a/b/one", "a/two"]);
   await bucket.delete(["a/b/one", "a/two"]);
   expect(await bucket.get("a/two")).toBeNull();
+});
+
+test("host container: the MCP config lands in the sandbox's agent home", async () => {
+  const sandbox = join(root, "mcp-box");
+  const container = new HostContainer({
+    root: sandbox,
+    pathBefore: [],
+    pathAfter: [],
+  });
+  container.start();
+  const setup = mcpTurnSetup("claude-code", [
+    { name: "posthog", url: "https://mcp.posthog.com/mcp" },
+  ]);
+  const write = await container.exec(mcpWriteCommand(), {
+    env: { HOME: "/home/agent" },
+    stdin: new Blob([mcpWriteInput(setup ?? { args: [], files: [] })]).stream(),
+  });
+  const output = await write.output();
+  expect(decoder.decode(output.stderr)).toBe("");
+  expect(output.exitCode).toBe(0);
+  expect(existsSync(container.hostPath(CLAUDE_MCP_FILE))).toBe(true);
+  await container.destroy();
 });

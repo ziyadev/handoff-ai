@@ -229,12 +229,15 @@ const directFolderScript = (
   }
   if (!all.includes("add_folder")) {
     // Only the path find_folder answered (JSON-escaped in the tool result).
-    const found = conversationText(request.messages).includes(
-      JSON.stringify(path).slice(1, -1)
-    );
-    return found
-      ? toolCall("add_folder", { path })
-      : toolCall("post_message", { text: DIRECT_NOT_FOUND_REPLY });
+    // The runtime answers paths with forward slashes (C:/Users/me/app on
+    // Windows), so that's the form to look for and to add.
+    const answered = path.replaceAll("\\", "/");
+    const text = conversationText(request.messages);
+    return text.includes(JSON.stringify(answered).slice(1, -1))
+      ? toolCall("add_folder", { path: answered })
+      : toolCall("post_message", {
+          text: `${DIRECT_NOT_FOUND_REPLY} Wanted ${answered}; got: ${text.slice(-600)}`,
+        });
   }
   if (!all.includes("delegate")) {
     return toolCall("delegate", {
