@@ -353,7 +353,7 @@ const requireManager = async (ctx: ActionCtx): Promise<Viewer> =>
 
 /** The desktop app has nothing to connect: it uses the computer's logins. */
 const HOST_LOGIN_MESSAGE =
-  "The Handoff desktop app uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login` or `gh auth login`), then press Refresh.";
+  "The Handoff desktop app uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login`, `gh auth login`, `agy login` or `gemini`), then press Refresh.";
 
 const refuseOnDesktop = () => {
   if (isDesktop()) {

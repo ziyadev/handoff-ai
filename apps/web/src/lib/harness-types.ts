@@ -176,17 +176,26 @@ export interface AuthorizationRequest {
 
 // ---- Live sign-in (docs/harness-auth-plan.md, "Interfaces") -----------
 
-/** Harnesses that can run (Codex: on the desktop app only). */
+/** Harnesses that can run (Codex and Google: on the desktop app only). */
 export const LIVE_HARNESS_IDS = [
   "claude-code",
   "github-copilot",
   "cursor",
   "codex",
+  "antigravity",
+  "gemini-cli",
 ] as const;
 export type LiveHarnessId = (typeof LIVE_HARNESS_IDS)[number];
 
 export const isLiveHarnessId = (id: string): id is LiveHarnessId =>
   (LIVE_HARNESS_IDS as readonly string[]).includes(id);
+
+/** Harnesses that run only on the logins of the desktop app's computer. */
+export const DESKTOP_ONLY_HARNESS_IDS: ReadonlySet<string> = new Set([
+  "codex",
+  "antigravity",
+  "gemini-cli",
+]);
 
 export type LoginStatus =
   | "starting"

@@ -15,6 +15,7 @@ export const onboardingStatusQuery = convexQuery(api.onboarding.status, {});
 export const ONBOARDING_HARNESSES = [
   "claude-code",
   "codex",
+  "antigravity",
   "github-copilot",
 ] as const;
 export type OnboardingHarnessId = (typeof ONBOARDING_HARNESSES)[number];
@@ -32,6 +33,11 @@ export const HARNESS_CHOICES: Readonly<
     signIn: ["claude", "/login"],
   },
   codex: { label: "Codex", vendor: "OpenAI", signIn: ["codex login"] },
+  antigravity: {
+    label: "Antigravity",
+    vendor: "Google",
+    signIn: ["agy login"],
+  },
   "github-copilot": {
     label: "GitHub Copilot",
     vendor: "GitHub",

@@ -2252,6 +2252,15 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     expect(harnessModels.cliModelFor("github-copilot", "gpt-6.2-sol")).toBe(
       "gpt-6.2-sol"
     );
+    expect(harnessModels.cliModelFor("antigravity", "gemini-4-neon")).toBe(
+      "gemini-4-neon"
+    );
+    expect(
+      harnessModels.cliModelFor("gemini-cli", "gemini-3.1-pro-preview")
+    ).toBe("gemini-3.1-pro-preview");
+    expect(harnessModels.runLabel("antigravity", "gemini-4-neon")).toBe(
+      "Google Antigravity (Gemini Neon)"
+    );
     expect(harnessModels.cliModelFor("cursor", "gpt-6.2-sol")).toBeUndefined();
     expect(harnessModels.cliModelFor("cursor", "default")).toBeUndefined();
     expect(harnessModels.runModelId("cursor", "gpt-6.2-sol")).toBe("default");

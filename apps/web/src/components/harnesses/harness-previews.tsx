@@ -64,6 +64,7 @@ const cliName: Record<string, string> = {
   "claude-code": "claude",
   codex: "codex",
   "gemini-cli": "gemini",
+  antigravity: "agy",
   opencode: "opencode",
   cline: "cline",
   acp: "my-agent",

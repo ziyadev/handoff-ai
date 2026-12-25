@@ -32,7 +32,7 @@ import {
 import { resolveRunModel } from "./harnessDefaultModel";
 import { markRemoteControlReconnect, refreshHostLogins } from "./harnesses";
 import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
-import { cliModelFor } from "./harnessModels";
+import { cliModelFor, harnessLabel } from "./harnessModels";
 import { liveHarnessIdValidator } from "./harnessProtocol";
 import type { PrepInstance, RunStart } from "./harnessWorker";
 import {
@@ -286,7 +286,7 @@ const loadTarget = async (
   }
   const { harnessId } = session;
   if (!isRunnableHarnessId(harnessId)) {
-    return "Codex runs only on the Handoff desktop app.";
+    return `${harnessLabel(harnessId)} runs only on the Handoff desktop app.`;
   }
   // Run-as (runAs.ts): the workspace's connection for the harness, else
   // blocked.

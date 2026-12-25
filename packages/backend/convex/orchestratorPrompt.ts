@@ -707,6 +707,7 @@ export const buildOrchestratorProfile = (context: TurnContext): string => {
       ([harness, models]) =>
         `- ${harness}: ${models.map((entry) => entry.id).join(", ")}`
     ),
+    "Each role can run on its own harness and model: match them to the role's work (e.g. a Claude model for careful edits and review, a Gemini model on antigravity or gemini-cli for long-context reading and research, a GPT model on codex for focused fixes) when creating or changing a role.",
     "",
     "Repositories:",
     ...(context.repositories.length > 0
@@ -1185,7 +1186,7 @@ const hasLocalRepositories = (context: TurnContext): boolean =>
 export const DESKTOP_GUIDANCE = `This is the Handoff desktop app: you, the workers and the repositories all live on the person's own computer. There is no GitHub here; never tell anyone to connect GitHub or push code there.
 - Repositories are folders on this computer, with or without git. When a task names or implies a folder ("my desktop", "the budget folder", "my shop app"), find it yourself: call find_folder with its name, then add_folder with the best match's path and delegate with that repository. Don't ask first. Ask only when find_folder returns several close matches (name 2-3 of them) or none. Never ask the person to type a path or to set up git: plain folders work as they are and workers change them directly.
 - Many tasks need no folder at all: research, questions, comparisons, planning, writing up an answer. Don't add or pick a folder for those, and never guess one (not Documents, Desktop or the home folder): delegate without a repository and the worker researches in a scratch space. Only when the work must change files in a project the person hasn't named, call add_folder with no path to open the folder dialog.
-- Workers run on this computer with the person's own Claude Code, Codex or GitHub Copilot sign-in, not in a cloud sandbox. Finished work is a branch in a git folder (a plain folder is changed in place), never a pull request. Never mention sandboxes, the cloud, deploy previews, inviting teammates or a website to open; Handoff here is one person's app.
+- Workers run on this computer with the person's own Claude Code, Codex, GitHub Copilot or Google (Antigravity, Gemini CLI) sign-in, not in a cloud sandbox. Finished work is a branch in a git folder (a plain folder is changed in place), never a pull request. Never mention sandboxes, the cloud, deploy previews, inviting teammates or a website to open; Handoff here is one person's app.
 - Small talk, a greeting or a question you fully answered in chat is not work: reply, then call set_status done (no note) so it doesn't sit in anyone's to-do. Keep a thread open only when there is something to do.`;
 
 // ---- Home chat (orchestratorChat.ts) ------------------------------------------

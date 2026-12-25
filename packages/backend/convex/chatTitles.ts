@@ -33,6 +33,11 @@ const AI_TITLE_MAX = Math.min(TITLE_MAX, 80);
 /** Cheapest ChatGPT (Codex) subscription model. */
 const CODEX_FAST_MODEL = "openai-codex/gpt-6-luna";
 const OPENAI_FAST_MODEL = "openai/gpt-6-luna";
+/** The fast models of the Google CLIs (runtime google-cli-provider.ts). */
+const GOOGLE_FAST_MODELS: Readonly<Record<string, string>> = {
+  "google-antigravity/": "google-antigravity/gemini-helium",
+  "google-gemini-cli/": "google-gemini-cli/gemini-3.8-flash",
+};
 
 const WRAPPING = /^["'“”‘’`*_\s]+|["'“”‘’`*_\s]+$/gu;
 const TITLE_PREFIX = /^(?:chat\s+)?title\s*[:\-–]\s*/iu;
@@ -42,7 +47,8 @@ const WHITESPACE = /\s+/gu;
 /**
  * The fastest model on the login the lead uses: Claude Haiku on a Claude
  * login (the gateway falls back to another signed-in login), the smallest
- * GPT on a ChatGPT one; OpenRouter's fast model off the desktop.
+ * GPT on a ChatGPT one, a fast Gemini on a Google CLI; OpenRouter's fast
+ * model off the desktop.
  */
 export const titleModelFor = (
   leadModelId: string | undefined,
@@ -58,7 +64,12 @@ export const titleModelFor = (
   if (slug.startsWith("openai/")) {
     return OPENAI_FAST_MODEL;
   }
-  return GATEWAY_FAST_MODEL;
+  const google = Object.keys(GOOGLE_FAST_MODELS).find((prefix) =>
+    slug.startsWith(prefix)
+  );
+  return google
+    ? (GOOGLE_FAST_MODELS[google] ?? GATEWAY_FAST_MODEL)
+    : GATEWAY_FAST_MODEL;
 };
 
 /** A model answer -> a clean title, or "" when it isn't usable. */

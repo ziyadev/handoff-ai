@@ -1,5 +1,5 @@
 // Harness -> model catalog. Live harnesses (Claude Code, GitHub Copilot,
-// Cursor) come from the backend's harnessModels.ts, the ids each CLI accepts.
+// Cursor, Codex, Antigravity, Gemini CLI) come from the backend's harnessModels.ts, the ids each CLI accepts.
 // The rest (mocks) use names and ids from models.dev
 // (https://models.dev/api.json). `provider` is a models.dev provider id and is
 // what `<ProviderIcon provider=... />` expects.
@@ -18,24 +18,10 @@ export interface ModelOption {
 export interface HarnessInfo {
   /** Brand icon id when it differs from `id` (`<HarnessIcon harness=... />`). */
   icon?: HarnessId;
-  id: HarnessId | "github-copilot";
+  id: HarnessId | "github-copilot" | "antigravity";
   models: readonly ModelOption[];
-  name: HarnessName | "Claude Agent" | "GitHub Copilot";
+  name: HarnessName | "Claude Agent" | "GitHub Copilot" | "Google Antigravity";
 }
-
-const m = (provider: string, id: string, name: string): ModelOption => ({
-  provider,
-  id,
-  name,
-});
-
-const geminiModels = [
-  m("google", "gemini-4-neon", "Gemini 4 Neon"),
-  m("google", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-  m("google", "gemini-4-carbon", "Gemini 4 Carbon"),
-  m("google", "gemini-4-argon", "Gemini 4 Argon"),
-  m("google", "gemini-3.8-flash", "Gemini 3.8 Flash"),
-] as const;
 
 /** A live harness's runnable models (backend harnessModels.ts, one source). */
 const runnable = (harnessId: LiveHarnessId): readonly ModelOption[] =>
@@ -61,7 +47,15 @@ export const harnessCatalog: readonly HarnessInfo[] = [
   // Runs on the desktop app only (the Codex login on the user's computer).
   { id: "codex", name: "Codex", models: runnable("codex") },
   { id: "cursor", name: "Cursor", models: runnable("cursor") },
-  { id: "gemini-cli", name: "Gemini CLI", models: geminiModels },
+  // Desktop app only, on the Google logins on the user's computer: the
+  // Antigravity CLI (Google AI Pro / Ultra) and Gemini CLI.
+  {
+    id: "antigravity",
+    icon: "gemini-cli",
+    name: "Google Antigravity",
+    models: runnable("antigravity"),
+  },
+  { id: "gemini-cli", name: "Gemini CLI", models: runnable("gemini-cli") },
   { id: "devin", name: "Devin", models: [] },
   { id: "custom", name: "Custom", models: [] },
 ];

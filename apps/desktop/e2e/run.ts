@@ -30,6 +30,7 @@
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   writeFileSync,
@@ -40,6 +41,7 @@ import { join } from "node:path";
 import type { Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
+import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   AVATAR_MARK,
@@ -73,6 +75,7 @@ import {
   TICKET_TITLE,
 } from "./fake-llm.ts";
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
+import { dualShot, runGoogleChecks } from "./google.ts";
 import {
   git,
   makeFakeComputer,
@@ -127,9 +130,23 @@ makePlainFolder(chatFolder, "ideas.txt", "a chat-made task\n");
 
 // ---- start ------------------------------------------------------------------
 const skillsCatalog = startFakeSkills(FAKE_SKILLS_PORT);
+/** Optional: 2x light and dark screenshots of the Google views go here. */
+const GOOGLE_SHOTS = process.env.E2E_GOOGLE_SHOTS;
+if (GOOGLE_SHOTS) {
+  mkdirSync(GOOGLE_SHOTS, { recursive: true });
+}
 const llm = startFakeLlm({
   chatFolder: { name: CHAT_FOLDER_NAME, path: chatFolder },
   directFolder: { name: DIRECT_FOLDER_NAME, path: directFolder },
+  googleGateway: {
+    url: `${RUNTIME_URL}/llm/v1`,
+    secret: () =>
+      (
+        JSON.parse(readFileSync(join(dataDir, "secrets.json"), "utf8")) as {
+          SERVICE_SECRET: string;
+        }
+      ).SERVICE_SECRET,
+  },
   folderPath: secondProject,
   port: FAKE_LLM_PORT,
   role: ROLE,
@@ -412,7 +429,7 @@ try {
   // The onboarding window's size at the app's 125% zoom.
   const onboarding = await browser.newPage({
     viewport: { width: 352, height: 480 },
-    deviceScaleFactor: 1.25,
+    deviceScaleFactor: GOOGLE_SHOTS ? 2 : 1.25,
   });
   const obShot = (name: string) =>
     onboarding.screenshot({ path: join(OUT, `${name}.png`) });
@@ -436,6 +453,14 @@ try {
     .getByText("Signed in as e2e@example.com")
     .waitFor({ timeout: 60_000 });
   await obShot("01c-onboarding-harness");
+  // Google's Antigravity is a choice too (its stand-in `agy` is signed in
+  // on PATH; pinned, it isn't installed: the sign-in help shows).
+  await onboarding.getByRole("button", { name: /^Antigravity/u }).click();
+  await onboarding
+    .getByRole("button", { name: "Use Antigravity" })
+    .waitFor({ timeout: 10_000 });
+  await dualShot(onboarding, OUT, "g00-onboarding-google", GOOGLE_SHOTS);
+  await onboarding.getByRole("button", { name: /^Claude Code/u }).click();
   await onboarding.getByRole("button", { name: "Use Claude Code" }).click();
   // No folder step: folders are found later, from the chat.
   await onboarding
@@ -1068,6 +1093,18 @@ try {
     );
   }
 
+  await runGoogleChecks({
+    bin,
+    browser,
+    llmCalls: llm.calls,
+    openUrl,
+    out: OUT,
+    role: ROLE,
+    shotsDir: GOOGLE_SHOTS,
+    step,
+    timeoutMs: STEP_TIMEOUT_MS,
+  });
+
   step("About & updates: no Tauri API in a browser, no crash");
   await page.goto(`${WEB}/settings/updates`);
   await page
@@ -1147,6 +1184,11 @@ try {
     copyFileSync(join(bin, "stub-claude.log"), join(OUT, "stub-claude.log"));
   } catch {
     // The stub never ran.
+  }
+  try {
+    copyFileSync(join(bin, "stub-gemini.log"), join(OUT, "stub-gemini.log"));
+  } catch {
+    // The Gemini stub never ran.
   }
 }
 process.exit(exitCode);

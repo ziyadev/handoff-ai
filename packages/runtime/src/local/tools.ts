@@ -19,11 +19,12 @@ import {
 import { delimiter, dirname, join } from "node:path";
 import { resolveCommand } from "./platform/host-env.ts";
 
-/** Same versions as container/Dockerfile. */
+/** Same versions as container/Dockerfile (Gemini CLI runs on the desktop app only). */
 export const PINNED_CLIS = {
   "@anthropic-ai/claude-code": "2.1.330",
   "@openai/codex": "0.171.0",
   "@github/copilot": "1.0.114",
+  "@google/gemini-cli": "0.74.1",
 } as const;
 
 /** The program each pinned package puts on PATH, and its display name. */
@@ -31,6 +32,7 @@ export const MANAGED_CLIS = {
   claude: { pkg: "@anthropic-ai/claude-code", label: "Claude Code" },
   codex: { pkg: "@openai/codex", label: "Codex" },
   copilot: { pkg: "@github/copilot", label: "GitHub Copilot CLI" },
+  gemini: { pkg: "@google/gemini-cli", label: "Gemini CLI" },
 } as const satisfies Record<
   string,
   { label: string; pkg: keyof typeof PINNED_CLIS }

@@ -6,7 +6,7 @@ import { teamError } from "./teamModel";
 // Orchestrator models (docs/threads-runtime-design.md, "Runtime choice";
 // docs/desktop-local-design.md, "LLM gateway"). On a server deployment the
 // orchestrator LLM is served by OpenRouter; in the desktop app (LLM_GATEWAY_URL)
-// by the local gateway on the user's Claude / ChatGPT subscription.
+// by the local gateway on the user's Claude / ChatGPT / Google subscription.
 // `orchestrators.modelId` holds an id from this catalog: an OpenRouter slug
 // ("anthropic/claude-opus-5.5") or a subscription model id
 // ("anthropic/claude-sonnet-5-6", "openai-codex/gpt-6.2-sol", pi-ai ids).
@@ -52,6 +52,31 @@ const SUBSCRIPTION_MODELS: readonly OrchestratorModel[] = [
     id: "openai-codex/gpt-6.3-astra",
     label: "GPT 6.3 Astra",
     provider: "ChatGPT subscription",
+    via: "subscription",
+  },
+  // Served by the Google CLIs on the computer (runtime google-cli-provider.ts).
+  {
+    id: "google-antigravity/gemini-4-neon",
+    label: "Gemini Neon",
+    provider: "Google AI subscription",
+    via: "subscription",
+  },
+  {
+    id: "google-antigravity/gemini-4-hydrogen",
+    label: "Gemini Hydrogen",
+    provider: "Google AI subscription",
+    via: "subscription",
+  },
+  {
+    id: "google-gemini-cli/gemini-3.1-pro-preview",
+    label: "Gemini 3.1 Pro",
+    provider: "Gemini CLI",
+    via: "subscription",
+  },
+  {
+    id: "google-gemini-cli/gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    provider: "Gemini CLI",
     via: "subscription",
   },
 ];
@@ -127,6 +152,8 @@ const GATEWAY_PREFIXES = [
   "openai-codex/",
   "openai/",
   "github-copilot/",
+  "google-antigravity/",
+  "google-gemini-cli/",
 ];
 
 export const isCatalogModel = (modelId: string) => CATALOG_IDS.has(modelId);

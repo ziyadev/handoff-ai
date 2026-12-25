@@ -187,6 +187,11 @@ export class HostContainer {
         `${label} isn't installed on this computer (no \`${program}\` on PATH). ${failure ?? `Install it (npm install -g ${pkg}) and try again.`}`
       );
     }
+    if (program === "agy") {
+      throw new Error(
+        "Google Antigravity CLI isn't installed on this computer (no `agy` on PATH). Install it from antigravity.google/download, run `agy login`, and try again."
+      );
+    }
     const gitHint =
       process.platform === "win32" && GIT_TOOL.test(program)
         ? " Handoff needs Git for Windows (git-scm.com), which brings it."

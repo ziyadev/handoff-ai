@@ -14,6 +14,16 @@
  *   events (`thread.started`, `item.started` / `item.completed` with
  *   `agent_message`, `reasoning`, `command_execution`, `file_change`,
  *   `mcp_tool_call`, `web_search` items, `turn.completed` / `turn.failed`).
+ * - Google Antigravity CLI (`agy`, desktop app only; the CLI for Google AI
+ *   Pro / Ultra subscriptions): `agy --input-format stream-json
+ *   --output-format stream-json`, the prompt as one `user` event on stdin,
+ *   `--conversation <id>` for follow-ups; NDJSON events `init`,
+ *   `step_update` (`agent_response` text deltas, `tool` steps) and `result`
+ *   (antigravity.google/docs/cli/headless).
+ * - Gemini CLI 0.74.1 (`gemini`, desktop app only; Code Assist and API-key
+ *   logins): prompt on stdin, `--output-format stream-json`, `--resume
+ *   <session_id>`; JSONL events `init`, `message` (deltas), `tool_use`,
+ *   `tool_result`, `error`, `result` (docs/cli/headless.md).
  */
 import { withCleanEnv } from "./claude.ts";
 import { AGENT_HOME } from "./repo-prep-spec.ts";
@@ -22,6 +32,7 @@ import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
 import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
 import type { RunHarnessId } from "./types.ts";
+import { isTokenHarnessId } from "./types.ts";
 
 /** Appended to Claude's system prompt on every turn. */
 export const RUN_SYSTEM_PROMPT =
@@ -54,7 +65,10 @@ export interface TurnInput {
    * allowlisted environment anyway, and Windows has no `env`.
    */
   cleanEnv?: boolean;
-  /** CLI conversation to resume (Claude/Cursor session id, Copilot uuid, Codex thread id). */
+  /**
+   * CLI conversation to resume (Claude/Cursor/Gemini session id, Copilot
+   * uuid, Codex thread id, Antigravity conversation id).
+   */
   cliSessionId?: string;
   /** Extra credential environment (Codex `CODEX_HOME`, MCP header vars). */
   credentialEnv?: Record<string, string>;
@@ -162,6 +176,80 @@ const codexArgs = (input: TurnInput, prompt: string): TurnCommand => {
   };
 };
 
+/** Plan mode: read only; edits and commands are soft-denied, never asked. */
+const ANTIGRAVITY_PLAN_ARGS = ["--mode", "plan"];
+
+/** One `user` event for `agy --input-format stream-json` (then stdin closes). */
+export const antigravityUserEvent = (prompt: string): string =>
+  `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
+
+/**
+ * Antigravity CLI: one headless turn. Its rules (`~/.gemini/GEMINI.md`, the
+ * system prompt) are written into the run's home with the turn's other
+ * files (`googleContextFiles`), so a resumed conversation keeps them.
+ */
+const antigravityArgs = (input: TurnInput, prompt: string): TurnCommand => {
+  const { cliSessionId, model } = input;
+  const plan = input.permissionMode === "plan";
+  return {
+    cmd: [
+      "agy",
+      // An embedded server: nothing outlives the turn.
+      "--no-server",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      ...(plan ? ANTIGRAVITY_PLAN_ARGS : ["--dangerously-skip-permissions"]),
+      ...(model ? ["--model", model] : []),
+      ...(cliSessionId ? ["--conversation", cliSessionId] : []),
+      ...(input.extraArgs ?? []),
+    ],
+    env: { AGY_CLI_OSC94: "off", AGY_CLI_GRAPHICS: "off" },
+    stdin: antigravityUserEvent(prompt),
+  };
+};
+
+/** Gemini CLI: prompt on stdin, headless because stdin isn't a terminal. */
+const geminiArgs = (input: TurnInput, prompt: string): TurnCommand => {
+  const { cliSessionId, model } = input;
+  const plan = input.permissionMode === "plan";
+  return {
+    cmd: [
+      "gemini",
+      "--output-format",
+      "stream-json",
+      "--approval-mode",
+      plan ? "plan" : "yolo",
+      ...(model ? ["--model", model] : []),
+      ...(cliSessionId ? ["--resume", cliSessionId] : []),
+      ...(input.extraArgs ?? []),
+    ],
+    // The work tree is the agent's own clone or the person's folder. Which
+    // login it uses comes with the credential (`GOOGLE_GENAI_USE_GCA`, ...).
+    env: { GEMINI_CLI_TRUST_WORKSPACE: "true" },
+    stdin: prompt,
+  };
+};
+
+/**
+ * `~/.gemini/GEMINI.md` for the Google CLIs: Handoff's system prompt as
+ * their global rules (both read it; Claude and Codex get it as a flag).
+ */
+export const googleContextFiles = (input: {
+  harnessId: RunHarnessId;
+  plan: boolean;
+  scratch: boolean;
+}): { content: string; path: string }[] =>
+  input.harnessId === "antigravity" || input.harnessId === "gemini-cli"
+    ? [
+        {
+          path: ".gemini/GEMINI.md",
+          content: `# Handoff\n\n${systemPromptFor(input)}\n`,
+        },
+      ]
+    : [];
+
 const harnessArgs = (input: TurnInput): TurnCommand => {
   const { cliSessionId, model } = input;
   const plan = input.permissionMode === "plan";
@@ -191,6 +279,12 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
   if (input.harnessId === "codex") {
     return codexArgs(input, prompt);
   }
+  if (input.harnessId === "antigravity") {
+    return antigravityArgs(input, prompt);
+  }
+  if (input.harnessId === "gemini-cli") {
+    return geminiArgs(input, prompt);
+  }
   if (input.harnessId === "github-copilot") {
     return {
       cmd: [
@@ -214,8 +308,9 @@ const harnessArgs = (input: TurnInput): TurnCommand => {
 
 /** The exec for one turn: the token under its CLI's variable, nothing else. */
 export const turnCommand = (input: TurnInput): TurnCommand => {
-  const tokenVar =
-    input.harnessId === "codex" ? undefined : TOKEN_ENV[input.harnessId];
+  const tokenVar = isTokenHarnessId(input.harnessId)
+    ? TOKEN_ENV[input.harnessId]
+    : undefined;
   const spec = harnessArgs(input);
   return {
     cmd: input.cleanEnv === false ? spec.cmd : withCleanEnv(spec.cmd, tokenVar),
@@ -241,6 +336,13 @@ export interface TurnSummary {
   sawResult: boolean;
   /** Claude: what its structured output said about a failure (run-failure.ts). */
   signals?: FailureSignals;
+  /** Tokens the turn used, where the CLI reports them (Google CLIs). */
+  usage?: TurnUsage;
+}
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
 }
 
 export interface TurnParser {
@@ -273,7 +375,12 @@ export const describeToolInput = (tool: string, input: unknown): string => {
   if (!isRecord(input)) {
     return typeof input === "string" ? input : "";
   }
-  const path = asString(input.file_path) ?? asString(input.path);
+  const path =
+    asString(input.file_path) ??
+    asString(input.path) ??
+    asString(input.absolute_path) ??
+    asString(input.AbsolutePath) ??
+    asString(input.TargetFile);
   if (tool === "Read" && path) {
     const offset = typeof input.offset === "number" ? input.offset : undefined;
     const limit = typeof input.limit === "number" ? input.limit : undefined;
@@ -284,6 +391,7 @@ export const describeToolInput = (tool: string, input: unknown): string => {
   }
   const direct =
     asString(input.command) ??
+    asString(input.CommandLine) ??
     path ??
     asString(input.pattern) ??
     asString(input.url) ??
@@ -344,6 +452,7 @@ interface JsonParserState {
   result?: string;
   sawResult: boolean;
   signals: FailureSignals;
+  usage?: TurnUsage;
 }
 
 type LineHandler = (
@@ -759,8 +868,239 @@ const codexParser = (): LineHandler => {
   };
 };
 
+/** Token counts of a Google CLI usage object (`input_tokens`, `output_tokens`). */
+const usageOf = (value: unknown): TurnUsage | undefined => {
+  if (!isRecord(value)) {
+    return;
+  }
+  const input = value.input_tokens;
+  const output = value.output_tokens;
+  return typeof input === "number" && typeof output === "number"
+    ? { inputTokens: input, outputTokens: output }
+    : undefined;
+};
+
+/** An error that is a string or `{ message }`. */
+const errorText = (value: unknown): string | undefined =>
+  asString(value) ?? (isRecord(value) ? asString(value.message) : undefined);
+
+const agentMessage = (
+  text: string,
+  state: JsonParserState,
+  nextId: () => string
+): SessionItem[] => {
+  if (!text.trim()) {
+    return [];
+  }
+  state.lastMessage = text.trim();
+  return [
+    {
+      type: "message",
+      id: nextId(),
+      authorId: AGENT_AUTHOR,
+      text: text.trim(),
+    },
+  ];
+};
+
+const ANTIGRAVITY_OK = "SUCCESS";
+
+/** Antigravity `result`: final response, status, cumulative usage. */
+const antigravityResult = (result: Json, state: JsonParserState): void => {
+  state.sawResult = true;
+  state.result = asString(result.response) ?? state.result;
+  state.usage = usageOf(result.usage) ?? state.usage;
+  const status = asString(result.status) ?? ANTIGRAVITY_OK;
+  if (status !== ANTIGRAVITY_OK) {
+    state.error =
+      errorText(result.error) ?? `The Antigravity turn ended ${status}.`;
+  }
+};
+
+/** `[tool-call?, tool-result]` of a finished Antigravity tool step. */
+const antigravityToolDone = (
+  step: Json,
+  called: boolean,
+  nextId: () => string
+): SessionItem[] => {
+  const info = isRecord(step.tool_info) ? step.tool_info : {};
+  const tool = asString(info.name) ?? asString(step.tool_name) ?? "tool";
+  const error = errorText(info.error);
+  const output = asString(info.output) ?? "";
+  return [
+    ...(called
+      ? []
+      : [
+          {
+            type: "tool-call" as const,
+            id: nextId(),
+            tool,
+            command: describeToolInput(tool, info.parameters),
+          },
+        ]),
+    {
+      type: "tool-result",
+      id: nextId(),
+      output: error ?? output,
+      ...(error ? { exitCode: 1 } : {}),
+    },
+  ];
+};
+
+/**
+ * Antigravity CLI `stream-json` events. An `agent_response` step streams
+ * `text_delta`s (`ACTIVE`) and ends `DONE`: one message per step. A `tool`
+ * step shows its call while `ACTIVE` and its output when `DONE`.
+ */
+const antigravityConversation = (event: Json): string | undefined => {
+  const step = isRecord(event.step_update) ? event.step_update : {};
+  const result = isRecord(event.result) ? event.result : {};
+  return (
+    asString(event.conversation_id) ??
+    asString(result.conversation_id) ??
+    asString(step.conversation_id)
+  );
+};
+
+const antigravityToolCall = (step: Json, nextId: () => string): SessionItem => {
+  const info = isRecord(step.tool_info) ? step.tool_info : {};
+  const tool = asString(step.tool_name) ?? asString(info.name) ?? "tool";
+  return {
+    type: "tool-call",
+    id: nextId(),
+    tool,
+    command: describeToolInput(tool, info.parameters),
+  };
+};
+
+const antigravityParser = (): LineHandler => {
+  const texts = new Map<number, string>();
+  const called = new Set<number>();
+
+  const onStep: LineHandler = (step, state, nextId) => {
+    const index = typeof step.step_index === "number" ? step.step_index : -1;
+    const done = step.state === "DONE";
+    if (step.step_type === "agent_response") {
+      const text = `${texts.get(index) ?? ""}${asString(step.text_delta) ?? ""}`;
+      if (!done) {
+        texts.set(index, text);
+        return [];
+      }
+      texts.delete(index);
+      return agentMessage(text, state, nextId);
+    }
+    if (step.step_type !== "tool") {
+      return [];
+    }
+    if (done) {
+      return antigravityToolDone(step, called.delete(index), nextId);
+    }
+    if (called.has(index)) {
+      return [];
+    }
+    called.add(index);
+    return [antigravityToolCall(step, nextId)];
+  };
+
+  return (event, state, nextId) => {
+    state.cliSessionId = antigravityConversation(event) ?? state.cliSessionId;
+    if (event.event === "result" && isRecord(event.result)) {
+      antigravityResult(event.result, state);
+      return [];
+    }
+    if (event.event === "error") {
+      state.lastError = errorText(event.error) ?? asString(event.message);
+      return [];
+    }
+    if (event.event === "step_update" && isRecord(event.step_update)) {
+      return onStep(event.step_update, state, nextId);
+    }
+    return [];
+  };
+};
+
+/** Gemini CLI `result`: status, error, token stats. */
+const geminiResult = (event: Json, state: JsonParserState): void => {
+  state.sawResult = true;
+  state.result = state.lastMessage || state.result;
+  state.usage = usageOf(event.stats) ?? state.usage;
+  if (event.status === "error") {
+    state.error =
+      errorText(event.error) ?? state.lastError ?? "The Gemini turn failed.";
+  }
+};
+
+/**
+ * Gemini CLI `stream-json` events. Assistant `message` events stream as
+ * deltas: they are joined into one message, sent when anything else
+ * happens (a tool call, the result) or stdout ends.
+ */
+/** Gemini CLI events after any held-back text: tools, errors, result. */
+const geminiEvent: LineHandler = (event, state, nextId) => {
+  if (event.type === "init") {
+    state.cliSessionId = asString(event.session_id) ?? state.cliSessionId;
+    return [];
+  }
+  if (event.type === "tool_use") {
+    const tool = asString(event.tool_name) ?? "tool";
+    return [
+      {
+        type: "tool-call",
+        id: nextId(),
+        tool,
+        command: describeToolInput(tool, event.parameters),
+      },
+    ];
+  }
+  if (event.type === "tool_result") {
+    const error = errorText(event.error);
+    const failed = Boolean(error) || event.status === "error";
+    return [
+      {
+        type: "tool-result",
+        id: nextId(),
+        output: error ?? asString(event.output) ?? "",
+        ...(failed ? { exitCode: 1 } : {}),
+      },
+    ];
+  }
+  if (event.type === "error" && event.severity !== "warning") {
+    state.lastError = asString(event.message) ?? state.lastError;
+  }
+  if (event.type === "result") {
+    geminiResult(event, state);
+  }
+  return [];
+};
+
+const geminiParser = (): LineHandler & { flush: LineFlush } => {
+  let pending = "";
+  const flush: LineFlush = (state, nextId) => {
+    const text = pending;
+    pending = "";
+    return agentMessage(text, state, nextId);
+  };
+  const handler: LineHandler = (event, state, nextId) => {
+    if (event.type !== "message") {
+      return [...flush(state, nextId), ...geminiEvent(event, state, nextId)];
+    }
+    if (event.role === "assistant") {
+      const content = asString(event.content) ?? "";
+      pending = event.delta === true ? `${pending}${content}` : content;
+    }
+    return [];
+  };
+  return Object.assign(handler, { flush });
+};
+
+/** Items a parser held back (Gemini's streamed text), at the end of stdout. */
+type LineFlush = (
+  state: JsonParserState,
+  nextId: () => string
+) => SessionItem[];
+
 const jsonLinesParser = (
-  handler: LineHandler,
+  handler: LineHandler & { flush?: LineFlush },
   nextId: () => string
 ): TurnParser => {
   const state: JsonParserState = {
@@ -779,7 +1119,10 @@ const jsonLinesParser = (
   };
   return {
     feed: (chunk) => lines.push(chunk).flatMap(handle),
-    finish: () => handle(lines.rest()),
+    finish: () => [
+      ...handle(lines.rest()),
+      ...(handler.flush?.(state, nextId) ?? []),
+    ],
     summary: () => {
       const error =
         state.error ?? (state.sawResult ? undefined : state.lastError);
@@ -792,6 +1135,7 @@ const jsonLinesParser = (
         ...(Object.keys(state.signals).length > 0
           ? { signals: { ...state.signals } }
           : {}),
+        ...(state.usage ? { usage: { ...state.usage } } : {}),
       };
     },
   };
@@ -846,6 +1190,12 @@ export const createTurnParser = (
   }
   if (harnessId === "codex") {
     return jsonLinesParser(codexParser(), nextId);
+  }
+  if (harnessId === "antigravity") {
+    return jsonLinesParser(antigravityParser(), nextId);
+  }
+  if (harnessId === "gemini-cli") {
+    return jsonLinesParser(geminiParser(), nextId);
   }
   return plainTextParser(nextId);
 };

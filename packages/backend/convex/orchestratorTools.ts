@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { requireTool } from "./handoffTools/index";
+import { LIVE_HARNESS_IDS } from "./harnessProtocol";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
 import type {
   DelegateGate,
@@ -122,7 +123,7 @@ export const orchestratorToolSchemas = {
   update_role: z.object({
     role: z.string().min(1).describe("Role slug from your context."),
     harness: z
-      .enum(["claude-code", "github-copilot", "cursor"])
+      .enum(LIVE_HARNESS_IDS)
       .optional()
       .describe("New harness for the role's next runs in this thread."),
     model: z

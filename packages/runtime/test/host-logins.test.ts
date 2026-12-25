@@ -13,9 +13,11 @@ import {
   CLAUDE_REFRESH_BELOW_MS,
   codexGatewayCredential,
   createHostLogins,
+  detectAntigravity,
   detectClaude,
   detectCodex,
   detectCopilot,
+  detectGemini,
   parseCodexAuth,
   saveCodexTokens,
 } from "../src/local/host-logins.ts";
@@ -374,5 +376,91 @@ describe("Codex login for the orchestrator", () => {
       account_id: "acc",
     });
     expect(codexGatewayCredential(join(home, "missing"))).toBeUndefined();
+  });
+});
+
+describe("Google logins", () => {
+  const OAUTH = {
+    access_token: "ya29.access-AbCdEfGhIjKlMnOp",
+    refresh_token: "1//refresh-AbCdEfGhIjKlMnOp",
+    expiry_date: Date.now() + HOUR_MS,
+    token_type: "Bearer",
+  };
+
+  test("Gemini CLI: its OAuth file goes to the run, with the account", async () => {
+    const home = tempHome();
+    writeJson(join(home, ".gemini", "oauth_creds.json"), OAUTH);
+    writeJson(join(home, ".gemini", "google_accounts.json"), {
+      active: "dev@example.com",
+    });
+    expect(detectGemini({ home, env: {} })?.account?.email).toBe(
+      "dev@example.com"
+    );
+    const logins = createHostLogins({ home, env: {}, run: noCommands });
+    expect(await logins.status("gemini-cli")).toEqual({
+      connected: true,
+      account: { email: "dev@example.com" },
+    });
+    const credential = await logins.runCredential("gemini-cli");
+    expect(credential.env).toEqual({ GOOGLE_GENAI_USE_GCA: "true" });
+    expect(credential.files).toEqual([
+      { path: ".gemini/oauth_creds.json", content: JSON.stringify(OAUTH) },
+    ]);
+  });
+
+  test("Gemini CLI: an API key it was set up for, else not signed in", async () => {
+    const home = tempHome();
+    writeJson(join(home, ".gemini", "settings.json"), {
+      security: { auth: { selectedType: "gemini-api-key" } },
+    });
+    writeJson(join(home, ".gemini", "oauth_creds.json"), OAUTH);
+    const credential = await createHostLogins({
+      home,
+      env: { GEMINI_API_KEY: "AIza-key" },
+      run: noCommands,
+    }).runCredential("gemini-cli");
+    expect(credential).toEqual({
+      token: "",
+      env: { GEMINI_API_KEY: "AIza-key" },
+      files: [],
+    });
+    const empty = createHostLogins({
+      home: tempHome(),
+      env: {},
+      run: noCommands,
+    });
+    expect(await empty.status("gemini-cli")).toEqual({ connected: false });
+    await expect(empty.runCredential("gemini-cli")).rejects.toThrow(
+      "Gemini CLI"
+    );
+  });
+
+  test("Antigravity: `agy login --status`, the keyring reachable from the run", async () => {
+    const home = tempHome();
+    const calls: string[][] = [];
+    const run: RunHostCommand = (program, args) => {
+      calls.push([program, ...args]);
+      return Promise.resolve({ code: 0, stdout: "Signed in" });
+    };
+    expect(await detectAntigravity({ home, env: {}, run })).toEqual({});
+    expect(calls).toEqual([["agy", "login", "--status"]]);
+    const logins = createHostLogins({
+      home,
+      env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus", PATH: "/bin" },
+      run,
+    });
+    expect((await logins.status("antigravity")).connected).toBe(true);
+    expect(await logins.runCredential("antigravity")).toEqual({
+      token: "",
+      env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus" },
+    });
+    const signedOut = createHostLogins({
+      home,
+      env: {},
+      run: () =>
+        Promise.resolve({ code: 1, stdout: "authentication required" }),
+    });
+    expect(await signedOut.status("antigravity")).toEqual({ connected: false });
+    expect(await signedOut.googleCli.signedIn("antigravity")).toBe(false);
   });
 });

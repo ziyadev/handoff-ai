@@ -41,6 +41,7 @@ import {
 import type { HarnessId, HostLogins, LoginMode, Owner } from "./types.ts";
 import {
   errorMessage,
+  isHostOnlyHarnessId,
   isRunHarnessId,
   isTokenHarnessId,
   isWorkspaceOwner,
@@ -69,7 +70,7 @@ const parked = (harnessId: HarnessId): Response =>
 
 /** What the desktop app says when asked to connect a harness itself. */
 const HOST_LOGIN_ONLY =
-  "Handoff uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login` or `gh auth login`), then refresh.";
+  "Handoff uses the logins on this computer. Sign in once in a terminal (`claude`, `codex login`, `gh auth login` or `agy login`), then refresh.";
 
 const hostLoginOnly = (): Response =>
   errorResponse(400, "bad_request", HOST_LOGIN_ONLY);
@@ -145,7 +146,7 @@ const startLogin = async (request: Request, env: Env): Promise<Response> => {
     return hostLoginOnly();
   }
   if (harnessId !== "claude-code") {
-    return harnessId === "codex"
+    return isHostOnlyHarnessId(harnessId)
       ? parked(harnessId)
       : badRequest(`${harnessId} connects with a token, not a login.`);
   }
@@ -415,9 +416,9 @@ const remoteControlRun = async (
   return notFound();
 };
 
-/** Codex runs only on the computer's own Codex login (`HOST_LOGINS`). */
+/** Codex and the Google CLIs run only on the computer's own logins (`HOST_LOGINS`). */
 const canRun = (env: Env, harnessId: string): boolean =>
-  harnessId !== "codex" || hostLoginsOf(env) !== undefined;
+  !isHostOnlyHarnessId(harnessId) || hostLoginsOf(env) !== undefined;
 
 /** POST /run/start: a new session's first turn (202). */
 const runStartRoute = async (json: unknown, env: Env): Promise<Response> => {
@@ -426,7 +427,9 @@ const runStartRoute = async (json: unknown, env: Env): Promise<Response> => {
     return badRequest(body.message);
   }
   if (!canRun(env, body.value.harnessId)) {
-    return badRequest("Codex runs only on the desktop app for now.");
+    return badRequest(
+      `${body.value.harnessId} runs only on the desktop app for now.`
+    );
   }
   const runner = env.RUNNER.getByName(sessionRunnerName(body.value.sessionId));
   return respond(await runner.runStart(body.value), 202);

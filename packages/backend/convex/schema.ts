@@ -516,7 +516,9 @@ export default defineSchema({
       v.union(
         v.literal("claude-code"),
         v.literal("codex"),
-        v.literal("github-copilot")
+        v.literal("github-copilot"),
+        v.literal("antigravity"),
+        v.literal("gemini-cli")
       )
     ),
   }).index("by_userId", ["userId"]),

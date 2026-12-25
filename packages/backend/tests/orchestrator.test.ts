@@ -84,6 +84,12 @@ describe("toModelSlug (desktop gateway)", () => {
     expect(toModelSlug("openai-codex/gpt-6.2-sol", true)).toBe(
       "openai-codex/gpt-6.2-sol"
     );
+    expect(toModelSlug("google-antigravity/gemini-4-neon", true)).toBe(
+      "google-antigravity/gemini-4-neon"
+    );
+    expect(toModelSlug("google-gemini-cli/gemini-3.8-flash", true)).toBe(
+      "google-gemini-cli/gemini-3.8-flash"
+    );
     expect(toModelSlug(DEFAULT_ORCHESTRATOR_MODEL, true)).toBe(
       GATEWAY_DEFAULT_MODEL
     );

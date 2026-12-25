@@ -24,7 +24,7 @@ import { orchestratorModelsQuery } from "#/lib/threads.ts";
 
 // Which model Handoff (the lead orchestrator) thinks with in this chat, in
 // the composer's docked footer strip (sized like the permission-mode picker). The
-// desktop app lists the Claude / ChatGPT subscription models signed in on
+// desktop app lists the Claude / ChatGPT / Google subscription models signed in on
 // this computer; "Handoff's default" follows the lead's own setting.
 
 /** The brand mark of a model id ("openai-codex/gpt-6.2-sol" -> openai). */
@@ -35,6 +35,9 @@ const brandOf = (modelId: string): string => {
   }
   if (vendor === "z-ai") {
     return "zai";
+  }
+  if (vendor.startsWith("google")) {
+    return "google";
   }
   return vendor;
 };

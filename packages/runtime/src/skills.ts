@@ -7,9 +7,10 @@
  * for user-level skills, inside the agent's home (never the work tree):
  *
  * - Claude Code: `~/.claude/skills/<name>/SKILL.md`
- * - Codex, GitHub Copilot CLI, Cursor: `~/.agents/skills/<name>/SKILL.md`
- *   (their global skills folder, as the `skills` CLI from skills.sh installs
- *   them).
+ * - Codex, GitHub Copilot CLI, Cursor, Antigravity CLI, Gemini CLI:
+ *   `~/.agents/skills/<name>/SKILL.md` (their global skills folder, as the
+ *   `skills` CLI from skills.sh installs them; Antigravity and Gemini CLI
+ *   read it next to their own `~/.gemini/...` skills folders).
  *
  * A manifest (`.handoff-skills.json`) next to them lists what Handoff wrote,
  * so a skill removed from the role is removed from the home too, and skills

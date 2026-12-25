@@ -21,8 +21,8 @@ import { errorMessage } from "#/lib/repositories.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Settings > AI subscription (desktop app): sign the local runtime's LLM
-// gateway in to a Claude / ChatGPT / Copilot subscription (browser OAuth) or
-// save an API key. The browser can't reach the runtime, so every call goes
+// gateway in to a Claude / ChatGPT / Copilot subscription (browser OAuth),
+// show the Google CLI logins it uses, or save an API key. The browser can't reach the runtime, so every call goes
 // through Convex actions (api.llmGateway.*), which call it with the service
 // secret.
 
@@ -43,6 +43,23 @@ const SUBSCRIPTIONS: readonly { id: ProviderId; hint: string }[] = [
   { id: "anthropic", hint: "Claude Pro or Max." },
   { id: "openai-codex", hint: "ChatGPT Plus or Pro (Codex models)." },
   { id: "github-copilot", hint: "Any GitHub Copilot plan." },
+];
+
+/**
+ * Google: its CLIs' own logins on this computer (the gateway runs them).
+ * Nothing to sign in here: a terminal command does it.
+ */
+const CLI_LOGINS: readonly { command: string; hint: string; id: string }[] = [
+  {
+    id: "google-antigravity",
+    hint: "Google AI Pro or Ultra (Gemini Neon, Hydrogen), through the Antigravity CLI.",
+    command: "agy login",
+  },
+  {
+    id: "google-gemini-cli",
+    hint: "Gemini Code Assist or a Gemini API key, through Gemini CLI.",
+    command: "gemini",
+  },
 ];
 
 const API_KEYS: readonly {
@@ -255,6 +272,32 @@ const SubscriptionRow = ({
   );
 };
 
+const CliLoginRow = ({
+  command,
+  hint,
+  provider,
+}: {
+  command: string;
+  hint: string;
+  provider: Provider;
+}) => (
+  <SettingsRow description={hint} title={provider.label}>
+    {provider.signedIn ? (
+      <Badge variant="green">
+        <Icon icon={CheckmarkCircle02Icon} />
+        Signed in
+      </Badge>
+    ) : (
+      <>
+        <Badge variant="secondary">Not signed in</Badge>
+        <code className="bg-sunken rounded-md border px-1.5 py-0.5 font-mono text-xs">
+          {command}
+        </code>
+      </>
+    )}
+  </SettingsRow>
+);
+
 const ApiKeyRow = ({
   label,
   placeholder,
@@ -424,6 +467,22 @@ export const AiSubscriptionSettings = () => {
               ) : null}
             </div>
           );
+        })}
+      </SettingsSection>
+      <SettingsSection
+        description="Your Google plan runs through Google's own CLI on this computer. Sign in once in a terminal, then press Refresh below."
+        title="Google"
+      >
+        {CLI_LOGINS.map(({ command, hint, id }) => {
+          const provider = status.providers.find((entry) => entry.id === id);
+          return provider ? (
+            <CliLoginRow
+              command={command}
+              hint={hint}
+              key={id}
+              provider={provider}
+            />
+          ) : null;
         })}
       </SettingsSection>
       <SettingsSection

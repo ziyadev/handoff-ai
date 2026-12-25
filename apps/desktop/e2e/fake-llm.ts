@@ -37,6 +37,8 @@
  * It also draws avatars ("Generate" on a role): a request with a `mark`
  * JSON schema gets AVATAR_MARK back as text; and names chats: a request
  * with the chat-title system prompt (chatTitles.ts) gets CHAT_TITLE.
+ * A request for a Google CLI model goes to the runtime's own gateway
+ * (`googleGateway`), which answers it with the stub `gemini` CLI.
  * No real model is involved.
  */
 import { LIGHTHOUSE } from "../../../packages/backend/tests/fixtures/marks.ts";
@@ -70,6 +72,12 @@ export interface FakeLlmOptions {
   directFolder: { name: string; path: string };
   /** The path the "add the folder" thread names. */
   folderPath: string;
+  /**
+   * The runtime's own gateway: requests for a Google CLI model
+   * (`google-gemini-cli/...`) go there, so the orchestrator really thinks
+   * with the (stub) `gemini` CLI through google-cli-provider.ts.
+   */
+  googleGateway?: { secret: () => string; url: string };
   port: number;
   /** The role slug the orchestrator delegates to. */
   role: string;
@@ -92,6 +100,10 @@ const TITLE_PROMPT_START = "You name chat conversations.";
 /** The title the fast model gives every chat. */
 export const CHAT_TITLE = "Saying hello to Handoff";
 export const CHAT_HI_REPLY = "Hi! I'm Handoff. What are we working on today?";
+/** What the stub `gemini` answers a chat with (stub-gemini.mjs). */
+export const GEMINI_CHAT_REPLY = "Hi! Gemini here, thinking for Handoff today.";
+/** The title the stub `gemini` gives a chat (stub-gemini.mjs). */
+export const GEMINI_CHAT_TITLE = "Hello from Gemini";
 export const CHAT_TASK_ASK = "add a HELLO.md to the folder called";
 export const CHAT_TASK_MARK = "Chat task:";
 export const CHAT_TASK_TITLE = "Add HELLO.md to the chat folder";
@@ -437,9 +449,36 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   return toolCall("wait", { on: "person", reason: "your review" });
 };
 
+const GOOGLE_MODEL = /^google-/u;
+
+/** A Google CLI model's request, answered by the runtime's gateway. */
+const viaRuntime = async (
+  gateway: NonNullable<FakeLlmOptions["googleGateway"]>,
+  request: ChatRequest,
+  signal: AbortSignal
+): Promise<Response> => {
+  const response = await fetch(`${gateway.url}/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${gateway.secret()}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(request),
+    signal,
+  });
+  return new Response(response.body, {
+    status: response.status,
+    headers: response.headers,
+  });
+};
+
 export const startFakeLlm = (options: FakeLlmOptions) => {
   const calls: string[] = [];
   const server = serveChatCompletions(options.port, (request, signal) => {
+    if (options.googleGateway && GOOGLE_MODEL.test(request.model)) {
+      calls.push(`google:${request.model}`);
+      return viaRuntime(options.googleGateway, request, signal);
+    }
     if (request.response_format?.json_schema?.name === "mark") {
       calls.push("draw_mark");
       return Response.json({

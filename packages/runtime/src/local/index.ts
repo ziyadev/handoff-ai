@@ -25,7 +25,7 @@ export interface RuntimeOptions {
   /** Where host logins are looked up (tests); the real home otherwise. */
   hostLoginOptions?: Pick<HostLoginOptions, "env" | "githubAccount" | "home">;
   /**
-   * Run harnesses on the Claude Code / Codex / GitHub Copilot logins
+   * Run harnesses on the Claude Code / Codex / GitHub Copilot / Google logins
    * already on this computer (`HOST_LOGINS`, host-logins.ts) instead of
    * connections stored in the vault. Default true.
    */
@@ -171,6 +171,7 @@ export const startRuntime = async (
               read: hostLoginProvider.gatewayCredential,
               save: hostLoginProvider.saveGatewayCredential,
             },
+            googleCli: hostLoginProvider.googleCli,
           }
         : {}),
     });

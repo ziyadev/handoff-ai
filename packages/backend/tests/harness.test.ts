@@ -114,7 +114,7 @@ describe("POST /harness/callback", () => {
     const bad = [
       "not json",
       { ...validBody, status: "done" },
-      { ...validBody, harnessId: "gemini-cli" },
+      { ...validBody, harnessId: "not-a-harness" },
       { ...validBody, userId: undefined },
       { ...validBody, expiresAt: "soon" },
       { ...validBody, verificationUrl: "javascript:alert(1)" },
@@ -426,6 +426,17 @@ describe("Codex runs on the desktop app only", () => {
     withDesktop("1", () => {
       expect(isRunnableHarnessId("codex")).toBe(true);
       expect(isUsableConnection(codexRow)).toBe(true);
+    });
+  });
+
+  test("Google harnesses run only on the desktop app", () => {
+    withDesktop(undefined, () => {
+      expect(isRunnableHarnessId("antigravity")).toBe(false);
+      expect(isRunnableHarnessId("gemini-cli")).toBe(false);
+    });
+    withDesktop("1", () => {
+      expect(isRunnableHarnessId("antigravity")).toBe(true);
+      expect(isRunnableHarnessId("gemini-cli")).toBe(true);
     });
   });
 

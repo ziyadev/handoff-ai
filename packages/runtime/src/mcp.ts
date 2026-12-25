@@ -21,6 +21,15 @@
  * - Codex CLI 0.171.0 (desktop app only): `-c mcp_servers.<name>.url=…`,
  *   headers through `env_http_headers` (values in env vars, never on the
  *   command line), `enabled_tools` / `disabled_tools`. No file.
+ * - Antigravity CLI (desktop app only): `~/.gemini/config/mcp_config.json`
+ *   (its global config, in the run's own home) `{"mcpServers":{name:
+ *   {serverUrl,headers,enabledTools,disabledTools}}}`; plan mode allows the
+ *   listed tools with `--settings {"permissions":{"allow":["mcp(name/tool)"]}}`.
+ * - Gemini CLI 0.74.1 (desktop app only): a system settings file
+ *   (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, it overrides every other settings
+ *   file) `{"mcpServers":{name:{httpUrl,headers,trust,includeTools,
+ *   excludeTools}}}`, and `--allowed-mcp-server-names` so a repository's
+ *   own `.gemini/settings.json` servers never load.
  */
 import type { Parsed } from "./repo-prep-spec.ts";
 import { AGENT_HOME, WORKDIR } from "./repo-prep-spec.ts";
@@ -58,6 +67,8 @@ export const CLAUDE_MCP_FILE = `${MCP_DIR}/claude.json`;
 export const COPILOT_MCP_FILE = `${MCP_DIR}/copilot.json`;
 export const CURSOR_MCP_FILE = `${AGENT_HOME}/.cursor/mcp.json`;
 export const CURSOR_CLI_CONFIG = `${AGENT_HOME}/.cursor/cli-config.json`;
+export const ANTIGRAVITY_MCP_FILE = `${AGENT_HOME}/.gemini/config/mcp_config.json`;
+export const GEMINI_SETTINGS_FILE = `${MCP_DIR}/gemini-settings.json`;
 
 const fail = <T>(message: string): Parsed<T> => ({ ok: false, message });
 
@@ -238,8 +249,9 @@ export interface McpTurnSetup {
   /** Cursor only: `Mcp(server:tool)` deny rules for its cli-config. */
   cursorDeny?: string[];
   /**
-   * Codex only: header values the CLI reads from the environment
-   * (`env_http_headers`), so no secret is on its command line.
+   * Codex: header values the CLI reads from the environment
+   * (`env_http_headers`), so no secret is on its command line. Gemini CLI:
+   * where its settings file is.
    */
   env?: Record<string, string>;
   files: McpFile[];
@@ -380,6 +392,82 @@ const codexSetup = (
   return { files: [], args, env };
 };
 
+const antigravitySetup = (
+  servers: readonly McpServer[],
+  plan: boolean
+): McpTurnSetup => {
+  const allowed = plan
+    ? servers.flatMap((server) =>
+        (server.allowedTools ?? []).map((tool) => `mcp(${server.name}/${tool})`)
+      )
+    : [];
+  return {
+    files: [
+      {
+        path: ANTIGRAVITY_MCP_FILE,
+        content: json({
+          mcpServers: Object.fromEntries(
+            servers.map((server) => {
+              const enabled = server.allowedTools ?? (plan ? [] : undefined);
+              return [
+                server.name,
+                {
+                  serverUrl: server.url,
+                  headers: server.headers,
+                  ...(enabled ? { enabledTools: enabled } : {}),
+                  ...(server.deniedTools?.length
+                    ? { disabledTools: server.deniedTools }
+                    : {}),
+                },
+              ];
+            })
+          ),
+        }),
+      },
+    ],
+    args:
+      allowed.length > 0
+        ? ["--settings", JSON.stringify({ permissions: { allow: allowed } })]
+        : [],
+  };
+};
+
+const geminiSetup = (
+  servers: readonly McpServer[],
+  plan: boolean
+): McpTurnSetup => ({
+  files: [
+    {
+      path: GEMINI_SETTINGS_FILE,
+      content: json({
+        mcpServers: Object.fromEntries(
+          servers.map((server) => {
+            const included = server.allowedTools ?? (plan ? [] : undefined);
+            return [
+              server.name,
+              {
+                httpUrl: server.url,
+                headers: server.headers,
+                // Handoff picked these tools for the role: no prompt.
+                trust: true,
+                ...(included ? { includeTools: included } : {}),
+                ...(server.deniedTools?.length
+                  ? { excludeTools: server.deniedTools }
+                  : {}),
+              },
+            ];
+          })
+        ),
+      }),
+    },
+  ],
+  args: [
+    "--allowed-mcp-server-names",
+    servers.map((server) => server.name).join(","),
+  ],
+  env: { GEMINI_CLI_SYSTEM_SETTINGS_PATH: GEMINI_SETTINGS_FILE },
+});
+
 /**
  * Config files and CLI flags for one turn (none without servers). `plan`:
  * the turn runs in plan mode (see `planModeAllowedTools`).
@@ -400,6 +488,12 @@ export const mcpTurnSetup = (
   }
   if (harnessId === "codex") {
     return codexSetup(servers, plan);
+  }
+  if (harnessId === "antigravity") {
+    return antigravitySetup(servers, plan);
+  }
+  if (harnessId === "gemini-cli") {
+    return geminiSetup(servers, plan);
   }
   return cursorSetup(servers);
 };
@@ -470,11 +564,17 @@ export const mcpWriteInput = (setup: McpTurnSetup): string =>
     ...(setup.cursorDeny ? { cursorDeny: setup.cursorDeny } : {}),
   });
 
-/** Deletes every MCP config file a turn may have written. */
+/** Login files a turn may have been given (HostRunCredential `files`). */
+export const LOGIN_FILES = [`${AGENT_HOME}/.gemini/oauth_creds.json`];
+
+/** Deletes every MCP config (and login) file a turn may have written. */
 export const mcpCleanupCommand = (): string[] => [
   "rm",
   "-f",
   CLAUDE_MCP_FILE,
   COPILOT_MCP_FILE,
   CURSOR_MCP_FILE,
+  ANTIGRAVITY_MCP_FILE,
+  GEMINI_SETTINGS_FILE,
+  ...LOGIN_FILES,
 ];
