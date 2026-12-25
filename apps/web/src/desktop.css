@@ -51,10 +51,13 @@
     -webkit-user-drag: none;
   }
 
-  /* No rubber-band bounce or scroll chaining past an edge. */
+  /* No rubber-band bounce past the window's edge. Only the document: on every
+     element (`*`) it also stops scroll chaining, and in Chromium a wheel that
+     starts over any scroll container (a code block, a nested list, even an
+     `overflow: hidden` card or truncated label) then scrolls nothing, so the
+     wheel seems dead until the scrollbar is dragged. */
   html[data-desktop],
-  html[data-desktop] body,
-  html[data-desktop] * {
+  html[data-desktop] body {
     overscroll-behavior: none;
   }
 

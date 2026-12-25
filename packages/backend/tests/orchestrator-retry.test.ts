@@ -48,9 +48,8 @@ const threads = await import("../convex/threads");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const orchestratorContext = await import("../convex/orchestratorContext");
-const { idleLeadOutcome, turnFailureKind, causeOfThrown } = await import(
-  "../convex/orchestratorAgent"
-);
+const { idleLeadOutcome, idleReplyText, turnFailureKind, causeOfThrown } =
+  await import("../convex/orchestratorAgent");
 const { guardRefusals, newTurnState, actedToolsOf, repeatedRefusal } =
   await import("../convex/orchestratorTools");
 
@@ -442,6 +441,18 @@ describe("turn outcomes", () => {
     expect(idleLeadOutcome("Yes, it's fixed.", ["human-message"])).toBe("post");
     expect(idleLeadOutcome("  ", ["human-message"])).toBe("retry");
     expect(idleLeadOutcome("All good.", ["worker-finished"])).toBe("retry");
+  });
+
+  test("an idle reply keeps its Markdown, so it matches the draft that streamed", () => {
+    const reply = "Sure:\n\n- **one**\n- two\n\nDone.";
+    // The streamed draft is the trimmed text (orchestratorLive.shownDraft).
+    expect(idleReplyText(`  ${reply}\n`, true)).toBe(reply);
+    expect(idleReplyText("Fixed.\nIt builds now.", false)).toBe(
+      "Fixed.\nIt builds now."
+    );
+    // Only a reply over the cap is cut down.
+    const long = `${"A sentence that goes on. ".repeat(40)}\n\nEnd.`;
+    expect(idleReplyText(long, false).length).toBeLessThanOrEqual(280);
   });
 
   test("failures are attributed to where they arose", () => {

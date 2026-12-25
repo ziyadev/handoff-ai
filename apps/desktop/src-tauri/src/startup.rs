@@ -24,7 +24,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::{quick, tray, Host, MAIN_WINDOW};
+use crate::{tray, Host, MAIN_WINDOW};
 
 pub const SPLASH_WINDOW: &str = "splash";
 pub const ONBOARDING_WINDOW: &str = "onboarding";
@@ -251,7 +251,7 @@ pub async fn finish_onboarding(app: AppHandle) -> Result<(), String> {
 // ---- main ----------------------------------------------------------------------
 
 /// Points the main window at the web app (built on first use, hidden until
-/// its page loads when `show`), then preloads the quick prompt.
+/// its page loads when `show`); its loaded pages build the quick prompt.
 pub fn open_main(app: &AppHandle, url: &Url, show: bool) {
     match crate::main_window(app) {
         Some(main) => {
@@ -266,7 +266,6 @@ pub fn open_main(app: &AppHandle, url: &Url, show: bool) {
             }
         }
     }
-    quick::preload(app, url);
 }
 
 /// The main window has a saved size and place (not its first launch).
@@ -334,6 +333,11 @@ pub fn build_main_window(
         .on_navigation(keep_in_app)
         .on_new_window(crate::new_window_handler(app.clone()))
         .on_page_load(move |main, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                // Past the desktop sign-in: the quick prompt follows the
+                // main window's session.
+                crate::on_main_page_loaded(main.app_handle(), payload.url());
+            }
             if show && payload.event() == PageLoadEvent::Finished {
                 let app = main.app_handle();
                 if window(app, SPLASH_WINDOW).is_some() || !main.is_visible().unwrap_or(true) {

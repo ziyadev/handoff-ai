@@ -7,12 +7,22 @@
 //! What the user picks runs in the main window: the quick window calls
 //! `quick_prompt_dispatch`, which shows the main window and hands it the
 //! action (`window.__handoffQuickAction`, apps/web/src/lib/quick-prompt.ts).
+//!
+//! It never shows before its page says it is ready (`quick_prompt_ready`,
+//! after the palette painted), and never when that page is not signed in:
+//! then the main window comes up instead. It is built (and reloaded) only once
+//! the main window finished loading a page of the web app, so it loads after
+//! the main window's desktop sign-in set the session cookie, which it shares
+//! (every webview of the app uses the same profile: WebView2's user data
+//! folder on Windows, the default WebKit context on Linux, WKWebView's
+//! default data store on macOS).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -27,8 +37,14 @@ const QUICK_SIZE: (f64, f64) = (760.0, 540.0);
 /// The palette's top edge, as a share of the screen height from its top.
 const QUICK_TOP: f64 = 0.18;
 /// A blur right after showing is the shortcut's own key-up or the tray
-/// stealing focus back; it doesn't close the prompt.
-const BLUR_GRACE: Duration = Duration::from_millis(300);
+/// (Windows' notification area) taking focus back after a double click; it
+/// doesn't close the prompt, which takes the focus back instead.
+const BLUR_GRACE: Duration = Duration::from_millis(600);
+/// How long an open request waits for the page to be ready (first open while
+/// it still loads); after that the main window comes up instead.
+const READY_WAIT: Duration = Duration::from_secs(8);
+/// The page's reset (apps/web/src/components/quick-prompt/quick-prompt.tsx).
+const QUICK_RESET: &str = "window.__handoffQuickShow && window.__handoffQuickShow()";
 
 /// Tried in order: the first one that is free becomes the shortcut.
 const SHORTCUTS: &[&str] = &["Alt+Space", "Ctrl+Alt+Space", "Ctrl+Shift+Space"];
@@ -40,6 +56,32 @@ pub struct Quick {
     shown_at: Mutex<Option<Instant>>,
     /// The quick window is being created (only one at a time).
     creating: AtomicBool,
+    /// The page on /quick painted and said so (`quick_prompt_ready`); reset
+    /// whenever the window starts loading a page.
+    ready: AtomicBool,
+    /// What that page said: signed in, so the palette shows.
+    signed_in: AtomicBool,
+    /// An open request waiting for the page to be ready, and when it came.
+    pending: Mutex<Option<Instant>>,
+}
+
+/// What an open request does, from what the quick window's page said.
+#[derive(Debug, PartialEq, Eq)]
+enum Open {
+    /// Show the palette.
+    Show,
+    /// Not signed in: the main window (its sign-in) comes up instead.
+    Main,
+    /// Still loading: show it once the page says it is ready.
+    Wait,
+}
+
+fn open_decision(ready: bool, signed_in: bool) -> Open {
+    match (ready, signed_in) {
+        (false, _) => Open::Wait,
+        (true, true) => Open::Show,
+        (true, false) => Open::Main,
+    }
 }
 
 /// What the quick prompt asks the main window to do.
@@ -102,20 +144,42 @@ fn quick_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(QUICK_WINDOW)
 }
 
-/// Builds the hidden quick window on the web app (`base` is its origin).
-/// Called once the host is ready, so the first open is instant.
-pub fn preload(app: &AppHandle, base: &Url) {
+/// The main window finished loading a page of the web app (`base` is its
+/// origin): its desktop sign-in is done, and every sign-in or sign-out is a
+/// full page load. Builds the hidden quick window the first time, so the
+/// first open is instant, and reloads it later so it has the same session.
+pub fn on_main_loaded(app: &AppHandle, base: &Url) {
+    match quick_window(app) {
+        Some(window) => {
+            if !window.is_visible().unwrap_or(false) {
+                reload(app, &window, base);
+            }
+        }
+        None => {
+            if let Err(error) = ensure_built(app, base) {
+                eprintln!("quick prompt unavailable: {error}");
+            }
+        }
+    }
+}
+
+fn ensure_built(app: &AppHandle, base: &Url) -> Result<(), String> {
     if quick_window(app).is_some() {
-        return;
+        return Ok(());
     }
     let quick = app.state::<Quick>();
     if quick.creating.swap(true, Ordering::SeqCst) {
-        return;
+        return Ok(());
     }
-    let result = build(app, base);
+    let result = build(app, base).map(|_| ());
     quick.creating.store(false, Ordering::SeqCst);
-    if let Err(error) = result {
-        eprintln!("quick prompt unavailable: {error}");
+    result
+}
+
+fn reload(app: &AppHandle, window: &WebviewWindow, base: &Url) {
+    app.state::<Quick>().ready.store(false, Ordering::SeqCst);
+    if let Ok(url) = base.join(QUICK_PATH) {
+        let _ = window.navigate(url);
     }
 }
 
@@ -143,13 +207,24 @@ fn build(app: &AppHandle, base: &Url) -> Result<WebviewWindow, String> {
             crate::open_in_browser(url);
             false
         })
+        // A page starting to load is not ready, whatever the last one said:
+        // only /quick says it is (`quick_prompt_ready`).
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                let quick = window.app_handle().state::<Quick>();
+                quick.ready.store(false, Ordering::SeqCst);
+                quick.signed_in.store(false, Ordering::SeqCst);
+            }
+        })
         .build()
         .map_err(|error| error.to_string())?;
     let handle = app.clone();
+    let blurred = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Focused(false) = event {
             let shown_at = *handle.state::<Quick>().shown_at.lock().unwrap();
             if shown_at.is_some_and(|at| at.elapsed() < BLUR_GRACE) {
+                let _ = blurred.set_focus();
                 return;
             }
             hide(&handle);
@@ -177,6 +252,9 @@ fn place(app: &AppHandle, window: &WebviewWindow) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
+/// Opens the quick prompt: at once when its page is ready and signed in,
+/// once it is when it still loads, and never when it is not signed in (the
+/// main window comes up instead, so a sign-in page never floats here).
 pub fn show(app: &AppHandle) {
     // The first-run onboarding comes first: the prompt needs the app set up.
     if crate::startup::onboarding_pending(app) {
@@ -186,27 +264,80 @@ pub fn show(app: &AppHandle) {
     let window = match quick_window(app) {
         Some(window) => window,
         None => {
-            // Not built yet: the web app isn't up (still starting, or failed).
+            // Not built yet: the web app isn't up (still starting, or failed),
+            // or the main window hasn't finished loading it.
             let Some(base) = crate::app_url(app) else {
                 crate::focus_main(app);
                 return;
             };
-            match build(app, &base) {
-                Ok(window) => window,
-                Err(error) => {
+            wait_for_ready(app);
+            // Off the event loop: building a webview from an event handler
+            // deadlocks on Windows.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = ensure_built(&app, &base) {
                     eprintln!("quick prompt unavailable: {error}");
-                    crate::focus_main(app);
-                    return;
+                    app.state::<Quick>().pending.lock().unwrap().take();
+                    crate::focus_main(&app);
                 }
-            }
+            });
+            return;
         }
     };
+    let quick = app.state::<Quick>();
+    let decision = open_decision(
+        quick.ready.load(Ordering::SeqCst),
+        quick.signed_in.load(Ordering::SeqCst),
+    );
+    match decision {
+        Open::Show => present(app, &window),
+        Open::Wait => wait_for_ready(app),
+        Open::Main => {
+            crate::focus_main(app);
+            // Signed in since? The next open has the session.
+            if let Some(base) = crate::app_url(app) {
+                reload(app, &window, &base);
+            }
+        }
+    }
+}
+
+/// Shows the prompt once its page says it is ready (`quick_prompt_ready`),
+/// or the main window if that takes too long.
+fn wait_for_ready(app: &AppHandle) {
+    let asked = Instant::now();
+    *app.state::<Quick>().pending.lock().unwrap() = Some(asked);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(READY_WAIT).await;
+        let timed_out = {
+            let quick = app.state::<Quick>();
+            let mut pending = quick.pending.lock().unwrap();
+            let timed_out = *pending == Some(asked);
+            if timed_out {
+                *pending = None;
+            }
+            timed_out
+        };
+        if timed_out {
+            crate::focus_main(&app);
+            // Stuck on another page? Try /quick afresh for the next open.
+            if let (Some(window), Some(base)) = (quick_window(&app), crate::app_url(&app)) {
+                reload(&app, &window, &base);
+            }
+        }
+    });
+}
+
+fn present(app: &AppHandle, window: &WebviewWindow) {
     *app.state::<Quick>().shown_at.lock().unwrap() = Some(Instant::now());
-    place(app, &window);
+    place(app, window);
+    // Empty, with the caret in the input, every time it opens: emptied
+    // before it shows (the last text never flashes), focused once it has.
+    let _ = window.eval(QUICK_RESET);
     let _ = window.show();
     let _ = window.set_focus();
-    // Empty, with the caret in the input, every time it opens.
-    let _ = window.eval("window.__handoffQuickShow && window.__handoffQuickShow()");
+    let _ = window.eval(QUICK_RESET);
 }
 
 pub fn hide(app: &AppHandle) {
@@ -244,6 +375,23 @@ pub fn run_in_main(app: &AppHandle, action: &QuickAction) {
     ));
 }
 
+/// The page on /quick painted: `signed_in` says whether it shows the palette.
+/// An open request waiting for it goes ahead now.
+#[tauri::command]
+pub fn quick_prompt_ready(app: AppHandle, signed_in: bool) {
+    let quick = app.state::<Quick>();
+    quick.signed_in.store(signed_in, Ordering::SeqCst);
+    quick.ready.store(true, Ordering::SeqCst);
+    let waiting = quick.pending.lock().unwrap().take();
+    if !waiting.is_some_and(|asked| asked.elapsed() < READY_WAIT) {
+        return;
+    }
+    match (open_decision(true, signed_in), quick_window(&app)) {
+        (Open::Show, Some(window)) => present(&app, &window),
+        _ => crate::focus_main(&app),
+    }
+}
+
 /// The quick prompt's Esc / click outside.
 #[tauri::command]
 pub fn quick_prompt_hide(app: AppHandle) {
@@ -263,7 +411,17 @@ pub fn quick_prompt_dispatch(app: AppHandle, action: QuickAction) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use super::QuickAction;
+    use super::{open_decision, Open, QuickAction};
+
+    #[test]
+    fn opens_only_a_ready_signed_in_page() {
+        assert_eq!(open_decision(true, true), Open::Show);
+        // Not signed in: never a sign-in page in the floating window.
+        assert_eq!(open_decision(true, false), Open::Main);
+        // Still loading (or reloading after a sign-in): wait for it.
+        assert_eq!(open_decision(false, true), Open::Wait);
+        assert_eq!(open_decision(false, false), Open::Wait);
+    }
 
     #[test]
     fn only_in_app_paths_navigate() {

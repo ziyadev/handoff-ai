@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "quick_prompt_dispatch",
     "finish_onboarding",
     "onboarding_window_ready",
+    "quick_prompt_ready",
 ];
 
 fn main() {

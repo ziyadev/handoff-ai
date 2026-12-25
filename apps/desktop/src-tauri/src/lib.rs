@@ -346,6 +346,27 @@ fn focus_main(app: &AppHandle) {
     startup::focus(app);
 }
 
+/// The web app's pages, not the loading page nor the desktop sign-in route
+/// (which only redirects).
+fn is_web_app_page(url: &Url, base: &Url) -> bool {
+    url.origin() == base.origin() && !url.path().starts_with("/api/")
+}
+
+/// The main window finished loading a page of the web app: past the desktop
+/// sign-in, or a sign-in / sign-out (each is a full page load). The quick
+/// window follows it, so it has the same session.
+pub(crate) fn on_main_page_loaded(app: &AppHandle, url: &Url) {
+    let Some(base) = app_url(app) else {
+        return;
+    };
+    if is_web_app_page(url, &base) {
+        // Off the event loop: building a webview from an event handler
+        // deadlocks on Windows.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { quick::on_main_loaded(&app, &base) });
+    }
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         // First: a second launch focuses the running app instead of starting
@@ -393,7 +414,8 @@ pub fn run() {
             quick::quick_prompt_hide,
             quick::quick_prompt_dispatch,
             startup::finish_onboarding,
-            startup::onboarding_window_ready
+            startup::onboarding_window_ready,
+            quick::quick_prompt_ready
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -409,7 +431,6 @@ pub fn run() {
                     !tray::started_in_background(),
                 )?;
                 tray::set_status(&handle, "Handoff is running");
-                quick::preload(&handle, &url);
             } else {
                 // Launched at login: straight to the tray, no splash.
                 if !tray::started_in_background() {

@@ -13,6 +13,8 @@
  *   there, wait for the worker, then say it's done.
  * In a Home chat (create_task offered) it is the chat assistant:
  * - "hi": a plain-text reply, no task;
+ * - "list the steps": a Markdown reply (a list, bold), streamed slowly in
+ *   pieces, so the test can watch it stream and land;
  * - "add a HELLO.md to the folder called <chatFolderName>": create_task
  *   with that folder (found and added by the backend), then a plain-text
  *   reply. The task it starts (its brief carries CHAT_TASK_MARK) delegates,
@@ -145,11 +147,18 @@ const story = (): string[] => [
   ...STOP_STORY_END.split(" "),
 ];
 
+/** How a slow reply streams: `words` per piece, `ms` between pieces. */
+interface Pace {
+  ms: number;
+  words: number;
+}
+const STORY_PACE: Pace = { ms: STORY_WORD_MS, words: 1 };
+
 /**
  * A step of the script: a tool call, a plain-text answer (ends a chat
- * turn), or one streamed slowly.
+ * turn), or one streamed slowly (`slow`, at its pace).
  */
-type Step = ToolCall | { slow?: boolean; text: string };
+type Step = ToolCall | { slow?: Pace; text: string };
 
 const contentText = (message: ChatMessage): string =>
   typeof message.content === "string"
@@ -174,12 +183,32 @@ const lastUserText = (messages: ChatMessage[]): string => {
   return text.slice(text.lastIndexOf(EVENTS_HEADING));
 };
 
+export const CHAT_LIST_ASK = "list the steps";
+/** Streamed a few words at a time (CHAT_LIST_PIECE_MS apart). */
+export const CHAT_LIST_REPLY =
+  "Here are the steps:\n\n- **Open** the folder you want to work in\n- Describe the change in a sentence or two\n- Review what Handoff did and **merge** it\n\nThat is all it takes.";
+const LIST_PACE: Pace = { ms: 120, words: 3 };
+
+/** What the person wrote last (this turn's ask). */
+const lastAsk = (messages: ChatMessage[]): string => {
+  const last = messages.findLast((message) => message.role === "user");
+  return typeof last?.content === "string"
+    ? last.content
+    : JSON.stringify(last?.content ?? "");
+};
+
 /** The Home chat: answer "hi" in text; start the folder task with create_task. */
 const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
   if (lastUserText(request.messages).includes(STOP_ASK)) {
-    return { slow: true, text: story().join(" ") };
+    return { slow: STORY_PACE, text: story().join(" ") };
+  }
+  const ask = lastAsk(request.messages);
+  // The turn's input can carry earlier chat messages too: the folder ask wins.
+  const listAsked = ask.includes(CHAT_LIST_ASK) && !ask.includes(CHAT_TASK_ASK);
+  if (listAsked && turn.length === 0) {
+    return { slow: LIST_PACE, text: CHAT_LIST_REPLY };
   }
   if (!asked.includes(CHAT_TASK_ASK)) {
     return { text: CHAT_HI_REPLY };
@@ -394,10 +423,16 @@ const textStream = (request: ChatRequest, text: string): Response => {
   });
 };
 
-/** The reply one word at a time; stops when the caller aborts the request. */
+const AFTER_SPACE = /(?<=\s)/u;
+
+/**
+ * `text` streamed a few words at a time, like a real model writes (`pace`);
+ * stops when the caller aborts the request (Stop).
+ */
 const slowTextStream = (
   request: ChatRequest,
   text: string,
+  pace: Pace,
   signal: AbortSignal
 ): Response => {
   const base = {
@@ -406,7 +441,11 @@ const slowTextStream = (
     created: Math.floor(Date.now() / 1000),
     model: request.model,
   };
-  const words = text.split(" ");
+  const words = text.split(AFTER_SPACE);
+  const pieces: string[] = [];
+  for (let at = 0; at < words.length; at += pace.words) {
+    pieces.push(words.slice(at, at + pace.words).join(""));
+  }
   const encoder = new TextEncoder();
   const line = (chunk: unknown) =>
     encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -418,7 +457,7 @@ const slowTextStream = (
         if (signal.aborted) {
           return;
         }
-        if (sent >= words.length) {
+        if (sent >= pieces.length) {
           controller.enqueue(
             line({
               ...base,
@@ -430,12 +469,12 @@ const slowTextStream = (
           controller.close();
           return;
         }
-        const content = `${sent === 0 ? "" : " "}${words[sent]}`;
+        const content = pieces[sent] ?? "";
         sent += 1;
         controller.enqueue(
           line({ ...base, choices: [{ index: 0, delta: { content } }] })
         );
-        timer = setTimeout(tick, STORY_WORD_MS);
+        timer = setTimeout(tick, pace.ms);
       };
       signal.addEventListener("abort", () => {
         clearTimeout(timer);
@@ -549,12 +588,11 @@ export const startFakeLlm = (options: FakeLlmOptions) => {
         return textJson(request, `"${CHAT_TITLE}."`);
       }
       const call = nextCall(request, options);
-      if ("text" in call && call.slow && request.stream) {
-        calls.push("slow_text");
-        return slowTextStream(request, call.text, req.signal);
-      }
       if ("text" in call) {
         calls.push("text");
+        if (call.slow && request.stream) {
+          return slowTextStream(request, call.text, call.slow, req.signal);
+        }
         return request.stream
           ? textStream(request, call.text)
           : textJson(request, call.text);

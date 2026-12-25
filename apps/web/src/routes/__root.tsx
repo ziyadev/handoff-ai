@@ -75,8 +75,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     ],
     // Applies the cached theme preset, mode, radius, accent and density
     // before first paint (no flash). See lib/appearance.ts.
-    // Desktop app: marks <html data-desktop> (desktop.css) and restores the
-    // zoom level before first paint.
+    // Desktop app: marks <html data-desktop> (desktop.css) and sets its
+    // fixed zoom level before first paint.
     scripts: [
       { children: appearanceInitScript },
       ...(IS_DESKTOP ? [{ children: desktopInitScript }] : []),

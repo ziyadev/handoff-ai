@@ -34,12 +34,16 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
+import type { Page } from "playwright";
+// biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
+  CHAT_LIST_ASK,
+  CHAT_LIST_REPLY,
   CHAT_TASK_ASK,
   CHAT_TASK_DONE,
   CHAT_TASK_MARK,
@@ -56,6 +60,11 @@ import {
   STOP_STORY_START,
   startFakeLlm,
 } from "./fake-llm.ts";
+import {
+  expectWheelScrolls,
+  expectWheelUpWhileFollowing,
+  openAndCloseMenu,
+} from "./wheel.ts";
 
 const DESKTOP = resolve(import.meta.dir, "..");
 const RESOURCES = join(DESKTOP, "src-tauri", "resources");
@@ -77,6 +86,9 @@ const FAKE_LLM_PORT = 14_999;
 const ROLE = process.env.E2E_ROLE ?? "fixer";
 const DAY_MS = 86_400_000;
 const STEP_TIMEOUT_MS = 180_000;
+/** A short window, so a short chat already scrolls. */
+const SHORT_WINDOW = { width: 1400, height: 420 };
+const WINDOW = { width: 1400, height: 900 };
 const OUT = process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-e2e-"));
 
 /** The name typed during onboarding. */
@@ -278,6 +290,122 @@ const ready = new Promise<void>((done, fail) => {
 });
 
 let exitCode = 1;
+/** The streamed reply's first words: they find its row. */
+const LIST_START = CHAT_LIST_REPLY.slice(0, 18);
+/** The reply on screen, sampled this often while it streams and lands. */
+const SAMPLE_MS = 40;
+/** How long the samples run on after the reply's message landed. */
+const AFTER_LAND_MS = 1500;
+
+interface StreamSample {
+  /** Rows showing the orchestrator: its reply, its typing row, "Thinking". */
+  agentRows: number;
+  draft: boolean;
+  /** The reply row's text length (0 before it shows). */
+  length: number;
+  markdown: boolean;
+}
+
+/**
+ * Sends CHAT_LIST_ASK in the open chat and samples the page as the reply
+ * streams in and lands: one orchestrator row the whole time (no typing row
+ * or second bubble under the reply), the text never shrinks once written
+ * (the message taking over from the draft wipes nothing), and it ends as
+ * Markdown (a list, bold).
+ */
+const watchStreamedReply = async (
+  page: Page,
+  shot: (name: string) => Promise<unknown>
+) => {
+  await page.evaluate(
+    ({ start, every }) => {
+      const samples: StreamSample[] = [];
+      (
+        window as unknown as { __streamSamples: StreamSample[] }
+      ).__streamSamples = samples;
+      window.setInterval(() => {
+        const rows = [...document.querySelectorAll("li.timeline-row")];
+        const reply = rows.find((row) =>
+          (row.textContent ?? "").includes(start)
+        );
+        const typing = [
+          ...document.querySelectorAll("[data-slot='agent-typing']"),
+        ].filter((row) => row.getBoundingClientRect().height > 0).length;
+        const thinking = document.querySelectorAll(
+          "[aria-label='Handoff is thinking']"
+        ).length;
+        const drafts = rows.filter((row) =>
+          row.querySelector("[data-slot='draft']")
+        ).length;
+        samples.push({
+          agentRows:
+            (reply ? 1 : 0) + typing + thinking + Math.max(0, drafts - 1),
+          draft: drafts > 0,
+          length: reply ? (reply.textContent ?? "").length : 0,
+          markdown: Boolean(
+            reply?.querySelector("li") && reply.querySelector("strong")
+          ),
+        });
+      }, every);
+    },
+    { every: SAMPLE_MS, start: LIST_START }
+  );
+  const message = page.getByLabel("Message Handoff");
+  await message.fill(`Please ${CHAT_LIST_ASK}.`);
+  await message.press("Enter");
+  await page
+    .locator("[data-slot='draft']")
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.waitForTimeout(600);
+  await shot("08b-chat-streaming");
+  // Landed: the message (not the draft) holds the whole reply.
+  await page.waitForFunction(
+    (start) =>
+      [...document.querySelectorAll("li.timeline-row")].some(
+        (row) =>
+          (row.textContent ?? "").includes(start) &&
+          !row.querySelector("[data-slot='draft']") &&
+          row.querySelector("strong")
+      ),
+    LIST_START,
+    { timeout: STEP_TIMEOUT_MS }
+  );
+  await shot("08c-chat-markdown-landed");
+  await page.waitForTimeout(300);
+  await shot("08d-chat-markdown-landed-300ms");
+  await page.waitForTimeout(AFTER_LAND_MS);
+  const samples = await page.evaluate(
+    () =>
+      (window as unknown as { __streamSamples: StreamSample[] }).__streamSamples
+  );
+  const seen = samples.filter((sample) => sample.length > 0);
+  const extra = seen.find((sample) => sample.agentRows > 1);
+  if (extra) {
+    throw new Error(
+      `a second orchestrator row showed with the reply: ${JSON.stringify(extra)}`
+    );
+  }
+  let longest = 0;
+  for (const sample of seen) {
+    if (sample.length < longest - 1) {
+      throw new Error(
+        `the reply shrank from ${longest} to ${sample.length} characters (wiped and written again)`
+      );
+    }
+    longest = Math.max(longest, sample.length);
+  }
+  const last = seen.at(-1);
+  if (!last?.markdown) {
+    throw new Error(
+      `the reply didn't land as Markdown: ${JSON.stringify(last)}`
+    );
+  }
+  step(
+    `streamed reply: ${seen.length} samples, ${seen.filter((sample) => sample.draft).length} while streaming, one orchestrator row, never shrank, Markdown`
+  );
+};
+
 const browser = await chromium.launch();
 try {
   const started = Date.now();
@@ -301,9 +429,7 @@ try {
   ).trim();
   await setDeploymentEnv(adminKey, { LLM_GATEWAY_URL: llm.url });
 
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 900 },
-  });
+  const page = await browser.newPage({ viewport: WINDOW });
   const shot = (name: string) =>
     page.screenshot({ path: join(OUT, `${name}.png`) });
 
@@ -531,17 +657,29 @@ try {
     );
   }
 
+  step("Home chat: a Markdown reply streams in and lands as it streamed");
+  await page.goto(chatUrl);
+  await page
+    .getByText(CHAT_HI_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await watchStreamedReply(page, shot);
+
   step("Home chat: a folder task, linked in the chat, reports back");
   await page.goto(chatUrl);
   await page.getByText(CHAT_HI_REPLY).first().waitFor({ timeout: 30_000 });
-  await page
-    .getByLabel("Message Handoff")
-    .fill(`Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`);
+  await page.setViewportSize(SHORT_WINDOW);
+  const taskAsk = `Please ${CHAT_TASK_ASK} ${CHAT_FOLDER_NAME}.`;
+  await page.getByLabel("Message Handoff").fill(taskAsk);
   await page.getByLabel("Message Handoff").press("Enter");
-  await page
-    .getByText(CHAT_TASK_REPLY)
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.getByText(taskAsk).first().waitFor({ timeout: 30_000 });
+  // The mouse wheel works while the reply comes in, and holds.
+  await expectWheelUpWhileFollowing(page, () =>
+    page
+      .getByText(CHAT_TASK_REPLY)
+      .first()
+      .waitFor({ timeout: STEP_TIMEOUT_MS })
+  );
   // The task's card in the chat's flow.
   const chip = page
     .getByRole("article", { name: TASK_CARD })
@@ -554,6 +692,11 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("09-chat-task-reported");
+  step("the mouse wheel scrolls the chat, also after a menu was open");
+  await expectWheelScrolls(page, "chat");
+  await openAndCloseMenu(page);
+  await expectWheelScrolls(page, "chat after a menu");
+  await page.setViewportSize(WINDOW);
   const chatHello = readFileSync(join(chatFolder, "HELLO.md"), "utf8");
   process.stdout.write(`  ${chatFolder}/HELLO.md:\n${chatHello}\n`);
   if (existsSync(join(chatFolder, ".git"))) {
@@ -571,6 +714,9 @@ try {
   }
   await page.getByText(CHAT_TASK_TITLE).first().waitFor({ timeout: 30_000 });
   await shot("11-tasks-page");
+  await page.setViewportSize({ ...SHORT_WINDOW, height: 300 });
+  await expectWheelScrolls(page, "tasks page");
+  await page.setViewportSize(WINDOW);
 
   step("Home chat: Stop ends a reply halfway, the next message works");
   await page.goto(`${WEB}/dashboard`);

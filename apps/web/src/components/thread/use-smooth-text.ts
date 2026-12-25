@@ -3,6 +3,7 @@ import { prefersReducedMotion } from "#/hooks/use-stick-to-bottom.ts";
 import type { Reveal } from "#/lib/streaming-markdown.ts";
 import {
   commonPrefixLength,
+  revealAfterChange,
   stepReveal,
   wordEnd,
 } from "#/lib/streaming-markdown.ts";
@@ -46,8 +47,19 @@ export const useSmoothText = (target: string, ended: boolean): string => {
       setEnd(target.length);
       return;
     }
-    if (reveal.current.length > shared) {
-      reveal.current = { ...reveal.current, length: shared };
+    const revealed = reveal.current.length;
+    const from = revealAfterChange(revealed, shared, target, ended);
+    if (from !== revealed && from === target.length) {
+      // The finished message differs from the draft on screen: it takes
+      // over as is.
+      window.clearInterval(timer.current);
+      timer.current = undefined;
+      reveal.current = { length: from };
+      setEnd(from);
+      return;
+    }
+    if (from !== revealed) {
+      reveal.current = { ...reveal.current, length: from };
     }
     if (timer.current !== undefined) {
       return;

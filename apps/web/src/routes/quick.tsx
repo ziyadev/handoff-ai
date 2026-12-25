@@ -1,11 +1,10 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { Suspense, useCallback, useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { QuickPrompt } from "#/components/quick-prompt/quick-prompt.tsx";
 import { RecentThreadsProvider } from "#/components/sidebar/recent-context.tsx";
-import { Button } from "#/components/ui/button.tsx";
 import { SidebarProvider } from "#/components/ui/sidebar.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
-import { dispatchQuickAction, hideQuickPrompt } from "#/lib/quick-prompt.ts";
+import { hideQuickPrompt, reportQuickPromptReady } from "#/lib/quick-prompt.ts";
 
 // The desktop quick prompt's window (apps/desktop/src-tauri/src/quick.rs):
 // only the palette, floating over a transparent page (desktop.css). Not a
@@ -28,22 +27,17 @@ export const Route = createFileRoute("/quick")({
 const PANEL =
   "bg-popover shadow-pop relative w-[min(640px,100%)] overflow-hidden rounded-2xl";
 
-const SignInFirst = () => {
-  const openSignIn = useCallback(
-    () => dispatchQuickAction({ kind: "navigate", path: "/sign-in" }),
-    []
-  );
-  return (
-    <div className={`${PANEL} flex flex-col gap-3 p-5`}>
-      <p className="text-md font-semibold">Sign in to Handoff first</p>
-      <p className="text-fg-2 text-sm">
-        The quick prompt works once you're signed in to the app.
-      </p>
-      <Button className="self-start" onClick={openSignIn} size="sm">
-        Open Handoff
-      </Button>
-    </div>
-  );
+/**
+ * Tells the shell the page is drawn, so the window never shows half drawn
+ * (src-tauri/src/quick.rs waits for this). Inside the palette's Suspense
+ * boundary, it commits together with the palette. Not on a frame: the
+ * window is hidden, and hidden webviews may not run animation frames.
+ */
+const ReportReady = ({ signedIn }: { signedIn: boolean }) => {
+  useEffect(() => {
+    reportQuickPromptReady(signedIn);
+  }, [signedIn]);
+  return null;
 };
 
 /** Esc closes the prompt, whatever has focus. */
@@ -73,18 +67,21 @@ function QuickPromptPage() {
         tabIndex={-1}
         type="button"
       />
+      {/* Not signed in: nothing here, and the shell brings up the main
+          window (its sign-in) instead of showing this one. */}
       {isAuthenticated ? (
         <RecentThreadsProvider>
           <SidebarProvider className="min-h-0 w-[min(640px,100%)]">
             <div className={PANEL}>
               <Suspense>
                 <QuickPrompt />
+                <ReportReady signedIn />
               </Suspense>
             </div>
           </SidebarProvider>
         </RecentThreadsProvider>
       ) : (
-        <SignInFirst />
+        <ReportReady signedIn={false} />
       )}
     </div>
   );

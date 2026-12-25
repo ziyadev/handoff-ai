@@ -22,6 +22,7 @@ import type {
   LivePhase,
   LiveState,
 } from "#/lib/thread-types.ts";
+import { lingeringWriters, WRITING_LINGER_MS } from "#/lib/timeline-rows.ts";
 
 /** Screen readers hear a new step at most this often. */
 const ANNOUNCE_EVERY_MS = 4000;
@@ -244,9 +245,36 @@ const HumanTypingRow = ({ typer }: { typer: Typer }) => (
   </div>
 );
 
+/**
+ * The agents whose reply is streaming in, or just stopped (lingeringWriters):
+ * one row speaks for each, the reply's own.
+ */
+const useWriters = (agents: readonly AgentParticipant[]): Set<string> => {
+  const lastWriting = useRef(new Map<string, number>());
+  const [, recheck] = useState(0);
+  const writers = lingeringWriters(
+    lastWriting.current,
+    agents.filter((agent) => agent.live?.draft).map((agent) => agent.id),
+    Date.now()
+  );
+  const lingering = writers.size > 0;
+  useEffect(() => {
+    if (!lingering) {
+      return;
+    }
+    const timer = window.setInterval(
+      () => recheck((count) => count + 1),
+      WRITING_LINGER_MS / 4
+    );
+    return () => window.clearInterval(timer);
+  }, [lingering]);
+  return writers;
+};
+
 const agentItems = (
   agents: readonly AgentParticipant[],
-  asked: ReadonlyMap<string, number>
+  asked: ReadonlyMap<string, number>,
+  writing: ReadonlySet<string>
 ) => {
   const items: { key: string; value: LiveRow }[] = [];
   for (const agent of agents) {
@@ -261,8 +289,9 @@ const agentItems = (
             phase: "thinking" as const,
             step: 0,
           });
-    // A reply streaming in shows as its own row in the timeline instead.
-    if (live && !live.draft) {
+    // A reply streaming in shows as its own row in the timeline instead,
+    // also while it lands and its turn wraps up.
+    if (live && !(live.draft || writing.has(agent.id))) {
       items.push({
         key: agent.id,
         value: { agent, asked: askedAt !== undefined, live },
@@ -293,16 +322,14 @@ export const TypingRows = ({
   /** Other members typing now (never the viewer). */
   typers?: readonly Typer[];
 }) => {
-  const liveItems = agentItems(agents, asked);
+  const writing = useWriters(agents);
+  const liveItems = agentItems(agents, asked, writing);
   const agentRows = usePresenceTransition(
     liveItems,
     liveItems
       .map(({ key, value: { live } }) => `${key}|${labelKey(live)}|${live.at}`)
       .join(","),
     agentTiming
-  );
-  const writing = new Set(
-    agents.filter((agent) => liveOf(agent)?.draft).map((agent) => agent.id)
   );
   const typerItems = typers.map((typer) => ({
     key: typer.person.id,
