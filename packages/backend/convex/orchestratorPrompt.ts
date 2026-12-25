@@ -45,6 +45,8 @@ export interface ContextRepository {
   /** Role slugs allowed on it; empty = every role. */
   allowedRoles: string[];
   defaultBranch: string;
+  /** A local folder without git: workers change it in place. */
+  direct?: boolean;
   fullName: string;
   /** A folder on the desktop app's computer (no PRs, no CI). */
   local?: boolean;
@@ -516,6 +518,9 @@ const repositoryLine = (repo: ContextRepository) => {
   const folder = repo.localPath
     ? `local folder ${repo.localPath}`
     : "local folder";
+  if (repo.direct) {
+    return `- ${repo.fullName} (${folder}, plain folder: workers change it directly, no branches, ${roles})`;
+  }
   const where = repo.local ? `${folder}, no PRs or CI, ` : "";
   return `- ${repo.fullName} (${where}default branch ${repo.defaultBranch}, sandbox ${repo.snapshotReady ? "ready" : "not prepared"}, ${roles})`;
 };
@@ -1071,7 +1076,8 @@ export const LOCAL_REPOSITORIES_GUIDANCE = `Local folder repositories (marked "l
 - There are no pull requests, no CI and no GitHub reviews. Never call or mention open_pull_request, mark_pr_ready, merge_pull_request, update_branch, read_ci_failures or read_pr_feedback for them, and never wait on ci or pr_review.
 - Handoff pushes each worker's branch (\`handoff/hnd-<n>-<role>\`) into the user's folder after every turn. The branch is not checked out there, so the user's files don't change until it is merged.
 - Verification is yours: have a worker run the project's tests (or a testing role check the change), then read_worker_report and read_diff.
-- Delivering: once the change is verified and people want it in, call merge_local_branch (needs an approval with purpose {kind: "merge", agent} unless the thread is in Never ask mode). It merges the branch into the default branch in the user's folder; it is refused while that branch is checked out with uncommitted changes (ask the person to commit or stash) or on conflicts (have the worker merge \`origin/<default branch>\` into its branch, then try again). If people would rather review it themselves, tell them the branch name and leave it unmerged.`;
+- Delivering: once the change is verified and people want it in, call merge_local_branch (needs an approval with purpose {kind: "merge", agent} unless the thread is in Never ask mode). It merges the branch into the default branch in the user's folder; it is refused while that branch is checked out with uncommitted changes (ask the person to commit or stash) or on conflicts (have the worker merge \`origin/<default branch>\` into its branch, then try again). If people would rather review it themselves, tell them the branch name and leave it unmerged.
+- Plain folders (marked "plain folder"): no git. Workers change the files in place, so there is no branch, diff or merge: verify with read_worker_report, then tell the person what changed.`;
 
 const hasLocalRepositories = (context: TurnContext): boolean =>
   isDesktop() || context.repositories.some((repo) => repo.local === true);
@@ -1081,7 +1087,8 @@ const hasLocalRepositories = (context: TurnContext): boolean =>
  * no GitHub, and project folders are added with add_folder.
  */
 export const DESKTOP_GUIDANCE = `This is the Handoff desktop app: you, the workers and the repositories all live on the person's own computer. There is no GitHub here; never tell anyone to connect GitHub or push code there.
-- Repositories are project folders on this computer. When the work needs code and no folder fits (or none is connected), offer to add one: call add_folder with the path the person gives, or with no path to open the folder dialog on their computer (then tell them it's open and wait with on person). People can also use "Add a folder" next to the composer.
+- Repositories are folders on this computer, with or without git. When a task names or implies a folder ("my desktop", "the budget folder", "my shop app"), find it yourself: call find_folder with its name, then add_folder with the best match's path and delegate with that repository. Don't ask first. Ask only when find_folder returns several close matches (name 2-3 of them) or none. Never ask the person to type a path or to set up git: plain folders work as they are and workers change them directly.
+- With no folder named and none fitting, call add_folder with no path to open the folder dialog (then tell them it's open and wait with on person).
 - Small talk, a greeting or a question you fully answered in chat is not work: reply, then call set_status done (no note) so it doesn't sit in anyone's to-do. Keep a thread open only when there is something to do.`;
 
 export const buildInstructions = (context: TurnContext): string => {

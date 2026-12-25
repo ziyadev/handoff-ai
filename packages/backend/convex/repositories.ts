@@ -17,6 +17,7 @@ import {
 } from "./githubCleanup";
 import {
   githubAccountTypeValidator,
+  isDirectFolder,
   isLocalRepository,
   prepStepValidator,
   repositoryKindValidator,
@@ -545,6 +546,7 @@ export const addLocal = action({
         branch: inspected.branch,
         folderName: inspected.name,
         cloneUrl: inspected.cloneUrl,
+        direct: inspected.direct,
       });
     return { ok: true as const, ...added };
   },
@@ -612,6 +614,8 @@ export const insertLocalRepository = internalMutation({
     branch: v.string(),
     folderName: v.string(),
     cloneUrl: v.string(),
+    /** No git: agents work in the folder itself (no branches). */
+    direct: v.optional(v.boolean()),
   },
   returns: v.object({
     repositoryId: v.id("repositories"),
@@ -625,7 +629,18 @@ export const insertLocalRepository = internalMutation({
         row.localPath !== undefined &&
         samePath(row.localPath, args.path)
     );
+    const direct = args.direct === true;
     if (existing) {
+      // The person set up git there since (or removed it): follow the folder.
+      if (isDirectFolder(existing) !== direct) {
+        await ctx.db.patch("repositories", existing._id, {
+          localMode: direct ? "direct" : undefined,
+          defaultBranch: args.branch,
+          cloneUrl: args.cloneUrl,
+          htmlUrl: args.cloneUrl,
+          updatedAt: Date.now(),
+        });
+      }
       return { repositoryId: existing._id, alreadyAdded: true };
     }
     if (rows.length >= MAX_REPOSITORIES) {
@@ -644,6 +659,7 @@ export const insertLocalRepository = internalMutation({
       organizationId: args.organizationId,
       kind: "local",
       localPath: args.path,
+      ...(direct ? { localMode: "direct" as const } : {}),
       owner: LOCAL_OWNER,
       name,
       fullName: `${LOCAL_OWNER}/${name}`,

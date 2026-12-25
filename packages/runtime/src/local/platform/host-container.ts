@@ -26,8 +26,10 @@ const toNativePath = (path: string): string =>
 const GIT_TOOL = /^(?:git|sh|bash|env|tar)$/u;
 
 const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
+/** The agent's work tree: a folder on the computer when one is mounted. */
+const WORK_DIR = "/home/agent/work";
 const PATH_PATTERN =
-  /(?<prefix>^|[\s"'=:(<>,;|&`[{])(?<root>\/home\/(?:agent|claude|codex)|\/tmp)(?=$|[/\s"'):;,|&`\]}])/gu;
+  /(?<prefix>^|[\s"'=:(<>,;|&`[{])(?<root>\/home\/agent\/work|\/home\/(?:agent|claude|codex)|\/tmp)(?=$|[/\s"'):;,|&`\]}])/gu;
 
 /** `file://` URLs (split out, kept as they are). */
 const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
@@ -52,6 +54,8 @@ export class HostContainer {
   readonly #live = new Set<ExecHandle>();
   #running: boolean;
   #stopped: (() => void) | undefined;
+  /** A folder on the computer used as `/home/agent/work` (direct folders). */
+  #workFolder: string | undefined;
 
   constructor(options: HostContainerOptions) {
     this.#options = options;
@@ -64,6 +68,16 @@ export class HostContainer {
 
   get images(): Record<string, string> {
     return this.#options.root ? { Harness: "host" } : {};
+  }
+
+  /**
+   * Makes `/home/agent/work` the user's own folder (a direct folder: the
+   * agent works in it in place, no clone). Cleared by `destroy()`; the
+   * folder is never inside the sandbox, so wiping the sandbox never
+   * touches it.
+   */
+  mountWorkFolder(hostFolder: string | undefined): void {
+    this.#workFolder = hostFolder;
   }
 
   /** Host path of a container path (e.g. `/home/agent/work`). */
@@ -90,7 +104,10 @@ export class HostContainer {
   #mapPaths(text: string, shell: boolean): string {
     return text.replace(PATH_PATTERN, (...args) => {
       const groups = args.at(-1) as { prefix: string; root: string };
-      const host = join(this.#options.root, groups.root);
+      const host =
+        groups.root === WORK_DIR && this.#workFolder
+          ? this.#workFolder
+          : join(this.#options.root, groups.root);
       return `${groups.prefix}${shell ? toShellPath(host) : toNativePath(host)}`;
     });
   }
@@ -136,6 +153,7 @@ export class HostContainer {
   destroy(): Promise<void> {
     this.stopProcesses();
     this.#running = false;
+    this.#workFolder = undefined;
     rmSync(this.#options.root, { recursive: true, force: true });
     const stopped = this.#stopped;
     this.#stopped = undefined;

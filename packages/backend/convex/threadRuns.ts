@@ -23,7 +23,12 @@ import {
   markPullRequestReady as markReadyOnGithub,
   requireGithubAppConfig,
 } from "./github";
-import { githubIdsOf, installationOf, isLocalRepository } from "./githubModel";
+import {
+  githubIdsOf,
+  installationOf,
+  isDirectFolder,
+  isLocalRepository,
+} from "./githubModel";
 import { resolveRunModel } from "./harnessDefaultModel";
 import { markRemoteControlReconnect, refreshHostLogins } from "./harnesses";
 import { isDesktop, isRunnableHarnessId } from "./harnessFallback";
@@ -202,6 +207,8 @@ const runTargetValidator = v.object({
     startRef: v.optional(v.string()),
     /** Extra refs the runtime fetches before the turn. */
     fetchRefs: v.optional(v.array(v.string())),
+    /** A local folder without git: the agent works in the folder itself. */
+    direct: v.optional(v.literal(true)),
   }),
 });
 type RunTarget = typeof runTargetValidator.type;
@@ -267,6 +274,7 @@ const loadTarget = async (
     branch,
     task: session.task,
     local: isLocalRepository(repository),
+    direct: isDirectFolder(repository),
   });
   const originalRequest = await originalRequestFor(ctx, thread);
   return {
@@ -303,8 +311,11 @@ const loadTarget = async (
               installationId: installation.installationId,
             }
           : null,
-      snapshotKey: repository.snapshot?.snapshotKey,
+      snapshotKey: isDirectFolder(repository)
+        ? undefined
+        : repository.snapshot?.snapshotKey,
       secrets: secrets.map(({ name, valueEnc }) => ({ name, valueEnc })),
+      ...(isDirectFolder(repository) ? { direct: true as const } : {}),
       ...(runRepo.startRef === undefined ? {} : { startRef: runRepo.startRef }),
       ...(runRepo.fetchRefs === undefined
         ? {}
@@ -598,6 +609,7 @@ export const startSessionRun = internalAction({
           cloneUrl: target.repo.cloneUrl,
           branch: target.repo.defaultBranch,
           workBranch: target.branch,
+          ...(target.repo.direct ? { direct: true as const } : {}),
           ...(target.repo.startRef === undefined
             ? {}
             : { startRef: target.repo.startRef }),

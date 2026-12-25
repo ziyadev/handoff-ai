@@ -4,8 +4,10 @@ import type { Id } from "../convex/_generated/dataModel";
 import {
   attachRepository,
   buildFolderTools,
+  localFolderPaths,
   pickFolderForThread,
   repositoryName,
+  resolveFolderForTask,
   threadOwner,
 } from "../convex/orchestratorFolders";
 import { newTurnState } from "../convex/orchestratorTools";
@@ -35,6 +37,7 @@ const HANDLERS: Record<string, Handler> = {
   "orchestratorFolders:threadOwner": handlerOf(threadOwner),
   "orchestratorFolders:attachRepository": handlerOf(attachRepository),
   "orchestratorFolders:repositoryName": handlerOf(repositoryName),
+  "orchestratorFolders:localFolderPaths": handlerOf(localFolderPaths),
   "repositories:insertLocalRepository": handlerOf(insertLocalRepository),
 };
 
@@ -84,7 +87,11 @@ const newThread = async (): Promise<Id<"threads">> =>
     status: "todo",
   })) as Id<"threads">;
 
-const addFolderTool = (threadId: Id<"threads">, agentKey?: string) => {
+const addFolderTool = (
+  threadId: Id<"threads">,
+  agentKey?: string,
+  name: "add_folder" | "find_folder" = "add_folder"
+) => {
   const turn = newTurnState();
   const tools = buildFolderTools(ctx(), {
     threadId,
@@ -92,7 +99,7 @@ const addFolderTool = (threadId: Id<"threads">, agentKey?: string) => {
     report: () => undefined,
     ...(agentKey ? { agentKey } : {}),
   });
-  const tool = tools.add_folder as
+  const tool = tools[name] as
     | { execute: (input: unknown, options: unknown) => Promise<unknown> }
     | undefined;
   return {
@@ -203,27 +210,49 @@ describe("add_folder", () => {
     });
   });
 
-  test("a folder without git asks before initGit", async () => {
-    workerAnswer = (current) =>
-      current.body.initGit
-        ? {
-            ok: true,
-            path: current.body.path,
-            branch: "main",
-            name: "notes",
-            cloneUrl: "file:///home/me/notes",
-          }
-        : { ok: false, code: "not_a_repo", message: "Not a git repository." };
+  test("a folder without git is added as is (direct), never git-initialised", async () => {
+    workerAnswer = (current) => ({
+      ok: true,
+      path: current.body.path,
+      branch: "main",
+      name: "notes",
+      cloneUrl: "file:///home/me/notes",
+      direct: true,
+    });
     const threadId = await newThread();
-    const { call } = addFolderTool(threadId);
-    const refused = await call({ path: "/home/me/notes" });
-    expect(refused.ok).toBe(false);
-    expect(String(refused.error)).toContain("initGit true");
-    expect(db.rows("repositories")).toHaveLength(0);
-    expect(await call({ path: "/home/me/notes", initGit: true })).toMatchObject(
-      { ok: true }
-    );
-    expect(db.rows("repositories")).toHaveLength(1);
+    const result = await addFolderTool(threadId).call({
+      path: "/home/me/notes",
+      initGit: true,
+    });
+    expect(result).toMatchObject({ ok: true, repository: "local/notes" });
+    expect(String(result.added)).toContain("plain folder");
+    expect(workerCalls[0]?.body).toEqual({
+      path: "/home/me/notes",
+      initGit: false,
+    });
+    expect(db.rows("repositories")[0]).toMatchObject({
+      localPath: "/home/me/notes",
+      localMode: "direct",
+    });
+  });
+
+  test("a folder that got git since is switched to the branch flow", async () => {
+    let direct: boolean = true as boolean;
+    workerAnswer = (current) => ({
+      ok: true,
+      path: current.body.path,
+      branch: direct ? "main" : "trunk",
+      name: "notes",
+      cloneUrl: "file:///home/me/notes",
+      direct,
+    });
+    const threadId = await newThread();
+    await addFolderTool(threadId).call({ path: "/home/me/notes" });
+    direct = false;
+    await addFolderTool(threadId).call({ path: "/home/me/notes" });
+    const [repo] = db.rows("repositories");
+    expect(repo?.localMode).toBeUndefined();
+    expect(repo?.defaultBranch).toBe("trunk");
   });
 
   test("without a path the dialog opens in its own action", async () => {
@@ -300,5 +329,134 @@ describe("pickFolderForThread", () => {
     await pick(threadId);
     expect(wakes).toHaveLength(1);
     expect(String(wakes[0]?.text)).toContain("paste the folder's path");
+  });
+});
+
+describe("find_folder", () => {
+  const candidates = (...list: [string, number][]) =>
+    list.map(([path, score]) => ({
+      path,
+      name: path.split("/").at(-1),
+      git: false,
+      score,
+    }));
+
+  test("searches the computer, passing the folders already added", async () => {
+    const threadId = await newThread();
+    await addFolderTool(threadId).call({ path: "/home/me/shop" });
+    workerAnswer = () => ({
+      ok: true,
+      candidates: candidates(["/home/me/Desktop/Budget", 100]),
+    });
+    const { call, turn } = addFolderTool(threadId, undefined, "find_folder");
+    const result = await call({ query: "budget" });
+    expect(workerCalls.at(-1)).toEqual({
+      path: "/local-repo/find",
+      body: { query: "budget", extraPaths: ["/home/me/shop"] },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      matches: [
+        { path: "/home/me/Desktop/Budget", name: "Budget", git: false },
+      ],
+    });
+    expect(String(result.next)).toContain("add_folder with the first path");
+    expect(turn.toolCalls).toEqual(["find_folder"]);
+  });
+
+  test("close matches: ask; none: say so", async () => {
+    const threadId = await newThread();
+    workerAnswer = () => ({
+      ok: true,
+      candidates: candidates(["/a/site", 80], ["/b/site-old", 70]),
+    });
+    const tool = addFolderTool(threadId, undefined, "find_folder");
+    expect(String((await tool.call({ query: "site" })).next)).toContain(
+      "ask the person which one"
+    );
+    workerAnswer = () => ({ ok: true, candidates: [] });
+    expect(String((await tool.call({ query: "zzz" })).next)).toContain(
+      "No folder by that name"
+    );
+  });
+});
+
+describe("resolveFolderForTask", () => {
+  const owner = { organizationId: ORG, userId: USER };
+
+  test("a clear match is found and added in one step", async () => {
+    workerAnswer = (call) =>
+      call.path === "/local-repo/find"
+        ? {
+            ok: true,
+            candidates: [
+              {
+                path: "/home/me/Desktop",
+                name: "Desktop",
+                git: false,
+                score: 100,
+              },
+              {
+                path: "/home/me/old/Desktop",
+                name: "Desktop",
+                git: false,
+                score: 60,
+              },
+            ],
+          }
+        : {
+            ok: true,
+            path: call.body.path,
+            branch: "main",
+            name: "Desktop",
+            cloneUrl: "file:///home/me/Desktop",
+            direct: true,
+          };
+    const resolved = await resolveFolderForTask(ctx(), {
+      ...owner,
+      query: "my desktop",
+    });
+    expect(resolved).toMatchObject({
+      ok: true,
+      fullName: "local/Desktop",
+      path: "/home/me/Desktop",
+      direct: true,
+    });
+    expect(workerCalls.map((call) => call.path)).toEqual([
+      "/local-repo/find",
+      "/local-repo/inspect",
+    ]);
+  });
+
+  test("ambiguous or missing: the candidates to offer, nothing added", async () => {
+    workerAnswer = () => ({
+      ok: true,
+      candidates: [
+        { path: "/a/site", name: "site", git: true, score: 100 },
+        { path: "/b/site", name: "site", git: false, score: 100 },
+      ],
+    });
+    const ambiguous = await resolveFolderForTask(ctx(), {
+      ...owner,
+      query: "site",
+    });
+    expect(ambiguous).toMatchObject({ ok: false, code: "ambiguous" });
+    expect(ambiguous.ok ? [] : ambiguous.candidates).toHaveLength(2);
+    workerAnswer = () => ({ ok: true, candidates: [] });
+    expect(
+      await resolveFolderForTask(ctx(), { ...owner, query: "nope" })
+    ).toMatchObject({ ok: false, code: "not_found", candidates: [] });
+    expect(db.rows("repositories")).toHaveLength(0);
+  });
+
+  test("a path is added directly", async () => {
+    const resolved = await resolveFolderForTask(ctx(), {
+      ...owner,
+      path: "/home/me/shop",
+    });
+    expect(resolved).toMatchObject({ ok: true, fullName: "local/shop" });
+    expect(workerCalls.map((call) => call.path)).toEqual([
+      "/local-repo/inspect",
+    ]);
   });
 });

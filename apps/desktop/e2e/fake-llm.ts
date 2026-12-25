@@ -7,7 +7,10 @@
  *   wait on the person;
  * - "add the folder <folderPath>": add_folder with that path, then say so;
  * - "pick a folder": add_folder without a path (the dialog), say so, wait on
- *   the person, and once woken with "paste the folder's path" ask for it.
+ *   the person, and once woken with "paste the folder's path" ask for it;
+ * - "work on the folder called <directFolderName>": find_folder by name,
+ *   add_folder with the path it found (a folder without git), delegate
+ *   there, wait for the worker, then say it's done.
  * No real model is involved.
  */
 
@@ -32,6 +35,8 @@ interface ChatRequest {
 }
 
 export interface FakeLlmOptions {
+  /** The plain (non-git) folder the "work on the folder called" thread finds. */
+  directFolder: { name: string; path: string };
   /** The path the "add the folder" thread names. */
   folderPath: string;
   port: number;
@@ -92,6 +97,9 @@ export const PICKER_OPEN_REPLY =
 export const PICKER_FALLBACK_REPLY =
   "The folder dialog can't open on this computer: type the folder's path here.";
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
+export const DIRECT_FOLDER_ASK = "Work on the folder called";
+export const DIRECT_DONE_REPLY = "Done: HELLO.md is in your folder.";
+export const DIRECT_NOT_FOUND_REPLY = "find_folder didn't find the folder.";
 
 /** "add the folder <path>": add it, then say so. */
 const addFolderScript = (
@@ -128,9 +136,56 @@ const pickFolderScript = (request: ChatRequest): ToolCall => {
   return toolCall("wait", { on: "person", reason: "the folder" });
 };
 
+/**
+ * "work on the folder called <name>": find it, add the path find_folder
+ * answered, delegate there, wait for the worker, say it's done.
+ */
+const directFolderScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  const { name, path } = options.directFolder;
+  if (!all.includes("find_folder")) {
+    return toolCall("find_folder", { query: name });
+  }
+  if (!all.includes("add_folder")) {
+    // Only the path find_folder answered (JSON-escaped in the tool result).
+    const found = conversationText(request.messages).includes(
+      JSON.stringify(path).slice(1, -1)
+    );
+    return found
+      ? toolCall("add_folder", { path })
+      : toolCall("post_message", { text: DIRECT_NOT_FOUND_REPLY });
+  }
+  if (!all.includes("delegate")) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Add HELLO.md to the folder",
+      task: options.task,
+      repository: `local/${name}`,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: DIRECT_DONE_REPLY });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): ToolCall => {
   const asked = conversationText(request.messages);
+  if (asked.includes(DIRECT_FOLDER_ASK)) {
+    return directFolderScript(request, options);
+  }
   if (asked.includes(PICK_FOLDER_ASK)) {
     return pickFolderScript(request);
   }

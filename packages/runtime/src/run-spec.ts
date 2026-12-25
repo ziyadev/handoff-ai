@@ -73,6 +73,11 @@ export const AGENT_AUTHOR = "agent";
 export interface RunRepo {
   branch: string;
   cloneUrl: string;
+  /**
+   * A local folder without git (desktop app, `cloneUrl` is its file:// URL):
+   * the agent works in the folder itself. No clone, branch, commit or push.
+   */
+  direct?: true;
   /** Extra refs to fetch before the turn (e.g. another session's branch). */
   fetchRefs?: string[];
   fullName: string;
@@ -415,6 +420,10 @@ const parseRepo = (value: unknown): Parsed<RunRepo> => {
   if (!fetchRefs.ok) {
     return fetchRefs;
   }
+  const direct = value.direct === true;
+  if (direct && !isLocalCloneUrl(cloneUrl)) {
+    return fail("repo.direct is only for a local folder.");
+  }
   return {
     ok: true,
     value: {
@@ -422,6 +431,7 @@ const parseRepo = (value: unknown): Parsed<RunRepo> => {
       cloneUrl,
       branch,
       workBranch,
+      ...(direct ? { direct: true as const } : {}),
       ...(startRef === undefined ? {} : { startRef }),
       ...(fetchRefs.value ? { fetchRefs: fetchRefs.value } : {}),
     },
