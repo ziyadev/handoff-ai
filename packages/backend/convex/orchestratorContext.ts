@@ -687,6 +687,7 @@ export const load = internalQuery({
             ? {
                 local: true,
                 ...(repo.localPath ? { localPath: repo.localPath } : {}),
+                ...(repo.localMode === "direct" ? { direct: true } : {}),
               }
             : {}),
           snapshotReady: repo.snapshot !== undefined,

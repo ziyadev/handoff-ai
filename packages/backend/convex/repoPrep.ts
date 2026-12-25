@@ -12,6 +12,7 @@ import {
 import { installationToken, requireGithubAppConfig } from "./github";
 import {
   installationOf,
+  isDirectFolder,
   isLocalRepository,
   prepStatusValidator,
   prepStepValidator,
@@ -137,6 +138,10 @@ export const loadTarget = internalQuery({
     }
     const installation = await installationOf(ctx.db, repository);
     if (!(installation || isLocalRepository(repository))) {
+      return null;
+    }
+    // A direct folder has no clone to prepare: agents work in it in place.
+    if (isDirectFolder(repository)) {
       return null;
     }
     const secrets = await ctx.db

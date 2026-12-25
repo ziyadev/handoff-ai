@@ -15,8 +15,10 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import { isDesktop } from "./harnessFallback";
 import { taskLink, taskPath } from "./orchestratorChat";
 import type { McpBridgeOptions } from "./orchestratorMcp";
+import { resolveFolderForTask } from "./orchestratorFolders";
 import { toolErrorMessage } from "./orchestratorTools";
 import { leadKey, workspaceRepositories } from "./threadCore";
 import { isChatThread, threadError, threadKey } from "./threadModel";
@@ -49,6 +51,12 @@ export const createTaskToolSchema = z.object({
     .optional()
     .describe(
       "Repository full name from your context. Defaults to the chat's repository, else the person's usual one."
+    ),
+  folder: z
+    .string()
+    .optional()
+    .describe(
+      'Desktop app: the folder to work in, as the person named it ("my desktop", "the budget folder") or its path. Found and added for you; use instead of repository.'
     ),
 });
 
@@ -148,6 +156,43 @@ export const createTaskFromChat = internalMutation({
   },
 });
 
+/** A folder argument that is a path rather than a name. */
+const FOLDER_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]|~)/u;
+
+/**
+ * create_task's `folder` (desktop app): the repository id of that folder,
+ * found and added when new, else what to tell the model.
+ */
+const repositoryForFolder = async (
+  ctx: ActionCtx,
+  chatId: Id<"threads">,
+  folder: string
+): Promise<{ repository: string } | { error: string }> => {
+  if (!isDesktop()) {
+    return { error: "folder works only in the desktop app; use repository." };
+  }
+  const owner = await ctx.runQuery(internal.orchestratorFolders.threadOwner, {
+    threadId: chatId,
+  });
+  if (!owner) {
+    return { error: "This chat is gone." };
+  }
+  const resolved = await resolveFolderForTask(ctx, {
+    organizationId: owner.organizationId,
+    userId: owner.userId,
+    ...(FOLDER_PATH.test(folder) ? { path: folder } : { query: folder }),
+  });
+  if (resolved.ok) {
+    return { repository: resolved.repositoryId };
+  }
+  const offers = resolved.candidates.map((match) => match.path).join(", ");
+  return {
+    error: offers
+      ? `${resolved.message} Matches: ${offers}. Ask the person which one, then call create_task with its path as folder.`
+      : `${resolved.message} Ask the person where it is, or start the task without a folder.`,
+  };
+};
+
 const runCreateTask = async (
   ctx: ActionCtx,
   options: McpBridgeOptions,
@@ -156,13 +201,21 @@ const runCreateTask = async (
   options.turn.toolCalls.push("create_task");
   options.report("Starting a task");
   try {
+    const folder = input.folder?.trim();
+    const picked = folder
+      ? await repositoryForFolder(ctx, options.threadId, folder)
+      : undefined;
+    if (picked && "error" in picked) {
+      return { ok: false, error: picked.error };
+    }
+    const repository = picked?.repository ?? input.repository;
     const created = await ctx.runMutation(
       internal.orchestratorTasks.createTaskFromChat,
       {
         chatId: options.threadId,
         title: input.title,
         brief: input.brief,
-        ...(input.repository ? { repository: input.repository } : {}),
+        ...(repository ? { repository } : {}),
       }
     );
     options.turn.actions.push(

@@ -7,7 +7,9 @@
  * branch with its commit landed in the folder. Then, in new threads, the
  * orchestrator's add_folder tool adds a folder from a path the person typed,
  * and without a path (no folder dialog here) asks for the path instead of
- * hanging.
+ * hanging. Last, "work on the folder called notes-folder" (a plain folder on
+ * the Desktop, no git): the orchestrator finds it by name, adds it and
+ * delegates, and the agent's file lands directly in that folder.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -15,6 +17,7 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -28,6 +31,8 @@ import { chromium } from "playwright";
 import { PINNED_CLIS } from "../../../packages/runtime/src/local/tools.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import {
+  DIRECT_DONE_REPLY,
+  DIRECT_FOLDER_ASK,
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
@@ -68,6 +73,9 @@ const home = join(OUT, "home");
 const dataDir = join(OUT, "data");
 const project = join(OUT, "my-project");
 const secondProject = join(OUT, "second-project");
+/** A plain folder (no git) on the fake Desktop, found by name. */
+const DIRECT_FOLDER_NAME = "notes-folder";
+const directFolder = join(home, "Desktop", DIRECT_FOLDER_NAME);
 mkdirSync(join(home, ".claude"), { recursive: true });
 writeFileSync(
   join(home, ".claude", ".credentials.json"),
@@ -194,8 +202,12 @@ git(
   "init"
 );
 
+mkdirSync(directFolder, { recursive: true });
+writeFileSync(join(directFolder, "todo.txt"), "buy milk\n");
+
 // ---- start ------------------------------------------------------------------
 const llm = startFakeLlm({
+  directFolder: { name: DIRECT_FOLDER_NAME, path: directFolder },
   folderPath: secondProject,
   port: FAKE_LLM_PORT,
   role: ROLE,
@@ -349,6 +361,24 @@ try {
     .first()
     .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("06-picker-fallback");
+
+  step("a plain folder named in a thread: found, added, worked on in place");
+  await newThread(
+    `${DIRECT_FOLDER_ASK} ${DIRECT_FOLDER_NAME} and add a HELLO.md there.`
+  );
+  await page
+    .getByText(DIRECT_DONE_REPLY)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("07-direct-folder-done");
+  const direct = readFileSync(join(directFolder, "HELLO.md"), "utf8");
+  process.stdout.write(`  ${directFolder}/HELLO.md:\n${direct}\n`);
+  if (existsSync(join(directFolder, ".git"))) {
+    throw new Error("git was set up in the plain folder");
+  }
+  if (readFileSync(join(directFolder, "todo.txt"), "utf8") !== "buy milk\n") {
+    throw new Error("the plain folder's own file changed");
+  }
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
   const log = hostLog.join("");
   if (CLI_SOURCE !== "pinned" && log.includes("tools: installing")) {

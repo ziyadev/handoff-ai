@@ -168,3 +168,19 @@ export const repoSlugOf = (folderName: string): string => {
     .slice(0, MAX_NAME_LENGTH);
   return slug === "" ? "repository" : slug;
 };
+
+/**
+ * A container that can use a folder on the computer as the agent's work
+ * tree (the local runtime's `HostContainer`): how a direct folder (no git)
+ * is worked on in place.
+ */
+export interface WorkFolderMount {
+  mountWorkFolder: (hostFolder: string | undefined) => void;
+}
+
+export const canMountWorkFolder = (
+  container: unknown
+): container is WorkFolderMount =>
+  typeof container === "object" &&
+  container !== null &&
+  typeof (container as Partial<WorkFolderMount>).mountWorkFolder === "function";

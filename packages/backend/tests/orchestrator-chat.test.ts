@@ -168,6 +168,7 @@ describe("chat prompt and tools", () => {
     ...Object.keys(buildInspectTools({} as never, {} as never)),
     "create_task",
     "add_folder",
+    "find_folder",
     "update_thread",
   ]);
 

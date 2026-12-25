@@ -5,6 +5,7 @@ import { buildCiTools } from "../convex/orchestratorCiTools";
 import {
   ADD_FOLDER_TOOL_DESCRIPTION,
   buildFolderTools,
+  FIND_FOLDER_TOOL_DESCRIPTION,
 } from "../convex/orchestratorFolders";
 import { buildGitTools } from "../convex/orchestratorGitTools";
 import { buildInspectTools } from "../convex/orchestratorInspectTools";
@@ -348,6 +349,17 @@ describe("local folder repositories", () => {
     }
   });
 
+  test("a plain folder: worked on in place, no git rules", () => {
+    const prompt = buildHarnessPrompt({ ...input, local: true, direct: true });
+    expect(prompt).toContain("You work directly in the person's folder");
+    expect(prompt).toContain("never run `git init`");
+    expect(prompt).not.toContain("work branch");
+    expect(prompt).not.toContain("get_pr_feedback");
+    for (const word of snakeWords(prompt)) {
+      expect([word, WORKER_TOOL_NAMES.includes(word)]).toEqual([word, true]);
+    }
+  });
+
   test("merge tools follow the repository kinds", () => {
     const names = (kinds: { github: boolean; local: boolean }) =>
       Object.keys(buildMergeTools(ctx, leadBridge, kinds));
@@ -389,7 +401,7 @@ describe("desktop app", () => {
   };
 
   test("the lead gets add_folder, a specialist and the cloud don't", () => {
-    expect(desktopToolNames(leadBridge)).toEqual(["add_folder"]);
+    expect(desktopToolNames(leadBridge)).toEqual(["find_folder", "add_folder"]);
     expect(desktopToolNames(specialistBridge)).toEqual([]);
     const before = process.env.HANDOFF_DESKTOP;
     delete process.env.HANDOFF_DESKTOP;
@@ -404,7 +416,11 @@ describe("desktop app", () => {
       ...LEAD_TOOLS,
       ...desktopToolNames(leadBridge),
     ]);
-    for (const text of [DESKTOP_GUIDANCE, ADD_FOLDER_TOOL_DESCRIPTION]) {
+    for (const text of [
+      DESKTOP_GUIDANCE,
+      ADD_FOLDER_TOOL_DESCRIPTION,
+      FIND_FOLDER_TOOL_DESCRIPTION,
+    ]) {
       for (const word of snakeWords(text)) {
         expect([
           word,
@@ -418,5 +434,11 @@ describe("desktop app", () => {
     expect(DESKTOP_GUIDANCE).toContain("never tell anyone to connect GitHub");
     expect(DESKTOP_GUIDANCE).toContain("call add_folder");
     expect(DESKTOP_GUIDANCE).toContain("set_status done (no note)");
+  });
+
+  test("folders are found, never asked for as a path or git", () => {
+    expect(DESKTOP_GUIDANCE).toContain("call find_folder");
+    expect(DESKTOP_GUIDANCE).toContain("Never ask the person to type a path");
+    expect(ADD_FOLDER_TOOL_DESCRIPTION).not.toContain("initGit");
   });
 });
