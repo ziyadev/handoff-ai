@@ -10,7 +10,9 @@ import {
   useState,
 } from "react";
 import { TaskCard } from "#/components/chat/chat-tasks.tsx";
+import type { Talkable } from "#/components/chat/composer/talk-to.ts";
 import { asChatAnswerers } from "#/components/chat/composer/talk-to.ts";
+import { TalkableAvatar } from "#/components/chat/composer/talk-to-switcher.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { LeadAvatar } from "#/components/orchestrator/lead-mark.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
@@ -108,26 +110,40 @@ const useTaskCards = (
 
 /**
  * Whoever answers is on it (Handoff, or the orchestrator or agent the chat
- * talks to): its mark, thinking, before the first word arrives.
+ * talks to): its mark, thinking, before the first word arrives. It takes the
+ * typing rows' place and height (h-8), so nothing above it moves when they
+ * take over.
  */
-const ThinkingRow = ({ answering }: { answering?: Participant }) => (
-  <div
-    aria-label={`${answering?.name ?? "Handoff"} is thinking`}
-    className="flex items-center gap-2.5 pt-3 pb-2"
-    role="status"
-  >
-    <span className="grid w-6 shrink-0 place-items-center">
-      {answering && !(answering.kind === "orchestrator" && answering.isLead) ? (
-        <ParticipantAvatar participant={answering} size={24} state="thinking" />
-      ) : (
-        <LeadAvatar size={24} state="thinking" />
-      )}
-    </span>
-    <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
-      Thinking…
-    </span>
-  </div>
-);
+const ThinkingRow = ({
+  answerer,
+  answering,
+}: {
+  /** Who answers, until their agent row is in the chat (just asked). */
+  answerer?: Talkable;
+  answering?: Participant;
+}) => {
+  let mark: ReactNode = <LeadAvatar size={24} state="thinking" />;
+  if (answering && !(answering.kind === "orchestrator" && answering.isLead)) {
+    mark = (
+      <ParticipantAvatar participant={answering} size={24} state="thinking" />
+    );
+  } else if (!answering && answerer && !answerer.isLead) {
+    mark = <TalkableAvatar item={answerer} size={24} />;
+  }
+  const name = answering?.name ?? answerer?.name ?? "Handoff";
+  return (
+    <div
+      aria-label={`${name} is thinking`}
+      className="flex h-8 items-center gap-2.5"
+      role="status"
+    >
+      <span className="grid w-6 shrink-0 place-items-center">{mark}</span>
+      <span className="text-fg-3 animate-shimmer bg-[length:200%_100%] bg-[linear-gradient(90deg,var(--fg-3)_30%,var(--foreground)_50%,var(--fg-3)_70%)] bg-clip-text text-sm text-transparent">
+        Thinking…
+      </span>
+    </div>
+  );
+};
 
 /**
  * The typing rows a chat shows: whoever answers it now, and anyone just
@@ -153,6 +169,8 @@ const isMessageBy = (item: Activity | undefined, authorId: string) =>
   item?.type === "message" && item.authorId === authorId;
 
 interface ChatConversationProps {
+  /** Who answers, for the thinking row until their agent row is known. */
+  answerer?: Talkable;
   /** The agent key of whoever answers next (chats.get answering). */
   answeringKey?: string;
   column: string;
@@ -172,6 +190,7 @@ interface ChatConversationProps {
 
 /** The messages of one chat, as a chat: auto-scroll, jump to latest. */
 export const ChatConversation = ({
+  answerer,
   answeringKey,
   column,
   header,
@@ -269,7 +288,8 @@ export const ChatConversation = ({
         authorId: viewerId,
         body: firstText,
         id: "first-message",
-        pending: true,
+        // Saved once the chat exists; only its timeline is still loading.
+        pending: threadId === undefined,
         time: firstAt,
         type: "message",
       }
@@ -280,6 +300,25 @@ export const ChatConversation = ({
       isMessageBy(activities.at(-1), viewerId) &&
       liveAgents(live).length === 0 &&
       asked.size === 0);
+
+  // One slot under the messages: thinking until whoever answers is live,
+  // then their typing rows (the same height, so the messages stay put).
+  let typingSlot: ReactNode = null;
+  if (waiting) {
+    typingSlot = (
+      <ThinkingRow
+        answerer={answerer}
+        answering={answeringKey ? state.byId.get(answeringKey) : undefined}
+      />
+    );
+  } else if (threadId && ready) {
+    typingSlot = (
+      <TypingRows
+        agents={typingAgents(live, answeringKey, asked)}
+        asked={asked}
+      />
+    );
+  }
 
   if (missing) {
     return (
@@ -329,19 +368,7 @@ export const ChatConversation = ({
                 ) : null}
                 {taskCards.rest}
                 {firstMessage ? <ChatBubble item={firstMessage} /> : null}
-                {threadId && ready ? (
-                  <TypingRows
-                    agents={typingAgents(live, answeringKey, asked)}
-                    asked={asked}
-                  />
-                ) : null}
-                {waiting ? (
-                  <ThinkingRow
-                    answering={
-                      answeringKey ? state.byId.get(answeringKey) : undefined
-                    }
-                  />
-                ) : null}
+                {typingSlot}
               </div>
             </div>
             <JumpToLatest

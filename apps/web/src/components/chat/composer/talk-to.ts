@@ -125,6 +125,27 @@ export const mentionedTalkable = (
   }
 };
 
+/**
+ * Who shows as thinking before the answer's own agent row is known: in a
+ * chat, whoever answers now (`chats.get` answering); before the chat exists,
+ * whoever its first message @mentions, else the one it talks to.
+ */
+export const thinkingTalkable = (
+  items: readonly Talkable[],
+  {
+    answering,
+    firstText,
+    value,
+  }: {
+    answering: Talkable | undefined;
+    firstText: string | undefined;
+    value: Talkable | undefined;
+  }
+): Talkable | undefined =>
+  answering ??
+  (firstText ? mentionedTalkable(items, firstText) : undefined) ??
+  value;
+
 const WITH_PARAM =
   /^(?<kind>orchestrator|role):(?<slug>[a-z0-9][a-z0-9-]{0,63})$/u;
 

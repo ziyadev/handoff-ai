@@ -17,7 +17,11 @@ interface Viewer {
 
 const OWNER_VIEWER: Viewer = {
   userId: OWNER,
-  permissions: { agent: ["manage"], thread: ["create"] },
+  permissions: {
+    agent: ["manage"],
+    thread: ["create"],
+    workspace: ["update"],
+  },
 };
 const MEMBER_VIEWER: Viewer = {
   userId: MEMBER,
@@ -25,6 +29,10 @@ const MEMBER_VIEWER: Viewer = {
 };
 
 let viewer: Viewer | null = OWNER_VIEWER;
+/** The active workspace, as workspaces.resolveActive reads it. */
+let workspace = { id: ORG, name: "Friend's workspace", personal: true };
+/** The account's name before onboarding (the computer's user name). */
+let accountName = "Friend";
 
 mock.module("../convex/workspaces", () => ({
   resolveActive: () =>
@@ -32,7 +40,7 @@ mock.module("../convex/workspaces", () => ({
       viewer
         ? {
             userId: viewer.userId,
-            access: { organization: { id: ORG } },
+            access: { organization: workspace },
             permissions: viewer.permissions,
             isFallback: false,
           }
@@ -46,13 +54,16 @@ type Handler = (ctx: unknown, args: unknown) => Promise<unknown>;
 type Row = Record<string, unknown> & { _id: string };
 
 let db: FakeDb;
-let accountUpdates: { input: { update: { name?: string } } }[];
+let accountUpdates: {
+  input: { model: string; update: { name?: string } };
+}[];
 const env = { ...process.env };
 
 const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
   (await (fn as { _handler: Handler })._handler(
     {
       db,
+      runQuery: () => Promise.resolve({ name: accountName }),
       runMutation: (_ref: unknown, input: unknown) => {
         accountUpdates.push(input as (typeof accountUpdates)[number]);
         return Promise.resolve(null);
@@ -89,6 +100,8 @@ beforeEach(() => {
   db = new FakeDb();
   accountUpdates = [];
   viewer = OWNER_VIEWER;
+  workspace = { id: ORG, name: "Friend's workspace", personal: true };
+  accountName = "Friend";
   process.env.HANDOFF_DESKTOP = "1";
   process.env.LLM_GATEWAY_URL = "http://127.0.0.1:14337/llm/v1";
 });
@@ -118,8 +131,11 @@ test("complete saves the name, the email and marks it done", async () => {
     name: "  Dana   Lee ",
     email: " dana@example.com ",
   });
-  expect(accountUpdates).toHaveLength(1);
-  expect(accountUpdates[0]?.input.update.name).toBe("Dana Lee");
+  const userUpdates = accountUpdates.filter(
+    (update) => update.input.model === "user"
+  );
+  expect(userUpdates).toHaveLength(1);
+  expect(userUpdates[0]?.input.update.name).toBe("Dana Lee");
   const [row] = rows("userOnboarding");
   expect(row?.userId).toBe(OWNER);
   expect(row?.email).toBe("dana@example.com");
@@ -130,6 +146,33 @@ test("complete saves the name, the email and marks it done", async () => {
   await run(onboarding.complete, { name: "Dana" });
   expect(rows("userOnboarding")).toHaveLength(1);
   expect(rows("userOnboarding")[0]?.email).toBeUndefined();
+});
+
+const workspaceRenames = () =>
+  accountUpdates
+    .filter((update) => update.input.model === "organization")
+    .map((update) => update.input.update.name);
+
+test("the personal workspace follows the name the person gives", async () => {
+  await run(onboarding.complete, { name: "Dana Lee" });
+  expect(workspaceRenames()).toEqual(["Dana's workspace"]);
+});
+
+test("a workspace the person named, or a shared one, keeps its name", async () => {
+  workspace = { id: ORG, name: "Acme", personal: true };
+  await run(onboarding.complete, { name: "Dana" });
+  workspace = { id: ORG, name: "Friend's workspace", personal: false };
+  await run(onboarding.complete, { name: "Dana" });
+  // A member who can't rename the workspace leaves it alone.
+  workspace = { id: ORG, name: "Friend's workspace", personal: true };
+  viewer = MEMBER_VIEWER;
+  await run(onboarding.complete, { name: "Dana" });
+  // Same first name: nothing to change.
+  viewer = OWNER_VIEWER;
+  accountName = "Dana Smith";
+  workspace = { id: ORG, name: "Dana's workspace", personal: true };
+  await run(onboarding.complete, { name: "Dana Lee" });
+  expect(workspaceRenames()).toEqual([]);
 });
 
 test("complete refuses an empty name or a malformed email", async () => {

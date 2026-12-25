@@ -1,5 +1,6 @@
 import { SKILL_CATEGORIES } from "@handoff/backend/convex/skillModel";
 import {
+  Alert02Icon,
   Search01Icon,
   SparklesIcon,
   WifiDisconnected01Icon,
@@ -32,6 +33,7 @@ import {
   isOfflineError,
   MIN_SEARCH_LENGTH,
   skillErrorMessage,
+  skillErrorTitle,
   useSkillCatalog,
   useSkillDescriptions,
 } from "#/lib/skills.ts";
@@ -126,8 +128,8 @@ const Catalog = ({ category, search, installedOn, onOpen }: CatalogProps) => {
           error,
           "The skills.sh catalog didn't answer."
         )}
-        icon={WifiDisconnected01Icon}
-        title={offline ? "You're offline" : "Couldn't load skills"}
+        icon={offline ? WifiDisconnected01Icon : Alert02Icon}
+        title={skillErrorTitle(error, "Couldn't load skills")}
         tone="error"
       >
         <Button onClick={retry} size="sm" variant="secondary">

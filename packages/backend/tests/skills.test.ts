@@ -329,6 +329,34 @@ describe("skills.sh responses", () => {
     expect(db.rows("skillDescriptionCache")).toHaveLength(2);
   });
 
+  test("errors: no network is offline, a failing skills.sh is not", async () => {
+    const realFetch = globalThis.fetch;
+    const codeOf = async () => {
+      try {
+        await skills.fetchJson("http://127.0.0.1:9/api/search?q=pdf");
+        return "ok";
+      } catch (error) {
+        return error instanceof ConvexError
+          ? (error.data as { code: string }).code
+          : "other";
+      }
+    };
+    try {
+      globalThis.fetch = (() =>
+        Promise.resolve(
+          new Response("oops", { status: 500 })
+        )) as unknown as typeof fetch;
+      expect(await codeOf()).toBe("unavailable");
+      globalThis.fetch = (() =>
+        Promise.reject(
+          new TypeError("network down")
+        )) as unknown as typeof fetch;
+      expect(await codeOf()).toBe("offline");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   test("URLs: the configured base, encoded ids", () => {
     expect(model.skillsBaseUrl(undefined)).toBe("https://skills.sh");
     expect(model.skillsBaseUrl(" http://127.0.0.1:9/ ")).toBe(

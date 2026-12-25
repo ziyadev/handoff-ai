@@ -185,6 +185,20 @@ export const useAttachments = () => {
     });
   }, []);
 
+  /** Removes the chips of these (sent) attachments; newer ones stay. */
+  const removeSent = useCallback((sent: readonly Id<"threadAttachments">[]) => {
+    setAttachments((current) =>
+      current.filter((item) => {
+        const gone =
+          item.attachmentId !== undefined && sent.includes(item.attachmentId);
+        if (gone) {
+          revoke(item);
+        }
+        return !gone;
+      })
+    );
+  }, []);
+
   const attachmentIds = useMemo(
     () =>
       attachments.flatMap((item) =>
@@ -195,7 +209,16 @@ export const useAttachments = () => {
   const uploading = attachments.some((item) => item.status === "uploading");
   const failed = attachments.some((item) => item.status === "error");
 
-  return { add, attachmentIds, attachments, clear, failed, remove, uploading };
+  return {
+    add,
+    attachmentIds,
+    attachments,
+    clear,
+    failed,
+    remove,
+    removeSent,
+    uploading,
+  };
 };
 
 export type AttachmentsState = ReturnType<typeof useAttachments>;

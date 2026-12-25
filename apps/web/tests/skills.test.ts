@@ -6,6 +6,7 @@ import {
   isOfflineError,
   savedSummary,
   skillErrorMessage,
+  skillErrorTitle,
   skillsOn,
   targetKey,
   targetsFromKeys,
@@ -80,5 +81,16 @@ describe("skills marketplace helpers", () => {
     expect(skillErrorMessage(offline, "x")).toBe("skills.sh is unreachable.");
     expect(isOfflineError(new Error("nope"))).toBe(false);
     expect(skillErrorMessage(new Error("nope"), "fallback")).toBe("fallback");
+  });
+
+  test("errors: offline only without a network, an outage says so", () => {
+    const offline = new ConvexError({ code: "offline", message: "x" });
+    const outage = new ConvexError({ code: "unavailable", message: "x" });
+    expect(skillErrorTitle(offline, "Couldn't")).toBe("You're offline");
+    expect(isOfflineError(outage)).toBe(false);
+    expect(skillErrorTitle(outage, "Couldn't")).toBe(
+      "skills.sh isn't answering"
+    );
+    expect(skillErrorTitle(new Error("nope"), "Couldn't")).toBe("Couldn't");
   });
 });

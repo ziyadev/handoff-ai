@@ -32,6 +32,7 @@ import {
   parseWithParam,
   talkableFor,
   targetOf,
+  thinkingTalkable,
 } from "#/components/chat/composer/talk-to.ts";
 import {
   TalkToSwitcher,
@@ -123,6 +124,13 @@ const useTalkTo = (
   const target = chat ? (chat.chatWith as TalkTarget | null) : newChatTarget;
   const value = talkableFor(items, target);
   const answering = chat ? answeringTalkable(items, chat.answering) : value;
+  /** Before the chat exists, its first message's @mention answers it. */
+  const thinkingAs = (firstText: string | undefined) =>
+    thinkingTalkable(items, {
+      answering: chat ? answering : undefined,
+      firstText,
+      value,
+    });
   const chatId = chat?._id;
   const pick = useCallback(
     (item: Talkable) => {
@@ -140,7 +148,7 @@ const useTalkTo = (
     },
     [chatId, setOrchestrator]
   );
-  return { answering, items, newChatTarget, pick, value };
+  return { answering, items, newChatTarget, pick, thinkingAs, value };
 };
 
 const ChatSurface = ({
@@ -166,28 +174,52 @@ const ChatSurface = ({
   const { data: chat } = useQuery(chatQuery(chatId));
   const talk = useTalkTo(chat, initialWith);
 
-  const { clear: clearAttachments } = attachments;
+  /**
+   * Attachments already on their way with a message. Taken at send time, not
+   * when the send returns, so a message sent right after never carries them
+   * again (the backend refuses an attachment that's already in the chat).
+   */
+  const inFlight = useRef(new Set<Id<"threadAttachments">>());
+  const takeAttachments = useCallback(() => {
+    const ids = attachmentIds.current.filter((id) => !inFlight.current.has(id));
+    for (const id of ids) {
+      inFlight.current.add(id);
+    }
+    return ids;
+  }, []);
+  const { removeSent } = attachments;
+  /** Sent: their chips go. Not sent: they stay, ready for the next try. */
+  const settleAttachments = useCallback(
+    (ids: Id<"threadAttachments">[], sent: boolean) => {
+      if (sent) {
+        removeSent(ids);
+        return;
+      }
+      for (const id of ids) {
+        inFlight.current.delete(id);
+      }
+    },
+    [removeSent]
+  );
   const post = useCallback(
     async (body: string): Promise<boolean> => {
       if (!chatId) {
         return false;
       }
+      const sentIds = takeAttachments();
       try {
-        await send({
-          chatId,
-          text: body,
-          attachmentIds: attachmentIds.current,
-        });
-        clearAttachments();
+        await send({ chatId, text: body, attachmentIds: sentIds });
+        settleAttachments(sentIds, true);
         return true;
       } catch (error) {
+        settleAttachments(sentIds, false);
         toast.error(
           threadErrorMessage(error, "Couldn't send that. Try again.")
         );
         return false;
       }
     },
-    [chatId, clearAttachments, send]
+    [chatId, send, settleAttachments, takeAttachments]
   );
   const options = useMemo(() => ({ post }), [post]);
   const state = useThreadState(chatId ? { id: chatId } : undefined, options);
@@ -223,6 +255,7 @@ const ChatSurface = ({
         .catch(() => dispatch({ type: "docked" }));
     }
     setSending(true);
+    const sentIds = takeAttachments();
     try {
       const created = await create({
         text: body,
@@ -238,14 +271,13 @@ const ChatSurface = ({
               >,
             }
           : {}),
-        ...(attachmentIds.current.length > 0
-          ? { attachmentIds: attachmentIds.current }
-          : {}),
+        ...(sentIds.length > 0 ? { attachmentIds: sentIds } : {}),
       });
-      clearAttachments();
+      settleAttachments(sentIds, true);
       setChatId(created.chatId);
       onCreated(created.chatId);
     } catch (error) {
+      settleAttachments(sentIds, false);
       toast.error(
         threadErrorMessage(error, "Couldn't start the chat. Try again.")
       );
@@ -259,7 +291,11 @@ const ChatSurface = ({
 
   const submit = () => {
     const body = text.trim();
-    if (!body || sending) {
+    // A long paste turns into an attachment: it goes alone, too.
+    const hasAttachments = attachmentIds.current.some(
+      (id) => !inFlight.current.has(id)
+    );
+    if (!(body || hasAttachments) || sending) {
       return;
     }
     if (chatId) {
@@ -314,7 +350,9 @@ const ChatSurface = ({
   const missing =
     chatId !== undefined &&
     (state.status === "missing" || state.status === "failed");
-  const answeringName = talk.answering?.name ?? "Handoff";
+  // Where a message without an @mention goes: the one the chat talks to (an
+  // @mention answers only its own message).
+  const answeringName = talk.value?.name ?? "Handoff";
   let placeholder = "Ask anything, or hand off some work…";
   if (docked) {
     placeholder = `Reply to ${answeringName}…`;
@@ -348,6 +386,7 @@ const ChatSurface = ({
       >
         {docked ? (
           <ChatConversation
+            answerer={talk.thinkingAs(firstText)}
             answeringKey={chat?.answering.agentKey ?? undefined}
             column={COLUMN}
             firstText={firstText}

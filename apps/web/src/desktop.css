@@ -144,9 +144,18 @@ html[data-desktop]:not([data-desktop="mac"]) .desktop-window-controls {
 }
 
 /* Title bars keep their own buttons clear of the caption buttons. */
-html[data-desktop]:not([data-desktop="mac"]) header[data-desktop-titlebar],
-html[data-desktop]:not([data-desktop="mac"]) [data-peek-header] {
+html[data-desktop]:not([data-desktop="mac"]) header[data-desktop-titlebar] {
   padding-right: calc(3 * var(--desktop-caption-w) + 8px);
+}
+
+/* Side panels (every right-hand sheet: a skill, a task, a session, ...) open
+   under the caption buttons, never beneath them: their own Close and Full
+   page buttons would sit under the window's and a click would close the
+   app. */
+html[data-desktop]:not([data-desktop="mac"])
+  [data-slot="sheet-content"][data-side="right"] {
+  top: var(--desktop-caption-h);
+  height: auto;
 }
 
 /* macOS: room for the traffic lights. The sidebar starts below them, level

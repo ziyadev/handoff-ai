@@ -94,10 +94,7 @@ export const PeekSheet = ({
         <SheetDescription className="sr-only">
           The task, opened beside your list.
         </SheetDescription>
-        <div
-          className="flex h-9 shrink-0 items-center justify-end gap-1 border-b px-2"
-          data-peek-header=""
-        >
+        <div className="flex h-9 shrink-0 items-center justify-end gap-1 border-b px-2">
           {threadId ? (
             <Button asChild size="sm" variant="ghost">
               <Link params={{ threadId }} to="/threads/$threadId">

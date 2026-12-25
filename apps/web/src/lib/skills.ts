@@ -115,10 +115,29 @@ export const skillErrorMessage = (error: unknown, fallback: string): string => {
   return typeof message === "string" ? message : fallback;
 };
 
-/** skills.sh couldn't be reached (network or its own outage). */
+const errorCode = (error: unknown): unknown =>
+  error instanceof ConvexError
+    ? (error.data as { code?: unknown } | null)?.code
+    : undefined;
+
+/** skills.sh couldn't be reached: no network on this computer. */
 export const isOfflineError = (error: unknown): boolean =>
-  error instanceof ConvexError &&
-  (error.data as { code?: unknown } | null)?.code === "offline";
+  errorCode(error) === "offline";
+
+/**
+ * The title of a skills.sh failure: offline only when the network is gone;
+ * skills.sh's own outage says so; anything else is `fallback`.
+ */
+export const skillErrorTitle = (error: unknown, fallback: string): string => {
+  const code = errorCode(error);
+  if (code === "offline") {
+    return "You're offline";
+  }
+  if (code === "unavailable") {
+    return "skills.sh isn't answering";
+  }
+  return fallback;
+};
 
 export const githubUrl = (source: string): string =>
   `https://github.com/${source}`;

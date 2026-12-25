@@ -128,7 +128,7 @@ interface ComposerDockFooterProps {
 /** ~30px visible strip below the card; its first 12px sit under the card. */
 const ComposerDockFooter = ({ children }: ComposerDockFooterProps) => (
   <div
-    className={cn(STRIP, "-mt-3 rounded-b-2xl px-1.5 pt-3")}
+    className={cn(STRIP, "@container/strip -mt-3 rounded-b-2xl px-1.5 pt-3")}
     data-slot="composer-dock-footer"
   >
     <div className="flex h-7.5 min-w-0 items-center gap-1.5">{children}</div>

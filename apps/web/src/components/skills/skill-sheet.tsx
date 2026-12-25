@@ -1,6 +1,7 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import {
   Add01Icon,
+  Alert02Icon,
   Cancel01Icon,
   File01Icon,
   GithubIcon,
@@ -40,6 +41,7 @@ import {
   isOfflineError,
   savedSummary,
   skillErrorMessage,
+  skillErrorTitle,
   skillsShUrl,
   targetKey,
   targetsFromKeys,
@@ -252,8 +254,8 @@ const SkillPreview = ({ skillId }: { skillId: string }) => {
           error,
           "skills.sh didn't send this skill's files."
         )}
-        icon={WifiDisconnected01Icon}
-        title={isOfflineError(error) ? "You're offline" : "Couldn't load it"}
+        icon={isOfflineError(error) ? WifiDisconnected01Icon : Alert02Icon}
+        title={skillErrorTitle(error, "Couldn't load it")}
         tone="error"
       >
         <Button onClick={retry} size="sm" variant="secondary">
