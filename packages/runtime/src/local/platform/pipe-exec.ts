@@ -1,7 +1,9 @@
 /**
  * One host process behind the `ExecProcess` interface (no PTY), with
  * `node:child_process`. POSIX processes get their own process group, so
- * `kill()` also stops what a shell script started.
+ * `kill()` also stops what a shell script started; on Windows `kill()`
+ * stops the process tree. Processes run below the app's priority
+ * (process-tree.ts).
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -9,8 +11,11 @@ import { Readable, Writable } from "node:stream";
 import { cmdLine, parseCmdShim } from "./command-line.ts";
 import type { ExecHandle } from "./host-container.ts";
 import { resolveNode } from "./host-env.ts";
+import { killTree, lowerPriority } from "./process-tree.ts";
 
 const IS_WINDOWS = process.platform === "win32";
+/** After a process exits, how long its pipes may stay open (see pipeExec). */
+const PIPE_GRACE_MS = 3000;
 const WINDOWS_SCRIPT = /\.(?:cmd|bat)$/iu;
 const SIGNALS: Record<number, NodeJS.Signals> = {
   1: "SIGHUP",
@@ -58,10 +63,19 @@ const merge = (a: Readable, b: Readable): ReadableStream<Uint8Array> => {
         }
       };
       for (const stream of [a, b]) {
+        let closed = false;
+        const closeOnce = () => {
+          if (!closed) {
+            closed = true;
+            ended();
+          }
+        };
         stream.on("data", (chunk: Buffer) =>
           controller.enqueue(new Uint8Array(chunk))
         );
-        stream.on("end", ended);
+        stream.on("end", closeOnce);
+        // Destroyed after the process exited (pipeExec): "close", no "end".
+        stream.on("close", closeOnce);
         stream.on("error", (error) => controller.error(error));
       }
     },
@@ -75,7 +89,8 @@ const merge = (a: Readable, b: Readable): ReadableStream<Uint8Array> => {
 const explained = (
   stream: ReadableStream<Uint8Array>,
   done: Promise<number>,
-  failure: () => Error | undefined
+  failure: () => Error | undefined,
+  cut: () => boolean = () => false
 ): ReadableStream<Uint8Array> => {
   const reader = stream.getReader();
   return new ReadableStream<Uint8Array>({
@@ -89,6 +104,12 @@ const explained = (
         }
       } catch (error) {
         await done;
+        if (cut()) {
+          // We closed it: the process exited, something it left running
+          // still held the pipe. That is the end of its output.
+          controller.close();
+          return;
+        }
         controller.error(failure() ?? error);
       }
     },
@@ -193,6 +214,9 @@ export const pipeExec = (
       stderrMode === "ignore" ? "ignore" : "pipe",
     ],
   });
+  lowerPriority(child.pid);
+  /** The pipes were closed by us after the process exited (see below). */
+  let pipesCut = false;
   const done = new Promise<number>((resolve) => {
     child.once("error", (error) => {
       failure = spawnFailure(program, error);
@@ -200,6 +224,18 @@ export const pipeExec = (
     });
     child.once("close", (code, signal) => {
       resolve(code ?? (signal ? 128 + (Number(signal) || 9) : -1));
+    });
+    // A process that exited while something it started (a render, a dev
+    // server) still holds its stdout/stderr never "closes": its output
+    // ends shortly after it exits all the same.
+    child.once("exit", () => {
+      const timer = setTimeout(() => {
+        pipesCut = true;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, PIPE_GRACE_MS);
+      timer.unref?.();
+      child.once("close", () => clearTimeout(timer));
     });
   });
   if (options.stdin instanceof ReadableStream && child.stdin) {
@@ -215,26 +251,44 @@ export const pipeExec = (
       ? explained(
           Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>,
           done,
-          () => failure
+          () => failure,
+          () => pipesCut
         )
       : null;
   if (stderrMode === "combined" && child.stdout && child.stderr) {
-    stdout = explained(merge(child.stdout, child.stderr), done, () => failure);
+    stdout = explained(
+      merge(child.stdout, child.stderr),
+      done,
+      () => failure,
+      () => pipesCut
+    );
   } else {
     stdout = toWeb(child.stdout);
     stderr = toWeb(child.stderr);
   }
-  const kill = (signal?: number): void => {
-    const name = SIGNALS[signal ?? 9] ?? "SIGKILL";
+  const killChild = (name: NodeJS.Signals): void => {
     try {
-      if (!IS_WINDOWS && child.pid) {
-        process.kill(-child.pid, name);
-      } else {
-        child.kill(name);
-      }
+      child.kill(name);
     } catch {
       // Already exited.
     }
+  };
+  const kill = (signal?: number): void => {
+    const name = SIGNALS[signal ?? 9] ?? "SIGKILL";
+    if (child.pid && !IS_WINDOWS) {
+      killTree(child.pid, name).catch(() => undefined);
+      return;
+    }
+    const forced = name === "SIGKILL" || name === "SIGTERM";
+    if (child.pid && forced && child.exitCode === null) {
+      // taskkill /T walks the tree from the process: it goes first, the
+      // process itself (should taskkill fail) after.
+      killTree(child.pid, name)
+        .catch(() => undefined)
+        .finally(() => killChild(name));
+      return;
+    }
+    killChild(name);
   };
   return {
     pid: child.pid ?? -1,

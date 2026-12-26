@@ -6,7 +6,7 @@
  * environment value and working directory, so the same shell scripts run
  * unchanged. `destroy()` wipes the sandbox, like a container stop.
  */
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { PresentedFile } from "../../presented-files.ts";
 import type { FileAllowlist } from "../files.ts";
@@ -21,6 +21,13 @@ import {
   toShellPath,
 } from "./host-env.ts";
 import { pipeExec } from "./pipe-exec.ts";
+import type { ProcessSpan } from "./process-tree.ts";
+import {
+  groupAlive,
+  reapTrees,
+  wipeDirectory,
+  wipeDirectorySync,
+} from "./process-tree.ts";
 import { ptyExec } from "./pty-exec.ts";
 
 /** `sh`, `bash` (or `.../sh.exe`): programs that read POSIX paths. */
@@ -32,6 +39,9 @@ const toNativePath = (path: string): string =>
 
 /** Programs Git for Windows provides (the runtime's scripts need them). */
 const GIT_TOOL = /^(?:git|sh|bash|env|tar)$/u;
+
+/** How long a teardown waits for killed processes to exit. */
+const EXIT_WAIT_MS = 5000;
 
 const MAPPED_ROOTS = ["/home/agent", "/home/claude", "/home/codex", "/tmp"];
 /** The agent's work tree: a folder on the computer when one is mounted. */
@@ -62,6 +72,11 @@ export type ExecHandle = ExecProcess & { done: Promise<number> };
 export class HostContainer {
   readonly #options: HostContainerOptions;
   readonly #live = new Set<ExecHandle>();
+  /**
+   * Every process this sandbox started since its last wipe: what they left
+   * running (a crashed agent's render) is reaped when the sandbox goes.
+   */
+  readonly #started = new Map<number, ProcessSpan>();
   #running: boolean;
   #stopped: (() => void) | undefined;
   /** A folder on the computer used as `/home/agent/work` (direct folders). */
@@ -150,7 +165,9 @@ export class HostContainer {
   /** A fresh container: anything a previous run left behind is wiped. */
   start(_options?: ContainerStartupOptions): void {
     if (!this.#running) {
-      rmSync(this.#options.root, { recursive: true, force: true });
+      // Renamed aside at once, removed in the background: a large leftover
+      // sandbox never blocks the app's process.
+      wipeDirectorySync(this.#options.root);
     }
     for (const dir of MAPPED_ROOTS) {
       mkdirSync(join(this.#options.root, dir), { recursive: true });
@@ -185,15 +202,28 @@ export class HostContainer {
     }
   }
 
-  destroy(): Promise<void> {
+  /**
+   * Stops every process (and what they started, also what outlived its
+   * parent), then wipes the sandbox in the background: Windows keeps the
+   * files of a process that is just exiting locked (EBUSY) for a moment,
+   * so the removal retries instead of failing the teardown.
+   */
+  async destroy(): Promise<void> {
+    const live = [...this.#live];
     this.stopProcesses();
     this.#running = false;
     this.#workFolder = undefined;
-    rmSync(this.#options.root, { recursive: true, force: true });
+    await Promise.race([
+      Promise.allSettled(live.map((handle) => handle.done)),
+      new Promise((resolve) => setTimeout(resolve, EXIT_WAIT_MS)),
+    ]);
+    const started = [...this.#started.entries()];
+    this.#started.clear();
+    await reapTrees(started);
     const stopped = this.#stopped;
     this.#stopped = undefined;
     stopped?.();
-    return Promise.resolve();
+    await wipeDirectory(this.#options.root);
   }
 
   /**
@@ -282,7 +312,19 @@ export class HostContainer {
       ? ptyExec(resolved, args, { cwd, env, options })
       : pipeExec(resolved, args, { cwd, env, options });
     this.#live.add(handle);
-    handle.done.finally(() => this.#live.delete(handle));
+    const { pid } = handle;
+    const span: ProcessSpan = { startedAt: Date.now() };
+    if (pid > 0) {
+      this.#started.set(pid, span);
+    }
+    handle.done.finally(() => {
+      this.#live.delete(handle);
+      span.endedAt = Date.now();
+      // Nothing it started outlived it: nothing to reap later.
+      if (pid > 0 && !groupAlive(pid)) {
+        this.#started.delete(pid);
+      }
+    });
     if (options.signal) {
       const abort = () => handle.kill();
       options.signal.addEventListener("abort", abort, { once: true });

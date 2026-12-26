@@ -27,6 +27,8 @@ import {
   WORKDIR,
 } from "./repo-prep-spec.ts";
 import type { RunErrorCode } from "./run-failure.ts";
+import type { RunTodo } from "./run-todos.ts";
+import { MAX_RUN_TODO_TITLE, MAX_RUN_TODOS } from "./run-todos.ts";
 import type { RunSkill } from "./skills.ts";
 import { parseRunSkills } from "./skills.ts";
 import { MAX_TOKEN_LENGTH } from "./tokens.ts";
@@ -301,6 +303,11 @@ export interface RunCallback {
    * written (an older one when this suspend saved none); absent = none.
    */
   snapshotSavedAt?: number;
+  /**
+   * `items` only: the agent's to-do list as of this callback (run-todos.ts),
+   * when it changed since the last one. Always the whole list.
+   */
+  todos?: RunTodo[];
   /** Turn number within the run the event belongs to. */
   turn?: number;
   /** `remote-control-started` only: the claude.ai session URL. */
@@ -817,6 +824,12 @@ export const MAX_COMMAND = 1024;
 export const MAX_RUN_ERROR = 1000;
 export const MAX_ITEMS_PER_POST = 50;
 export const FLUSH_INTERVAL_MS = 1500;
+/**
+ * A to-do list change goes out this soon (with whatever items are
+ * buffered): progress shows within a second, and a burst of changes is one
+ * callback carrying the latest list.
+ */
+export const TODO_FLUSH_MS = 250;
 /** Every callback body stays under 64 KB; keep headroom for the envelope. */
 export const MAX_RUN_CALLBACK_BYTES = 56 * 1024;
 
@@ -845,6 +858,28 @@ export const scrub = (text: string, secrets: readonly string[]): string => {
   return redact(clean);
 };
 
+/**
+ * Room kept around a clamp before scrubbing: longer than any secret or
+ * token shape, so one cut in half by the first clamp is cut off by the
+ * second one, never shown in part.
+ */
+const SCRUB_MARGIN = 16 * 1024;
+
+/**
+ * Scrubs, then keeps the start of `text`. A huge text is cut first, so a
+ * multi-MB output is never scanned whole (the runtime shares its process
+ * with the app).
+ */
+const scrubHead = (text: string, secrets: readonly string[], max: number) =>
+  clampHead(scrub(text.slice(0, max + SCRUB_MARGIN), secrets), max);
+
+/** Scrubs, then keeps the end of `text` (see `scrubHead`). */
+const scrubTail = (text: string, secrets: readonly string[], max: number) =>
+  clampTail(
+    scrub(text.slice(Math.max(0, text.length - max - SCRUB_MARGIN)), secrets),
+    max
+  );
+
 /** Redacts and clamps one item to its per-type limit. */
 export const cleanItem = (
   item: SessionItem,
@@ -854,18 +889,18 @@ export const cleanItem = (
     case "tool-call":
       return {
         ...item,
-        tool: clampHead(scrub(item.tool, secrets), 100),
-        command: clampHead(scrub(item.command, secrets), MAX_COMMAND),
+        tool: scrubHead(item.tool, secrets, 100),
+        command: scrubHead(item.command, secrets, MAX_COMMAND),
       };
     case "tool-result":
       return {
         ...item,
-        output: clampTail(scrub(item.output, secrets), MAX_TOOL_OUTPUT),
+        output: scrubTail(item.output, secrets, MAX_TOOL_OUTPUT),
       };
     default:
       return {
         ...item,
-        text: clampHead(scrub(item.text, secrets), MAX_MESSAGE_TEXT),
+        text: scrubHead(item.text, secrets, MAX_MESSAGE_TEXT),
       };
   }
 };
@@ -875,6 +910,38 @@ const encoder = new TextEncoder();
 export const jsonBytes = (value: unknown): number =>
   encoder.encode(JSON.stringify(value)).byteLength;
 
+/** Room a callback keeps for the to-do list (cleanTodos fits it in). */
+export const MAX_TODOS_BYTES = 12 * 1024;
+
+/**
+ * The to-do list as sent: redacted, clamped, and cut to MAX_TODOS_BYTES
+ * (present-tense lines go first, then items from the end).
+ */
+export const cleanTodos = (
+  todos: readonly RunTodo[],
+  secrets: readonly string[]
+): RunTodo[] => {
+  let clean = todos.slice(0, MAX_RUN_TODOS).map((todo) => ({
+    ...todo,
+    title: clampHead(scrub(todo.title, secrets), MAX_RUN_TODO_TITLE),
+    ...(todo.activeForm
+      ? {
+          activeForm: clampHead(
+            scrub(todo.activeForm, secrets),
+            MAX_RUN_TODO_TITLE
+          ),
+        }
+      : {}),
+  }));
+  if (jsonBytes(clean) > MAX_TODOS_BYTES) {
+    clean = clean.map(({ activeForm: _line, ...todo }) => todo);
+  }
+  while (clean.length > 0 && jsonBytes(clean) > MAX_TODOS_BYTES) {
+    clean = clean.slice(0, -1);
+  }
+  return clean;
+};
+
 /**
  * Splits items into chunks of at most `maxItems` whose JSON stays under
  * `maxBytes` (items are already clamped, so one always fits).
@@ -882,7 +949,7 @@ export const jsonBytes = (value: unknown): number =>
 export const chunkItems = (
   items: readonly SessionItem[],
   maxItems = MAX_ITEMS_PER_POST,
-  maxBytes = MAX_RUN_CALLBACK_BYTES - 1024
+  maxBytes = MAX_RUN_CALLBACK_BYTES - 1024 - MAX_TODOS_BYTES
 ): SessionItem[][] => {
   const chunks: SessionItem[][] = [];
   let current: SessionItem[] = [];
@@ -910,26 +977,38 @@ export interface ItemBatcher {
   add: (items: readonly SessionItem[]) => void;
   /** Sends whatever is buffered; resolves once every send so far is done. */
   flush: () => Promise<void>;
+  /**
+   * Something besides items changed (the agent's to-do list): send within
+   * `nudgeMs`, with no items if none are buffered. Nudges in that window
+   * share one send.
+   */
+  nudge: () => void;
 }
 
 export interface BatcherOptions {
   intervalMs?: number;
   maxItems?: number;
+  /** How soon a nudge sends (default TODO_FLUSH_MS). */
+  nudgeMs?: number;
   /** Called with each chunk, one at a time, in order. */
   send: (items: SessionItem[]) => Promise<void>;
 }
 
 /**
  * Buffers items and sends them in order: as soon as `maxItems` are
- * buffered, or `intervalMs` after the first buffered item.
+ * buffered, or `intervalMs` after the first buffered item (`nudgeMs` after
+ * a nudge).
  */
 export const createItemBatcher = ({
   send,
   maxItems = MAX_ITEMS_PER_POST,
   intervalMs = FLUSH_INTERVAL_MS,
+  nudgeMs = TODO_FLUSH_MS,
 }: BatcherOptions): ItemBatcher => {
   let buffer: SessionItem[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let dueAt = 0;
+  let nudged = false;
   let chain: Promise<void> = Promise.resolve();
 
   const drain = (): Promise<void> => {
@@ -937,10 +1016,25 @@ export const createItemBatcher = ({
     timer = undefined;
     const pending = buffer;
     buffer = [];
-    for (const chunk of chunkItems(pending, maxItems)) {
+    const chunks = chunkItems(pending, maxItems);
+    if (chunks.length === 0 && nudged) {
+      chunks.push([]);
+    }
+    nudged = false;
+    for (const chunk of chunks) {
       chain = chain.then(() => send(chunk)).catch(() => undefined);
     }
     return chain;
+  };
+
+  const schedule = (ms: number) => {
+    const at = Date.now() + ms;
+    if (timer !== undefined && dueAt <= at) {
+      return;
+    }
+    clearTimeout(timer);
+    dueAt = at;
+    timer = setTimeout(drain, ms);
   };
 
   return {
@@ -953,9 +1047,13 @@ export const createItemBatcher = ({
         drain();
         return;
       }
-      timer ??= setTimeout(drain, intervalMs);
+      schedule(intervalMs);
     },
     flush: drain,
+    nudge: () => {
+      nudged = true;
+      schedule(nudgeMs);
+    },
   };
 };
 

@@ -8,7 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Markdown } from "#/components/markdown.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import {
@@ -16,6 +16,7 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -38,6 +39,13 @@ type ReviewItem = Extract<SessionItem, { type: "review" }>;
 type Block =
   | Exclude<SessionItem, ToolCall | ToolResult>
   | { call?: ToolCall; id: string; result?: ToolResult; type: "tool" };
+
+/**
+ * Steps drawn at once. A busy agent's transcript holds up to 1000 items and
+ * grows every second: only the latest steps are drawn, earlier ones on
+ * request, so a live transcript never makes the page stutter.
+ */
+const TRANSCRIPT_WINDOW = 150;
 
 /** `path` or `path:12-18`, as Read/Edit tool calls print them. */
 const FILE_ARG = /^(?<path>[\w./-]+?)(?::(?<line>\d+(?:-\d+)?))?$/u;
@@ -299,17 +307,19 @@ const ReviewBlock = ({
   );
 };
 
-const TranscriptBlock = ({
-  authors,
-  block,
-  live,
-  sessionId,
-}: {
+interface TranscriptBlockProps {
   authors: ReadonlyMap<string, Participant> | undefined;
   block: Block;
   live: boolean;
   sessionId: string | undefined;
-}) => {
+}
+
+const TranscriptBlockView = ({
+  authors,
+  block,
+  live,
+  sessionId,
+}: TranscriptBlockProps) => {
   const viewer = useViewer();
   if (block.type === "tool") {
     return (
@@ -355,6 +365,34 @@ const TranscriptBlock = ({
   );
 };
 
+/** Whether two blocks draw the same (items never change once stored). */
+const sameBlock = (a: Block, b: Block): boolean => {
+  if (a.id !== b.id || a.type !== b.type) {
+    return false;
+  }
+  if (a.type === "tool" && b.type === "tool") {
+    return (
+      a.call?.id === b.call?.id &&
+      a.result?.id === b.result?.id &&
+      a.result?.output === b.result?.output
+    );
+  }
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+};
+
+/**
+ * One step, redrawn only when it changed: a new item arriving must not
+ * redraw the steps before it.
+ */
+const TranscriptBlock = memo(
+  TranscriptBlockView,
+  (prev: TranscriptBlockProps, next: TranscriptBlockProps) =>
+    prev.live === next.live &&
+    prev.authors === next.authors &&
+    prev.sessionId === next.sessionId &&
+    sameBlock(prev.block, next.block)
+);
+
 /** Thought / tool call + terminal output / message / review transcript of one session. */
 export const SessionTranscript = ({
   authors,
@@ -379,6 +417,14 @@ export const SessionTranscript = ({
   sessionId?: string;
 }) => {
   const showEmpty = items.length === 0 && Boolean(empty);
+  const blocks = useMemo(() => toBlocks(items), [items]);
+  const [shown, setShown] = useState(TRANSCRIPT_WINDOW);
+  const visible = blocks.length > shown ? blocks.slice(-shown) : blocks;
+  const hidden = blocks.length - visible.length;
+  const showEarlier = useCallback(
+    () => setShown((count) => count + TRANSCRIPT_WINDOW),
+    []
+  );
   // Follow new items and streaming output only while the reader is at the end.
   const scroll = useStickToBottom<HTMLDivElement, HTMLOListElement>({
     itemCount: items.length,
@@ -414,7 +460,19 @@ export const SessionTranscript = ({
           )}
           ref={scroll.contentRef}
         >
-          {toBlocks(items).map((block) => (
+          {hidden > 0 ? (
+            <li className="flex justify-center">
+              <Button
+                className="text-fg-3"
+                onClick={showEarlier}
+                size="sm"
+                variant="ghost"
+              >
+                {`Show ${Math.min(hidden, TRANSCRIPT_WINDOW)} earlier steps`}
+              </Button>
+            </li>
+          ) : null}
+          {visible.map((block) => (
             <li key={block.id}>
               <TranscriptBlock
                 authors={authors}

@@ -119,6 +119,23 @@ export interface ThreadTodo {
   updatedAt: number;
 }
 
+/** One item of an agent's own to-do list (its harness's TodoWrite & co.). */
+export interface AgentTodo {
+  /** Present-tense line while in progress ("Running tests"). */
+  activeForm?: string;
+  id: string;
+  status: ThreadTodoStatus;
+  title: string;
+}
+
+/** An agent run's own to-do list (api.sessionTodos.listForThread). */
+export interface AgentTodoList {
+  agentKey: string;
+  items: AgentTodo[];
+  sessionId: string;
+  updatedAt: number;
+}
+
 export interface Fact {
   label: string;
   mono?: boolean;

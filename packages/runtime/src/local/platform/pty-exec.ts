@@ -7,6 +7,7 @@
 import type { ExecHandle } from "./host-container.ts";
 import type { SpawnInput } from "./pipe-exec.ts";
 import { pipeExec } from "./pipe-exec.ts";
+import { lowerPriority } from "./process-tree.ts";
 
 interface BunTerminal {
   close: () => void;
@@ -67,6 +68,7 @@ export const ptyExec = (
       data: (_terminal, data) => output?.enqueue(new Uint8Array(data)),
     },
   });
+  lowerPriority(child.pid);
   const done = child.exited.then(
     (code) => {
       try {

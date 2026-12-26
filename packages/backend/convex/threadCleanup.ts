@@ -6,7 +6,7 @@ import { internalMutation } from "./_generated/server";
 
 // Removes a deleted workspace's threads and everything under them (agents,
 // timeline, links, sessions with their transcripts and CI runs, orchestrator
-// events, inbox rows, read marks, plan items, attachments with their files), then the workspace's
+// events, inbox rows, read marks, plan items, agents' to-do lists, attachments with their files), then the workspace's
 // unsent uploads, upload tickets, orchestrator spend and the counter, BATCH rows per run, rescheduling until done.
 // Separate module so workspaces.ts doesn't import threads.ts.
 
@@ -55,11 +55,16 @@ const deleteThreadChildren = async (
       .query("sessionRunSeqs")
       .withIndex("by_sessionId", (q) => q.eq("sessionId", session._id))
       .take(BATCH);
-    await Promise.all(
-      runSeqs.map((row) => ctx.db.delete("sessionRunSeqs", row._id))
-    );
+    const todoLists = await ctx.db
+      .query("sessionTodos")
+      .withIndex("by_sessionId", (q) => q.eq("sessionId", session._id))
+      .take(BATCH);
+    await Promise.all([
+      ...runSeqs.map((row) => ctx.db.delete("sessionRunSeqs", row._id)),
+      ...todoLists.map((row) => ctx.db.delete("sessionTodos", row._id)),
+    ]);
     await ctx.db.delete("sessions", session._id);
-    deleted += 1 + runSeqs.length;
+    deleted += 1 + runSeqs.length + todoLists.length;
   }
   const [
     activities,

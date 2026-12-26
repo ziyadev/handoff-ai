@@ -171,6 +171,8 @@ import type * as runProtocol from "../runProtocol.js";
 import type * as sessionBrief from "../sessionBrief.js";
 import type * as sessionCapacity from "../sessionCapacity.js";
 import type * as sessionGit from "../sessionGit.js";
+import type * as sessionTodoModel from "../sessionTodoModel.js";
+import type * as sessionTodos from "../sessionTodos.js";
 import type * as sessionWatchdog from "../sessionWatchdog.js";
 import type * as sessions from "../sessions.js";
 import type * as setup from "../setup.js";
@@ -237,6 +239,7 @@ import type * as workerMcp from "../workerMcp.js";
 import type * as workerReportModel from "../workerReportModel.js";
 import type * as workerReports from "../workerReports.js";
 import type * as workspaceLogo from "../workspaceLogo.js";
+import type * as workspaceNames from "../workspaceNames.js";
 import type * as workspaces from "../workspaces.js";
 
 import type {
@@ -409,6 +412,8 @@ declare const fullApi: ApiFromModules<{
   sessionBrief: typeof sessionBrief;
   sessionCapacity: typeof sessionCapacity;
   sessionGit: typeof sessionGit;
+  sessionTodoModel: typeof sessionTodoModel;
+  sessionTodos: typeof sessionTodos;
   sessionWatchdog: typeof sessionWatchdog;
   sessions: typeof sessions;
   setup: typeof setup;
@@ -475,6 +480,7 @@ declare const fullApi: ApiFromModules<{
   workerReportModel: typeof workerReportModel;
   workerReports: typeof workerReports;
   workspaceLogo: typeof workspaceLogo;
+  workspaceNames: typeof workspaceNames;
   workspaces: typeof workspaces;
 }>;
 

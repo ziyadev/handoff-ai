@@ -566,7 +566,12 @@ try {
   await shot("02-agents");
 
   step("Skills: find one on the (stub) skills.sh catalog, add it to the fixer");
-  await page.goto(`${WEB}/skills`);
+  // Through the sidebar's "Agents & tools" menu, where Skills lives.
+  await page.goto(`${WEB}/dashboard`);
+  await page.getByRole("button", { name: "Agents & tools" }).click();
+  await shot("03a1-agents-tools-menu");
+  await page.getByRole("menuitem", { name: /^Skills/u }).click();
+  await page.waitForURL((url) => url.pathname === "/skills");
   await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();
   await page.waitForLoadState("networkidle");
   await shot("03a2-skills-page");
@@ -716,14 +721,13 @@ try {
   await expectThreadStrip(filesPage, { out: OUT, threadUrl: directThreadUrl });
 
   /** The task links on the Tasks page (chats never show there). */
+  // The Tasks page's own rows: the sidebar lists only a few recent tasks.
   const taskLinks = async () => {
     await page.goto(`${WEB}/threads`);
     await page.waitForLoadState("networkidle");
-    await page
-      .locator('a[href^="/threads/hnd-"]')
-      .first()
-      .waitFor({ timeout: 30_000 });
-    return await page.locator('a[href^="/threads/hnd-"]').count();
+    const rows = page.locator('main a[href^="/threads/hnd-"]');
+    await rows.first().waitFor({ timeout: 30_000 });
+    return await rows.count();
   };
   const tasksBefore = await taskLinks();
 
