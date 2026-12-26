@@ -28,8 +28,8 @@ export interface SessionSheetData {
   authors?: ReadonlyMap<string, Participant>;
   /** The session's work branch, once it exists. */
   branch?: string;
-  /** The agent's session can be taken over (a worker that is still alive). */
-  canDrive: boolean;
+  /** People can message the session (a worker's current run). */
+  canMessage: boolean;
   /** Pause (live) or Start (suspended); absent when the session ended or has no runner yet. */
   control?: SessionControl;
   cost: number;
@@ -91,8 +91,6 @@ export interface SessionRunOption {
 export interface SessionSheetActions {
   onHandBack: (id: string) => void;
   onResume: (id: string) => Promise<boolean>;
-  onSend: (id: string, text: string) => Promise<boolean>;
   onStop: (id: string) => void;
   onSuspend: (id: string) => Promise<boolean>;
-  onTakeOver: (id: string) => void;
 }

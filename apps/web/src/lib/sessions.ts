@@ -321,22 +321,14 @@ export const useSessionDetail = (sessionId: string | undefined) => {
   };
 };
 
-const firstName = (name: string) => name.split(" ")[0] ?? name;
-
-/** Take over / hand back / stop / drive, by session id, with toasts. */
+/** Hand back / stop / pause / start, by session id, with toasts. */
 export const useSessionActions = (
   nameOf: (id: string) => string | undefined
 ) => {
-  const takeOverMutation = useMutation(api.sessions.takeOver);
   const handBackMutation = useMutation(api.sessions.handBack);
   const stopMutation = useMutation(api.sessions.stop);
   const suspendMutation = useMutation(api.sessions.suspend);
   const resumeMutation = useMutation(api.sessions.resume);
-  const sendMutation = useMutation(api.sessions.sendAsDriver);
-  const { data: members } = useQuery(membersQuery);
-  const viewerName = firstName(
-    members?.members.find((member) => member.isViewer)?.name ?? "You"
-  );
 
   const run = useCallback(
     async (
@@ -361,12 +353,6 @@ export const useSessionActions = (
   return useMemo(() => {
     const agentOf = (id: string) => nameOf(id) ?? "The agent";
     return {
-      takeOver: (id: string) =>
-        run(
-          () => takeOverMutation({ sessionId: asSessionId(id) }),
-          `${viewerName} is driving. ${agentOf(id)} is paused until you hand back.`,
-          "Couldn't take over the session."
-        ),
       handBack: (id: string) =>
         run(
           () => handBackMutation({ sessionId: asSessionId(id) }),
@@ -393,23 +379,14 @@ export const useSessionActions = (
           `Starting ${agentOf(id)}'s workspace.`,
           "Couldn't start the session."
         ),
-      send: (id: string, text: string) =>
-        run(
-          () => sendMutation({ sessionId: asSessionId(id), text }),
-          "",
-          "Couldn't send that to the session."
-        ),
     };
   }, [
     handBackMutation,
     nameOf,
     resumeMutation,
     run,
-    sendMutation,
     stopMutation,
     suspendMutation,
-    takeOverMutation,
-    viewerName,
   ]);
 };
 

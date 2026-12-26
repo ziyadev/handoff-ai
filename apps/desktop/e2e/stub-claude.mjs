@@ -11,6 +11,11 @@
 // path the way agents present their work (Handoff shows them in the thread).
 // For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
 // that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
+// `STUB-TOOLS:<n>` runs n Bash tool calls first, spread over that time (the
+// session-queue e2e watches them group), and `STUB-HOLD:<name>` then keeps
+// the turn open until a file of that name appears next to this script (the
+// e2e's cue, so a busy machine can't end the turn before it has looked).
+// Every prompt is logged (`prompt:`).
 // `TODO-PLAN:<total>:<done,done,...>:<ms>` (todo-progress.ts) keeps a to-do
 // list with TodoWrite first, the way Claude Code 2.1.358 does (the tool_use,
 // then its result with `tool_use_result.oldTodos/newTodos`): one call per
@@ -316,6 +321,10 @@ const TODO_TITLES = [
   ["Run the whole suite", "Running the whole suite"],
 ];
 const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
+const STUB_TOOLS = /STUB-TOOLS:(?<count>\d+)/u;
+const STUB_HOLD = /STUB-HOLD:(?<name>[\w.-]+)/u;
+const HOLD_MAX_MS = 10 * 60 * 1000;
+const HOLD_POLL_MS = 250;
 const STRESS_HEAVY = /STRESS-HEAVY:(?<seconds>\d+)/u;
 const STRESS_CRASH = "STRESS-CRASH";
 /** argv of the CPU-bound child (stress.ts looks for it to find leftovers). */
@@ -511,6 +520,58 @@ const reportResearch = async (prompt) => {
   });
 };
 
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * `count` Bash tool calls with their results, as Claude Code streams them,
+ * `totalMs` spread evenly around them (all of it up front with none).
+ */
+const runTools = async (count, totalMs) => {
+  const pause = Math.round(totalMs / (count + 1));
+  for (let index = 0; index < count; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: steps stream one by one.
+    await sleep(pause);
+    const id = `toolu_stub_${index}`;
+    emit({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id,
+            name: "Bash",
+            input: { command: `echo step ${index + 1}` },
+          },
+        ],
+      },
+    });
+    emit({
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            content: `step ${index + 1}`,
+          },
+        ],
+      },
+    });
+  }
+  await sleep(pause);
+};
+
+/** Waits until `path` exists (at most HOLD_MAX_MS). */
+const holdFor = async (path) => {
+  const deadline = Date.now() + HOLD_MAX_MS;
+  while (!existsSync(path) && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling for the cue.
+    await sleep(HOLD_POLL_MS);
+  }
+};
+
 /** The CPU-bound stand-in for Blender: spins until it is killed. */
 const startBusyChild = () => {
   const args = COMPILED
@@ -520,8 +581,6 @@ const startBusyChild = () => {
   child.unref();
   return child;
 };
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** Writes to stdout, waiting when the pipe is full (like a real CLI). */
 const writeOut = (text) =>
@@ -610,6 +669,7 @@ const main = async () => {
   note(`mcp config: ${mcpServer() ? "yes" : "no"}`);
   note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
+  note(`prompt: ${JSON.stringify(prompt)}`);
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
   await keepTodos(prompt);
   const research = prompt.includes(RESEARCH_PROMPT);
@@ -624,9 +684,15 @@ const main = async () => {
   }
   const fileName = STRESS_FILE.exec(prompt)?.groups?.name ?? FILE_NAME;
   const slowMs = Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0);
+  const tools = Number(STUB_TOOLS.exec(prompt)?.groups?.count ?? 0);
   if (slowMs > 0) {
     note(`working slowly for ${slowMs} ms`);
-    await new Promise((done) => setTimeout(done, slowMs));
+  }
+  await runTools(tools, slowMs);
+  const hold = STUB_HOLD.exec(prompt)?.groups?.name;
+  if (hold) {
+    note(`holding the turn for ${hold}`);
+    await holdFor(join(dirname(LOG), hold));
   }
 
   writeFileSync(

@@ -121,7 +121,7 @@ export const toSessionSheetData = (
     transcript,
     live: session.state === "running" || session.state === "starting",
     ended,
-    canDrive: !ended,
+    canMessage: true,
     control: sessionControl(session.state),
     remote: remoteTargetOf({
       harnessId: session.harnessId,

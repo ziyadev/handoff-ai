@@ -220,7 +220,12 @@ const toSessionData = (
           }
         : undefined,
     transcriptExpiresAt: session?.transcriptExpiresAt,
-    canDrive: current && agent.kind === "worker" && Boolean(session) && !ended,
+    // Messaging needs only the session's id (the agent's, while the thread's
+    // session list is still loading).
+    canMessage:
+      current &&
+      agent.kind === "worker" &&
+      Boolean(session?._id ?? agent.sessionId),
     // A worker's run reads like it does in the runs list and /sessions
     // ("Stopped", "Idle"), not as the agent's coarser thread status.
     state: session ? sessionDisplay(session) : agentDisplay(agent),
@@ -890,10 +895,8 @@ export const ThreadPage = ({
             onHandBack={state.handBack}
             onResume={state.resumeSession}
             onSelectRun={selectRun}
-            onSend={state.driveSession}
             onStop={state.stopSession}
             onSuspend={state.suspendSession}
-            onTakeOver={state.takeOver}
             session={sessionData}
           />
         ) : null}

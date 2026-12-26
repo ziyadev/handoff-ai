@@ -44,8 +44,8 @@ const FEATURES: readonly Feature[] = [
         body: "Questions, approvals and finished work come to one list, so you never go looking.",
       },
       {
-        title: "Take over",
-        body: "Open an agent's session, do the tricky part yourself, then hand it back.",
+        title: "Talk to any agent",
+        body: "Open an agent's session and message it. It reads you when its current step ends, never mid-thought.",
       },
     ],
     visual: (

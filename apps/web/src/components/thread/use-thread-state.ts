@@ -144,12 +144,10 @@ const useThreadWrites = (
   const addLinkMutation = useMutation(api.threads.addLink);
   const removeLink = useMutation(api.threads.removeLink);
   const restoreLinkMutation = useMutation(api.threads.restoreLink);
-  const takeOverMutation = useMutation(api.sessions.takeOver);
   const handBackMutation = useMutation(api.sessions.handBack);
   const stopMutation = useMutation(api.sessions.stop);
   const suspendMutation = useMutation(api.sessions.suspend);
   const resumeMutation = useMutation(api.sessions.resume);
-  const sendAsDriver = useMutation(api.sessions.sendAsDriver);
   // Optimistic: the picker shows the new mode at once on every `get` of
   // this thread; a failure rolls it back.
   const setPermissionModeMutation = useMutation(
@@ -264,15 +262,6 @@ const useThreadWrites = (
     },
     [sessionOf]
   );
-  const takeOver = useCallback(
-    (agentId: string) =>
-      onSession(
-        agentId,
-        (sessionId) => takeOverMutation({ sessionId }),
-        "Couldn't take over the session."
-      ),
-    [onSession, takeOverMutation]
-  );
   const handBack = useCallback(
     (agentId: string) =>
       onSession(
@@ -309,18 +298,7 @@ const useThreadWrites = (
       ),
     [onSession, resumeMutation]
   );
-  const driveSession = useCallback(
-    (agentId: string, text: string) =>
-      onSession(
-        agentId,
-        (sessionId) => sendAsDriver({ sessionId, text }),
-        "Couldn't send that to the session."
-      ),
-    [onSession, sendAsDriver]
-  );
-
   return {
-    driveSession,
     handBack,
     linkToThread,
     postMessage,
@@ -330,7 +308,6 @@ const useThreadWrites = (
     setStatus,
     stopSession,
     suspendSession,
-    takeOver,
     unlinkFromThread,
   };
 };

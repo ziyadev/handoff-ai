@@ -158,9 +158,9 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
     "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
   "threads:restoreLink":
     "Per-thread edit made by people in the thread; orchestrators have their own `link` tool.",
-  "sessions:takeOver": HUMAN_LOOP,
   "sessions:handBack": HUMAN_LOOP,
-  "sessions:sendAsDriver": HUMAN_LOOP,
+  "sessionQueue:send": HUMAN_LOOP,
+  "sessionQueue:cancel": HUMAN_LOOP,
   "sessions:stop": HUMAN_LOOP,
   "sessions:suspend": HUMAN_LOOP,
   "sessions:resume": HUMAN_LOOP,

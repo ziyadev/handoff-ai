@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import {
   env,
   internalAction,
@@ -1040,14 +1040,107 @@ const isRetryableDelivery = (error: unknown) =>
  * and is retried once when the runtime didn't answer: a message it queued
  * anyway is not queued twice.
  */
+/** What POST /run/message needs, read from Convex (throws if a read fails). */
+const prepareMessageRun = async (
+  ctx: ActionCtx,
+  {
+    sessionId,
+    text,
+    given,
+  }: { given: string | undefined; sessionId: Id<"sessions">; text: string }
+) => {
+  const handle = startedHandle(
+    await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
+  );
+  if (!handle) {
+    return { kind: "not-started" as const };
+  }
+  if (!handle.runAsUsable) {
+    return { kind: "lost-run-as" as const };
+  }
+  const identity = {
+    organizationId: handle.organizationId,
+    userId: handle.runAsUserId,
+  };
+  const plan = handle.workerPermissionMode === "plan";
+  if (plan) {
+    await requirePlanModeSupport(identity);
+  }
+  // workerMcp: fresh MCP tokens per follow-up (OAuth tokens expire).
+  const [{ servers: mcpServers }, gitToken] = await Promise.all([
+    workerMcpForSession(ctx, sessionId, { plan }),
+    freshGitToken(sessionId, handle.git),
+  ]);
+  const historySeed: string = await ctx.runQuery(
+    internal.threadRuns.historySeedFor,
+    { sessionId }
+  );
+  const messageId: string | null =
+    given ??
+    (await ctx.runQuery(internal.threadRuns.followUpMessageId, {
+      sessionId,
+      text,
+    }));
+  const request = {
+    runnerName: handle.runnerName,
+    sessionId,
+    text,
+    mcpServers,
+    permissionMode: handle.workerPermissionMode,
+    ...(handle.git ? { readOnly: handle.git.permission === "read-only" } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...(gitToken ? { gitToken } : {}),
+    ...(historySeed ? { historySeed } : {}),
+    ...(handle.fetchRefs ? { fetchRefs: handle.fetchRefs } : {}),
+  };
+  return { kind: "ready" as const, identity, request };
+};
+
+/** Tries of a follow-up whose preparation failed (a Convex call timed out). */
+const MESSAGE_RUN_ATTEMPTS = 4;
+/** Wait before try n+1: 2 s, 8 s, 32 s. */
+const messageRunBackoffMs = (attempt: number): number => 2000 * 4 ** attempt;
+
 export const messageRun = internalAction({
-  args: { sessionId: v.id("sessions"), text: v.string() },
+  args: {
+    sessionId: v.id("sessions"),
+    text: v.string(),
+    /** Set for queued messages (sessionQueueCore.ts); else looked up by text. */
+    messageId: v.optional(v.string()),
+    /** Tries so far (0 = the first). */
+    attempt: v.optional(v.number()),
+  },
   returns: v.null(),
-  handler: async (ctx, { sessionId, text }) => {
-    const handle = startedHandle(
-      await ctx.runQuery(internal.threadRuns.runHandle, { sessionId })
-    );
-    if (!handle) {
+  handler: async (ctx, args) => {
+    const { sessionId, text, messageId: given, attempt = 0 } = args;
+    // Everything up to the request reads Convex: a call that failed (e.g. a
+    // query timed out under load) is tried again, so the message (already in
+    // the transcript, its session marked running) is never silently lost.
+    // The runtime dedupes by messageId, so a retry is never a second turn.
+    let prepared: Awaited<ReturnType<typeof prepareMessageRun>>;
+    try {
+      prepared = await prepareMessageRun(ctx, { sessionId, text, given });
+    } catch (error) {
+      // A deliberate refusal (ConvexError) or the runtime's answer is final.
+      const transient = !(
+        error instanceof ConvexError || error instanceof WorkerError
+      );
+      if (transient && attempt + 1 < MESSAGE_RUN_ATTEMPTS) {
+        await ctx.scheduler.runAfter(
+          messageRunBackoffMs(attempt),
+          internal.threadRuns.messageRun,
+          { ...args, attempt: attempt + 1 }
+        );
+        return null;
+      }
+      await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
+        sessionId,
+        error: attemptErrorOf(error).message,
+        reason: deliveryFailureReasonOf(error),
+      });
+      return null;
+    }
+    if (prepared.kind === "not-started") {
       // Never confirmed started (or no run at all): nothing to deliver to.
       await ctx.runMutation(internal.threadRuns.noteDeliveryFailure, {
         sessionId,
@@ -1056,50 +1149,16 @@ export const messageRun = internalAction({
       });
       return null;
     }
-    if (!handle.runAsUsable) {
+    if (prepared.kind === "lost-run-as") {
       await ctx.runMutation(internal.threadRuns.blockLostRunAs, { sessionId });
       return null;
     }
-    const identity = {
-      organizationId: handle.organizationId,
-      userId: handle.runAsUserId,
-    };
-    const plan = handle.workerPermissionMode === "plan";
+    const { identity, request } = prepared;
     try {
-      if (plan) {
-        await requirePlanModeSupport(identity);
-      }
-      // workerMcp: fresh MCP tokens per follow-up (OAuth tokens expire).
-      const [{ servers: mcpServers }, gitToken] = await Promise.all([
-        workerMcpForSession(ctx, sessionId, { plan }),
-        freshGitToken(sessionId, handle.git),
-      ]);
-      const historySeed: string = await ctx.runQuery(
-        internal.threadRuns.historySeedFor,
-        { sessionId }
-      );
-      const messageId: string | null = await ctx.runQuery(
-        internal.threadRuns.followUpMessageId,
-        { sessionId, text }
-      );
-      const request = {
-        runnerName: handle.runnerName,
-        sessionId,
-        text,
-        mcpServers,
-        permissionMode: handle.workerPermissionMode,
-        ...(handle.git
-          ? { readOnly: handle.git.permission === "read-only" }
-          : {}),
-        ...(messageId ? { messageId } : {}),
-        ...(gitToken ? { gitToken } : {}),
-        ...(historySeed ? { historySeed } : {}),
-        ...(handle.fetchRefs ? { fetchRefs: handle.fetchRefs } : {}),
-      };
       try {
         await messageRunRequest(identity, request);
       } catch (error) {
-        if (!(messageId && isRetryableDelivery(error))) {
+        if (!(request.messageId && isRetryableDelivery(error))) {
           throw error;
         }
         await messageRunRequest(identity, request);

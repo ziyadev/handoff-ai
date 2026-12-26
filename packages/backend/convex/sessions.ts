@@ -38,6 +38,7 @@ import type {
 import { runEventArgs } from "./runProtocol";
 import schema from "./schema";
 import { onUsageLimit, release } from "./sessionCapacity";
+import { flushAfterTurn } from "./sessionQueueCore";
 import {
   requireSession,
   requireSessionDriver,
@@ -64,7 +65,6 @@ import {
   CLOSED_THREAD_STATUSES,
   clampSummary,
   clipLine,
-  HUMAN_MESSAGE_MAX,
   isBlockedSession,
   isRemoteControlLive,
   isTerminalSession,
@@ -86,8 +86,8 @@ import {
   takeReport,
 } from "./workerReports";
 
-// Harness sessions (one worker's run). Reads: any member. Driving (take over,
-// hand back, driver messages, stop, suspend, resume, Continue in Claude):
+// Harness sessions (one worker's run). Reads: any member. Driving (hand back,
+// stop, suspend, resume, Continue in Claude; messages: sessionQueue.ts):
 // `thread:handoff`. `applyRunEvent` applies the runtime Worker's run callback
 // (harnessCallback.ts, `kind: "run"`).
 
@@ -512,54 +512,6 @@ const requestRemoteControlStop = async (
   });
 };
 
-/** A human drives the session: their messages go straight to the CLI. */
-export const takeOver = mutation({
-  args: { sessionId: v.id("sessions") },
-  returns: v.null(),
-  handler: async (ctx, { sessionId }) => {
-    const actor = await requireSessionDriver(ctx);
-    const { session, thread } = await loadDriven(
-      ctx,
-      sessionId,
-      actor.organizationId
-    );
-    if (isTerminalSession(session.state)) {
-      throw threadError("conflict", "This session has ended.");
-    }
-    if (session.driver.kind === "human") {
-      if (session.driver.userId === actor.userId) {
-        return null;
-      }
-      throw threadError(
-        "conflict",
-        "Someone else is driving this session. Ask them to hand it back."
-      );
-    }
-    await ctx.db.patch("sessions", session._id, {
-      driver: { kind: "human", userId: actor.userId },
-      driverCommits: [],
-      updatedAt: Date.now(),
-    });
-    await addHumanUser(ctx, thread, actor.userId);
-    await setActingUser(ctx, thread, actor.userId);
-    const agent = await sessionAgent(ctx, session);
-    if (agent) {
-      await setAgentStatus(
-        ctx,
-        agent,
-        "paused",
-        "Paused while a person drives"
-      );
-    }
-    await postEvent(ctx, thread, {
-      actorId: userKey(actor.userId),
-      kind: "takeover",
-      text: `took over @${session.agentKey}'s session`,
-    });
-    return null;
-  },
-});
-
 /** Gives the session back to its agent and wakes the orchestrator. */
 export const handBack = mutation({
   args: { sessionId: v.id("sessions") },
@@ -615,50 +567,6 @@ export const handBack = mutation({
       }),
       payload: { sessionId: session._id, agentKey: session.agentKey },
     });
-    return null;
-  },
-});
-
-/** The driver's message to the CLI (POST /run/message). */
-export const sendAsDriver = mutation({
-  args: { sessionId: v.id("sessions"), text: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { sessionId, text }) => {
-    const actor = await requireSessionDriver(ctx);
-    const { session } = await loadDriven(ctx, sessionId, actor.organizationId);
-    if (
-      session.driver.kind !== "human" ||
-      session.driver.userId !== actor.userId
-    ) {
-      throw threadError("conflict", "Take over the session first.");
-    }
-    const trimmed = text.trim();
-    if (trimmed.length === 0 || trimmed.length > HUMAN_MESSAGE_MAX) {
-      throw threadError(
-        "invalid",
-        `Messages are 1-${HUMAN_MESSAGE_MAX} characters.`
-      );
-    }
-    const result = await forwardToSession(ctx, session, {
-      asDriver: true,
-      authorKey: userKey(actor.userId),
-      text: trimmed,
-    });
-    if (result === "ended") {
-      throw threadError("conflict", "This session has ended.");
-    }
-    if (result === "remote-control") {
-      throw threadError(
-        "conflict",
-        "This session is open in Claude Code. Continue there, or end Remote Control first."
-      );
-    }
-    if (result === "not-started") {
-      throw threadError(
-        "unavailable",
-        "The session is still starting. Try again in a moment."
-      );
-    }
     return null;
   },
 });
@@ -882,6 +790,8 @@ export const resume = mutation({
     await ctx.scheduler.runAfter(0, internal.threadRuns.resumeRun, {
       sessionId: session._id,
     });
+    // Messages queued before the pause go in now.
+    await flushAfterTurn(ctx, session);
     await postEvent(ctx, thread, {
       actorId: userKey(actor.userId),
       kind: "status",
@@ -1980,7 +1890,7 @@ const RC_NAME_MAX = 80;
 /**
  * "Continue in Claude": the worker's Claude Code conversation opens in
  * claude.ai/code (Remote Control) under the caller's own claude.ai login.
- * Like `takeOver`, the caller becomes the driver (the orchestrator can't
+ * The caller becomes the driver (the orchestrator can't
  * message the worker meanwhile); the runtime refuses while a turn runs.
  * Watch `session.remoteControl` (`get` / `listForThread`): `starting`, then
  * `active` with `url`, then `ended` or `error`. Idempotent for the same
@@ -2364,6 +2274,8 @@ export const applyRunEventTo = async (
     case "turn-finished":
       await ctx.db.patch("sessions", session._id, run.cli);
       await finishTurn(ctx, session, thread, run.agent, event);
+      // People's messages queued during the turn go in now, as one turn.
+      await flushAfterTurn(ctx, session);
       return "ok";
     case "failed":
       await ctx.db.patch("sessions", session._id, run.cli);

@@ -841,18 +841,34 @@ export type ForwardResult =
   | "remote-control"
   | "sent";
 
+/** One message of a follow-up turn and who wrote it. */
+export interface FollowUpMessage {
+  authorKey: string;
+  text: string;
+}
+
+/** The text of a follow-up turn of several messages (oldest first). */
+export const followUpText = (messages: readonly FollowUpMessage[]) =>
+  messages.map((message) => message.text).join("\n\n");
+
 /**
- * Sends `text` to a session as a follow-up turn: transcript `message` item
- * (by `authorKey`), session back to running, then `/run/message`
- * (threadRuns.messageRun). `asDriver` sends even while a human drives (the
- * human's own messages); otherwise a human-driven session is left alone.
- * Nobody sends while the conversation is open in Claude Code (Remote
- * Control): it is driven from claude.ai until that ends.
+ * Sends `messages` to a session as one follow-up turn: a transcript
+ * `message` item each (by its author), session back to running, then
+ * `/run/message` (threadRuns.messageRun) with their text joined. `asDriver`
+ * sends even while a human drives or a person paused it (a person's own
+ * messages); otherwise such a session is left alone. Nobody sends while the
+ * conversation is open in Claude Code (Remote Control): it is driven from
+ * claude.ai until that ends. `messageId` keeps a retried delivery from being
+ * queued twice by the runtime (default: the first transcript item's).
  */
-export const forwardToSession = async (
+export const deliverToSession = async (
   ctx: MutationCtx,
   session: Doc<"sessions">,
-  input: { asDriver?: boolean; authorKey: string; text: string }
+  input: {
+    asDriver?: boolean;
+    messageId?: string;
+    messages: readonly FollowUpMessage[];
+  }
 ): Promise<ForwardResult> => {
   if (isTerminalSession(session.state)) {
     return "ended";
@@ -869,9 +885,15 @@ export const forwardToSession = async (
   if (!session.runnerName) {
     return "not-started";
   }
-  await appendSessionItems(ctx, session, [
-    { type: "message", authorId: input.authorKey, text: input.text },
-  ]);
+  await appendSessionItems(
+    ctx,
+    session,
+    input.messages.map((message) => ({
+      type: "message" as const,
+      authorId: message.authorKey,
+      text: message.text,
+    }))
+  );
   // A suspended session wakes up: the runtime restores it for this turn.
   await ctx.db.patch("sessions", session._id, {
     state: "running",
@@ -888,10 +910,22 @@ export const forwardToSession = async (
   }
   await ctx.scheduler.runAfter(0, internal.threadRuns.messageRun, {
     sessionId: session._id,
-    text: input.text,
+    text: followUpText(input.messages),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
   });
   return "sent";
 };
+
+/** `deliverToSession` with one message (`text` by `authorKey`). */
+export const forwardToSession = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  input: { asDriver?: boolean; authorKey: string; text: string }
+): Promise<ForwardResult> =>
+  await deliverToSession(ctx, session, {
+    ...(input.asDriver ? { asDriver: true } : {}),
+    messages: [{ authorKey: input.authorKey, text: input.text }],
+  });
 
 /** The session of a worker agent, or `not_found`. */
 export const requireAgentSession = async (

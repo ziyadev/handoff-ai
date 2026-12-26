@@ -27,6 +27,9 @@
  *   repository (a scratch session), waits for the worker's findings, posts
  *   the answer and waits: the backend closes the research task on its own
  *   and the findings go back to the chat.
+ * - "<QUEUE_ASK>" (a task thread): delegate a slow task whose agent runs ten
+ *   tool calls first (stub-claude.mjs STUB-TOOLS / STRESS-SLOW), so people
+ *   can message its session mid-turn (session-queue.ts); wait, then say done.
  * - "<TICKET_ASK>": create_task with status backlog (a ticket: a short
  *   title, the work only, the first task as related), then a one-line
  *   reply that links it.
@@ -180,6 +183,47 @@ export const RESEARCH_REPLY =
   "Started a research task on orchestrators with agents; I'll post what it finds.";
 export const RESEARCH_ANSWER =
   "Answer: a lead orchestrator plans and delegates to role agents, then checks their reports.";
+
+export const QUEUE_ASK = "Queue test: add QUEUE.md slowly";
+/** The cue file (next to the stub CLI) that lets the queue task's turn end. */
+export const QUEUE_RELEASE = "queue-release";
+/** The queue task's brief: ten tool calls over ~20 s, held until the cue. */
+export const QUEUE_TASK = `Add QUEUE.md. STUB-TOOLS:10 STRESS-SLOW:20000 STUB-HOLD:${QUEUE_RELEASE} STRESS-FILE:QUEUE.md`;
+export const QUEUE_DONE_REPLY = "Done: QUEUE.md is in.";
+/** run.ts's project folder (`my-project`), as delegate names it. */
+const QUEUE_REPOSITORY = "local/my-project";
+
+/** The queue thread: delegate the slow task, wait for it, say done, wait. */
+const queueScript = (
+  request: ChatRequest,
+  options: FakeLlmOptions
+): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("delegate")) {
+    return toolCall("delegate", {
+      role: options.role,
+      summary: "Add QUEUE.md",
+      task: QUEUE_TASK,
+      repository: QUEUE_REPOSITORY,
+    });
+  }
+  if (turn.includes("delegate")) {
+    return toolCall("wait", {
+      on: "worker",
+      agent: `@${options.role}`,
+      reason: `@${options.role} to report`,
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: QUEUE_DONE_REPLY });
+  }
+  if (turn.includes("post_message")) {
+    return toolCall("wait", { on: "person", reason: "your next ask" });
+  }
+  // Later wakes (the person's messages to @fixer run more turns): idle.
+  return toolCall("wait", { on: "timer", minutes: 60, reason: "nothing new" });
+};
 
 export const TICKET_ASK = "put a ticket in the backlog for a CSV export";
 export const TICKET_TITLE = "Export tasks as CSV";
@@ -434,6 +478,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(DIRECT_FOLDER_ASK)) {
     return directFolderScript(request, options);
+  }
+  if (asked.includes(QUEUE_ASK)) {
+    return queueScript(request, options);
   }
   if (asked.includes(PICK_FOLDER_ASK)) {
     return pickFolderScript(request);

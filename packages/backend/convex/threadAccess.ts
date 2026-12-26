@@ -10,8 +10,8 @@ import { requirePermission, resolveActive } from "./workspaces";
 // Who may read and change threads and sessions (kept out of threadModel.ts
 // so schema.ts doesn't pull in Better Auth). Reads: any member of the active
 // workspace. Thread writes (create, messages, approvals, status, links):
-// `thread:create`. Driving sessions (take over, hand back, driver messages,
-// stop): `thread:handoff`. Writes are rate limited per member.
+// `thread:create`. Driving sessions (messages to a session, hand back, stop):
+// `thread:handoff`. Writes are rate limited per member.
 
 const THREAD_CREATE: PermissionMap = { thread: ["create"] };
 const THREAD_HANDOFF: PermissionMap = { thread: ["handoff"] };
