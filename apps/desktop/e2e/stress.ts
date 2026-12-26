@@ -834,6 +834,8 @@ const countMatches = (text: string, pattern: RegExp): number =>
 const OCC_LINE = /Optimistic concurrency control failed/gu;
 const CALLBACK_LINE = /"POST \/harness\/callback HTTP/gu;
 const PROMISE_AFTER_REJECT = /Promise handler added after reject/gu;
+/** A task's lead must delegate within this (it once sat unstarted 15 min). */
+const LEAD_START_LIMIT_MS = 120_000;
 const FUNCTION_TIMEOUT = /Function execution timed out/gu;
 const functionsLog = (): string => {
   try {
@@ -845,6 +847,8 @@ const functionsLog = (): string => {
 
 interface HeavySession {
   _id: string;
+  /** From the task's creation to its worker's session: the lead got going. */
+  leadStartMs: number;
   state: string;
   threadId: string;
 }
@@ -853,16 +857,20 @@ interface HeavySession {
 const heavySessions = async (): Promise<HeavySession[]> => {
   const adminKey = adminKeyOf(dataDir);
   const threads = await tableRows(adminKey, "threads", 500);
-  const heavyThreads = new Set(
+  const heavyThreads = new Map(
     threads
       .filter((row) => String(row.title ?? "").startsWith("Heavy task "))
-      .map((row) => String(row._id))
+      .map((row) => [String(row._id), Number(row._creationTime)])
   );
   const sessions = await tableRows(adminKey, "sessions", 500);
   return sessions
     .filter((row) => heavyThreads.has(String(row.threadId)))
     .map((row) => ({
       _id: String(row._id),
+      leadStartMs: Math.round(
+        Number(row._creationTime) -
+          (heavyThreads.get(String(row.threadId)) ?? 0)
+      ),
       state: String(row.state),
       threadId: String(row.threadId),
     }));
@@ -937,6 +945,8 @@ const reportHeavy = (outcome: HeavyOutcome) => {
     states[session.state] = (states[session.state] ?? 0) + 1;
   }
   const p95 = percentile(stats.pings, 0.95);
+  const leadStartMax = Math.max(0, ...sessions.map((each) => each.leadStartMs));
+  const timeouts = countMatches(functionsLog(), FUNCTION_TIMEOUT);
   summary.heavy = {
     workers: sessions.length,
     states,
@@ -957,7 +967,8 @@ const reportHeavy = (outcome: HeavyOutcome) => {
     occRetries: countMatches(log, OCC_LINE),
     callbacks: countMatches(log, CALLBACK_LINE),
     promiseAfterReject: countMatches(log, PROMISE_AFTER_REJECT),
-    functionTimeouts: countMatches(functionsLog(), FUNCTION_TIMEOUT),
+    functionTimeouts: timeouts,
+    leadStartMsMax: leadStartMax,
     longTasks: pages,
     transcriptHeapMB: Math.round(outcome.transcriptHeap / 1024 / 1024),
   };
@@ -967,6 +978,14 @@ const reportHeavy = (outcome: HeavyOutcome) => {
   check(
     sessions.length === HEAVY_TASKS && running.length === 0,
     `heavy: every worker ended (${JSON.stringify(states)})`
+  );
+  check(
+    leadStartMax < LEAD_START_LIMIT_MS,
+    `heavy: every task's lead delegated soon (slowest ${Math.round(leadStartMax / 1000)} s)`
+  );
+  check(
+    timeouts === 0,
+    `heavy: no backend function timed out (worker reports, lead turns: ${timeouts})`
   );
   const failed = sessions.filter((each) => each.state === "failed").length;
   const crashing = Math.floor(HEAVY_TASKS / HEAVY_CRASH_EVERY);
@@ -993,6 +1012,43 @@ const reportHeavy = (outcome: HeavyOutcome) => {
       `heavy: the ${name} page never fell back to loading (${tasks.fades} times)`
     );
   }
+};
+
+/** Characters of text a rendered page's main area shows at least. */
+const MIN_PAGE_TEXT = 200;
+const SHOWCASE_WAIT_MS = 30_000;
+
+/**
+ * Screenshots for people (dark, 2x) of the heavy run: a page in its own
+ * context with the main one's login. Saved as heavy-*.png in the output.
+ */
+const showcase = async (context: BrowserContext) => {
+  const browser = context.browser();
+  if (!browser) {
+    return null;
+  }
+  const shots = await browser.newContext({
+    colorScheme: "dark",
+    deviceScaleFactor: 2,
+    storageState: await context.storageState(),
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await shots.newPage();
+  const take = async (url: string, name: string) => {
+    await page.goto(url).catch(() => undefined);
+    // Rendered, not a blank page still loading on a busy machine.
+    await page
+      .waitForFunction(
+        (min) =>
+          (document.querySelector("main")?.textContent ?? "").length > min,
+        MIN_PAGE_TEXT,
+        { timeout: SHOWCASE_WAIT_MS }
+      )
+      .catch(() => undefined);
+    await page.waitForTimeout(1500);
+    await shot(page, name);
+  };
+  return { close: () => shots.close(), take };
 };
 
 const runHeavy = async (context: BrowserContext, page: Page) => {
@@ -1022,10 +1078,30 @@ const runHeavy = async (context: BrowserContext, page: Page) => {
   await board.goto(`${WEB}/threads`);
   await watchLongTasks(board);
   await shot(transcript, "60-heavy-transcript");
+  const shots = await showcase(context);
+  await page.waitForTimeout(8000);
+  await shots?.take(`${WEB}/threads`, "heavy-board-running");
+  if (workers[0]) {
+    await shots?.take(
+      `${WEB}/sessions/${workers[0]._id}`,
+      "heavy-transcript-live"
+    );
+  }
   const { hostDied, sessions } = await waitForWorkersToEnd(page, workers);
   const loadMs = Date.now() - started;
   await shot(transcript, "61-heavy-transcript-end");
   await shot(board, "62-heavy-board-end");
+  const crashed = sessions.find((each) => each.state === "failed");
+  if (!hostDied && crashed) {
+    await shots?.take(
+      `${WEB}/sessions/${crashed._id}`,
+      "heavy-crashed-worker-failed"
+    );
+  }
+  if (!hostDied) {
+    await shots?.take(`${WEB}/threads`, "heavy-board-end");
+  }
+  await shots?.close();
   const pages = {
     chat: await longTasksOf(page),
     transcript: await longTasksOf(transcript),
