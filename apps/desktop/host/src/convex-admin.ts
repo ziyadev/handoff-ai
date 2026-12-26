@@ -188,3 +188,35 @@ export const pushFunctions = async (opts: {
   log("convex", "functions pushed");
   return "pushed";
 };
+
+/**
+ * Runs a deployment function with the admin key (internal ones included,
+ * like `convex run`) and returns its value. Throws on any failure.
+ */
+export const runFunction = async (
+  adminKey: string,
+  path: string,
+  args: Record<string, unknown> = {}
+): Promise<unknown> => {
+  const response = await fetch(`${CONVEX_URL}/api/function`, {
+    method: "POST",
+    headers: {
+      Authorization: `Convex ${adminKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ path, format: "json", args }),
+  });
+  const body: unknown = await response.json().catch(() => null);
+  const ok =
+    response.ok &&
+    typeof body === "object" &&
+    body !== null &&
+    "status" in body &&
+    body.status === "success";
+  if (!ok) {
+    throw new Error(
+      `${path} failed (HTTP ${response.status}): ${JSON.stringify(body).slice(0, 200)}`
+    );
+  }
+  return "value" in body ? body.value : null;
+};
