@@ -145,7 +145,6 @@ test("merges timeline rows, noted decisions and signal routing, newest first", a
     fromId: "handoff",
     toId: "security",
     reason: "Touches payments",
-    budget: 3,
     scope: [],
     task: "Audit",
   });

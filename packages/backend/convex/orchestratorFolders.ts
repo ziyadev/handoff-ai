@@ -1,6 +1,6 @@
 /**
  * Desktop app: the lead orchestrator's find_folder and add_folder tools. A
- * person can name a folder ("my desktop", "the budget folder"), paste a
+ * person can name a folder ("my desktop", "the invoices folder"), paste a
  * path or say "pick a folder" in a thread; the folder becomes a repository
  * (a local folder, git or not: repositories.insertLocalRepository) and the
  * thread's repository when it has none. find_folder looks the name up on
@@ -54,7 +54,7 @@ export const findFolderToolSchema = z.object({
   query: z
     .string()
     .describe(
-      'The folder as the person named it, e.g. "budget 2026", "shop app", "my desktop", or a path.'
+      'The folder as the person named it, e.g. "invoices 2026", "shop app", "my desktop", or a path.'
     ),
 });
 
@@ -290,7 +290,7 @@ const folderForQuery = async (
 /**
  * The repository for a task that names a folder (desktop app): with `path`
  * that folder, else the clear best match for `query` ("my desktop", "the
- * budget folder") on the computer. Adds it to the workspace when it's new
+ * invoices folder") on the computer. Adds it to the workspace when it's new
  * (git or not, never git-initialised). `ambiguous` / `not_found` carry the
  * candidates to offer the person. For create_task and other callers that
  * start work in a folder without a thread to attach it to.

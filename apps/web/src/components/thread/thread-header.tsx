@@ -14,11 +14,7 @@ import { RepoKindIcon } from "#/components/repositories/repo-kind-icon.tsx";
 import { StatusIcon, statusLabel } from "#/components/status-icon.tsx";
 import { groupAgents } from "#/components/thread/agents-panel.tsx";
 import { AssigneePicker } from "#/components/thread/assignee-picker.tsx";
-import {
-  CostWarning,
-  costNeedsLook,
-  ThreadCost,
-} from "#/components/thread/thread-cost.tsx";
+import { ThreadCost } from "#/components/thread/thread-cost.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { useLiveAgents } from "#/components/thread/use-live-agents.ts";
 import { isAgent } from "#/components/thread/use-thread-state.ts";
@@ -505,7 +501,7 @@ const ThreadDetails = ({
         )}
       </dl>
       <div className="border-divider mt-2 border-t pt-3">
-        <ThreadCost budget={thread.budget} participants={participants} />
+        <ThreadCost costUsd={thread.costUsd} participants={participants} />
       </div>
     </PopoverContent>
   </Popover>
@@ -592,9 +588,6 @@ export const ThreadHeader = ({
           </>
         )}
         <RepoTag hasFolder={thread.hasFolder} repo={thread.repo} />
-        {costNeedsLook(thread.budget) ? (
-          <CostWarning budget={thread.budget} />
-        ) : null}
       </div>
     </header>
   );

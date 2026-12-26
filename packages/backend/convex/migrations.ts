@@ -9,10 +9,7 @@ import {
   orchestratorTurnRunning,
   sessionIsActive,
 } from "./agentActivity";
-import {
-  seededOrchestratorCapsPatch,
-  seededRoleBudgetPatch,
-} from "./budgetModel";
+import { RETIRED_ESCALATION_KEYS } from "./budgetModel";
 import { settleLead } from "./orchestratorWake";
 import { permissionsFromCapabilities } from "./permissions";
 import { normalizeTheme } from "./preferences";
@@ -187,28 +184,51 @@ export const orchestratorAutonomyToMode = migrations.define({
   },
 });
 
-// Budgets: seeded caps became enforced (budgetModel.ts). Roles and
-// orchestrators still holding the exact old seeded/default values get no cap
-// ($0), and the lead's seeded `over-budget` recall policy becomes `manual`.
-// Exact-value matching (no reliable edit marker): see budgetModel.ts.
-export const clearSeededRoleBudgets = migrations.define({
+// Budgets are gone: drop the old caps from roles, orchestrators and threads
+// (the schema keeps the fields optional so rows not yet migrated validate),
+// the retired "Budget warning" escalation, and the lead's `over-budget`
+// recall policy (now `manual`). Idempotent: rows already clean are skipped.
+export const dropRoleBudgets = migrations.define({
   table: "agentRoles",
+  migrateOne: (_ctx, doc) =>
+    doc.budgetPerSessionUsd === undefined
+      ? undefined
+      : { budgetPerSessionUsd: undefined },
+});
+
+export const dropOrchestratorBudgets = migrations.define({
+  table: "orchestrators",
   migrateOne: (_ctx, doc) => {
-    const patch = seededRoleBudgetPatch(doc);
-    return patch
-      ? { ...patch, revision: doc.revision + 1, updatedAt: Date.now() }
-      : undefined;
+    const escalations = doc.escalations.filter(
+      (item) => !RETIRED_ESCALATION_KEYS.has(item.key)
+    );
+    const hasCaps =
+      doc.perThreadCapUsd !== undefined ||
+      doc.monthlyCapUsd !== undefined ||
+      doc.warnAtPercent !== undefined;
+    const overBudget = doc.recallPolicy === "over-budget";
+    if (
+      !(hasCaps || overBudget) &&
+      escalations.length === doc.escalations.length
+    ) {
+      return;
+    }
+    return {
+      perThreadCapUsd: undefined,
+      monthlyCapUsd: undefined,
+      warnAtPercent: undefined,
+      escalations,
+      ...(overBudget ? { recallPolicy: "manual" as const } : {}),
+    };
   },
 });
 
-export const clearSeededOrchestratorCaps = migrations.define({
-  table: "orchestrators",
-  migrateOne: (_ctx, doc) => {
-    const patch = seededOrchestratorCapsPatch(doc);
-    return patch
-      ? { ...patch, revision: doc.revision + 1, updatedAt: Date.now() }
-      : undefined;
-  },
+export const dropThreadBudgets = migrations.define({
+  table: "threads",
+  migrateOne: (_ctx, doc) =>
+    doc.budgetLimitUsd === undefined
+      ? undefined
+      : { budgetLimitUsd: undefined },
 });
 
 // Board cards: backfill `planDone` / `planTotal` (threadTodos.ts
@@ -363,10 +383,11 @@ export const runAll = migrations.runner([
   internal.migrations.fixerPublishingWording,
   internal.migrations.threadHumanUsers,
   internal.migrations.orchestratorAutonomyToMode,
-  internal.migrations.clearSeededRoleBudgets,
-  internal.migrations.clearSeededOrchestratorCaps,
   internal.migrations.threadPlanCounts,
   internal.migrations.settleStaleWorkingAgents,
   internal.migrations.sessionReportedAt,
   internal.migrations.threadActingUser,
+  internal.migrations.dropRoleBudgets,
+  internal.migrations.dropOrchestratorBudgets,
+  internal.migrations.dropThreadBudgets,
 ]);

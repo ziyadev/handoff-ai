@@ -63,7 +63,7 @@ const recentThreadValidator = v.object({
   status: threadStatusValidator,
   /** An agent's turn or session is running on it right now. */
   working: v.boolean(),
-  /** An approval, a question or the budget waits on a person. */
+  /** An approval or a question waits on a person. */
   needsYou: v.boolean(),
   /** Someone else wrote since the viewer last read it. */
   unread: v.boolean(),

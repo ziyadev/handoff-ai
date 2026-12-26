@@ -292,7 +292,7 @@ interface HandoffCardProps {
 
 /**
  * The lead hands a sub-task to a specialist orchestrator: who to whom, the
- * task, its scope and budget cap, and why it matched.
+ * task, its scope, and why it matched.
  */
 export const HandoffCard = ({
   from,
@@ -351,11 +351,6 @@ export const HandoffCard = ({
               <Badge>{item}</Badge>
             </li>
           ))}
-          <li>
-            <Badge className="tabular-nums" variant="ghost">
-              Cap {formatUsd(handoff.budget)}
-            </Badge>
-          </li>
         </ul>
       </div>
       <footer className="border-divider flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-t px-3.5 py-1.5 text-xs">

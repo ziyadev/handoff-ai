@@ -3,7 +3,6 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentDraft, clearAgentLive } from "./agentLive";
-import { isOverCap } from "./budgetModel";
 import { REQUEST_QUESTION_MAX } from "./inboxModel";
 import {
   hasOpenRequest,
@@ -30,7 +29,7 @@ import { checkOrchestratorMessage, clipLine } from "./threadModel";
 // status (In review, Failed or Done need nobody by themselves). The
 // thread's `attention` is "needs-you" exactly while something explicitly
 // waits on a person: a pending approval, an open request for input
-// (request_human below), or the thread being over its budget. Only those put
+// (request_human below). Cost never does. Only those put
 // it in someone's inbox. A person replying in the thread answers the open
 // requests; Done/Cancelled settles everything (threadOps.setThreadStatus and
 // inboxNotify.notifyThreadStatus run in the same transaction as the close).
@@ -63,7 +62,7 @@ const hasPendingApproval = async (
 
 /**
  * Recomputes the thread's `attention` from what explicitly waits on a
- * person (pending approval, open request, over budget). A Done/Cancelled
+ * person (pending approval, open request). A Done/Cancelled
  * thread never needs anyone.
  */
 export const settleAttention = async (
@@ -76,8 +75,7 @@ export const settleAttention = async (
   }
   const needed =
     !FINISHED_THREAD.has(thread.status) &&
-    (isOverCap(thread.costUsd, thread.budgetLimitUsd) ||
-      (await hasOpenRequest(ctx, threadId)) ||
+    ((await hasOpenRequest(ctx, threadId)) ||
       (await hasPendingApproval(ctx, threadId)));
   const attention = needed ? "needs-you" : "none";
   if (thread.attention !== attention) {

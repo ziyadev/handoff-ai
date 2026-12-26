@@ -151,8 +151,6 @@ const baseContext = (overrides: Partial<TurnContext> = {}): TurnContext => ({
     attention: "none",
     sourceLabel: "Sentry error",
     repoFullName: "acme/shop",
-    budgetLimitUsd: 10,
-    costUsd: 2.5,
     permission: { mode: "acceptEdits", explicit: false },
   },
   lead: {
@@ -224,7 +222,7 @@ const baseContext = (overrides: Partial<TurnContext> = {}): TurnContext => ({
 });
 
 describe("buildTurnContext", () => {
-  test("renders state, team, budget and the timeline compactly", () => {
+  test("renders state, team and the timeline compactly", () => {
     const text = buildTurnContext(baseContext());
     expect(text).toContain('Thread HND-7 "Checkout crash". Status In progress');
     expect(text).toContain("You are @handoff");
@@ -232,7 +230,7 @@ describe("buildTurnContext", () => {
       "Permission mode: Edit freely (the lead's default)."
     );
     expect(text).toContain("request_approval before opening a pull request");
-    expect(text).toContain("$2.50 of $10.00 spent, $7.50 left");
+    expect(text.toLowerCase()).not.toContain("budget");
     expect(text).toContain("- investigator (Investigator) [read-only;");
     expect(text).toContain("approval gates prod-queries");
     expect(text).toContain("- acme/shop (default branch main, sandbox ready");
@@ -304,7 +302,7 @@ describe("buildTurnContext", () => {
         "request_approval is refused for every purpose except merge"
       );
       expect(text).toContain("Never ask before opening a PR");
-      expect(text).toContain("budget hard caps");
+      expect(text.toLowerCase()).not.toContain("budget");
       expect(text).toContain("The merge gate still asks a person");
       expect(text).not.toContain("Merging still needs");
     }
@@ -383,8 +381,6 @@ describe("no silent truncation", () => {
         originalAsk: "Ship the export.",
         specialist: {
           leadKey: "handoff",
-          budgetCapUsd: 5,
-          spentUsd: 0,
           handoff: { fromKey: "handoff", reason: "QA", task: "Test it." },
         },
       })
@@ -1014,7 +1010,7 @@ describe("thread plan", () => {
     const specialist = buildTurnState(
       baseContext({
         todos: context.todos,
-        specialist: { budgetCapUsd: 5, leadKey: "handoff", spentUsd: 1 },
+        specialist: { leadKey: "handoff" },
       })
     );
     expect(specialist).not.toContain("update_todos");

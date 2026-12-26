@@ -435,7 +435,8 @@ export const threadFields = {
   repositoryId: v.optional(v.id("repositories")),
   repoFullName: v.optional(v.string()),
   leadOrchestratorId: v.id("orchestrators"),
-  budgetLimitUsd: v.number(),
+  /** Deprecated: thread budgets are gone. Kept so old rows validate. */
+  budgetLimitUsd: v.optional(v.number()),
   costUsd: v.number(),
   /** @convex-dev/agent thread (set by the orchestrator runtime). */
   agentThreadId: v.optional(v.string()),
@@ -952,7 +953,8 @@ export const eventActivityValidator = v.object({
 export const handoffActivityValidator = v.object({
   ...activityBase,
   type: v.literal("handoff"),
-  budget: v.number(),
+  /** Deprecated: hand-off caps are gone. Kept so old rows validate. */
+  budget: v.optional(v.number()),
   fromId: v.string(),
   reason: v.string(),
   scope: v.array(v.string()),
@@ -1076,7 +1078,7 @@ export const isIdleSession = (state: SessionState) =>
   state === "waiting" || state === "suspended";
 
 /**
- * Why a session is suspended: a person paused it (or its session budget),
+ * Why a session is suspended: a person paused it,
  * 30 min without turns, or its thread was parked in Backlog (`parked`:
  * like `idle`, any follow-up resumes it once the thread leaves Backlog).
  */

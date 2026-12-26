@@ -49,7 +49,6 @@ const insertThread = async (fields: ThreadFields = {}) =>
       status: "progress",
       attention: "none",
       source: { kind: "manual", label: "Manual" },
-      budgetLimitUsd: 10,
       costUsd: 0,
       orchestrator: { running: false, pendingWakes: 0 },
       humanUserIds: [],

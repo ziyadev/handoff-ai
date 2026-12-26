@@ -29,7 +29,7 @@ export const currentMonth = (now: number = Date.now()): string =>
 export const pulseQuery = (since: number, month?: string) =>
   convexQuery(api.home.pulse, month ? { since, month } : { since });
 
-/** The "This week" numbers (and this month's budget) for the active workspace. */
+/** The "This week" numbers (and this month's spend) for the active workspace. */
 export const usePulse = () => {
   const [since] = useState(pulseWindowStart);
   const [month] = useState(currentMonth);

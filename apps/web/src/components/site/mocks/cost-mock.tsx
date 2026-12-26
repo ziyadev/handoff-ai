@@ -10,21 +10,17 @@ import { StatusIcon } from "#/components/status-icon.tsx";
 import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { PriorityIcon } from "#/components/threads/priority.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
-import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
 import { useMediaQuery } from "#/hooks/use-media-query.ts";
 
 // A thread's cost as the app shows it: the thread header with its live
-// cost chip (thread-header.tsx, thread-cost.tsx), the chip's breakdown
-// tooltip, and the lead's budget card. While the mock is on screen the
+// cost chip (thread-header.tsx, thread-cost.tsx) and the chip's breakdown
+// tooltip. While the mock is on screen the
 // spend climbs a few cents at a time, as agents report it, then settles.
 
 const PERCENT = 100;
-const CAP_USD = 5;
 const LEAD_USD = 0.31;
 const TESTER_USD = 0.41;
 const FIXER_START_USD = 1.12;
-const MONTH_START_USD = 212.4;
-const MONTH_CAP_USD = 400;
 
 /** Spend in cents: $1.84 at rest, then these steps, never past $1.97. */
 const START_CENTS = 184;
@@ -88,9 +84,6 @@ const useTickingCost = (ref: RefObject<HTMLElement | null>) => {
 
 interface Spend {
   fixer: number;
-  month: number;
-  percent: number;
-  ratio: number;
   total: number;
 }
 
@@ -100,20 +93,8 @@ const spendOf = (cents: number): Spend => {
   return {
     total,
     fixer: FIXER_START_USD + delta,
-    month: MONTH_START_USD + delta,
-    ratio: Math.min(total / CAP_USD, 1),
-    percent: Math.floor((total / CAP_USD) * PERCENT),
   };
 };
-
-const Bar = ({ className, ratio }: { className: string; ratio: number }) => (
-  <span className={cn("bg-surface-3 overflow-hidden", className)}>
-    <span
-      className="bg-primary block h-full origin-left rounded-[inherit] transition-transform duration-300"
-      style={{ transform: `scaleX(${ratio})` }}
-    />
-  </span>
-);
 
 const Participants = () => (
   <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 max-sm:hidden">
@@ -160,9 +141,8 @@ const ThreadHeaderMock = ({ spend }: { spend: Spend }) => (
         <span className="text-fg-3 bg-surface-2 -mx-1 -my-0.5 flex items-center gap-2 rounded-md px-1 py-0.5 text-xs">
           <span className="tabular-nums">
             <span className="text-fg-2">{formatUsd(spend.total)}</span>
-            {` · ${spend.percent}% of ${formatUsd(CAP_USD)}`}
+            {" spent"}
           </span>
-          <Bar className="h-1 w-14 rounded-full" ratio={spend.ratio} />
         </span>
       </div>
     </div>
@@ -187,7 +167,7 @@ const Breakdown = ({ spend }: { spend: Spend }) => {
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-medium">Thread cost</span>
         <span className="text-fg-2 font-mono text-xs tabular-nums">
-          {`${formatUsd(spend.total)} · ${spend.percent}% of ${formatUsd(CAP_USD)}`}
+          {`${formatUsd(spend.total)} spent`}
         </span>
       </div>
       <div className="mt-2 flex flex-col gap-1 text-xs">
@@ -209,49 +189,9 @@ const Breakdown = ({ spend }: { spend: Spend }) => {
           </div>
         ))}
       </div>
-      <p className="border-divider text-fg-3 mt-2.5 border-t pt-2 text-xs">
-        Warns at 80%. The orchestrator stops at the cap.
-      </p>
     </div>
   );
 };
-
-const BUDGET_ROW =
-  "border-divider flex items-center gap-3 border-t py-2.5 text-sm first:border-t-0";
-
-const BudgetCard = ({ spend }: { spend: Spend }) => (
-  <Card>
-    <CardHeader className="flex-wrap gap-x-2 gap-y-0.5">
-      <CardTitle>Budget</CardTitle>
-      <span className="text-fg-3 text-xs">
-        Handoff · resets on the 1st (UTC)
-      </span>
-    </CardHeader>
-    <div className="border-divider border-t px-3.5 pb-1">
-      <div className="border-divider flex flex-col gap-2 py-2.5 text-sm">
-        <div className="flex items-center gap-3">
-          <span className="text-fg-2">This month</span>
-          <span className="ml-auto tabular-nums">
-            {formatUsd(spend.month)}
-            <span className="text-fg-3"> of {formatUsd(MONTH_CAP_USD)}</span>
-          </span>
-        </div>
-        <Bar
-          className="h-1.5 w-full rounded-[3px]"
-          ratio={spend.month / MONTH_CAP_USD}
-        />
-      </div>
-      <div className={BUDGET_ROW}>
-        <span className="text-fg-2">Per-thread cap</span>
-        <span className="ml-auto tabular-nums">{formatUsd(CAP_USD)}</span>
-      </div>
-      <div className={BUDGET_ROW}>
-        <span className="text-fg-2">Ask a human at</span>
-        <span className="ml-auto tabular-nums">80% of cap</span>
-      </div>
-    </div>
-  </Card>
-);
 
 export const CostMock = () => {
   const ref = useRef<HTMLDivElement>(null);
@@ -259,9 +199,8 @@ export const CostMock = () => {
   return (
     <figure className="m-0 min-w-0">
       <figcaption className="sr-only">
-        A thread header showing $1.84 spent, 36% of its $5.00 cap, with the cost
-        split between the Handoff orchestrator and its Fixer and Tester agents,
-        next to a monthly budget of $400 with $212.40 used.
+        A thread header showing $1.84 spent, with the cost split between the
+        Handoff orchestrator and its Fixer and Tester agents.
       </figcaption>
       <div
         aria-hidden="true"
@@ -270,13 +209,8 @@ export const CostMock = () => {
         ref={ref}
       >
         <ThreadHeaderMock spend={spend} />
-        <div className="flex flex-col gap-3 sm:grid sm:grid-cols-2 sm:items-start">
-          <div className="sm:order-2 sm:-mt-7 sm:pr-2">
-            <Breakdown spend={spend} />
-          </div>
-          <div className="sm:order-1">
-            <BudgetCard spend={spend} />
-          </div>
+        <div className="sm:-mt-7 sm:ml-auto sm:w-1/2 sm:pr-2">
+          <Breakdown spend={spend} />
         </div>
       </div>
     </figure>

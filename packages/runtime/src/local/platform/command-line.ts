@@ -7,7 +7,7 @@
  *   the script they wrap: cmd.exe can't carry arguments with newlines or
  *   quotes (a prompt), so going through it mangles them.
  */
-import { dirname, isAbsolute, join } from "node:path";
+import { win32 } from "node:path";
 
 const ENV_ASSIGNMENT = /^(?<name>[A-Za-z_][A-Za-z0-9_]*)=(?<value>.*)$/su;
 
@@ -97,7 +97,9 @@ export const parseCmdShim = (
   if (!target) {
     return;
   }
-  const path = isAbsolute(target) ? target : join(dirname(shimPath), target);
+  const path = win32.isAbsolute(target)
+    ? target
+    : win32.join(win32.dirname(shimPath), target);
   if (SCRIPT_EXTENSION.test(path)) {
     return { path, script: true };
   }

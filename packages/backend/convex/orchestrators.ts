@@ -26,8 +26,6 @@ import {
   checkRevision,
   checkScope,
   checkShortText,
-  checkUsd,
-  checkWarnAtPercent,
   findLead,
   freeSlug,
   freeSlugs,
@@ -305,15 +303,6 @@ const commonFields = (patch: OrchestratorPatch): OrchestratorFields => {
   }
   if (patch.status !== undefined) {
     fields.status = patch.status;
-  }
-  if (patch.perThreadCapUsd !== undefined) {
-    fields.perThreadCapUsd = checkUsd("Per-thread cap", patch.perThreadCapUsd);
-  }
-  if (patch.monthlyCapUsd !== undefined) {
-    fields.monthlyCapUsd = checkUsd("Monthly cap", patch.monthlyCapUsd);
-  }
-  if (patch.warnAtPercent !== undefined) {
-    fields.warnAtPercent = checkWarnAtPercent(patch.warnAtPercent);
   }
   if (patch.escalations !== undefined) {
     fields.escalations = checkEscalations(patch.escalations);

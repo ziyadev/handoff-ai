@@ -20,7 +20,6 @@ import {
   checkName,
   checkRevision,
   checkShortText,
-  checkUsd,
   freeSlug,
   MAX_ORCHESTRATORS,
   MAX_ROLES,
@@ -96,12 +95,6 @@ const roleFields = async (
   }
   if (patch.approvals !== undefined) {
     fields.approvals = uniqueApprovals(patch.approvals);
-  }
-  if (patch.budgetPerSessionUsd !== undefined) {
-    fields.budgetPerSessionUsd = checkUsd(
-      "Budget per session",
-      patch.budgetPerSessionUsd
-    );
   }
   if (patch.mark !== undefined) {
     fields.mark = checkMark(patch.mark);

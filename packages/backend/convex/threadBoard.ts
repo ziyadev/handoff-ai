@@ -86,7 +86,6 @@ export const boardCardValidator = v.object({
   planDone: v.number(),
   planTotal: v.number(),
   costUsd: v.number(),
-  budgetLimitUsd: v.number(),
   createdAt: v.number(),
   updatedAt: v.number(),
   /**
@@ -368,7 +367,6 @@ export const column = query({
           agents: cardAgents,
           ...(await cardPlanCounts(ctx, thread)),
           costUsd: thread.costUsd,
-          budgetLimitUsd: thread.budgetLimitUsd,
           createdAt: thread.createdAt,
           updatedAt: thread.updatedAt,
           live: threadIsLive(thread, agents),

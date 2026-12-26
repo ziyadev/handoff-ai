@@ -934,7 +934,7 @@ describe("requests for input (request_human)", () => {
     const done = await createThread();
     await run(threadOps.setStatus, { threadId: done, status: "done" });
     expect(await errorText(requestApproval(done))).toContain("closed");
-    await db.patch("threads", done, { costUsd: 0, budgetLimitUsd: 1 });
+    await db.patch("threads", done, { costUsd: 0 });
     await addCost(
       ctx as never,
       (await db.get("threads", done)) as never,

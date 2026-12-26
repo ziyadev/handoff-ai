@@ -123,7 +123,6 @@ const roleArgs = (mark?: unknown) => ({
   integrationIds: [],
   permission: "read-only",
   approvals: [],
-  budgetPerSessionUsd: 1,
   ...(mark ? { mark } : {}),
 });
 

@@ -167,7 +167,6 @@ const insertThread = async () => {
     attention: "none",
     source: { kind: "manual", label: "Manual" },
     leadOrchestratorId: lead?._id,
-    budgetLimitUsd: 10,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     humanUserIds: [],
@@ -507,8 +506,6 @@ describe("decisions", () => {
         status: "progress",
         attention: "none",
         sourceLabel: "Manual",
-        budgetLimitUsd: 10,
-        costUsd: 0,
         permission: { mode: "acceptEdits", explicit: false },
       },
       lead: {
@@ -538,8 +535,6 @@ describe("decisions", () => {
         status: "progress",
         attention: "none",
         sourceLabel: "Manual",
-        budgetLimitUsd: 10,
-        costUsd: 0,
         permission: { mode: "acceptEdits", explicit: false },
       },
       lead: {

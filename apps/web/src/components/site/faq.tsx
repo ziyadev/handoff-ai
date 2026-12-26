@@ -24,9 +24,9 @@ const QUESTIONS: readonly { answer: string; question: string }[] = [
       "That's your call. Each thread has a permission mode, from asking about every step to working freely, and each role says whether it may only read, edit code or open pull requests.",
   },
   {
-    question: "What stops it from spending too much?",
+    question: "How do I keep an eye on cost?",
     answer:
-      "Set a monthly budget and a cap per thread. You get a warning at 80%, and the work stops at the cap. Every thread shows its cost while it runs.",
+      "Every thread shows its cost while it runs, split by agent, and each orchestrator shows what it spent this month. Work never stops halfway because of a cost limit.",
   },
   {
     question: "What if an agent gets stuck?",

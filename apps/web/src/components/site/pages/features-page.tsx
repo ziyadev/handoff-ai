@@ -115,12 +115,12 @@ const FEATURES: readonly Feature[] = [
     lead: "Each thread counts its own cost while it runs, split by agent, so a surprise bill has nowhere to hide.",
     points: [
       {
-        title: "A budget for the month",
-        body: "You get a warning at 80%, before it hurts.",
+        title: "This month at a glance",
+        body: "See what every orchestrator spent this month.",
       },
       {
-        title: "A cap per thread",
-        body: "The orchestrator stops at the cap and waits for you.",
+        title: "Your own subscriptions",
+        body: "Runs on the Claude, Codex or Google plan you already pay for.",
       },
       {
         title: "Per agent",

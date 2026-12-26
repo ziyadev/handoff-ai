@@ -192,7 +192,7 @@ export const NewOrchestratorCard = ({ index }: { index: number }) => (
     />
     <span className="font-medium">New orchestrator</span>
     <span className="text-fg-3 max-w-[220px] text-center text-xs">
-      Give a kind of work its own charter, budget and team.
+      Give a kind of work its own charter and team.
     </span>
   </Link>
 );

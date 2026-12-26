@@ -13,7 +13,6 @@ import {
 import { toast } from "sonner";
 import { EditSheet, FormField } from "#/components/agent-roles/edit-sheet.tsx";
 import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
-import { BudgetSettings } from "#/components/orchestrator/budget-settings.tsx";
 import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker.tsx";
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
@@ -82,8 +81,6 @@ export const ORCHESTRATOR_SECTION_IDS: ReadonlySet<string> = new Set([
   "team",
   "tools",
   "memory",
-  "budgets",
-  "budget",
   "escalation",
 ]);
 
@@ -449,22 +446,6 @@ const LeadSections = ({
       </EditorSection>
 
       <EditorSection
-        description="Hard limits on what agents can spend. Sessions stop and report back when they hit a cap."
-        id="budgets"
-        title="Budgets"
-      >
-        <BudgetSettings
-          monthlyCap={draft.monthlyCapUsd}
-          onMonthlyCap={set("monthlyCapUsd")}
-          onPerThreadCap={set("perThreadCapUsd")}
-          onWarnAt={set("warnAtPercent")}
-          perThreadCap={draft.perThreadCapUsd}
-          readOnly={readOnly}
-          warnAtPercent={draft.warnAtPercent}
-        />
-      </EditorSection>
-
-      <EditorSection
         description="When Handoff stops and asks a person instead of deciding on its own."
         id="escalation"
         title="Escalation"
@@ -610,23 +591,6 @@ const SpecialistSections = ({
           triggers={draft.escalations}
         />
       </EditorSection>
-
-      <EditorSection
-        description="Hand-offs stop and report back to Handoff when they hit a cap."
-        id="budget"
-        title="Budget"
-      >
-        <BudgetSettings
-          monthlyCap={draft.monthlyCapUsd}
-          onMonthlyCap={set("monthlyCapUsd")}
-          onPerThreadCap={set("perThreadCapUsd")}
-          onWarnAt={set("warnAtPercent")}
-          perThreadCap={draft.perThreadCapUsd}
-          readOnly={readOnly}
-          unit="hand-off"
-          warnAtPercent={draft.warnAtPercent}
-        />
-      </EditorSection>
     </>
   );
 };
@@ -755,8 +719,8 @@ export const OrchestratorSheet = ({
       crumb="Orchestrators"
       description={
         readOnly
-          ? "How this orchestrator works: charter, model, routing, team, tools, budgets and escalation."
-          : "Edit how this orchestrator works: charter, model, routing, team, tools, budgets and escalation."
+          ? "How this orchestrator works: charter, model, routing, team, tools and escalation."
+          : "Edit how this orchestrator works: charter, model, routing, team, tools and escalation."
       }
       footerStart={
         canManage ? (
@@ -1014,8 +978,8 @@ const CreateSections = ({
       </EditorSection>
 
       <p className="text-fg-3 mt-[26px] text-xs">
-        Model, routing, tools, escalation and budget start on Handoff's
-        defaults. Change them from Edit orchestrator once it's created.
+        Model, routing, tools and escalation start on Handoff's defaults. Change
+        them from Edit orchestrator once it's created.
       </p>
     </>
   );

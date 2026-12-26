@@ -3255,33 +3255,6 @@ describe("Never ask mode turns approvals off", () => {
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
   });
 
-  test("over budget: the ask is withdrawn, nobody is woken and the asker stops waiting", async () => {
-    const { threadId } = await idleThread();
-    await run(threadOps.requestApproval, {
-      threadId,
-      question: "Merge PR #20?",
-      detail: "",
-      purpose: { kind: "open_pr", agent: "fixer" },
-    });
-    const lead = () =>
-      rows("threadAgents").find((row) => row.key === "handoff");
-    expect(lead()?.activity).toBe("Waiting for approval");
-    await db.patch("threads", threadId, {
-      costUsd: thread(threadId).budgetLimitUsd as number,
-    });
-    const events = rows("orchestratorEvents").length;
-    await run(threads.setPermissionMode, {
-      threadId,
-      mode: "bypassPermissions",
-    });
-    expect(approvals().map((row) => row.state)).toEqual(["superseded"]);
-    expect(rows("orchestratorEvents")).toHaveLength(events);
-    expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
-    // Out of budget the thread still needs a person, but not for the ask.
-    expect(thread(threadId).attention).toBe("needs-you");
-    expect(lead()?.activity).toBeUndefined();
-  });
-
   test("answering a withdrawn ask says approvals are off", async () => {
     const { threadId } = await idleThread();
     const { activityId } = await run<{ activityId: string }>(
@@ -3816,7 +3789,6 @@ describe("thread references (threads.refs)", () => {
       attention: number === 2 ? "needs-you" : "none",
       source: { kind: "manual", label: "Manual" },
       leadOrchestratorId: "orchestrators:lead",
-      budgetLimitUsd: 10,
       costUsd: 0,
       orchestrator: { running: false, pendingWakes: 0 },
       createdAt: number,

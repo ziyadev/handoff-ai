@@ -296,7 +296,6 @@ export const createThread = async (
     repositoryId: input.repository?._id,
     repoFullName: input.repository?.fullName,
     leadOrchestratorId: lead._id,
-    budgetLimitUsd: lead.perThreadCapUsd,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     createdBy: input.createdBy,
@@ -568,8 +567,8 @@ export const setAgentStatus = async (
 // ---- Cost -----------------------------------------------------------------------------
 
 /**
- * Adds spend to the thread (and agent/session). Crossing the thread budget
- * flags the thread `needs-you` with an `escalated` event.
+ * Adds spend to the thread (and agent/session). Informational only: cost
+ * never pauses, stops or escalates anything.
  */
 export const addCost = async (
   ctx: MutationCtx,
@@ -580,14 +579,8 @@ export const addCost = async (
   if (!(Number.isFinite(deltaUsd) && deltaUsd > 0)) {
     return;
   }
-  const costUsd = thread.costUsd + deltaUsd;
-  const crossed =
-    thread.costUsd < thread.budgetLimitUsd && costUsd >= thread.budgetLimitUsd;
-  // Late spend on a Done/Cancelled thread needs nobody (threadAttention.ts).
-  const finished = thread.status === "done" || thread.status === "cancelled";
   await ctx.db.patch("threads", thread._id, {
-    costUsd,
-    ...(crossed && !finished ? { attention: "needs-you" as const } : {}),
+    costUsd: thread.costUsd + deltaUsd,
   });
   if (targets.agent) {
     await ctx.db.patch("threadAgents", targets.agent._id, {
@@ -598,16 +591,6 @@ export const addCost = async (
     await ctx.db.patch("sessions", targets.session._id, {
       costUsd: targets.session.costUsd + deltaUsd,
     });
-  }
-  if (crossed) {
-    await postEvent(
-      ctx,
-      { ...thread, costUsd },
-      {
-        kind: "escalated",
-        text: `went over the $${thread.budgetLimitUsd.toFixed(2)} budget for this thread`,
-      }
-    );
   }
 };
 
