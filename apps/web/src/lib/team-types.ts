@@ -145,7 +145,8 @@ const cloudPermissionInfo: Record<
 
 /**
  * Desktop app: folders have no pull requests, so "open-prs" works like
- * "edit-code" there (the branch lands in the folder either way).
+ * "edit-code" there. A git folder gets the worker's branch (merged once a
+ * person approves); a plain folder is changed in place.
  */
 const desktopPermissionInfo: Record<
   RolePermission,
@@ -153,17 +154,18 @@ const desktopPermissionInfo: Record<
 > = {
   "read-only": {
     label: "Read-only",
-    description: "Reads your code. Never changes files.",
+    description:
+      "Reads your files and runs read-only commands. Never changes files.",
   },
   "edit-code": {
     label: "Can edit code",
     description:
-      "Edits and tests in its own copy of your folder, then saves its branch there for review.",
+      "Edits and runs tests. Works on its own branch in a git folder, or changes a plain folder directly.",
   },
   "open-prs": {
     label: "Can edit code",
     description:
-      "Edits and tests in its own copy of your folder, then saves its branch there for review.",
+      "Edits and runs tests. Works on its own branch in a git folder, or changes a plain folder directly.",
   },
 };
 
@@ -181,11 +183,11 @@ export const approvalInfo: Record<
 > = {
   migrations: {
     label: "Database migrations",
-    description: "Pause before writing or running a schema migration.",
+    description: "Stops and asks before writing or running a schema migration.",
   },
   "prod-queries": {
     label: "Production queries",
-    description: "Pause before querying production data stores.",
+    description: "Stops and asks before querying production data stores.",
   },
   "pr-ready": {
     label: "Marking a PR ready",

@@ -494,7 +494,7 @@ const MergeNote = () => (
     />
     <p className="text-fg-2 text-sm">
       {IS_DESKTOP
-        ? "Handoff can also merge a worker's branch into your folder once the change is verified."
+        ? "Handoff can also merge a worker's branch into your git folder once the change is verified. Plain folders have no branches: workers change them directly."
         : "Handoff can also merge a worker's pull request once it's ready for review and CI passes."}{" "}
       Every merge needs someone to approve it on the thread first, unless the
       thread runs in Never ask mode.

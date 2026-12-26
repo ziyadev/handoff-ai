@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { NO_CAP_USD } from "./budgetModel";
 import type { ContainerSize } from "./containerSizes";
+import { isDesktop } from "./harnessFallback";
 import {
   DEFAULT_ORCHESTRATOR_MODEL,
   defaultOrchestratorModel,
@@ -192,6 +193,47 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
   },
 ];
 
+/**
+ * The desktop app works on folders on the person's computer: no GitHub, no
+ * pull requests and no "Marking a PR ready" gate. Its roles say what really
+ * happens there (Handoff saves the worker's branch in the folder and the
+ * lead merges it once a person approves; a plain folder changes in place).
+ */
+const DESKTOP_ROLE_TEXT: Readonly<
+  Record<string, Pick<SeedRole, "instructions" | "purpose">>
+> = {
+  investigator: {
+    purpose:
+      "Finds the root cause of an error or regression and writes up the evidence.",
+    instructions:
+      "Reproduce the problem before proposing a cause. Read the code, the recent commits and any logs or error reports you can reach. Report: what broke, when it started, the change that caused it and how confident you are. Do not change code.",
+  },
+  fixer: {
+    purpose: "Turns a diagnosis into a minimal, tested fix in your folder.",
+    instructions:
+      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
+  },
+  reviewer: {
+    purpose:
+      "Reviews a worker's change for correctness, risk and missing tests.",
+    instructions:
+      "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`, in report_result. Do not change code.",
+  },
+};
+
+/** The default roles for this deployment (desktop: local-folder wording). */
+export const seedRoles = (desktop = isDesktop()): readonly SeedRole[] =>
+  desktop
+    ? DEFAULT_ROLES.map((role) => ({
+        ...role,
+        ...DESKTOP_ROLE_TEXT[role.slug],
+        integrationIds: role.integrationIds.filter((id) => id !== "github"),
+        permission:
+          role.permission === "open-prs" ? "edit-code" : role.permission,
+        approvals: role.approvals.filter((gate) => gate !== "pr-ready"),
+      }))
+    : DEFAULT_ROLES;
+
 const ruleKey = (source: string, condition: string) =>
   `${source}\n${condition}`;
 
@@ -251,6 +293,7 @@ export const ensureTeam = async (
   if (await findLead(ctx, organizationId)) {
     return false;
   }
+  const roles = seedRoles();
   const audit = {
     organizationId,
     createdBy: userId,
@@ -271,7 +314,7 @@ export const ensureTeam = async (
       ctx,
       "agentRoles",
       organizationId,
-      DEFAULT_ROLES.map((role) => role.slug),
+      roles.map((role) => role.slug),
       "role"
     ),
   ]);
@@ -291,7 +334,7 @@ export const ensureTeam = async (
   );
   const leadId = orchestratorIds[0] as Id<"orchestrators">;
   await Promise.all(
-    DEFAULT_ROLES.map((fields, i) =>
+    roles.map((fields, i) =>
       ctx.db.insert("agentRoles", {
         ...audit,
         ...fields,
