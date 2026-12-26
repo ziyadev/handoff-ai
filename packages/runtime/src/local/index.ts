@@ -13,6 +13,7 @@ import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { readStoredApiKey } from "./llm-credentials.ts";
+import { AgentRegistry } from "./platform/agent-registry.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
 import { sweepTrash } from "./platform/process-tree.ts";
 import { registerCloudflareShim } from "./plugin.ts";
@@ -117,9 +118,13 @@ export const startRuntime = async (
   const sandboxesDir = join(dataDir, "sandboxes");
   // Sandboxes a previous run couldn't finish removing (files were locked).
   sweepTrash(sandboxesDir);
+  // Agents a previous run left (it crashed or was killed) are stopped now;
+  // this run's die with it (agent-registry.ts).
+  const agents = new AgentRegistry(dataDir, { log });
   // Files agents present in their replies (GET /files, files.ts).
   const files = createFileAllowlist({ dataDir, sandboxesDir });
   const container = {
+    agents,
     files,
     sandboxesDir,
     pathBefore: tools.pathBefore,
@@ -250,12 +255,13 @@ export const startRuntime = async (
 
   return {
     url,
-    stop: () => {
+    stop: async () => {
       server.stop(true);
       for (const namespace of Object.values(namespaces)) {
         namespace.shutdown();
       }
-      return Promise.resolve();
+      // Every agent tree goes with the runtime (bounded: about 3 s).
+      await agents.stopAll();
     },
   };
 };

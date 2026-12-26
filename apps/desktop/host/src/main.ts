@@ -116,8 +116,18 @@ const watchStdin = (): void => {
   process.stdin.resume();
 };
 
+/**
+ * Every way the host is asked to stop ends in `shutdown`, which stops the
+ * agents (runtime.stop) before exiting. Windows: Ctrl+C is SIGINT, closing
+ * the console SIGHUP, Ctrl+Break SIGBREAK.
+ */
+const STOP_SIGNALS: readonly NodeJS.Signals[] =
+  process.platform === "win32"
+    ? ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]
+    : ["SIGINT", "SIGTERM", "SIGHUP"];
+
 const installSignalHandlers = (): void => {
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  for (const signal of STOP_SIGNALS) {
     process.on(signal, () => shutdown(0, signal));
   }
   if (process.env.HANDOFF_EXIT_ON_STDIN_CLOSE === "1") {

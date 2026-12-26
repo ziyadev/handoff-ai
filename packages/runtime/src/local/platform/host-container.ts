@@ -13,6 +13,7 @@ import type { FileAllowlist } from "../files.ts";
 import { presentFiles } from "../files.ts";
 import type { ToolsStatus } from "../tools.ts";
 import { isManagedCli, MANAGED_CLIS } from "../tools.ts";
+import type { AgentRegistry } from "./agent-registry.ts";
 import { applyEnvPrefix, parseEnvPrefix } from "./command-line.ts";
 import {
   hostEnv,
@@ -53,6 +54,8 @@ const PATH_PATTERN =
 const FILE_URL = /(?<url>file:\/\/[^\s"'`]*)/u;
 
 export interface HostContainerOptions {
+  /** Where the runtime records live agents (agent-registry.ts). */
+  agents?: AgentRegistry;
   /** Where files a reply presents may come from (local/files.ts). */
   files?: FileAllowlist;
   /** Directories appended to PATH (fallback shims). */
@@ -220,6 +223,9 @@ export class HostContainer {
     const started = [...this.#started.entries()];
     this.#started.clear();
     await reapTrees(started);
+    for (const [pid] of started) {
+      this.#options.agents?.untrack(pid);
+    }
     const stopped = this.#stopped;
     this.#stopped = undefined;
     stopped?.();
@@ -291,9 +297,13 @@ export class HostContainer {
     // `env -u ...` (clean-env prefixes) applied here: Windows has no `env`
     // unless Git's usr\bin happens to be on PATH.
     const prefix = parseEnvPrefix(cmd);
-    const env = prefix
-      ? applyEnvPrefix(baseEnv, prefix, process.platform === "win32")
-      : baseEnv;
+    const env = {
+      ...(prefix
+        ? applyEnvPrefix(baseEnv, prefix, process.platform === "win32")
+        : baseEnv),
+      // Marks it (and what it starts) as ours, should the runtime die.
+      ...this.#options.agents?.env,
+    };
     const [rawProgram, ...rawArgs] = prefix?.cmd ?? cmd;
     if (!rawProgram) {
       throw new Error("Empty command.");
@@ -316,6 +326,7 @@ export class HostContainer {
     const span: ProcessSpan = { startedAt: Date.now() };
     if (pid > 0) {
       this.#started.set(pid, span);
+      this.#options.agents?.track(pid, resolved, span.startedAt);
     }
     handle.done.finally(() => {
       this.#live.delete(handle);
@@ -323,6 +334,7 @@ export class HostContainer {
       // Nothing it started outlived it: nothing to reap later.
       if (pid > 0 && !groupAlive(pid)) {
         this.#started.delete(pid);
+        this.#options.agents?.untrack(pid);
       }
     });
     if (options.signal) {

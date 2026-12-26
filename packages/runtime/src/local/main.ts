@@ -30,5 +30,7 @@ const stop = async (): Promise<void> => {
   await runtime.stop();
   process.exit(0);
 };
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
+// The runtime's stop also stops every agent it started (agent-registry.ts).
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, stop);
+}
