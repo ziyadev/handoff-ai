@@ -16,9 +16,15 @@ import {
   quoteCmdArg,
 } from "../src/local/platform/command-line.ts";
 import { HostContainer } from "../src/local/platform/host-container.ts";
+import { resolveCommand, resolveNode } from "../src/local/platform/host-env.ts";
 import { pipeExec, windowsLaunch } from "../src/local/platform/pipe-exec.ts";
 import type { ToolsStatus } from "../src/local/tools.ts";
-import { ensureClis, missingClis, windowsGitDirs } from "../src/local/tools.ts";
+import {
+  ensureClis,
+  missingClis,
+  shimScripts,
+  windowsGitDirs,
+} from "../src/local/tools.ts";
 import { errorMessage } from "../src/types.ts";
 
 const root = mkdtempSync(join(tmpdir(), "handoff-tools-test-"));
@@ -188,6 +194,122 @@ test("host container: env prefix, user CLIs first, waits only for missing CLIs",
     );
   } finally {
     process.env.PATH = previousPath;
+    await container.destroy();
+  }
+});
+
+// The owner's Windows log: "run mcp config write failed: Couldn't start
+// `...\\shims\\post\\node`": `node` resolved to Handoff's `#!/bin/sh` shim.
+const WIN_SHIMS =
+  "C:\\Users\\u\\AppData\\Roaming\\ai.handoff.desktop\\shims\\post";
+const WIN_NODE = "C:\\Program Files\\nodejs";
+const winFiles = new Set([
+  `${WIN_SHIMS}\\node`,
+  `${WIN_SHIMS}\\zstd`,
+  `${WIN_NODE}\\node.exe`,
+  "C:\\npm\\claude.cmd",
+  "C:\\npm\\claude.exe",
+  "C:\\Git\\cmd\\git.exe",
+]);
+const onWindows = {
+  platform: "win32" as const,
+  isProgram: (file: string) => winFiles.has(file),
+};
+
+test("Windows never resolves a command to an extensionless shim", () => {
+  // Only the shim's folder on PATH: no node (not the sh script).
+  expect(resolveCommand("node", WIN_SHIMS, onWindows)).toBe("node");
+  expect(resolveCommand("zstd", WIN_SHIMS, onWindows)).toBe("zstd");
+  // PATH order wins; within a folder, PATHEXT order (.exe before .cmd).
+  expect(resolveCommand("node", `${WIN_SHIMS};${WIN_NODE}`, onWindows)).toBe(
+    `${WIN_NODE}\\node.exe`
+  );
+  expect(resolveCommand("claude", "C:\\npm", onWindows)).toBe(
+    "C:\\npm\\claude.exe"
+  );
+  // A name with its extension, a path: as given / found as is.
+  expect(resolveCommand("git.exe", "C:\\Git\\cmd", onWindows)).toBe(
+    "C:\\Git\\cmd\\git.exe"
+  );
+  expect(resolveCommand("C:\\x\\tool", "C:\\npm", onWindows)).toBe(
+    "C:\\x\\tool"
+  );
+  expect(resolveCommand("bin\\tool", "C:\\npm", onWindows)).toBe("bin\\tool");
+  // POSIX: an extensionless executable is a program.
+  expect(
+    resolveCommand("node", "/data/shims/post", {
+      platform: "linux",
+      isProgram: (file) => file === "/data/shims/post/node",
+    })
+  ).toBe("/data/shims/post/node");
+});
+
+test("node is the computer's, else the bundled runtime, never the shim", () => {
+  const self = "C:\\Program Files\\Handoff\\handoff-bun.exe";
+  expect(resolveNode(WIN_SHIMS, { ...onWindows, self })).toBe(self);
+  expect(resolveNode(`${WIN_SHIMS};${WIN_NODE}`, { ...onWindows, self })).toBe(
+    `${WIN_NODE}\\node.exe`
+  );
+  expect(resolveNode("", { platform: "linux", isProgram: () => false })).toBe(
+    process.execPath
+  );
+});
+
+test("the sh shims run the bundled Bun through paths bash reads", () => {
+  const bun = "C:\\Program Files\\Handoff\\handoff-bun.exe";
+  const script = `${WIN_SHIMS}\\zstd.cjs`;
+  const shims = shimScripts(bun, script, { node: true, zstd: true }, "win32");
+  expect(shims).toEqual({
+    zstd: `exec '/c/Program Files/Handoff/handoff-bun.exe' '/c/Users/u/AppData/Roaming/ai.handoff.desktop/shims/post/zstd.cjs' "$@"`,
+    node: `exec '/c/Program Files/Handoff/handoff-bun.exe' "$@"`,
+  });
+  expect(
+    shimScripts(
+      "/opt/it's/bun",
+      "/d/zstd.cjs",
+      { node: true, zstd: false },
+      "linux"
+    )
+  ).toEqual({ node: `exec '/opt/it'\\''s/bun' "$@"` });
+  expect(shimScripts(bun, script, { node: false, zstd: false })).toEqual({});
+});
+
+test("a .cmd npm shim without node on PATH runs its script with the runtime", () => {
+  const shim = 'SET "_prog=node"\r\n"%_prog%"  "%dp0%\\cli.js" %*';
+  const launch = windowsLaunch(
+    "/npm/claude.cmd",
+    ["-p"],
+    { PATH: "" },
+    () => shim
+  );
+  expect(launch.program).toBe(process.execPath);
+  expect(launch.args.at(-1)).toBe("-p");
+});
+
+test("`node -e` runs with no node on PATH (the run's MCP config write)", async () => {
+  const shims = join(root, "shims-post");
+  mkdirSync(shims, { recursive: true });
+  // What prepareTools writes on a computer without Node; not runnable
+  // (no exec bit), as a `#!/bin/sh` file is to Windows.
+  writeFileSync(join(shims, "node"), "#!/bin/sh\nexit 7\n");
+  const container = new HostContainer({
+    root: join(root, "box-node"),
+    pathBefore: [],
+    pathAfter: [shims],
+  });
+  container.start();
+  const saved = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const proc = await container.exec(
+      ["node", "-e", "process.stdin.pipe(process.stdout)"],
+      { stdin: new Blob(["config"]).stream() }
+    );
+    const result = await proc.output();
+    expect(decoder.decode(result.stdout)).toBe("config");
+    expect(result.exitCode).toBe(0);
+  } finally {
+    process.env.PATH = saved;
     await container.destroy();
   }
 });

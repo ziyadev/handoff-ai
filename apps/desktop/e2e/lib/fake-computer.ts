@@ -4,7 +4,13 @@
  * copilot) CLI from stub-claude.mjs, `gemini` / `agy` from stub-gemini.mjs, and helpers for git and plain folders.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import { PINNED_CLIS } from "../../../../packages/runtime/src/local/tools.ts";
 
@@ -149,6 +155,24 @@ export const makePlainFolder = (
   return path;
 };
 
+const NODE_FILES = IS_WINDOWS ? ["node.exe", "node.cmd"] : ["node"];
+/** Kept even when `node` is in the same folder: the runtime needs them. */
+const GIT_FILES = IS_WINDOWS ? ["git.exe", "sh.exe"] : ["git", "sh"];
+
+/**
+ * `path` without the folders that hold `node` (unless git is there too):
+ * like most users' computers, which have no Node. The desktop app ships
+ * Bun, and every run must still work (its MCP config is written with it).
+ */
+const withoutNode = (path: string): string => {
+  const holds = (dir: string, files: string[]): boolean =>
+    files.some((file) => existsSync(join(dir, file)));
+  return path
+    .split(delimiter)
+    .filter((dir) => !dir || holds(dir, GIT_FILES) || !holds(dir, NODE_FILES))
+    .join(delimiter);
+};
+
 /** An npm global shim, as `npm install -g` writes it on Windows. */
 const npmShim = (script: string): string =>
   [
@@ -263,13 +287,11 @@ export const makeFakeComputer = (
       DISPLAY: "",
       WAYLAND_DISPLAY: "",
     };
-    if (cliSource !== "pinned") {
-      // Windows spells it `Path`: keep one key.
-      const key = Object.keys(env).find(
-        (name) => name.toUpperCase() === "PATH"
-      );
-      env[key ?? "PATH"] = [bin, env[key ?? "PATH"] ?? ""].join(delimiter);
-    }
+    // Windows spells it `Path`: keep one key.
+    const key =
+      Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+    const path = withoutNode(env[key] ?? "");
+    env[key] = cliSource === "pinned" ? path : [bin, path].join(delimiter);
     return env;
   };
   return { bin, dataDir, home, hostEnvironment };

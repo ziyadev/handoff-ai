@@ -121,6 +121,30 @@ const step = (text: string) => {
   process.stdout.write(`\n▶ ${text}\n`);
 };
 
+/**
+ * Every agent run got its MCP config (the Handoff tools): the host never
+ * logged a failed write (Windows once started `node` as a `#!/bin/sh` shim)
+ * and the stand-in CLI saw `--mcp-config` on each run.
+ */
+const expectMcpOnEveryRun = (log: string, cliDir: string): void => {
+  const failed = log
+    .split("\n")
+    .filter((line) => line.includes("mcp config write failed"));
+  if (failed.length > 0) {
+    throw new Error(`writing a run's MCP config failed:\n${failed.join("\n")}`);
+  }
+  const runs = readFileSync(join(cliDir, "stub-claude.log"), "utf8")
+    .split("\n")
+    .filter((line) => line.includes(" mcp config: "));
+  const without = runs.filter((line) => line.endsWith(" mcp config: no"));
+  if (runs.length === 0 || without.length > 0) {
+    throw new Error(
+      `${without.length} of ${runs.length} agent runs had no MCP config`
+    );
+  }
+  process.stdout.write(`  ${runs.length} agent runs, each with MCP config\n`);
+};
+
 // ---- fake computer --------------------------------------------------------
 // Where the stand-in `claude` lives (E2E_CLI, lib/fake-computer.ts): on
 // PATH ("path", default) or pinned in <dataDir>/tools ("pinned").
@@ -1213,6 +1237,8 @@ try {
     path: join(OUT, "17-quick-prompt-ask.png"),
     omitBackground: true,
   });
+  step("every agent run got the Handoff MCP config");
+  expectMcpOnEveryRun(hostLog.join(""), bin);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {

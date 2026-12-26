@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { cmdLine, parseCmdShim } from "./command-line.ts";
 import type { ExecHandle } from "./host-container.ts";
-import { resolveCommand } from "./host-env.ts";
+import { resolveNode } from "./host-env.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const WINDOWS_SCRIPT = /\.(?:cmd|bat)$/iu;
@@ -121,8 +121,7 @@ export const windowsLaunch = (
   }
   const target = parseCmdShim(program, text);
   if (target?.script) {
-    const node = resolveCommand("node", env.PATH ?? "");
-    const runner = node === "node" ? process.execPath : node;
+    const runner = resolveNode(env.PATH ?? "");
     return { program: runner, args: [target.path, ...args], verbatim: false };
   }
   if (target) {

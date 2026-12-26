@@ -5,9 +5,7 @@
  * credentials: runs get exactly the credentials the runtime injects.
  */
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
-
-const IS_WINDOWS = process.platform === "win32";
+import { delimiter, posix, win32 } from "node:path";
 
 const PASSTHROUGH = [
   "LANG",
@@ -45,8 +43,11 @@ const PASSTHROUGH = [
 const WINDOWS_DRIVE = /^(?<drive>[A-Za-z]):[\\/]/u;
 
 /** A host path as bash sees it (`C:\x` -> `/c/x` on Windows). */
-export const toShellPath = (path: string): string => {
-  if (!IS_WINDOWS) {
+export const toShellPath = (
+  path: string,
+  platform: NodeJS.Platform = process.platform
+): string => {
+  if (platform !== "win32") {
     return path;
   }
   const drive = WINDOWS_DRIVE.exec(path)?.groups?.drive;
@@ -100,24 +101,65 @@ const isExecutable = (file: string): boolean => {
   }
 };
 
-const WINDOWS_EXTENSIONS = [".exe", ".cmd", ".bat", ""];
+/**
+ * What Windows can start without a shell (CreateProcess, or cmd.exe for a
+ * script), in PATHEXT's order. Never an extensionless file: Handoff's own
+ * `#!/bin/sh` shims (`node`, `zstd`) sit on PATH for Git Bash, and resolving
+ * `node` to one of them made every spawn of it fail ("isn't installed").
+ */
+const WINDOWS_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
+const WINDOWS_RUNNABLE = /\.(?:com|exe|bat|cmd)$/iu;
+
+export interface ResolveOptions {
+  /** Is `file` a program (default: an executable file on disk). */
+  isProgram?: (file: string) => boolean;
+  /** Default: this computer's. */
+  platform?: NodeJS.Platform;
+}
 
 /** Absolute path of `program` on `path` (unchanged if not found). */
-export const resolveCommand = (program: string, path: string): string => {
-  if (isAbsolute(program) || program.includes("/")) {
+export const resolveCommand = (
+  program: string,
+  path: string,
+  { isProgram = isExecutable, platform = process.platform }: ResolveOptions = {}
+): string => {
+  const windows = platform === "win32";
+  const paths = windows ? win32 : posix;
+  if (
+    paths.isAbsolute(program) ||
+    program.includes("/") ||
+    (windows && program.includes("\\"))
+  ) {
     return program;
   }
-  const extensions = IS_WINDOWS ? WINDOWS_EXTENSIONS : [""];
-  for (const dir of path.split(delimiter)) {
+  // `git.exe` as given; `git` with each runnable extension.
+  const extensions = windows
+    ? [...(WINDOWS_RUNNABLE.test(program) ? [""] : []), ...WINDOWS_EXTENSIONS]
+    : [""];
+  for (const dir of path.split(paths.delimiter)) {
     if (!dir) {
       continue;
     }
     for (const extension of extensions) {
-      const candidate = join(dir, `${program}${extension}`);
-      if (isExecutable(candidate)) {
+      const candidate = paths.join(dir, `${program}${extension}`);
+      if (isProgram(candidate)) {
         return candidate;
       }
     }
   }
   return program;
+};
+
+/**
+ * The program that runs `node ...` here: the computer's `node`, else the
+ * runtime's own executable (the desktop app ships Bun, which runs Node
+ * scripts and `-e`, so the user needn't install Node). Spawned directly,
+ * never through a shim: Windows can't start a `#!/bin/sh` script.
+ */
+export const resolveNode = (
+  path: string,
+  options: ResolveOptions & { self?: string } = {}
+): string => {
+  const node = resolveCommand("node", path, options);
+  return node === "node" ? (options.self ?? process.execPath) : node;
 };

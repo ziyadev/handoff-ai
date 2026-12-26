@@ -415,6 +415,8 @@ const reportResearch = async (prompt) => {
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
+  // run.ts checks every run got the Handoff MCP server (its tools).
+  note(`mcp config: ${mcpServer() ? "yes" : "no"}`);
   note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });

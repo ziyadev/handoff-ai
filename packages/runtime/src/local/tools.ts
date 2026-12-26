@@ -19,7 +19,7 @@ import {
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { antigravityCliDirs } from "./google-cli-paths.ts";
-import { resolveCommand } from "./platform/host-env.ts";
+import { resolveCommand, toShellPath } from "./platform/host-env.ts";
 
 /** Same versions as container/Dockerfile (Gemini CLI runs on the desktop app only). */
 export const PINNED_CLIS = {
@@ -82,6 +82,30 @@ const writeScript = (path: string, body: string): void => {
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
+/**
+ * The `#!/bin/sh` shims for `zstd` and `node` (`post/`): for shell scripts
+ * only (Git Bash on Windows). Programs the runtime starts itself never go
+ * through them (`resolveCommand` skips extensionless files on Windows;
+ * `node` is spawned as the bundled Bun, `resolveNode`).
+ */
+export const shimScripts = (
+  bun: string,
+  zstdScript: string,
+  needs: { node: boolean; zstd: boolean },
+  platform: NodeJS.Platform = process.platform
+): Record<string, string> => {
+  const shims: Record<string, string> = {};
+  // A path bash reads (`/c/...` on Windows); bash hands Bun a native one.
+  const runner = quote(toShellPath(bun, platform));
+  if (needs.zstd) {
+    shims.zstd = `exec ${runner} ${quote(toShellPath(zstdScript, platform))} "$@"`;
+  }
+  if (needs.node) {
+    shims.node = `exec ${runner} "$@"`;
+  }
+  return shims;
+};
+
 /** Writes the shims this host needs; returns the PATH additions. */
 export const prepareTools = (dataDir: string): ToolDirs => {
   const toolsDir = join(dataDir, "tools");
@@ -90,14 +114,16 @@ export const prepareTools = (dataDir: string): ToolDirs => {
   for (const dir of [toolsDir, pre, post]) {
     mkdirSync(dir, { recursive: true });
   }
-  const bun = process.execPath;
-  if (!hostHas("zstd")) {
-    const script = join(post, "zstd.cjs");
-    writeFileSync(script, ZSTD_SHIM);
-    writeScript(join(post, "zstd"), `exec ${quote(bun)} ${quote(script)} "$@"`);
+  const zstdScript = join(post, "zstd.cjs");
+  const shims = shimScripts(process.execPath, zstdScript, {
+    zstd: !hostHas("zstd"),
+    node: isBun() && !hostHas("node"),
+  });
+  if (shims.zstd) {
+    writeFileSync(zstdScript, ZSTD_SHIM);
   }
-  if (isBun() && !hostHas("node")) {
-    writeScript(join(post, "node"), `exec ${quote(bun)} "$@"`);
+  for (const [name, body] of Object.entries(shims)) {
+    writeScript(join(post, name), body);
   }
   if (process.platform === "darwin") {
     // bsdtar treats patterns as wildcards already and rejects the GNU flag.
