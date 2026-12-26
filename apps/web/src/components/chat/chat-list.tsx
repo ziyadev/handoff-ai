@@ -34,6 +34,7 @@ import { chatLabel, chatPreview, groupChats } from "#/lib/chats.ts";
 import type { ChatSummary } from "#/lib/chats-api.ts";
 import { chatListQuery, chatsApi } from "#/lib/chats-api.ts";
 import { useAskOrRun } from "#/lib/confirm-delete.ts";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { threadErrorMessage } from "#/lib/threads.ts";
 
 // The conversations with Handoff, for the sidebar: "New chat" and the recent
@@ -246,9 +247,14 @@ export const NewChatButton = ({ className }: { className?: string }) => {
   );
 };
 
+const GROUP_LABEL =
+  "text-fg-3 text-2xs px-2 pb-1 font-semibold tracking-[0.06em] uppercase";
+
 /**
- * The sidebar's conversations: "New chat", then recent chats by day. Right
- * click a chat to rename or delete it.
+ * The sidebar's conversations: recent chats by day. Right click a chat to
+ * rename or delete it. Web: "New chat" first. Desktop app: the header's pen
+ * starts a chat, so the list is one "Chats" section whose day groups are
+ * quiet sub-labels, shown only once there is more than one day.
  */
 export const ChatList = ({ className }: { className?: string }) => {
   useNewChatShortcut();
@@ -256,9 +262,13 @@ export const ChatList = ({ className }: { className?: string }) => {
   const params = useParams({ strict: false }) as { chatId?: Id<"threads"> };
   const [now] = useState(() => Date.now());
   const groups = groupChats(chats ?? [], now);
+  const showDays = !IS_DESKTOP || groups.length > 1;
+  if (IS_DESKTOP && chats?.length === 0) {
+    return null;
+  }
   return (
     <nav aria-label="Chats" className={cn("flex flex-col gap-0.5", className)}>
-      <NewChatButton />
+      {IS_DESKTOP ? <h2 className={GROUP_LABEL}>Chats</h2> : <NewChatButton />}
       {chats === undefined ? (
         <div className="flex flex-col gap-1.5 px-2 pt-3">
           <Skeleton className="h-4 w-3/4" />
@@ -266,10 +276,22 @@ export const ChatList = ({ className }: { className?: string }) => {
         </div>
       ) : null}
       {groups.map(({ group, items }) => (
-        <section aria-label={group} className="pt-3" key={group}>
-          <h3 className="text-fg-3 text-2xs px-2 pb-1 font-semibold tracking-[0.06em] uppercase">
-            {group}
-          </h3>
+        <section
+          aria-label={group}
+          className={cn(IS_DESKTOP ? "pt-1 first-of-type:pt-0" : "pt-3")}
+          key={group}
+        >
+          {showDays ? (
+            <h3
+              className={
+                IS_DESKTOP
+                  ? "text-fg-4 text-2xs px-2 pt-1.5 pb-0.5 font-medium"
+                  : GROUP_LABEL
+              }
+            >
+              {group}
+            </h3>
+          ) : null}
           <ul className="flex flex-col gap-px">
             {items.map((chat) => (
               <ChatRow

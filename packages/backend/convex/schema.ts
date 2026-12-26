@@ -36,6 +36,7 @@ import { orchestratorTurnStatFields } from "./orchestratorHistory";
 import { storedPreferenceFields } from "./preferenceFields";
 import { pictureSourceValidator } from "./profile";
 import { routineFields, routineRunFields } from "./routineModel";
+import { sessionTodoFields } from "./sessionTodoModel";
 import {
   signalEventFields,
   signalFields,
@@ -181,6 +182,10 @@ export default defineSchema({
   ]),
   // The plan's id counter and card counts, off the thread doc (threadTodos.ts).
   threadPlans: defineTable(threadPlanFields).index("by_threadId", ["threadId"]),
+  // Agents' own to-do lists, one row per session (sessionTodos.ts).
+  sessionTodos: defineTable(sessionTodoFields)
+    .index("by_sessionId", ["sessionId"])
+    .index("by_threadId", ["threadId"]),
   // Per-thread worker harness/model overrides (threadRoleOverrides.ts).
   threadRoleOverrides: defineTable(threadRoleOverrideFields).index(
     "by_threadId_and_roleId",

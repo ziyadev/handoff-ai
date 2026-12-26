@@ -98,7 +98,7 @@ import {
   WORKSPACE_RUN_AS,
   workerPermissionModeValidator,
 } from "./threadModel";
-import { workerPermissionMode } from "./threadPermissions";
+import { roleGateApplies, workerPermissionMode } from "./threadPermissions";
 import { mcpPromptLine, workerMcpForSession } from "./workerMcp";
 
 // Harness runs for worker sessions (docs/threads-runtime-design.md, "Runtime
@@ -230,10 +230,17 @@ type TargetLoad =
   | string
   | { blocked: true; organizationId: string };
 
+/** The role's approval gates on this thread: Never ask mode lifts them. */
+const approvalGatesFor = (
+  role: Doc<"agentRoles">,
+  permission: Parameters<typeof roleGateApplies>[0]
+): readonly string[] => (roleGateApplies(permission) ? role.approvals : []);
+
 /** The run target of a session without a repository: a scratch workspace. */
 const scratchTarget = async (
   ctx: QueryCtx,
   input: {
+    approvalGates: readonly string[];
     base: Omit<RunTarget, "branch" | "prompt" | "repo" | "instance">;
     role: Doc<"agentRoles">;
     session: Doc<"sessions">;
@@ -242,6 +249,7 @@ const scratchTarget = async (
 ): Promise<RunTarget> => {
   const { role, session, thread } = input;
   const harnessPrompt = buildScratchHarnessPrompt({
+    approvalGates: input.approvalGates,
     instructions: role.instructions,
     key: session.agentKey,
     threadKey: threadKey(thread.number),
@@ -301,6 +309,7 @@ const loadTarget = async (
     organizationId: session.organizationId,
     harnessId,
   });
+  const threadPermission = await threadPermissionOf(ctx, thread);
   const base = {
     organizationId: session.organizationId,
     threadId: session.threadId,
@@ -315,12 +324,17 @@ const loadTarget = async (
     agentKey: session.agentKey,
     permission: role.permission,
     secretsWithheld: false,
-    workerPermissionMode: workerPermissionMode(
-      await threadPermissionOf(ctx, thread)
-    ),
+    workerPermissionMode: workerPermissionMode(threadPermission),
   };
+  const approvalGates = approvalGatesFor(role, threadPermission);
   if (!repository) {
-    return await scratchTarget(ctx, { base, role, session, thread });
+    return await scratchTarget(ctx, {
+      approvalGates,
+      base,
+      role,
+      session,
+      thread,
+    });
   }
   const allSecrets = await ctx.db
     .query("repositorySecrets")
@@ -333,6 +347,7 @@ const loadTarget = async (
   const runRepo = await runRepoFor(ctx, { session, thread, repository });
   const branch = runRepo.workBranch;
   const harnessPrompt = buildHarnessPrompt({
+    approvalGates,
     instructions: role.instructions,
     key: session.agentKey,
     permission: role.permission,
