@@ -8,6 +8,7 @@ import {
 } from "bun:test";
 import { getFunctionName } from "convex/server";
 import type { ActionCtx } from "../convex/_generated/server";
+import { withLeadTurnRow } from "./fake-db";
 import {
   ctx,
   db,
@@ -86,7 +87,7 @@ const createBacklog = async () =>
   });
 
 const thread = (id: string) =>
-  row("threads", id) as ReturnType<typeof row> & {
+  withLeadTurnRow(db, row("threads", id)) as ReturnType<typeof row> & {
     attention?: string;
     orchestrator: {
       heldUntil?: number;

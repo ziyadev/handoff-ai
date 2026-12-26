@@ -8,7 +8,7 @@ import {
   test,
 } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { FakeDb } from "./fake-db";
+import { FakeDb, withLeadTurnRow } from "./fake-db";
 
 // The chat's hot paths: timeline pages, who may read them, typing reports
 // and the turn a held message's action claims (orchestratorRuntime.heldTurn).
@@ -224,7 +224,9 @@ describe("a held turn", () => {
     expect(first?.turnSeq).toBe(8);
     expect(first?.pending.events).toHaveLength(1);
     const [row] = db.rows("threads").filter(({ _id }) => _id === threadId);
-    expect(row?.orchestrator).toMatchObject({ turnSeq: 8 });
+    expect(row ? withLeadTurnRow(db, row).orchestrator : null).toMatchObject({
+      turnSeq: 8,
+    });
     expect(scheduled).not.toContain("orchestratorRuntime:turn");
     expect(await run(orchestratorRuntime.claimHeldTurn, claim)).toBeNull();
   });

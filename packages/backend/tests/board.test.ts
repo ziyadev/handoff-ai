@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { FakeDb } from "./fake-db";
+import { FakeDb, setLeadTurnRow } from "./fake-db";
 
 // Board and teammate pages (docs/plans/multica-learnings.md, Phase 1):
 // priority, the backlog parking lot (no wake in, wake out), plan counts on
@@ -618,7 +618,7 @@ describe("working now only counts real activity", () => {
 
   test("a closed thread with a row left working isn't working", async () => {
     const { threadId } = await create();
-    await db.patch("threads", threadId, { status: "done", orchestrator: idle });
+    await setLeadTurnRow(db, threadId, idle, { status: "done" });
     await db.patch("threadAgents", leadAgent(threadId)._id, {
       status: "working",
     });
@@ -637,7 +637,7 @@ describe("working now only counts real activity", () => {
 
   test("an idle lead and an ended session aren't working; an open session is", async () => {
     const { threadId } = await create();
-    await db.patch("threads", threadId, { orchestrator: idle });
+    await setLeadTurnRow(db, threadId, idle);
     await db.patch("threadAgents", leadAgent(threadId)._id, {
       status: "working",
     });
@@ -655,7 +655,7 @@ describe("working now only counts real activity", () => {
 
   test("the migration settles stale rows and leaves real ones", async () => {
     const { threadId } = await create();
-    await db.patch("threads", threadId, { status: "done", orchestrator: idle });
+    await setLeadTurnRow(db, threadId, idle, { status: "done" });
     const lead = leadAgent(threadId);
     await db.patch("threadAgents", lead._id, { status: "working" });
     const ended = await addWorker(threadId, "failed");

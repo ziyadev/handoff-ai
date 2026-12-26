@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { FakeDb } from "./fake-db";
+import { FakeDb, setLeadTurnRow } from "./fake-db";
 
 // Research tasks (taskResearch.ts): a task without a folder or repository.
 // create_task never falls back to the person's default folder, delegating
@@ -208,9 +208,7 @@ const reportFindings = async (threadId: string, sessionId: string) => {
 
 /** The lead between turns (no turn running, nothing queued). */
 const leadIdle = (threadId: string) =>
-  db.patch("threads", threadId, {
-    orchestrator: { running: false, pendingWakes: 0 },
-  });
+  setLeadTurnRow(db, threadId, { running: false, pendingWakes: 0 });
 
 beforeEach(async () => {
   db = new FakeDb();

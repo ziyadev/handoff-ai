@@ -85,6 +85,7 @@ import {
   isLeadAgent,
   isParkedThread,
   lastUpdateValidator,
+  leadTurnState,
   liveValidator,
   MAX_LIST_THREADS,
   MAX_TIMELINE,
@@ -1635,7 +1636,7 @@ const firstLeadEvent = async (
  * parked, so its turn is about to read it).
  */
 const neverStarted = async (ctx: MutationCtx, thread: Doc<"threads">) => {
-  if (thread.orchestrator.lastTurnAt !== undefined) {
+  if ((await leadTurnState(ctx, thread)).lastTurnAt !== undefined) {
     return false;
   }
   if (await firstLeadEvent(ctx, thread._id, "thread-created", false)) {

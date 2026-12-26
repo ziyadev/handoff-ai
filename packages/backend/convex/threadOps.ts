@@ -103,6 +103,7 @@ import {
   isParkedThread,
   isRemoteControlLive,
   isTerminalSession,
+  leadTurnState,
   liveValidator,
   MAX_DECISIONS,
   MAX_FINDINGS,
@@ -112,6 +113,7 @@ import {
   threadError,
   threadKey,
   threadStatusValidator,
+  withLeadTurn,
   workBranch,
 } from "./threadModel";
 import {
@@ -594,7 +596,7 @@ const checkDelegation = async (
   }
   const fromKey = await actorKeyOf(ctx, thread, input.delegatedByKey);
   const from = await findAgent(ctx, thread._id, fromKey);
-  if (closedDuringTurn(thread, from)) {
+  if (closedDuringTurn(await withLeadTurn(ctx, thread), from)) {
     throw threadError(
       "conflict",
       "delegate refused, nothing was started: the thread was closed during your turn. Don't start new work; say one short line or wait."
@@ -1210,7 +1212,7 @@ const afterHumanStop = async (
       (agent.kind === "worker" || isSpecialistAgent(agent, thread)) &&
       agent.status === "working"
   );
-  if (!thread.orchestrator.running) {
+  if (!(await leadTurnState(ctx, thread)).running) {
     await settleLead(ctx, thread);
   }
   await wakeOwner(ctx, threadId, workerKey, {

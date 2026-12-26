@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
-import { FakeDb } from "./fake-db";
+import { FakeDb, setLeadTurnRow, withLeadTurnRow } from "./fake-db";
 
 // Threads runtime (docs/threads-runtime-design.md): mention parsing, the
 // orchestrator message cap, wake-up coalescing, the runtime run callback and
@@ -185,7 +185,10 @@ const postUpdates = async () => {
 };
 
 const thread = (id: string) =>
-  rows("threads").find((row) => row._id === id) as Row & {
+  withLeadTurnRow(
+    db,
+    rows("threads").find((row) => row._id === id) as Row
+  ) as Row & {
     orchestrator: { pendingWakes: number; running: boolean; turnSeq?: number };
   };
 
@@ -380,6 +383,46 @@ describe("threads and the orchestrator wake-up", () => {
     ).toBe(true);
   });
 
+  test("wakes and a turn keep the lead's state off the thread doc", async () => {
+    const { threadId } = await createThread();
+    const threadPatches: Record<string, unknown>[] = [];
+    const patch = db.patch.bind(db);
+    db.patch = (table, id, fields) => {
+      if (table === "threads") {
+        threadPatches.push(fields);
+      }
+      return patch(table, id, fields);
+    };
+    // Ten events while the turn runs: each bumps the queue on its own row.
+    for (let index = 0; index < 10; index += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: wakes arrive one by one.
+      await run(orchestratorWake.wake, { threadId, reason: `e${index}` });
+    }
+    expect(thread(threadId).orchestrator.pendingWakes).toBe(11);
+    expect(threadPatches.filter((fields) => "orchestrator" in fields)).toEqual(
+      []
+    );
+    // The turn ends and the next one starts: `running` never flipped, so
+    // the thread still isn't written.
+    const [job] = scheduledNamed("orchestratorRuntime:turn");
+    scheduled = scheduled.filter((item) => item !== job);
+    await run(orchestratorRuntime.finishTurn, {
+      threadId,
+      turnSeq: job?.args.turnSeq,
+      consumedIds: [],
+    });
+    expect(threadPatches.filter((fields) => "orchestrator" in fields)).toEqual(
+      []
+    );
+    expect(rows("threadTurns")).toHaveLength(1);
+    // Going idle flips the mirrored flag once.
+    await runNext("orchestratorRuntime:turn");
+    expect(
+      threadPatches.filter((fields) => "orchestrator" in fields)
+    ).toHaveLength(1);
+    expect(rows("threads")[0]?.orchestrator).toMatchObject({ running: false });
+  });
+
   test("a stale finish doesn't end the newer turn", async () => {
     const { threadId } = await createThread();
     const outcome = await run(orchestratorRuntime.finishTurn, {
@@ -395,8 +438,9 @@ describe("threads and the orchestrator wake-up", () => {
     const { threadId } = await createThread();
     const current = thread(threadId);
     const seq = current.orchestrator.turnSeq ?? 0;
-    await db.patch("threads", threadId, {
-      orchestrator: { ...current.orchestrator, turnStartedAt: 0 },
+    await setLeadTurnRow(db, threadId, {
+      ...current.orchestrator,
+      turnStartedAt: 0,
     });
     scheduled = [];
     await run(orchestratorWake.recover, {

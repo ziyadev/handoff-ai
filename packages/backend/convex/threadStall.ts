@@ -17,6 +17,7 @@ import {
   isLeadAgent,
   isParkedThread,
   isSpecialistOf,
+  leadTurnState,
 } from "./threadModel";
 
 // Thread stall detector (cron, every 15 minutes). An open thread (To do, In
@@ -168,13 +169,14 @@ export const classify = async (
     .withIndex("by_threadId_and_key", (q) => q.eq("threadId", thread._id))
     .take(MAX_AGENTS_READ);
   const specialists = agents.filter((agent) => isSpecialistOf(agent, thread));
+  const lead = await leadTurnState(ctx, thread);
   // A `starting` session (queued or not) counts as running.
   const sessionRunning = sessions.some(
     (session) => session.state === "starting" || session.state === "running"
   );
   if (
     sessionRunning ||
-    turnActive(thread.orchestrator, now) ||
+    turnActive(lead, now) ||
     specialists.some((agent) => turnActive(agent.turn, now))
   ) {
     return { kind: "working" };
@@ -199,7 +201,7 @@ export const classify = async (
     return { kind: "waiting-ci" };
   }
   if (
-    waitsUntil(thread.orchestrator, now) ||
+    waitsUntil(lead, now) ||
     specialists.some((agent) => waitsUntil(agent.turn, now))
   ) {
     return { kind: "waiting-valid" };

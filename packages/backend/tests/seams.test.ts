@@ -13,7 +13,7 @@ import { runRepoFor } from "../convex/sessionGit";
 import { WORKSPACE_RUN_AS } from "../convex/threadModel";
 import { claimRun } from "../convex/threadRuns";
 import { fenceUntrusted } from "../convex/untrusted";
-import { FakeDb } from "./fake-db";
+import { FakeDb, withLeadTurnRow } from "./fake-db";
 
 // W0 seams: the modules the reliability workstreams filled in, checked
 // where they are wired in (call sites). Each module's own behaviour is
@@ -208,7 +208,9 @@ describe("orchestratorWake.kickPendingTurn", () => {
     expect(await kickPendingTurn(ctx, threadId)).toBe(true);
     expect(scheduled).toContain("orchestratorRuntime:turn");
     const thread = await db.get("threads", threadId);
-    expect(thread?.orchestrator).toMatchObject({
+    expect(
+      thread ? withLeadTurnRow(db, thread).orchestrator : null
+    ).toMatchObject({
       running: true,
       pendingWakes: 1,
     });
