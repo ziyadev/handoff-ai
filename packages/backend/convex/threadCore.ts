@@ -112,6 +112,9 @@ export const notePresentedPaths = async (
   }
 };
 
+/** How stale `threads.updatedAt` may get from timeline entries alone. */
+const THREAD_TOUCH_MS = 2000;
+
 /** Appends a timeline entry (at `options.at`, default now) and bumps `updatedAt`. */
 export const insertActivity = async (
   ctx: MutationCtx,
@@ -132,10 +135,17 @@ export const insertActivity = async (
   const lastUpdate = lastUpdateOf(activity, at);
   const superseded =
     options.at !== undefined && (thread.lastUpdate?.at ?? 0) > at;
-  await ctx.db.patch("threads", thread._id, {
-    updatedAt: now,
-    ...(lastUpdate && !superseded ? { lastUpdate } : {}),
-  });
+  const newLastUpdate = lastUpdate && !superseded;
+  // The thread row is read by nearly every thread mutation and list: a busy
+  // team's status lines and tool cards must not rewrite it many times a
+  // second (each write conflicts with every concurrent reader). `updatedAt`
+  // moves at most every THREAD_TOUCH_MS for entries that change nothing else.
+  if (newLastUpdate || now - thread.updatedAt >= THREAD_TOUCH_MS) {
+    await ctx.db.patch("threads", thread._id, {
+      updatedAt: now,
+      ...(newLastUpdate ? { lastUpdate } : {}),
+    });
+  }
   if ("attachments" in activity) {
     await notePresentedPaths(ctx, thread, activity.attachments);
   }

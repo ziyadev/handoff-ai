@@ -16,6 +16,7 @@ import { NO_REPO } from "#/lib/thread-kind.ts";
 import type {
   Activity,
   AgentParticipant,
+  AgentTodoList,
   ApprovalActivity,
   HumanParticipant,
   Participant,
@@ -532,6 +533,14 @@ export const useThreadState = (
       convexQuery(api.threadTodos.list, threadId ? { threadId } : "skip")
     )
   );
+  const { data: agentTodoRows } = useQuery(
+    keepOpen(
+      convexQuery(
+        api.sessionTodos.listForThread,
+        threadId ? { threadId } : "skip"
+      )
+    )
+  );
   const { data: orchestrators } = useQuery(orchestratorsQuery);
   const { data: models } = useQuery(orchestratorModelsQuery);
   const threadSessions = useThreadSessions(threadId);
@@ -804,6 +813,8 @@ export const useThreadState = (
     threadId,
     /** The orchestrator's plan, in order. */
     todos: (todoRows ?? EMPTY_ROWS) as ThreadTodo[],
+    /** Each agent run's own to-do list (its harness's), by session. */
+    agentTodos: (agentTodoRows ?? EMPTY_ROWS) as AgentTodoList[],
   };
 };
 

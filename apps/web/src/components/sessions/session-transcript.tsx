@@ -8,7 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Markdown } from "#/components/markdown.tsx";
 import type { QueuedMessageView } from "#/components/sessions/session-queue.tsx";
 import { QueuedMessage } from "#/components/sessions/session-queue.tsx";
@@ -18,6 +18,7 @@ import {
   ParticipantAvatar,
 } from "#/components/thread/thread-parts.tsx";
 import { Badge } from "#/components/ui/badge.tsx";
+import { Button } from "#/components/ui/button.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -32,6 +33,7 @@ import type {
   SessionItem,
 } from "#/lib/thread-types.ts";
 import type {
+  GroupStep,
   GroupSummary,
   StepGroup,
   ToolCall,
@@ -48,6 +50,13 @@ import {
 import { useViewer, withViewer } from "#/lib/viewer.ts";
 
 type ReviewItem = Extract<SessionItem, { type: "review" }>;
+
+/**
+ * Steps drawn at once. A busy agent's transcript holds up to 1000 items and
+ * grows every second: only the latest steps are drawn, earlier ones on
+ * request, so a live transcript never makes the page stutter.
+ */
+const TRANSCRIPT_WINDOW = 150;
 
 /** `path` or `path:12-18`, as Read/Edit tool calls print them. */
 const FILE_ARG = /^(?<path>[\w./-]+?)(?::(?<line>\d+(?:-\d+)?))?$/u;
@@ -390,20 +399,22 @@ const StepGroupBlock = ({
   );
 };
 
-const TranscriptBlock = ({
-  authors,
-  block,
-  last,
-  live,
-  sessionId,
-}: {
+interface TranscriptBlockProps {
   authors: ReadonlyMap<string, Participant> | undefined;
   block: TranscriptBlockData;
   /** The transcript's newest block (a running group shows its step). */
   last: boolean;
   live: boolean;
   sessionId: string | undefined;
-}) => {
+}
+
+const TranscriptBlockView = ({
+  authors,
+  block,
+  last,
+  live,
+  sessionId,
+}: TranscriptBlockProps) => {
   const viewer = useViewer();
   if (block.type === "tool") {
     return (
@@ -446,6 +457,56 @@ const TranscriptBlock = ({
   );
 };
 
+/** Whether two steps draw the same (items never change once stored). */
+const sameStep = (a: GroupStep, b: GroupStep): boolean => {
+  if (a.id !== b.id || a.type !== b.type) {
+    return false;
+  }
+  if (a.type === "tool" && b.type === "tool") {
+    return (
+      a.call?.id === b.call?.id &&
+      a.result?.id === b.result?.id &&
+      a.result?.output === b.result?.output
+    );
+  }
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+};
+
+const isGroupStep = (block: TranscriptBlockData): block is GroupStep =>
+  block.type === "tool" || block.type === "thought";
+
+/** Whether two blocks draw the same (a group: the same steps, in order). */
+const sameBlock = (a: TranscriptBlockData, b: TranscriptBlockData): boolean => {
+  if (a.type === "group" && b.type === "group") {
+    return (
+      a.id === b.id &&
+      a.steps.length === b.steps.length &&
+      a.steps.every((step, index) => {
+        const other = b.steps[index];
+        return other !== undefined && sameStep(step, other);
+      })
+    );
+  }
+  if (isGroupStep(a) && isGroupStep(b)) {
+    return sameStep(a, b);
+  }
+  return a.id === b.id && (a === b || JSON.stringify(a) === JSON.stringify(b));
+};
+
+/**
+ * One step, redrawn only when it changed: a new item arriving must not
+ * redraw the steps before it.
+ */
+const TranscriptBlock = memo(
+  TranscriptBlockView,
+  (prev: TranscriptBlockProps, next: TranscriptBlockProps) =>
+    prev.live === next.live &&
+    prev.last === next.last &&
+    prev.authors === next.authors &&
+    prev.sessionId === next.sessionId &&
+    sameBlock(prev.block, next.block)
+);
+
 /** Thought / tool call + terminal output / message / review transcript of one session. */
 export const SessionTranscript = ({
   authors,
@@ -482,6 +543,13 @@ export const SessionTranscript = ({
   const waiting = queued ?? [];
   const showEmpty =
     items.length === 0 && waiting.length === 0 && Boolean(empty);
+  const [shown, setShown] = useState(TRANSCRIPT_WINDOW);
+  const visible = blocks.length > shown ? blocks.slice(-shown) : blocks;
+  const hidden = blocks.length - visible.length;
+  const showEarlier = useCallback(
+    () => setShown((count) => count + TRANSCRIPT_WINDOW),
+    []
+  );
   // Follow new items and streaming output only while the reader is at the end.
   const scroll = useStickToBottom<HTMLDivElement, HTMLOListElement>({
     itemCount: items.length + waiting.length,
@@ -517,12 +585,24 @@ export const SessionTranscript = ({
           )}
           ref={scroll.contentRef}
         >
-          {blocks.map((block, index) => (
+          {hidden > 0 ? (
+            <li className="flex justify-center">
+              <Button
+                className="text-fg-3"
+                onClick={showEarlier}
+                size="sm"
+                variant="ghost"
+              >
+                {`Show ${Math.min(hidden, TRANSCRIPT_WINDOW)} earlier steps`}
+              </Button>
+            </li>
+          ) : null}
+          {visible.map((block, index) => (
             <li key={block.id}>
               <TranscriptBlock
                 authors={authors}
                 block={block}
-                last={index === blocks.length - 1}
+                last={index === visible.length - 1}
                 live={live}
                 sessionId={sessionId}
               />

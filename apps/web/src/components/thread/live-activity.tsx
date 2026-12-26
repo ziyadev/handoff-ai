@@ -398,10 +398,16 @@ interface TranscriptRow {
   type: string;
 }
 
+/** Harness tools that keep the agent's own to-do list (TodoWrite, TaskUpdate, write_todos…). */
+const TODO_TOOL = /todo|^task(?:create|update|list|get)$/iu;
+
 /** A transcript item as one live line: "Running `bun test`", "Thinking", "Writing". */
 const describeItem = (row: TranscriptRow): string | undefined => {
   switch (row.type) {
     case "tool-call": {
+      if (row.tool && TODO_TOOL.test(row.tool)) {
+        return "Updating its checklist";
+      }
       const what = (row.command || row.tool || "")
         .replaceAll(/\s+/gu, " ")
         .trim();

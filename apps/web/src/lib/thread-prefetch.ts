@@ -51,7 +51,8 @@ export const prefetchThread = (
         threadLinksQuery(threadId),
         threadLiveQuery(threadId),
         threadSessionsQuery(threadId),
-        convexQuery(api.threadTodos.list, { threadId })
+        convexQuery(api.threadTodos.list, { threadId }),
+        convexQuery(api.sessionTodos.listForThread, { threadId })
       );
     }
   };
