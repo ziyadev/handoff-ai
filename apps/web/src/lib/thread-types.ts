@@ -367,8 +367,21 @@ export interface ReviewItemComment {
 
 export type SessionItem =
   | { id: string; text: string; type: "thought" }
-  | { command: string; id: string; tool: string; type: "tool-call" }
-  | { exitCode?: number; id: string; output: string; type: "tool-result" }
+  | {
+      /** When it was recorded (ms), for a group's duration. */
+      at?: number;
+      command: string;
+      id: string;
+      tool: string;
+      type: "tool-call";
+    }
+  | {
+      at?: number;
+      exitCode?: number;
+      id: string;
+      output: string;
+      type: "tool-result";
+    }
   | { authorId: string; id: string; text: string; type: "message" }
   | {
       authorId: string;

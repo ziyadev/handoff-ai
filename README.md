@@ -93,7 +93,7 @@ real time, in every window.
   claude mcp add --transport http handoff http://127.0.0.1:13211/mcp --header "Authorization: Bearer hnd_..."
   ```
 
-- **Take over:** jump into an agent's session, do it yourself, hand it back.
+- **Talk to any agent:** message an agent's session while it works; it reads it when its current step ends.
 - **Workspaces and roles:** invite people, decide who can hand off, merge
   and change settings.
 

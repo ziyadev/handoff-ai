@@ -34,7 +34,7 @@ const CHAPTERS: readonly Chapter[] = [
     id: "fixer",
     state: "working",
     title: "Fixer writes the change.",
-    body: "On its own branch, in its own copy of the code. Open its terminal and watch it type, or take over and finish it yourself.",
+    body: "On its own branch, in its own copy of the code. Open its session and watch it work, or message it and it picks that up next.",
   },
   {
     key: "test",

@@ -321,6 +321,16 @@ export default defineSchema({
     sessionId: v.id("sessions"),
     seq: v.number(),
   }).index("by_sessionId", ["sessionId"]),
+  // A person's messages to a busy session, oldest first: delivered together
+  // as its next turn when the current one ends (sessionQueueCore.ts).
+  sessionQueue: defineTable({
+    organizationId: v.string(),
+    threadId: v.id("threads"),
+    sessionId: v.id("sessions"),
+    /** `user:<id>` of the person who wrote it. */
+    authorId: v.string(),
+    text: v.string(),
+  }).index("by_sessionId", ["sessionId"]),
   sessionItems: defineTable(sessionItemValidator).index(
     "by_sessionId_and_seq",
     ["sessionId", "seq"]

@@ -114,7 +114,7 @@ const buildStats = (sessions: SessionSummary[]): Stat[] => {
       label: "Driven by a person",
       value: sessions.filter((session) => session.driver.kind === "human")
         .length,
-      hint: "Take over from any session",
+      hint: "Continued in Claude Code",
     },
     {
       icon: DollarCircleIcon,
@@ -269,10 +269,8 @@ function SessionsPage() {
         onClose={closeSheet}
         onHandBack={actions.handBack}
         onResume={actions.resume}
-        onSend={actions.send}
         onStop={actions.stop}
         onSuspend={actions.suspend}
-        onTakeOver={actions.takeOver}
         session={sheetData}
       />
     </AppPage>

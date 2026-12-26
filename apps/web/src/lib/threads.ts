@@ -611,6 +611,7 @@ export const toSessionItem = (row: SessionItemRow, map: IdMap): SessionItem => {
         type: "tool-call",
         tool: row.tool,
         command: row.command,
+        at: row.at,
       };
     case "tool-result":
       return {
@@ -618,6 +619,7 @@ export const toSessionItem = (row: SessionItemRow, map: IdMap): SessionItem => {
         type: "tool-result",
         output: row.output,
         exitCode: row.exitCode,
+        at: row.at,
       };
     case "message":
       return {

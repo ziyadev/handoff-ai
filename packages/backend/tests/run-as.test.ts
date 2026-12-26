@@ -116,6 +116,7 @@ const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
 const threadRuns = await import("../convex/threadRuns");
 const sessions = await import("../convex/sessions");
+const sessionQueue = await import("../convex/sessionQueue");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const threadSummaries = await import("../convex/threadSummaries");
@@ -565,18 +566,16 @@ describe("every run uses the workspace connection", () => {
     );
   });
 
-  test("anyone may drive a session (no per-member account any more)", async () => {
+  test("anyone may message a session (no per-member account any more)", async () => {
     await connectWorkspace();
     const { delegate } = await setup();
     const { sessionId } = await delegate();
     await start(sessionId);
     await finishTurn(sessionId);
     viewer = SAM;
-    await run(sessions.takeOver, { sessionId });
-    expect(sessionRow(sessionId).driver).toEqual({
-      kind: "human",
-      userId: SAM,
-    });
+    await run(sessionQueue.send, { sessionId, text: "Also cover refunds." });
+    expect(sessionRow(sessionId).state).toBe("running");
+    expect(sessionRow(sessionId).runAsUserId).not.toBe(SAM);
   });
 
   test("follow-ups and resume stay on the workspace identity", async () => {

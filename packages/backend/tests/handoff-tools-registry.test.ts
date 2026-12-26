@@ -43,6 +43,7 @@ const ADMIN_MODULES = [
   "harnesses",
   "threads",
   "sessions",
+  "sessionQueue",
   "workspaces",
   "githubApp",
   "inbox",

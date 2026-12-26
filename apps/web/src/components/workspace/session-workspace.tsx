@@ -21,7 +21,7 @@ interface SessionWorkspaceProps {
 
 /**
  * Session Workspace (`/sessions/$sessionId`): header plus the live
- * conversation (transcript and drive composer) centred at a readable width.
+ * conversation (transcript and composer) centred at a readable width.
  */
 export const SessionWorkspace = ({
   session,
@@ -34,15 +34,10 @@ export const SessionWorkspace = ({
   const nameOf = useCallback(() => session.agent, [session.agent]);
   const actions = useSessionActions(nameOf);
   const { id } = session;
-  const onTakeOver = useCallback(() => actions.takeOver(id), [actions, id]);
   const onHandBack = useCallback(() => actions.handBack(id), [actions, id]);
   const onStop = useCallback(() => actions.stop(id), [actions, id]);
   const onSuspend = useCallback(() => actions.suspend(id), [actions, id]);
   const onResume = useCallback(() => actions.resume(id), [actions, id]);
-  const onSend = useCallback(
-    (text: string) => actions.send(id, text),
-    [actions, id]
-  );
 
   const sheetData = useMemo(
     () => toSessionSheetData(session, items, authors),
@@ -56,15 +51,13 @@ export const SessionWorkspace = ({
         onResume={onResume}
         onStop={onStop}
         onSuspend={onSuspend}
-        onTakeOver={onTakeOver}
         session={session}
         siblings={siblings}
       />
       <div className="mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col">
         <ConversationPanel
           onHandBack={onHandBack}
-          onSend={onSend}
-          onTakeOver={onTakeOver}
+          onStop={onStop}
           sheetData={sheetData}
         />
       </div>

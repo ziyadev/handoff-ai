@@ -330,7 +330,7 @@ WP3 points the orchestrator's `update_role` at the override, not at
   highest-value target for prompt injection, and a model can't judge them.
   If ever added, they would be always-ask, MCP-only and owner-only.
 - `threads.resolveApproval`: an agent must never answer approvals.
-  `threads.sendMessage` and `sessions.takeOver/handBack/sendAsDriver/stop`
+  `threads.sendMessage`, `sessionQueue.send/cancel` and `sessions.handBack/stop`
   are human-in-the-loop by definition. `threads.addLink/removeLink/restoreLink`
   are per-thread edits by people (orchestrators have their own `link`).
 - `harnesses.testConnection/refreshConnections`, `integrationTools.refreshTools`

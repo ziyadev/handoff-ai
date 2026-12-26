@@ -8,8 +8,10 @@ import {
 } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { Markdown } from "#/components/markdown.tsx";
+import type { QueuedMessageView } from "#/components/sessions/session-queue.tsx";
+import { QueuedMessage } from "#/components/sessions/session-queue.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import {
   MentionHandlesProvider,
@@ -29,38 +31,26 @@ import type {
   ReviewVerdict,
   SessionItem,
 } from "#/lib/thread-types.ts";
+import type {
+  GroupSummary,
+  StepGroup,
+  ToolCall,
+  ToolResult,
+  TranscriptBlock as TranscriptBlockData,
+} from "#/lib/transcript-groups.ts";
+import {
+  groupDuration,
+  groupSummaryText,
+  latestTool,
+  summarizeGroup,
+  toTranscriptBlocks,
+} from "#/lib/transcript-groups.ts";
 import { useViewer, withViewer } from "#/lib/viewer.ts";
 
-type ToolCall = Extract<SessionItem, { type: "tool-call" }>;
-type ToolResult = Extract<SessionItem, { type: "tool-result" }>;
 type ReviewItem = Extract<SessionItem, { type: "review" }>;
-
-type Block =
-  | Exclude<SessionItem, ToolCall | ToolResult>
-  | { call?: ToolCall; id: string; result?: ToolResult; type: "tool" };
 
 /** `path` or `path:12-18`, as Read/Edit tool calls print them. */
 const FILE_ARG = /^(?<path>[\w./-]+?)(?::(?<line>\d+(?:-\d+)?))?$/u;
-
-/** Pair each tool call with the result that follows it. */
-const toBlocks = (items: SessionItem[]): Block[] => {
-  const blocks: Block[] = [];
-  for (const item of items) {
-    if (item.type === "tool-call") {
-      blocks.push({ type: "tool", id: item.id, call: item });
-    } else if (item.type === "tool-result") {
-      const last = blocks.at(-1);
-      if (last?.type === "tool" && !last.result) {
-        last.result = item;
-      } else {
-        blocks.push({ type: "tool", id: item.id, result: item });
-      }
-    } else if (item.type !== "thought" || item.text.trim()) {
-      blocks.push(item);
-    }
-  }
-  return blocks;
-};
 
 const exitTone = (code: number | undefined) => {
   if (code === undefined) {
@@ -299,14 +289,118 @@ const ReviewBlock = ({
   );
 };
 
+const ThoughtRow = ({ text }: { text: string }) => (
+  <p className="text-fg-2 flex gap-2 text-sm leading-[1.55] italic">
+    <Icon
+      aria-hidden="true"
+      className="text-fg-4 mt-[3px] size-3.5 shrink-0"
+      icon={BulbIcon}
+    />
+    <span>
+      <span className="sr-only">Thought: </span>
+      {text}
+    </span>
+  </p>
+);
+
+/** One icon per kind of step in the group (commands, edits, reads, other). */
+const groupIcons = (summary: GroupSummary) =>
+  [
+    summary.commands > 0 ? TerminalIcon : null,
+    summary.edited > 0 ? Edit02Icon : null,
+    summary.reads > 0 ? FileTextIcon : null,
+    summary.other > 0 ? Wrench01Icon : null,
+  ].filter((icon) => icon !== null);
+
+/**
+ * Tool calls and thoughts between two messages as one row: what kinds of
+ * work it did, how much and how long; a red dot when a step failed; the
+ * step in progress while it runs. Opens into the full list (each tool row
+ * still folds out its output).
+ */
+const StepGroupBlock = ({
+  group,
+  running,
+  sessionId,
+}: {
+  group: StepGroup;
+  running: boolean;
+  sessionId: string | undefined;
+}) => {
+  const summary = summarizeGroup(group.steps);
+  const duration = groupDuration(group.steps);
+  const current = running ? latestTool(group.steps) : undefined;
+  return (
+    <Collapsible className="group/steps" data-slot="step-group">
+      <CollapsibleTrigger className="text-fg-2 hover:bg-surface-2 -mx-2 flex min-h-8 w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left text-sm outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--ring)]">
+        <Icon
+          aria-hidden="true"
+          className="text-fg-3 size-3 shrink-0 transition-transform duration-200 group-data-[state=open]/steps:rotate-90"
+          icon={ArrowRight01Icon}
+        />
+        <span aria-hidden="true" className="text-fg-3 flex shrink-0 gap-1">
+          {groupIcons(summary).map((icon) => (
+            <Icon className="size-3.5" icon={icon} key={String(icon)} />
+          ))}
+        </span>
+        <span className="text-fg-2 shrink-0 font-medium">
+          {groupSummaryText(summary)}
+        </span>
+        {duration ? (
+          <span className="text-fg-3 shrink-0 tabular-nums">· {duration}</span>
+        ) : null}
+        {summary.failed ? (
+          <span className="flex shrink-0 items-center">
+            <span aria-hidden="true" className="bg-red size-1.5 rounded-full" />
+            <span className="sr-only">, a step failed</span>
+          </span>
+        ) : null}
+        {current?.call ? (
+          <span className="text-fg-3 flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs">
+            <span
+              aria-hidden="true"
+              className="bg-st-progress size-1.5 shrink-0 animate-pulse rounded-full"
+            />
+            <span className="truncate">
+              <span className="sr-only">Now: </span>
+              {summaryOf(current.call)}
+            </span>
+          </span>
+        ) : null}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ol className="border-divider mt-1.5 ml-[5px] flex flex-col gap-1.5 border-l pl-3.5">
+          {group.steps.map((step, index) => (
+            <li key={step.id}>
+              {step.type === "tool" ? (
+                <ToolBlock
+                  call={step.call}
+                  live={running && index === group.steps.length - 1}
+                  result={step.result}
+                  sessionId={sessionId}
+                />
+              ) : (
+                <ThoughtRow text={step.text} />
+              )}
+            </li>
+          ))}
+        </ol>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+};
+
 const TranscriptBlock = ({
   authors,
   block,
+  last,
   live,
   sessionId,
 }: {
   authors: ReadonlyMap<string, Participant> | undefined;
-  block: Block;
+  block: TranscriptBlockData;
+  /** The transcript's newest block (a running group shows its step). */
+  last: boolean;
   live: boolean;
   sessionId: string | undefined;
 }) => {
@@ -322,18 +416,15 @@ const TranscriptBlock = ({
     );
   }
   if (block.type === "thought") {
+    return <ThoughtRow text={block.text} />;
+  }
+  if (block.type === "group") {
     return (
-      <p className="text-fg-2 flex gap-2 text-sm leading-[1.55] italic">
-        <Icon
-          aria-hidden="true"
-          className="text-fg-4 mt-[3px] size-3.5 shrink-0"
-          icon={BulbIcon}
-        />
-        <span>
-          <span className="sr-only">Thought: </span>
-          {block.text}
-        </span>
-      </p>
+      <StepGroupBlock
+        group={block}
+        running={live && last}
+        sessionId={sessionId}
+      />
     );
   }
   const known = authors?.get(block.authorId);
@@ -363,6 +454,9 @@ export const SessionTranscript = ({
   items,
   label,
   live,
+  onCancelQueued,
+  queued,
+  queuedNote,
   sessionId,
 }: {
   /** People and agents who author transcript messages, by participant id. */
@@ -375,13 +469,22 @@ export const SessionTranscript = ({
   label: string;
   /** Show an in-progress marker on a trailing tool call without output. */
   live: boolean;
+  /** Takes back one of the viewer's queued messages. */
+  onCancelQueued?: (id: string) => void;
+  /** People's messages waiting for the agent's turn to end, oldest first. */
+  queued?: readonly QueuedMessageView[];
+  /** What a queued message waits for ("Sent when Fixer finishes this step"). */
+  queuedNote?: string;
   /** Links Read/Edit files and review comments into this session's workspace. */
   sessionId?: string;
 }) => {
-  const showEmpty = items.length === 0 && Boolean(empty);
+  const blocks = useMemo(() => toTranscriptBlocks(items), [items]);
+  const waiting = queued ?? [];
+  const showEmpty =
+    items.length === 0 && waiting.length === 0 && Boolean(empty);
   // Follow new items and streaming output only while the reader is at the end.
   const scroll = useStickToBottom<HTMLDivElement, HTMLOListElement>({
-    itemCount: items.length,
+    itemCount: items.length + waiting.length,
     ready: !showEmpty,
   });
   const { scrollToBottom } = scroll;
@@ -414,13 +517,24 @@ export const SessionTranscript = ({
           )}
           ref={scroll.contentRef}
         >
-          {toBlocks(items).map((block) => (
+          {blocks.map((block, index) => (
             <li key={block.id}>
               <TranscriptBlock
                 authors={authors}
                 block={block}
+                last={index === blocks.length - 1}
                 live={live}
                 sessionId={sessionId}
+              />
+            </li>
+          ))}
+          {waiting.map((message) => (
+            <li key={message._id}>
+              <QueuedMessage
+                author={authors?.get(message.authorId)}
+                message={message}
+                note={queuedNote}
+                onCancel={onCancelQueued}
               />
             </li>
           ))}
