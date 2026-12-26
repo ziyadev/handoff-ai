@@ -52,8 +52,6 @@ export interface CliLoginSpec {
   /** Reads one stdout line (the ACP responses). */
   onLine?: (line: string) => LineOutcome;
   platform?: NodeJS.Platform;
-  /** Windows: `args` is cmd.exe's command line, passed as is. */
-  verbatim?: boolean;
   /** How often `signedIn` is checked while it runs; false: only at the end. */
   pollMs?: number | false;
   /** Spawned as is, never through a shell (a Windows `.cmd`: `hostLaunch`). */
@@ -69,6 +67,8 @@ export interface CliLoginSpec {
   /** What runs, for its messages (default a sign-in). */
   task?: "sign-in" | "install";
   timeoutMs?: number;
+  /** Windows: `args` is cmd.exe's command line, passed as is. */
+  verbatim?: boolean;
 }
 
 const POLL_MS = 2000;

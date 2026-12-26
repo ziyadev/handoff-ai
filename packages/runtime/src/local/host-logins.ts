@@ -112,6 +112,8 @@ export interface HostFiles {
 export interface HostLoginOptions {
   /** The user's environment (default `process.env`). */
   env?: Record<string, string | undefined>;
+  /** Tests, a simulated computer: what is a program, a file's text. */
+  files?: HostFiles;
   /** Looks up a GitHub account for a token (default: api.github.com). */
   githubAccount?: (token: string) => Promise<Account | undefined>;
   /** The user's home directory (default `os.homedir()`). */
@@ -124,8 +126,6 @@ export interface HostLoginOptions {
   platform?: NodeJS.Platform;
   /** Runs a host command (tests replace it). */
   run?: RunHostCommand;
-  /** Tests, a simulated computer: what is a program, a file's text. */
-  files?: HostFiles;
   /** Spawns a Google CLI's sign-in and runs (tests replace it). */
   spawn?: CliLoginSpec["spawn"];
   /** An API key saved in Settings > AI subscription, per gateway provider. */
@@ -295,7 +295,7 @@ const launchOn = (
   args: string[],
   env: Record<string, string>
 ): Launch =>
-  hostLaunch(resolveOn(ctx, program, env.PATH ?? ""), args, env, {
+  hostLaunch(resolveOn(ctx, program, env.PATH), args, env, {
     platform: ctx.platform,
     ...(ctx.files ? { read: ctx.files.read } : {}),
   });
