@@ -20,8 +20,9 @@ import {
 // `update_todos` (write) and `delegate` links items to the worker
 // (linkTodos); people read it above the composer (list). Kept off the thread
 // doc and out of the timeline so plan edits don't re-run threads.get or add
-// activity rows; only the done / total counts are copied onto the thread
-// for board cards (syncPlanCounts). Must not import threadOps.ts (threadOps
+// activity rows; the done / total counts for board cards and the id counter
+// live on the thread's `threadPlans` row (syncPlanRow), never on the thread
+// doc, so a plan edit doesn't conflict with the thread's other writes. Must not import threadOps.ts (threadOps
 // imports this).
 
 const WHITESPACE_RUN = /\s+/gu;
@@ -51,7 +52,7 @@ const planCounts = (rows: Doc<"threadTodos">[]): PlanCounts => ({
   total: rows.length,
 });
 
-/** The thread's card counts for these plan rows (syncPlanCounts). */
+/** The thread's card counts for these plan rows (syncPlanRow). */
 export const planCountFields = (
   rows: Doc<"threadTodos">[]
 ): { planDone: number; planTotal: number } => {
@@ -59,26 +60,76 @@ export const planCountFields = (
   return { planDone: plan.done, planTotal: plan.total - plan.cancelled };
 };
 
+/** The thread's plan bookkeeping row (threadPlanFields), if it has one. */
+const planRow = async (
+  ctx: QueryCtx | MutationCtx,
+  threadId: Id<"threads">
+): Promise<Doc<"threadPlans"> | null> =>
+  await ctx.db
+    .query("threadPlans")
+    .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+    .unique();
+
 /**
- * Keeps the card counts on the thread (`planDone` / `planTotal`: done items
- * and items not cancelled) in step with the plan, so the board doesn't read
- * every thread's plan. Patches only when a count changed, so most plan
- * edits don't touch the thread doc.
+ * A board card's plan counts: the plan row, else what older versions kept on
+ * the thread doc (0 / 0 without a plan).
  */
-const syncPlanCounts = async (
+export const cardPlanCounts = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">
+): Promise<{ planDone: number; planTotal: number }> => {
+  const row = await planRow(ctx, thread._id);
+  return {
+    planDone: row?.planDone ?? thread.planDone ?? 0,
+    planTotal: row?.planTotal ?? thread.planTotal ?? 0,
+  };
+};
+
+/**
+ * Keeps the card counts (`planDone` / `planTotal`: done items and items not
+ * cancelled) and the id counter in step with the plan, on the thread's plan
+ * row: never on the thread doc, so a plan edit doesn't conflict with the
+ * thread's other writes (a lead updating its plan while workers report).
+ * Writes only when something changed.
+ */
+const syncPlanRow = async (
   ctx: MutationCtx,
-  threadId: Id<"threads">,
-  rows: Doc<"threadTodos">[]
+  thread: Pick<Doc<"threads">, "_id" | "organizationId" | "todoSeq">,
+  rows: Doc<"threadTodos">[],
+  issuedSeq?: number
 ): Promise<void> => {
-  const thread = await ctx.db.get("threads", threadId);
-  if (!thread) {
-    return;
-  }
   const { planDone, planTotal } = planCountFields(rows);
-  if (thread.planDone === planDone && thread.planTotal === planTotal) {
+  const row = await planRow(ctx, thread._id);
+  const todoSeq = Math.max(
+    row?.todoSeq ?? 0,
+    thread.todoSeq ?? 0,
+    issuedSeq ?? 0,
+    ...rows.map((each) => each.seq)
+  );
+  if (!row) {
+    await ctx.db.insert("threadPlans", {
+      threadId: thread._id,
+      organizationId: thread.organizationId,
+      todoSeq,
+      planDone,
+      planTotal,
+      updatedAt: Date.now(),
+    });
     return;
   }
-  await ctx.db.patch("threads", threadId, { planDone, planTotal });
+  if (
+    row.todoSeq === todoSeq &&
+    row.planDone === planDone &&
+    row.planTotal === planTotal
+  ) {
+    return;
+  }
+  await ctx.db.patch("threadPlans", row._id, {
+    todoSeq,
+    planDone,
+    planTotal,
+    updatedAt: Date.now(),
+  });
 };
 
 /**
@@ -348,17 +399,24 @@ const assignmentFields = (assignment: Assignment | undefined) =>
       }
     : {};
 
-/** Applies validated changes; returns the row ids in listed order. */
+/**
+ * Applies validated changes; returns the row ids in listed order and the
+ * highest item seq issued (syncPlanRow stores it).
+ */
 const applyChanges = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
   rows: Doc<"threadTodos">[],
   changes: PlannedChange[]
-): Promise<Id<"threadTodos">[]> => {
+): Promise<{ listed: Id<"threadTodos">[]; seq: number }> => {
   const now = Date.now();
   // Never below an id already issued, even one a re-plan deleted.
-  let seq = Math.max(thread.todoSeq ?? 0, ...rows.map((row) => row.seq));
-  const firstSeq = seq;
+  const plan = await planRow(ctx, thread._id);
+  let seq = Math.max(
+    plan?.todoSeq ?? 0,
+    thread.todoSeq ?? 0,
+    ...rows.map((row) => row.seq)
+  );
   let position = Math.max(-1, ...rows.map((row) => row.position));
   const listed: Id<"threadTodos">[] = [];
   for (const change of changes) {
@@ -388,10 +446,7 @@ const applyChanges = async (
       })
     );
   }
-  if (seq > firstSeq) {
-    await ctx.db.patch("threads", thread._id, { todoSeq: seq });
-  }
-  return listed;
+  return { listed, seq };
 };
 
 /** replace: true: drops unlisted rows and numbers the rest 0..n in listed order. */
@@ -439,12 +494,12 @@ export const write = internalMutation({
       items,
       replace === true
     );
-    const listed = await applyChanges(ctx, thread, rows, changes);
+    const { listed, seq } = await applyChanges(ctx, thread, rows, changes);
     if (replace) {
       await replacePlan(ctx, rows, listed);
     }
     const after = await listTodoRows(ctx, threadId);
-    await syncPlanCounts(ctx, threadId, after);
+    await syncPlanRow(ctx, thread, after, seq);
     await announcePlanChange(ctx, thread, rows, after, replace === true);
     return {
       todos: after.map((row) => ({
@@ -519,7 +574,7 @@ export const linkTodos = async (
     unique.length > 0 ? await ctx.db.get("threads", threadId) : null;
   if (thread) {
     const after = await listTodoRows(ctx, threadId);
-    await syncPlanCounts(ctx, threadId, after);
+    await syncPlanRow(ctx, thread, after);
     await announcePlanChange(ctx, thread, rows, after);
   }
   return { linked: unique.map((row) => todoId(row.seq)), stillOpen, unknown };
@@ -558,7 +613,7 @@ const cancelOpenTodos = async (
       )
   );
   const after = await listTodoRows(ctx, threadId);
-  await syncPlanCounts(ctx, threadId, after);
+  await syncPlanRow(ctx, thread, after);
   await announcePlanChange(ctx, thread, rows, after);
 };
 

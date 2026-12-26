@@ -196,13 +196,14 @@ test("ids are never reused after a re-plan drops the newest items", async () => 
   await runWrite([{ id: "t1" }, { id: "t2" }], true);
   const todos = await runWrite([{ title: "Four" }]);
   expect(todos.map((todo) => todo.id)).toEqual(["t1", "t2", "t4"]);
-  // A status change that keeps the card counts leaves the thread doc alone.
+  // Plan edits never touch the thread doc: the counts and the id counter
+  // live on the plan row.
   const before = JSON.stringify(await db.get("threads", threadId));
   await runWrite([{ id: "t4", status: "in_progress" }]);
-  expect(JSON.stringify(await db.get("threads", threadId))).toBe(before);
-  // Marking it done moves only the counts.
   await runWrite([{ id: "t4", status: "done" }]);
-  expect(await db.get("threads", threadId)).toMatchObject({
+  expect(JSON.stringify(await db.get("threads", threadId))).toBe(before);
+  expect(db.rows("threadPlans")[0]).toMatchObject({
+    todoSeq: 4,
     planDone: 1,
     planTotal: 3,
   });

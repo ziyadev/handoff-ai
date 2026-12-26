@@ -38,6 +38,23 @@ export const threadTodoFields = {
   updatedAt: v.number(),
 };
 
+/**
+ * A thread's plan bookkeeping (threadTodos.ts), one row per thread with a
+ * plan: the last item id issued and the board card's counts. Kept off the
+ * thread doc so a plan edit never conflicts with the thread's other writes.
+ */
+export const threadPlanFields = {
+  threadId: v.id("threads"),
+  organizationId: v.string(),
+  /** Highest item seq issued (ids are never reused, even after a re-plan). */
+  todoSeq: v.number(),
+  /** Done items. */
+  planDone: v.number(),
+  /** Items not cancelled. */
+  planTotal: v.number(),
+  updatedAt: v.number(),
+};
+
 /** What `threadTodos.list` returns per item (ordered by position). */
 export const threadTodoValidator = v.object({
   id: v.string(),

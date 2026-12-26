@@ -67,7 +67,7 @@ import {
   threadLinkFields,
 } from "./threadModel";
 import { threadRoleOverrideFields } from "./threadRoleOverrides";
-import { threadTodoFields } from "./threadTodoModel";
+import { threadPlanFields, threadTodoFields } from "./threadTodoModel";
 import { workerReportFields } from "./workerReportModel";
 
 // App tables. Better Auth's tables (user, session, organization, member,
@@ -179,6 +179,8 @@ export default defineSchema({
     "threadId",
     "position",
   ]),
+  // The plan's id counter and card counts, off the thread doc (threadTodos.ts).
+  threadPlans: defineTable(threadPlanFields).index("by_threadId", ["threadId"]),
   // Per-thread worker harness/model overrides (threadRoleOverrides.ts).
   threadRoleOverrides: defineTable(threadRoleOverrideFields).index(
     "by_threadId_and_roleId",
