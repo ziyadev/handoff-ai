@@ -5,9 +5,11 @@ import type { Activity, MessageActivity } from "../src/lib/thread-types";
 import type { DraftSlot } from "../src/lib/timeline-rows";
 import {
   answerersOf,
+  chatTypingKeys,
   continuesMessage,
   createEntrances,
   DRAFT_HOLD_MS,
+  drawnTypingRows,
   firstUnseen,
   foldQuiet,
   lingeringWriters,
@@ -330,6 +332,37 @@ describe("the first paint", () => {
     expect(openingStart(items, ["a95", "a3"])).toBe(0);
     expect(openingStart(items, ["gone"])).toBe(80);
     expect(openingStart(items.slice(0, 5), [undefined])).toBe(0);
+  });
+});
+
+describe("chat typing rows after a handover", () => {
+  const typing = [
+    { key: "handoff", state: "exiting" },
+    { key: "fixer", state: "shown" },
+  ];
+  test("only whoever answers now (and anyone just asked) may show", () => {
+    expect(chatTypingKeys(undefined, new Map())).toBeUndefined();
+    expect([
+      ...(chatTypingKeys("fixer", new Map([["fixer", 1]])) ?? []),
+    ]).toEqual(["fixer"]);
+  });
+  test("the row of the one that handed the chat over leaves at once", () => {
+    const only = chatTypingKeys("fixer", new Map([["fixer", 1]]));
+    // Still lingering in the presence transition (minimum time, exit fade):
+    // not drawn next to the new speaker's row.
+    expect(
+      drawnTypingRows(typing, new Set(), only).map((item) => item.key)
+    ).toEqual(["fixer"]);
+    // Asked again (an @mention), it may show.
+    const askedBack = chatTypingKeys("fixer", new Map([["handoff", 2]]));
+    expect(drawnTypingRows(typing, new Set(), askedBack)).toHaveLength(2);
+  });
+  test("a reply streaming in draws its own row; outside a chat nothing is limited", () => {
+    expect(
+      drawnTypingRows(typing, new Set(["fixer"]), undefined).map(
+        (item) => item.key
+      )
+    ).toEqual(["handoff"]);
   });
 });
 

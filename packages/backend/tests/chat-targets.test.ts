@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
-import { FakeDb } from "./fake-db";
+import { FakeDb, setLeadTurnRow } from "./fake-db";
 
 // Who a Home chat talks to (chatTargets.ts, chats.setOrchestrator,
 // orchestratorChatSwitch.ts): the lead by default, an @mentioned
@@ -460,6 +460,124 @@ describe("chat targets", () => {
     });
     expect(liveRows().map((row) => row.agentKey)).toEqual(["trend-scout"]);
     expect(agentRow("trend-scout").status).toBe("working");
+  });
+
+  test("a throttled draft or step landing after the handover or after the turn shows nobody", async () => {
+    await seedTeam();
+    const chatId = await createChat();
+    const threadOps = await import("../convex/threadOps");
+    const agentRow = (key: string) =>
+      rows("threadAgents").find(
+        (row) => row.threadId === chatId && row.key === key
+      ) as Row;
+    const liveRows = () =>
+      rows("agentLive").filter((row) => row.threadId === chatId);
+    const handoff = lead().slug as string;
+    const turnSeq = 7;
+    const running = { running: true, pendingWakes: 0, turnSeq };
+    await setLeadTurnRow(db, chatId, running);
+    const step = (label: string) => ({
+      phase: "thinking" as const,
+      label,
+      at: NOW,
+      step: 1,
+    });
+    // Handoff's turn reads the thread ("Looking things up" on the web).
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: step("Reading the thread"),
+      visible: true,
+      turnSeq,
+    });
+    expect(liveRows().map((row) => row.agentKey)).toEqual([handoff]);
+    await run(chatSwitch.switchChatTo, { chatId, to: "trend-scout" });
+    expect(liveRows()).toHaveLength(0);
+    // Its throttled writes land after the handover, its turn still running.
+    await run(threadOps.setDraft, {
+      threadId: chatId,
+      agentKey: handoff,
+      draft: "Here's Trend",
+      turnSeq,
+    });
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: step("Reading the thread"),
+      visible: true,
+      turnSeq,
+    });
+    expect(liveRows()).toHaveLength(0);
+    expect(agentRow(handoff).status).toBe("done");
+    // Its turn ends; Trend Scout's turn (the next message) starts.
+    await run(threadOps.setLive, { threadId: chatId, agentKey: handoff });
+    await setLeadTurnRow(db, chatId, { ...running, turnSeq: turnSeq + 1 });
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: "trend-scout",
+      live: step("Reading the thread"),
+      visible: true,
+      turnSeq: turnSeq + 1,
+    });
+    // A late write of the ended turn, even from the one answering now,
+    // never brings a row back next to the new turn's.
+    await run(threadOps.setDraft, {
+      threadId: chatId,
+      agentKey: handoff,
+      draft: "one more thing",
+      turnSeq,
+    });
+    expect(liveRows().map((row) => row.agentKey)).toEqual(["trend-scout"]);
+    expect(agentRow(handoff).status).toBe("done");
+    expect(agentRow("trend-scout").status).toBe("working");
+  });
+
+  test("a step or draft written after its turn ended creates no live row", async () => {
+    await seedTeam();
+    const chatId = await createChat();
+    const threadOps = await import("../convex/threadOps");
+    const handoff = lead().slug as string;
+    const agentRow = () =>
+      rows("threadAgents").find(
+        (row) => row.threadId === chatId && row.key === handoff
+      ) as Row;
+    const liveRows = () =>
+      rows("agentLive").filter((row) => row.threadId === chatId);
+    await setLeadTurnRow(db, chatId, {
+      running: false,
+      pendingWakes: 0,
+      turnSeq: 3,
+    });
+    const statusBefore = agentRow().status;
+    await run(threadOps.setDraft, {
+      threadId: chatId,
+      agentKey: handoff,
+      draft: "late words",
+      turnSeq: 3,
+    });
+    await run(threadOps.setLive, {
+      threadId: chatId,
+      agentKey: handoff,
+      live: { phase: "tool", label: "Using a tool", at: NOW, step: 4 },
+      visible: true,
+      turnSeq: 3,
+    });
+    expect(liveRows()).toHaveLength(0);
+    expect(agentRow().status).toBe(statusBefore);
+    // The same writes from a turn that runs still show.
+    await setLeadTurnRow(db, chatId, {
+      running: true,
+      pendingWakes: 0,
+      turnSeq: 4,
+    });
+    await run(threadOps.setDraft, {
+      threadId: chatId,
+      agentKey: handoff,
+      draft: "on time",
+      turnSeq: 4,
+    });
+    expect(liveRows()).toHaveLength(1);
+    expect(agentRow().status).toBe("working");
   });
 });
 

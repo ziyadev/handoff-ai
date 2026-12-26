@@ -2494,6 +2494,38 @@ const formerSpeaker = (
 ): boolean => isChatThread(thread) && !isLeadAgent(agent, thread);
 
 /**
+ * Whether a live write from turn `turnSeq` may (re)create the agent's live
+ * row: that turn is still the one running. A write that arrives after its
+ * turn ended (a throttled draft or step still on its way, a turn the
+ * watchdog replaced) is dropped, so it can't put the agent back to working.
+ * Writes without a `turnSeq` (older callers) are let through.
+ */
+const fromCurrentTurn = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">,
+  turnSeq: number | undefined
+): Promise<boolean> => {
+  if (turnSeq === undefined) {
+    return true;
+  }
+  const state = isSpecialistAgent(agent, thread)
+    ? agent.turn
+    : await leadTurnState(ctx, thread);
+  return state?.running === true && state.turnSeq === turnSeq;
+};
+
+/** A live write that must not show `agent` working: a former speaker or an ended turn. */
+const lateWrite = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">,
+  turnSeq: number | undefined
+): Promise<boolean> =>
+  formerSpeaker(agent, thread) ||
+  !(await fromCurrentTurn(ctx, thread, agent, turnSeq));
+
+/**
  * An orchestrator agent's live progress during its turn (`agentLive` row), or unset
  * it (`live` omitted) when the turn ends. `agentKey` absent = the lead.
  */
@@ -2504,9 +2536,11 @@ export const setLive = internalMutation({
     live: v.optional(liveValidator),
     /** The turn's first visible step: the agent also shows as working. */
     visible: v.optional(v.boolean()),
+    /** The writing turn: a write after it ended creates nothing. */
+    turnSeq: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, agentKey, live, visible }) => {
+  handler: async (ctx, { threadId, agentKey, live, visible, turnSeq }) => {
     // With its key known, an update or the clear touches only the live row.
     if (agentKey !== undefined && !live) {
       await clearAgentLive(ctx, threadId, agentKey);
@@ -2532,7 +2566,7 @@ export const setLive = internalMutation({
     if (agent?.kind !== "orchestrator") {
       return null;
     }
-    if (live && formerSpeaker(agent, thread)) {
+    if (live && (await lateWrite(ctx, thread, agent, turnSeq))) {
       return null;
     }
     if (live) {
@@ -2556,9 +2590,11 @@ export const setDraft = internalMutation({
     threadId: v.id("threads"),
     agentKey: v.optional(v.string()),
     draft: v.string(),
+    /** The writing turn: a draft after it ended creates nothing. */
+    turnSeq: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, agentKey, draft }) => {
+  handler: async (ctx, { threadId, agentKey, draft, turnSeq }) => {
     if (
       agentKey !== undefined &&
       (await patchAgentLive(ctx, threadId, agentKey, { draft }))
@@ -2574,7 +2610,11 @@ export const setDraft = internalMutation({
       threadId,
       agentKey ?? (await leadKey(ctx, thread))
     );
-    if (agent?.kind !== "orchestrator" || formerSpeaker(agent, thread)) {
+    if (
+      agent?.kind !== "orchestrator" ||
+      !draft ||
+      (await lateWrite(ctx, thread, agent, turnSeq))
+    ) {
       return null;
     }
     const created = await writeAgentDraft(ctx, thread, agent.key, draft, {

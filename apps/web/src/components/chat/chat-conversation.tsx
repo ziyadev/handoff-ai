@@ -44,6 +44,7 @@ import type {
   Participant,
 } from "#/lib/thread-types.ts";
 import { formatClock, threadParam } from "#/lib/threads.ts";
+import { chatTypingKeys } from "#/lib/timeline-rows.ts";
 
 const SCROLLED_PX = 4;
 
@@ -145,19 +146,12 @@ const ThinkingRow = ({
   );
 };
 
-/**
- * The typing rows a chat shows: whoever answers it now, and anyone just
- * written to. One that handed the chat over and is still wrapping up its
- * turn stays out of sight.
- */
-const typingAgents = <T extends { id: string }>(
-  live: readonly T[],
-  answeringKey: string | undefined,
-  asked: ReadonlyMap<string, number>
+/** The agents in `keys` (all of them when there is no limit). */
+const onlyThese = <T extends { id: string }>(
+  agents: readonly T[],
+  keys: ReadonlySet<string> | undefined
 ): readonly T[] =>
-  answeringKey
-    ? live.filter((agent) => agent.id === answeringKey || asked.has(agent.id))
-    : live;
+  keys ? agents.filter((agent) => keys.has(agent.id)) : agents;
 
 /** Bookkeeping a chat doesn't need to show (a thread's log keeps them). */
 const HIDDEN_EVENTS = new Set<string>(["opened", "status", "joined"]);
@@ -258,6 +252,13 @@ export const ChatConversation = ({
       forget(lastAnswering);
     }
   }
+  // Whoever answers now, and anyone just written to: the rest (one that
+  // handed the chat over and is still wrapping up its turn) stays out of
+  // sight, and its last row leaves at once instead of lingering.
+  const typingKeys = useMemo(
+    () => chatTypingKeys(answeringKey, asked),
+    [answeringKey, asked]
+  );
   const { sendMessage } = state;
   useImperativeHandle(
     followUp,
@@ -324,8 +325,9 @@ export const ChatConversation = ({
   } else if (threadId && ready) {
     typingSlot = (
       <TypingRows
-        agents={typingAgents(live, answeringKey, asked)}
+        agents={onlyThese(live, typingKeys)}
         asked={asked}
+        only={typingKeys}
       />
     );
   }

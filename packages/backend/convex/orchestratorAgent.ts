@@ -1119,6 +1119,7 @@ const runTurn = async (
           agentKey,
           live: progress,
           ...(mark ? { visible: true } : {}),
+          ...(turnSeq === undefined ? {} : { turnSeq }),
         })
       );
     },
@@ -1138,6 +1139,7 @@ const runTurn = async (
           threadId,
           agentKey,
           draft,
+          ...(turnSeq === undefined ? {} : { turnSeq }),
         })
       );
     },
