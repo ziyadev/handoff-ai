@@ -421,24 +421,58 @@ const contentText = (content: unknown): string => {
 /** Max bytes of one stdout line kept while waiting for its newline. */
 const MAX_LINE_CHARS = 8 * 1024 * 1024;
 
-/** Splits text chunks into complete lines. */
-const lineSplitter = () => {
-  let pending = "";
+/**
+ * Splits text chunks into complete lines. Linear in the output: a long line
+ * arriving in many chunks is only joined once, when its newline comes (a
+ * multi-MB tool output must not cost a rescan of everything so far per
+ * chunk). A line longer than MAX_LINE_CHARS is dropped whole.
+ */
+export const lineSplitter = () => {
+  let parts: string[] = [];
+  let size = 0;
+  /** The current line went over MAX_LINE_CHARS: skip to its end. */
+  let skipping = false;
+  const hold = (text: string): void => {
+    if (skipping || text.length === 0) {
+      return;
+    }
+    parts.push(text);
+    size += text.length;
+    if (size > MAX_LINE_CHARS) {
+      parts = [];
+      size = 0;
+      skipping = true;
+    }
+  };
+  const takeHeld = (end: string): string | undefined => {
+    const wasSkipping = skipping;
+    const line = parts.length === 0 ? end : parts.join("") + end;
+    parts = [];
+    size = 0;
+    skipping = false;
+    return wasSkipping ? undefined : line;
+  };
   return {
     push: (chunk: string): string[] => {
-      pending += chunk;
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      if (pending.length > MAX_LINE_CHARS) {
-        pending = "";
+      const first = chunk.indexOf("\n");
+      if (first === -1) {
+        hold(chunk);
+        return [];
       }
+      const lines: string[] = [];
+      const head = takeHeld(chunk.slice(0, first));
+      if (head !== undefined) {
+        lines.push(head);
+      }
+      const rest = chunk.slice(first + 1).split("\n");
+      const tail = rest.pop() ?? "";
+      for (const line of rest) {
+        lines.push(line);
+      }
+      hold(tail);
       return lines;
     },
-    rest: (): string => {
-      const last = pending;
-      pending = "";
-      return last;
-    },
+    rest: (): string => takeHeld("") ?? "",
   };
 };
 
