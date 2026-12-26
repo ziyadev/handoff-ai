@@ -22,7 +22,11 @@ import type {
   LivePhase,
   LiveState,
 } from "#/lib/thread-types.ts";
-import { lingeringWriters, WRITING_LINGER_MS } from "#/lib/timeline-rows.ts";
+import {
+  drawnTypingRows,
+  lingeringWriters,
+  WRITING_LINGER_MS,
+} from "#/lib/timeline-rows.ts";
 
 /** Screen readers hear a new step at most this often. */
 const ANNOUNCE_EVERY_MS = 4000;
@@ -314,11 +318,18 @@ const agentItems = (
 export const TypingRows = ({
   agents,
   asked = NOBODY,
+  only,
   typers = [],
 }: {
   agents: readonly AgentParticipant[];
   /** Agents the viewer just wrote to, with when (use-asked-agents.ts). */
   asked?: ReadonlyMap<string, number>;
+  /**
+   * The only agents whose rows may show (a chat: whoever answers it now).
+   * Any other row leaves at once, without lingering: the one that handed
+   * the chat over never shows next to the new speaker.
+   */
+  only?: ReadonlySet<string>;
   /** Other members typing now (never the viewer). */
   typers?: readonly Typer[];
 }) => {
@@ -331,6 +342,7 @@ export const TypingRows = ({
       .join(","),
     agentTiming
   );
+  const drawn = drawnTypingRows(agentRows, writing, only);
   const typerItems = typers.map((typer) => ({
     key: typer.person.id,
     value: typer,
@@ -345,7 +357,7 @@ export const TypingRows = ({
       ...typerRows
         .filter((row) => row.state === "shown")
         .map((row) => `${row.value.person.name} is typing`),
-      ...agentRows
+      ...drawn
         .filter((row) => row.state === "shown")
         .map((row) => sentence(row.value.agent, row.value.live)),
       // A streaming reply's bubble is hidden from screen readers; say it here.
@@ -364,13 +376,11 @@ export const TypingRows = ({
           <HumanTypingRow typer={row.value} />
         </PresenceRow>
       ))}
-      {agentRows
-        .filter((row) => !writing.has(row.key))
-        .map((row) => (
-          <PresenceRow key={row.key} state={row.state}>
-            <TypingRow agent={row.value.agent} live={row.value.live} />
-          </PresenceRow>
-        ))}
+      {drawn.map((row) => (
+        <PresenceRow key={row.key} state={row.state}>
+          <TypingRow agent={row.value.agent} live={row.value.live} />
+        </PresenceRow>
+      ))}
       <p aria-atomic="true" aria-live="polite" className="sr-only">
         {spoken}
       </p>

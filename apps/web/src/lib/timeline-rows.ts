@@ -149,6 +149,36 @@ export const lingeringWriters = (
   return writers;
 };
 
+// ---- Who a chat's typing rows may show ---------------------------------------------
+
+/**
+ * The agents a chat may show a typing row for: whoever answers it now
+ * (`answeringKey`, chats.get) and anyone just written to. Undefined (no
+ * limit) until the chat knows who answers.
+ */
+export const chatTypingKeys = (
+  answeringKey: string | undefined,
+  asked: ReadonlyMap<string, number>
+): ReadonlySet<string> | undefined =>
+  answeringKey === undefined
+    ? undefined
+    : new Set([answeringKey, ...asked.keys()]);
+
+/**
+ * The typing rows to draw. A row whose reply streams in is drawn by the
+ * reply instead (`writing`). A row for an agent outside `only` (the one that
+ * just handed the chat over) goes at once: no minimum time on screen and no
+ * exit fade, so it never sits next to the new speaker's row.
+ */
+export const drawnTypingRows = <Row extends { key: string }>(
+  rows: readonly Row[],
+  writing: ReadonlySet<string>,
+  only: ReadonlySet<string> | undefined
+): Row[] =>
+  rows.filter(
+    (row) => !writing.has(row.key) && (only === undefined || only.has(row.key))
+  );
+
 // ---- Shared headers ---------------------------------------------------------------
 
 /** Messages further apart than this get their own header. */
