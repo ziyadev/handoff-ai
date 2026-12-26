@@ -1,7 +1,8 @@
 import { Clock01Icon } from "@hugeicons/core-free-icons";
 import { Link } from "@tanstack/react-router";
+import { cn } from "cn";
 import type { PointerEvent, RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
 import { RecentRow } from "#/components/sidebar/recent-row.tsx";
 import { useFlip } from "#/components/sidebar/use-flip.ts";
@@ -30,6 +31,25 @@ const SECTIONS = [
   { id: "pinned", label: "Pinned" },
   { id: "recent", label: "Recent" },
 ] as const satisfies readonly { id: keyof RecentSections; label: string }[];
+
+/** Desktop: the tasks list stays short; Tasks (and ⌘K) has the rest. */
+const DESKTOP_RECENT_MAX = 5;
+
+/**
+ * What the sidebar lists. Desktop app: every task that needs you and every
+ * pinned one, then the latest others up to five rows in all, under one
+ * "Recent tasks" label (a task that needs you shows its accent dot).
+ */
+export const sidebarSections = (sections: RecentSections): RecentSections => {
+  if (!IS_DESKTOP) {
+    return sections;
+  }
+  const room = Math.max(
+    0,
+    DESKTOP_RECENT_MAX - sections.needsYou.length - sections.pinned.length
+  );
+  return { ...sections, recent: sections.recent.slice(0, room) };
+};
 
 const orderOf = (sections: RecentSections) =>
   SECTIONS.map(
@@ -113,29 +133,52 @@ const RecentList = ({
         onPointerEnter={onPointerEnter}
         ref={list}
       >
-        {SECTIONS.map(({ id, label }) =>
-          sections[id].length > 0 ? (
-            <section key={id}>
-              <SidebarGroupLabel asChild>
-                <h2 data-flip={id}>{label}</h2>
-              </SidebarGroupLabel>
-              <SidebarMenu>
-                {sections[id].map((thread: RecentThread) => (
-                  <RecentRow
-                    active={thread.key === activeKey}
-                    key={thread._id}
-                    onMenuOpenChange={onMenuOpenChange}
-                    onNavigate={onNavigate}
-                    thread={thread}
-                  />
-                ))}
-              </SidebarMenu>
-            </section>
-          ) : null
+        {IS_DESKTOP ? (
+          <section>
+            <SidebarGroupLabel asChild>
+              <h2>{RECENT_LABEL}</h2>
+            </SidebarGroupLabel>
+            <SidebarMenu>
+              {flattenSections(sections).map((thread: RecentThread) => (
+                <RecentRow
+                  active={thread.key === activeKey}
+                  key={thread._id}
+                  onMenuOpenChange={onMenuOpenChange}
+                  onNavigate={onNavigate}
+                  thread={thread}
+                />
+              ))}
+            </SidebarMenu>
+          </section>
+        ) : (
+          SECTIONS.map(({ id, label }) =>
+            sections[id].length > 0 ? (
+              <section key={id}>
+                <SidebarGroupLabel asChild>
+                  <h2 data-flip={id}>{label}</h2>
+                </SidebarGroupLabel>
+                <SidebarMenu>
+                  {sections[id].map((thread: RecentThread) => (
+                    <RecentRow
+                      active={thread.key === activeKey}
+                      key={thread._id}
+                      onMenuOpenChange={onMenuOpenChange}
+                      onNavigate={onNavigate}
+                      thread={thread}
+                    />
+                  ))}
+                </SidebarMenu>
+              </section>
+            ) : null
+          )
         )}
         {/* Stays in view at the bottom while the list scrolls under it. */}
         <Link
-          className="text-fg-3 hover:text-foreground focus-visible:ring-sidebar-ring max-nav:h-9 bg-sidebar in-data-[slot=popover-content]:bg-popover sticky bottom-0 z-1 -mt-2 flex h-7.5 shrink-0 items-center rounded-md pr-2 pl-[33px] text-sm outline-none focus-visible:ring-2"
+          className={cn(
+            "text-fg-3 hover:text-foreground focus-visible:ring-sidebar-ring max-nav:h-9 bg-sidebar in-data-[slot=popover-content]:bg-popover -mt-2 flex h-7.5 shrink-0 items-center rounded-md pr-2 pl-[33px] text-sm outline-none focus-visible:ring-2",
+            // Desktop: a short list, so the link sits under it.
+            !IS_DESKTOP && "sticky bottom-0 z-1"
+          )}
           onClick={onNavigate}
           to="/threads"
         >
@@ -189,7 +232,8 @@ const RailRecent = ({ sections }: { sections: RecentSections }) => {
 
 /** The viewer's threads under the navigation (DESIGN.md 8.3). */
 export const RecentThreads = () => {
-  const { sections } = useRecentThreads();
+  const { sections: all } = useRecentThreads();
+  const sections = useMemo(() => all && sidebarSections(all), [all]);
   const { isMobile, setOpenMobile, state } = useSidebar();
   const closeDrawer = useCallback(() => setOpenMobile(false), [setOpenMobile]);
   if (!sections || flattenSections(sections).length === 0) {

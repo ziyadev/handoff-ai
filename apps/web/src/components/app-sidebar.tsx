@@ -1,35 +1,42 @@
 import {
-  ArrowRight01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Search01Icon,
   Settings01Icon,
+  ToolboxIcon,
 } from "@hugeicons/core-free-icons";
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import type { NavIcon, NavItem, NavSection } from "#/components/nav-items.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useModKey } from "#/components/chat/chat-list.tsx";
+import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
   CONNECTIONS_PATH,
   DESKTOP_ROW_CLASS,
-  desktopNavSections,
+  desktopToolSections,
   isAppIcon,
   primaryNav,
   settingsNav,
   workspaceNav,
 } from "#/components/nav-items.ts";
 import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
-import { RecentThreads } from "#/components/sidebar/recent-threads.tsx";
+import {
+  RecentThreads,
+  sidebarSections,
+} from "#/components/sidebar/recent-threads.tsx";
 import { SidebarChats } from "#/components/sidebar/sidebar-chats.tsx";
 import { UpdateReadyEntry } from "#/components/sidebar/update-ready-entry.tsx";
 import { Button } from "#/components/ui/button.tsx";
-import { Collapse } from "#/components/ui/collapse.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Kbd } from "#/components/ui/kbd.tsx";
 import {
@@ -42,7 +49,6 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -210,7 +216,9 @@ const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
     state === "expanded" &&
     activeKey !== null &&
     sections !== undefined &&
-    flattenSections(sections).some((row) => row.key === activeKey);
+    flattenSections(sidebarSections(sections)).some(
+      (row) => row.key === activeKey
+    );
 
   return (
     <SidebarMenuItem>
@@ -296,14 +304,94 @@ const MoreEntry = ({ badges }: { badges: Badges }) => {
   );
 };
 
+/** The pages behind the desktop sidebar's "Agents & tools" menu. */
+const TOOL_PAGES: NavItem[] = desktopToolSections.flatMap(
+  (section) => section.items
+);
+
+const isToolPage = (pathname: string) =>
+  TOOL_PAGES.some((item) => isRowAt(pathname, item.to));
+
 /** Settings pages with a row of their own light that row, not Settings. */
 const OWN_ROW_SETTINGS: ReadonlySet<string> = new Set(
-  IS_DESKTOP
-    ? desktopNavSections.flatMap((section) =>
-        section.items.map((item) => item.to)
-      )
-    : ["/settings/orchestrators"]
+  IS_DESKTOP ? TOOL_PAGES.map((item) => item.to) : ["/settings/orchestrators"]
 );
+
+const TOOLS_LABEL = "Agents & tools";
+
+const ToolsMenuItem = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
+  const { pathname } = useLocation();
+  const current = isRowAt(pathname, item.to);
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        aria-current={current ? "page" : undefined}
+        className="aria-[current=page]:text-foreground aria-[current=page]:font-medium"
+        to={item.to}
+      >
+        <NavGlyph icon={item.icon} />
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {badge ? <NavBadge badge={badge} /> : null}
+        {item.goKey && !badge ? (
+          <DropdownMenuShortcut>
+            G {item.goKey.toUpperCase()}
+          </DropdownMenuShortcut>
+        ) : null}
+      </Link>
+    </DropdownMenuItem>
+  );
+};
+
+/**
+ * Desktop app (DESIGN.md 8.3, desktop): one row above the profile opens the
+ * agents and the workspace's tools (Orchestrators, Agent roles, Skills,
+ * Sessions, Routines, Connections), so the sidebar itself stays Home, Inbox,
+ * Tasks, your tasks and your chats. It lights up on any of those pages and
+ * shows a live dot while sessions run.
+ */
+const AgentsToolsEntry = ({ badges }: { badges: Badges }) => {
+  const { pathname } = useLocation();
+  const { isMobile } = useSidebar();
+  const live = badges["/sessions"];
+  return (
+    <SidebarMenuItem>
+      <DropdownMenu>
+        <SidebarMenuButton
+          asChild
+          className={DESKTOP_ROW_CLASS}
+          isActive={isToolPage(pathname)}
+          tooltip={{ children: TOOLS_LABEL }}
+        >
+          <DropdownMenuTrigger>
+            <Icon icon={ToolboxIcon} />
+            <span>{TOOLS_LABEL}</span>
+            {live ? <NavBadge badge={live} /> : null}
+          </DropdownMenuTrigger>
+        </SidebarMenuButton>
+        <DropdownMenuContent
+          align="end"
+          className="w-[230px]"
+          side={isMobile ? "top" : "right"}
+        >
+          {desktopToolSections.map((section, index) => (
+            <DropdownMenuGroup key={section.id}>
+              {index > 0 ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuLabel>{section.label}</DropdownMenuLabel>
+              {section.items.map((item) => (
+                <ToolsMenuItem
+                  badge={badges[item.to]}
+                  item={item}
+                  key={item.to}
+                />
+              ))}
+            </DropdownMenuGroup>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <RailDot badge={live} />
+    </SidebarMenuItem>
+  );
+};
 
 const SettingsEntry = ({ badge }: { badge?: Badge }) => {
   const { pathname } = useLocation();
@@ -324,126 +412,6 @@ const SettingsEntry = ({ badge }: { badge?: Badge }) => {
       </SidebarMenuButton>
       <RailDot badge={badge} />
     </SidebarMenuItem>
-  );
-};
-
-const CLOSED_SECTIONS_KEY = "handoff:sidebar-closed-sections";
-const sectionListeners = new Set<() => void>();
-
-const readClosedSections = () => {
-  try {
-    return localStorage.getItem(CLOSED_SECTIONS_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-};
-
-const subscribeSections = (listener: () => void) => {
-  sectionListeners.add(listener);
-  return () => {
-    sectionListeners.delete(listener);
-  };
-};
-
-const parseClosed = (raw: string): string[] => {
-  try {
-    const value: unknown = JSON.parse(raw);
-    return Array.isArray(value)
-      ? value.filter((id): id is string => typeof id === "string")
-      : [];
-  } catch {
-    return [];
-  }
-};
-
-/** Which sidebar groups are folded, remembered on this computer. */
-const useClosedSections = () => {
-  const raw = useSyncExternalStore(
-    subscribeSections,
-    readClosedSections,
-    () => "[]"
-  );
-  const closed = useMemo(() => new Set(parseClosed(raw)), [raw]);
-  const toggle = useCallback((id: string) => {
-    const next = new Set(parseClosed(readClosedSections()));
-    if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    try {
-      localStorage.setItem(CLOSED_SECTIONS_KEY, JSON.stringify([...next]));
-    } catch {
-      // Private storage: the group still folds until the next launch.
-    }
-    for (const listener of sectionListeners) {
-      listener();
-    }
-  }, []);
-  return { closed, toggle };
-};
-
-const SectionGroup = ({
-  badges,
-  closed,
-  onToggle,
-  section,
-}: {
-  badges: Badges;
-  closed: boolean;
-  onToggle: (id: string) => void;
-  section: NavSection;
-}) => {
-  const { isMobile, state } = useSidebar();
-  // The rail has no labels to unfold a group with: every row shows.
-  const open = !closed || (state === "collapsed" && !isMobile);
-  const toggle = useCallback(() => onToggle(section.id), [onToggle, section]);
-  return (
-    <SidebarGroup>
-      <SidebarGroupLabel asChild>
-        <button
-          aria-expanded={open}
-          className="hover:text-fg-2 group/section w-full gap-1 text-left"
-          onClick={toggle}
-          type="button"
-        >
-          {section.label}
-          <Icon
-            className={cn(
-              "text-fg-4 size-3! opacity-0 transition-[transform,opacity] group-hover/section:opacity-100 group-focus-visible/section:opacity-100",
-              open && "rotate-90",
-              !open && "opacity-100"
-            )}
-            icon={ArrowRight01Icon}
-          />
-        </button>
-      </SidebarGroupLabel>
-      <Collapse open={open}>
-        <SidebarMenu>
-          {section.items.map((item) => (
-            <NavEntry badge={badges[item.to]} item={item} key={item.to} />
-          ))}
-        </SidebarMenu>
-      </Collapse>
-    </SidebarGroup>
-  );
-};
-
-/** Desktop app: every destination is a row, in labelled groups. */
-const DesktopSections = ({ badges }: { badges: Badges }) => {
-  const { closed, toggle } = useClosedSections();
-  return (
-    <>
-      {desktopNavSections.map((section) => (
-        <SectionGroup
-          badges={badges}
-          closed={closed.has(section.id)}
-          key={section.id}
-          onToggle={toggle}
-          section={section}
-        />
-      ))}
-    </>
   );
 };
 
@@ -483,8 +451,54 @@ const SettingsGear = ({ badge }: { badge?: Badge }) => {
   );
 };
 
-// DESIGN.md 8.3: header, Home / Inbox / Threads / More, footer with Settings and
-// the user menu (8.4), with the viewer's threads under the navigation.
+/**
+ * The header's pen. Desktop app: a new chat with Handoff (Home), like the
+ * Ctrl/Cmd+N shortcut; tasks start from a chat, Tasks or ⌘K. Web: a new thread.
+ */
+const NewButton = ({ onNewThread }: { onNewThread: () => void }) => {
+  const { isMobile } = useSidebar();
+  const mod = useModKey();
+  const className = "group-data-[collapsible=icon]:size-7.5";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {IS_DESKTOP ? (
+          <Button asChild className={className} size="icon-sm" variant="ghost">
+            <Link aria-label="New chat" to="/dashboard">
+              <Icon icon={PencilEdit02Icon} />
+            </Link>
+          </Button>
+        ) : (
+          <Button
+            aria-label="New thread"
+            className={className}
+            onClick={onNewThread}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Icon icon={PencilEdit02Icon} />
+          </Button>
+        )}
+      </TooltipTrigger>
+      <TooltipContent side={isMobile ? "bottom" : "right"}>
+        {IS_DESKTOP ? (
+          <span className="flex items-center gap-1.5">
+            New chat <Kbd>{mod}</Kbd>
+            <Kbd>N</Kbd>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            New thread <Kbd>C</Kbd>
+          </span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+};
+
+// DESIGN.md 8.3: header (workspace, search, new), the primary rows, then the
+// viewer's tasks and chats; the footer holds the user menu (8.4) and Settings,
+// and on desktop the "Agents & tools" menu above them.
 export const AppSidebar = ({
   user,
   onSignOut,
@@ -525,24 +539,7 @@ export const AppSidebar = ({
               </span>
             </TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="New thread"
-                className="group-data-[collapsible=icon]:size-7.5"
-                onClick={onNewThread}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <Icon icon={PencilEdit02Icon} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side={isMobile ? "bottom" : "right"}>
-              <span className="flex items-center gap-1.5">
-                New thread <Kbd>C</Kbd>
-              </span>
-            </TooltipContent>
-          </Tooltip>
+          <NewButton onNewThread={onNewThread} />
         </div>
       </SidebarHeader>
 
@@ -555,17 +552,26 @@ export const AppSidebar = ({
             {IS_DESKTOP ? null : <MoreEntry badges={badges} />}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarChats />
-        {IS_DESKTOP ? <DesktopSections badges={badges} /> : null}
-        <RecentThreads />
+        {IS_DESKTOP ? (
+          <>
+            <RecentThreads />
+            <SidebarChats />
+          </>
+        ) : (
+          <>
+            <SidebarChats />
+            <RecentThreads />
+          </>
+        )}
       </SidebarContent>
 
       {IS_DESKTOP ? (
         <SidebarFooter className="gap-0 px-2 pt-1 pb-2">
           <SidebarMenu>
+            <AgentsToolsEntry badges={badges} />
             <UpdateReadyEntry />
           </SidebarMenu>
-          <div className="flex flex-row items-center gap-0.5 group-data-[collapsible=icon]:flex-col">
+          <div className="mt-1 flex flex-row items-center gap-0.5 group-data-[collapsible=icon]:flex-col">
             <div className="min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
               <UserMenu compact onSignOut={onSignOut} user={user} />
             </div>
