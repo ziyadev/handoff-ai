@@ -408,9 +408,10 @@ const RoleForm = ({
         <RunsOnFields draft={draft} update={update} />
         {IS_DESKTOP ? (
           <p className="text-fg-3 mt-1.5 text-xs">
-            Runs on this computer with its {harnessName(draft.harnessId)} login,
-            in its own copy of your folder. Your files don't change until you
-            merge its branch.
+            Runs on this computer with its {harnessName(draft.harnessId)} login.
+            In a git folder it works on its own branch, and your files change
+            only when Handoff merges that branch after someone approves. In a
+            plain folder it changes the files directly.
           </p>
         ) : null}
       </SheetSection>

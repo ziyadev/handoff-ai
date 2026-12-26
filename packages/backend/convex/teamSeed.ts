@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { NO_CAP_USD } from "./budgetModel";
 import type { ContainerSize } from "./containerSizes";
+import { isDesktop } from "./harnessFallback";
 import {
   DEFAULT_ORCHESTRATOR_MODEL,
   defaultOrchestratorModel,
@@ -192,6 +193,47 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
   },
 ];
 
+/**
+ * The desktop app works on folders on the person's computer: no GitHub, no
+ * pull requests and no "Marking a PR ready" gate. Its roles say what really
+ * happens there (Handoff saves the worker's branch in the folder and the
+ * lead merges it once a person approves; a plain folder changes in place).
+ */
+const DESKTOP_ROLE_TEXT: Readonly<
+  Record<string, Pick<SeedRole, "instructions" | "purpose">>
+> = {
+  investigator: {
+    purpose:
+      "Finds the root cause of an error or regression and writes up the evidence.",
+    instructions:
+      "Reproduce the problem before proposing a cause. Read the code, the recent commits and any logs or error reports you can reach. Report: what broke, when it started, the change that caused it and how confident you are. Do not change code.",
+  },
+  fixer: {
+    purpose: "Turns a diagnosis into a minimal, tested fix in your folder.",
+    instructions:
+      "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff saves your branch in the folder; the orchestrator merges it once a person approves.",
+  },
+  reviewer: {
+    purpose:
+      "Reviews a worker's change for correctness, risk and missing tests.",
+    instructions:
+      "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`, in report_result. Do not change code.",
+  },
+};
+
+/** The default roles for this deployment (desktop: local-folder wording). */
+export const seedRoles = (desktop = isDesktop()): readonly SeedRole[] =>
+  desktop
+    ? DEFAULT_ROLES.map((role) => ({
+        ...role,
+        ...DESKTOP_ROLE_TEXT[role.slug],
+        integrationIds: role.integrationIds.filter((id) => id !== "github"),
+        permission:
+          role.permission === "open-prs" ? "edit-code" : role.permission,
+        approvals: role.approvals.filter((gate) => gate !== "pr-ready"),
+      }))
+    : DEFAULT_ROLES;
+
 const ruleKey = (source: string, condition: string) =>
   `${source}\n${condition}`;
 
@@ -251,6 +293,7 @@ export const ensureTeam = async (
   if (await findLead(ctx, organizationId)) {
     return false;
   }
+  const roles = seedRoles();
   const audit = {
     organizationId,
     createdBy: userId,
@@ -271,7 +314,7 @@ export const ensureTeam = async (
       ctx,
       "agentRoles",
       organizationId,
-      DEFAULT_ROLES.map((role) => role.slug),
+      roles.map((role) => role.slug),
       "role"
     ),
   ]);
@@ -291,7 +334,7 @@ export const ensureTeam = async (
   );
   const leadId = orchestratorIds[0] as Id<"orchestrators">;
   await Promise.all(
-    DEFAULT_ROLES.map((fields, i) =>
+    roles.map((fields, i) =>
       ctx.db.insert("agentRoles", {
         ...audit,
         ...fields,
@@ -302,6 +345,70 @@ export const ensureTeam = async (
   );
   return true;
 };
+
+/**
+ * The desktop wording for a role still worded as the cloud seed: only the
+ * fields whose text equals the old default exactly, so a person's edits are
+ * never touched. Undefined when nothing needs changing.
+ */
+export const desktopTextPatch = (role: {
+  instructions: string;
+  purpose: string;
+  slug: string;
+}): Partial<Pick<SeedRole, "instructions" | "purpose">> | undefined => {
+  const cloud = DEFAULT_ROLES.find((item) => item.slug === role.slug);
+  const desktop = DESKTOP_ROLE_TEXT[role.slug];
+  if (!(cloud && desktop)) {
+    return;
+  }
+  const patch: Partial<Pick<SeedRole, "instructions" | "purpose">> = {};
+  if (role.purpose === cloud.purpose && cloud.purpose !== desktop.purpose) {
+    patch.purpose = desktop.purpose;
+  }
+  if (
+    role.instructions === cloud.instructions &&
+    cloud.instructions !== desktop.instructions
+  ) {
+    patch.instructions = desktop.instructions;
+  }
+  return Object.keys(patch).length > 0 ? patch : undefined;
+};
+
+/** Roles read per call of refreshDesktopRoleText (one desktop workspace). */
+const DESKTOP_REFRESH_BATCH = 500;
+
+/**
+ * Desktop app, on every start (host main.ts): rewords default roles that
+ * still carry the cloud seed's GitHub / pull request text. Idempotent;
+ * a no-op off the desktop app.
+ */
+export const refreshDesktopRoleText = internalMutation({
+  args: {},
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx) => {
+    if (!isDesktop()) {
+      return { updated: 0 };
+    }
+    // One local workspace with a handful of roles: a bounded read is plenty.
+    const roles = await ctx.db.query("agentRoles").take(DESKTOP_REFRESH_BATCH);
+    const now = Date.now();
+    const changes = roles.flatMap((role) => {
+      const patch = desktopTextPatch(role);
+      return patch ? [{ role, patch }] : [];
+    });
+    await Promise.all(
+      changes.map(({ role, patch }) =>
+        ctx.db.patch("agentRoles", role._id, {
+          ...patch,
+          revision: role.revision + 1,
+          updatedAt: now,
+        })
+      )
+    );
+    const updated = changes.length;
+    return { updated };
+  },
+});
 
 /** Seeds an existing workspace (CLI: `convex run teamSeed:seed`). */
 export const seed = internalMutation({

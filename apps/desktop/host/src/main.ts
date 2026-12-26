@@ -26,7 +26,11 @@ import {
   WEB_PORT,
   WEB_URL,
 } from "./config.ts";
-import { pushFunctions, setDeploymentEnv } from "./convex-admin.ts";
+import {
+  pushFunctions,
+  runFunction,
+  setDeploymentEnv,
+} from "./convex-admin.ts";
 import type { ConvexBackend } from "./convex-backend.ts";
 import { startConvexBackend } from "./convex-backend.ts";
 import { githubSetupRoutes } from "./github-setup.ts";
@@ -215,6 +219,12 @@ const start = async (): Promise<void> => {
 
   status("Setting up your account");
   const signIn = await ensureLocalAccount(backend.adminKey, secrets);
+  // Default roles still worded for GitHub get the local-folder wording;
+  // text a person edited is never touched (teamSeed.ts).
+  await runFunction(backend.adminKey, "teamSeed:refreshDesktopRoleText").catch(
+    (error: unknown) =>
+      log("host", `refreshing role text failed: ${errorMessage(error)}`)
+  );
 
   status("Starting the agent runtime");
   runtime = await startLocalRuntime({

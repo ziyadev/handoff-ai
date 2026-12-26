@@ -20,8 +20,13 @@ import {
   orchestratorToolDescriptions,
   toolNamesFor,
 } from "../convex/orchestratorTools";
-import { DEFAULT_TEAM } from "../convex/teamSeed";
-import { buildHarnessPrompt } from "../convex/threadModel";
+import { DEFAULT_TEAM, desktopTextPatch, seedRoles } from "../convex/teamSeed";
+import {
+  buildHarnessPrompt,
+  buildScratchHarnessPrompt,
+} from "../convex/threadModel";
+
+const PR_WORDS = /pull request|\bPRs?\b|submit_review|GitHub|Sentry/u;
 
 // The standing rules the orchestrator and worker prompts must carry
 // (scope, verify before claiming, git, CI, review, merging, waiting), and
@@ -360,6 +365,43 @@ describe("local folder repositories", () => {
     }
   });
 
+  test("a role's approval gates reach the worker; pr-ready is not one", () => {
+    const prompt = buildHarnessPrompt({
+      ...input,
+      local: true,
+      approvalGates: ["migrations", "pr-ready"],
+    });
+    expect(prompt).toContain("Approval needed: before writing or running");
+    expect(prompt).toContain("ask_orchestrator");
+    expect(prompt).not.toContain("production data");
+    for (const word of snakeWords(prompt)) {
+      expect([word, WORKER_TOOL_NAMES.includes(word)]).toEqual([word, true]);
+    }
+    expect(
+      buildHarnessPrompt({ ...input, approvalGates: ["pr-ready"] })
+    ).not.toContain("Approval needed");
+    expect(
+      buildScratchHarnessPrompt({
+        ...input,
+        approvalGates: ["prod-queries"],
+      })
+    ).toContain("production data stores");
+  });
+
+  test("the desktop seed has no PRs, GitHub tool or PR gate", () => {
+    for (const role of seedRoles(true)) {
+      const text = `${role.purpose} ${role.instructions}`;
+      expect([role.slug, text]).not.toEqual([
+        role.slug,
+        expect.stringMatching(PR_WORDS),
+      ]);
+      expect(role.permission).not.toBe("open-prs");
+      expect(role.integrationIds).not.toContain("github");
+      expect(role.approvals).not.toContain("pr-ready");
+    }
+    expect(seedRoles(false)).toBe(DEFAULT_TEAM.roles);
+  });
+
   test("merge tools follow the repository kinds", () => {
     const names = (kinds: { github: boolean; local: boolean }) =>
       Object.keys(buildMergeTools(ctx, leadBridge, kinds));
@@ -441,5 +483,27 @@ describe("desktop app", () => {
     expect(DESKTOP_GUIDANCE).toContain("call find_folder");
     expect(DESKTOP_GUIDANCE).toContain("Never ask the person to type a path");
     expect(ADD_FOLDER_TOOL_DESCRIPTION).not.toContain("initGit");
+  });
+});
+
+describe("desktop role text refresh", () => {
+  test("rewords only fields that still equal the cloud default", () => {
+    const fixer = DEFAULT_TEAM.roles.find((role) => role.slug === "fixer");
+    const desktopFixer = seedRoles(true).find((role) => role.slug === "fixer");
+    if (!(fixer && desktopFixer)) {
+      throw new Error("the seed has no fixer");
+    }
+    expect(desktopTextPatch(fixer)).toEqual({
+      purpose: desktopFixer.purpose,
+      instructions: desktopFixer.instructions,
+    });
+    expect(
+      desktopTextPatch({
+        ...fixer,
+        instructions: `${fixer.instructions} Mine.`,
+      })
+    ).toEqual({ purpose: desktopFixer.purpose });
+    expect(desktopTextPatch(desktopFixer)).toBeUndefined();
+    expect(desktopTextPatch({ ...fixer, slug: "custom" })).toBeUndefined();
   });
 });

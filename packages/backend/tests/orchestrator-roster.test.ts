@@ -43,9 +43,12 @@ const threads = await import("../convex/threads");
 const orchestratorContext = await import("../convex/orchestratorContext");
 const threadCi = await import("../convex/threadCi");
 const threadCiPoll = await import("../convex/threadCiPoll");
-const { buildInstructions, buildRoster, turnStateMessage } = await import(
-  "../convex/orchestratorPrompt"
-);
+const {
+  APPROVAL_GATES_NOTE,
+  buildInstructions,
+  buildRoster,
+  turnStateMessage,
+} = await import("../convex/orchestratorPrompt");
 const { actionNote, waitingLine } = await import("../convex/orchestratorAgent");
 const { newTurnState, runTool } = await import("../convex/orchestratorTools");
 const { seedFullTeam } = await import("./fixtures/full-team");
@@ -288,6 +291,39 @@ describe("team roster", () => {
       },
     });
     expect(bypass).not.toContain("approval gates");
+    expect(capped).toContain(APPROVAL_GATES_NOTE);
+    expect(bypass).not.toContain(APPROVAL_GATES_NOTE);
+  });
+
+  test("the desktop app drops the pull-request gate", async () => {
+    const { context } = await setupOf(await seededThread());
+    const roles: ContextRole[] = [
+      {
+        slug: "fixer",
+        name: "Fixer",
+        purpose: "Fixes things.",
+        harnessId: "claude-code",
+        modelId: "default",
+        permission: "edit-code",
+        approvals: ["pr-ready"],
+      },
+    ];
+    const before = process.env.HANDOFF_DESKTOP;
+    try {
+      process.env.HANDOFF_DESKTOP = "1";
+      const desktop = buildRoster({ ...context, roles });
+      expect(desktop).not.toContain("approval gates");
+      expect(desktop).not.toContain(APPROVAL_GATES_NOTE);
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+    expect(buildRoster({ ...context, roles })).toContain(
+      "approval gates pr-ready"
+    );
   });
 });
 
