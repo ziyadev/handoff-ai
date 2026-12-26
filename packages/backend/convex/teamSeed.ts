@@ -346,6 +346,70 @@ export const ensureTeam = async (
   return true;
 };
 
+/**
+ * The desktop wording for a role still worded as the cloud seed: only the
+ * fields whose text equals the old default exactly, so a person's edits are
+ * never touched. Undefined when nothing needs changing.
+ */
+export const desktopTextPatch = (role: {
+  instructions: string;
+  purpose: string;
+  slug: string;
+}): Partial<Pick<SeedRole, "instructions" | "purpose">> | undefined => {
+  const cloud = DEFAULT_ROLES.find((item) => item.slug === role.slug);
+  const desktop = DESKTOP_ROLE_TEXT[role.slug];
+  if (!(cloud && desktop)) {
+    return;
+  }
+  const patch: Partial<Pick<SeedRole, "instructions" | "purpose">> = {};
+  if (role.purpose === cloud.purpose && cloud.purpose !== desktop.purpose) {
+    patch.purpose = desktop.purpose;
+  }
+  if (
+    role.instructions === cloud.instructions &&
+    cloud.instructions !== desktop.instructions
+  ) {
+    patch.instructions = desktop.instructions;
+  }
+  return Object.keys(patch).length > 0 ? patch : undefined;
+};
+
+/** Roles read per call of refreshDesktopRoleText (one desktop workspace). */
+const DESKTOP_REFRESH_BATCH = 500;
+
+/**
+ * Desktop app, on every start (host main.ts): rewords default roles that
+ * still carry the cloud seed's GitHub / pull request text. Idempotent;
+ * a no-op off the desktop app.
+ */
+export const refreshDesktopRoleText = internalMutation({
+  args: {},
+  returns: v.object({ updated: v.number() }),
+  handler: async (ctx) => {
+    if (!isDesktop()) {
+      return { updated: 0 };
+    }
+    // One local workspace with a handful of roles: a bounded read is plenty.
+    const roles = await ctx.db.query("agentRoles").take(DESKTOP_REFRESH_BATCH);
+    const now = Date.now();
+    const changes = roles.flatMap((role) => {
+      const patch = desktopTextPatch(role);
+      return patch ? [{ role, patch }] : [];
+    });
+    await Promise.all(
+      changes.map(({ role, patch }) =>
+        ctx.db.patch("agentRoles", role._id, {
+          ...patch,
+          revision: role.revision + 1,
+          updatedAt: now,
+        })
+      )
+    );
+    const updated = changes.length;
+    return { updated };
+  },
+});
+
 /** Seeds an existing workspace (CLI: `convex run teamSeed:seed`). */
 export const seed = internalMutation({
   args: { organizationId: v.string(), userId: v.optional(v.string()) },

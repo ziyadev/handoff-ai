@@ -20,7 +20,7 @@ import {
   orchestratorToolDescriptions,
   toolNamesFor,
 } from "../convex/orchestratorTools";
-import { DEFAULT_TEAM, seedRoles } from "../convex/teamSeed";
+import { DEFAULT_TEAM, desktopTextPatch, seedRoles } from "../convex/teamSeed";
 import {
   buildHarnessPrompt,
   buildScratchHarnessPrompt,
@@ -483,5 +483,27 @@ describe("desktop app", () => {
     expect(DESKTOP_GUIDANCE).toContain("call find_folder");
     expect(DESKTOP_GUIDANCE).toContain("Never ask the person to type a path");
     expect(ADD_FOLDER_TOOL_DESCRIPTION).not.toContain("initGit");
+  });
+});
+
+describe("desktop role text refresh", () => {
+  test("rewords only fields that still equal the cloud default", () => {
+    const fixer = DEFAULT_TEAM.roles.find((role) => role.slug === "fixer");
+    const desktopFixer = seedRoles(true).find((role) => role.slug === "fixer");
+    if (!(fixer && desktopFixer)) {
+      throw new Error("the seed has no fixer");
+    }
+    expect(desktopTextPatch(fixer)).toEqual({
+      purpose: desktopFixer.purpose,
+      instructions: desktopFixer.instructions,
+    });
+    expect(
+      desktopTextPatch({
+        ...fixer,
+        instructions: `${fixer.instructions} Mine.`,
+      })
+    ).toEqual({ purpose: desktopFixer.purpose });
+    expect(desktopTextPatch(desktopFixer)).toBeUndefined();
+    expect(desktopTextPatch({ ...fixer, slug: "custom" })).toBeUndefined();
   });
 });
