@@ -30,6 +30,14 @@ import { AGENT_HOME } from "./repo-prep-spec.ts";
 import type { FailureSignals } from "./run-failure.ts";
 import type { SessionItem, WorkerPermissionMode } from "./run-spec.ts";
 import { AGENT_AUTHOR } from "./run-spec.ts";
+import type { RunTodo, TodoTracker } from "./run-todos.ts";
+import {
+  createClaudeTodoReader,
+  createTodoTracker,
+  isTodoListTool,
+  markFirstOpen,
+  todosFromInput,
+} from "./run-todos.ts";
 import { CONFLICTING_ENV, TOKEN_ENV } from "./tokens.ts";
 import type { RunHarnessId } from "./types.ts";
 import { isTokenHarnessId } from "./types.ts";
@@ -345,12 +353,20 @@ export interface TurnUsage {
   outputTokens: number;
 }
 
+/** The agent's to-do list as of now, and how many times it changed. */
+export interface TurnTodos {
+  items: RunTodo[];
+  version: number;
+}
+
 export interface TurnParser {
   /** Raw stdout text (any chunking); returns the items it completed. */
   feed: (chunk: string) => SessionItem[];
   /** End of stdout: returns the remaining items. */
   finish: () => SessionItem[];
   summary: () => TurnSummary;
+  /** The agent's to-do list (run-todos.ts), once its harness wrote one. */
+  todos: () => TurnTodos | undefined;
 }
 
 type Json = Record<string, unknown>;
@@ -443,6 +459,8 @@ const lineSplitter = () => {
 };
 
 interface JsonParserState {
+  /** Claude Code's to-do tools, read once the first one shows. */
+  claudeTodos?: ReturnType<typeof createClaudeTodoReader>;
   cliSessionId?: string;
   costUsd?: number;
   error?: string;
@@ -452,8 +470,35 @@ interface JsonParserState {
   result?: string;
   sawResult: boolean;
   signals: FailureSignals;
+  /** The agent's to-do list (run-todos.ts). */
+  todos: TodoTracker;
   usage?: TurnUsage;
 }
+
+const claudeTodosOf = (state: JsonParserState) => {
+  state.claudeTodos ??= createClaudeTodoReader(state.todos);
+  return state.claudeTodos;
+};
+
+/** A whole list from a todo tool's input (`merge: true` patches by id). */
+const takeTodoList = (
+  state: JsonParserState,
+  tool: string,
+  input: unknown
+): void => {
+  if (!isTodoListTool(tool)) {
+    return;
+  }
+  const todos = todosFromInput(input);
+  if (!todos) {
+    return;
+  }
+  if (isRecord(input) && input.merge === true) {
+    state.todos.merge(todos);
+    return;
+  }
+  state.todos.replace(todos);
+};
 
 type LineHandler = (
   event: Json,
@@ -490,6 +535,7 @@ const claudeAssistant = (
         items.push({ type: "thought", id: nextId(), text: block.thinking });
       }
     } else if (block.type === "tool_use") {
+      claudeTodosOf(state).toolUse(block);
       const tool = asString(block.name) ?? "tool";
       items.push({
         type: "tool-call",
@@ -503,20 +549,27 @@ const claudeAssistant = (
 };
 
 const claudeToolResults = (
+  event: Json,
   message: Json,
+  state: JsonParserState,
   nextId: () => string
 ): SessionItem[] => {
   const items: SessionItem[] = [];
   const content = Array.isArray(message.content) ? message.content : [];
-  for (const block of content) {
-    if (isRecord(block) && block.type === "tool_result") {
-      items.push({
-        type: "tool-result",
-        id: nextId(),
-        output: contentText(block.content),
-        ...(block.is_error === true ? { exitCode: 1 } : {}),
-      });
-    }
+  const results = content.filter(
+    (block): block is Json => isRecord(block) && block.type === "tool_result"
+  );
+  for (const block of results) {
+    // `tool_use_result` is the structured result of a line's only result.
+    const structured = results.length === 1 ? event.tool_use_result : undefined;
+    const output = contentText(block.content);
+    claudeTodosOf(state).toolResult(block, structured, output);
+    items.push({
+      type: "tool-result",
+      id: nextId(),
+      output,
+      ...(block.is_error === true ? { exitCode: 1 } : {}),
+    });
   }
   return items;
 };
@@ -585,7 +638,7 @@ const claudeLine: LineHandler = (event, state, nextId) => {
     return claudeAssistant(message, state, nextId);
   }
   if (event.type === "user" && message) {
-    return claudeToolResults(message, nextId);
+    return claudeToolResults(event, message, state, nextId);
   }
   if (event.type === "result") {
     takeResult(event, state);
@@ -676,6 +729,7 @@ const cursorLine: LineHandler = (event, state, nextId) => {
     }
     const [name, body] = tool;
     if (event.subtype === "started") {
+      takeTodoList(state, name, body.args);
       return [
         {
           type: "tool-call",
@@ -835,6 +889,18 @@ const codexTurnEvent = (event: Json, state: JsonParserState): boolean => {
   return false;
 };
 
+/** A Codex `todo_list` item (started / updated / completed); true when it was one. */
+const takeCodexTodos = (item: Json, state: JsonParserState): boolean => {
+  if (item.type !== "todo_list") {
+    return false;
+  }
+  const todos = todosFromInput(item);
+  if (todos) {
+    state.todos.replace(markFirstOpen(todos));
+  }
+  return true;
+};
+
 /**
  * Codex `exec --json` events. A tool item that completes without a start
  * event gets its call first. `turn.failed` (or an `error` event when the
@@ -847,7 +913,7 @@ const codexParser = (): LineHandler => {
       return [];
     }
     const item = isRecord(event.item) ? event.item : undefined;
-    if (!item) {
+    if (!item || takeCodexTodos(item, state)) {
       return [];
     }
     const id = asString(item.id) ?? "";
@@ -962,9 +1028,14 @@ const antigravityConversation = (event: Json): string | undefined => {
   );
 };
 
-const antigravityToolCall = (step: Json, nextId: () => string): SessionItem => {
+const antigravityToolCall = (
+  step: Json,
+  state: JsonParserState,
+  nextId: () => string
+): SessionItem => {
   const info = isRecord(step.tool_info) ? step.tool_info : {};
   const tool = asString(step.tool_name) ?? asString(info.name) ?? "tool";
+  takeTodoList(state, tool, info.parameters);
   return {
     type: "tool-call",
     id: nextId(),
@@ -999,7 +1070,7 @@ const antigravityParser = (): LineHandler => {
       return [];
     }
     called.add(index);
-    return [antigravityToolCall(step, nextId)];
+    return [antigravityToolCall(step, state, nextId)];
   };
 
   return (event, state, nextId) => {
@@ -1043,6 +1114,7 @@ const geminiEvent: LineHandler = (event, state, nextId) => {
   }
   if (event.type === "tool_use") {
     const tool = asString(event.tool_name) ?? "tool";
+    takeTodoList(state, tool, event.parameters);
     return [
       {
         type: "tool-call",
@@ -1101,12 +1173,14 @@ type LineFlush = (
 
 const jsonLinesParser = (
   handler: LineHandler & { flush?: LineFlush },
-  nextId: () => string
+  nextId: () => string,
+  seedTodos?: readonly RunTodo[]
 ): TurnParser => {
   const state: JsonParserState = {
     lastMessage: "",
     sawResult: false,
     signals: {},
+    todos: createTodoTracker(seedTodos),
   };
   const lines = lineSplitter();
   const handle = (line: string): SessionItem[] => {
@@ -1137,6 +1211,10 @@ const jsonLinesParser = (
           : {}),
         ...(state.usage ? { usage: { ...state.usage } } : {}),
       };
+    },
+    todos: () => {
+      const items = state.todos.snapshot();
+      return items ? { items, version: state.todos.version() } : undefined;
     },
   };
 };
@@ -1169,13 +1247,19 @@ const plainTextParser = (nextId: () => string): TurnParser => {
         : [];
     },
     summary: () => ({ finalText: text.trim(), sawResult: false }),
+    todos: () => undefined,
   };
 };
 
-/** Items get ids `<prefix><n>` (prefix unique per turn, e.g. `t3-`). */
+/**
+ * Items get ids `<prefix><n>` (prefix unique per turn, e.g. `t3-`).
+ * `seedTodos`: the to-do list the last turn ended with (Claude's task tools
+ * change it one item at a time, also across turns).
+ */
 export const createTurnParser = (
   harnessId: RunHarnessId,
-  idPrefix: string
+  idPrefix: string,
+  seedTodos?: readonly RunTodo[]
 ): TurnParser => {
   let counter = 0;
   const nextId = (): string => {
@@ -1183,19 +1267,19 @@ export const createTurnParser = (
     return `${idPrefix}${counter}`;
   };
   if (harnessId === "claude-code") {
-    return jsonLinesParser(claudeLine, nextId);
+    return jsonLinesParser(claudeLine, nextId, seedTodos);
   }
   if (harnessId === "cursor") {
-    return jsonLinesParser(cursorLine, nextId);
+    return jsonLinesParser(cursorLine, nextId, seedTodos);
   }
   if (harnessId === "codex") {
-    return jsonLinesParser(codexParser(), nextId);
+    return jsonLinesParser(codexParser(), nextId, seedTodos);
   }
   if (harnessId === "antigravity") {
-    return jsonLinesParser(antigravityParser(), nextId);
+    return jsonLinesParser(antigravityParser(), nextId, seedTodos);
   }
   if (harnessId === "gemini-cli") {
-    return jsonLinesParser(geminiParser(), nextId);
+    return jsonLinesParser(geminiParser(), nextId, seedTodos);
   }
   return plainTextParser(nextId);
 };

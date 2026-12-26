@@ -33,9 +33,22 @@ const handleRun = async (
   if (!event) {
     return errorResponse(400, "invalid_body", "Invalid run payload.");
   }
+  const { todos, ...rest } = event;
   let result: "ignored" | "not_found" | "ok";
   try {
-    result = await ctx.runMutation(internal.sessions.applyRunEvent, event);
+    // The to-do list first, in its own small transaction (sessionTodos.ts):
+    // it shows even while the thread is too busy for the rest, and a retry
+    // of this callback (same seq) doesn't write it twice.
+    if (todos) {
+      await ctx.runMutation(internal.sessionTodos.apply, {
+        organizationId: event.organizationId,
+        sessionId: event.sessionId,
+        seq: event.seq,
+        turn: event.turn,
+        todos,
+      });
+    }
+    result = await ctx.runMutation(internal.sessions.applyRunEvent, rest);
   } catch (error) {
     // A 500 makes the runtime keep the event and retry it.
     console.error(

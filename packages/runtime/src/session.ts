@@ -161,6 +161,7 @@ import {
   checkoutCommand,
   clampHead,
   cleanItem,
+  cleanTodos,
   commitCommand,
   commitMessage,
   createItemBatcher,
@@ -196,6 +197,7 @@ import {
   headAndTail,
   turnCommand,
 } from "./run-stream.ts";
+import type { RunTodo } from "./run-todos.ts";
 import type { RunSkill } from "./skills.ts";
 import {
   MAX_RUN_SKILLS,
@@ -360,6 +362,11 @@ interface SessionState {
   /** Container size from the start request: every (re)start uses it. */
   instance: ContainerSize;
   lastActivityAt: number;
+  /**
+   * The agent's to-do list as last sent (run-todos.ts): the next turn's
+   * parser starts from it (Claude's task tools change one item at a time).
+   */
+  lastTodos?: RunTodo[];
   model?: string;
   organizationId: string;
   /** Absent (older state) reads as bypassPermissions. */
@@ -3179,27 +3186,59 @@ export class RunSession {
       state.harnessId === "github-copilot"
         ? (state.cliSessionId ?? crypto.randomUUID())
         : state.cliSessionId;
-    const parser = createTurnParser(state.harnessId, `t${turn}-`);
+    const parser = createTurnParser(
+      state.harnessId,
+      `t${turn}-`,
+      state.lastTodos
+    );
     const cliSessionId = (): string | undefined =>
       parser.summary().cliSessionId ?? presetId;
+    /** The to-do list version last sent (0: none changed this turn). */
+    let sentTodos = 0;
+    /** The list, when it changed since the last callback (then marked sent). */
+    const takeTodos = (): RunTodo[] | undefined => {
+      const todos = parser.todos();
+      if (!todos || todos.version === sentTodos) {
+        return;
+      }
+      sentTodos = todos.version;
+      return cleanTodos(todos.items, secretList);
+    };
     const batcher = createItemBatcher({
       send: async (items) => {
+        const todos = takeTodos();
         // The CLI took the prompt: its transcript has it now.
-        this.update((current) =>
-          current.inFlight && !current.inFlight.recorded
-            ? { ...current, inFlight: { ...current.inFlight, recorded: true } }
-            : current
-        );
+        this.update((current) => {
+          const recorded =
+            current.inFlight && !current.inFlight.recorded
+              ? { inFlight: { ...current.inFlight, recorded: true } }
+              : {};
+          return todos || "inFlight" in recorded
+            ? {
+                ...current,
+                ...recorded,
+                ...(todos ? { lastTodos: todos } : {}),
+              }
+            : current;
+        });
+        if (items.length === 0 && !todos) {
+          return;
+        }
         this.post(this.load() ?? state, {
           event: "items",
           items,
+          ...(todos ? { todos } : {}),
           ...(cliSessionId() ? { cliSessionId: cliSessionId() } : {}),
         });
         await this.flushOutbox();
       },
     });
-    const add = (items: SessionItem[]): void =>
+    const add = (items: SessionItem[]): void => {
       batcher.add(items.map((item) => cleanItem(item, secretList)));
+      if ((parser.todos()?.version ?? 0) !== sentTodos) {
+        batcher.nudge();
+      }
+    };
     await writeSkills(container, state.harnessId, this.loadSkills());
     const mcp = await writeMcpConfig(
       container,

@@ -11,6 +11,7 @@ import {
   WorkerAvatar,
 } from "#/components/agent-roles/role-avatar.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
+import { ChecklistLine } from "#/components/thread/agent-checklist.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import type { OpenSession } from "#/components/thread/thread-timeline.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -26,11 +27,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "#/components/ui/tooltip.tsx";
+import {
+  checklistCounts,
+  checklistFor,
+  currentLine,
+} from "#/lib/agent-todos.ts";
 import type { ThreadStatus } from "#/lib/mock-data.ts";
 import { useAgentRoles } from "#/lib/team.ts";
 import type {
   AgentParticipant,
   AgentState,
+  AgentTodoList,
   Participant,
   ThreadTodo,
   ThreadTodoStatus,
@@ -63,6 +70,32 @@ const segmentTone: Record<ThreadTodoStatus, string> = {
   done: "bg-green",
   cancelled: "bg-transparent",
 };
+
+/**
+ * A step in the header strip; one in progress fills (green over amber) as
+ * far as its agent is through its own list.
+ */
+const StripSegment = ({
+  fill,
+  status,
+}: {
+  fill: number;
+  status: ThreadTodoStatus;
+}) => (
+  <span
+    className={cn(
+      "relative flex-1 overflow-hidden transition-colors",
+      segmentTone[status]
+    )}
+  >
+    {status === "in_progress" && fill > 0 ? (
+      <span
+        className="bg-green absolute inset-y-0 left-0 w-full origin-left transition-transform duration-500 ease-out"
+        style={{ transform: `scaleX(${fill})` }}
+      />
+    ) : null}
+  </span>
+);
 
 const agentSuffix: Record<AgentState, string | undefined> = {
   working: undefined,
@@ -279,6 +312,7 @@ const OwnerStack = ({ owners }: { owners: StackOwner[] }) => {
 
 interface PlanRowProps {
   byId: Map<string, Participant>;
+  checklist: AgentTodoList | undefined;
   justDone: boolean;
   onOpenSession: OpenSession;
   roles: readonly AgentRole[];
@@ -287,6 +321,7 @@ interface PlanRowProps {
 
 const PlanRow = ({
   byId,
+  checklist,
   justDone,
   onOpenSession,
   roles,
@@ -301,7 +336,12 @@ const PlanRow = ({
       ? agentSuffix[worker.status]
       : undefined;
   return (
-    <li className="border-divider flex min-h-[38px] items-center gap-2.5 border-t px-3.5">
+    <li
+      className={cn(
+        "border-divider flex min-h-[38px] items-center gap-2.5 border-t px-3.5",
+        checklist && "py-1.5"
+      )}
+    >
       <span aria-hidden="true">
         <StatusIcon
           className={cn(
@@ -312,12 +352,17 @@ const PlanRow = ({
         />
       </span>
       <span className="sr-only">{statusWord[todo.status]}: </span>
-      <span
-        className={cn("flex-1 truncate text-sm", titleTone[todo.status])}
-        title={todo.title}
-      >
-        {todo.title}
-        {suffix ? <span className="text-fg-3 text-xs"> · {suffix}</span> : null}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={cn("truncate text-sm", titleTone[todo.status])}
+          title={todo.title}
+        >
+          {todo.title}
+          {suffix ? (
+            <span className="text-fg-3 text-xs"> · {suffix}</span>
+          ) : null}
+        </span>
+        {checklist ? <ChecklistLine list={checklist} /> : null}
       </span>
       <Assignee onOpenSession={onOpenSession} owner={owner} todo={todo} />
     </li>
@@ -325,6 +370,8 @@ const PlanRow = ({
 };
 
 interface ThreadPlanProps {
+  /** Each agent run's own list: shown under the step it works on. */
+  agentTodos?: readonly AgentTodoList[];
   /** Owns the polite count announcement; render it on only one copy. */
   announce?: boolean;
   byId: Map<string, Participant>;
@@ -341,7 +388,28 @@ interface ThreadPlanProps {
 export const hasOpenTodos = (todos: ThreadTodo[]): boolean =>
   todos.some(isOpenItem);
 
+const NO_LISTS: readonly AgentTodoList[] = [];
+
+/** What the agent on `step` is doing now, from its own list. */
+const agentLineOf = (
+  step: ThreadTodo | undefined,
+  lists: ReadonlyMap<string, AgentTodoList>
+): string | undefined => {
+  const list = step ? checklistFor(step, lists) : undefined;
+  return list ? currentLine(list.items) : undefined;
+};
+
+/** How far a step's agent is through its own list (0..1), for the strip. */
+const stepFill = (list: AgentTodoList | undefined): number => {
+  if (!list) {
+    return 0;
+  }
+  const { done, total } = checklistCounts(list.items);
+  return total > 0 ? done / total : 0;
+};
+
 export const ThreadPlan = ({
+  agentTodos = NO_LISTS,
   announce = false,
   byId,
   onOpenSession,
@@ -368,6 +436,7 @@ export const ThreadPlan = ({
     prevStatuses.current = new Map(todos.map((todo) => [todo.id, todo.status]));
   }, [todos]);
 
+  const lists = new Map(agentTodos.map((list) => [list.sessionId, list]));
   const counted = todos.filter((todo) => todo.status !== "cancelled");
   if (todos.length === 0) {
     return null;
@@ -377,6 +446,7 @@ export const ThreadPlan = ({
   const current =
     todos.find((todo) => todo.status === "in_progress") ??
     todos.find((todo) => todo.status === "pending");
+  const currentAgentLine = agentLineOf(current, lists);
   const owners = stackOwners(todos, byId, roles);
   const ownersText =
     owners.length > 0
@@ -421,6 +491,9 @@ export const ThreadPlan = ({
               ) : (
                 <span className="text-fg-2 min-w-0 flex-1 truncate text-sm">
                   {current?.title}
+                  {currentAgentLine ? (
+                    <span className="text-fg-3"> · {currentAgentLine}</span>
+                  ) : null}
                 </span>
               )}
               <OwnerStack owners={owners} />
@@ -432,12 +505,10 @@ export const ThreadPlan = ({
                     className="bg-surface-3 flex h-1.5 w-24 gap-0.5 overflow-hidden rounded-full max-sm:hidden"
                   >
                     {counted.map((todo) => (
-                      <span
-                        className={cn(
-                          "flex-1 transition-colors",
-                          segmentTone[todo.status]
-                        )}
+                      <StripSegment
+                        fill={stepFill(checklistFor(todo, lists))}
                         key={todo.id}
+                        status={todo.status}
                       />
                     ))}
                   </span>
@@ -476,6 +547,7 @@ export const ThreadPlan = ({
               {todos.map((todo) => (
                 <PlanRow
                   byId={byId}
+                  checklist={checklistFor(todo, lists)}
                   justDone={justDone.has(todo.id)}
                   key={todo.id}
                   onOpenSession={onOpenSession}
