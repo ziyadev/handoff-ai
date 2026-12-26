@@ -246,7 +246,6 @@ describe("slugs", () => {
       integrationIds: ["github"],
       permission: "read-only",
       approvals: [],
-      budgetPerSessionUsd: 2,
     });
     expect(role.slug).toBe("fixer-2");
   });
@@ -346,14 +345,14 @@ describe("revisions", () => {
     await run(agentRoles.update, {
       id: role?._id,
       expectedRevision: role?.revision,
-      patch: { budgetPerSessionUsd: 5 },
+      patch: { purpose: "Reviews every PR" },
     });
     expect(
       await errorCode(
         run(agentRoles.update, {
           id: role?._id,
           expectedRevision: role?.revision,
-          patch: { budgetPerSessionUsd: 6 },
+          patch: { purpose: "Stale" },
         })
       )
     ).toBe("conflict");
@@ -547,7 +546,6 @@ describe("access", () => {
       integrationIds: [],
       permission: "read-only",
       approvals: [],
-      budgetPerSessionUsd: 1,
     });
     expect(await errorCode(intoTheirTeam)).toBe("not_found");
     const copyTheirRole = run(orchestrators.create, {

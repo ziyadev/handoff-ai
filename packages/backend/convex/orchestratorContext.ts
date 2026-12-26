@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { EscalationRoute } from "./budgetModel";
-import { escalationPrompt, hasCap, isOverCap, onCallFor } from "./budgetModel";
+import { escalationPrompt, onCallFor } from "./budgetModel";
 import { runErrorSummary } from "./harnessModels";
 import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
@@ -50,7 +50,6 @@ import { ensureCiPoll, sessionChecksSummary } from "./threadCi";
 import {
   agentSessions,
   findAgent,
-  insertActivity,
   leadKey,
   postEvent,
   threadAgents,
@@ -82,8 +81,7 @@ import { listTodoRows } from "./threadTodos";
 
 // Reads (and two small writes) for the orchestrator runtime
 // (orchestratorAgent.ts): the per-turn context, tool gates (the thread's
-// permission mode, threadPermissions.ts, and approvals), repository lookup, and the "not configured" / "out of budget"
-// notes. Kept apart from threadOps.ts, which holds the tool effects.
+// permission mode, threadPermissions.ts, and approvals), repository lookup, and the "not configured" note. Kept apart from threadOps.ts, which holds the tool effects.
 
 const MAX_ROLES = 50;
 const MAX_SPECIALISTS = 20;
@@ -462,7 +460,6 @@ export interface TurnSetup {
   orchestratorPaused: boolean;
   /** The thread's workspace (Handoff tool actor). */
   organizationId: string;
-  overBudget: boolean;
   /** Effort the thread picked for this orchestrator (absent = model default). */
   reasoningEffort?: ReasoningEffort;
   /** Specialist turns: the key of the agent taking the turn. */
@@ -507,17 +504,6 @@ const suggestedRoleOf = async (ctx: QueryCtx, thread: Doc<"threads">) => {
   };
 };
 
-/** A specialist's spend: its own model cost plus the workers it delegated to. */
-const specialistSpend = (
-  agents: readonly Doc<"threadAgents">[],
-  self: Doc<"threadAgents">
-) =>
-  agents
-    .filter(
-      (agent) => agent.kind === "worker" && agent.delegatedByKey === self.key
-    )
-    .reduce((total, agent) => total + agent.costUsd, self.costUsd);
-
 /**
  * The model and effort a turn runs on: what the thread picked for this
  * orchestrator agent at hand off (threads.create pins `modelId`), else the
@@ -537,21 +523,12 @@ const turnModel = (
   };
 };
 
-/** A specialist's turn context: its budget (own cap, else the thread's) and brief. */
-const specialistContext = (
-  thread: Doc<"threads">,
-  self: Doc<"orchestrators">,
-  input: {
-    handoff: Awaited<ReturnType<typeof latestHandoff>>;
-    lead: string;
-    spentUsd: number;
-  }
-): SpecialistContext => ({
+/** A specialist's turn context: its lead and brief. */
+const specialistContext = (input: {
+  handoff: Awaited<ReturnType<typeof latestHandoff>>;
+  lead: string;
+}): SpecialistContext => ({
   leadKey: input.lead,
-  budgetCapUsd: hasCap(self.perThreadCapUsd)
-    ? self.perThreadCapUsd
-    : thread.budgetLimitUsd,
-  spentUsd: input.spentUsd,
   handoff: input.handoff
     ? {
         fromKey: input.handoff.fromId,
@@ -749,7 +726,6 @@ export const load = internalQuery({
     const handoff = selfAgent
       ? await latestHandoff(ctx, threadId, selfAgent.key)
       : null;
-    const spentUsd = selfAgent ? specialistSpend(agents, selfAgent) : 0;
     const permission = await threadPermissionOf(ctx, thread);
     const escalation = await escalationRoute(ctx, thread, self, members);
     const originalAsk = await originalAskOf(ctx, thread);
@@ -767,8 +743,6 @@ export const load = internalQuery({
         attention: thread.attention,
         sourceLabel: thread.source.label,
         repoFullName: thread.repoFullName,
-        budgetLimitUsd: thread.budgetLimitUsd,
-        costUsd: thread.costUsd,
         permission,
         alwaysAllowed: (await activeAutoApprove(ctx, thread)).map(
           autoApproveLabel
@@ -781,9 +755,7 @@ export const load = internalQuery({
         ...profileOf(self, chat),
         scope: self.scope,
       },
-      specialist: selfAgent
-        ? specialistContext(thread, self, { lead, spentUsd, handoff })
-        : undefined,
+      specialist: selfAgent ? specialistContext({ lead, handoff }) : undefined,
       suggestedRole: selfAgent ? undefined : await suggestedRoleOf(ctx, thread),
       roles: roles.map((role) => ({
         ...toContextRole(role),
@@ -842,9 +814,6 @@ export const load = internalQuery({
         bypass: approvalsOff(permission),
       }),
     };
-    const overBudget =
-      (selfAgent !== null && isOverCap(spentUsd, self.perThreadCapUsd)) ||
-      thread.costUsd >= thread.budgetLimitUsd;
     return {
       context,
       agentThreadId: selfAgent ? selfAgent.agentThreadId : thread.agentThreadId,
@@ -853,7 +822,6 @@ export const load = internalQuery({
       modelId,
       reasoningEffort,
       orchestratorPaused: isPausedTurn(self, selfAgent),
-      overBudget,
       specialistKey: selfAgent?.key,
       threadTitle: `${turnThreadName(thread)}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
     };
@@ -1232,43 +1200,6 @@ export const noteOnce = internalMutation({
       return null;
     }
     await postEvent(ctx, thread, { kind: "escalated", text });
-    return null;
-  },
-});
-
-/**
- * Out of budget: flags the thread `needs-you` and posts `text` from the lead
- * unless its latest message already is that text.
- */
-export const stopForBudget = internalMutation({
-  args: { threadId: v.id("threads"), text: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { threadId, text }) => {
-    const thread = await ctx.db.get("threads", threadId);
-    if (!thread) {
-      return null;
-    }
-    const author = await leadKey(ctx, thread);
-    const finished = thread.status === "done" || thread.status === "cancelled";
-    if (thread.attention !== "needs-you" && !finished) {
-      await ctx.db.patch("threads", threadId, { attention: "needs-you" });
-    }
-    const latest = await ctx.db
-      .query("threadActivities")
-      .withIndex("by_threadId_and_type_and_at", (q) =>
-        q.eq("threadId", threadId).eq("type", "message")
-      )
-      .order("desc")
-      .first();
-    if (latest?.type === "message" && latest.body === text) {
-      return null;
-    }
-    await insertActivity(ctx, thread, {
-      type: "message",
-      authorKey: author,
-      authorId: author,
-      body: text,
-    });
     return null;
   },
 });

@@ -311,7 +311,6 @@ export interface EventActivity extends ActivityBase {
 }
 
 export interface HandoffActivity extends ActivityBase {
-  budget: number;
   fromId: string;
   reason: string;
   scope: string[];
@@ -426,11 +425,8 @@ export interface ThreadLink {
 export interface ThreadDetail {
   /** The thread is blocked on a person; wins over `status` while open. */
   attention?: "none" | "needs-you";
-  /**
-   * Spend and cap in USD (`limit` 0 = no cap). `warnAtPercent` is the lead's
-   * warn-at, when its settings are loaded.
-   */
-  budget: { limit: number; used: number; warnAtPercent?: number };
+  /** Spend so far in USD, informational (there are no budgets). */
+  costUsd: number;
   /** Works in a folder or repository; false = research (thread-kind.ts). */
   hasFolder: boolean;
   /** Route param (lowercased key, "hnd-12"). */

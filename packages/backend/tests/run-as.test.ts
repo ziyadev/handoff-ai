@@ -639,26 +639,6 @@ describe("every run uses the workspace connection", () => {
     expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(1);
   });
 
-  test("a restart is refused at the orchestrator's monthly cap", async () => {
-    const { delegate } = await setup();
-    const { sessionId } = await delegate();
-    await start(sessionId);
-    await connectWorkspace();
-    const lead = rows("orchestrators").find((row) => row.isLead);
-    db.patch("orchestrators", String(lead?._id), { monthlyCapUsd: 1 });
-    await db.insert("orchestratorSpend", {
-      organizationId: ORG,
-      orchestratorId: lead?._id,
-      month: new Date().toISOString().slice(0, 7),
-      spentUsd: 5,
-      updatedAt: 1,
-    });
-    expect(await errorText(run(sessions.resume, { sessionId }))).toContain(
-      "monthly cap"
-    );
-    expect(sessionRow(sessionId).state).toBe("failed");
-  });
-
   test("usage is recorded under the workspace identity", async () => {
     await connectWorkspace();
     const { delegate } = await setup();

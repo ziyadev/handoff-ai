@@ -557,7 +557,6 @@ export const toActivity = (
       return {
         ...base,
         type: "handoff",
-        budget: row.budget,
         fromId: map(row.fromId),
         reason: row.reason,
         scope: row.scope,

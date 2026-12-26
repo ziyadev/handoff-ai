@@ -38,7 +38,6 @@ const LONG_TEXT_MAX = 8000;
 const SCOPE_ITEM_MAX = 64;
 const MODEL_ID_MAX = 128;
 const KEY_MAX = 64;
-const MAX_USD = 1_000_000;
 const SLUG_BASE_MAX = 40;
 
 // ---- Validators ---------------------------------------------------------------
@@ -78,6 +77,15 @@ export const escalateToValidator = v.union(
   v.literal("lead"),
   v.literal("on-call")
 );
+/** What a person can pick for the lead's recall policy. */
+export const recallPolicyInputValidator = v.union(
+  v.literal("stalled"),
+  v.literal("manual")
+);
+/**
+ * Stored recall policy. `over-budget` is deprecated (budgets are gone) and
+ * reads as `manual`; kept so old rows validate.
+ */
 export const recallPolicyValidator = v.union(
   v.literal("over-budget"),
   v.literal("stalled"),
@@ -112,6 +120,7 @@ export type RuleAction = Infer<typeof ruleActionValidator>;
 export type RolePermission = Infer<typeof rolePermissionValidator>;
 export type ApprovalGate = Infer<typeof approvalGateValidator>;
 export type RecallPolicy = Infer<typeof recallPolicyValidator>;
+export type RecallPolicyInput = Infer<typeof recallPolicyInputValidator>;
 
 /** Audit + concurrency fields on every team table. */
 const auditFields = {
@@ -143,9 +152,6 @@ export const orchestratorEditableFields = {
   autonomy: v.optional(autonomyValidator),
   modelId: v.string(),
   status: orchestratorStatusValidator,
-  perThreadCapUsd: v.number(),
-  monthlyCapUsd: v.number(),
-  warnAtPercent: v.number(),
   escalateTo: escalateToValidator,
   onCallUserId: v.optional(v.string()),
   escalations: v.array(escalationValidator),
@@ -171,6 +177,10 @@ export const orchestratorFields = {
   isLead: v.boolean(),
   position: v.number(),
   ...orchestratorEditableFields,
+  // Deprecated: budgets are gone. Kept so old rows validate; never read.
+  perThreadCapUsd: v.optional(v.number()),
+  monthlyCapUsd: v.optional(v.number()),
+  warnAtPercent: v.optional(v.number()),
 };
 
 export const agentRoleEditableFields = {
@@ -183,7 +193,6 @@ export const agentRoleEditableFields = {
   integrationIds: v.array(v.string()),
   permission: rolePermissionValidator,
   approvals: v.array(approvalGateValidator),
-  budgetPerSessionUsd: v.number(),
   /** Avatar (marks/stored.ts). Unset: the web picks one from the name. */
   mark: v.optional(agentMarkValidator),
   /** The avatar before marks (roleLook.ts). Kept readable, no longer edited. */
@@ -197,6 +206,8 @@ export const agentRoleFields = {
   ...auditFields,
   slug: v.string(),
   ...agentRoleEditableFields,
+  /** Deprecated: per-session budgets are gone. Kept so old rows validate. */
+  budgetPerSessionUsd: v.optional(v.number()),
 };
 
 export const ruleInputFields = {
@@ -237,14 +248,11 @@ export const orchestratorPatchValidator = v.object({
   defaultPermissionMode: v.optional(permissionModeValidator),
   modelId: v.optional(v.string()),
   status: v.optional(orchestratorStatusValidator),
-  perThreadCapUsd: v.optional(v.number()),
-  monthlyCapUsd: v.optional(v.number()),
-  warnAtPercent: v.optional(v.number()),
   escalateTo: v.optional(escalateToValidator),
   onCallUserId: nullable(v.string()),
   escalations: v.optional(v.array(escalationValidator)),
   acceptsHandoffs: v.optional(v.boolean()),
-  recallPolicy: nullable(recallPolicyValidator),
+  recallPolicy: nullable(recallPolicyInputValidator),
   /** `null` = back to the default (lead: read on every connection). */
   mcpGrants: nullable(v.array(mcpGrantValidator)),
   learnFromThreads: v.optional(v.boolean()),
@@ -269,7 +277,6 @@ export const agentRolePatchValidator = v.object({
   integrationIds: v.optional(v.array(v.string())),
   permission: v.optional(rolePermissionValidator),
   approvals: v.optional(v.array(approvalGateValidator)),
-  budgetPerSessionUsd: v.optional(v.number()),
   mark: v.optional(agentMarkValidator),
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
@@ -477,13 +484,6 @@ const checkText = (
   return trimmed;
 };
 
-const checkUsd = (label: string, value: number): number => {
-  if (!Number.isFinite(value) || value < 0 || value > MAX_USD) {
-    throw teamError("invalid", `${label} must be between 0 and ${MAX_USD}.`);
-  }
-  return value;
-};
-
 export const checkName = (value: string) =>
   checkText("Name", value, { max: NAME_MAX, required: true });
 export const checkShortText = (label: string, value: string) =>
@@ -492,7 +492,6 @@ export const checkLongText = (label: string, value: string) =>
   checkText(label, value, { max: LONG_TEXT_MAX });
 export const checkModelId = (value: string) =>
   checkText("Model", value, { max: MODEL_ID_MAX, required: true });
-export { checkUsd };
 
 /** An avatar as stored: a custom one passes every drawing rule again here. */
 export const checkMark = (mark: StoredMark): StoredMark => {
@@ -510,13 +509,6 @@ export const checkScope = (scope: readonly string[]): string[] => {
   return scope
     .map((item) => checkText("Scope item", item, { max: SCOPE_ITEM_MAX }))
     .filter((item) => item.length > 0);
-};
-
-export const checkWarnAtPercent = (value: number): number => {
-  if (!Number.isInteger(value) || value < 1 || value > 100) {
-    throw teamError("invalid", "Warn at must be a whole percent (1-100).");
-  }
-  return value;
 };
 
 export const checkEscalations = (

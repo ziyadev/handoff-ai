@@ -11,14 +11,11 @@ import type { ReactNode } from "react";
 import { Card, CardHeader, CardTitle } from "#/components/ui/card.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
-import { Progress } from "#/components/ui/progress.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { RELOAD_TO_RETRY } from "#/lib/desktop.ts";
 import type { Pulse } from "#/lib/home.ts";
 import { usePulse } from "#/lib/home.ts";
 
-const PERCENT = 100;
-const BUDGET_WARN = 0.8;
 const MINUTE_MS = 60_000;
 const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
@@ -89,31 +86,15 @@ const buildStats = (pulse: Pulse): PulseStat[] => {
   ];
 };
 
-const BudgetMeter = ({ used, limit }: { limit: number; used: number }) => {
-  const ratio = limit > 0 ? used / limit : 0;
-  const percent = Math.min(PERCENT, Math.round(ratio * PERCENT));
-  return (
-    <div className="border-divider flex flex-col gap-2 border-t px-3.5 py-3">
-      <div className="flex items-baseline gap-2 text-sm">
-        <span className="text-fg-2">This month</span>
-        <span className="ml-auto tabular-nums">
-          {usd(used)} <span className="text-fg-3">of {usd(limit)}</span>
-        </span>
-      </div>
-      <Progress
-        aria-label="Monthly budget used"
-        className={cn(
-          "animate-grow-x origin-left",
-          ratio >= BUDGET_WARN && "[&>*]:bg-amber"
-        )}
-        value={percent}
-      />
-      <span className="text-fg-3 text-xs tabular-nums">
-        {percent}% of the orchestrators' monthly caps
-      </span>
-    </div>
-  );
-};
+/** This month's spend, informational (there are no budgets). */
+const MonthSpend = ({ used }: { used: number }) => (
+  <div className="border-divider flex items-baseline gap-2 border-t px-3.5 py-3 text-sm">
+    <span className="text-fg-2">This month</span>
+    <span className="ml-auto tabular-nums">
+      {usd(used)} <span className="text-fg-3">spent</span>
+    </span>
+  </div>
+);
 
 /* 1px gaps over a border-coloured track draw the cell dividers in every
    layout: 2×2 in the side column, 4 across when the page is one column
@@ -214,8 +195,8 @@ const PulseBody = () => {
           <StatCell key={stat.label} stat={stat} />
         ))}
       </StatGrid>
-      {data.budgetUsd === null || data.monthSpendUsd === null ? null : (
-        <BudgetMeter limit={data.budgetUsd} used={data.monthSpendUsd} />
+      {data.monthSpendUsd === null ? null : (
+        <MonthSpend used={data.monthSpendUsd} />
       )}
     </>
   );

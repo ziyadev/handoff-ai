@@ -178,7 +178,6 @@ const insertThread = async () => {
     attention: "none",
     source: { kind: "manual", label: "Manual" },
     leadOrchestratorId: lead?._id,
-    budgetLimitUsd: 10,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     humanUserIds: [],
@@ -297,7 +296,6 @@ describe("roles", () => {
     const result = await call(user(ADMIN), "roles_update", {
       role: "investigator",
       model: "claude-opus-5-5",
-      budgetPerSessionUsd: 9,
     });
     expect(result).toMatchObject({
       ok: true,
@@ -305,14 +303,12 @@ describe("roles", () => {
     });
     expect(roleBySlug("investigator")).toMatchObject({
       modelId: "claude-opus-5-5",
-      budgetPerSessionUsd: 9,
       updatedBy: ADMIN,
     });
     const [audit] = rows("auditLog");
     expect(audit?.before).toMatchObject({ model: "claude-sonnet-5-5" });
     expect(audit?.after).toMatchObject({
       model: "claude-opus-5-5",
-      budgetPerSessionUsd: 9,
     });
   });
 
@@ -341,7 +337,6 @@ describe("roles", () => {
     // Someone edits the role in the meantime.
     await call(user(ADMIN), "roles_update", {
       role: "investigator",
-      budgetPerSessionUsd: 4,
     });
     const result = await call(
       user(ADMIN),
@@ -510,7 +505,6 @@ describe("orchestrators and rules", () => {
       {
         orchestrator: "lead",
         defaultPermissionMode: "bypassPermissions",
-        perThreadCapUsd: 1,
       },
       "preview"
     );

@@ -35,8 +35,8 @@ import {
 import type { ApprovalPolicy, ChangePreview, ToolScope } from "./types";
 
 // Orchestrators (the lead and specialists): charter, default permission
-// mode, model, budgets, escalations, MCP grants. Raising the default mode or
-// a budget, and any grant change, always needs a person (always-ask).
+// mode, model, escalations, MCP grants. Raising the default mode, and any
+// grant change, always needs a person (always-ask).
 
 const isMode = (value: unknown): value is PermissionMode =>
   typeof value === "string" &&
@@ -69,8 +69,6 @@ const orchestratorSummary = (doc: Doc<"orchestrators">, roleCount: number) => ({
   model: doc.modelId,
   charter: doc.charter.slice(0, CHARTER_PREVIEW),
   scope: doc.scope,
-  perThreadCapUsd: doc.perThreadCapUsd,
-  monthlyCapUsd: doc.monthlyCapUsd,
   acceptsHandoffs: doc.acceptsHandoffs,
   roleCount,
   revision: doc.revision,
@@ -81,7 +79,7 @@ export const orchestratorsList = readTool({
   area: "orchestrators",
   title: "List orchestrators",
   description:
-    "The lead and specialist orchestrators: status, default permission mode, model, budgets, whether they take hand-offs.",
+    "The lead and specialist orchestrators: status, default permission mode, model, whether they take hand-offs.",
   capability: "member",
   input: z.object({}),
   read: async (ctx, scope) => {
@@ -101,7 +99,7 @@ export const orchestratorsGet = readTool({
   area: "orchestrators",
   title: "Get an orchestrator",
   description:
-    "One orchestrator in full: charter, default permission mode, model, budgets (with its latest month's spend), escalations, MCP grants, its roles and routing rules.",
+    "One orchestrator in full: charter, default permission mode, model, its latest month's spend, escalations, MCP grants, its roles and routing rules.",
   capability: "member",
   input: z.object({ orchestrator: orchestratorRef }),
   read: async (ctx, scope, input) => {
@@ -124,11 +122,10 @@ export const orchestratorsGet = readTool({
     return {
       ...orchestratorSummary(doc, roles.length),
       charter: doc.charter,
-      // The newest month with spend (UTC `YYYY-MM`); the cap applies per month.
+      // The newest month with spend (UTC `YYYY-MM`), informational.
       monthSpend: spend
         ? { month: spend.month, spentUsd: spend.spentUsd }
         : null,
-      warnAtPercent: doc.warnAtPercent,
       escalateTo: doc.escalateTo,
       escalations: doc.escalations
         .filter((item) => item.enabled)
@@ -160,27 +157,11 @@ const updateInput = z.object({
       "Lead only: the permission mode every thread follows unless it overrides it."
     ),
   model: z.string().min(1).optional().describe("OpenRouter model id."),
-  perThreadCapUsd: z.number().min(0).optional(),
-  monthlyCapUsd: z
-    .number()
-    .min(0)
-    .optional()
-    .describe(
-      "Enforced: at the cap its new delegations and worker turns stop until next month. 0 = no cap."
-    ),
-  warnAtPercent: z
-    .number()
-    .min(1)
-    .max(100)
-    .optional()
-    .describe(
-      "Budget warning notice at this % of the thread / hand-off and monthly caps."
-    ),
   escalateTo: z
     .enum(["lead", "on-call"])
     .optional()
     .describe(
-      "Specialists: whose on-call gets its approvals and budget notices first."
+      "Specialists: whose on-call gets its approvals and escalations first."
     ),
   acceptsHandoffs: z.boolean().optional(),
 });
@@ -191,9 +172,6 @@ const PATCH_KEYS: Record<string, keyof OrchestratorPatch> = {
   scope: "scope",
   defaultPermissionMode: "defaultPermissionMode",
   model: "modelId",
-  perThreadCapUsd: "perThreadCapUsd",
-  monthlyCapUsd: "monthlyCapUsd",
-  warnAtPercent: "warnAtPercent",
   escalateTo: "escalateTo",
   acceptsHandoffs: "acceptsHandoffs",
 };
@@ -212,7 +190,7 @@ const orchestratorPatchFor = (input: z.output<typeof updateInput>) => {
 const clip = (value: unknown) =>
   typeof value === "string" ? value.slice(0, CHARTER_PREVIEW) : value;
 
-/** Raising the default mode or a budget needs a person even under Never ask mode. */
+/** Raising the default mode needs a person even under Never ask mode. */
 const escalates = (preview: ChangePreview): ApprovalPolicy => {
   const { before, after } = preview;
   const modeUp =
@@ -220,12 +198,7 @@ const escalates = (preview: ChangePreview): ApprovalPolicy => {
     (!isMode(before.defaultPermissionMode) ||
       permissionModeRank(after.defaultPermissionMode) >
         permissionModeRank(before.defaultPermissionMode));
-  const budgetUp = (["perThreadCapUsd", "monthlyCapUsd"] as const).some(
-    (key) =>
-      typeof after[key] === "number" &&
-      (after[key] as number) > (before[key] as number)
-  );
-  return modeUp || budgetUp ? "always-ask" : "approval";
+  return modeUp ? "always-ask" : "approval";
 };
 
 export const orchestratorsUpdate = writeTool({
@@ -233,7 +206,7 @@ export const orchestratorsUpdate = writeTool({
   area: "orchestrators",
   title: "Edit an orchestrator",
   description:
-    "Change an orchestrator's charter, scope, default permission mode, model, budgets, escalation or hand-off setting. Raising the default permission mode or a budget always needs a person.",
+    "Change an orchestrator's charter, scope, default permission mode, model, escalation or hand-off setting. Raising the default permission mode always needs a person.",
   capability: "agent:manage",
   backs: ["orchestrators:update"],
   approvalFor: escalates,

@@ -11,7 +11,6 @@ import {
 import { HarnessPill } from "#/components/entity-avatars.tsx";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { WorkingLine } from "#/components/teammates/working-line.tsx";
-import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import type { AgentRoleView } from "#/lib/team-types.ts";
@@ -36,11 +35,6 @@ const lastRunLabel = (lastRun: RoleLastRun | undefined): string =>
   lastRun
     ? `Idle · last run ${lastRun.ago} · ${lastRun.threadKey}`
     : "Idle · no runs yet";
-
-const budgetLabel = (role: AgentRoleView): string =>
-  role.budgetPerSessionUsd > 0
-    ? `Up to ${formatUsd(role.budgetPerSessionUsd)} / session`
-    : "No cap";
 
 /**
  * Desktop list row (DESIGN.md list rows): avatar, name and purpose, model,
@@ -142,7 +136,6 @@ export const RoleCard = ({
       ) : (
         <span className="truncate">{lastRunLabel(lastRun)}</span>
       )}
-      <span className="ml-auto tabular-nums">{budgetLabel(role)}</span>
     </div>
   </Link>
 );

@@ -26,7 +26,6 @@ import {
 } from "#/components/brand-icons/brand-icon.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
 import { ConfirmAction } from "#/components/settings/confirm-action.tsx";
-import { formatUsd } from "#/components/thread/thread-parts.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
   Select,
@@ -70,8 +69,6 @@ import {
   roleIntegrations,
 } from "#/lib/team-types.ts";
 
-const MAX_BUDGET_USD = 1_000_000;
-
 const toggleIn = <T,>(list: readonly T[], item: T, on: boolean): T[] =>
   on ? [...list, item] : list.filter((value) => value !== item);
 
@@ -87,7 +84,6 @@ const inputOf = (role: AgentRoleView): AgentRoleInput => ({
   modelId: role.modelId,
   integrationIds: role.integrationIds,
   permission: role.permission,
-  budgetPerSessionUsd: role.budgetPerSessionUsd,
   approvals: role.approvals,
   mark: role.mark,
   containerSize: role.containerSize ?? DEFAULT_CONTAINER_SIZE,
@@ -120,10 +116,6 @@ const draftProblem = (draft: AgentRoleInput): string | null => {
   }
   if (!draft.modelId) {
     return "Choose a model";
-  }
-  const budget = draft.budgetPerSessionUsd;
-  if (!Number.isFinite(budget) || budget < 0 || budget > MAX_BUDGET_USD) {
-    return "Set a budget per session of $0 or more";
   }
   return null;
 };
@@ -325,8 +317,6 @@ const RoleForm = ({
     (key: "name" | "purpose" | "instructions") =>
     (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       update({ [key]: event.target.value });
-  const setBudget = (event: ChangeEvent<HTMLInputElement>) =>
-    update({ budgetPerSessionUsd: event.target.valueAsNumber || 0 });
   const setContainerSize = useCallback(
     (containerSize: ContainerSize) => update({ containerSize }),
     [update]
@@ -344,9 +334,6 @@ const RoleForm = ({
       update({ orchestratorId: orchestratorId as OrchestratorId }),
     [update]
   );
-  const budget = Number.isFinite(draft.budgetPerSessionUsd)
-    ? draft.budgetPerSessionUsd
-    : 0;
 
   return (
     <>
@@ -462,42 +449,7 @@ const RoleForm = ({
       </SheetSection>
 
       <SheetSection title="Guardrails">
-        <FormField
-          hint={
-            budget > 0
-              ? `The session stops and reports back once it spends ${formatUsd(budget)}. 0 = no cap.`
-              : "No cap. The session runs until it finishes. 0 = no cap."
-          }
-          htmlFor={`${id}-budget`}
-          label="Max budget per session"
-        >
-          <div className="relative w-[140px]">
-            <span
-              aria-hidden="true"
-              className="text-fg-3 absolute top-1/2 left-2.5 -translate-y-1/2 text-sm"
-            >
-              $
-            </span>
-            <Input
-              className="pl-6 tabular-nums"
-              id={`${id}-budget`}
-              inputMode="decimal"
-              max={MAX_BUDGET_USD}
-              min={0}
-              onChange={setBudget}
-              placeholder="No cap"
-              step={0.5}
-              type="number"
-              value={
-                Number.isFinite(draft.budgetPerSessionUsd) &&
-                draft.budgetPerSessionUsd > 0
-                  ? draft.budgetPerSessionUsd
-                  : ""
-              }
-            />
-          </div>
-        </FormField>
-        <p className="mt-4 mb-2 text-sm font-medium">Requires approval for</p>
+        <p className="mb-2 text-sm font-medium">Requires approval for</p>
         <ul className="overflow-hidden rounded-xl border">
           {approvalGates.map((gate) => (
             <ToggleRow

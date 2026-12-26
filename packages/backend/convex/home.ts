@@ -20,8 +20,7 @@ import { threadReader } from "./threadAccess";
  * threads touched since `since` hold every PR card posted or merged in the
  * window. Approximations: a done thread edited later counts by its last
  * update, and spend is the lifetime cost of the threads active this week.
- * `month` (`YYYY-MM`, UTC, from the client) adds the monthly budget meter:
- * month-to-date spend against the sum of the orchestrators' monthly caps.
+ * `month` (`YYYY-MM`, UTC, from the client) adds the month-to-date spend.
  */
 export const pulse = query({
   args: { since: v.number(), month: v.optional(v.string()) },
@@ -102,7 +101,6 @@ export const pulse = query({
       prsMerged,
       avgTimeToFixMs: done.length > 0 ? fixTotal / done.length : null,
       spendUsd,
-      budgetUsd: month?.capUsd ?? null,
       monthSpendUsd: month?.spentUsd ?? null,
       capped:
         activeRows.length > PULSE_CAP ||

@@ -8,7 +8,6 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { errorMessage, memberPermissions } from "./handoffTools/actor";
-import { monthlyCapRefusal } from "./orchestratorBudget";
 import type { PermissionMap } from "./permissions";
 import { hasCapability } from "./permissions";
 import { rateLimiter } from "./ratelimits";
@@ -46,7 +45,6 @@ import {
   toCron,
 } from "./routineSchedule";
 import schema from "./schema";
-import { findLead } from "./teamModel";
 import { requirePermissionModeSetter } from "./threadAccess";
 import { requireRepository, workspaceMembers } from "./threadCore";
 import {
@@ -924,25 +922,6 @@ const settleRuns = async (
   return { failures: await countFailures(ctx, routine), open };
 };
 
-/** Why the lead (or the routine's orchestrator) can't take more work, or null. */
-const overBudget = async (ctx: MutationCtx, routine: Doc<"routines">) => {
-  const lead = await findLead(ctx, routine.organizationId);
-  const ids = new Set<Id<"orchestrators">>();
-  if (lead) {
-    ids.add(lead._id);
-  }
-  if (routine.orchestratorId) {
-    ids.add(routine.orchestratorId);
-  }
-  for (const id of ids) {
-    // biome-ignore lint/performance/noAwaitInLoops: at most two orchestrators.
-    if (await monthlyCapRefusal(ctx, id)) {
-      return true;
-    }
-  }
-  return false;
-};
-
 const recordEndedRun = async (
   ctx: MutationCtx,
   routine: Doc<"routines">,
@@ -1025,7 +1004,7 @@ const noticeRepeatedSkips = async (
  * `nextRunAt`; pauses when the owner can't run it any more; settles open
  * runs; errors out after FAILURE_LIMIT failures; schedules the next fire
  * before doing any work (from now: missed slots aren't backfilled); then
- * skips (overlap, budget) or starts the run.
+ * skips (overlap) or starts the run.
  */
 const fireRoutine = async (
   ctx: MutationCtx,
@@ -1083,14 +1062,6 @@ const fireRoutine = async (
       status: "skipped",
       reason: "too_many_open",
       threadId: newestOpen?.threadId,
-    });
-    return;
-  }
-  if (await overBudget(ctx, routine)) {
-    await recordEndedRun(ctx, routine, {
-      scheduledFor,
-      status: "skipped",
-      reason: "over_budget",
     });
     return;
   }

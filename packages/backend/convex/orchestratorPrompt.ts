@@ -142,11 +142,9 @@ export interface ContextAssignee {
 
 /** Set when a specialist orchestrator takes the turn. */
 export interface SpecialistContext {
-  budgetCapUsd: number;
   handoff?: { fromKey: string; reason: string; task: string };
   /** The lead's key (the report goes to it). */
   leadKey: string;
-  spentUsd: number;
 }
 
 /** One of the workspace's orchestrators or agent roles a chat can switch to. */
@@ -208,8 +206,6 @@ export interface TurnContext {
     /** What people always allow on this thread ("opening pull requests"). */
     alwaysAllowed?: string[];
     attention: "needs-you" | "none";
-    budgetLimitUsd: number;
-    costUsd: number;
     key: string;
     /** A Home chat (CHAT_INSTRUCTIONS); absent = a task. */
     kind?: "chat";
@@ -385,10 +381,8 @@ How you work:
 - When your part is done, call report(verdict, summary, findings): verdict clear (nothing to fix), action-needed (the lead should act on the findings) or blocked (you couldn't finish; say why). summary is one or two plain sentences (<= 200 characters) leading with the result. findings are the concrete items, each with a severity. report ends your turn and wakes the lead.
 - If you're waiting for a worker or an approval, call wait and name it with on (worker, approval, person, timer). When a wait-timeout event says it didn't come, don't wait on the same thing again: report blocked.
 - When people mention one of your workers, the message comes to you: pass it on with message_worker (with context), unless you can answer from the thread.
-- Follow the thread's permission mode (in the thread state, refreshed every turn) exactly; it can change between turns. Keep within your budget.
+- Follow the thread's permission mode (in the thread state, refreshed every turn) exactly; it can change between turns.
 - Every turn must call a tool. Never end with plain text: end with report or wait.`;
-
-const usd = (value: number) => `$${value.toFixed(2)}`;
 
 const ago = (now: number, at: number): string => {
   const delta = Math.max(0, now - at);
@@ -881,20 +875,16 @@ export const chatTaskLines = (context: TurnContext): string[] => {
 };
 
 /**
- * The per-turn thread state (thread, budget, brief, people, agents, timeline
+ * The per-turn thread state (thread, brief, people, agents, timeline
  * tail). Sent each turn as a message after the history, never stored.
  */
 export const buildTurnState = (context: TurnContext): string => {
   const { thread, lead, specialist } = context;
-  const left = Math.max(0, thread.budgetLimitUsd - thread.costUsd);
   const lines: string[] = [
     `${thread.kind === "chat" ? "Chat" : `Thread ${thread.key}`} "${thread.title}". Status ${THREAD_STATUS_LABELS[thread.status]}${thread.attention === "needs-you" ? ", waiting on a person" : ""}. Source: ${thread.sourceLabel}. Repository: ${thread.repoFullName ?? NO_REPOSITORY}.`,
     specialist
       ? `You are @${lead.key} (${lead.name}), a specialist orchestrator; @${specialist.leadKey} is the lead.`
       : `You are @${lead.key} (${lead.name}), the lead orchestrator.`,
-    specialist
-      ? `Your budget: ${usd(specialist.spentUsd)} of ${usd(specialist.budgetCapUsd)} spent, ${usd(Math.max(0, specialist.budgetCapUsd - specialist.spentUsd))} left (thread: ${usd(thread.costUsd)} of ${usd(thread.budgetLimitUsd)}).`
-      : `Budget: ${usd(thread.costUsd)} of ${usd(thread.budgetLimitUsd)} spent, ${usd(left)} left.`,
     `Permission mode: ${PERMISSION_MODE_LABELS[thread.permission.mode]} (${thread.permission.explicit ? "set on this thread" : "the lead's default"}). ${permissionModeRules(thread.permission)}`,
   ];
   lines.push(...alwaysAllowedLines(thread.alwaysAllowed));
@@ -1185,7 +1175,7 @@ const hasLocalRepositories = (context: TurnContext): boolean =>
  * no GitHub, and project folders are added with add_folder.
  */
 export const DESKTOP_GUIDANCE = `This is the Handoff desktop app: you, the workers and the repositories all live on the person's own computer. There is no GitHub here; never tell anyone to connect GitHub or push code there.
-- Repositories are folders on this computer, with or without git. When a task names or implies a folder ("my desktop", "the budget folder", "my shop app"), find it yourself: call find_folder with its name, then add_folder with the best match's path and delegate with that repository. Don't ask first. Ask only when find_folder returns several close matches (name 2-3 of them) or none. Never ask the person to type a path or to set up git: plain folders work as they are and workers change them directly.
+- Repositories are folders on this computer, with or without git. When a task names or implies a folder ("my desktop", "the invoices folder", "my shop app"), find it yourself: call find_folder with its name, then add_folder with the best match's path and delegate with that repository. Don't ask first. Ask only when find_folder returns several close matches (name 2-3 of them) or none. Never ask the person to type a path or to set up git: plain folders work as they are and workers change them directly.
 - Many tasks need no folder at all: research, questions, comparisons, planning, writing up an answer. Don't add or pick a folder for those, and never guess one (not Documents, Desktop or the home folder): delegate without a repository and the worker researches in a scratch space. Only when the work must change files in a project the person hasn't named, call add_folder with no path to open the folder dialog.
 - Workers run on this computer with the person's own Claude Code, Codex, GitHub Copilot or Google (Antigravity, Gemini CLI) sign-in, not in a cloud sandbox. Finished work is a branch in a git folder (a plain folder is changed in place), never a pull request. Never mention sandboxes, the cloud, deploy previews, inviting teammates or a website to open; Handoff here is one person's app.
 - Small talk, a greeting or a question you fully answered in chat is not work: reply, then call set_status done (no note) so it doesn't sit in anyone's to-do. Keep a thread open only when there is something to do.`;

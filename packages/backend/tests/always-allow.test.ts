@@ -251,7 +251,6 @@ beforeEach(async () => {
     attention: "none",
     source: { kind: "manual", label: "Manual" },
     leadOrchestratorId: leadId,
-    budgetLimitUsd: 10,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     humanUserIds: [],

@@ -118,7 +118,7 @@ export const PUBLIC_PAGES = {
     path: "/features",
     title: "Features",
     description:
-      "Plans, agents, a live board, signals, budgets, approvals and memory: everything Handoff does with the work you hand it.",
+      "Plans, agents, a live board, signals, cost, approvals and memory: everything Handoff does with the work you hand it.",
   },
   howItWorks: {
     path: "/how-it-works",

@@ -424,7 +424,7 @@ describe("specialist orchestrators", () => {
 });
 
 describe("specialist context", () => {
-  test("shows the brief, own budget and own roles", () => {
+  test("shows the brief and own roles", () => {
     const text = buildTurnContext({
       now: 1000,
       thread: {
@@ -433,8 +433,6 @@ describe("specialist context", () => {
         status: "review",
         attention: "none",
         sourceLabel: "Manual",
-        budgetLimitUsd: 10,
-        costUsd: 1,
         permission: { mode: "bypassPermissions", explicit: false },
       },
       lead: {
@@ -445,8 +443,6 @@ describe("specialist context", () => {
       },
       specialist: {
         leadKey: "handoff",
-        budgetCapUsd: 2,
-        spentUsd: 0.5,
         handoff: {
           fromKey: "handoff",
           task: "Read PR #19.",
@@ -485,7 +481,6 @@ describe("specialist context", () => {
       timeline: [],
     });
     expect(text).toContain("a specialist orchestrator; @handoff is the lead");
-    expect(text).toContain("Your budget: $0.50 of $2.00 spent, $1.50 left");
     expect(text).toContain("Your brief from @handoff");
     expect(text).toContain("Read PR #19.");
     expect(text).toContain("Your roles (you can delegate only to these)");
@@ -503,8 +498,6 @@ describe("specialist context", () => {
         status: "todo",
         attention: "none",
         sourceLabel: "Sentry error",
-        budgetLimitUsd: 10,
-        costUsd: 0,
         permission: { mode: "acceptEdits", explicit: false },
       },
       lead: {

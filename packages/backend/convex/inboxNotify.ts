@@ -52,7 +52,7 @@ import {
 // or a thread moved to Failed creates no row (the thread shows it, and the
 // orchestrator is woken to deal with it). A person is pulled in explicitly:
 // an approval, an @mention, an assignment, a run blocked on their harness
-// connection, a budget escalation, or an agent's request_human (`request`).
+// connection, an escalation, or an agent's request_human (`request`).
 // Done/Cancelled resolves the thread's open requests, approvals and legacy
 // reviews in the same transaction, so nothing stale survives a race.
 // Rows are deduped per (recipient, activity) and never go to the person who
@@ -66,7 +66,7 @@ import {
 // Escalation routing (budgetModel.onCallFor): approvals always reach the
 // thread's people at once; an on-call of the orchestrator behind the actor
 // who isn't one of them gets it after ON_CALL_GRACE_MS if still pending
-// (inboxEscalation.approvalFallback). Budget notices (notifyEscalation) and,
+// (inboxEscalation.approvalFallback). Escalation notices (notifyEscalation) and,
 // with "Repeated failures" on, a second failed session in a row reach the
 // on-call. A session blocked for want of a harness connection
 // (`needs_connection`) is not a failure here: it gets a `connection` row
@@ -868,7 +868,7 @@ export const notifyApprovalFallback = async (
 };
 
 /**
- * Budget notices (orchestratorBudget.ts): the on-call of `orchestrator`
+ * Escalation notices (e.g. a lead turn that failed): the on-call of `orchestrator`
  * first, then the thread's people (or every thread writer when it has none),
  * as a mention row pointing at the thread event.
  */

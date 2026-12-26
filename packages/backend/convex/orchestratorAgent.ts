@@ -360,9 +360,6 @@ export const turnFailureKind = (
   return causeOfThrown(error);
 };
 
-const budgetText = (limit: number) =>
-  `I've hit this thread's $${limit.toFixed(2)} budget, so I'm pausing here. Raise the budget or tell me how to continue.`;
-
 /**
  * The turn's model: OpenRouter, or in the desktop app the local LLM gateway
  * (llmGateway.ts), which speaks the same OpenAI-compatible protocol (incl.
@@ -672,28 +669,6 @@ const postActionNote = async (post: PostReply, scope: ToolScope) => {
       `orchestrator action note not posted: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-};
-
-/**
- * A specialist out of budget reports `blocked` (which wakes the lead)
- * instead of taking a turn.
- */
-const reportOverBudget = async (
-  ctx: ActionCtx,
-  threadId: Id<"threads">,
-  setup: TurnSetup
-) => {
-  const { specialist } = setup.context;
-  if (!(setup.specialistKey && specialist)) {
-    return;
-  }
-  await ctx.runMutation(internal.threadOps.postReport, {
-    threadId,
-    agentKey: setup.specialistKey,
-    verdict: "blocked",
-    summary: `Stopped at my $${specialist.budgetCapUsd.toFixed(2)} budget before finishing. Raise it or take it from here.`,
-    findings: [],
-  });
 };
 
 /**
@@ -1058,7 +1033,7 @@ const endStopped = async (
 
 /**
  * Runs one orchestrator turn on `events`: the lead's, or the specialist
- * agent `agentKey`'s (own agent thread, charter, roles, budget, and the
+ * agent `agentKey`'s (own agent thread, charter, roles, and the
  * `report` tool). Returns how it went (TurnResult); a failure anywhere is a
  * failed turn that says whether it acted, so the caller can retry it.
  */
@@ -1115,17 +1090,6 @@ const runTurn = async (
   if (!endpoint) {
     // A person has to configure it: escalated, the events stay queued.
     return failedResult("not_configured", null);
-  }
-  if (setup.overBudget) {
-    if (setup.specialistKey) {
-      await reportOverBudget(ctx, threadId, setup);
-      return DONE;
-    }
-    await ctx.runMutation(internal.orchestratorContext.stopForBudget, {
-      threadId,
-      text: budgetText(setup.context.thread.budgetLimitUsd),
-    });
-    return DONE;
   }
   // [parked turn] A lead turn on a thread parked in Backlog is a planning
   // conversation (orchestratorParked.ts): an allowlisted toolset built here,

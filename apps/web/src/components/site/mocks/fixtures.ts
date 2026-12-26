@@ -86,7 +86,6 @@ const worker = (
 };
 
 interface CardInput {
-  budget?: number;
   cost: number;
   key: string;
   lead?: LeadKey;
@@ -130,7 +129,6 @@ const card = (input: CardInput): BoardCard => {
     planDone,
     planTotal,
     costUsd: input.cost,
-    budgetLimitUsd: input.budget ?? 0,
     createdAt: FIXED_AT - number * 3_600_000,
     updatedAt: FIXED_AT,
     live: input.live === true,
@@ -213,7 +211,6 @@ export const BOARD_COLUMNS: MockColumn[] = [
         live: true,
         plan: [3, 5],
         cost: 1.84,
-        budget: 5,
         workers: ["fixer", "tester"],
       }),
       card({

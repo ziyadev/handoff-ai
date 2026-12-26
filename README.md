@@ -58,10 +58,9 @@ harness you pick, with their own history, success rate and cost.
 ![The Fixer role page: current threads, recent work and stats](docs/images/teammates.png)
 
 **Cost you can see.** Every thread shows what it spent, split by agent.
-Set a monthly budget and a per-thread cap: you get a warning at 80%, and
-the orchestrator stops at the cap.
+There are no budgets or caps: work never stops halfway because of cost.
 
-![Thread cost breakdown and a monthly budget](docs/images/cost.png)
+![Thread cost breakdown](docs/images/cost.png)
 
 **Signals.** Sentry errors, failed deploys and alerts come in, rules decide
 what happens, and a thread opens on its own when it should.

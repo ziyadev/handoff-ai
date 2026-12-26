@@ -22,12 +22,10 @@ export const pulseValidator = v.object({
   /** Lifetime cost of the active threads (orchestrator + workers). */
   spendUsd: v.number(),
   /**
-   * The workspace's monthly budget: the sum of its active orchestrators'
-   * monthly caps (orchestratorBudget.ts). Null when the client sent no
-   * `month` or there are no orchestrators; the meter is hidden then.
+   * Month-to-date spend of every orchestrator (orchestratorBudget.ts),
+   * informational. Null when the client sent no `month` or there are no
+   * orchestrators.
    */
-  budgetUsd: v.union(v.number(), v.null()),
-  /** Month-to-date spend of every orchestrator (null with `budgetUsd`). */
   monthSpendUsd: v.union(v.number(), v.null()),
   capped: v.boolean(),
 });
@@ -44,7 +42,6 @@ export const EMPTY_PULSE: Pulse = {
   prsMerged: 0,
   avgTimeToFixMs: null,
   spendUsd: 0,
-  budgetUsd: null,
   monthSpendUsd: null,
   capped: false,
 };

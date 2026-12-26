@@ -2,7 +2,6 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
-import { NO_CAP_USD } from "./budgetModel";
 import type { ContainerSize } from "./containerSizes";
 import {
   DEFAULT_ORCHESTRATOR_MODEL,
@@ -40,12 +39,6 @@ export const DEFAULT_ESCALATIONS: readonly Escalation[] = [
     enabled: true,
   },
   {
-    key: "e2",
-    title: "Budget warning",
-    description: "A thread has spent 80% of its budget and isn't resolved.",
-    enabled: true,
-  },
-  {
     key: "e3",
     title: "Repeated failures",
     description: "Two worker sessions in the same thread fail in a row.",
@@ -76,9 +69,6 @@ export const DEFAULT_ESCALATIONS: readonly Escalation[] = [
 /** Defaults for a specialist created from the UI (`orchestrators.create`). */
 export const SPECIALIST_DEFAULTS = {
   modelId: DEFAULT_ORCHESTRATOR_MODEL,
-  perThreadCapUsd: NO_CAP_USD,
-  monthlyCapUsd: NO_CAP_USD,
-  warnAtPercent: 80,
   escalateTo: "lead",
   status: "online",
   acceptsHandoffs: true,
@@ -97,18 +87,14 @@ interface SeedOrchestrator {
   icon: OrchestratorIcon;
   isLead: boolean;
   modelId: string;
-  monthlyCapUsd: number;
   name: string;
-  perThreadCapUsd: number;
   recallPolicy?: RecallPolicy;
   scope: string[];
   slug: string;
-  warnAtPercent: number;
 }
 
 interface SeedRole {
   approvals: ApprovalGate[];
-  budgetPerSessionUsd: number;
   /** Research/read-only: basic; coding: standard-1; builds/tests: larger. */
   containerSize: ContainerSize;
   harnessId: "claude-code" | "cursor" | "github-copilot";
@@ -131,12 +117,9 @@ const DEFAULT_ORCHESTRATORS: readonly SeedOrchestrator[] = [
     isLead: true,
     charter:
       "Triages every request, opens the thread, plans the work and delegates it. Reviews what comes back and owns the final merge. Always the one who talks to people.",
-    scope: ["Triage", "Planning", "Budget", "Final merge"],
+    scope: ["Triage", "Planning", "Final merge"],
     defaultPermissionMode: "acceptEdits",
     modelId: DEFAULT_ORCHESTRATOR_MODEL,
-    perThreadCapUsd: 10,
-    monthlyCapUsd: NO_CAP_USD,
-    warnAtPercent: 80,
     escalateTo: "on-call",
     escalations: defaultSpecialistEscalations(),
     acceptsHandoffs: false,
@@ -156,7 +139,6 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Reproduce the problem before proposing a cause. Pull the Sentry event, the release diff and the relevant traces. Report: what broke, when it started, the commit that caused it and how confident you are. Do not change code.",
     integrationIds: ["sentry", "posthog", "clickhouse", "github"],
     permission: "read-only",
-    budgetPerSessionUsd: NO_CAP_USD,
     containerSize: "basic",
     approvals: ["prod-queries"],
   },
@@ -171,7 +153,6 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Keep the diff small and inside the task. Add a failing test first, then make it pass. Run the full test suite before you commit, and say in your report which test you wrote first and the command you ran. Handoff pushes the branch and opens the draft PR.",
     integrationIds: ["sentry", "github"],
     permission: "open-prs",
-    budgetPerSessionUsd: NO_CAP_USD,
     containerSize: "standard-1",
     approvals: ["migrations", "pr-ready"],
   },
@@ -186,7 +167,6 @@ const DEFAULT_ROLES: readonly SeedRole[] = [
       "Review the diff against the original request (it is in your prompt). Flag behaviour changes, missing tests, risky migrations and changes outside the request, each finding with `path:line`. When a pull request exists, post the review with submit_review; you can't approve on GitHub. Do not change code.",
     integrationIds: ["github", "sentry"],
     permission: "read-only",
-    budgetPerSessionUsd: NO_CAP_USD,
     containerSize: "standard-2",
     approvals: [],
   },

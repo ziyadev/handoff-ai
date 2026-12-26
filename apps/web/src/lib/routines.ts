@@ -139,6 +139,7 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
     return `Skipped — ${MAX_OPEN_RUNS} runs still open`;
   }
   if (reason === "over_budget") {
+    // Old runs only: budgets are gone and nothing skips for cost any more.
     return "Skipped — monthly budget reached";
   }
   if (reason === "start_error") {

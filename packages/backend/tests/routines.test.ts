@@ -498,24 +498,24 @@ describe("fire", () => {
     expect(routineThreads()).toHaveLength(0);
   });
 
-  test("over the lead's monthly cap the run is skipped", async () => {
+  test("spend never skips a run (there are no budgets)", async () => {
     const id = await createRoutine();
     await run(routines.runNow, { routineId: id });
     await closeThread(routineThreads()[0]?._id, "done");
     const lead = rows("orchestrators").find((item) => item.isLead);
+    // A cap left over from before budgets were removed is ignored.
     await db.patch("orchestrators", String(lead?._id), { monthlyCapUsd: 10 });
     await db.insert("orchestratorSpend", {
       organizationId: ORG,
       orchestratorId: lead?._id,
       month: "2026-11",
-      spentUsd: 25,
+      spentUsd: 25_000,
     });
     await fireNext(id);
-    expect(runsOf(id).at(-1)).toMatchObject({
-      status: "skipped",
-      reason: "over_budget",
-    });
-    expect(routineThreads()).toHaveLength(1);
+    expect(runsOf(id).some((item) => item.reason === "over_budget")).toBe(
+      false
+    );
+    expect(routineThreads()).toHaveLength(2);
     expect(routine(id).status).toBe("active");
   });
 

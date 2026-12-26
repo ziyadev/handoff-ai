@@ -3,10 +3,10 @@ import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 import { FakeDb } from "./fake-db";
 
-// Orchestrator and role settings enforced at runtime (budgetModel.ts,
-// orchestratorBudget.ts, threadOps.afterCost, sessions.ts budget parts,
-// inboxNotify escalation routing): monthly cap + warn-at, on-call routing,
-// recall policies and the per-session budget. Same harness as
+// Spend and escalations at runtime (budgetModel.ts, orchestratorBudget.ts,
+// threadOps.afterCost, inboxNotify escalation routing): informational spend,
+// on-call routing and recall policies, and that no cost ever pauses, stops
+// or escalates work (there are no budgets). Same harness as
 // threads.test.ts: in-memory db, scheduled jobs queued and run by hand.
 
 const ORG = "org_1";
@@ -40,20 +40,15 @@ const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
 const sessions = await import("../convex/sessions");
 const home = await import("../convex/home");
-const orchestratorBudget = await import("../convex/orchestratorBudget");
+const orchestratorContext = await import("../convex/orchestratorContext");
 const inboxEscalation = await import("../convex/inboxEscalation");
 const threadSummaries = await import("../convex/threadSummaries");
 const teamActivity = await import("../convex/teamActivity");
-const {
-  escalationOn,
-  escalationPrompt,
-  monthKey,
-  nextMonthLabel,
-  onCallFor,
-  recallPolicyOf,
-  seededOrchestratorCapsPatch,
-  seededRoleBudgetPatch,
-} = await import("../convex/budgetModel");
+const { buildTurnState, buildInstructions } = await import(
+  "../convex/orchestratorPrompt"
+);
+const { escalationOn, escalationPrompt, monthKey, onCallFor, recallPolicyOf } =
+  await import("../convex/budgetModel");
 const orchestrators = await import("../convex/orchestrators");
 const { seedFullTeam } = await import("./fixtures/full-team");
 
@@ -125,8 +120,6 @@ const createThread = async () => {
     title: "Checkout fails",
     brief: "Saved cards fail at checkout.",
   });
-  // A roomy thread budget, so only the cap under test trips.
-  await db.patch("threads", threadId, { budgetLimitUsd: 1000 });
   return threadId;
 };
 
@@ -171,10 +164,10 @@ beforeEach(async () => {
   await seedFullTeam(ctx as never, ORG);
 });
 
-describe("budget rules", () => {
-  test("months are UTC and roll over at the year end", () => {
+describe("spend and escalation rules", () => {
+  test("months are UTC", () => {
     expect(monthKey(Date.UTC(2026, 10, 30, 23, 59))).toBe("2026-11");
-    expect(nextMonthLabel(Date.UTC(2026, 11, 5))).toBe("January 1");
+    expect(monthKey(Date.UTC(2026, 11, 31, 23, 59))).toBe("2026-12");
   });
 
   test("specialists that escalate to the lead use the lead's on-call, theirs as fallback", () => {
@@ -204,7 +197,9 @@ describe("budget rules", () => {
     const prompt = escalationPrompt(conditions) ?? "";
     expect(prompt).toContain("- Stuck: No answer.");
     expect(prompt).toContain("- Customers: PII.");
+    // "Budget warning" (e2) is retired: never judged, never in the prompt.
     expect(prompt).not.toContain("Budget");
+    expect(prompt.toLowerCase()).not.toContain("budget");
     expect(prompt).not.toContain("Risky");
     expect(prompt).toContain("request_approval, before acting");
     // Never ask mode: approvals are off, so it @mentions the target.
@@ -212,92 +207,92 @@ describe("budget rules", () => {
       escalationPrompt(conditions, { bypass: true, targetHandle: "sam" }) ?? "";
     expect(bypass).toContain("@mention @sam in your message as an FYI");
     expect(bypass).toContain("don't call request_approval");
-    expect(bypass).toContain("within the budget caps");
+    expect(bypass.toLowerCase()).not.toContain("budget");
     expect(bypass).toContain("- Stuck: No answer.");
     expect(escalationPrompt(conditions, { bypass: true }) ?? "").toContain(
       "@mention the people on the thread"
     );
-    expect(escalationOn(conditions, "e2")).toBe(true);
+    expect(escalationOn(conditions, "e1")).toBe(true);
     expect(escalationOn(conditions, "e3")).toBe(false);
     expect(recallPolicyOf({})).toBe("manual");
+    // The deprecated `over-budget` policy reads as manual.
+    expect(recallPolicyOf({ recallPolicy: "over-budget" })).toBe("manual");
+    expect(recallPolicyOf({ recallPolicy: "stalled" })).toBe("stalled");
   });
 });
 
-describe("monthly cap", () => {
-  test("warns once at warn-at, stops delegations at the cap, shows the spend", async () => {
+describe("no budgets", () => {
+  // Old local databases can still hold caps from before budgets were
+  // removed; none of them is read any more.
+  const legacyCaps = async (threadId: string) => {
+    await db.patch("threads", threadId, { budgetLimitUsd: 1 });
+    for (const row of rows("orchestrators")) {
+      // biome-ignore lint/performance/noAwaitInLoops: a few rows.
+      await db.patch("orchestrators", row._id, {
+        perThreadCapUsd: 1,
+        monthlyCapUsd: 1,
+      });
+    }
+  };
+
+  test("a thread with a huge cost keeps going: no pause, no escalation", async () => {
     const threadId = await createThread();
-    await db.patch("orchestrators", lead()._id, {
-      monthlyCapUsd: 10,
-      warnAtPercent: 50,
-    });
-    await recordCost(threadId, 4);
-    expect(events(threadId)).toHaveLength(0);
-    await recordCost(threadId, 2);
-    await recordCost(threadId, 1);
-    const warned = events(threadId).filter((row) =>
-      String(row.text).includes("50% of its $10.00 monthly cap")
-    );
-    expect(warned).toHaveLength(1);
-    // The seed puts the workspace creator on call.
-    expect(inboxFor(DANA).map((row) => row.kind)).toEqual(["mention"]);
+    await legacyCaps(threadId);
+    await recordCost(threadId, 25_000);
+    await recordCost(threadId, 75_000);
 
-    await recordCost(threadId, 5);
-    const capped = events(threadId).filter((row) => row.kind === "escalated");
-    expect(capped.map((row) => row.text)).toEqual([
-      expect.stringContaining("reached its $10.00 monthly cap"),
-    ]);
-    expect(inboxFor(DANA)).toHaveLength(2);
-    expect(
-      await errorText(
-        run(threadOps.delegate, {
-          threadId,
-          roleSlug: "fixer",
-          task: "Fix it",
-        })
-      )
-    ).toContain("monthly cap");
-
-    const month = monthKey(Date.now());
-    expect(rows("orchestratorSpend")).toMatchObject([
-      { orchestratorId: lead()._id, month, spentUsd: 12 },
-    ]);
-    const spend = await run<{ overCap: boolean; spentUsd: number }>(
-      orchestratorBudget.monthSpend,
-      { slug: "handoff", month }
-    );
-    expect(spend).toMatchObject({ spentUsd: 12, overCap: true });
-    const pulse = await run<{ budgetUsd: number; monthSpendUsd: number }>(
-      home.pulse,
-      { since: 0, month }
-    );
-    expect(pulse.monthSpendUsd).toBe(12);
-    const caps = rows("orchestrators").reduce(
-      (total, row) => total + Number(row.monthlyCapUsd),
-      0
-    );
-    expect(pulse.budgetUsd).toBe(caps);
-
-    // Raising the cap lifts the block; no second cap notice this month.
-    await db.patch("orchestrators", lead()._id, { monthlyCapUsd: 100 });
-    const lifted = await run<{ sessionId: string }>(threadOps.delegate, {
-      threadId,
-      roleSlug: "fixer",
-      task: "Fix",
-    });
-    expect(lifted.sessionId).toBeTruthy();
-  });
-
-  test("no warn-at notice when Budget warning is off", async () => {
-    const threadId = await createThread();
-    const { escalations } = lead() as { escalations: { key: string }[] };
-    await db.patch("orchestrators", lead()._id, {
-      monthlyCapUsd: 10,
-      warnAtPercent: 50,
-      escalations: escalations.filter((item) => item.key !== "e2"),
-    });
-    await recordCost(threadId, 6);
+    const thread = rows("threads").find((row) => row._id === threadId);
+    expect(thread?.costUsd).toBe(100_000);
+    expect(thread?.attention).toBe("none");
     expect(events(threadId)).toHaveLength(0);
     expect(rows("inboxItems")).toHaveLength(0);
+
+    // Spend is still recorded, as information.
+    const month = monthKey(Date.now());
+    expect(rows("orchestratorSpend")).toMatchObject([
+      { orchestratorId: lead()._id, month, spentUsd: 100_000 },
+    ]);
+    const pulse = await run<Record<string, unknown>>(home.pulse, {
+      since: 0,
+      month,
+    });
+    expect(pulse.monthSpendUsd).toBe(100_000);
+    expect(pulse).not.toHaveProperty("budgetUsd");
+
+    // Delegations and hand-offs still start.
+    const delegated = await run<{ sessionId: string }>(threadOps.delegate, {
+      threadId,
+      roleSlug: "fixer",
+      task: "Fix it",
+    });
+    expect(delegated.sessionId).toBeTruthy();
+    const { agentKey } = await handOffToSecurity(threadId);
+    await recordCost(threadId, 50_000, agentKey);
+    expect(
+      rows("threadAgents").find((row) => row.key === agentKey)?.status
+    ).not.toBe("paused");
+    expect(events(threadId).some((row) => row.kind === "escalated")).toBe(
+      false
+    );
+    expect(events(threadId).some((row) => row.kind === "recalled")).toBe(false);
+    expect(rows("inboxItems")).toHaveLength(0);
+  });
+
+  test("the orchestrator's turn never stops for cost or mentions a budget", async () => {
+    const threadId = await createThread();
+    await legacyCaps(threadId);
+    await recordCost(threadId, 10_000);
+    const setup = await run<
+      Record<string, unknown> & {
+        context: Parameters<typeof buildTurnState>[0];
+      }
+    >(orchestratorContext.load, { threadId, now: Date.now() });
+    expect(setup).not.toHaveProperty("overBudget");
+    const state = buildTurnState(setup.context);
+    const system = buildInstructions(setup.context);
+    expect(state.toLowerCase()).not.toContain("budget");
+    expect(system.toLowerCase()).not.toContain("budget");
+    expect(state).not.toContain("left");
   });
 
   test("worker cost counts toward the orchestrator that delegated it", async () => {
@@ -598,59 +593,8 @@ describe("repeated failures", () => {
 });
 
 describe("recall policy", () => {
-  const capSecurity = async () =>
-    await db.patch("orchestrators", orchestrator("security")._id, {
-      perThreadCapUsd: 3,
-    });
-
-  test("seeded specialists have no hand-off cap and the lead recalls manually", async () => {
-    const threadId = await createThread();
-    expect(orchestrator("security").perThreadCapUsd).toBe(0);
+  test("the seeded lead recalls manually", () => {
     expect(lead().recallPolicy).toBe("manual");
-    const { agentKey } = await handOffToSecurity(threadId);
-    await recordCost(threadId, 50, agentKey);
-    expect(
-      rows("threadAgents").find((row) => row.key === agentKey)?.status
-    ).not.toBe("paused");
-    expect(events(threadId)).toHaveLength(0);
-  });
-
-  test("over-budget recalls a specialist past its hand-off cap", async () => {
-    const threadId = await createThread();
-    await capSecurity();
-    await db.patch("orchestrators", lead()._id, {
-      recallPolicy: "over-budget",
-    });
-    const { agentKey } = await handOffToSecurity(threadId);
-    await recordCost(threadId, 3.5, agentKey);
-    const agent = rows("threadAgents").find((row) => row.key === agentKey);
-    expect(agent?.status).toBe("paused");
-    expect(
-      events(threadId).some(
-        (row) =>
-          row.kind === "recalled" &&
-          String(row.text).includes("over its $3.00 hand-off cap")
-      )
-    ).toBe(true);
-    expect(
-      wakes(threadId).some((row) => row.kind === "specialist-recalled")
-    ).toBe(true);
-  });
-
-  test("manual leaves the specialist running and tells the escalation target", async () => {
-    const threadId = await createThread();
-    await capSecurity();
-    const { agentKey } = await handOffToSecurity(threadId);
-    await recordCost(threadId, 3.5, agentKey);
-    expect(
-      rows("threadAgents").find((row) => row.key === agentKey)?.status
-    ).not.toBe("paused");
-    expect(events(threadId).some((row) => row.kind === "recalled")).toBe(false);
-    expect(
-      events(threadId).some((row) =>
-        String(row.text).includes("went over its $3.00 hand-off cap")
-      )
-    ).toBe(true);
   });
 
   test("stalled recalls a specialist with no report 30 minutes on", async () => {
@@ -710,13 +654,13 @@ describe("recall policy", () => {
   });
 });
 
-describe("per-session budget", () => {
+describe("worker sessions", () => {
   const withWorker = async (budgetPerSessionUsd: number) => {
     const threadId = await createThread();
     const roleId = await db.insert("agentRoles", {
       organizationId: ORG,
-      slug: "budgeted",
-      name: "Budgeted",
+      slug: "legacy",
+      name: "Legacy",
       budgetPerSessionUsd,
     });
     const sessionId = await db.insert("sessions", {
@@ -763,115 +707,21 @@ describe("per-session budget", () => {
       result: { text: "Done.", pushed: false, costUsd },
     });
 
-  test("a turn that reaches the budget pauses the session and tells the orchestrator", async () => {
+  test("a role with a legacy per-session budget never pauses", async () => {
     const { threadId, sessionId } = await withWorker(1);
     await finishTurn(sessionId, 0.4);
-    expect(rows("sessions")[0]?.state).toBe("waiting");
-    await finishTurn(sessionId, 0.7);
+    await finishTurn(sessionId, 5000);
     const session = rows("sessions").find((row) => row._id === sessionId);
-    expect(session).toMatchObject({
-      state: "suspended",
-      suspendReason: "manual",
-    });
-    expect(session?.suspendedBy).toBeUndefined();
-    expect(scheduled.map((job) => job.name)).toContain("threadRuns:suspendRun");
-    expect(
-      events(threadId).some(
-        (row) =>
-          row.kind === "escalated" &&
-          String(row.text).includes("$1.00 session budget")
-      )
-    ).toBe(true);
-    expect(wakes(threadId).some((row) => row.kind === "worker-budget")).toBe(
-      true
+    expect(session?.state).toBe("waiting");
+    expect(scheduled.map((job) => job.name)).not.toContain(
+      "threadRuns:suspendRun"
     );
-    expect(
-      await errorText(
-        run(threadOps.messageWorker, {
-          threadId,
-          agentKey: "fixer",
-          text: "Keep going",
-        })
-      )
-    ).toContain("per-session budget");
-  });
-
-  test("a turn that already reported pauses quietly", async () => {
-    const { threadId, sessionId } = await withWorker(1);
-    await db.insert("workerReports", {
-      organizationId: ORG,
-      threadId,
-      sessionId,
-      agentKey: "fixer",
-      status: "done",
-      summary: "Fixed the currency guard.",
-      facts: [],
-      findings: [],
-      at: 1,
-    });
-    await finishTurn(sessionId, 1.2);
-    expect(rows("sessions")[0]?.state).toBe("suspended");
-    const budgetEvents = events(threadId).filter((row) =>
-      String(row.text).includes("session budget")
+    expect(events(threadId).some((row) => row.kind === "escalated")).toBe(
+      false
     );
-    expect(budgetEvents.map((row) => row.kind)).toEqual(["status"]);
     expect(wakes(threadId).some((row) => row.kind === "worker-budget")).toBe(
       false
     );
-    expect(
-      rows("inboxItems").some((row) =>
-        String(row.title).includes("session budget")
-      )
-    ).toBe(false);
-  });
-
-  test("a role without a budget never pauses", async () => {
-    const { sessionId } = await withWorker(0);
-    await finishTurn(sessionId, 50);
-    expect(rows("sessions")[0]?.state).toBe("waiting");
-  });
-});
-
-describe("seeded caps migration", () => {
-  test("clears exact seeded values only", () => {
-    expect(
-      seededRoleBudgetPatch({ slug: "fixer", budgetPerSessionUsd: 6 })
-    ).toEqual({ budgetPerSessionUsd: 0 });
-    expect(
-      seededRoleBudgetPatch({ slug: "fixer", budgetPerSessionUsd: 7 })
-    ).toBeUndefined();
-    expect(
-      seededOrchestratorCapsPatch({
-        slug: "security",
-        isLead: false,
-        perThreadCapUsd: 3,
-        monthlyCapUsd: 500,
-      })
-    ).toEqual({ perThreadCapUsd: 0 });
-    expect(
-      seededOrchestratorCapsPatch({
-        slug: "handoff",
-        isLead: true,
-        perThreadCapUsd: 10,
-        monthlyCapUsd: 2000,
-        recallPolicy: "over-budget",
-      })
-    ).toEqual({ monthlyCapUsd: 0, recallPolicy: "manual" });
-    expect(
-      seededOrchestratorCapsPatch({
-        slug: "my-team",
-        isLead: false,
-        perThreadCapUsd: 3,
-        monthlyCapUsd: 200,
-      })
-    ).toEqual({ perThreadCapUsd: 0, monthlyCapUsd: 0 });
-    expect(
-      seededOrchestratorCapsPatch({
-        slug: "qa",
-        isLead: false,
-        perThreadCapUsd: 5,
-        monthlyCapUsd: 300,
-      })
-    ).toBeUndefined();
+    expect(rows("inboxItems")).toHaveLength(0);
   });
 });
