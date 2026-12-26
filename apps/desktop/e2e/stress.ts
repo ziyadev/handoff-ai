@@ -20,6 +20,14 @@
  *    the chats are intact, and the task ends (done, or failed with a reason).
  * 5. UI: NAV_ROUNDS quick moves between Home, Tasks, Settings and chats with
  *    no console errors and a JS heap that stays bounded; the fixed zoom (no shortcut changes it).
+ * 6. Heavy load: HEAVY_TASKS workers at once that stream fast (many tool
+ *    calls, MB-sized outputs and lines, stderr noise), each with a CPU-bound
+ *    child (a stand-in for Blender), every third one crashing mid-stream.
+ *    The host stays up and answers quickly, every worker ends (crashed ones
+ *    as failed), no CPU-bound child is left behind, and the pages watching
+ *    the work stay smooth. Peak memory and CPU per process, OCC retries,
+ *    callbacks, page long tasks and the host's response times go to
+ *    `summary.heavy`. `STRESS_ONLY=heavy` runs only this (and the boot).
  *
  * Timings (boot, first reply, task completion, find_folder, navigation) go to
  * `<E2E_OUT>/summary.json`, screenshots next to it.
@@ -56,6 +64,11 @@ import {
   WEB,
 } from "./lib/host.ts";
 import {
+  childWith,
+  processesWithArg,
+  sampleProcess,
+} from "./lib/proc-stats.ts";
+import {
   ackFor,
   FANOUT_ASK,
   FANOUT_TASKS,
@@ -64,6 +77,11 @@ import {
   findReply,
   GONE_ASK,
   goneReply,
+  HEAVY_ASK,
+  HEAVY_CRASH_EVERY,
+  HEAVY_TASKS,
+  HEAVY_WORKER_SECONDS,
+  heavyReply,
   RESTART_ASK,
   startStressLlm,
 } from "./stress-llm.ts";
@@ -92,6 +110,20 @@ const RESTART_OUTCOME_MS = 6 * 60_000;
 const HUGE_DIRS = 60;
 const HUGE_SUBDIRS = 20;
 const HUGE_FILES = 50;
+/** `STRESS_ONLY=heavy`: boot, onboarding and the heavy-load phase only. */
+const ONLY = process.env.STRESS_ONLY ?? "";
+/** stub-claude.mjs BUSY_LOOP_ARG: the CPU-bound child of a heavy worker. */
+const BUSY_LOOP_ARG = "--handoff-stress-busy-loop";
+/** Every heavy worker must end within this. */
+const HEAVY_TIMEOUT_MS = 6 * 60_000;
+/** After the workers ended: no CPU-bound child may outlive this. */
+const ORPHAN_GRACE_MS = 30_000;
+const SAMPLE_MS = 2000;
+const PING_MS = 500;
+/** The host (runtime + web server) must answer a static file within this. */
+const PING_LIMIT_MS = 2000;
+/** The page watching the heavy work: total long-task time per minute of load. */
+const LONG_TASK_BUDGET_MS_PER_MIN = 6000;
 
 const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-stress-"));
@@ -656,6 +688,368 @@ const runRestart = async (page: Page, browser: Browser): Promise<Page> => {
   return next;
 };
 
+// ---- 6. heavy load -------------------------------------------------------------
+interface HeavyStats {
+  busyPeak: number;
+  convexCpuPeak: number;
+  convexRssPeak: number;
+  hostCpuPeak: number;
+  hostRssPeak: number;
+  pingFailures: number;
+  pings: number[];
+}
+
+const percentile = (values: number[], at: number): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return (
+    sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * at))] ?? 0
+  );
+};
+
+/** Samples the host and Convex processes and pings the host until stopped. */
+const watchHost = (hostPid: number) => {
+  const stats: HeavyStats = {
+    busyPeak: 0,
+    convexCpuPeak: 0,
+    convexRssPeak: 0,
+    hostCpuPeak: 0,
+    hostRssPeak: 0,
+    pingFailures: 0,
+    pings: [],
+  };
+  const convexPid = childWith(hostPid, "convex-local-backend");
+  let last = {
+    at: Date.now(),
+    host: sampleProcess(hostPid)?.cpuSeconds ?? 0,
+    convex: convexPid ? (sampleProcess(convexPid)?.cpuSeconds ?? 0) : 0,
+  };
+  const sampler = setInterval(() => {
+    const now = Date.now();
+    const hostNow = sampleProcess(hostPid);
+    const convex = convexPid ? sampleProcess(convexPid) : undefined;
+    const seconds = (now - last.at) / 1000;
+    if (hostNow) {
+      stats.hostRssPeak = Math.max(stats.hostRssPeak, hostNow.rssMB);
+      stats.hostCpuPeak = Math.max(
+        stats.hostCpuPeak,
+        Math.round(((hostNow.cpuSeconds - last.host) / seconds) * 100)
+      );
+    }
+    if (convex) {
+      stats.convexRssPeak = Math.max(stats.convexRssPeak, convex.rssMB);
+      stats.convexCpuPeak = Math.max(
+        stats.convexCpuPeak,
+        Math.round(((convex.cpuSeconds - last.convex) / seconds) * 100)
+      );
+    }
+    stats.busyPeak = Math.max(
+      stats.busyPeak,
+      processesWithArg(BUSY_LOOP_ARG).length
+    );
+    last = {
+      at: now,
+      host: hostNow?.cpuSeconds ?? last.host,
+      convex: convex?.cpuSeconds ?? last.convex,
+    };
+  }, SAMPLE_MS);
+  let pinging = true;
+  const ping = async () => {
+    while (pinging) {
+      const started = Date.now();
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one ping at a time.
+        const response = await fetch(`${WEB}/favicon.svg`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        await response.arrayBuffer();
+        stats.pings.push(Date.now() - started);
+      } catch {
+        stats.pingFailures += 1;
+      }
+      await new Promise((done) => setTimeout(done, PING_MS));
+    }
+  };
+  const pinged = ping();
+  return {
+    stats,
+    stop: async () => {
+      clearInterval(sampler);
+      pinging = false;
+      await pinged;
+    },
+  };
+};
+
+/**
+ * Starts counting the page's long tasks (PerformanceObserver) and its
+ * "fades": a page dropping back to its loading skeleton (`aria-busy`) or
+ * the lost-connection bar showing while it is open.
+ */
+const watchLongTasks = (page: Page) =>
+  page.evaluate(() => {
+    const record = { count: 0, totalMs: 0, maxMs: 0, fades: 0 };
+    Object.assign(window, { __longTasks: record });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        record.count += 1;
+        record.totalMs += entry.duration;
+        record.maxMs = Math.max(record.maxMs, entry.duration);
+      }
+    }).observe({ type: "longtask", buffered: false });
+    const fading = (node: Node): boolean =>
+      node instanceof HTMLElement &&
+      (node.matches("[aria-busy='true']") ||
+        (node.getAttribute("role") === "status" &&
+          (node.textContent ?? "").includes("Reconnecting")));
+    new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (fading(node)) {
+            record.fades += 1;
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+const longTasksOf = (page: Page) =>
+  page
+    .evaluate(
+      () =>
+        (
+          window as unknown as {
+            __longTasks?: {
+              count: number;
+              fades: number;
+              maxMs: number;
+              totalMs: number;
+            };
+          }
+        ).__longTasks ?? { count: 0, fades: 0, maxMs: 0, totalMs: 0 }
+    )
+    .catch(() => ({ count: -1, fades: 0, maxMs: 0, totalMs: 0 }));
+
+const countMatches = (text: string, pattern: RegExp): number =>
+  text.match(pattern)?.length ?? 0;
+const OCC_LINE = /Optimistic concurrency control failed/gu;
+const CALLBACK_LINE = /"POST \/harness\/callback HTTP/gu;
+const PROMISE_AFTER_REJECT = /Promise handler added after reject/gu;
+const FUNCTION_TIMEOUT = /Function execution timed out/gu;
+const functionsLog = (): string => {
+  try {
+    return readFileSync(join(OUT, "functions.log"), "utf8");
+  } catch {
+    return "";
+  }
+};
+
+interface HeavySession {
+  _id: string;
+  state: string;
+  threadId: string;
+}
+
+/** The heavy tasks' worker sessions (their threads are "Heavy task N"). */
+const heavySessions = async (): Promise<HeavySession[]> => {
+  const adminKey = adminKeyOf(dataDir);
+  const threads = await tableRows(adminKey, "threads", 500);
+  const heavyThreads = new Set(
+    threads
+      .filter((row) => String(row.title ?? "").startsWith("Heavy task "))
+      .map((row) => String(row._id))
+  );
+  const sessions = await tableRows(adminKey, "sessions", 500);
+  return sessions
+    .filter((row) => heavyThreads.has(String(row.threadId)))
+    .map((row) => ({
+      _id: String(row._id),
+      state: String(row.state),
+      threadId: String(row.threadId),
+    }));
+};
+
+const UNSETTLED = new Set(["starting", "running"]);
+
+/** Polls until `count` heavy workers exist (or the step times out). */
+const waitForWorkers = async (page: Page): Promise<HeavySession[]> => {
+  let sessions: HeavySession[] = [];
+  const deadline = Date.now() + STEP_TIMEOUT_MS;
+  while (sessions.length < HEAVY_TASKS && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling the database.
+    sessions = await heavySessions().catch(() => []);
+    await page.waitForTimeout(1000);
+  }
+  return sessions;
+};
+
+/** Polls until every worker ended or the host died; the last states seen. */
+const waitForWorkersToEnd = async (
+  page: Page,
+  started: HeavySession[]
+): Promise<{ hostDied: boolean; sessions: HeavySession[] }> => {
+  let sessions = started;
+  const deadline = Date.now() + HEAVY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (host?.process.exitCode !== null) {
+      return { hostDied: true, sessions };
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: polling the database.
+    const seen = await heavySessions().catch(() => []);
+    sessions = seen.length > 0 ? seen : sessions;
+    const running = sessions.filter((each) => UNSETTLED.has(each.state));
+    if (sessions.length >= HEAVY_TASKS && running.length === 0) {
+      break;
+    }
+    await page.waitForTimeout(2000);
+  }
+  return { hostDied: false, sessions };
+};
+
+/** CPU-bound children still running after the grace period. */
+const leftoverChildren = async (page: Page): Promise<number[]> => {
+  const deadline = Date.now() + ORPHAN_GRACE_MS;
+  let leftovers = processesWithArg(BUSY_LOOP_ARG);
+  while (leftovers.length > 0 && Date.now() < deadline) {
+    // biome-ignore lint/performance/noAwaitInLoops: polling the processes.
+    await page.waitForTimeout(1000);
+    leftovers = processesWithArg(BUSY_LOOP_ARG);
+  }
+  return leftovers;
+};
+
+type LongTasks = Awaited<ReturnType<typeof longTasksOf>>;
+
+interface HeavyOutcome {
+  hostDied: boolean;
+  leftovers: number[];
+  loadMs: number;
+  log: string;
+  pages: Record<string, LongTasks>;
+  sessions: HeavySession[];
+  stats: HeavyStats;
+  transcriptHeap: number;
+}
+
+const reportHeavy = (outcome: HeavyOutcome) => {
+  const { stats, sessions, pages, loadMs, log, leftovers } = outcome;
+  const states: Record<string, number> = {};
+  for (const session of sessions) {
+    states[session.state] = (states[session.state] ?? 0) + 1;
+  }
+  const p95 = percentile(stats.pings, 0.95);
+  summary.heavy = {
+    workers: sessions.length,
+    states,
+    loadMs,
+    hostAlive: !outcome.hostDied,
+    hostRssPeakMB: stats.hostRssPeak,
+    hostCpuPeakPct: stats.hostCpuPeak,
+    convexRssPeakMB: stats.convexRssPeak,
+    convexCpuPeakPct: stats.convexCpuPeak,
+    busyChildrenPeak: stats.busyPeak,
+    busyChildrenLeft: leftovers.length,
+    pingMs: {
+      p50: percentile(stats.pings, 0.5),
+      p95,
+      max: percentile(stats.pings, 1),
+      failures: stats.pingFailures,
+    },
+    occRetries: countMatches(log, OCC_LINE),
+    callbacks: countMatches(log, CALLBACK_LINE),
+    promiseAfterReject: countMatches(log, PROMISE_AFTER_REJECT),
+    functionTimeouts: countMatches(functionsLog(), FUNCTION_TIMEOUT),
+    longTasks: pages,
+    transcriptHeapMB: Math.round(outcome.transcriptHeap / 1024 / 1024),
+  };
+  note(JSON.stringify(summary.heavy));
+  check(!outcome.hostDied, "heavy: the host stayed up");
+  const running = sessions.filter((each) => UNSETTLED.has(each.state));
+  check(
+    sessions.length === HEAVY_TASKS && running.length === 0,
+    `heavy: every worker ended (${JSON.stringify(states)})`
+  );
+  const failed = sessions.filter((each) => each.state === "failed").length;
+  const crashing = Math.floor(HEAVY_TASKS / HEAVY_CRASH_EVERY);
+  check(
+    failed >= crashing,
+    `heavy: the ${crashing} crashed workers show as failed (${failed} failed)`
+  );
+  check(
+    leftovers.length === 0,
+    `heavy: no CPU-bound child left behind (${leftovers.length} left)`
+  );
+  check(
+    stats.pingFailures === 0 && p95 < PING_LIMIT_MS,
+    `heavy: the host answered quickly (p95 ${p95} ms, ${stats.pingFailures} failed)`
+  );
+  const minutes = Math.max(1, loadMs / 60_000);
+  for (const [name, tasks] of Object.entries(pages)) {
+    check(
+      tasks.totalMs / minutes < LONG_TASK_BUDGET_MS_PER_MIN,
+      `heavy: the ${name} page stayed smooth (${Math.round(tasks.totalMs)} ms of long tasks in ${Math.round(loadMs / 1000)} s, longest ${Math.round(tasks.maxMs)} ms)`
+    );
+    check(
+      tasks.fades === 0,
+      `heavy: the ${name} page never fell back to loading (${tasks.fades} times)`
+    );
+  }
+};
+
+const runHeavy = async (context: BrowserContext, page: Page) => {
+  const hostPid = host?.process.pid;
+  if (!hostPid) {
+    check(false, "heavy: the host has a pid");
+    return;
+  }
+  const logStart = hostLog.join("").length;
+  const watcher = watchHost(hostPid);
+  const id = "heavy";
+  const started = Date.now();
+  await startChat(page, `${HEAVY_ASK} ${marker(id)} render everything`);
+  await watchLongTasks(page);
+  await waitForCount(page, heavyReply(id), 1, STEP_TIMEOUT_MS);
+  const workers = await waitForWorkers(page);
+  note(`heavy: ${workers.length} workers started`);
+  // A second page watches one worker's live transcript, a third the board.
+  const transcript = await context.newPage();
+  watchConsole(transcript, "heavy-transcript");
+  const board = await context.newPage();
+  watchConsole(board, "heavy-board");
+  if (workers[0]) {
+    await transcript.goto(`${WEB}/sessions/${workers[0]._id}`);
+    await watchLongTasks(transcript);
+  }
+  await board.goto(`${WEB}/threads`);
+  await watchLongTasks(board);
+  await shot(transcript, "60-heavy-transcript");
+  const { hostDied, sessions } = await waitForWorkersToEnd(page, workers);
+  const loadMs = Date.now() - started;
+  await shot(transcript, "61-heavy-transcript-end");
+  await shot(board, "62-heavy-board-end");
+  const pages = {
+    chat: await longTasksOf(page),
+    transcript: await longTasksOf(transcript),
+    board: await longTasksOf(board),
+  };
+  const leftovers = await leftoverChildren(page);
+  await watcher.stop();
+  reportHeavy({
+    hostDied,
+    leftovers,
+    loadMs,
+    log: hostLog.join("").slice(logStart),
+    pages,
+    sessions,
+    stats: watcher.stats,
+    transcriptHeap: await heapUsed(transcript).catch(() => 0),
+  });
+  await transcript.close();
+  await board.close();
+  if (!hostDied) {
+    await page.goto(`${WEB}/dashboard`);
+  }
+};
+
 // ---- 5. UI ------------------------------------------------------------------------
 const heapUsed = async (page: Page): Promise<number> => {
   const cdp = await page.context().newCDPSession(page);
@@ -850,19 +1244,8 @@ const finishOnboarding = async (page: Page) => {
   });
 };
 
-// ---- run --------------------------------------------------------------------------
-let exitCode = 1;
-const chrome = await chromium.launch();
-try {
-  const openUrl = await bootHost("first");
-  const context = await chrome.newContext({
-    viewport: { width: 1400, height: 900 },
-  });
-  const main = await context.newPage();
-  watchConsole(main, "main");
-  await main.goto(openUrl);
-  await finishOnboarding(main);
-
+/** Every phase, in order (the default). */
+const runAll = async (context: BrowserContext, main: Page, openUrl: string) => {
   step(`${CHAT_COUNT} chats at once, two messages each`);
   const chatsStarted = Date.now();
   const runs = await Promise.all(
@@ -895,11 +1278,39 @@ try {
   step(`UI: ${NAV_ROUNDS} quick moves`);
   await runNavigation(afterRestart);
 
+  step(
+    `heavy load: ${HEAVY_TASKS} workers for ${HEAVY_WORKER_SECONDS}s, every ${HEAVY_CRASH_EVERY}rd crashing`
+  );
+  await runHeavy(afterRestart.context(), afterRestart);
+
   step("zoom shortcuts");
   await runZoom(
     chrome,
     `${WEB}/api/desktop/sign-in?key=${new URL(openUrl).searchParams.get("key") ?? ""}`
   );
+};
+
+// ---- run --------------------------------------------------------------------------
+let exitCode = 1;
+const chrome = await chromium.launch();
+try {
+  const openUrl = await bootHost("first");
+  const context = await chrome.newContext({
+    viewport: { width: 1400, height: 900 },
+  });
+  const main = await context.newPage();
+  watchConsole(main, "main");
+  await main.goto(openUrl);
+  await finishOnboarding(main);
+
+  if (ONLY === "heavy") {
+    step(
+      `heavy load: ${HEAVY_TASKS} workers for ${HEAVY_WORKER_SECONDS}s, every ${HEAVY_CRASH_EVERY}rd crashing`
+    );
+    await runHeavy(context, main);
+  } else {
+    await runAll(context, main, openUrl);
+  }
 
   summary.consoleErrors = consoleErrors.slice(0, 50);
   exitCode = failures.length === 0 ? 0 : 1;

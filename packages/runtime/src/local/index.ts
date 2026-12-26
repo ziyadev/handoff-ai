@@ -14,6 +14,7 @@ import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
 import { readStoredApiKey } from "./llm-credentials.ts";
 import { installPolyfills } from "./platform/polyfills.ts";
+import { sweepTrash } from "./platform/process-tree.ts";
 import { registerCloudflareShim } from "./plugin.ts";
 import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
@@ -114,6 +115,8 @@ export const startRuntime = async (
   const worker = classes.default;
 
   const sandboxesDir = join(dataDir, "sandboxes");
+  // Sandboxes a previous run couldn't finish removing (files were locked).
+  sweepTrash(sandboxesDir);
   // Files agents present in their replies (GET /files, files.ts).
   const files = createFileAllowlist({ dataDir, sandboxesDir });
   const container = {

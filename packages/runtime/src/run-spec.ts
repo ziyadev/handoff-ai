@@ -858,6 +858,28 @@ export const scrub = (text: string, secrets: readonly string[]): string => {
   return redact(clean);
 };
 
+/**
+ * Room kept around a clamp before scrubbing: longer than any secret or
+ * token shape, so one cut in half by the first clamp is cut off by the
+ * second one, never shown in part.
+ */
+const SCRUB_MARGIN = 16 * 1024;
+
+/**
+ * Scrubs, then keeps the start of `text`. A huge text is cut first, so a
+ * multi-MB output is never scanned whole (the runtime shares its process
+ * with the app).
+ */
+const scrubHead = (text: string, secrets: readonly string[], max: number) =>
+  clampHead(scrub(text.slice(0, max + SCRUB_MARGIN), secrets), max);
+
+/** Scrubs, then keeps the end of `text` (see `scrubHead`). */
+const scrubTail = (text: string, secrets: readonly string[], max: number) =>
+  clampTail(
+    scrub(text.slice(Math.max(0, text.length - max - SCRUB_MARGIN)), secrets),
+    max
+  );
+
 /** Redacts and clamps one item to its per-type limit. */
 export const cleanItem = (
   item: SessionItem,
@@ -867,18 +889,18 @@ export const cleanItem = (
     case "tool-call":
       return {
         ...item,
-        tool: clampHead(scrub(item.tool, secrets), 100),
-        command: clampHead(scrub(item.command, secrets), MAX_COMMAND),
+        tool: scrubHead(item.tool, secrets, 100),
+        command: scrubHead(item.command, secrets, MAX_COMMAND),
       };
     case "tool-result":
       return {
         ...item,
-        output: clampTail(scrub(item.output, secrets), MAX_TOOL_OUTPUT),
+        output: scrubTail(item.output, secrets, MAX_TOOL_OUTPUT),
       };
     default:
       return {
         ...item,
-        text: clampHead(scrub(item.text, secrets), MAX_MESSAGE_TEXT),
+        text: scrubHead(item.text, secrets, MAX_MESSAGE_TEXT),
       };
   }
 };

@@ -20,6 +20,16 @@ import {
 import { log, logLines } from "./log.ts";
 import { isPortFree, sleep, waitUntil } from "./net.ts";
 
+/**
+ * The backend logs every HTTP request and outgoing fetch at INFO (three
+ * lines per agent callback): left out of host.log, warnings and errors
+ * stay. `HANDOFF_LOG_VERBOSE=1` keeps them (the stress test counts them).
+ */
+const ROUTINE_LINE =
+  process.env.HANDOFF_LOG_VERBOSE === "1"
+    ? undefined
+    : / INFO (?:[\w:]+: )?(?:convex-cloud-http|common::http|isolate::environment::action::fetch):/u;
+
 const execFileAsync = promisify(execFile);
 
 /** First start migrates/creates the SQLite db; give a large one time. */
@@ -201,8 +211,12 @@ export const startConvexBackend = async (opts: {
   });
   let stopping = false;
   let exitReason: string | undefined;
-  child.stdout?.on("data", (chunk: Buffer) => logLines("convex", chunk));
-  child.stderr?.on("data", (chunk: Buffer) => logLines("convex", chunk));
+  child.stdout?.on("data", (chunk: Buffer) =>
+    logLines("convex", chunk, ROUTINE_LINE)
+  );
+  child.stderr?.on("data", (chunk: Buffer) =>
+    logLines("convex", chunk, ROUTINE_LINE)
+  );
   child.on("error", (error) => {
     exitReason = error.message;
   });

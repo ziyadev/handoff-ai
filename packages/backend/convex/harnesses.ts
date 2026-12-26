@@ -1329,6 +1329,16 @@ export const recordDisconnect = internalMutation({
 });
 
 /** Stores a `/connection/status` or test result on the workspace row. */
+/** A check that changes nothing rewrites the row at most this often. */
+const CHECK_TOUCH_MS = 30_000;
+
+/** Whether `row` already holds every field of `fields` (undefined = absent). */
+const sameFields = (
+  row: Record<string, unknown>,
+  fields: Record<string, unknown>
+): boolean =>
+  Object.entries(fields).every(([name, value]) => row[name] === value);
+
 export const recordCheck = internalMutation({
   args: {
     organizationId: v.string(),
@@ -1356,6 +1366,20 @@ export const recordCheck = internalMutation({
       key.harnessId === "claude-code" && connected && kind
         ? { credentialKind: kind, needsReconnect: needsReconnect || undefined }
         : {};
+    const unchanged =
+      write.kind !== "none" &&
+      existing !== null &&
+      lastCheckedAt - existing.lastCheckedAt < CHECK_TOUCH_MS &&
+      sameFields(existing, {
+        ...write.fields,
+        ...claude,
+        ...(write.kind === "upsert" && source ? { source } : {}),
+      });
+    if (unchanged) {
+      // Many runs starting at once each check the login: the row (read by
+      // every run start) is rewritten only when the answer changed.
+      return null;
+    }
     if (write.kind === "upsert") {
       await upsertWorkspaceConnection(ctx, key, {
         ...write.fields,
