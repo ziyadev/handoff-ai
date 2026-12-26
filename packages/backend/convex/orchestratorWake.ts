@@ -121,6 +121,24 @@ export const RETRY_DELAYS_MS: readonly number[] = [
   20_000, 60_000, 180_000, 600_000, 1_800_000,
 ];
 export const MAX_TURN_RETRIES = RETRY_DELAYS_MS.length;
+/**
+ * Backoff for a turn the backend itself failed (`backend`: a Convex call
+ * timed out or errored). That is this computer being busy for a moment
+ * (agents' heavy work starving the backend of CPU), not a provider to spare:
+ * retried sooner, so a lead doesn't sit unstarted for many minutes. Same
+ * number of attempts as RETRY_DELAYS_MS.
+ */
+export const BACKEND_RETRY_DELAYS_MS: readonly number[] = [
+  5000, 15_000, 45_000, 120_000, 300_000,
+];
+const BACKEND_FAILURE_KIND = "backend";
+
+/** The wait before retry `attempt` (1-based) of a turn that failed as `kind`. */
+export const retryDelayMs = (kind: string, attempt: number): number => {
+  const delays =
+    kind === BACKEND_FAILURE_KIND ? BACKEND_RETRY_DELAYS_MS : RETRY_DELAYS_MS;
+  return delays[attempt - 1] ?? delays.at(-1) ?? MINUTE_MS;
+};
 /** Event kind telling the next turn its previous one was cut off. */
 export const TURN_INTERRUPTED_KIND = "turn-interrupted";
 /** Event kind of a wait that ran out (`waitTimeout`). */
@@ -1044,8 +1062,7 @@ const failTurn = async (
   const scheduledAt = inBackoff(owner.state, input.now)
     ? owner.state.retryAt
     : undefined;
-  const delay =
-    RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS.at(-1) ?? MINUTE_MS;
+  const delay = retryDelayMs(input.kind, attempt);
   const retryAt = scheduledAt ?? input.now + delay;
   await writeState(ctx, owner, {
     ...state,

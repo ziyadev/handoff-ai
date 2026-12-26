@@ -22,6 +22,7 @@ import {
   threadSourceValidator,
   threadStatusValidator,
 } from "./threadModel";
+import { cardPlanCounts } from "./threadTodos";
 
 // The board view of /threads (docs/plans/multica-learnings.md, 1.1): one
 // query per status column, so a change in one column doesn't re-run the
@@ -365,8 +366,7 @@ export const column = query({
               }
             : null,
           agents: cardAgents,
-          planDone: thread.planDone ?? 0,
-          planTotal: thread.planTotal ?? 0,
+          ...(await cardPlanCounts(ctx, thread)),
           costUsd: thread.costUsd,
           budgetLimitUsd: thread.budgetLimitUsd,
           createdAt: thread.createdAt,

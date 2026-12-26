@@ -218,6 +218,18 @@ const newThread = async () => {
 };
 
 describe("a failed turn keeps its events and retries", () => {
+  test("a backend failure (this computer busy) retries in 5 s, then backs off", async () => {
+    const threadId = await newThread();
+    expect(await finishWith(threadId, failed("backend"))).toBe("retry");
+    expect(await pendingKinds(threadId)).toEqual(["thread-created"]);
+    expect(stateOf(threadId)).toMatchObject({
+      retryAttempt: 1,
+      retryKind: "backend",
+      retryAt: T0 + 5000,
+    });
+    expect(retries()[0]?.at).toBe(T0 + 5000);
+  });
+
   test("a provider 503 leaves the events unconsumed and retries in 20 s", async () => {
     const threadId = await newThread();
     const error = Object.assign(new Error("Service Unavailable"), {

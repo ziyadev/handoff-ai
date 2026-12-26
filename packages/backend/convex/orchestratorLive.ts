@@ -505,8 +505,12 @@ export const createTurnClock = (options: {
 
 // ---- Draft reply (streaming) -----------------------------------------------------------
 
-/** Draft writes per agent are at least this far apart (latest value wins). */
-export const DRAFT_THROTTLE_MS = 140;
+/**
+ * Draft writes per agent are at least this far apart (latest value wins):
+ * about three a second reads as live typing and keeps a streaming reply from
+ * queueing mutations on a busy backend.
+ */
+export const DRAFT_THROTTLE_MS = 300;
 /** A draft longer than this is cut (the post itself allows far less). */
 export const DRAFT_MAX = 1000;
 

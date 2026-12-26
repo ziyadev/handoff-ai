@@ -133,7 +133,7 @@ import {
   scheduledStartError,
   scheduleThreadStart,
 } from "./threadSchedule";
-import { settleTodosOnClose } from "./threadTodos";
+import { cardPlanCounts, settleTodosOnClose } from "./threadTodos";
 import { resolveActive } from "./workspaces";
 
 // Threads of the active workspace (docs/threads-runtime-design.md). Reads:
@@ -270,8 +270,7 @@ export const list = query({
         costUsd: thread.costUsd,
         budgetLimitUsd: thread.budgetLimitUsd,
         priority: thread.priority ?? ("none" as const),
-        planDone: thread.planDone ?? 0,
-        planTotal: thread.planTotal ?? 0,
+        ...(await cardPlanCounts(ctx, thread)),
         lastUpdate: thread.lastUpdate,
         createdBy: thread.createdBy,
         assigneeUserId: thread.assigneeUserId,

@@ -238,9 +238,13 @@ describe("priority", () => {
   });
 });
 
-describe("plan counts on the thread", () => {
-  test("write and closing keep planDone / planTotal in step", async () => {
+const planRow = (id: string) =>
+  rows("threadPlans").find((row) => row.threadId === id) as Row;
+
+describe("plan counts on the plan row", () => {
+  test("write and closing keep planDone / planTotal in step, off the thread doc", async () => {
     const { threadId } = await create();
+    const before = threadRow(threadId);
     await run(threadTodos.write, {
       threadId,
       items: [
@@ -249,10 +253,16 @@ describe("plan counts on the thread", () => {
         { title: "Ship it" },
       ],
     });
-    expect(threadRow(threadId)).toMatchObject({ planDone: 1, planTotal: 3 });
+    expect(planRow(threadId)).toMatchObject({ planDone: 1, planTotal: 3 });
+    // The plan never writes the thread doc (no conflict with its other writes).
+    expect(threadRow(threadId).planDone).toBeUndefined();
+    expect(threadRow(threadId).todoSeq).toBeUndefined();
+    expect(threadRow(threadId).updatedAt).toBe(before.updatedAt);
+    const [listed] = await run<Row[]>(threads.list, {});
+    expect(listed).toMatchObject({ planDone: 1, planTotal: 3 });
     await run(threads.setStatus, { threadId, status: "cancelled" });
     // Open items are cancelled: they leave the total.
-    expect(threadRow(threadId)).toMatchObject({ planDone: 1, planTotal: 1 });
+    expect(planRow(threadId)).toMatchObject({ planDone: 1, planTotal: 1 });
   });
 });
 

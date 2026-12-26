@@ -25,6 +25,22 @@ import { isPortFree, sleep, waitUntil } from "./net.ts";
  * lines per agent callback): left out of host.log, warnings and errors
  * stay. `HANDOFF_LOG_VERBOSE=1` keeps them (the stress test counts them).
  */
+/**
+ * How long a query or mutation may run before the backend fails it. Convex
+ * allows 1 s, which is plenty on an idle machine; on this computer agents'
+ * heavy work (renders, Blender, builds) can starve the backend of CPU, so a
+ * 50 ms mutation that waited for a core failed as "timed out" (a worker's
+ * final report, a lead's first turn). Wall time stretches under load, the
+ * work doesn't: a few seconds of headroom keeps them from failing.
+ */
+const UDF_TIMEOUT_SECONDS = "5";
+
+const backendEnv = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  DATABASE_UDF_USER_TIMEOUT_SECONDS:
+    process.env.DATABASE_UDF_USER_TIMEOUT_SECONDS ?? UDF_TIMEOUT_SECONDS,
+});
+
 const ROUTINE_LINE =
   process.env.HANDOFF_LOG_VERBOSE === "1"
     ? undefined
@@ -206,6 +222,7 @@ export const startConvexBackend = async (opts: {
   log("convex", `starting ${opts.binary}`);
   const child = spawn(opts.binary, args, {
     cwd: dir,
+    env: backendEnv(),
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
