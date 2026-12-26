@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { cmdLine, parseCmdShim } from "./command-line.ts";
 import type { ExecHandle } from "./host-container.ts";
-import { resolveCommand } from "./host-env.ts";
+import { resolveNode } from "./host-env.ts";
 import { killTree, lowerPriority } from "./process-tree.ts";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -117,12 +117,21 @@ const explained = (
   });
 };
 
-interface Launch {
+export interface Launch {
   args: string[];
   program: string;
   /** cmd.exe gets its command line as is (already quoted). */
   verbatim: boolean;
 }
+
+interface LaunchOptions {
+  /** Default: this computer's. */
+  platform?: NodeJS.Platform;
+  /** Reads the `.cmd` file (tests). */
+  read?: (path: string) => string;
+}
+
+const readText = (path: string): string => readFileSync(path, "utf8");
 
 /**
  * Windows `.cmd`/`.bat`: an npm shim runs what it wraps directly (node or
@@ -132,7 +141,8 @@ export const windowsLaunch = (
   program: string,
   args: string[],
   env: Partial<Record<string, string>>,
-  read: (path: string) => string = (path) => readFileSync(path, "utf8")
+  read: (path: string) => string = readText,
+  platform: NodeJS.Platform = process.platform
 ): Launch => {
   let text = "";
   try {
@@ -142,8 +152,7 @@ export const windowsLaunch = (
   }
   const target = parseCmdShim(program, text);
   if (target?.script) {
-    const node = resolveCommand("node", env.PATH ?? "");
-    const runner = node === "node" ? process.execPath : node;
+    const runner = resolveNode(env.PATH ?? env.Path ?? "", { platform });
     return { program: runner, args: [target.path, ...args], verbatim: false };
   }
   if (target) {
@@ -155,6 +164,21 @@ export const windowsLaunch = (
     verbatim: true,
   };
 };
+
+/**
+ * How to spawn a host program without a shell: a Windows `.cmd`/`.bat` by
+ * `windowsLaunch` (spawn it with `windowsVerbatimArguments: verbatim`),
+ * anything else as is.
+ */
+export const hostLaunch = (
+  program: string,
+  args: string[],
+  env: Partial<Record<string, string>>,
+  { platform = process.platform, read = readText }: LaunchOptions = {}
+): Launch =>
+  platform === "win32" && WINDOWS_SCRIPT.test(program)
+    ? windowsLaunch(program, args, env, read, platform)
+    : { program, args, verbatim: false };
 
 /** Why a process couldn't start, in words (ENOENT -> not installed). */
 export const spawnFailure = (program: string, error: Error): Error => {
@@ -176,10 +200,7 @@ export const pipeExec = (
   const stdoutMode = options.stdout ?? "pipe";
   const stderrMode = options.stderr ?? "pipe";
   const stdinMode = options.stdin === undefined ? "ignore" : "pipe";
-  const launch =
-    IS_WINDOWS && WINDOWS_SCRIPT.test(program)
-      ? windowsLaunch(program, args, env)
-      : { program, args, verbatim: false };
+  const launch = hostLaunch(program, args, env);
   let failure: Error | undefined;
   const child = spawn(launch.program, launch.args, {
     cwd,

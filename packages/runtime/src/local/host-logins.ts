@@ -36,7 +36,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { checkGitHubToken } from "../token-probe.ts";
 import type {
   Account,
@@ -46,7 +46,7 @@ import type {
   HostRunCredential,
   RunHarnessId,
 } from "../types.ts";
-import type { CliLogin } from "./google-cli-login.ts";
+import type { CliLogin, CliLoginSpec } from "./google-cli-login.ts";
 import {
   GEMINI_ACP_LOGIN,
   geminiAcpOutcome,
@@ -61,6 +61,8 @@ import type {
   GoogleCliState,
 } from "./google-cli-provider.ts";
 import { resolveCommand } from "./platform/host-env.ts";
+import type { Launch } from "./platform/pipe-exec.ts";
+import { hostLaunch } from "./platform/pipe-exec.ts";
 
 /** Below this the Claude access token is refreshed before a run. */
 // Above pi-ai's own 5-minute refresh window, so the orchestrator's gateway
@@ -73,7 +75,6 @@ const COMMAND_CACHE_MS = 30_000;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_TOKEN_SCAN_DEPTH = 6;
 
-const IS_WINDOWS_SCRIPT = /\.(?:cmd|bat)$/iu;
 const SETUP_TOKEN = /^sk-ant-oat\d+-[A-Za-z0-9_-]{20,}$/u;
 const COPILOT_TOKEN = /^(?:github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,}$/u;
 const CLASSIC_TOKEN = /^ghp_/u;
@@ -95,12 +96,24 @@ export interface CommandResult {
 export type RunHostCommand = (
   program: string,
   args: string[],
-  options: { env: Record<string, string>; timeoutMs: number }
+  options: {
+    env: Record<string, string>;
+    timeoutMs: number;
+    /** A Windows cmd.exe command line, passed as is (`hostLaunch`). */
+    verbatim?: boolean;
+  }
 ) => Promise<CommandResult>;
+
+export interface HostFiles {
+  isProgram: (file: string) => boolean;
+  read: (file: string) => string;
+}
 
 export interface HostLoginOptions {
   /** The user's environment (default `process.env`). */
   env?: Record<string, string | undefined>;
+  /** Tests, a simulated computer: what is a program, a file's text. */
+  files?: HostFiles;
   /** Looks up a GitHub account for a token (default: api.github.com). */
   githubAccount?: (token: string) => Promise<Account | undefined>;
   /** The user's home directory (default `os.homedir()`). */
@@ -113,6 +126,8 @@ export interface HostLoginOptions {
   platform?: NodeJS.Platform;
   /** Runs a host command (tests replace it). */
   run?: RunHostCommand;
+  /** Spawns a Google CLI's sign-in and runs (tests replace it). */
+  spawn?: CliLoginSpec["spawn"];
   /** An API key saved in Settings > AI subscription, per gateway provider. */
   storedApiKey?: (providerId: string) => string | undefined;
 }
@@ -187,7 +202,7 @@ const stringEnv = (
   return out;
 };
 
-/** Spawns a host program (no shell except for Windows scripts). */
+/** Spawns a host program, never through a shell (see `hostLaunch`). */
 export const runHostCommand: RunHostCommand = (program, args, options) =>
   new Promise((resolve) => {
     let stdout = "";
@@ -202,8 +217,8 @@ export const runHostCommand: RunHostCommand = (program, args, options) =>
     const child = spawn(program, args, {
       cwd: tmpdir(),
       env: options.env,
-      shell: process.platform === "win32" && IS_WINDOWS_SCRIPT.test(program),
       stdio: ["ignore", "pipe", "ignore"],
+      windowsVerbatimArguments: options.verbatim ?? false,
       windowsHide: true,
     });
     const timer = setTimeout(() => {
@@ -221,11 +236,13 @@ export const runHostCommand: RunHostCommand = (program, args, options) =>
 
 interface Context {
   env: Record<string, string | undefined>;
+  files?: HostFiles;
   home: string;
   pathAfter: string[];
   pathBefore: string[];
   platform: NodeJS.Platform;
   run: RunHostCommand;
+  spawn?: CliLoginSpec["spawn"];
   storedApiKey: (providerId: string) => string | undefined;
 }
 
@@ -237,6 +254,8 @@ const contextOf = (options: HostLoginOptions): Context => ({
   platform: options.platform ?? process.platform,
   run: options.run ?? runHostCommand,
   storedApiKey: options.storedApiKey ?? (() => undefined),
+  ...(options.spawn ? { spawn: options.spawn } : {}),
+  ...(options.files ? { files: options.files } : {}),
 });
 
 /**
@@ -251,13 +270,35 @@ const searchPath = (ctx: Context): string =>
     ...antigravityCliDirs(ctx),
   ]
     .filter(Boolean)
-    .join(delimiter);
+    .join((ctx.platform === "win32" ? win32 : posix).delimiter);
 
 /** The CLI's absolute path, or undefined when it isn't installed. */
 const findCli = (ctx: Context, program: string): string | undefined => {
-  const resolved = resolveCommand(program, searchPath(ctx));
+  const resolved = resolveOn(ctx, program, searchPath(ctx));
   return resolved === program ? undefined : resolved;
 };
+
+/** `program`'s absolute path on `path`, on the user's computer. */
+const resolveOn = (ctx: Context, program: string, path: string): string =>
+  resolveCommand(program, path, {
+    platform: ctx.platform,
+    ...(ctx.files ? { isProgram: ctx.files.isProgram } : {}),
+  });
+
+/**
+ * How to spawn the user's `program` (resolved) without a shell: a Windows
+ * npm `.cmd` shim runs its script with node or the bundled Bun (`hostLaunch`).
+ */
+const launchOn = (
+  ctx: Context,
+  program: string,
+  args: string[],
+  env: Record<string, string>
+): Launch =>
+  hostLaunch(resolveOn(ctx, program, env.PATH), args, env, {
+    platform: ctx.platform,
+    ...(ctx.files ? { read: ctx.files.read } : {}),
+  });
 
 /**
  * The user's own environment for their own CLI: real HOME, their PATH with
@@ -287,8 +328,12 @@ const runUserCommand = async (
   timeoutMs = COMMAND_TIMEOUT_MS
 ): Promise<CommandResult> => {
   const env = userEnv(ctx);
-  const resolved = resolveCommand(program, env.PATH);
-  return await ctx.run(resolved, args, { env, timeoutMs });
+  const launch = launchOn(ctx, program, args, env);
+  return await ctx.run(launch.program, launch.args, {
+    env,
+    timeoutMs,
+    verbatim: launch.verbatim,
+  });
 };
 
 // ---- Claude Code ----------------------------------------------------------------
@@ -775,24 +820,27 @@ const googleCliLogin = (
     delete env[name];
   }
   const cwd = mkdtempSync(join(tmpdir(), "handoff-login-"));
-  const common = {
-    program,
-    env,
-    cwd,
-    platform: ctx.platform,
-    shell: ctx.platform === "win32" && IS_WINDOWS_SCRIPT.test(program),
+  const common = (args: string[]) => {
+    const launch = launchOn(ctx, program, args, env);
+    return {
+      program: launch.program,
+      args: launch.args,
+      verbatim: launch.verbatim,
+      env,
+      cwd,
+      platform: ctx.platform,
+      ...(ctx.spawn ? { spawn: ctx.spawn } : {}),
+    };
   };
   cache.delete(AGY_STATUS);
   const login =
     cli === "antigravity"
       ? startCliLogin({
-          ...common,
-          args: ["login"],
+          ...common(["login"]),
           signedIn: () => agySignedIn(ctx),
         })
       : startCliLogin({
-          ...common,
-          args: ["--acp"],
+          ...common(["--acp"]),
           input: GEMINI_ACP_LOGIN,
           onLine: geminiAcpOutcome,
           signedIn: () =>
@@ -1070,13 +1118,13 @@ const runUserCli = (
       rmSync(cwd, { recursive: true, force: true });
       resolve({ code, stdout, stderr });
     };
-    const resolved = resolveCommand(program, env.PATH);
-    const child = spawn(resolved, args, {
+    const launch = launchOn(ctx, program, args, env);
+    const child = (ctx.spawn ?? spawn)(launch.program, launch.args, {
       cwd,
       env,
-      shell: ctx.platform === "win32" && IS_WINDOWS_SCRIPT.test(resolved),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      windowsVerbatimArguments: launch.verbatim,
     });
     const stop = (): void => {
       child.kill();

@@ -55,7 +55,6 @@ const loginWith = (dir: string, script: string, extra = {}) => {
     args: [script, marker],
     cwd: dir,
     env: { ...(process.env as Record<string, string>) },
-    shell: false,
     pollMs: 50,
     timeoutMs: 10_000,
     signedIn: () => Promise.resolve(existsSync(marker)),

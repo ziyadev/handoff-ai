@@ -14,7 +14,12 @@ import { presentFiles } from "../files.ts";
 import type { ToolsStatus } from "../tools.ts";
 import { isManagedCli, MANAGED_CLIS } from "../tools.ts";
 import { applyEnvPrefix, parseEnvPrefix } from "./command-line.ts";
-import { hostEnv, resolveCommand, toShellPath } from "./host-env.ts";
+import {
+  hostEnv,
+  resolveCommand,
+  resolveNode,
+  toShellPath,
+} from "./host-env.ts";
 import { pipeExec } from "./pipe-exec.ts";
 import type { ProcessSpan } from "./process-tree.ts";
 import {
@@ -229,6 +234,9 @@ export class HostContainer {
   async #resolve(program: string, path: string): Promise<string> {
     const found = (candidate: string): boolean =>
       candidate !== program || isAbsolute(program) || program.includes("/");
+    if (program === "node") {
+      return resolveNode(path);
+    }
     let resolved = resolveCommand(program, path);
     if (found(resolved)) {
       return resolved;
