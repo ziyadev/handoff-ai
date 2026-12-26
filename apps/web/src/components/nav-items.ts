@@ -126,9 +126,8 @@ export const settingsNav: NavItem = {
   goKey: "s",
 };
 
-/** A labelled, collapsible group of sidebar rows (desktop app). */
+/** A labelled group of pages in the desktop sidebar's "Agents & tools" menu. */
 export interface NavSection {
-  /** Key of its open/closed state, remembered between launches. */
   id: string;
   items: NavItem[];
   label: string;
@@ -151,11 +150,12 @@ const navByPath = (to: AppPath): NavItem => {
 const DESKTOP_HIDDEN_NAV: ReadonlySet<AppPath> = new Set(["/signals"]);
 
 /**
- * The desktop app's sidebar shows every destination as a row, grouped like a
- * native app's sidebar (no "More" popover): what the agents are doing, then
- * what they work with.
+ * The desktop sidebar's "Agents & tools" menu (DESIGN.md 8.3, desktop): the
+ * pages you set up or check now and then, kept out of the main list so the
+ * sidebar is only Home, Inbox, Tasks, your tasks and your chats. Each one
+ * also has a `G` chord and a command-palette entry.
  */
-export const desktopNavSections: NavSection[] = [
+export const desktopToolSections: NavSection[] = [
   {
     id: "agents",
     label: "Agents",

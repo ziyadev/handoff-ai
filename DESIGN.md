@@ -654,6 +654,33 @@ The sidebar has no Favorites, Agents or Teams sections. Agents are reached throu
 
 There is no usage meter, Invite people, Help & docs or What's new in the sidebar until billing and a real changelog exist. Keyboard shortcuts stay on `?` and in the command palette.
 
+#### Desktop app sidebar (`IS_DESKTOP`)
+The desktop sidebar has one structure, top to bottom, and never mixes navigation into the lists:
+
+```
+┌ HEADER ─────────────────────────────────────────┐
+│ [■] Dana's workspace ⌄          [Search] [Pen]  │  ← Pen = New chat (Ctrl/⌘ N), goes Home
+├ SCROLL ─────────────────────────────────────────┤
+│ Home · Inbox (4) · Tasks 20                     │  ← the only destinations
+│                                                 │
+│ RECENT TASKS                                    │  ← every "needs you" + pinned task, then the
+│  ● Task title…  (5 rows at most)                │     latest others, 5 rows in all; "All tasks"
+│  All tasks                                      │
+│ CHATS                                           │  ← every chat, newest first; day sub-labels
+│  Chat title…                                    │     (`text-2xs text-fg-4`, normal case) only
+│  Yesterday                                      │     once there is more than one day
+│  Chat title…                                    │
+├ FOOTER (no border) ─────────────────────────────┤
+│ [toolbox] Agents & tools               ● 2      │  ← menu; live dot while sessions run
+│ (D) Dana                              [gear]    │  ← user menu (8.4) + Settings
+└─────────────────────────────────────────────────┘
+```
+
+- **Agents & tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with two labelled groups: *Agents* (Orchestrators, Agent roles, Skills, Sessions) and *Workspace* (Routines, Connections). Each item shows its `G` chord on the right (or the live count for Sessions) and is `font-medium` when current. The row is active on any of those pages (an orchestrator's or role's own page included), and Settings is not.
+- Every one of these pages also has a `G` chord and a "Go to …" command-palette entry, so they are one click (menu) or one shortcut away and reachable from the keyboard.
+- There is no "+ New chat" row (the header pen does it) and no collapsible group headers. Counts stay on Inbox (accent pill) and Tasks (muted); task rows keep their 16px status slot (accent dot = needs you, pulsing dot = working).
+- In the rail, chats hide, Recent tasks becomes the clock button (popover) and Agents & tools keeps its icon and opens the same menu.
+
 #### Behaviour
 - **Collapsed rail (52px):** show icons only. The workspace tile stays, and Search and New thread stack below it. Group headers become `border-t` separators. Unread pills become a 6px accent dot on the icon's top-right. The user row shows only the avatar.
 - **Keyboard:** pressing `G` shows a 1.2s "go to…" hint toast listing the letters. `[` collapses or expands the sidebar.
