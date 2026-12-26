@@ -57,7 +57,6 @@ const threadRow = (thread: Doc<"threads">) => ({
   attention: thread.attention,
   repo: thread.repoFullName ?? null,
   costUsd: thread.costUsd,
-  budgetLimitUsd: thread.budgetLimitUsd,
   updatedAt: thread.updatedAt,
   ...untrusted({
     note: ROW_NOTE,

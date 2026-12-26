@@ -1,15 +1,14 @@
 import { v } from "convex/values";
 import { harnessIdValidator } from "./harnessProtocol";
-import type { Escalation, RecallPolicy } from "./teamModel";
+import type { Escalation, RecallPolicy, RecallPolicyInput } from "./teamModel";
 
-// Budget and escalation rules shared by the runtime (orchestratorBudget.ts,
+// Spend and escalation rules shared by the runtime (orchestratorBudget.ts,
 // threadOps.ts, sessions.ts, inboxNotify.ts) and the tests. Pure: no ctx.
 //
-// Spend is kept per orchestrator per UTC calendar month in
-// `orchestratorSpend` (one row each): worker session costs count toward the
-// orchestrator that delegated the work, model calls toward the orchestrator
-// that made them. At the monthly cap new delegations and worker turns for
-// that orchestrator are refused until the next month or a higher cap.
+// There are no budgets or spend limits: cost is informational only. Spend is
+// kept per orchestrator per UTC calendar month in `orchestratorSpend` (one
+// row each): worker session costs count toward the orchestrator that
+// delegated the work, model calls toward the orchestrator that made them.
 
 export const orchestratorSpendFields = {
   organizationId: v.string(),
@@ -17,9 +16,9 @@ export const orchestratorSpendFields = {
   /** UTC calendar month, `YYYY-MM` (monthKey). */
   month: v.string(),
   spentUsd: v.number(),
-  /** The warn-at notice went out this month. */
+  /** Deprecated: budget notices are gone. Kept so old rows validate. */
   warnedAt: v.optional(v.number()),
-  /** The cap notice went out this month. */
+  /** Deprecated: budget notices are gone. Kept so old rows validate. */
   cappedAt: v.optional(v.number()),
   updatedAt: v.number(),
 };
@@ -48,53 +47,6 @@ export const memberSpendFields = {
 export const monthKey = (at: number): string =>
   new Date(at).toISOString().slice(0, 7);
 
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
-
-/** "December 1" (UTC): when a capped month ends. */
-export const nextMonthLabel = (at: number): string => {
-  const date = new Date(at);
-  const next = (date.getUTCMonth() + 1) % MONTH_NAMES.length;
-  return `${MONTH_NAMES[next]} 1`;
-};
-
-/** Spend at which the warn-at notice goes out. */
-export const warnLimitUsd = (capUsd: number, warnAtPercent: number) =>
-  (capUsd * warnAtPercent) / 100;
-
-/** `before -> after` reached `limit` with this cost. */
-export const crossed = (before: number, after: number, limit: number) =>
-  before < limit && after >= limit;
-
-/**
- * $0 = no cap: the seeds and defaults (teamSeed.ts), so only a cap a person
- * set is ever enforced. The lead's per-thread cap (the thread budget) is the
- * exception: it was enforced before and keeps its seeded value.
- */
-export const NO_CAP_USD = 0;
-
-export const hasCap = (capUsd: number) => capUsd > NO_CAP_USD;
-
-/** At or over a cap that is set. */
-export const isOverCap = (spentUsd: number, capUsd: number) =>
-  hasCap(capUsd) && spentUsd >= capUsd;
-
-/** A set cap reached by this cost. */
-export const crossedCap = (before: number, after: number, capUsd: number) =>
-  hasCap(capUsd) && crossed(before, after, capUsd);
-
 export const usd = (value: number) => `$${value.toFixed(2)}`;
 
 // ---- Escalation rules ----------------------------------------------------------------
@@ -105,11 +57,16 @@ export const usd = (value: number) => `$${value.toFixed(2)}`;
  * custom, is judged by the orchestrator from its system prompt.
  */
 export const ESCALATION_KEYS = {
-  /** "Budget warning": warn-at notices (thread, hand-off and monthly caps). */
-  budgetWarning: "e2",
   /** "Repeated failures": two failed sessions in a row reach the on-call. */
   repeatedFailures: "e3",
 } as const;
+
+/**
+ * Seeded conditions that no longer exist: "Budget warning" (`e2`; budgets
+ * are gone). Never judged or shown; migrations.dropOrchestratorBudgets
+ * removes them from stored rows.
+ */
+export const RETIRED_ESCALATION_KEYS: ReadonlySet<string> = new Set(["e2"]);
 
 /** Whether the condition `key` is present and on (deleted = off). */
 export const escalationOn = (
@@ -117,9 +74,10 @@ export const escalationOn = (
   key: string
 ): boolean => escalations.some((item) => item.key === key && item.enabled);
 
-const MACHINE_KEYS: ReadonlySet<string> = new Set(
-  Object.values(ESCALATION_KEYS)
-);
+const MACHINE_KEYS: ReadonlySet<string> = new Set([
+  ...Object.values(ESCALATION_KEYS),
+  ...RETIRED_ESCALATION_KEYS,
+]);
 
 /** How an escalation reaches a person on this thread. */
 export interface EscalationRoute {
@@ -149,7 +107,7 @@ export const escalationPrompt = (
     ? `@${route.targetHandle}`
     : "the people on the thread";
   const intro = route.bypass
-    ? `Flag it to a person when any of these hold: approvals are off (Never ask mode), so don't call request_approval; @mention ${target} in your message as an FYI and keep working within the budget caps (call request_human only if you can't go on without them):`
+    ? `Flag it to a person when any of these hold: approvals are off (Never ask mode), so don't call request_approval; @mention ${target} in your message as an FYI and keep working (call request_human only if you can't go on without them):`
     : "Pull in a person (request_approval, before acting; request_human when it isn't a yes/no on an action) when any of these hold:";
   return [
     intro,
@@ -162,10 +120,14 @@ export const escalationPrompt = (
 /** "No report after 30 minutes" (teamSeed recall policy `stalled`). */
 export const STALLED_HANDOFF_MS = 30 * 60_000;
 
-/** The lead's recall policy (unset = `manual`: no recall nobody asked for). */
+/**
+ * The lead's recall policy (unset = `manual`: no recall nobody asked for).
+ * The deprecated `over-budget` reads as `manual`.
+ */
 export const recallPolicyOf = (lead: {
   recallPolicy?: RecallPolicy;
-}): RecallPolicy => lead.recallPolicy ?? "manual";
+}): RecallPolicyInput =>
+  lead.recallPolicy === "stalled" ? "stalled" : "manual";
 
 // ---- On call ------------------------------------------------------------------------------
 
@@ -192,88 +154,4 @@ export const onCallFor = (
     return lead?.onCallUserId ?? orchestrator.onCallUserId ?? null;
   }
   return orchestrator.onCallUserId ?? null;
-};
-
-// ---- Seeded caps (migrations.clearSeededBudgets) ---------------------------------------
-//
-// Caps were display-only until budgets were enforced, and the seed filled
-// them in. These are the values the seed and the UI defaults used to write;
-// rows still holding them exactly are cleared to NO_CAP_USD so only caps a
-// person set are enforced. No edit marker survives on seeded rows
-// (migrations bump `revision` too, and `updatedBy` is the workspace creator),
-// so this is exact-value matching: someone who set the very same value has
-// to set it again.
-
-/** Old seeded `budgetPerSessionUsd` by role slug. */
-export const OLD_SEEDED_ROLE_BUDGETS: Readonly<Record<string, number>> = {
-  investigator: 3,
-  fixer: 6,
-  reviewer: 2,
-  analyst: 4,
-  "test-writer": 1.5,
-  "vuln-scanner": 2,
-  "secret-scanner": 1,
-  "release-captain": 3,
-  "smoke-tester": 2,
-};
-
-interface OldCaps {
-  monthly: number;
-  /** Specialists only (the lead's per-thread cap stays: it was enforced). */
-  perThread?: number;
-}
-
-const OLD_LEAD_CAPS: OldCaps = { monthly: 2000 };
-/** Old seeded specialist caps by slug; other specialists had the UI default. */
-const OLD_SPECIALIST_CAPS: Readonly<Record<string, OldCaps>> = {
-  security: { perThread: 3, monthly: 400 },
-  release: { perThread: 4, monthly: 250 },
-  qa: { perThread: 2, monthly: 150 },
-};
-const OLD_SPECIALIST_DEFAULT_CAPS: OldCaps = { perThread: 3, monthly: 200 };
-
-/** The role fields that clear its seeded budget, or undefined. */
-export const seededRoleBudgetPatch = (role: {
-  budgetPerSessionUsd: number;
-  slug: string;
-}): { budgetPerSessionUsd: number } | undefined =>
-  OLD_SEEDED_ROLE_BUDGETS[role.slug] === role.budgetPerSessionUsd
-    ? { budgetPerSessionUsd: NO_CAP_USD }
-    : undefined;
-
-/**
- * The orchestrator fields that clear its seeded caps (and the lead's seeded
- * `over-budget` recall policy), or undefined when nothing still matches.
- */
-export const seededOrchestratorCapsPatch = (doc: {
-  isLead: boolean;
-  monthlyCapUsd: number;
-  perThreadCapUsd: number;
-  recallPolicy?: RecallPolicy;
-  slug: string;
-}):
-  | {
-      monthlyCapUsd?: number;
-      perThreadCapUsd?: number;
-      recallPolicy?: RecallPolicy;
-    }
-  | undefined => {
-  const old = doc.isLead
-    ? OLD_LEAD_CAPS
-    : (OLD_SPECIALIST_CAPS[doc.slug] ?? OLD_SPECIALIST_DEFAULT_CAPS);
-  const patch: {
-    monthlyCapUsd?: number;
-    perThreadCapUsd?: number;
-    recallPolicy?: RecallPolicy;
-  } = {};
-  if (old.monthly === doc.monthlyCapUsd) {
-    patch.monthlyCapUsd = NO_CAP_USD;
-  }
-  if (!doc.isLead && old.perThread === doc.perThreadCapUsd) {
-    patch.perThreadCapUsd = NO_CAP_USD;
-  }
-  if (doc.isLead && doc.recallPolicy === "over-budget") {
-    patch.recallPolicy = "manual";
-  }
-  return Object.keys(patch).length > 0 ? patch : undefined;
 };

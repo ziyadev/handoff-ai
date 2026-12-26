@@ -148,9 +148,8 @@ export const CostBand = () => {
           You always know what it cost.
         </h2>
         <p className="site-lead max-w-[27em] font-[450] text-pretty">
-          One example job, to the cent, split by who spent it. Set a budget for
-          the month and a cap for each thread. At 80% you get a warning. At the
-          cap, work stops.
+          One example job, to the cent, split by who spent it. Every thread
+          shows its cost while it runs.
         </p>
       </div>
       <p className="mt-14 -ml-[0.05em] text-[min(33vw,31rem)] leading-[0.76] font-semibold tracking-[-0.075em] tabular-nums max-sm:mt-10">

@@ -166,12 +166,11 @@ export const postUpdate = internalMutation({
       { at: args.at }
     );
     await markSessionReported(ctx, session, args.at);
-    // Budget upkeep after the card, so its notices follow it in the thread.
+    // Spend bookkeeping after the card.
     await afterCost(ctx, {
       thread,
       agent: worker,
       deltaUsd: args.costUsd,
-      threadCostBefore: thread.costUsd,
     });
     if (!args.wake) {
       return null;

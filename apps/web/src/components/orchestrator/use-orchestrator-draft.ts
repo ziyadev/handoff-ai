@@ -1,3 +1,7 @@
+import {
+  RETIRED_ESCALATION_KEYS,
+  recallPolicyOf,
+} from "@handoff/backend/convex/budgetModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { orchestratorDefaultMode } from "@handoff/backend/convex/threadPermissions";
 import { useCallback, useRef, useState } from "react";
@@ -40,14 +44,11 @@ export interface OrchestratorDraft {
   /** MCP grants; undefined = the default (lead reads all, specialists none). */
   mcpGrants: McpGrant[] | undefined;
   modelId: string;
-  monthlyCapUsd: number;
   name: string;
   onCallUserId: string | undefined;
-  perThreadCapUsd: number;
   recallPolicy: RecallPolicy | undefined;
   rules: RuleDraft[];
   scope: string[];
-  warnAtPercent: number;
 }
 
 export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
@@ -57,15 +58,17 @@ export const draftFromDoc = (doc: OrchestratorDetail): OrchestratorDraft => ({
   scope: doc.scope,
   defaultPermissionMode: orchestratorDefaultMode(doc),
   modelId: doc.modelId,
-  perThreadCapUsd: doc.perThreadCapUsd,
-  monthlyCapUsd: doc.monthlyCapUsd,
-  warnAtPercent: doc.warnAtPercent,
   escalateTo: doc.escalateTo,
   onCallUserId: doc.onCallUserId,
-  escalations: doc.escalations,
+  // "Budget warning" is retired (budgets are gone): never shown or saved.
+  escalations: doc.escalations.filter(
+    (item) => !RETIRED_ESCALATION_KEYS.has(item.key)
+  ),
   acceptsHandoffs: doc.acceptsHandoffs,
   learnFromThreads: doc.learnFromThreads ?? true,
-  recallPolicy: doc.recallPolicy,
+  // The deprecated `over-budget` policy reads as manual (budgetModel.ts).
+  recallPolicy:
+    doc.recallPolicy === undefined ? undefined : recallPolicyOf(doc),
   mcpGrants: doc.mcpGrants,
   rules: doc.rules.map((rule) => ({
     key: rule._id,
@@ -125,9 +128,6 @@ const PLAIN_FIELDS: readonly PlainField[] = [
   "scope",
   "defaultPermissionMode",
   "modelId",
-  "perThreadCapUsd",
-  "monthlyCapUsd",
-  "warnAtPercent",
   "escalateTo",
   "escalations",
   "acceptsHandoffs",

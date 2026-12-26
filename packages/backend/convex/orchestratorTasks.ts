@@ -91,7 +91,7 @@ export const createTaskToolSchema = z.object({
     .string()
     .optional()
     .describe(
-      'Desktop app: the folder to work in, only when the person named one ("my desktop", "the budget folder") or its path. Found and added for you; use instead of repository. Never guess one: leave it out for research, questions or discussion.'
+      'Desktop app: the folder to work in, only when the person named one ("my desktop", "the invoices folder") or its path. Found and added for you; use instead of repository. Never guess one: leave it out for research, questions or discussion.'
     ),
 });
 

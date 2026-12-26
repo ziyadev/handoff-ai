@@ -72,7 +72,6 @@ const seedThread = async (fields: Record<string, unknown> = {}) =>
     title: "Checkout fails",
     status: "progress",
     costUsd: 0,
-    budgetLimitUsd: 10,
     createdAt: 1,
     updatedAt: 1,
     ...fields,

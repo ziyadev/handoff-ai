@@ -55,10 +55,7 @@ export interface CardActions {
 const isClosed = (status: ThreadStatus) =>
   status === "done" || status === "cancelled";
 
-const costTitle = (card: BoardCard) =>
-  card.budgetLimitUsd > 0
-    ? `Spent ${formatUsd(card.costUsd)} of ${formatUsd(card.budgetLimitUsd)}`
-    : `Spent ${formatUsd(card.costUsd)}`;
+const costTitle = (card: BoardCard) => `Spent ${formatUsd(card.costUsd)}`;
 
 /** The card's content; also the drag ghost. */
 export const ThreadCardBody = ({ card }: { card: BoardCard }) => {

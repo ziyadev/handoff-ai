@@ -29,7 +29,6 @@ const insertThread = async (fields: Row): Promise<string> => {
     attention: "none",
     source: { kind: "manual", label: "Manual" },
     leadOrchestratorId: "orchestrators:lead",
-    budgetLimitUsd: 10,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     createdAt: clock,

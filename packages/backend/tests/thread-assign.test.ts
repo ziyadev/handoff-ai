@@ -157,7 +157,6 @@ const insertThread = async (fields: Record<string, unknown> = {}) => {
     attention: "none",
     source: { kind: "manual", label: "Manual" },
     leadOrchestratorId: lead()?._id,
-    budgetLimitUsd: 10,
     costUsd: 0,
     orchestrator: { running: false, pendingWakes: 0 },
     humanUserIds: [],

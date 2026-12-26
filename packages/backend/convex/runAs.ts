@@ -6,7 +6,6 @@ import { isUsableConnection, usableHarnesses } from "./harnessFallback";
 import { harnessLabel, runModelId } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
 import { notifyConnectionNeeded, resolveConnectionRows } from "./inboxNotify";
-import { monthlyCapRefusal, spendOwnerOf } from "./orchestratorBudget";
 import { wakeOwner } from "./orchestratorWake";
 import { postEvent, sessionAgent, setAgentStatus } from "./threadCore";
 import {
@@ -380,13 +379,5 @@ export const requireRestartable = async (
       "conflict",
       `@${session.agentKey} has a newer session. Restart that one instead.`
     );
-  }
-  const agent = await sessionAgent(ctx, session);
-  const capped = await monthlyCapRefusal(
-    ctx,
-    await spendOwnerOf(ctx, thread, agent)
-  );
-  if (capped) {
-    throw threadError("limit", `Restart ${capped}`);
   }
 };

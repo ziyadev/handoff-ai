@@ -174,7 +174,6 @@ const listRowValidator = v.object({
    */
   hasFolder: v.boolean(),
   costUsd: v.number(),
-  budgetLimitUsd: v.number(),
   priority: threadPriorityValidator,
   /** Plan progress (done items / items not cancelled); 0/0 = no plan. */
   planDone: v.number(),
@@ -268,7 +267,6 @@ export const list = query({
         repoFullName: thread.repoFullName,
         hasFolder: thread.repositoryId !== undefined,
         costUsd: thread.costUsd,
-        budgetLimitUsd: thread.budgetLimitUsd,
         priority: thread.priority ?? ("none" as const),
         ...(await cardPlanCounts(ctx, thread)),
         lastUpdate: thread.lastUpdate,
@@ -1496,7 +1494,7 @@ const answerApproval = async (
       row.state === "pending"
   );
   if (!stillPending) {
-    // Still needs-you while a request for input is open or over budget.
+    // Still needs-you while a request for input is open.
     await settleAttention(ctx, thread._id);
   }
   const asker = await ctx.db
@@ -1853,7 +1851,7 @@ const withdrawnByBypass = (row: ApprovalRow): boolean =>
 
 /**
  * The asker's status once its asks were withdrawn and no turn will follow
- * (closed or over budget): the lead settles from the thread's state, a
+ * (closed): the lead settles from the thread's state, a
  * specialist rests done; neither keeps "Waiting for approval".
  */
 const settleAsker = async (
@@ -1873,8 +1871,8 @@ const settleAsker = async (
  * rule) withdraws the thread's pending asks for gated actions (`superseded`,
  * reason `bypass`; their inbox rows resolved). Workspace changes and plain
  * questions stay pending. The needs-you flag clears when nothing else holds
- * it (a remaining ask, an exhausted budget). Each orchestrator whose ask was
- * withdrawn is woken to carry on; on a closed or over-budget thread nobody
+ * it (a remaining ask). Each orchestrator whose ask was
+ * withdrawn is woken to carry on; on a closed thread nobody
  * is woken and the askers are settled instead (a parked one queues the
  * wake: wakeOrchestrator). Returns how many asks were withdrawn.
  */
@@ -1910,11 +1908,10 @@ const withdrawApprovalsForBypass = async (
     await resolveInboxApproval(ctx, row._id, by.userId);
   }
   const stillPending = pending.filter((row) => !withdrawnByBypass(row));
-  const overBudget = thread.costUsd >= thread.budgetLimitUsd;
   if (stillPending.length === 0) {
     await settleAttention(ctx, thread._id);
   }
-  const noTurn = CLOSED_THREAD_STATUSES.has(thread.status) || overBudget;
+  const noTurn = CLOSED_THREAD_STATUSES.has(thread.status);
   const members = noTurn ? [] : await workspaceMembers(ctx, by.organizationId);
   const who = nameOf(members, by.userId);
   const askers = [...new Set(withdrawn.map((row) => row.authorId))];

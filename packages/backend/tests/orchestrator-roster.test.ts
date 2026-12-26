@@ -116,7 +116,6 @@ const insertRole = async (
     integrationIds: [],
     permission: "read-only",
     approvals: [],
-    budgetPerSessionUsd: 0,
     ...fields,
   });
 
@@ -257,7 +256,7 @@ describe("team roster", () => {
   test("a specialist sees only its own roles and no orchestrator list", async () => {
     const context = {
       ...(await setupOf(await seededThread())).context,
-      specialist: { budgetCapUsd: 5, leadKey: "handoff", spentUsd: 0 },
+      specialist: { leadKey: "handoff" },
       roles: [],
     } satisfies TurnContext;
     const roster = buildRoster(context);

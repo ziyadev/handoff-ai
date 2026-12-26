@@ -15,7 +15,7 @@ import type {
   AgentRoleView,
   ApprovalGate,
   OrchestratorIcon,
-  RecallPolicy,
+  RecallPolicyInput as RecallPolicy,
   RolePermission,
   RuleAction,
   SignalSource,
@@ -41,7 +41,7 @@ export type {
   OrchestratorIcon,
   OrchestratorPatch,
   OrchestratorView,
-  RecallPolicy,
+  RecallPolicyInput as RecallPolicy,
   RolePermission,
   RuleAction,
   RuleInput,
@@ -60,7 +60,6 @@ export type EscalateTo = "lead" | "on-call";
 export type AgentRoleInput = Pick<
   AgentRoleView,
   | "approvals"
-  | "budgetPerSessionUsd"
   | "harnessId"
   | "instructions"
   | "integrationIds"
@@ -215,7 +214,6 @@ export const emptyRoleInput = (
   modelId: "claude-sonnet-5-5",
   integrationIds: IS_DESKTOP ? [] : ["github"],
   permission: "read-only",
-  budgetPerSessionUsd: 2,
   approvals: IS_DESKTOP ? [] : ["pr-ready"],
 });
 
@@ -303,7 +301,6 @@ export const ruleActions = Object.keys(actionLabel) as RuleAction[];
 
 /** When the lead pulls a hand-off back from a specialist on its own. */
 export const recallPolicyLabel: Record<RecallPolicy, string> = {
-  "over-budget": "It goes over its hand-off cap",
   stalled: "No report after 30 minutes",
   manual: "Only when someone asks",
 };

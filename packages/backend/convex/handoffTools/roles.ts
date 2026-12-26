@@ -48,8 +48,6 @@ import type { ChangePreview, ToolScope } from "./types";
 // "use Opus for fixer here" means. The orchestrator's `update_role` maps to
 // the override (WP3).
 
-/** No per-session cap unless one is asked for (budgetModel.NO_CAP_USD). */
-const DEFAULT_BUDGET_USD = 0;
 const INSTRUCTIONS_PREVIEW = 200;
 
 const teamOf = async (ctx: QueryCtx, organizationId: string) =>
@@ -88,7 +86,6 @@ const roleSummary = (
   model: role.modelId,
   permission: role.permission,
   approvalGates: role.approvals,
-  budgetPerSessionUsd: role.budgetPerSessionUsd,
   containerSize: resolveContainerSize(role.containerSize),
   integrations: role.integrationIds,
   repos: reposForRole(repos, role),
@@ -98,7 +95,6 @@ const roleSummary = (
 /** The editable fields of a role, for before/after. */
 const roleSnapshot = (role: {
   approvals: readonly string[];
-  budgetPerSessionUsd: number;
   harnessId: string;
   instructions: string;
   integrationIds: readonly string[];
@@ -115,7 +111,6 @@ const roleSnapshot = (role: {
   permission: role.permission,
   approvalGates: [...role.approvals],
   integrations: [...role.integrationIds],
-  budgetPerSessionUsd: role.budgetPerSessionUsd,
 });
 
 const teamActor = (scope: ToolScope) => ({
@@ -165,7 +160,7 @@ export const rolesGet = readTool({
   area: "roles",
   title: "Get an agent role",
   description:
-    "One role in full: instructions, harness/model, permission, gates, budget, integrations, repositories and its revision.",
+    "One role in full: instructions, harness/model, permission, gates, integrations, repositories and its revision.",
   capability: "member",
   input: z.object({ role: roleRef }),
   read: async (ctx, scope, input) => {
@@ -195,7 +190,6 @@ const createInput = z.object({
   permission: permissionEnum.optional().describe("Default edit-code."),
   approvalGates: z.array(approvalGateEnum).optional(),
   integrations: z.array(z.string()).max(20).optional(),
-  budgetPerSessionUsd: z.number().min(0).optional(),
 });
 
 const createFields = async (
@@ -220,7 +214,6 @@ const createFields = async (
       integrationIds: input.integrations ?? [],
       permission: input.permission ?? "edit-code",
       approvals: input.approvalGates ?? [],
-      budgetPerSessionUsd: input.budgetPerSessionUsd ?? DEFAULT_BUDGET_USD,
     },
   };
 };
@@ -230,7 +223,7 @@ export const rolesCreate = writeTool({
   area: "roles",
   title: "Create an agent role",
   description:
-    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, gates, budget.",
+    "Add a worker role to a team: name, purpose, harness and a model that harness can run, permission, gates.",
   capability: "agent:manage",
   backs: ["agentRoles:create"],
   input: createInput,
@@ -267,24 +260,7 @@ const updateInput = z.object({
   permission: permissionEnum.optional(),
   approvalGates: z.array(approvalGateEnum).optional(),
   integrations: z.array(z.string()).max(20).optional(),
-  budgetPerSessionUsd: z
-    .number()
-    .min(0)
-    .optional()
-    .describe(
-      "Enforced: a session that reaches it is paused after that turn. 0 = no cap (the default). Raising it always needs a person."
-    ),
 });
-
-/** Raising a role's per-session budget needs a person even under Never ask mode. */
-const budgetRaised = (preview: ChangePreview): boolean => {
-  const { before, after } = preview;
-  return (
-    typeof after.budgetPerSessionUsd === "number" &&
-    typeof before.budgetPerSessionUsd === "number" &&
-    after.budgetPerSessionUsd > before.budgetPerSessionUsd
-  );
-};
 
 /**
  * The role patch an update input means. A new harness without a model keeps
@@ -321,7 +297,6 @@ const rolePatchFor = async (
     permission: input.permission,
     approvals: input.approvalGates,
     integrationIds: input.integrations,
-    budgetPerSessionUsd: input.budgetPerSessionUsd,
   };
   for (const [key, value] of Object.entries(simple)) {
     if (value !== undefined) {
@@ -358,10 +333,9 @@ export const rolesUpdate = writeTool({
   area: "roles",
   title: "Edit a workspace agent role",
   description:
-    "Change a role for every future run in every thread (harness/model, instructions, gates, budget...). For one thread only, use roles_set_thread_override.",
+    "Change a role for every future run in every thread (harness/model, instructions, gates...). For one thread only, use roles_set_thread_override.",
   capability: "agent:manage",
   backs: ["agentRoles:update"],
-  approvalFor: (preview) => (budgetRaised(preview) ? "always-ask" : "approval"),
   input: updateInput,
   idempotent: true,
   preview: async (ctx, scope, input) => {

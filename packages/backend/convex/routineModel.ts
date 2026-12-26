@@ -129,7 +129,8 @@ export type RoutineRunViewStatus = Infer<typeof routineRunViewStatusValidator>;
 /**
  * Why a run was skipped or failed: `previous_run_open` (overlap `skip`),
  * `too_many_open` (overlap `allow` with MAX_OPEN_RUNS still open),
- * `over_budget`, `start_error`, `timed_out` (the run's thread stalled).
+ * `start_error`, `timed_out` (the run's thread stalled). `over_budget` is
+ * deprecated (budgets are gone): only old runs carry it.
  */
 export const routineRunReasonValidator = v.union(
   v.literal("previous_run_open"),

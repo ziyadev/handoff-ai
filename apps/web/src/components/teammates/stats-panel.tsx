@@ -236,7 +236,7 @@ interface StatsPanelProps {
   /** Label and hint of the Cost cell (defaults to a role's session cost). */
   cost?: CostCopy;
   isError: boolean;
-  /** Orchestrators: this month's budget spend. */
+  /** Orchestrators: this month's spend. */
   monthSpendUsd?: number;
   stats: TeammateStats | null | undefined;
 }
@@ -270,13 +270,13 @@ export const StatsPanel = ({
         {monthSpendUsd === undefined ? null : (
           <div className="border-divider flex flex-col gap-0.5 border-t px-3.5 py-2.5">
             <div className="flex items-baseline gap-2 text-sm">
-              <span className="text-fg-2">Budget used this month</span>
+              <span className="text-fg-2">Spent this month</span>
               <span className="ml-auto tabular-nums">
                 {formatUsd(monthSpendUsd)}
               </span>
             </div>
             <p className="text-fg-3 text-xs">
-              What counts toward its monthly cap, since the 1st (UTC).
+              Its own turns and its workers', since the 1st (UTC).
             </p>
           </div>
         )}

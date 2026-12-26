@@ -170,7 +170,6 @@ const seedTeam = async () => {
     integrationIds: [],
     permission: "read",
     approvals: [],
-    budgetPerSessionUsd: 1,
     createdAt: NOW,
     createdBy: DANA,
     updatedAt: NOW,
