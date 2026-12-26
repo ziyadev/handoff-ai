@@ -5,7 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { harnessIdValidator } from "./harnessProtocol";
 import { postEvent, sessionAgent, setAgentStatus } from "./threadCore";
-import { CLOSED_THREAD_STATUSES } from "./threadModel";
+import { CLOSED_THREAD_STATUSES, runSlotOf, takeRunSlot } from "./threadModel";
 
 // Run slots per workspace and harness (harnessCapacity): every worker
 // session of a workspace runs on one subscription. `admit` decides whether
@@ -242,27 +242,6 @@ const slotRows = async (
     )
     .take(SLOT_SCAN);
 
-const slotOf = async (
-  ctx: MutationCtx,
-  sessionId: Id<"sessions">
-): Promise<Doc<"runSlots"> | null> =>
-  await ctx.db
-    .query("runSlots")
-    .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
-    .first();
-
-/** Records that `session` holds a run slot (once). */
-const takeSlot = async (ctx: MutationCtx, session: Doc<"sessions">) => {
-  if (await slotOf(ctx, session._id)) {
-    return;
-  }
-  await ctx.db.insert("runSlots", {
-    organizationId: session.organizationId,
-    harnessId: session.harnessId,
-    sessionId: session._id,
-  });
-};
-
 /**
  * Runs holding a slot, other than `session`. Slot rows are counted instead
  * of the running sessions themselves (the first claim builds them, see
@@ -305,7 +284,7 @@ export const admit = async (
     await enqueue(ctx, session, "concurrency", active);
     return "queued";
   }
-  await takeSlot(ctx, session);
+  await takeRunSlot(ctx, session);
   if (session.queuedAt !== undefined || session.queueReason !== undefined) {
     await ctx.db.patch("sessions", session._id, {
       queuedAt: undefined,
@@ -321,7 +300,7 @@ export const release = async (
   ctx: MutationCtx,
   session: Doc<"sessions">
 ): Promise<void> => {
-  const slot = await slotOf(ctx, session._id);
+  const slot = await runSlotOf(ctx, session._id);
   if (slot) {
     await ctx.db.delete("runSlots", slot._id);
   }
@@ -438,7 +417,7 @@ export const drainOrg = internalMutation({
           queuedAt: undefined,
           updatedAt: now,
         });
-        await takeSlot(ctx, session);
+        await takeRunSlot(ctx, session);
         await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
           sessionId: session._id,
         });

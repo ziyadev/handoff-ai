@@ -1015,6 +1015,27 @@ describe("messages to a session (queued while it works)", () => {
     expect(fixerAgent()).toMatchObject({ status: "working" });
   });
 
+  test("a follow-up turn holds a run slot until it ends", async () => {
+    const { sessionId } = await withWorker();
+    db.patch("sessions", sessionId, { state: "waiting" });
+    const slots = () =>
+      rows("runSlots").filter((slot) => slot.sessionId === sessionId);
+    expect(slots()).toHaveLength(0);
+    await run(sessionQueue.send, { sessionId, text: "One more thing." });
+    // Counted against the cap at once, without waiting for a drain.
+    expect(slots()).toHaveLength(1);
+    await runEvent(sessionId, {
+      event: "turn-finished",
+      result: { text: "Done.", pushed: false },
+    });
+    expect(sessionOf(sessionId).state).toBe("waiting");
+    expect(slots()).toHaveLength(0);
+    // A turn the runtime starts on its own (an idle session's progress) too.
+    await runEvent(sessionId, { event: "items", items: [] });
+    expect(sessionOf(sessionId).state).toBe("running");
+    expect(slots()).toHaveLength(1);
+  });
+
   test("a finished session is reopened with the message", async () => {
     const { sessionId } = await withWorker();
     db.patch("sessions", sessionId, { state: "finished", endedAt: 5 });

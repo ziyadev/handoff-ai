@@ -1784,3 +1784,32 @@ export const delegationSummary = (
     .split(SENTENCE_END);
   return clampSummary(firstSentence, DELEGATION_SUMMARY_MAX);
 };
+
+/** The session's run slot row (sessionCapacity.ts), if it holds one. */
+export const runSlotOf = async (
+  ctx: Pick<QueryCtx, "db">,
+  sessionId: Id<"sessions">
+): Promise<Doc<"runSlots"> | null> =>
+  await ctx.db
+    .query("runSlots")
+    .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+    .first();
+
+/**
+ * Records that `session` holds a run slot (once): on admission, and when a
+ * follow-up turn sets an idle or suspended session running again, so the
+ * concurrency cap counts it at once. `release` drops it at the turn's end.
+ */
+export const takeRunSlot = async (
+  ctx: Pick<MutationCtx, "db">,
+  session: Pick<Doc<"sessions">, "_id" | "organizationId" | "harnessId">
+): Promise<void> => {
+  if (await runSlotOf(ctx, session._id)) {
+    return;
+  }
+  await ctx.db.insert("runSlots", {
+    organizationId: session.organizationId,
+    harnessId: session.harnessId,
+    sessionId: session._id,
+  });
+};

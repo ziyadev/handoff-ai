@@ -71,6 +71,7 @@ import {
   MAX_LIST_SESSIONS,
   MAX_SESSION_ITEMS_READ,
   sessionStateValidator,
+  takeRunSlot,
   threadError,
   threadKey,
   UPDATE_SUMMARY_MAX,
@@ -1788,6 +1789,10 @@ const applyProgress = async (ctx: MutationCtx, run: RunContext) => {
     event.event === "started" ||
     !(suspended || session.state === "running") ||
     (cliSessionId !== undefined && cliSessionId !== session.cliSessionId);
+  if (!(suspended || session.state === "running")) {
+    // A turn starts (a follow-up included): it holds a run slot until it ends.
+    await takeRunSlot(ctx, session);
+  }
   if (changed || now - session.updatedAt >= PROGRESS_TOUCH_MS) {
     await ctx.db.patch("sessions", session._id, {
       ...run.cli,

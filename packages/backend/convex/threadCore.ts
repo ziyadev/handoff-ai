@@ -32,6 +32,7 @@ import {
   MAX_THREAD_LINKS,
   memberHandles,
   parseMentions,
+  takeRunSlot,
   threadError,
   threadKey,
   userIdOfKey,
@@ -894,7 +895,9 @@ export const deliverToSession = async (
       text: message.text,
     }))
   );
-  // A suspended session wakes up: the runtime restores it for this turn.
+  // A suspended session wakes up: the runtime restores it for this turn,
+  // which holds a run slot until it ends (sessionCapacity.ts).
+  await takeRunSlot(ctx, session);
   await ctx.db.patch("sessions", session._id, {
     state: "running",
     suspendedAt: undefined,
