@@ -19,8 +19,10 @@ import { postEvent } from "./threadCore";
 import {
   clampSummary,
   isChatThread,
+  leadTurnState,
   ORCHESTRATOR_MESSAGE_MAX,
   threadError,
+  withLeadTurn,
 } from "./threadModel";
 import { postAgentMessage } from "./threadOps";
 
@@ -95,7 +97,7 @@ export const working = query({
     if (!thread || isChatThread(thread)) {
       return false;
     }
-    return isWorking(thread);
+    return isWorking(await withLeadTurn(ctx, thread));
   },
 });
 
@@ -108,7 +110,7 @@ export const stopRequested = internalQuery({
     if (!thread) {
       return true;
     }
-    const state = thread.orchestrator;
+    const state = await leadTurnState(ctx, thread);
     return state.stopSeq === turnSeq || state.turnSeq !== turnSeq;
   },
 });

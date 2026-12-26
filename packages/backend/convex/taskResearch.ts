@@ -16,6 +16,7 @@ import {
   CLOSED_THREAD_STATUSES,
   isParkedThread,
   isTerminalSession,
+  leadTurnState,
 } from "./threadModel";
 import { setThreadStatus } from "./threadOps";
 
@@ -65,7 +66,7 @@ export const researchAnswered = async (
     CLOSED_THREAD_STATUSES.has(thread.status) ||
     isParkedThread(thread) ||
     thread.attention === "needs-you" ||
-    thread.orchestrator.running
+    (await leadTurnState(ctx, thread)).running
   ) {
     return false;
   }

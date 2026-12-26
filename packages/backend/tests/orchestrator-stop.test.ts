@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { streamText } from "ai";
 import { getFunctionName } from "convex/server";
-import { FakeDb } from "./fake-db";
+import { FakeDb, setLeadTurnRow, withLeadTurnRow } from "./fake-db";
 
 // Stop (orchestratorStop.ts): a person ends the lead's running turn. The
 // turn is flagged (`stopSeq`), the running turn polls the flag, aborts its
@@ -72,7 +72,10 @@ const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
 
 const rows = (table: string) => db.rows(table) as Row[];
 const threadRow = (id: string) =>
-  rows("threads").find((row) => row._id === id) as Row & {
+  withLeadTurnRow(
+    db,
+    rows("threads").find((row) => row._id === id) as Row
+  ) as Row & {
     orchestrator: Record<string, unknown>;
   };
 
@@ -123,8 +126,9 @@ describe("stop flag", () => {
     expect(
       await run(stop.stopRequested, { threadId: chatId, turnSeq: turnSeq + 1 })
     ).toBe(true);
-    await db.patch("threads", chatId, {
-      orchestrator: { ...threadRow(chatId).orchestrator, turnSeq: turnSeq + 1 },
+    await setLeadTurnRow(db, chatId, {
+      ...threadRow(chatId).orchestrator,
+      turnSeq: turnSeq + 1,
     });
     expect(
       await run(stop.stopRequested, { threadId: chatId, turnSeq: turnSeq + 1 })
@@ -133,8 +137,10 @@ describe("stop flag", () => {
 
   test("an idle chat has nothing to stop", async () => {
     const chatId = await createChat();
-    await db.patch("threads", chatId, {
-      orchestrator: { running: false, pendingWakes: 0, turnSeq: 1 },
+    await setLeadTurnRow(db, chatId, {
+      running: false,
+      pendingWakes: 0,
+      turnSeq: 1,
     });
     expect(await run(chats.stop, { chatId })).toBe("idle");
     expect(rows("threadActivities").some((row) => row.kind === "stopped")).toBe(
@@ -145,15 +151,13 @@ describe("stop flag", () => {
   test("a held message is dropped and the chat says stopped", async () => {
     const chatId = await createChat();
     const now = Date.now();
-    await db.patch("threads", chatId, {
-      orchestrator: {
-        running: false,
-        pendingWakes: 1,
-        turnSeq: 1,
-        heldSince: now,
-        heldUntil: now + 1500,
-        heldSeq: 3,
-      },
+    await setLeadTurnRow(db, chatId, {
+      running: false,
+      pendingWakes: 1,
+      turnSeq: 1,
+      heldSince: now,
+      heldUntil: now + 1500,
+      heldSeq: 3,
     });
     expect(
       (await run<{ working: boolean }>(chats.get, { chatId })).working

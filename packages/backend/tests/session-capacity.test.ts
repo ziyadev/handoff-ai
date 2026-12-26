@@ -356,6 +356,144 @@ describe("drain (cron)", () => {
   });
 });
 
+/**
+ * Runs `admit` with a db that counts the running sessions it reads: each
+ * one's progress writes would conflict with the claim (OCC retries).
+ */
+const otherSessionsReadBy = async (session: Doc<"sessions">) => {
+  let read = 0;
+  const counting = new Proxy(db, {
+    get(target, key) {
+      if (key === "query") {
+        return (table: string) => {
+          const builder = target.query(table) as unknown as Record<
+            string,
+            (...args: unknown[]) => unknown
+          >;
+          if (table !== "sessions") {
+            return builder;
+          }
+          const wrap = (
+            inner: Record<string, (...args: unknown[]) => unknown>
+          ) =>
+            new Proxy(inner, {
+              get(innerTarget, name) {
+                const fn = innerTarget[name as string];
+                if (typeof fn !== "function") {
+                  return fn;
+                }
+                return (...args: unknown[]) => {
+                  const result = fn.apply(innerTarget, args);
+                  if (result instanceof Promise) {
+                    return result.then((found) => {
+                      const docs = Array.isArray(found) ? found : [found];
+                      read += docs.filter(
+                        (doc) =>
+                          doc &&
+                          (doc as Row)._id !== session._id &&
+                          (doc as Row).state === "running"
+                      ).length;
+                      return found;
+                    });
+                  }
+                  return typeof result === "object" && result !== null
+                    ? wrap(
+                        result as Record<
+                          string,
+                          (...args: unknown[]) => unknown
+                        >
+                      )
+                    : result;
+                };
+              },
+            });
+          return wrap(builder);
+        };
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const verdict = await admit(
+    { ...ctx, db: counting } as unknown as MutationCtx,
+    session
+  );
+  return { read, verdict };
+};
+
+const sync = async () =>
+  await run(drainOrg, { organizationId: ORG, harnessId: HARNESS });
+
+describe("run slots", () => {
+  test("only the first claim reads the running sessions (to build the slot rows)", async () => {
+    await seedRunning(3);
+    const first = await seedSession();
+    expect(await otherSessionsReadBy(sessionDoc(first.id))).toEqual({
+      read: 3,
+      verdict: "run",
+    });
+    expect(rows("runSlots")).toHaveLength(4);
+    expect(rows("harnessCapacity")[0]?.slotsSyncedAt).toBeNumber();
+    await db.patch("sessions", first.id, { runAsUserId: "workspace" });
+    const late = await seedSession();
+    expect(await otherSessionsReadBy(sessionDoc(late.id))).toEqual({
+      read: 0,
+      verdict: "queued",
+    });
+  });
+
+  test("the cap holds across many back-to-back claims", async () => {
+    await sync();
+    const sessions = await Promise.all(
+      Array.from({ length: 10 }, () => seedSession())
+    );
+    const verdicts: string[] = [];
+    for (const { id } of sessions) {
+      // biome-ignore lint/performance/noAwaitInLoops: claims commit one by one, as conflicting transactions do.
+      const { read, verdict } = await otherSessionsReadBy(sessionDoc(id));
+      expect(read).toBe(0);
+      verdicts.push(verdict);
+      if (verdict === "run") {
+        await db.patch("sessions", id, { runAsUserId: "workspace" });
+      }
+    }
+    expect(verdicts.filter((verdict) => verdict === "run")).toHaveLength(4);
+    expect(rows("runSlots")).toHaveLength(4);
+
+    // One finishes: its slot goes, and the drain hands it to the oldest queued.
+    const done = sessions[0]?.id ?? "";
+    await db.patch("sessions", done, { state: "waiting" });
+    await release(ctx, sessionDoc(done));
+    expect(rows("runSlots")).toHaveLength(3);
+    scheduled = [];
+    await sync();
+    expect(named("threadRuns:startSessionRun").map((job) => job.args)).toEqual([
+      { sessionId: sessions[4]?.id },
+    ]);
+    expect(rows("runSlots")).toHaveLength(4);
+    // The picked session's own claim takes no second slot.
+    expect(await admit(ctx, sessionDoc(sessions[4]?.id ?? ""))).toBe("run");
+    expect(rows("runSlots")).toHaveLength(4);
+  });
+
+  test("the drain frees slots of sessions that left running without release", async () => {
+    await seedRunning(4);
+    await sync();
+    const queued = await seedSession();
+    expect(await admit(ctx, sessionDoc(queued.id))).toBe("queued");
+    const suspended = rows("sessions").find((item) => item.state === "running");
+    await db.patch("sessions", suspended?._id ?? "", { state: "suspended" });
+    scheduled = [];
+    await sync();
+    expect(
+      rows("runSlots").some((slot) => slot.sessionId === suspended?._id)
+    ).toBe(false);
+    expect(named("threadRuns:startSessionRun").map((job) => job.args)).toEqual([
+      { sessionId: queued.id },
+    ]);
+  });
+});
+
 describe("usage limit", () => {
   const capacity = () => rows("harnessCapacity")[0] ?? {};
 

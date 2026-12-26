@@ -9,7 +9,7 @@ import {
 } from "bun:test";
 import type { ToolSet } from "ai";
 import { getFunctionName } from "convex/server";
-import { FakeDb } from "./fake-db";
+import { FakeDb, withLeadTurnRow } from "./fake-db";
 
 // Failed orchestrator turns (orchestratorWake.ts endTurn / retryTurn): a turn
 // that failed before acting keeps its events and is retried after a
@@ -148,7 +148,10 @@ const turns = () => named("orchestratorRuntime:turn");
 const retries = () => named("orchestratorWake:retryTurn");
 const rows = (table: string) => db.rows(table) as Row[];
 const threadRow = (threadId: string) =>
-  rows("threads").find((row) => row._id === threadId) as Row & {
+  withLeadTurnRow(
+    db,
+    rows("threads").find((row) => row._id === threadId) as Row
+  ) as Row & {
     attention: string;
     orchestrator: State;
   };

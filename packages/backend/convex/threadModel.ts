@@ -1,6 +1,7 @@
 import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { harnessIdValidator } from "./harnessProtocol";
 import { presentedFilesField } from "./presentedFileModel";
 import type { Severity } from "./signalModel";
@@ -221,6 +222,81 @@ export const orchestratorStateValidator = v.object({
   ),
 });
 export type OrchestratorState = Infer<typeof orchestratorStateValidator>;
+
+/**
+ * The lead's turn state lives on its own `threadTurns` row: a wake bumps it
+ * many times a minute under load, and on the thread doc each bump conflicted
+ * with every other thread write and read (OCC retries). Threads without a
+ * row yet keep their legacy `threads.orchestrator`.
+ */
+const leadTurnRow = async (
+  ctx: Pick<QueryCtx, "db">,
+  threadId: Id<"threads">
+): Promise<Doc<"threadTurns"> | null> =>
+  await ctx.db
+    .query("threadTurns")
+    .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+    .unique();
+
+/** The lead orchestrator's turn state (row first, then the thread field). */
+export const leadTurnState = async (
+  ctx: Pick<QueryCtx, "db">,
+  thread: Doc<"threads">
+): Promise<OrchestratorState> =>
+  (await leadTurnRow(ctx, thread._id))?.state ?? thread.orchestrator;
+
+/** The thread with its lead turn state read from `threadTurns`. */
+export const withLeadTurn = async (
+  ctx: Pick<QueryCtx, "db">,
+  thread: Doc<"threads">
+): Promise<Doc<"threads">> => {
+  const row = await leadTurnRow(ctx, thread._id);
+  return row ? { ...thread, orchestrator: row.state } : thread;
+};
+
+/** JSON with object keys sorted and undefined fields left out. */
+const canonical = (value: unknown): string => {
+  if (value === null || typeof value !== "object") {
+    return String(JSON.stringify(value));
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`);
+  return `{${entries.join(",")}}`;
+};
+
+const sameState = (a: OrchestratorState, b: OrchestratorState) =>
+  canonical(a) === canonical(b);
+
+/**
+ * Stores the lead's turn state on its row, only when it changed. The
+ * thread's `orchestrator.running` mirrors the row's flag (written when it
+ * flips, about twice a turn) so lists and board cards read it without a
+ * read per thread; everything else is read from the row.
+ */
+export const writeLeadTurn = async (
+  ctx: Pick<MutationCtx, "db">,
+  thread: Doc<"threads">,
+  state: OrchestratorState
+): Promise<void> => {
+  const row = await leadTurnRow(ctx, thread._id);
+  const current = row?.state ?? thread.orchestrator;
+  if (sameState(current, state)) {
+    return;
+  }
+  if (row) {
+    await ctx.db.patch("threadTurns", row._id, { state });
+  } else {
+    await ctx.db.insert("threadTurns", { threadId: thread._id, state });
+  }
+  const fresh = await ctx.db.get("threads", thread._id);
+  if (fresh && fresh.orchestrator.running !== state.running) {
+    await ctx.db.patch("threads", thread._id, {
+      orchestrator: { ...fresh.orchestrator, running: state.running },
+    });
+  }
+};
 
 export const lastUpdateValidator = v.object({
   authorKey: v.string(),
@@ -1707,4 +1783,33 @@ export const delegationSummary = (
     .trim()
     .split(SENTENCE_END);
   return clampSummary(firstSentence, DELEGATION_SUMMARY_MAX);
+};
+
+/** The session's run slot row (sessionCapacity.ts), if it holds one. */
+export const runSlotOf = async (
+  ctx: Pick<QueryCtx, "db">,
+  sessionId: Id<"sessions">
+): Promise<Doc<"runSlots"> | null> =>
+  await ctx.db
+    .query("runSlots")
+    .withIndex("by_sessionId", (q) => q.eq("sessionId", sessionId))
+    .first();
+
+/**
+ * Records that `session` holds a run slot (once): on admission, and when a
+ * follow-up turn sets an idle or suspended session running again, so the
+ * concurrency cap counts it at once. `release` drops it at the turn's end.
+ */
+export const takeRunSlot = async (
+  ctx: Pick<MutationCtx, "db">,
+  session: Pick<Doc<"sessions">, "_id" | "organizationId" | "harnessId">
+): Promise<void> => {
+  if (await runSlotOf(ctx, session._id)) {
+    return;
+  }
+  await ctx.db.insert("runSlots", {
+    organizationId: session.organizationId,
+    harnessId: session.harnessId,
+    sessionId: session._id,
+  });
 };

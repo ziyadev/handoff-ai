@@ -40,6 +40,7 @@ import {
   threadKey,
   threadStatusValidator,
   userKey,
+  withLeadTurn,
 } from "./threadModel";
 import { haltThreadWork } from "./threadOps";
 import { effectivePermissionMode } from "./threadPermissions";
@@ -289,7 +290,7 @@ export const get = query({
         ? leadAgent.modelId
         : (lead?.modelId ?? leadAgent?.modelId ?? null),
       modelPinned: leadAgent?.modelPinned === true,
-      working: isWorking(chat),
+      working: isWorking(await withLeadTurn(ctx, chat)),
       chatWith: chat.chatWith ?? null,
       answering: {
         orchestratorId: chat.leadOrchestratorId,

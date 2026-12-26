@@ -9,7 +9,7 @@ import {
 } from "bun:test";
 import { getFunctionName } from "convex/server";
 import type { Doc } from "../convex/_generated/dataModel";
-import { FakeDb } from "./fake-db";
+import { FakeDb, withLeadTurnRow } from "./fake-db";
 
 // `wait` names what will wake the orchestrator (orchestratorContext
 // registerWait): a wait nothing can end is refused with what is actually
@@ -142,7 +142,10 @@ const run = async <T = unknown>(fn: unknown, args: unknown = {}) =>
 const named = (name: string) => scheduled.filter((job) => job.name === name);
 const rows = (table: string) => db.rows(table) as Row[];
 const threadRow = (threadId: string) =>
-  rows("threads").find((row) => row._id === threadId) as Row & {
+  withLeadTurnRow(
+    db,
+    rows("threads").find((row) => row._id === threadId) as Row
+  ) as Row & {
     leadOrchestratorId: string;
     orchestrator: { waitingOn?: { kind: string; until?: number } };
   };

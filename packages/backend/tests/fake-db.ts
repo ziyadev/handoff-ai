@@ -337,3 +337,31 @@ export class FakeDb {
     };
   }
 }
+
+/**
+ * A thread row as the backend reads it: the lead's turn state from its
+ * `threadTurns` row when there is one (threadModel.leadTurnState).
+ */
+export const withLeadTurnRow = <Row extends Record<string, unknown>>(
+  db: FakeDb,
+  thread: Row
+): Row => {
+  const turn = db
+    .rows("threadTurns")
+    .find((row) => row.threadId === thread._id);
+  return turn ? { ...thread, orchestrator: turn.state } : thread;
+};
+
+/** Sets the lead's turn state: the thread field and its row, if any. */
+export const setLeadTurnRow = async (
+  db: FakeDb,
+  threadId: string,
+  state: Record<string, unknown>,
+  fields: Record<string, unknown> = {}
+): Promise<void> => {
+  await db.patch("threads", threadId, { ...fields, orchestrator: state });
+  const turn = db.rows("threadTurns").find((row) => row.threadId === threadId);
+  if (turn) {
+    await db.patch("threadTurns", turn._id, { state });
+  }
+};

@@ -23,6 +23,7 @@ import {
   threadKey,
   threadPriorityValidator,
   threadStatusValidator,
+  withLeadTurn,
 } from "./threadModel";
 
 // Teammate pages and live counts (docs/plans/multica-learnings.md, 1.3 and
@@ -172,7 +173,9 @@ const threadGetter = (ctx: QueryCtx) => {
     if (hit) {
       return hit;
     }
-    const next = ctx.db.get("threads", id);
+    const next = ctx.db
+      .get("threads", id)
+      .then((thread) => (thread ? withLeadTurn(ctx, thread) : null));
     cache.set(id, next);
     return next;
   };

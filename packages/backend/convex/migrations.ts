@@ -16,7 +16,7 @@ import { normalizeTheme } from "./preferences";
 import schema from "./schema";
 import { seedMatchFor } from "./teamSeed";
 import { involvedUsers, threadAgents, workspaceMembers } from "./threadCore";
-import { MAX_HUMAN_USERS, MAX_TIMELINE } from "./threadModel";
+import { MAX_HUMAN_USERS, MAX_TIMELINE, withLeadTurn } from "./threadModel";
 import { orchestratorDefaultMode } from "./threadPermissions";
 import { listTodoRows, planCountFields } from "./threadTodos";
 
@@ -267,10 +267,11 @@ export const settleStaleAgent = async (
   if (doc.status !== "working") {
     return;
   }
-  const thread = await ctx.db.get("threads", doc.threadId);
-  if (!thread) {
+  const stored = await ctx.db.get("threads", doc.threadId);
+  if (!stored) {
     return;
   }
+  const thread = await withLeadTurn(ctx, stored);
   if (doc.kind === "worker") {
     const session = doc.sessionId
       ? await ctx.db.get("sessions", doc.sessionId)

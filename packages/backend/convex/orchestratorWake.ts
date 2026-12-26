@@ -21,9 +21,11 @@ import {
   isLeadAgent,
   isParkedThread,
   isSpecialistOf,
+  leadTurnState,
   MAX_PENDING_EVENTS,
   STALE_TURN_MS,
   wakePayloadValidator,
+  writeLeadTurn,
 } from "./threadModel";
 import { lastTypedAt } from "./threadPresence";
 
@@ -31,8 +33,9 @@ import { lastTypedAt } from "./threadPresence";
 // Every event for one of a thread's orchestrators (signal, human message,
 // worker finished, CI, approval, hand-off, specialist report...) appends an
 // `orchestratorEvents` row. Each orchestrator agent of a thread has its own
-// queue and turn state: the lead's lives on the thread (`threads.orchestrator`,
-// events without `agentKey`), a specialist's on its `threadAgents` row
+// queue and turn state: the lead's lives on its `threadTurns` row (legacy
+// `threads.orchestrator` until the first write; events without `agentKey`),
+// a specialist's on its `threadAgents` row
 // (`turn`, events with its `agentKey`). At most one turn runs per
 // orchestrator: if none is running, the wake marks it running and schedules
 // `orchestratorRuntime.turn` at once; otherwise the event waits and
@@ -237,7 +240,7 @@ const loadOwner = async (
       return { thread, specialist: agent, state: agent.turn ?? IDLE_STATE };
     }
   }
-  return { thread, specialist: null, state: thread.orchestrator };
+  return { thread, specialist: null, state: await leadTurnState(ctx, thread) };
 };
 
 const ownerKey = (owner: TurnOwner) => owner.specialist?.key;
@@ -345,7 +348,7 @@ const writeState = async (
   if (owner.specialist) {
     await ctx.db.patch("threadAgents", owner.specialist._id, { turn: state });
   } else {
-    await ctx.db.patch("threads", owner.thread._id, { orchestrator: state });
+    await writeLeadTurn(ctx, owner.thread, state);
   }
 };
 
@@ -777,10 +780,6 @@ export const isStaleState = (state: OrchestratorState, now: number) => {
   const startedAt = state.turnStartedAt ?? 0;
   return now - startedAt >= STALE_TURN_MS || startedAt < deploymentStartedAt();
 };
-
-/** Whether the thread's lead turn is past STALE_TURN_MS. */
-export const isStaleTurn = (thread: Doc<"threads">, now: number) =>
-  isStaleState(thread.orchestrator, now);
 
 export interface WakeInput {
   /**
@@ -1496,7 +1495,7 @@ const turnOwners = async (
 ): Promise<TurnOwner[]> => {
   const agents = await threadAgents(ctx, thread._id);
   return [
-    { thread, specialist: null, state: thread.orchestrator },
+    { thread, specialist: null, state: await leadTurnState(ctx, thread) },
     ...agents
       .filter((agent) => isSpecialistAgent(agent, thread))
       .map((agent) => ({
@@ -1524,7 +1523,7 @@ export const stopLeadTurn = async (
   const owner: TurnOwner = {
     thread,
     specialist: null,
-    state: thread.orchestrator,
+    state: await leadTurnState(ctx, thread),
   };
   const { state } = owner;
   if (state.running && !isStaleState(state, Date.now())) {

@@ -5,7 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { harnessIdValidator } from "./harnessProtocol";
 import { postEvent, sessionAgent, setAgentStatus } from "./threadCore";
-import { CLOSED_THREAD_STATUSES } from "./threadModel";
+import { CLOSED_THREAD_STATUSES, runSlotOf, takeRunSlot } from "./threadModel";
 
 // Run slots per workspace and harness (harnessCapacity): every worker
 // session of a workspace runs on one subscription. `admit` decides whether
@@ -19,6 +19,13 @@ import { CLOSED_THREAD_STATUSES } from "./threadModel";
 // queued once it was claimed (`runAsUserId`) or picked by `drainOrg` (it
 // keeps `queueReason` until `admit` lets it run). Follow-up turns to an
 // idle session are not gated.
+//
+// Each slot holder also has a `runSlots` row, so `admit` (every claimed
+// run) counts those rows instead of reading the running sessions, which
+// their own progress writes keep changing. The first claim builds the rows
+// from the sessions; `release` drops a session's row and drainOrg matches
+// the rows to the sessions again (syncSlots), so a session that left
+// running another way frees its slot at the next drain.
 
 type HarnessId = Doc<"sessions">["harnessId"];
 type QueueReason = NonNullable<Doc<"sessions">["queueReason"]>;
@@ -27,6 +34,8 @@ type QueueReason = NonNullable<Doc<"sessions">["queueReason"]>;
 export const DEFAULT_MAX_CONCURRENT = 4;
 /** Sessions read per state when counting active runs. */
 const STATE_SCAN = 50;
+/** Slot rows read when counting runs (as many as the sessions counted). */
+const SLOT_SCAN = 2 * STATE_SCAN;
 /** `starting` sessions read when draining a workspace's queue. */
 const QUEUE_SCAN = 200;
 /** `starting` sessions read by the cron. */
@@ -97,13 +106,12 @@ const holdsSlot = (session: Doc<"sessions">) =>
 const isQueued = (session: Doc<"sessions">) =>
   session.state === "starting" && session.queuedAt !== undefined;
 
-/** Runs of the workspace's harness that occupy a slot, except `exceptId`. */
-const activeCount = async (
+/** Sessions of the workspace's harness that occupy a slot (read from the sessions). */
+const slotHolders = async (
   ctx: MutationCtx,
   organizationId: string,
-  harnessId: HarnessId,
-  exceptId?: Id<"sessions">
-): Promise<number> => {
+  harnessId: HarnessId
+): Promise<Doc<"sessions">[]> => {
   const running = await sessionsIn(ctx, organizationId, "running", STATE_SCAN);
   const starting = await sessionsIn(
     ctx,
@@ -111,12 +119,56 @@ const activeCount = async (
     "starting",
     STATE_SCAN
   );
-  const counted = (session: Doc<"sessions">) =>
-    session.harnessId === harnessId && session._id !== exceptId;
-  return (
-    running.filter(counted).length +
-    starting.filter((session) => counted(session) && holdsSlot(session)).length
-  );
+  return [
+    ...running.filter((session) => session.harnessId === harnessId),
+    ...starting.filter(
+      (session) => session.harnessId === harnessId && holdsSlot(session)
+    ),
+  ];
+};
+
+/**
+ * Matches the slot rows to the sessions that hold a slot (some leave
+ * running without `release`: a manual suspend, an idle watchdog, a follow-up
+ * turn that runs without `admit`), writing only what differs, and marks the
+ * capacity row synced. Returns the number of slots in use.
+ */
+const syncSlots = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId,
+  row: Doc<"harnessCapacity"> | null
+): Promise<number> => {
+  const holders = await slotHolders(ctx, organizationId, harnessId);
+  const slots = await slotRows(ctx, organizationId, harnessId);
+  const holderIds = new Set<string>(holders.map((session) => session._id));
+  const slotIds = new Set<string>(slots.map((slot) => slot.sessionId));
+  await Promise.all([
+    ...slots
+      .filter((slot) => !holderIds.has(slot.sessionId))
+      .map((slot) => ctx.db.delete("runSlots", slot._id)),
+    ...holders
+      .filter((session) => !slotIds.has(session._id))
+      .map((session) =>
+        ctx.db.insert("runSlots", {
+          organizationId,
+          harnessId,
+          sessionId: session._id,
+        })
+      ),
+  ]);
+  if (row === null) {
+    await ctx.db.insert("harnessCapacity", {
+      organizationId,
+      harnessId,
+      slotsSyncedAt: Date.now(),
+    });
+  } else if (row.slotsSyncedAt === undefined) {
+    await ctx.db.patch("harnessCapacity", row._id, {
+      slotsSyncedAt: Date.now(),
+    });
+  }
+  return holders.length;
 };
 
 const queuedAheadOf = async (
@@ -177,11 +229,43 @@ const enqueue = async (
   }
 };
 
+/** The slot rows of a workspace's harness (sessions holding a run slot). */
+const slotRows = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  harnessId: HarnessId
+): Promise<Doc<"runSlots">[]> =>
+  await ctx.db
+    .query("runSlots")
+    .withIndex("by_organizationId_and_harnessId", (q) =>
+      q.eq("organizationId", organizationId).eq("harnessId", harnessId)
+    )
+    .take(SLOT_SCAN);
+
+/**
+ * Runs holding a slot, other than `session`. Slot rows are counted instead
+ * of the running sessions themselves (the first claim builds them, see
+ * syncSlots): those change with every progress write,
+ * and reading them made each claim conflict with every running session.
+ */
+const slotsInUse = async (
+  ctx: MutationCtx,
+  row: Doc<"harnessCapacity"> | null,
+  session: Doc<"sessions">
+): Promise<number> => {
+  if (row?.slotsSyncedAt === undefined) {
+    // First claim of the workspace's harness: build the rows from the sessions once.
+    await syncSlots(ctx, session.organizationId, session.harnessId, row);
+  }
+  const slots = await slotRows(ctx, session.organizationId, session.harnessId);
+  return slots.filter((slot) => slot.sessionId !== session._id).length;
+};
+
 /**
  * Whether a session about to start may run now: `"queued"` while the
  * harness is past its usage limit or the workspace already runs its cap.
  * Idempotent per session: a session that already holds a slot (a retried
- * start) runs without taking a second one.
+ * start, or one drainOrg picked) runs without taking a second one.
  */
 export const admit = async (
   ctx: MutationCtx,
@@ -195,18 +279,12 @@ export const admit = async (
   }
   const claimed =
     session.queuedAt === undefined && session.runAsUserId !== undefined;
-  const active = claimed
-    ? 0
-    : await activeCount(
-        ctx,
-        session.organizationId,
-        session.harnessId,
-        session._id
-      );
+  const active = claimed ? 0 : await slotsInUse(ctx, row, session);
   if (active >= maxConcurrentOf(row)) {
     await enqueue(ctx, session, "concurrency", active);
     return "queued";
   }
+  await takeRunSlot(ctx, session);
   if (session.queuedAt !== undefined || session.queueReason !== undefined) {
     await ctx.db.patch("sessions", session._id, {
       queuedAt: undefined,
@@ -222,6 +300,10 @@ export const release = async (
   ctx: MutationCtx,
   session: Doc<"sessions">
 ): Promise<void> => {
+  const slot = await runSlotOf(ctx, session._id);
+  if (slot) {
+    await ctx.db.delete("runSlots", slot._id);
+  }
   await ctx.scheduler.runAfter(0, internal.sessionCapacity.drainOrg, {
     organizationId: session.organizationId,
     harnessId: session.harnessId,
@@ -300,7 +382,7 @@ export const drainOrg = internalMutation({
     }
     const free =
       maxConcurrentOf(row) -
-      (await activeCount(ctx, organizationId, harnessId));
+      (await syncSlots(ctx, organizationId, harnessId, row));
     if (free <= 0) {
       return null;
     }
@@ -335,6 +417,7 @@ export const drainOrg = internalMutation({
           queuedAt: undefined,
           updatedAt: now,
         });
+        await takeRunSlot(ctx, session);
         await ctx.scheduler.runAfter(0, internal.threadRuns.startSessionRun, {
           sessionId: session._id,
         });

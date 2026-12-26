@@ -78,6 +78,7 @@ const deleteThreadChildren = async (
     attachments,
     todos,
     plans,
+    turns,
     approvalHeads,
     marks,
   ] = await Promise.all([
@@ -130,6 +131,10 @@ const deleteThreadChildren = async (
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .take(budget),
     ctx.db
+      .query("threadTurns")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .take(budget),
+    ctx.db
       .query("approvalHeads")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .take(budget),
@@ -156,6 +161,7 @@ const deleteThreadChildren = async (
     ...liveRows.map((row) => () => ctx.db.delete("agentLive", row._id)),
     ...todos.map((row) => () => ctx.db.delete("threadTodos", row._id)),
     ...plans.map((row) => () => ctx.db.delete("threadPlans", row._id)),
+    ...turns.map((row) => () => ctx.db.delete("threadTurns", row._id)),
     ...approvalHeads.map(
       (row) => () => ctx.db.delete("approvalHeads", row._id)
     ),

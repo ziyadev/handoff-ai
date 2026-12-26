@@ -58,6 +58,7 @@ import {
 import {
   agentLiveFields,
   orchestratorEventFields,
+  orchestratorStateValidator,
   sessionCheckFields,
   sessionFields,
   sessionItemValidator,
@@ -182,6 +183,12 @@ export default defineSchema({
   ]),
   // The plan's id counter and card counts, off the thread doc (threadTodos.ts).
   threadPlans: defineTable(threadPlanFields).index("by_threadId", ["threadId"]),
+  // The lead orchestrator's turn/wait state, one row per thread
+  // (orchestratorWake.ts). Absent = the thread's legacy `orchestrator` field.
+  threadTurns: defineTable({
+    threadId: v.id("threads"),
+    state: orchestratorStateValidator,
+  }).index("by_threadId", ["threadId"]),
   // Agents' own to-do lists, one row per session (sessionTodos.ts).
   sessionTodos: defineTable(sessionTodoFields)
     .index("by_sessionId", ["sessionId"])
@@ -721,7 +728,20 @@ export default defineSchema({
     limitHitAt: v.optional(v.number()),
     // Probe runs tried since the limit was hit.
     probeAttempt: v.optional(v.number()),
+    // When `runSlots` were first built from the sessions (the first claim or
+    // drain); unset = not yet.
+    slotsSyncedAt: v.optional(v.number()),
   }).index("by_organizationId_and_harnessId", ["organizationId", "harnessId"]),
+  // One row per session holding a run slot (sessionCapacity.ts): claiming a
+  // run counts these instead of reading every running session, which the
+  // runs' own progress writes keep changing (OCC retries under load).
+  runSlots: defineTable({
+    organizationId: v.string(),
+    harnessId: harnessIdValidator,
+    sessionId: v.id("sessions"),
+  })
+    .index("by_organizationId_and_harnessId", ["organizationId", "harnessId"])
+    .index("by_sessionId", ["sessionId"]),
   // In-flight Claude `setup-token` sign-ins driven by the Worker's LoginSession DO (the
   // document id is the Worker's attemptId). Short-lived: expired by a
   // scheduled function and deleted an hour after they end.
