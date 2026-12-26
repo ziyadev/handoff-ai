@@ -11,6 +11,10 @@
 // path the way agents present their work (Handoff shows them in the thread).
 // For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
 // that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
+// `TODO-PLAN:<total>:<done,done,...>:<ms>` (todo-progress.ts) keeps a to-do
+// list with TodoWrite first, the way Claude Code 2.1.358 does (the tool_use,
+// then its result with `tool_use_result.oldTodos/newTodos`): one call per
+// listed done count, `<ms>` apart, the item after the done ones in progress.
 // `STRESS-HEAVY:<seconds>` streams like a busy agent for that long: many tool
 // calls, huge tool outputs and multi-MB lines, stderr noise, and a CPU-bound
 // child process (a stand-in for Blender). With `STRESS-CRASH` it dies
@@ -302,6 +306,15 @@ const presentFiles = (dir) => {
 };
 
 const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
+const TODO_PLAN = /TODO-PLAN:(?<total>\d+):(?<steps>[\d,]+):(?<ms>\d+)/u;
+/** [title, the line shown while it is in progress] */
+const TODO_TITLES = [
+  ["Read the failing test", "Reading the failing test"],
+  ["Find where the total is computed", "Finding where the total is computed"],
+  ["Fix the rounding", "Fixing the rounding"],
+  ["Add a regression test", "Adding a regression test"],
+  ["Run the whole suite", "Running the whole suite"],
+];
 const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
 const STRESS_HEAVY = /STRESS-HEAVY:(?<seconds>\d+)/u;
 const STRESS_CRASH = "STRESS-CRASH";
@@ -333,6 +346,75 @@ const emit = (event) => {
   process.stdout.write(
     `${JSON.stringify({ ...event, session_id: SESSION_ID })}\n`
   );
+};
+
+/** The list with `done` items done and the next one in progress. */
+const todoList = (total, done) =>
+  Array.from({ length: total }, (_, index) => {
+    const [title, activeForm] = TODO_TITLES[index] ?? [
+      `Step ${index + 1}`,
+      `Doing step ${index + 1}`,
+    ];
+    let status = "pending";
+    if (index < done) {
+      status = "completed";
+    } else if (index === done) {
+      status = "in_progress";
+    }
+    return {
+      content: title,
+      status,
+      activeForm,
+    };
+  });
+
+/** TodoWrite calls as TODO-PLAN asks, each followed by its result. */
+const keepTodos = async (prompt) => {
+  const match = TODO_PLAN.exec(prompt)?.groups;
+  if (!match) {
+    return;
+  }
+  const total = Number(match.total);
+  const pause = Number(match.ms);
+  let old = [];
+  for (const [index, done] of match.steps.split(",").map(Number).entries()) {
+    const todos = todoList(total, done);
+    const id = `toolu_e2e_todo_${index}`;
+    emit({
+      type: "assistant",
+      message: {
+        id: `msg_e2e_todo_${index}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-6",
+        content: [
+          { type: "tool_use", id, name: "TodoWrite", input: { todos } },
+        ],
+        usage: { input_tokens: 10, output_tokens: 1 },
+      },
+      parent_tool_use_id: null,
+    });
+    emit({
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          {
+            tool_use_id: id,
+            type: "tool_result",
+            content:
+              "Todos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable",
+          },
+        ],
+      },
+      parent_tool_use_id: null,
+      tool_use_result: { oldTodos: old, newTodos: todos },
+    });
+    old = todos;
+    note(`todos ${done}/${total}`);
+    // biome-ignore lint/performance/noAwaitInLoops: one update after the other, like the agent.
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
 };
 
 const readStdin = async () => {
@@ -527,6 +609,7 @@ const main = async () => {
   note(`skills: ${JSON.stringify(listSkills())}`);
   const prompt = await readStdin();
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
+  await keepTodos(prompt);
   const research = prompt.includes(RESEARCH_PROMPT);
   note(`research: ${research}`);
   if (research) {

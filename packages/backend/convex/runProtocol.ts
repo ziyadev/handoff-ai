@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import type { PresentedFile } from "./presentedFileModel";
 import { parsePresentedFiles, presentedFilesField } from "./presentedFileModel";
+import type { SessionTodo } from "./sessionTodoModel";
+import { parseSessionTodos } from "./sessionTodoModel";
 
 // The runtime Worker's harness-run callback (POST /harness/callback with
 // `kind: "run"`, docs/threads-runtime-design.md "Runtime Worker"). Hand-rolled
@@ -233,6 +235,11 @@ export interface RunEvent {
   seq?: number;
   sessionId: string;
   snapshotSavedAt?: number;
+  /**
+   * `items` only: the agent's whole to-do list, when it changed. Applied on
+   * its own (sessionTodos.apply), never with the rest of the event.
+   */
+  todos?: SessionTodo[];
   /** Turn number within the run the event belongs to. */
   turn?: number;
   url?: string;
@@ -433,6 +440,14 @@ const parseSequence = (
   };
 };
 
+const parseTodosField = (
+  event: RunEventName,
+  value: Record<string, unknown>
+): Pick<RunEvent, "todos"> => {
+  const todos = event === "items" ? parseSessionTodos(value.todos) : undefined;
+  return todos ? { todos } : {};
+};
+
 /** Validates a run callback body; null if malformed. */
 export const parseRunEvent = (value: unknown): RunEvent | null => {
   if (!isRecord(value)) {
@@ -497,5 +512,6 @@ export const parseRunEvent = (value: unknown): RunEvent | null => {
   }
   Object.assign(parsed, parseFailureCode(event, value));
   Object.assign(parsed, parseSequence(value));
+  Object.assign(parsed, parseTodosField(event, value));
   return parsed;
 };

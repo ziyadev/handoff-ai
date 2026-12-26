@@ -16,6 +16,7 @@ import type {
   SessionRunOption,
   SessionSheetData,
 } from "#/components/sessions/session-types.ts";
+import { AgentChecklists } from "#/components/thread/agent-checklist.tsx";
 import type { WorkerRun } from "#/components/thread/agents-panel.tsx";
 import {
   AgentsPanel,
@@ -77,6 +78,7 @@ import {
   prefersReducedMotion,
   useStickToBottom,
 } from "#/hooks/use-stick-to-bottom.ts";
+import { pinnedChecklists, planChecklistSessions } from "#/lib/agent-todos.ts";
 import {
   remoteTargetOf,
   sessionControl,
@@ -435,6 +437,11 @@ export const ThreadPage = ({
   );
   const planInView = useInViewport(scrollEl, planEl);
   const planOpen = hasOpenTodos(state.todos);
+  const checklists = pinnedChecklists(
+    state.agentTodos,
+    state.participants,
+    planChecklistSessions(state.todos, state.agentTodos)
+  );
   const showPinned =
     planOpen && (planAnchorId === undefined || planInView === false);
   const showPlanInThread = useCallback(() => {
@@ -446,6 +453,7 @@ export const ThreadPage = ({
   }, [planEl]);
   const planCard = (
     <ThreadPlan
+      agentTodos={state.agentTodos}
       announce
       byId={state.byId}
       onOpenSession={onOpenSession}
@@ -806,6 +814,7 @@ export const ThreadPage = ({
           <div className="max-nav:px-4 mx-auto w-full max-w-[820px] shrink-0 px-6 pt-1 pb-4 max-sm:pb-3">
             {showPinned ? (
               <ThreadPlan
+                agentTodos={state.agentTodos}
                 announce={planAnchorId === undefined}
                 byId={state.byId}
                 onOpenSession={onOpenSession}
@@ -814,6 +823,7 @@ export const ThreadPage = ({
                 variant="pinned"
               />
             ) : null}
+            <AgentChecklists lists={checklists} />
             {closedResearch ? (
               <FindingsClosed
                 findingsId={findingsId}
