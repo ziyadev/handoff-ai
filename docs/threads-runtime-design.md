@@ -13,9 +13,9 @@ harness run in a container -> PR/CI -> back to the orchestrator -> humans.
   models selectable). It talks in the thread and acts through **tools**.
 - **Worker**: an agent role (`agentRoles`) instantiated in a thread. It runs a
   coding **harness** (Claude Code / Copilot / Cursor CLI) in its own container.
-- **Session**: one worker's harness run (container + CLI conversation). A human
-  can **take over** a session: their messages go straight to the CLI in that
-  container; the orchestrator is not involved until **hand back**.
+- **Session**: one worker's harness run (container + CLI conversation). People
+  can **message** a session from its view like another participant: while it
+  works the message is queued and goes in when its turn ends (never mid-turn).
 
 ## Runtime choice
 
@@ -285,12 +285,20 @@ Callback `POST /harness/callback` with `kind: "run"` (posted in order):
   still committed and pushed).
 - `stopped`: after `/run/stop`; no `turn-finished` for the killed turn.
 
-## Human take over
+## People messaging a session
 
-`sessions.takeOver` -> driver human, agent status `paused`, `takeover` event.
-`sessions.sendAsDriver(text)` -> `sessionItems` message + `/run/message`.
-Replies stream back as transcript items. `sessions.handBack` -> driver agent,
-`handback` event, orchestrator wakes with "<name> handed back <agent>".
+`sessionQueue.send(sessionId, text)`: while the session is in a turn (or not
+started) the message is stored in `sessionQueue` and shown at the end of the
+transcript as queued; `sessionQueue.cancel` takes it back (author only). When
+the turn ends (`turn-finished`), the same mutation that applies it delivers
+every queued message, oldest first, as one follow-up turn: transcript
+`message` items, then `/run/message` with their text joined and a stable
+`messageId` (`queue:<first id>`), so the runtime queues a retry once. The
+runtime runs it with each harness's resume (`--resume`, `codex exec resume`,
+`--session-id`, `--conversation`). An idle session takes the message at once;
+a finished or failed one is reopened with it; a paused one keeps it until
+Start. Stop is the only interrupt. Driving by a person is only Continue in
+Claude (Remote Control); `sessions.handBack` ends it.
 
 ## Web
 

@@ -2,7 +2,6 @@ import {
   ComputerPhoneSyncIcon,
   GitBranchIcon,
   GitPullRequestIcon,
-  HandIcon,
   MessageMultiple01Icon,
   MoreHorizontalIcon,
   PauseIcon,
@@ -62,7 +61,6 @@ import { isEnded, remoteTargetOf, sessionControl } from "#/lib/sessions.ts";
 
 interface DriveControlProps {
   onHandBack: () => void;
-  onTakeOver: () => void;
   session: SessionSummary;
 }
 
@@ -93,12 +91,8 @@ const HandBackButton = ({
   );
 };
 
-/** Take over (primary) / "<Name> is driving" + Hand back. */
-export const DriveControl = ({
-  onHandBack,
-  onTakeOver,
-  session,
-}: DriveControlProps) => {
+/** "<Name> is driving" (Continue in Claude) + Hand back; else "Session ended". */
+export const DriveControl = ({ onHandBack, session }: DriveControlProps) => {
   const { driver } = session;
   if (isHumanDriving(driver)) {
     const { self, name } = driver;
@@ -135,12 +129,7 @@ export const DriveControl = ({
   if (isEnded(session.state)) {
     return <span className="text-fg-3 text-sm">Session ended</span>;
   }
-  return (
-    <Button onClick={onTakeOver} size="sm">
-      <Icon icon={HandIcon} />
-      Take over
-    </Button>
-  );
+  return null;
 };
 
 const PullRequestChip = ({ pr }: { pr: SessionSummary["pr"] }) => {
@@ -263,7 +252,6 @@ interface WorkspaceHeaderProps {
   onResume: () => Promise<boolean>;
   onStop: () => void;
   onSuspend: () => Promise<boolean>;
-  onTakeOver: () => void;
   session: SessionSummary;
   siblings: SessionSummary[];
 }
@@ -277,7 +265,6 @@ export const WorkspaceHeader = ({
   onResume,
   onStop,
   onSuspend,
-  onTakeOver,
   session,
   siblings,
 }: WorkspaceHeaderProps) => {
@@ -303,11 +290,7 @@ export const WorkspaceHeader = ({
         <PullRequestChip pr={session.pr} />
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <DriveControl
-          onHandBack={onHandBack}
-          onTakeOver={onTakeOver}
-          session={session}
-        />
+        <DriveControl onHandBack={onHandBack} session={session} />
         <span className="text-fg-2 px-1 text-xs tabular-nums max-sm:hidden">
           <span className="sr-only">Cost </span>
           {formatUsd(session.cost)}

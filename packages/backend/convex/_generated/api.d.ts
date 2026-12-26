@@ -171,6 +171,8 @@ import type * as runProtocol from "../runProtocol.js";
 import type * as sessionBrief from "../sessionBrief.js";
 import type * as sessionCapacity from "../sessionCapacity.js";
 import type * as sessionGit from "../sessionGit.js";
+import type * as sessionQueue from "../sessionQueue.js";
+import type * as sessionQueueCore from "../sessionQueueCore.js";
 import type * as sessionTodoModel from "../sessionTodoModel.js";
 import type * as sessionTodos from "../sessionTodos.js";
 import type * as sessionWatchdog from "../sessionWatchdog.js";
@@ -412,6 +414,8 @@ declare const fullApi: ApiFromModules<{
   sessionBrief: typeof sessionBrief;
   sessionCapacity: typeof sessionCapacity;
   sessionGit: typeof sessionGit;
+  sessionQueue: typeof sessionQueue;
+  sessionQueueCore: typeof sessionQueueCore;
   sessionTodoModel: typeof sessionTodoModel;
   sessionTodos: typeof sessionTodos;
   sessionWatchdog: typeof sessionWatchdog;

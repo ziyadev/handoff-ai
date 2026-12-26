@@ -63,6 +63,7 @@ const orchestratorMerge = await import("../convex/orchestratorMerge");
 const orchestratorWake = await import("../convex/orchestratorWake");
 const orchestratorRuntime = await import("../convex/orchestratorRuntime");
 const sessions = await import("../convex/sessions");
+const sessionQueue = await import("../convex/sessionQueue");
 const threadDispatch = await import("../convex/threadDispatch");
 const threadSummaries = await import("../convex/threadSummaries");
 const workerReports = await import("../convex/workerReports");
@@ -865,6 +866,163 @@ const sessionOf = (sessionId: string) =>
 const fixerAgent = () =>
   rows("threadAgents").find((row) => row.key === "fixer") as Row;
 
+describe("messages to a session (queued while it works)", () => {
+  const messageRuns = () => scheduledNamed("threadRuns:messageRun");
+  const messageItems = (sessionId: string) =>
+    rows("sessionItems")
+      .filter(
+        (row) =>
+          row.sessionId === sessionId &&
+          row.type === "message" &&
+          String(row.authorId).startsWith("user:")
+      )
+      .map((row) => row.text);
+  const queued = (sessionId: string) =>
+    run<{ _id: string; mine: boolean; text: string }[]>(sessionQueue.list, {
+      sessionId,
+    });
+  const finishTurn = (sessionId: string) =>
+    runEvent(sessionId, {
+      event: "turn-finished",
+      result: { text: "Done with that step.", pushed: false },
+    });
+
+  test("while a turn runs, messages wait in order and nothing is interrupted", async () => {
+    const { sessionId } = await withWorker();
+    expect(
+      await run(sessionQueue.send, { sessionId, text: " Use the v2 API. " })
+    ).toEqual({ queued: true });
+    expect(
+      await run(sessionQueue.send, { sessionId, text: "And add a test." })
+    ).toEqual({ queued: true });
+    expect(
+      (await queued(sessionId)).map((row) => [row.text, row.mine])
+    ).toEqual([
+      ["Use the v2 API.", true],
+      ["And add a test.", true],
+    ]);
+    // Not sent to the runtime, not in the transcript, the turn keeps going.
+    expect(messageRuns()).toHaveLength(0);
+    expect(messageItems(sessionId)).toEqual([]);
+    expect(sessionOf(sessionId).state).toBe("running");
+    expect(scheduledNamed("threadRuns:stopRun")).toHaveLength(0);
+  });
+
+  test("the turn's end delivers them once, together, in order", async () => {
+    const { sessionId } = await withWorker();
+    await run(sessionQueue.send, { sessionId, text: "First." });
+    await run(sessionQueue.send, { sessionId, text: "Second." });
+    const [first] = await queued(sessionId);
+    await finishTurn(sessionId);
+    expect(await queued(sessionId)).toEqual([]);
+    expect(messageItems(sessionId)).toEqual(["First.", "Second."]);
+    expect(messageRuns().map((job) => job.args)).toEqual([
+      {
+        sessionId,
+        text: "First.\n\nSecond.",
+        messageId: `queue:${first?._id}`,
+      },
+    ]);
+    expect(sessionOf(sessionId).state).toBe("running");
+    expect(
+      rows("sessionItems").find((row) => row.text === "First.")?.authorId
+    ).toBe(`user:${USER}`);
+    // The next turn's end has nothing left to send.
+    await finishTurn(sessionId);
+    expect(messageRuns()).toHaveLength(1);
+    expect(sessionOf(sessionId).state).toBe("waiting");
+  });
+
+  test("a cancelled message is never delivered; only its author may cancel", async () => {
+    const { sessionId, threadId } = await withWorker();
+    await run(sessionQueue.send, { sessionId, text: "Keep me." });
+    await run(sessionQueue.send, { sessionId, text: "Drop me." });
+    const [, drop] = await queued(sessionId);
+    expect(await run(sessionQueue.cancel, { id: drop?._id })).toEqual({
+      text: "Drop me.",
+    });
+    // Gone already (delivered or cancelled): nothing to take back.
+    expect(await run(sessionQueue.cancel, { id: drop?._id })).toBeNull();
+    const samId = await db.insert("sessionQueue", {
+      organizationId: ORG,
+      threadId,
+      sessionId,
+      authorId: "user:user_sam",
+      text: "Sam's note.",
+    });
+    expect(await errorText(run(sessionQueue.cancel, { id: samId }))).toBe(
+      "Only the person who sent it can cancel it."
+    );
+    await finishTurn(sessionId);
+    expect(messageItems(sessionId)).toEqual(["Keep me.", "Sam's note."]);
+    expect(messageRuns()[0]?.args.text).toBe("Keep me.\n\nSam's note.");
+  });
+
+  test("an idle session takes the message at once", async () => {
+    const { sessionId } = await withWorker();
+    db.patch("sessions", sessionId, { state: "waiting" });
+    expect(
+      await run(sessionQueue.send, { sessionId, text: "One more thing." })
+    ).toEqual({ queued: false });
+    expect(await queued(sessionId)).toEqual([]);
+    expect(messageItems(sessionId)).toEqual(["One more thing."]);
+    expect(messageRuns()).toHaveLength(1);
+    expect(sessionOf(sessionId).state).toBe("running");
+    expect(fixerAgent()).toMatchObject({ status: "working" });
+  });
+
+  test("a finished session is reopened with the message", async () => {
+    const { sessionId } = await withWorker();
+    db.patch("sessions", sessionId, { state: "finished", endedAt: 5 });
+    expect(
+      await run(sessionQueue.send, { sessionId, text: "Pick this back up." })
+    ).toEqual({ queued: false });
+    expect(sessionOf(sessionId)).toMatchObject({
+      state: "running",
+      reopenPending: true,
+    });
+    expect(messageRuns().map((job) => job.args.text)).toEqual([
+      "Pick this back up.",
+    ]);
+  });
+
+  test("a pause keeps them queued; starting again delivers them", async () => {
+    const { sessionId } = await withWorker();
+    await run(sessionQueue.send, { sessionId, text: "After the pause." });
+    await run(sessions.suspend, { sessionId });
+    await runEvent(sessionId, { event: "suspended" });
+    expect((await queued(sessionId)).map((row) => row.text)).toEqual([
+      "After the pause.",
+    ]);
+    expect(messageRuns()).toHaveLength(0);
+    await run(sessions.resume, { sessionId });
+    expect(await queued(sessionId)).toEqual([]);
+    expect(messageItems(sessionId)).toEqual(["After the pause."]);
+    expect(messageRuns()).toHaveLength(1);
+  });
+
+  test("open in Claude Code: refused, nothing queued", async () => {
+    const { sessionId } = await withWorker();
+    db.patch("sessions", sessionId, {
+      state: "waiting",
+      remoteControl: { status: "active", userId: USER, startedAt: 5 },
+    });
+    expect(
+      await errorText(run(sessionQueue.send, { sessionId, text: "hi" }))
+    ).toBe(
+      "This session is open in Claude Code. Continue there, or end Remote Control first."
+    );
+    expect(await queued(sessionId)).toEqual([]);
+  });
+
+  test("messages are 1-8000 characters", async () => {
+    const { sessionId } = await withWorker();
+    expect(
+      await errorText(run(sessionQueue.send, { sessionId, text: "   " }))
+    ).toBe("Messages are 1-8000 characters.");
+  });
+});
+
 describe("suspend and resume (pause / start)", () => {
   test("suspend saves a running session away and tells the runtime once", async () => {
     const { sessionId } = await withWorker();
@@ -1160,7 +1318,7 @@ describe("continue in Claude (Remote Control)", () => {
       "@fixer is open in Claude Code (Remote Control) with Dana Lee. Ask them to end it, or delegate the work (it goes to a new worker)."
     );
     expect(
-      await errorText(run(sessions.sendAsDriver, { sessionId, text: "hello" }))
+      await errorText(run(sessionQueue.send, { sessionId, text: "hello" }))
     ).toBe(
       "This session is open in Claude Code. Continue there, or end Remote Control first."
     );
@@ -2713,8 +2871,12 @@ describe("worker runs: reuse, harness switch, models, errors", () => {
     });
     const first = await delegate();
     await finishFirstTurn(first.sessionId);
-    await run(sessions.takeOver, { sessionId: first.sessionId });
-    await run(sessions.sendAsDriver, {
+    // Driving (Continue in Claude): the person's messages still go in.
+    db.patch("sessions", first.sessionId, {
+      driver: { kind: "human", userId: USER },
+      driverCommits: [],
+    });
+    await run(sessionQueue.send, {
       sessionId: first.sessionId,
       text: "Add a one-line JSDoc above truncate(), then commit.",
     });

@@ -22,7 +22,7 @@ Things to know:
 
 - Runs share the usage limits of your own Claude plan, the same as using Claude Code yourself.
 - Connecting your own Claude subscription is required before your threads can run. If you are not connected, the run pauses. The thread shows a card, "Waiting for a connection", with two buttons: **Connect Claude** (takes you to Harnesses) and **Run on my connection**.
-- You cannot take over a teammate's session or borrow their account. If someone else's run is waiting on a connection, press **Run on my connection** and it restarts on yours.
+- You cannot borrow a teammate's account (you can message any session; it runs on the workspace's connection). If someone else's run is waiting on a connection, press **Run on my connection** and it restarts on yours.
 - Every session shows whose account ran it: "Runs on your Claude", "Runs on Sara's Claude".
 - If your token expires, the Harnesses page says "Authorization expired" and runs on it pause until you reconnect.
 

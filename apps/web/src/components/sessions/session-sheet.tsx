@@ -13,6 +13,7 @@ import {
   StopIcon,
 } from "@hugeicons/core-free-icons";
 import { Link, useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { WorkerAvatar } from "#/components/agent-roles/role-avatar.tsx";
 import { HarnessIcon } from "#/components/brand-icons/brand-icon.tsx";
@@ -24,11 +25,7 @@ import {
   RemoteControlPanel,
   useContinueInClaude,
 } from "#/components/sessions/remote-control.tsx";
-import {
-  DriveComposer,
-  IdleFooter,
-  RemoteLockedFooter,
-} from "#/components/sessions/session-drive.tsx";
+import { RemoteLockedFooter } from "#/components/sessions/session-drive.tsx";
 import {
   driverFirstName,
   isSelfDriver,
@@ -39,6 +36,11 @@ import {
   SuspendedNote,
   usePowerToggle,
 } from "#/components/sessions/session-power.tsx";
+import {
+  queuedNoteFor,
+  SessionComposer,
+  useSessionQueue,
+} from "#/components/sessions/session-queue.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type {
   SessionRunOption,
@@ -589,32 +591,34 @@ const SessionBody = ({
   onHandBack,
   onSelectRun,
   onResume,
-  onSend,
   onStop,
   onSuspend,
-  onTakeOver,
   session,
 }: SessionSheetActions & {
   onSelectRun?: (sessionId: string) => void;
   session: SessionSheetData;
 }) => {
   const { id } = session;
-  const takeOver = useCallback(() => onTakeOver(id), [id, onTakeOver]);
   const handBack = useCallback(() => onHandBack(id), [id, onHandBack]);
   const stop = useCallback(() => onStop(id), [id, onStop]);
-  const send = useCallback((text: string) => onSend(id, text), [id, onSend]);
   const powerToggle = useCallback(
     () => (session.control === "start" ? onResume(id) : onSuspend(id)),
     [id, onResume, onSuspend, session.control]
   );
-  const selfDriving = session.driver.kind === "human" && session.driver.self;
   const remote = session.remote?.remoteControl;
-  let footer = <IdleFooter onTakeOver={takeOver} session={session} />;
+  const queue = useSessionQueue(session.sessionId);
+  let footer: ReactNode = null;
   if (isRemoteLive(remote)) {
     footer = <RemoteLockedFooter onHandBack={handBack} session={session} />;
-  } else if (selfDriving) {
+  } else if (session.canMessage && session.sessionId) {
     footer = (
-      <DriveComposer onHandBack={handBack} onSend={send} session={session} />
+      <SessionComposer
+        agent={session.agent}
+        busy={session.live}
+        onStop={stop}
+        prefill={queue.draft}
+        sessionId={session.sessionId}
+      />
     );
   }
 
@@ -651,9 +655,14 @@ const SessionBody = ({
         items={session.transcript}
         label={`${session.agent}'s transcript`}
         live={session.live}
+        onCancelQueued={queue.cancel}
+        queued={queue.queued}
+        queuedNote={queuedNoteFor(session.agent, session.live)}
         sessionId={session.sessionId}
       />
-      <div className="shrink-0 border-t px-6 py-3 max-sm:px-4">{footer}</div>
+      {footer ? (
+        <div className="shrink-0 border-t px-6 py-3 max-sm:px-4">{footer}</div>
+      ) : null}
     </>
   );
 };

@@ -131,7 +131,7 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     period: HOUR,
     capacity: 3,
   },
-  // Session take over / hand back / driver messages / stop, per user + workspace.
+  // Session messages / hand back / stop / pause, per user + workspace.
   sessionDrive: {
     kind: "token bucket",
     rate: 600,

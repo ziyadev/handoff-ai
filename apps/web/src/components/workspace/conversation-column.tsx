@@ -1,16 +1,17 @@
 import { cn } from "cn";
+import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import { RemoteControlPanel } from "#/components/sessions/remote-control.tsx";
-import type { ComposerDraft } from "#/components/sessions/session-drive.tsx";
-import {
-  DriveComposer,
-  IdleFooter,
-  RemoteLockedFooter,
-} from "#/components/sessions/session-drive.tsx";
+import { RemoteLockedFooter } from "#/components/sessions/session-drive.tsx";
 import {
   driverFirstName,
   isSelfDriver,
 } from "#/components/sessions/session-parts.tsx";
+import {
+  queuedNoteFor,
+  SessionComposer,
+  useSessionQueue,
+} from "#/components/sessions/session-queue.tsx";
 import { TranscriptEmpty } from "#/components/sessions/session-sheet.tsx";
 import { SessionTranscript } from "#/components/sessions/session-transcript.tsx";
 import type { SessionSheetData } from "#/components/sessions/session-types.ts";
@@ -63,41 +64,32 @@ const PinnedTask = ({
 };
 
 export interface ConversationPanelProps {
-  /** Prefill for the drive composer (Preview's "Ask Fixer to start one"). */
-  draft?: ComposerDraft;
-  /** Hand-back label with queued review comments. */
-  handBackLabel?: string;
   onHandBack: () => void;
-  onSend: (text: string) => Promise<boolean>;
-  onTakeOver: () => void;
+  onStop: () => void;
   /** The session adapted for the shared session views. */
   sheetData: SessionSheetData;
 }
 
-/** Pinned task, the session transcript and the drive composer. */
+/** Pinned task, the session transcript and the session's composer. */
 export const ConversationPanel = ({
-  draft,
-  handBackLabel,
   onHandBack,
-  onSend,
-  onTakeOver,
+  onStop,
   sheetData,
 }: ConversationPanelProps) => {
-  const selfDriving =
-    sheetData.driver.kind === "human" && sheetData.driver.self;
   const remote = sheetData.remote?.remoteControl;
   const remoteLive = isRemoteLive(remote);
-  let footer = <IdleFooter onTakeOver={onTakeOver} session={sheetData} />;
+  const queue = useSessionQueue(sheetData.sessionId);
+  let footer: ReactNode = null;
   if (remoteLive) {
     footer = <RemoteLockedFooter onHandBack={onHandBack} session={sheetData} />;
-  } else if (selfDriving) {
+  } else if (sheetData.canMessage && sheetData.sessionId) {
     footer = (
-      <DriveComposer
-        handBackLabel={handBackLabel}
-        onHandBack={onHandBack}
-        onSend={onSend}
-        prefill={draft}
-        session={sheetData}
+      <SessionComposer
+        agent={sheetData.agent}
+        busy={sheetData.live}
+        onStop={onStop}
+        prefill={queue.draft}
+        sessionId={sheetData.sessionId}
       />
     );
   }
@@ -123,9 +115,12 @@ export const ConversationPanel = ({
         items={sheetData.transcript}
         label={`${sheetData.agent}'s transcript`}
         live={sheetData.live}
+        onCancelQueued={queue.cancel}
+        queued={queue.queued}
+        queuedNote={queuedNoteFor(sheetData.agent, sheetData.live)}
         sessionId={sheetData.sessionId}
       />
-      <div className="shrink-0 border-t p-3">{footer}</div>
+      {footer ? <div className="shrink-0 border-t p-3">{footer}</div> : null}
     </div>
   );
 };

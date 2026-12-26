@@ -30,6 +30,8 @@
  * switcher brings Handoff back; the fixer's Chat button starts a chat with
  * it. Last, "Generate" on the role draws an avatar with the model and
  * the role keeps it, then About & updates, Appearance and the quick prompt.
+ * Early on, a person talks to an agent's session while it works
+ * (session-queue.ts): queued messages go in at its turn's end.
  *
  * Run: bun apps/desktop/e2e/run.ts (after `bun run build:resources`).
  */
@@ -97,6 +99,7 @@ import {
   expectThreadStrip,
   openFilesWindow,
 } from "./presented-files-ui.ts";
+import { runSessionQueueChecks } from "./session-queue.ts";
 import {
   expectWheelScrolls,
   expectWheelUpWhileFollowing,
@@ -673,6 +676,18 @@ try {
     });
     step(`thread open: ${page.url()}`);
   };
+
+  await runSessionQueueChecks({
+    bin,
+    browser,
+    newThread: async (text) => {
+      await newThread(text);
+      return page.url();
+    },
+    openUrl,
+    out: OUT,
+    step,
+  });
 
   step("a path typed in a thread: the orchestrator adds that folder");
   await newThread(`Can you add the folder ${secondProject} to Handoff?`);
