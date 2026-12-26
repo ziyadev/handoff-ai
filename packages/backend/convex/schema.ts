@@ -718,8 +718,8 @@ export default defineSchema({
     limitHitAt: v.optional(v.number()),
     // Probe runs tried since the limit was hit.
     probeAttempt: v.optional(v.number()),
-    // When drainOrg last matched `runSlots` to the sessions; unset = never,
-    // and admit counts the sessions themselves.
+    // When `runSlots` were first built from the sessions (the first claim or
+    // drain); unset = not yet.
     slotsSyncedAt: v.optional(v.number()),
   }).index("by_organizationId_and_harnessId", ["organizationId", "harnessId"]),
   // One row per session holding a run slot (sessionCapacity.ts): claiming a

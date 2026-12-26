@@ -22,9 +22,10 @@ import { CLOSED_THREAD_STATUSES } from "./threadModel";
 //
 // Each slot holder also has a `runSlots` row, so `admit` (every claimed
 // run) counts those rows instead of reading the running sessions, which
-// their own progress writes keep changing. `release` drops the row and
-// drainOrg matches the rows to the sessions (syncSlots), so a session that
-// left running another way frees its slot at the next drain.
+// their own progress writes keep changing. The first claim builds the rows
+// from the sessions; `release` drops a session's row and drainOrg matches
+// the rows to the sessions again (syncSlots), so a session that left
+// running another way frees its slot at the next drain.
 
 type HarnessId = Doc<"sessions">["harnessId"];
 type QueueReason = NonNullable<Doc<"sessions">["queueReason"]>;
@@ -125,17 +126,6 @@ const slotHolders = async (
     ),
   ];
 };
-
-/** Runs of the workspace's harness that occupy a slot, except `exceptId`. */
-const activeCount = async (
-  ctx: MutationCtx,
-  organizationId: string,
-  harnessId: HarnessId,
-  exceptId?: Id<"sessions">
-): Promise<number> =>
-  (await slotHolders(ctx, organizationId, harnessId)).filter(
-    (session) => session._id !== exceptId
-  ).length;
 
 /**
  * Matches the slot rows to the sessions that hold a slot (some leave
@@ -274,9 +264,9 @@ const takeSlot = async (ctx: MutationCtx, session: Doc<"sessions">) => {
 };
 
 /**
- * Runs holding a slot, except `exceptId`. Once drainOrg has matched the
- * slot rows to the sessions (`slotsSyncedAt`) they are counted instead of
- * the running sessions themselves: those change with every progress write,
+ * Runs holding a slot, other than `session`. Slot rows are counted instead
+ * of the running sessions themselves (the first claim builds them, see
+ * syncSlots): those change with every progress write,
  * and reading them made each claim conflict with every running session.
  */
 const slotsInUse = async (
@@ -285,12 +275,8 @@ const slotsInUse = async (
   session: Doc<"sessions">
 ): Promise<number> => {
   if (row?.slotsSyncedAt === undefined) {
-    return await activeCount(
-      ctx,
-      session.organizationId,
-      session.harnessId,
-      session._id
-    );
+    // First claim of the workspace's harness: build the rows from the sessions once.
+    await syncSlots(ctx, session.organizationId, session.harnessId, row);
   }
   const slots = await slotRows(ctx, session.organizationId, session.harnessId);
   return slots.filter((slot) => slot.sessionId !== session._id).length;

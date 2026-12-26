@@ -425,21 +425,21 @@ const sync = async () =>
   await run(drainOrg, { organizationId: ORG, harnessId: HARNESS });
 
 describe("run slots", () => {
-  test("once synced, a claim reads no other session (before: every running one)", async () => {
+  test("only the first claim reads the running sessions (to build the slot rows)", async () => {
     await seedRunning(3);
-    const unsynced = await seedSession();
-    const before = await otherSessionsReadBy(sessionDoc(unsynced.id));
-    expect(before).toEqual({ read: 3, verdict: "run" });
-
-    await db.delete("runSlots", rows("runSlots")[0]?._id ?? "");
-    await db.patch("sessions", unsynced.id, { runAsUserId: "workspace" });
-    await sync();
+    const first = await seedSession();
+    expect(await otherSessionsReadBy(sessionDoc(first.id))).toEqual({
+      read: 3,
+      verdict: "run",
+    });
     expect(rows("runSlots")).toHaveLength(4);
     expect(rows("harnessCapacity")[0]?.slotsSyncedAt).toBeNumber();
+    await db.patch("sessions", first.id, { runAsUserId: "workspace" });
     const late = await seedSession();
-    const after = await otherSessionsReadBy(sessionDoc(late.id));
-    expect(after.read).toBe(0);
-    expect(after.verdict).toBe("queued");
+    expect(await otherSessionsReadBy(sessionDoc(late.id))).toEqual({
+      read: 0,
+      verdict: "queued",
+    });
   });
 
   test("the cap holds across many back-to-back claims", async () => {
