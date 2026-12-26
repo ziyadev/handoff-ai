@@ -67,16 +67,16 @@ test("npm .cmd shims run what they wrap", () => {
     "@ECHO off",
     'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@github\\copilot\\npm-loader.js" %*',
   ].join("\r\n");
-  const target = parseCmdShim("/npm/copilot.cmd", npmShim);
+  const target = parseCmdShim("C:\\npm\\copilot.cmd", npmShim);
   expect(target?.script).toBe(true);
   expect(target?.path).toContain("npm-loader.js");
-  expect(target?.path.startsWith("/npm/")).toBe(true);
+  expect(target?.path.startsWith("C:\\npm\\node_modules\\")).toBe(true);
   const exeShim = '@"%~dp0\\..\\pkg\\bin\\claude.exe" %*';
   expect(parseCmdShim("/x/claude.cmd", exeShim)?.script).toBe(false);
   expect(parseCmdShim("/x/run.cmd", "@echo hi")).toBeUndefined();
 
   const launch = windowsLaunch(
-    "/npm/copilot.cmd",
+    "C:\\npm\\copilot.cmd",
     ['--prompt=two\nlines "quoted"'],
     { PATH: "" },
     () => npmShim

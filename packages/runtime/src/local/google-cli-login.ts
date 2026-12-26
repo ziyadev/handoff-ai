@@ -52,10 +52,12 @@ export interface CliLoginSpec {
   /** Reads one stdout line (the ACP responses). */
   onLine?: (line: string) => LineOutcome;
   platform?: NodeJS.Platform;
+  /** Windows: `args` is cmd.exe's command line, passed as is. */
+  verbatim?: boolean;
   /** How often `signedIn` is checked while it runs; false: only at the end. */
   pollMs?: number | false;
+  /** Spawned as is, never through a shell (a Windows `.cmd`: `hostLaunch`). */
   program: string;
-  shell: boolean;
   /** Whether the CLI is signed in now (polled; the source of truth). */
   signedIn: () => Promise<boolean>;
   /** Tests: spawns the CLI. */
@@ -154,9 +156,9 @@ export const startCliLogin = (spec: CliLoginSpec): CliLogin => {
   const child = (spec.spawn ?? nodeSpawn)(spec.program, spec.args, {
     cwd: spec.cwd,
     env: spec.env,
-    shell: spec.shell,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    windowsVerbatimArguments: spec.verbatim ?? false,
   });
 
   const finish = (status: "done" | "error", message?: string): void => {
@@ -306,7 +308,6 @@ export const startCliInstall = (spec: CliInstallSpec): CliLogin => {
         args,
         cwd: spec.cwd,
         env: spec.env,
-        shell: false,
         pollMs: false,
         task: "install",
         signedIn: () => Promise.resolve(spec.installed()),

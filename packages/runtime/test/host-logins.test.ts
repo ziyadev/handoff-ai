@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RunHostCommand } from "../src/local/host-logins.ts";
@@ -677,5 +678,94 @@ describe("Google logins", () => {
     expect((await keyed.googleCli.state?.("gemini-cli"))?.method).toBe(
       "api_key"
     );
+  });
+});
+
+describe("Windows: npm .cmd shims on a computer without Node", () => {
+  const NPM = "C:\\npm";
+  const AGY_JS = `${NPM}\\node_modules\\agy\\bin\\agy.js`;
+  const GEMINI_JS = `${NPM}\\node_modules\\@google\\gemini-cli\\dist\\index.js`;
+  const npmShim = (script: string): string =>
+    [
+      "@ECHO off",
+      'IF EXIST "%dp0%\\node.exe" (SET "_prog=%dp0%\\node.exe") ELSE (SET "_prog=node")',
+      `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script.slice(NPM.length + 1)}" %*`,
+    ].join("\r\n");
+  const shims: Record<string, string> = {
+    [`${NPM}\\agy.cmd`]: npmShim(AGY_JS),
+    [`${NPM}\\gemini.cmd`]: npmShim(GEMINI_JS),
+    [`${NPM}\\tool.cmd`]: "@echo hi %*",
+  };
+  // No node.exe anywhere: `node` is the runtime itself (the bundled Bun).
+  const files = {
+    isProgram: (file: string) => file in shims,
+    read: (file: string) => {
+      const text = shims[file];
+      if (text === undefined) {
+        throw new Error(`no ${file}`);
+      }
+      return text;
+    },
+  };
+  const windowsLogins = (run: RunHostCommand, spawned: string[][]) =>
+    createHostLogins({
+      home: tempHome(),
+      env: { PATH: NPM },
+      platform: "win32",
+      files,
+      run,
+      spawn: (program, args) => {
+        spawned.push([program, ...args]);
+        return spawn(process.execPath, ["-e", ""]);
+      },
+    });
+
+  test("agy: status, sign-in and sign-out run its script with the bundled Bun", async () => {
+    const calls: string[][] = [];
+    const verbatim: boolean[] = [];
+    const run: RunHostCommand = (program, args, options) => {
+      calls.push([program, ...args]);
+      verbatim.push(options.verbatim ?? false);
+      return Promise.resolve({ code: 0, stdout: "" });
+    };
+    const spawned: string[][] = [];
+    const logins = windowsLogins(run, spawned);
+    expect((await logins.googleCli.state?.("antigravity"))?.signedIn).toBe(
+      true
+    );
+    const login = logins.googleCli.login?.("antigravity");
+    await login?.finished;
+    await logins.googleCli.logout?.("antigravity");
+    expect(spawned).toEqual([[process.execPath, AGY_JS, "login"]]);
+    expect(calls).toContainEqual([
+      process.execPath,
+      AGY_JS,
+      "login",
+      "--status",
+    ]);
+    expect(calls).toContainEqual([process.execPath, AGY_JS, "logout"]);
+    expect(verbatim.every((value) => !value)).toBe(true);
+  });
+
+  test("Gemini CLI: sign-in and runs start its script with the bundled Bun", async () => {
+    const spawned: string[][] = [];
+    const logins = windowsLogins(noCommands, spawned);
+    const login = logins.googleCli.login?.("gemini-cli");
+    login?.cancel();
+    await login?.finished;
+    await logins.googleCli.run("gemini", ["-p", "hi"], { stdin: "" });
+    expect(spawned).toEqual([
+      [process.execPath, GEMINI_JS, "--acp"],
+      [process.execPath, GEMINI_JS, "-p", "hi"],
+    ]);
+  });
+
+  test("a .cmd that isn't an npm shim goes through cmd.exe, verbatim", async () => {
+    const spawned: string[][] = [];
+    const logins = windowsLogins(noCommands, spawned);
+    await logins.googleCli.run("tool", ["a b"], { stdin: "" });
+    expect(spawned[0]?.[0]).toBe("cmd.exe");
+    expect(spawned[0]?.slice(1, 4)).toEqual(["/d", "/s", "/c"]);
+    expect(spawned[0]?.[4]).toContain("tool.cmd");
   });
 });
