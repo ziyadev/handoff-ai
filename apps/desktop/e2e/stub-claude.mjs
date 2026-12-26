@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // A stand-in for the `claude` CLI, for the desktop end-to-end test
 // (apps/desktop/e2e/run.ts). It behaves like `claude -p --output-format
 // stream-json`: reads the prompt on stdin, writes HELLO.md in its working
@@ -10,7 +11,12 @@
 // path the way agents present their work (Handoff shows them in the thread).
 // For the stress test (stress.ts) a prompt can say `STRESS-FILE:<name>` (write
 // that file instead of HELLO.md) and `STRESS-SLOW:<ms>` (work that long first).
+// `STRESS-HEAVY:<seconds>` streams like a busy agent for that long: many tool
+// calls, huge tool outputs and multi-MB lines, stderr noise, and a CPU-bound
+// child process (a stand-in for Blender). With `STRESS-CRASH` it dies
+// mid-stream instead, leaving that child behind (the runtime must reap it).
 
+import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -297,6 +303,17 @@ const presentFiles = (dir) => {
 
 const STRESS_FILE = /STRESS-FILE:(?<name>[\w.-]+)/u;
 const STRESS_SLOW = /STRESS-SLOW:(?<ms>\d+)/u;
+const STRESS_HEAVY = /STRESS-HEAVY:(?<seconds>\d+)/u;
+const STRESS_CRASH = "STRESS-CRASH";
+/** argv of the CPU-bound child (stress.ts looks for it to find leftovers). */
+export const BUSY_LOOP_ARG = "--handoff-stress-busy-loop";
+const HEAVY_EVENTS_PER_SECOND = 40;
+const HEAVY_NORMAL_OUTPUT = 1024;
+const HEAVY_BIG_OUTPUT = 512 * 1024;
+const HEAVY_HUGE_LINE = 4 * 1024 * 1024;
+const HEAVY_BIG_EVERY = 25;
+const HEAVY_HUGE_EVERY = 100;
+const HEAVY_STDERR_EVERY = 10;
 
 // Next to the binary (compiled on Windows) or the script: run.ts prints it.
 const COMPILED = /claude(?:\.exe)?$/iu.test(process.execPath);
@@ -412,6 +429,98 @@ const reportResearch = async (prompt) => {
   });
 };
 
+/** The CPU-bound stand-in for Blender: spins until it is killed. */
+const startBusyChild = () => {
+  const args = COMPILED
+    ? [BUSY_LOOP_ARG]
+    : [process.argv[1] ?? "", BUSY_LOOP_ARG];
+  const child = spawn(process.execPath, args, { stdio: "ignore" });
+  child.unref();
+  return child;
+};
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Writes to stdout, waiting when the pipe is full (like a real CLI). */
+const writeOut = (text) =>
+  new Promise((done) => {
+    if (process.stdout.write(text)) {
+      done();
+    } else {
+      process.stdout.once("drain", done);
+    }
+  });
+
+const heavyOutput = (index) => {
+  if (index % HEAVY_HUGE_EVERY === 0) {
+    return "x".repeat(HEAVY_HUGE_LINE);
+  }
+  if (index % HEAVY_BIG_EVERY === 0) {
+    return `${"render frame log line\n".repeat(HEAVY_BIG_OUTPUT / 22)}`;
+  }
+  return "y".repeat(HEAVY_NORMAL_OUTPUT);
+};
+
+/**
+ * Streams like a busy agent for `seconds`: tool calls with huge outputs,
+ * thoughts, stderr noise, a CPU-bound child. `crash`: dies halfway.
+ */
+const runHeavy = async (seconds, crash) => {
+  const busy = startBusyChild();
+  note(`heavy: ${seconds}s, crash ${crash}, busy child ${busy.pid}`);
+  const end = Date.now() + seconds * 1000;
+  const crashAt = Date.now() + (seconds * 1000) / 2;
+  let index = 1;
+  while (Date.now() < end) {
+    if (crash && Date.now() >= crashAt) {
+      note("heavy: crashing on purpose");
+      process.exit(137);
+    }
+    const id = `toolu_${index}`;
+    // biome-ignore lint/performance/noAwaitInLoops: one event at a time, in order.
+    await writeOut(
+      `${JSON.stringify({
+        type: "assistant",
+        session_id: SESSION_ID,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: `Step ${index}: rendering.` },
+            {
+              type: "tool_use",
+              id,
+              name: "Bash",
+              input: { command: `blender -b scene.blend -f ${index}` },
+            },
+          ],
+        },
+      })}\n`
+    );
+    await writeOut(
+      `${JSON.stringify({
+        type: "user",
+        session_id: SESSION_ID,
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: id,
+              content: heavyOutput(index),
+            },
+          ],
+        },
+      })}\n`
+    );
+    if (index % HEAVY_STDERR_EVERY === 0) {
+      process.stderr.write(`warning: frame ${index} took long\n`);
+    }
+    index += 1;
+    await sleep(1000 / HEAVY_EVENTS_PER_SECOND);
+  }
+  busy.kill("SIGKILL");
+};
+
 const main = async () => {
   note(`argv: ${JSON.stringify(process.argv.slice(2)).slice(0, 2000)}`);
   note(`cwd: ${process.cwd()}`);
@@ -423,6 +532,10 @@ const main = async () => {
   if (research) {
     await reportResearch(prompt);
     return;
+  }
+  const heavySeconds = Number(STRESS_HEAVY.exec(prompt)?.groups?.seconds ?? 0);
+  if (heavySeconds > 0) {
+    await runHeavy(heavySeconds, prompt.includes(STRESS_CRASH));
   }
   const fileName = STRESS_FILE.exec(prompt)?.groups?.name ?? FILE_NAME;
   const slowMs = Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0);
@@ -476,6 +589,18 @@ const main = async () => {
     usage: { input_tokens: 10, output_tokens: 5 },
   });
 };
+
+/** Spins until killed: a CPU-heavy tool such as Blender. */
+const busyLoop = () => {
+  let spins = 0;
+  while (spins >= 0) {
+    spins = (spins + 1) % Number.MAX_SAFE_INTEGER;
+  }
+};
+
+if (process.argv.includes(BUSY_LOOP_ARG)) {
+  busyLoop();
+}
 
 main().catch((error) => {
   note(`error: ${error?.stack ?? error}`);

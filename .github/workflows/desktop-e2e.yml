@@ -7,7 +7,8 @@ name: Desktop end-to-end
 # `cli: path` puts the stand-in CLIs on the computer's PATH (as a user's own
 # install, nothing pre-installed); `cli: pinned` uses the pinned tools dir.
 # The stress test (apps/desktop/e2e/stress.ts: many chats, parallel tasks, a
-# host crash, folder edge cases, rapid navigation) runs nightly and on demand
+# host crash, folder edge cases, rapid navigation, heavy agents that flood
+# output, burn CPU and crash) runs nightly and on demand
 # (Run workflow, suite: stress or all), not on every change.
 
 on:
@@ -167,13 +168,16 @@ jobs:
           if-no-files-found: ignore
 
   # Many chats at once, five parallel tasks in two folders, the host killed
-  # mid-task and started again, folder edge cases, 200 quick page moves.
-  # Timings land in summary.json next to the screenshots.
+  # mid-task and started again, folder edge cases, 200 quick page moves,
+  # then ten heavy workers (MB-sized output, a CPU-bound child each, every
+  # third one crashing) while the host must stay up and responsive.
+  # Timings, peak memory/CPU, OCC retries and page long tasks land in
+  # summary.json next to the screenshots.
   stress:
     name: Linux stress test
     if: github.event_name == 'schedule' || inputs.suite == 'stress' || inputs.suite == 'all'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -206,6 +210,8 @@ jobs:
       - name: Run the stress test
         env:
           E2E_OUT: ${{ runner.temp }}/handoff-stress
+          # The heavy-load phase counts the backend's request lines.
+          HANDOFF_LOG_VERBOSE: "1"
         run: |
           git config --global user.name "Handoff E2E"
           git config --global user.email e2e@example.com
