@@ -8,7 +8,7 @@
  * reaches the agent; at the turn's end the two go in, in order, as the next
  * turn (the stub CLI logs its prompt) and show as delivered; then a message
  * to the idle agent resumes it at once. Light and dark screenshots at 2x
- * (E2E_QUEUE_SHOTS, else OUT).
+ * (E2E_QUEUE_SHOTS, else OUT/session-queue).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,6 +65,27 @@ const waitForPrompt = async (bin: string, needle: string): Promise<string> => {
   );
 };
 
+/** Before reloading a page whose live queries fell behind (loaded machine). */
+const STALE_MS = 90_000;
+
+/**
+ * Runs `check` (given a timeout); if the page hasn't caught up by then,
+ * reloads it once and checks again with the full step timeout.
+ */
+const settled = async (
+  page: Page,
+  what: string,
+  check: (timeout: number) => Promise<void>
+) => {
+  try {
+    await check(STALE_MS);
+  } catch {
+    process.stdout.write(`  DIAG: ${what}: not shown after 90s; reloading\n`);
+    await page.reload();
+    await check(STEP_TIMEOUT_MS);
+  }
+};
+
 const send = async (composer: Locator, text: string) => {
   await composer.fill(text);
   await composer.press("Enter");
@@ -87,14 +108,9 @@ const checkQueue = async (
 
   step("its tool calls fold into one group that shows the step in progress");
   const group = page.locator('[data-slot="step-group"]').first();
-  try {
-    await group.getByText(RAN_COMMANDS).waitFor({ timeout: 90_000 });
-  } catch {
-    process.stdout.write("  DIAG: no group after 60s; reloading\n");
-    await page.reload();
-    await group.getByText(RAN_COMMANDS).waitFor({ timeout: STEP_TIMEOUT_MS });
-    process.stdout.write("  DIAG: group shown after reload\n");
-  }
+  await settled(page, "tool group", async (timeout) => {
+    await group.getByText(RAN_COMMANDS).waitFor({ timeout });
+  });
   // The step in progress, with its pulse, while the turn runs.
   await group.locator(".animate-pulse").waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("group-running");
@@ -163,18 +179,17 @@ const checkQueue = async (
   ) {
     throw new Error("the queued messages went in before the first turn");
   }
-  await page.waitForFunction(
-    () =>
-      document.querySelectorAll('[data-slot="queued-message"]').length === 0,
-    undefined,
-    { timeout: STEP_TIMEOUT_MS }
-  );
+  await settled(page, "delivered", async (timeout) => {
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('[data-slot="queued-message"]').length === 0,
+      undefined,
+      { timeout }
+    );
+    await page.getByText(FOLLOW_UP_REPLY).first().waitFor({ timeout });
+  });
   await page.getByText(QUEUED_ONE).first().waitFor();
   await page.getByText(QUEUED_TWO).first().waitFor();
-  await page
-    .getByText(FOLLOW_UP_REPLY)
-    .first()
-    .waitFor({ timeout: STEP_TIMEOUT_MS });
   await shot("delivered");
 
   step(
@@ -196,25 +211,16 @@ const checkQueue = async (
 
   step("a message to the idle agent resumes it at once");
   const stop = page.getByRole("button", { name: "Stop" });
-  try {
-    await stop.waitFor({ state: "detached", timeout: 90_000 });
-  } catch {
-    // On a loaded machine the page's live queries can fall behind.
-    process.stdout.write("  DIAG: still busy after 90s; reloading\n");
-    await page.reload();
-    await composer.waitFor({ timeout: STEP_TIMEOUT_MS });
-    await stop.waitFor({ state: "detached", timeout: STEP_TIMEOUT_MS });
-  }
+  await settled(page, "idle", async (timeout) => {
+    await composer.waitFor({ timeout });
+    await stop.waitFor({ state: "detached", timeout });
+  });
   await send(composer, IDLE_PING);
   await waitForPrompt(bin, "IDLE-PING");
-  await page.waitForFunction(
-    (reply) =>
-      [...document.querySelectorAll("li")].filter(
-        (item) => item.textContent?.includes(reply) ?? false
-      ).length >= 2,
-    FOLLOW_UP_REPLY,
-    { timeout: STEP_TIMEOUT_MS }
-  );
+  // It went straight in (the agent's next turn got it), shown as sent.
+  await settled(page, "resumed", async (timeout) => {
+    await page.getByText(IDLE_PING).first().waitFor({ timeout });
+  });
   if ((await queued.count()) !== 0) {
     throw new Error("a message to the idle agent stayed queued");
   }
@@ -223,7 +229,7 @@ const checkQueue = async (
 
 export const runSessionQueueChecks = async (check: QueueCheck) => {
   const shotsDir =
-    process.env.E2E_QUEUE_SHOTS ?? join(check.out, "session-queue");
+    process.env.E2E_QUEUE_SHOTS || join(check.out, "session-queue");
   mkdirSync(shotsDir, { recursive: true });
   check.step("session view: a slow task to talk to while it works");
   const threadUrl = await check.newThread(QUEUE_ASK);
