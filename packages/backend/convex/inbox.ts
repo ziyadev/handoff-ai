@@ -21,6 +21,9 @@ import {
   inboxFilterValidator,
   inboxViewValidator,
   kindOfFilter,
+  NEEDS_INPUT_KINDS,
+  needsInputItemValidator,
+  needsYourInput,
   STANDING_KINDS,
   tailOf,
 } from "./inboxModel";
@@ -529,6 +532,52 @@ export const counts = query({
       open: openRows.size,
       byKind,
     };
+  },
+});
+
+/**
+ * The viewer's open "Needs your input" items, newest first: an agent's ask
+ * (request_human, a worker's question) or a pending approval. Nothing else
+ * belongs here, so this is the feed OS notifications subscribe to (notify
+ * on a new `_id`; it leaves the list once answered or the thread closes).
+ */
+export const needsInput = query({
+  args: {},
+  returns: v.array(needsInputItemValidator),
+  handler: async (ctx) => {
+    const actor = await threadReader(ctx);
+    if (!actor) {
+      return [];
+    }
+    const lists = await Promise.all(
+      NEEDS_INPUT_KINDS.map((kind) => unresolvedRows(ctx, actor, kind))
+    );
+    const rows = lists
+      .flat()
+      .filter(needsYourInput)
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const items = await Promise.all(
+      rows.map(async (row) => {
+        const thread = row.threadId
+          ? await ctx.db.get("threads", row.threadId)
+          : null;
+        if (!thread || (row.kind !== "request" && row.kind !== "approval")) {
+          return null;
+        }
+        return {
+          _id: row._id,
+          kind: row.kind,
+          title: row.title,
+          createdAt: row.createdAt,
+          unread: row.readAt === undefined,
+          threadId: thread._id,
+          threadKey: threadKey(thread.number),
+          threadTitle: thread.title,
+          ...(row.activityId ? { activityId: row.activityId } : {}),
+        };
+      })
+    );
+    return items.filter((item) => item !== null);
   },
 });
 

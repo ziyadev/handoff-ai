@@ -23,6 +23,7 @@ import type {
 } from "./threadModel";
 import {
   CHAT_THREAD_NUMBER,
+  isChatThread,
   isLeadAgent,
   isManuallySuspended,
   isRemoteControlLive,
@@ -32,6 +33,7 @@ import {
   MAX_THREAD_LINKS,
   memberHandles,
   parseMentions,
+  stripPersonMentions,
   takeRunSlot,
   threadError,
   threadKey,
@@ -113,6 +115,54 @@ export const notePresentedPaths = async (
   }
 };
 
+const AT_SIGN = /@/gu;
+const NAME_SPACE = /\s+/u;
+
+/**
+ * In a task thread an agent's message mentions a person only when it asks
+ * for their input (an ask: threadModel "Asks"). Any other agent message (an
+ * answer, an update, an FYI) loses its @mentions of people, so nobody is
+ * pinged for it; agent handles stay. A person's own messages, asks and
+ * Home chats are left as written.
+ */
+const withoutPersonMentions = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  activity: ActivityInput
+): Promise<ActivityInput> => {
+  if (
+    activity.type !== "message" ||
+    activity.ask !== undefined ||
+    userIdOfKey(activity.authorId) !== null ||
+    isChatThread(thread)
+  ) {
+    return activity;
+  }
+  const handles = parseMentions(activity.body);
+  if (handles.length === 0) {
+    return activity;
+  }
+  const agents = await threadAgents(ctx, thread._id);
+  const agentKeys = new Set(agents.map((agent) => agent.key));
+  if (handles.every((handle) => agentKeys.has(handle))) {
+    return activity;
+  }
+  const members = await workspaceMembers(ctx, thread.organizationId, agentKeys);
+  const people = new Map(
+    members
+      .filter((member) => handles.includes(member.handle))
+      .map((member) => [
+        member.handle,
+        member.name.trim().split(NAME_SPACE)[0] || member.handle,
+      ])
+  );
+  if (people.size === 0) {
+    return activity;
+  }
+  const body = stripPersonMentions(activity.body, people);
+  return { ...activity, body: body || activity.body.replace(AT_SIGN, "") };
+};
+
 /** How stale `threads.updatedAt` may get from timeline entries alone. */
 const THREAD_TOUCH_MS = 2000;
 
@@ -120,9 +170,10 @@ const THREAD_TOUCH_MS = 2000;
 export const insertActivity = async (
   ctx: MutationCtx,
   thread: Doc<"threads">,
-  activity: ActivityInput,
+  input: ActivityInput,
   options: { at?: number } = {}
 ): Promise<Id<"threadActivities">> => {
+  const activity = await withoutPersonMentions(ctx, thread, input);
   const now = Date.now();
   // A card posted late keeps its original time; it must not displace a
   // newer "last update" that arrived meanwhile.

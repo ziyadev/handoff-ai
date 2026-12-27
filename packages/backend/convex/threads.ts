@@ -1214,7 +1214,10 @@ export const postHumanMessage = async (
   await noteHumans(ctx, thread, actor.userId, handles);
   // A person replied: the agents' open requests for input are answered,
   // and each agent that asked wakes with the reply.
-  const askers = await answerHumanRequests(ctx, thread._id);
+  const askers = await answerHumanRequests(ctx, thread._id, {
+    answer: text,
+    byKey: author,
+  });
   const agents = await threadAgents(ctx, thread._id);
   const targets = wakeTargets(thread, agents, handles, askers);
   if (targets.length > 0) {

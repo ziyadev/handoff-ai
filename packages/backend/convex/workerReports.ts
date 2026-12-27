@@ -16,7 +16,13 @@ import {
   setAgentStatus,
 } from "./threadCore";
 import type { Fact } from "./threadModel";
-import { clipLine, isTerminalSession } from "./threadModel";
+import {
+  clipLine,
+  isTerminalSession,
+  openAsks,
+  sameQuestion,
+  settleAsks,
+} from "./threadModel";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
 import {
   PROGRESS_TEXT_MAX,
@@ -175,17 +181,28 @@ const askPeople = async (
     return;
   }
   const actorKey = session.agentKey;
+  // One open ask per worker: the same question again keeps the open card.
+  const [open] = await openAsks(ctx, thread._id, actorKey);
+  if (open && sameQuestion(open.body, question)) {
+    return;
+  }
+  await settleAsks(ctx, thread._id, {
+    state: "superseded",
+    authorKey: actorKey,
+  });
+  const recipients = await requestRecipients(ctx, thread, actorKey, undefined);
   const activityId = await insertActivity(ctx, thread, {
     type: "message",
     authorKey: actorKey,
     authorId: actorKey,
     body: question,
+    ask: { state: "open", userIds: [...recipients] },
   });
   await notifyHumanRequest(ctx, thread, {
     activityId,
     actorKey,
     question,
-    recipients: await requestRecipients(ctx, thread, actorKey, undefined),
+    recipients,
   });
   await settleAttention(ctx, thread._id);
 };
