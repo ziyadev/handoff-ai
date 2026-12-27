@@ -2,12 +2,7 @@ import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { RecentThread } from "@handoff/backend/convex/navRecent";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { OptimisticLocalStore } from "convex/browser";
-import { useMutation } from "convex/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
-import type { ThreadId } from "#/lib/threads.ts";
-import { threadErrorMessage } from "#/lib/threads.ts";
+import { useEffect, useState } from "react";
 
 export type { RecentThread } from "@handoff/backend/convex/navRecent";
 
@@ -33,21 +28,6 @@ export const flattenSections = (sections: RecentSections): RecentThread[] => [
   ...sections.recent,
 ];
 
-/** `sections` with each row's newest data, leaving every row where it is. */
-export const refreshSections = (
-  sections: RecentSections,
-  rows: readonly RecentThread[]
-): RecentSections => {
-  const newest = new Map(rows.map((row) => [row._id, row]));
-  const refresh = (list: RecentThread[]) =>
-    list.map((row) => newest.get(row._id) ?? row);
-  return {
-    needsYou: refresh(sections.needsYou),
-    pinned: refresh(sections.pinned),
-    recent: refresh(sections.recent),
-  };
-};
-
 /**
  * The key `step` rows after `activeKey`: the first row when the open page
  * isn't in the list, undefined past either end.
@@ -59,39 +39,6 @@ export const steppedKey = (
 ): string | undefined => {
   const at = activeKey === null ? -1 : keys.indexOf(activeKey);
   return at === -1 ? keys[0] : keys[at + step];
-};
-
-const showPin = (
-  store: OptimisticLocalStore,
-  { threadId, pinned }: { pinned: boolean; threadId: ThreadId }
-) => {
-  const rows = store.getQuery(api.nav.recentThreads, {});
-  if (rows) {
-    store.setQuery(
-      api.nav.recentThreads,
-      {},
-      rows.map((row) => (row._id === threadId ? { ...row, pinned } : row))
-    );
-  }
-};
-
-/** Pins or unpins a thread in the viewer's sidebar; shows at once. */
-export const useSetPinned = () => {
-  const mutate = useMutation(api.nav.setPinned);
-  const setPinned = useMemo(
-    () => mutate.withOptimisticUpdate(showPin),
-    [mutate]
-  );
-  return useCallback(
-    async (threadId: ThreadId, pinned: boolean) => {
-      try {
-        await setPinned({ threadId, pinned });
-      } catch (error) {
-        toast.error(threadErrorMessage(error, "Couldn't change the pin"));
-      }
-    },
-    [setPinned]
-  );
 };
 
 const SEARCH_DELAY_MS = 120;

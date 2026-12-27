@@ -251,10 +251,10 @@ const GROUP_LABEL =
   "text-fg-3 text-2xs px-2 pb-1 font-semibold tracking-[0.06em] uppercase";
 
 /**
- * The sidebar's conversations: recent chats by day. Right click a chat to
- * rename or delete it. Web: "New chat" first. Desktop app: the header's pen
- * starts a chat, so the list is one "Chats" section whose day groups are
- * quiet sub-labels, shown only once there is more than one day.
+ * The sidebar's conversations: "New chat", then the recent chats by day.
+ * Right click a chat to rename or delete it. Desktop app: the chats sit
+ * under one "Chats" label whose day groups are quiet sub-labels, shown only
+ * once there is more than one day.
  */
 export const ChatList = ({ className }: { className?: string }) => {
   useNewChatShortcut();
@@ -263,12 +263,13 @@ export const ChatList = ({ className }: { className?: string }) => {
   const [now] = useState(() => Date.now());
   const groups = groupChats(chats ?? [], now);
   const showDays = !IS_DESKTOP || groups.length > 1;
-  if (IS_DESKTOP && chats?.length === 0) {
-    return null;
-  }
+  const hasChats = chats === undefined || chats.length > 0;
   return (
     <nav aria-label="Chats" className={cn("flex flex-col gap-0.5", className)}>
-      {IS_DESKTOP ? <h2 className={GROUP_LABEL}>Chats</h2> : <NewChatButton />}
+      <NewChatButton />
+      {IS_DESKTOP && hasChats ? (
+        <h2 className={cn(GROUP_LABEL, "pt-3")}>Chats</h2>
+      ) : null}
       {chats === undefined ? (
         <div className="flex flex-col gap-1.5 px-2 pt-3">
           <Skeleton className="h-4 w-3/4" />

@@ -8,7 +8,6 @@ import {
 import { Link, useLocation } from "@tanstack/react-router";
 import { cn } from "cn";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useModKey } from "#/components/chat/chat-list.tsx";
 import type { NavIcon, NavItem } from "#/components/nav-items.ts";
 import {
   CONNECTIONS_PATH,
@@ -20,10 +19,6 @@ import {
   workspaceNav,
 } from "#/components/nav-items.ts";
 import { useRecentThreads } from "#/components/sidebar/recent-context.tsx";
-import {
-  RecentThreads,
-  sidebarSections,
-} from "#/components/sidebar/recent-threads.tsx";
 import { SidebarChats } from "#/components/sidebar/sidebar-chats.tsx";
 import { UpdateReadyEntry } from "#/components/sidebar/update-ready-entry.tsx";
 import { Button } from "#/components/ui/button.tsx";
@@ -67,7 +62,6 @@ import { IS_DESKTOP, titleBarProps } from "#/lib/desktop.ts";
 import { badgeText } from "#/lib/inbox.ts";
 import type { NavCounts } from "#/lib/nav-counts.ts";
 import { useNavCounts } from "#/lib/nav-counts.ts";
-import { flattenSections } from "#/lib/recent-threads.ts";
 
 interface AppSidebarProps extends UserMenuProps {
   onNewThread: () => void;
@@ -78,6 +72,8 @@ type Badge =
   | { kind: "unread"; value: number }
   | { kind: "count"; value: number }
   | { kind: "live"; value: number }
+  /** Tasks waiting on the user (a question, an approval). */
+  | { kind: "needsYou"; value: number }
   /** The user must act; `label` says why (screen readers and tooltip). */
   | { kind: "alert"; label: string };
 
@@ -85,21 +81,26 @@ type Badges = Partial<Record<NavItem["to"], Badge>>;
 
 const CLAUDE_ATTENTION = "Claude sign-in needs attention";
 
-const badgeOf = (kind: "count" | "live" | "unread", value: number) =>
-  value > 0 ? { kind, value } : undefined;
+const badgeOf = (
+  kind: "count" | "live" | "needsYou" | "unread",
+  value: number
+) => (value > 0 ? { kind, value } : undefined);
 
 /**
- * The rows' badges from one live count query: the inbox, your open threads,
- * open signals, running sessions, and an alert on Settings only when the
- * Claude login is dead and runs need a new sign-in.
+ * The rows' badges: the inbox, the tasks waiting on you, open signals,
+ * running sessions, and an alert on Settings only when the Claude login is
+ * dead and runs need a new sign-in.
  */
-const toBadges = (counts: NavCounts | undefined): Badges => {
+const toBadges = (
+  counts: NavCounts | undefined,
+  tasksNeedingYou: number
+): Badges => {
   if (!counts) {
-    return {};
+    return { "/threads": badgeOf("needsYou", tasksNeedingYou) };
   }
   return {
     "/inbox": badgeOf("unread", counts.inboxUnread),
-    "/threads": badgeOf("count", counts.myOpenThreads),
+    "/threads": badgeOf("needsYou", tasksNeedingYou),
     "/signals": badgeOf("count", counts.openSignals),
     "/sessions": badgeOf("live", counts.liveSessions),
     "/settings": counts.needsReconnect
@@ -108,12 +109,20 @@ const toBadges = (counts: NavCounts | undefined): Badges => {
   };
 };
 
+const PILL =
+  "bg-brand-strong text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums";
+
 const NavBadge = ({ badge }: { badge: Badge }) => {
   switch (badge.kind) {
     case "unread":
+      return <span className={PILL}>{badgeText(badge.value)}</span>;
+    case "needsYou":
       return (
-        <span className="bg-brand-strong text-2xs text-brand-foreground ml-auto grid h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums">
+        <span className={PILL}>
           {badgeText(badge.value)}
+          <span className="sr-only">
+            {badge.value === 1 ? " task needs you" : " tasks need you"}
+          </span>
         </span>
       );
     case "count":
@@ -145,6 +154,7 @@ const NavBadge = ({ badge }: { badge: Badge }) => {
 
 const railDotColor: Record<Badge["kind"], string> = {
   unread: "bg-brand",
+  needsYou: "bg-brand",
   count: "",
   live: "bg-st-progress",
   alert: "bg-red",
@@ -206,26 +216,15 @@ const isRowAt = (pathname: string, to: NavItem["to"]) => {
   return isAt(pathname, to) || (record !== undefined && isAt(pathname, record));
 };
 
+// A task's own page (and a deep link to one) lights up Tasks.
 const NavEntry = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
   const { pathname } = useLocation();
-  const { state } = useSidebar();
-  const { activeKey, sections } = useRecentThreads();
-  // An open thread listed below is highlighted there instead.
-  const isListedBelow =
-    item.to === "/threads" &&
-    state === "expanded" &&
-    activeKey !== null &&
-    sections !== undefined &&
-    flattenSections(sidebarSections(sections)).some(
-      (row) => row.key === activeKey
-    );
-
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         asChild
         className={DESKTOP_ROW_CLASS}
-        isActive={isRowAt(pathname, item.to) && !isListedBelow}
+        isActive={isRowAt(pathname, item.to)}
         tooltip={shortcutTooltip(item, badge)}
       >
         <Link to={item.to}>
@@ -346,7 +345,7 @@ const ToolsMenuItem = ({ badge, item }: { badge?: Badge; item: NavItem }) => {
  * Desktop app (DESIGN.md 8.3, desktop): one row above the profile opens the
  * agents and the workspace's tools (Orchestrators, Agent roles, Skills,
  * Sessions, Routines, Connections), so the sidebar itself stays Home, Inbox,
- * Tasks, your tasks and your chats. It lights up on any of those pages and
+ * Tasks and your chats. It lights up on any of those pages and
  * shows a live dot while sessions run.
  */
 const AgentsToolsEntry = ({ badges }: { badges: Badges }) => {
@@ -452,53 +451,38 @@ const SettingsGear = ({ badge }: { badge?: Badge }) => {
 };
 
 /**
- * The header's pen. Desktop app: a new chat with Handoff (Home), like the
- * Ctrl/Cmd+N shortcut; tasks start from a chat, Tasks or ⌘K. Web: a new thread.
+ * Web: the header's pen starts a new thread. The desktop app has none: the
+ * "New chat" row on top of the chats (and Ctrl/Cmd+N) starts a chat.
  */
-const NewButton = ({ onNewThread }: { onNewThread: () => void }) => {
+const NewThreadButton = ({ onNewThread }: { onNewThread: () => void }) => {
   const { isMobile } = useSidebar();
-  const mod = useModKey();
-  const className = "group-data-[collapsible=icon]:size-7.5";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        {IS_DESKTOP ? (
-          <Button asChild className={className} size="icon-sm" variant="ghost">
-            <Link aria-label="New chat" to="/dashboard">
-              <Icon icon={PencilEdit02Icon} />
-            </Link>
-          </Button>
-        ) : (
-          <Button
-            aria-label="New thread"
-            className={className}
-            onClick={onNewThread}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <Icon icon={PencilEdit02Icon} />
-          </Button>
-        )}
+        <Button
+          aria-label="New thread"
+          className="group-data-[collapsible=icon]:size-7.5"
+          onClick={onNewThread}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <Icon icon={PencilEdit02Icon} />
+        </Button>
       </TooltipTrigger>
       <TooltipContent side={isMobile ? "bottom" : "right"}>
-        {IS_DESKTOP ? (
-          <span className="flex items-center gap-1.5">
-            New chat <Kbd>{mod}</Kbd>
-            <Kbd>N</Kbd>
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5">
-            New thread <Kbd>C</Kbd>
-          </span>
-        )}
+        <span className="flex items-center gap-1.5">
+          New thread <Kbd>C</Kbd>
+        </span>
       </TooltipContent>
     </Tooltip>
   );
 };
 
-// DESIGN.md 8.3: header (workspace, search, new), the primary rows, then the
-// viewer's tasks and chats; the footer holds the user menu (8.4) and Settings,
-// and on desktop the "Agents & tools" menu above them.
+// DESIGN.md 8.3: header (workspace, search; web: new thread), the primary rows, then the
+// viewer's chats. Chats and tasks are different things: the sidebar lists
+// only chats; tasks live on Tasks (its badge counts the ones waiting on you)
+// and in the chat that started them. The footer holds the user menu (8.4)
+// and Settings, and on desktop the "Agents & tools" menu above them.
 export const AppSidebar = ({
   user,
   onSignOut,
@@ -508,7 +492,11 @@ export const AppSidebar = ({
   const { isMobile, setOpenMobile } = useSidebar();
   const { pathname } = useLocation();
   const counts = useNavCounts();
-  const badges = useMemo(() => toBadges(counts), [counts]);
+  const tasksNeedingYou = useRecentThreads().sections?.needsYou.length ?? 0;
+  const badges = useMemo(
+    () => toBadges(counts, tasksNeedingYou),
+    [counts, tasksNeedingYou]
+  );
 
   // The mobile drawer covers the page it just opened.
   // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every page change.
@@ -539,7 +527,7 @@ export const AppSidebar = ({
               </span>
             </TooltipContent>
           </Tooltip>
-          <NewButton onNewThread={onNewThread} />
+          {IS_DESKTOP ? null : <NewThreadButton onNewThread={onNewThread} />}
         </div>
       </SidebarHeader>
 
@@ -552,17 +540,7 @@ export const AppSidebar = ({
             {IS_DESKTOP ? null : <MoreEntry badges={badges} />}
           </SidebarMenu>
         </SidebarGroup>
-        {IS_DESKTOP ? (
-          <>
-            <RecentThreads />
-            <SidebarChats />
-          </>
-        ) : (
-          <>
-            <SidebarChats />
-            <RecentThreads />
-          </>
-        )}
+        <SidebarChats />
       </SidebarContent>
 
       {IS_DESKTOP ? (
