@@ -482,6 +482,15 @@ export const toActivity = (
       return {
         ...base,
         type: "message",
+        ask: row.ask
+          ? {
+              state: row.ask.state,
+              choices: row.ask.choices ?? [],
+              askedIds: (row.ask.userIds ?? []).map((id) => map(`user:${id}`)),
+              answeredById: optionalId(map, row.ask.answeredBy),
+              answer: row.ask.answer,
+            }
+          : undefined,
         attachments: presentedFilesOf(row),
         authorId: map(row.authorId),
         body: row.body,

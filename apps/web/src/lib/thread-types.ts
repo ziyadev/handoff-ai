@@ -190,7 +190,25 @@ export interface SignalActivity extends ActivityBase {
   type: "signal";
 }
 
+/**
+ * An agent's message that asks people for input: the "Needs your input"
+ * card. The only agent message that pings anyone.
+ */
+export interface MessageAsk {
+  /** The reply that answered it. */
+  answer?: string;
+  /** Participant id of who answered. */
+  answeredById?: string;
+  /** Participant ids of the people asked. */
+  askedIds: string[];
+  /** Quick replies; a click posts the label as a reply. */
+  choices: string[];
+  state: "answered" | "closed" | "open" | "superseded";
+}
+
 export interface MessageActivity extends ActivityBase {
+  /** Set when the message asks people for input. */
+  ask?: MessageAsk;
   /** Files the author presents with it (a report, a video, a folder). */
   attachments?: PresentedFile[];
   authorId: string;
