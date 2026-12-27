@@ -7,6 +7,8 @@ import {
   ON_CALL_GRACE_MS,
   onCallFor,
 } from "./budgetModel";
+import { NEEDS_YOU_KINDS, needsYouTitle } from "./desktopNotifyModel";
+import { queueNotification } from "./desktopNotifyQueue";
 import { harnessLabel } from "./harnessModels";
 import type { InboxKind, NotifyPrefs } from "./inboxModel";
 import {
@@ -307,6 +309,28 @@ const notifyPrefsOf = async (
     .first();
 
 /**
+ * desktop: an unread row that needs the person now (approval, question,
+ * connection) also gets one throttled OS notification. Mentions and other
+ * FYI kinds never do; the shell skips it while Handoff is focused.
+ */
+const notifyDesktop = async (
+  ctx: MutationCtx,
+  input: Delivery,
+  userId: string
+): Promise<void> => {
+  if (!NEEDS_YOU_KINDS.includes(input.kind)) {
+    return;
+  }
+  await queueNotification(ctx, {
+    thread: input.thread,
+    userId,
+    title: needsYouTitle(input.kind, threadKey(input.thread.number)),
+    body: input.title || input.preview,
+    source: "needs_you",
+  });
+};
+
+/**
  * One row per recipient, skipping (recipient, activity) repeats. Members
  * viewing the thread get no mention/review/failure row (they see it there)
  * and get approvals already read (still pending and actionable, but no
@@ -363,6 +387,9 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ...((viewing && !alwaysUnread) || muted ? { readAt: wallClock } : {}),
     });
     inserted += 1;
+    if (!((viewing && !alwaysUnread) || muted)) {
+      await notifyDesktop(ctx, input, userId);
+    }
   }
   return inserted;
 };

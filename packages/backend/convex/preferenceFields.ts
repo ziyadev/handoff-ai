@@ -70,6 +70,8 @@ const settingsFields = {
   notifyAgentQuestions: v.optional(v.boolean()),
   notifyRunFailures: v.optional(v.boolean()),
   notifyDigest: v.optional(v.boolean()),
+  /** Native OS notifications when something needs you (desktopNotify.ts). */
+  notifyDesktop: v.optional(v.boolean()),
   // Appearance
   mode: v.optional(literals(MODES)),
   accent: v.optional(literals(ACCENTS)),
