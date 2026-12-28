@@ -235,6 +235,11 @@ fireScheduledStart({ threadId, at })      // internal; the move runs in startOnS
 
 ## 8. Event routines
 
+> Since "When…" (docs/triggers.md), people don't pick a trigger type: they
+> describe the condition in their own words, and the triggers below are the
+> built-in detectors it maps onto. Anything else becomes a sandboxed check
+> (`script` trigger).
+
 A routine can start on an event instead of its schedule (`routines.trigger`;
 unset = the schedule, which event routines keep but don't use).
 

@@ -1,23 +1,26 @@
 /**
- * Event routines in the real desktop app: the built host (src-tauri
- * resources) on a fake computer with a scripted orchestrator model, driven
- * in Chromium.
+ * "When…" routines in the real desktop app: the built host (src-tauri
+ * resources) on a fake computer with a scripted model, driven in Chromium.
  *
- * 1. Routines → the "Rename and file PDFs" template: the "When…" picker
- *    shows "When a file appears in a folder", with Downloads filled in from
- *    this computer. Create it; the routine page says "Watching".
- * 2. A PDF lands in Downloads (as a browser does it: `.crdownload` first,
- *    renamed when done): exactly one run starts; the agent (the fake model)
- *    calls move_file and the PDF ends up in Downloads/Invoices with a better
- *    name; the routine's Activity shows "Sorted 'invoice.pdf' → …".
- * 3. No second run: not for the moved file (inside the watched folder), not
- *    for a `.part` download that never finishes.
- * 4. Undo in the Activity moves the file back, without starting a run.
+ * 1. New routine: the one "When should this run?" box with example chips.
+ *    Type "when a PDF lands in this folder, rename and file it": Handoff
+ *    says what it will do, asks which folder, and fills the prompt with
+ *    "Rename and file it". Pick Downloads and create it: "Watching".
+ * 2. A PDF lands in Downloads (`.crdownload` first, renamed when done):
+ *    exactly one run; the agent files it; the Activity says so. No second
+ *    run for the moved file or for a `.part` download.
+ * 3. New routine: "When I join the office Wi-Fi". Nothing built in fits, so
+ *    the trigger builder (the fake model, answering the "watcher" schema)
+ *    writes a check. A file flag stands in for the Wi-Fi name. The check is
+ *    test-run in the sandbox first: "Right now: On Home-WiFi". Create it:
+ *    "Checking". Switch the flag to Office: one run starts, with "Connected
+ *    to Office" in its brief. Staying on Office starts nothing more.
  *
- * Screenshots (dark, 2x) go to E2E_OUT: event-01-when-picker.png,
- * event-02-folder-setup.png, event-03-watching.png, event-04-activity.png.
+ * Screenshots (dark, 2x) go to E2E_OUT: when-01-box.png, when-02-folder.png,
+ * when-03-watching.png, when-04-wifi-preview.png, when-05-checking.png,
+ * when-06-run.png.
  *
- * Run: bun apps/desktop/e2e/event-routines.ts (after `bun run build:resources`).
+ * Run: bun apps/desktop/e2e/when-routines.ts (after `bun run build:resources`).
  */
 import {
   existsSync,
@@ -55,10 +58,12 @@ const POLL_MS = 250;
 const FILED_NAME = "2026-12 Acme invoice.pdf";
 const FILED_NOTE = "Filed invoice.pdf as Invoices/2026-12 Acme invoice.pdf.";
 const FILE_LINE = /^- File: (?<path>.+)$/mu;
-const FILE_PDFS_CARD = /Rename and file PDFs/u;
+const PDF_WHEN = "when a PDF lands in this folder, rename and file it";
+const WIFI_WHEN = "When I join the office Wi-Fi";
+const WIFI_NOTE = "Checked you in at the office.";
 
 const OUT =
-  process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-event-routines-"));
+  process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-when-routines-"));
 mkdirSync(OUT, { recursive: true });
 
 const step = (text: string) => process.stdout.write(`\n▶ ${text}\n`);
@@ -83,6 +88,20 @@ const downloads = join(home, "Downloads");
 mkdirSync(downloads, { recursive: true });
 const filed = join(downloads, "Invoices", FILED_NAME);
 const dropped = join(downloads, "invoice.pdf");
+/** Stands in for the Wi-Fi name (a check can't change the real one in a test). */
+const wifiFlag = join(home, ".wifi-name");
+writeFileSync(wifiFlag, "Home-WiFi");
+
+/** What the trigger builder writes for the Wi-Fi sentence. */
+const WIFI_CHECK = `const name = (await ctx.readText(${JSON.stringify(wifiFlag)})).trim();
+return { fired: name === "Office", details: name === "Office" ? "Connected to Office" : "On " + name };`;
+const builderReply = JSON.stringify({
+  kind: "check",
+  preview: "I'll start when this computer joins the Office Wi-Fi.",
+  everySeconds: 10,
+  network: false,
+  code: WIFI_CHECK,
+});
 
 const modelCalls: string[] = [];
 
@@ -106,11 +125,33 @@ const routineScript = (request: ChatRequest): Step => {
   return toolCall("wait", { on: "person", reason: "the next file" });
 };
 
+/** The Wi-Fi routine's run: say so and finish. */
+const wifiScript = (request: ChatRequest): Step => {
+  const all = calledTools(request.messages);
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: WIFI_NOTE });
+  }
+  if (!all.includes("set_status")) {
+    return toolCall("set_status", { status: "done" });
+  }
+  return toolCall("wait", { on: "person", reason: "the next check-in" });
+};
+
+const builderCalls: string[] = [];
+
 const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
+  if (request.response_format?.json_schema?.name === "watcher") {
+    builderCalls.push(conversationText(request.messages));
+    return stepResponse(request, { text: builderReply }, signal);
+  }
   const tools = new Set(request.tools?.map((tool) => tool.function.name));
-  const next: Step = tools.has("move_file")
-    ? routineScript(request)
-    : { text: "OK" };
+  const text = conversationText(request.messages);
+  let next: Step = { text: "OK" };
+  if (tools.has("post_message") && text.includes("Connected to Office")) {
+    next = wifiScript(request);
+  } else if (tools.has("move_file")) {
+    next = routineScript(request);
+  }
   modelCalls.push("text" in next ? "text" : next.function.name);
   return stepResponse(request, next, signal);
 });
@@ -136,8 +177,8 @@ const routineRuns = async () =>
 // ---- UI ---------------------------------------------------------------------------
 const shot = async (page: Page, name: string) => {
   await page.waitForTimeout(SETTLE_MS);
-  await page.screenshot({ path: join(OUT, `event-${name}.png`) });
-  note(`screenshot event-${name}.png`);
+  await page.screenshot({ path: join(OUT, `when-${name}.png`) });
+  note(`screenshot when-${name}.png`);
 };
 
 /** First run: welcome, name, the Claude Code login found, done. */
@@ -172,31 +213,44 @@ const finishOnboarding = async (page: Page) => {
   });
 };
 
-const createFromTemplate = async (page: Page) => {
-  step("Routines: the 'Rename and file PDFs' template");
+const openNewRoutine = async (page: Page, name: string) => {
   await page.goto(`${new URL(page.url()).origin}/routines`);
-  await page
-    .getByRole("button", { name: FILE_PDFS_CARD })
-    .first()
-    .click({ timeout: UI_TIMEOUT_MS });
-  const picker = page.getByRole("group", { name: "When should it run?" });
-  await picker.waitFor({ timeout: UI_TIMEOUT_MS });
-  const folderCard = page.getByTestId("when-folder");
-  if (!(await folderCard.locator("input").isChecked())) {
-    throw new Error(
-      "the template didn't pick 'When a file appears in a folder'"
-    );
+  const fromScratch = page.getByRole("button", { name: "Start from scratch" });
+  const newRoutine = page.getByRole("button", { name: "New routine" });
+  await fromScratch.or(newRoutine).first().click({ timeout: UI_TIMEOUT_MS });
+  await page.getByRole("textbox", { name: "Name" }).fill(name);
+};
+
+const waitForPreview = async (page: Page) => {
+  const preview = page.getByTestId("when-preview");
+  await preview.waitFor({ timeout: STEP_TIMEOUT_MS });
+  return preview;
+};
+
+const createPdfRoutine = async (page: Page) => {
+  step("New routine: one 'When…' box with examples");
+  await openNewRoutine(page, "Rename and file PDFs");
+  const box = page.getByTestId("when-input");
+  await box.waitFor({ timeout: UI_TIMEOUT_MS });
+  await page.getByTestId("when-chips").getByRole("button").first().waitFor();
+  await box.scrollIntoViewIfNeeded();
+  await shot(page, "01-box");
+
+  step(`type "${PDF_WHEN}"`);
+  await box.fill(PDF_WHEN);
+  const preview = await waitForPreview(page);
+  const words = (await preview.textContent()) ?? "";
+  if (!words.includes("PDF")) {
+    throw new Error(`the preview says: ${words}`);
   }
-  // Downloads comes from this computer (routineFiles.places).
-  const path = page.getByLabel("Folder to watch");
+  const prompt = page.getByLabel("Prompt");
   await until(
-    "Downloads to be filled in",
-    async () => (await path.inputValue()) === downloads
+    "the prompt to be filled from the sentence",
+    async () => (await prompt.inputValue()) === "Rename and file it"
   );
-  await picker.scrollIntoViewIfNeeded();
-  await shot(page, "01-when-picker");
-  await page.getByLabel("Which files").scrollIntoViewIfNeeded();
-  await shot(page, "02-folder-setup");
+  await page.getByLabel("Which folder?").fill(downloads);
+  await preview.scrollIntoViewIfNeeded();
+  await shot(page, "02-folder");
   await page.getByRole("button", { name: "Create routine" }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/routines/"), {
     timeout: UI_TIMEOUT_MS,
@@ -207,6 +261,76 @@ const createFromTemplate = async (page: Page) => {
     ((await line.textContent()) ?? "").startsWith("Watching")
   );
   note(`status: ${(await line.textContent()) ?? ""}`);
+  const when = (await page.getByTestId("routine-when").textContent()) ?? "";
+  if (when !== PDF_WHEN) {
+    throw new Error(`the routine page says "${when}"`);
+  }
+};
+
+const createWifiRoutine = async (page: Page) => {
+  step(`New routine: "${WIFI_WHEN}" (a check the builder writes)`);
+  await openNewRoutine(page, "Office check-in");
+  await page.getByLabel("Prompt").fill("Tell the team I'm in.");
+  await page.getByTestId("when-input").fill(WIFI_WHEN);
+  const preview = await waitForPreview(page);
+  const now = page.getByTestId("when-now");
+  await now.waitFor({ timeout: UI_TIMEOUT_MS });
+  const nowText = (await now.textContent()) ?? "";
+  if (nowText !== "Right now: On Home-WiFi.") {
+    throw new Error(`the test run says: ${nowText}`);
+  }
+  if (builderCalls.length !== 1) {
+    throw new Error(`the builder was asked ${builderCalls.length} times`);
+  }
+  await preview.scrollIntoViewIfNeeded();
+  await shot(page, "04-wifi-preview");
+  await page.getByRole("button", { name: "Create routine" }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/routines/"), {
+    timeout: UI_TIMEOUT_MS,
+  });
+  const line = page.getByTestId("routine-watch-line");
+  await until("the host to start checking", async () =>
+    ((await line.textContent()) ?? "").startsWith("Checking")
+  );
+  note(`status: ${(await line.textContent()) ?? ""}`);
+  await shot(page, "05-checking");
+};
+
+const scriptRuns = async () =>
+  (await routineRuns()).filter(
+    (run) =>
+      run.trigger === "event" &&
+      (run.event as { kind?: string } | undefined)?.kind === "script"
+  );
+
+const joinOffice = async (page: Page) => {
+  step("the flag switches to Office: one run, with the details in its brief");
+  if ((await scriptRuns()).length !== 0) {
+    throw new Error("a run started before the condition came true");
+  }
+  writeFileSync(wifiFlag, "Office");
+  await until(
+    "the check-in run",
+    async () => (await scriptRuns()).length === 1
+  );
+  await until("the agent to post its note", async () =>
+    modelCalls.includes("set_status")
+  );
+  await sleep(QUIET_MS);
+  const runs = await scriptRuns();
+  if (runs.length !== 1) {
+    throw new Error(`staying on Office started ${runs.length} runs`);
+  }
+  note("ok: one run, none while it stays true");
+  const history = page.getByText("Run history");
+  await history.scrollIntoViewIfNeeded();
+  await page.getByText("Connected to Office").first().waitFor({
+    timeout: UI_TIMEOUT_MS,
+  });
+  await page.getByText("Right now: Connected to Office").waitFor({
+    timeout: UI_TIMEOUT_MS,
+  });
+  await shot(page, "06-run");
 };
 
 const dropPdf = async (page: Page) => {
@@ -276,8 +400,7 @@ try {
   await page.goto(openUrl);
   await finishOnboarding(page);
 
-  await createFromTemplate(page);
-  await shot(page, "03-watching");
+  await createPdfRoutine(page);
   await dropPdf(page);
 
   step("no second run: not for the moved file, not for a .part download");
@@ -291,13 +414,10 @@ try {
   }
   await page.getByTestId("routine-watch-line").scrollIntoViewIfNeeded();
   await shot(page, "03-watching");
-  await page
-    .getByTestId("routine-activity-item")
-    .first()
-    .scrollIntoViewIfNeeded();
-  await shot(page, "04-activity");
-
   await undoMove(page);
+
+  await createWifiRoutine(page);
+  await joinOffice(page);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {
@@ -306,7 +426,7 @@ try {
   );
   const [open] = chrome.contexts().flatMap((context) => context.pages());
   await open
-    ?.screenshot({ path: join(OUT, "event-failure.png") })
+    ?.screenshot({ path: join(OUT, "when-failure.png") })
     .catch(() => 0);
 } finally {
   writeFileSync(join(OUT, "host.log"), hostLog.join(""));

@@ -4,6 +4,7 @@ import type {
   FolderTrigger,
   RoutineEvent,
   RoutineTrigger,
+  ScriptTrigger,
 } from "./routineModel";
 import {
   FOLDER_GLOB_MAX,
@@ -12,6 +13,12 @@ import {
   MAX_PER_MINUTE_MAX,
   SETTLE_SECONDS_DEFAULT,
   SETTLE_SECONDS_MAX,
+  WATCH_COOLDOWN_DEFAULT,
+  WATCH_COOLDOWN_MAX,
+  WATCH_EVERY_DEFAULT,
+  WATCH_EVERY_MAX,
+  WATCH_EVERY_MIN,
+  WATCHER_CODE_MAX,
 } from "./routineModel";
 
 // Event triggers in plain words, their validation, and the brief an event
@@ -154,9 +161,39 @@ const cleanFolder = (trigger: FolderTrigger): CleanResult<FolderTrigger> => {
   };
 };
 
+const cleanScript = (trigger: ScriptTrigger): CleanResult<ScriptTrigger> => {
+  const code = trigger.code.trim();
+  if (code.length === 0) {
+    return { error: "The check is empty: describe the condition again." };
+  }
+  if (code.length > WATCHER_CODE_MAX) {
+    return { error: "The check is too long: describe a simpler condition." };
+  }
+  return {
+    ok: {
+      kind: "script",
+      code,
+      everySeconds: clampInt(
+        trigger.everySeconds,
+        WATCH_EVERY_MIN,
+        WATCH_EVERY_MAX,
+        WATCH_EVERY_DEFAULT
+      ),
+      network: trigger.network,
+      cooldownSeconds: clampInt(
+        trigger.cooldownSeconds,
+        0,
+        WATCH_COOLDOWN_MAX,
+        WATCH_COOLDOWN_DEFAULT
+      ),
+    },
+  };
+};
+
 /**
  * The stored form of a trigger, or why it can't be saved. Folder triggers
- * need the desktop app (the computer's folders are only reachable there).
+ * and written checks need the desktop app (the computer is only reachable
+ * there).
  */
 export const cleanTrigger = (
   trigger: RoutineTrigger,
@@ -171,6 +208,14 @@ export const cleanTrigger = (
         };
       }
       return cleanFolder(trigger);
+    case "script":
+      if (!opts.desktop) {
+        return {
+          error:
+            "Watching for that needs the Handoff desktop app: it checks on your computer.",
+        };
+      }
+      return cleanScript(trigger);
     case "form_entry":
       return {
         ok: {
@@ -229,6 +274,8 @@ export const describeTrigger = (
     }
     case "inbox_message":
       return "When something lands in your Inbox";
+    case "script":
+      return "When the condition you described comes true";
     default:
       return "Only when you press Run now";
   }
@@ -342,6 +389,9 @@ const eventLines = (event: RoutineEvent): string[] => {
   }
   if (event.outcome) {
     lines.push(`- Outcome: ${event.outcome}`);
+  }
+  if (event.details) {
+    lines.push(`- Details: ${event.details.slice(0, VALUE_MAX)}`);
   }
   if (event.title && !event.file) {
     lines.push(`- Message: ${event.title}`);

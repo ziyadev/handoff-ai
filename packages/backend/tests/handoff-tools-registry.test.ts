@@ -59,6 +59,8 @@ const ADMIN_MODULES = [
 
 /** Modules with public writes that aren't workspace administration. */
 const NON_ADMIN_MODULES: Record<string, string> = {
+  routineWhen:
+    'Reads a person\'s "When…" sentence into a preview while they write a routine; saves nothing (agents use create_routine).',
   routineFiles:
     "Undo of a file an agent moved in a folder routine: a person's click in the routine's Activity, on their own computer.",
   apiTokens:
