@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "#/components/ui/select.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
+import { withPeek } from "#/lib/peek.ts";
 import { messageOf, useOrchestrators } from "#/lib/team.ts";
 
 // "New agent" (P0-4): three fields, not a sheet. Its team (preselected from
@@ -107,9 +108,11 @@ const NewAgentForm = ({
       });
       toast.success(`${name.trim()} joined the team`);
       onClose();
+      // Its peek opens in place: avatar, AI app and tools change right there.
       await navigate({
-        to: "/agents/$roleSlug",
-        params: { roleSlug: made.slug },
+        to: ".",
+        search: withPeek({ kind: "role", slug: made.slug }) as never,
+        resetScroll: false,
       });
     } catch (error) {
       toast.error(messageOf(error, "Couldn't add the agent."));

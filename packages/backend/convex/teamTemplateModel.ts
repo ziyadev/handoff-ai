@@ -96,12 +96,17 @@ const maker = (
 export const LEAD_BASE =
   "Takes every request, plans the work and hands each step to the right agent. Checks what comes back before calling it done, asks a person before anything is sent, published or paid, and is always the one who talks to people.";
 
-/** The software lead's charter (the default seed's before templates). */
+/** The software lead's charter. */
 export const SOFTWARE_LEAD_CHARTER =
+  "Triages every request, opens the thread, plans the work and delegates it. Checks what comes back before calling it done, and asks a person before anything ships. Always the one who talks to people.";
+
+/** What older workspaces were seeded with, before templates. */
+const LEGACY_SEED_CHARTER =
   "Triages every request, opens the thread, plans the work and delegates it. Reviews what comes back and owns the final merge. Always the one who talks to people.";
 
 /** The charters a lead had when nobody edited it (safe to replace). */
 export const SEEDED_LEAD_CHARTERS: readonly string[] = [
+  LEGACY_SEED_CHARTER,
   SOFTWARE_LEAD_CHARTER,
   LEAD_BASE,
 ];
@@ -435,7 +440,7 @@ export const TEAM_TEMPLATES: Readonly<Record<TeamTemplateId, TeamTemplate>> = {
     blurb: "Investigate, fix and review code in your repositories.",
     lead: {
       charter: SOFTWARE_LEAD_CHARTER,
-      scope: ["Triage", "Planning", "Final merge"],
+      scope: ["Triage", "Planning", "Review"],
     },
     // The default seed's roles (teamSeed.ts fills them in).
     roles: [],

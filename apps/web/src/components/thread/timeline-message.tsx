@@ -5,6 +5,8 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
+import { PeekLink } from "#/components/team/peek/peek-link.tsx";
+import { usePeekTarget } from "#/components/team/peek/use-peek-target.ts";
 import { AgentOrb } from "#/components/thread/agent-orb.tsx";
 import { AskCard } from "#/components/thread/ask-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
@@ -14,7 +16,11 @@ import { StreamingText } from "#/components/thread/streaming-text.tsx";
 import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { ThreadRefCards } from "#/components/thread/thread-refs.tsx";
 import { useDraftText } from "#/components/thread/use-live-agents.ts";
-import type { MessageActivity, Participant } from "#/lib/thread-types.ts";
+import type {
+  AgentParticipant,
+  MessageActivity,
+  Participant,
+} from "#/lib/thread-types.ts";
 import { formatClock } from "#/lib/threads.ts";
 import type { DraftSlot } from "#/lib/timeline-rows.ts";
 
@@ -55,6 +61,32 @@ const SendingHint = () => {
       Sending…
     </span>
   ) : null;
+};
+
+/** An agent's name peeks its profile (team or agent role). */
+const AgentAuthorName = ({ agent }: { agent: AgentParticipant }) => {
+  const target = usePeekTarget(agent);
+  if (!target) {
+    return <span className="text-sm font-semibold">{agent.name}</span>;
+  }
+  return (
+    <PeekLink
+      className="rounded-sm text-sm font-semibold underline-offset-3 outline-none hover:underline focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+      peek={target}
+    >
+      {agent.name}
+    </PeekLink>
+  );
+};
+
+/** A person's name is plain text; an agent's peeks it. */
+const AuthorName = ({ author }: { author: Participant | undefined }) => {
+  if (author && author.kind !== "human") {
+    return <AgentAuthorName agent={author} />;
+  }
+  return (
+    <span className="text-sm font-semibold">{author?.name ?? "Unknown"}</span>
+  );
 };
 
 /**
@@ -110,9 +142,7 @@ export const Authored = ({
           </p>
         ) : (
           <p className="mb-0.5 flex flex-wrap items-baseline gap-x-1.5">
-            <span className="text-sm font-semibold">
-              {author?.name ?? "Unknown"}
-            </span>
+            <AuthorName author={author} />
             {tag ? (
               <span className="text-fg-3 text-xs max-sm:hidden">{tag}</span>
             ) : null}

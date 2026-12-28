@@ -84,7 +84,7 @@ export const AskFirstField = ({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-fg-2 text-sm" id={`${id}-hint`}>
-        Its workers stop and check with you before doing any of these.
+        It stops and checks with you before doing any of these.
       </p>
       <ul
         aria-label="Ask me first before"
