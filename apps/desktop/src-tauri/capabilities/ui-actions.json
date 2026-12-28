@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ui-actions",
+  "description": "The web app on 127.0.0.1:14000 may, when a person clicks a button an agent put under a message, open a web link (http/https), open an app by name or path, or shut down, restart or sleep the computer after the person confirmed it (src/actions.rs). No shell, no other commands.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:14000/*"]
+  },
+  "permissions": ["allow-open-url", "allow-open-app", "allow-system-power"]
+}

@@ -8,6 +8,7 @@ import {
 } from "@handoff/backend/convex/threadModel";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import { partsOf } from "#/lib/artifacts.ts";
 import { toolLabel } from "#/lib/auto-approve.ts";
 import {
   formatDateTimeValue,
@@ -495,6 +496,7 @@ export const toActivity = (
           : undefined,
         ...(row.answersAskId ? { answersAskId: row.answersAskId } : {}),
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         body: row.body,
       };
@@ -512,6 +514,7 @@ export const toActivity = (
         ...base,
         type: "update",
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         facts: row.facts ?? [],
         summary: row.summary,
@@ -588,6 +591,7 @@ export const toActivity = (
         ...base,
         type: "report",
         attachments: presentedFilesOf(row),
+        ...partsOf(row),
         authorId: map(row.authorId),
         cost: row.cost,
         findings: row.findings,

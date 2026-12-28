@@ -428,6 +428,55 @@ describe("Handoff's own events", () => {
   });
 });
 
+test("a person adding an entry to a Handoff form starts its form-entry routine", async () => {
+  const artifacts = await import("../convex/artifacts");
+  const thread = await fakeThread({ createdBy: OWNER, status: "progress" });
+  const artifactId = await db.insert("artifacts", {
+    organizationId: "org_1",
+    threadId: thread._id,
+    title: "Daily sales",
+    kind: "form",
+    createdBy: "orchestrator",
+    createdAt: NOW,
+    updatedAt: NOW,
+    latestVersion: 1,
+    onRowAdded: "nothing",
+    rowCount: 0,
+  } as never);
+  await db.insert("artifactVersions", {
+    artifactId,
+    organizationId: "org_1",
+    version: 1,
+    content: {
+      kind: "form",
+      fields: [
+        { key: "item", label: "Item", type: "text", required: true },
+        { key: "price", label: "Price", type: "money", currency: "USD" },
+      ],
+    },
+    authorKey: "orchestrator",
+    createdAt: NOW,
+  } as never);
+  const sales = await create({
+    kind: "form_entry",
+    artifactId,
+    artifactTitle: "Daily sales",
+  });
+  const rowId = await run<string>(artifacts.addRow, {
+    artifactId,
+    values: { item: "Wool scarf", price: 24.5 },
+  });
+  await runQueued();
+  const runs = runsOf(sales);
+  expect(runs).toHaveLength(1);
+  expect(runs[0]?.event).toMatchObject({
+    kind: "form_entry",
+    artifactId,
+    rowId,
+    values: { Item: "Wool scarf", Price: "$24.50" },
+  });
+});
+
 describe("agent-proposed routines", () => {
   test("create_routine saves it paused for the person's OK; resuming turns it on", async () => {
     const thread = await fakeThread({ createdBy: OWNER, status: "progress" });
