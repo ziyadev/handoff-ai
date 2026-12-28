@@ -65,6 +65,8 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "Uploading files the member then sends with their own thread messages.",
   agentMarks:
     "Draws an avatar for the picker and stores nothing; saving it goes through roles and orchestrators.",
+  askForms:
+    "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
   browser:
     "The desktop app's web browser window on this computer (open it to log in, which browser agents use); agents browse through their own browser MCP server, not Handoff tools.",
