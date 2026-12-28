@@ -227,7 +227,7 @@ describe("buildTurnContext", () => {
     expect(text).toContain('Thread HND-7 "Checkout crash". Status In progress');
     expect(text).toContain("You are @handoff");
     expect(text).toContain(
-      "Permission mode: Edit freely (the lead's default)."
+      "Permission mode: Work, ask before big steps (the lead's default)."
     );
     expect(text).toContain("request_approval before opening a pull request");
     expect(text.toLowerCase()).not.toContain("budget");
@@ -271,7 +271,9 @@ describe("buildTurnContext", () => {
         permission: { mode: "default", explicit: true },
       },
     });
-    expect(text).toContain("Permission mode: Ask first (set on this thread).");
+    expect(text).toContain(
+      "Permission mode: Ask before every change (set on this thread)."
+    );
     expect(text).toContain(
       "Before you delegate any work, call request_approval"
     );
@@ -283,7 +285,7 @@ describe("buildTurnContext", () => {
       },
     });
     expect(plan).toContain(
-      "Permission mode: Plan only (set on this thread). no side effects"
+      "Permission mode: Plan first (set on this thread). no side effects"
     );
   });
 
@@ -497,11 +499,11 @@ describe("tool error handling", () => {
     const ctx = fakeCtx(calls, {
       query: (name) =>
         name === "orchestratorContext:workerMessageGate"
-          ? "This thread is in Plan only mode, so messaging is off."
+          ? "This thread is in Plan first mode, so messaging is off."
           : {
               policy: "refuse",
               refusal:
-                "This thread is in Plan only mode, so delegating is off.",
+                "This thread is in Plan first mode, so delegating is off.",
               approved: false,
               pendingApproval: false,
               repositoryId: null,
@@ -512,13 +514,15 @@ describe("tool error handling", () => {
       task: "Fix it",
     });
     expect(delegated.ok === false && delegated.error).toContain(
-      "Plan only mode"
+      "Plan first mode"
     );
     const messaged = await runTool("message_worker", ctx, scopeFor(), {
       agent: "@fixer",
       text: "Change the guard",
     });
-    expect(messaged.ok === false && messaged.error).toContain("Plan only mode");
+    expect(messaged.ok === false && messaged.error).toContain(
+      "Plan first mode"
+    );
     expect(calls.mutations).toHaveLength(0);
   });
 

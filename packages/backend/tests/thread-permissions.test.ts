@@ -297,7 +297,7 @@ describe("gates read the thread's mode", () => {
       { threadId, role: "fixer" }
     );
     expect(fixer.policy).toBe("refuse");
-    expect(fixer.refusal).toContain("Plan only mode");
+    expect(fixer.refusal).toContain("Plan first mode");
     const research = await run<{ policy: string }>(context.delegateGate, {
       threadId,
       role: "investigator",
@@ -333,7 +333,7 @@ describe("gates read the thread's mode", () => {
         threadId,
         workerKey: "@fixer",
       })
-    ).toContain("Plan only mode");
+    ).toContain("Plan first mode");
     expect(
       await run<string | null>(context.workerMessageGate, {
         threadId,
@@ -349,7 +349,7 @@ describe("gates read the thread's mode", () => {
         threadId: plan,
         agentKey: "fixer",
       })
-    ).toMatchObject({ error: expect.stringContaining("Plan only mode") });
+    ).toMatchObject({ error: expect.stringContaining("Plan first mode") });
     const { threadId: bypass } = await seed("suggest", "bypassPermissions");
     expect(
       await run(context.pullRequestGate, {

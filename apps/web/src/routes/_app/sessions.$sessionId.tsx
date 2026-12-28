@@ -28,7 +28,7 @@ const searchSchema = searchParams({
 // One harness session from Convex (api.sessions.get), live.
 export const Route = createFileRoute("/_app/sessions/$sessionId")({
   validateSearch: searchSchema,
-  head: () => ({ meta: seo({ title: "Session" }) }),
+  head: () => ({ meta: seo({ title: "Activity" }) }),
   component: SessionWorkspaceRoute,
 });
 

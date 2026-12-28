@@ -116,7 +116,7 @@ describe("backlog is a parking lot", () => {
     const events = rows("orchestratorEvents");
     expect(events).toHaveLength(1);
     expect(events[0]?.kind).toBe("thread-created");
-    expect(String(events[0]?.text)).toContain("out of Backlog to Todo");
+    expect(String(events[0]?.text)).toContain("out of Backlog to To do");
     expect(turns()).toBe(1);
   });
 

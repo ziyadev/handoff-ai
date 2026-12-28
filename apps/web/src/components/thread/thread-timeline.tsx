@@ -32,6 +32,7 @@ import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
+import { useChatStyle } from "#/components/thread/chat-style.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
@@ -52,6 +53,12 @@ import {
 import { Authored, MessageRow } from "#/components/thread/timeline-message.tsx";
 import type { RunsFor } from "#/components/thread/timeline-runs.ts";
 import { timelineRuns } from "#/components/thread/timeline-runs.ts";
+import {
+  HICCUP_TEXT,
+  hideHiccups,
+  isHiccup,
+  taskWords,
+} from "#/components/thread/timeline-words.ts";
 import { useWritingAgents } from "#/components/thread/use-live-agents.ts";
 import { useRowsAbove } from "#/components/thread/use-opening-rows.ts";
 import { useSteadyParticipants } from "#/components/thread/use-steady-participants.ts";
@@ -135,6 +142,7 @@ const planFinishedText = (event: EventActivity): string => {
 };
 
 const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
+  const chat = useChatStyle() !== null;
   const icon = eventIcon[event.kind];
   if (event.kind === "plan-started") {
     return <QuietLine at={event.at} icon={icon} text={event.text} />;
@@ -150,10 +158,25 @@ const EventLine = ({ event, byId }: { byId: ById; event: EventActivity }) => {
   }
   const actor = event.actorId ? byId.get(event.actorId) : undefined;
   const name = actor?.name ?? "Handoff";
+  if (isHiccup(event)) {
+    return (
+      <QuietLine
+        at={event.at}
+        icon={icon}
+        text={
+          <>
+            <span className="text-fg-2 font-medium">{name}</span> {HICCUP_TEXT}
+          </>
+        }
+      />
+    );
+  }
   if (event.kind === "routed" && event.text === LEGACY_ROUTED_TEXT) {
     return <QuietLine at={event.at} icon={icon} text={`Routed to @${name}`} />;
   }
-  const { previous, text } = splitPreviousBrief(event.text);
+  const split = splitPreviousBrief(event.text);
+  const { previous } = split;
+  const text = chat ? split.text : taskWords(split.text);
   return (
     <QuietLine
       at={event.at}
@@ -736,7 +759,7 @@ const FindingsLabel = () => (
 );
 
 export const ThreadTimeline = ({
-  activities,
+  activities: allActivities,
   after,
   findingsId,
   newId,
@@ -769,6 +792,7 @@ export const ThreadTimeline = ({
   /** Loads the messages' attachments (message-attachments.tsx). */
   threadId?: Id<"threads">;
 }) => {
+  const activities = useMemo(() => hideHiccups(allActivities), [allActivities]);
   const context = useMemo(() => handoffContext(activities), [activities]);
   const runs = useMemo(
     () => timelineRuns(activities, runsFor),

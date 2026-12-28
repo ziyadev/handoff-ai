@@ -619,7 +619,7 @@ describe("thread permission mode", () => {
     const events = rows("threadActivities").filter(
       (row) => row.type === "event" && row.kind === "status"
     );
-    expect(events.map((row) => row.text)).toEqual(["switched to Plan only"]);
+    expect(events.map((row) => row.text)).toEqual(["switched to Plan first"]);
     expect(events[0]?.actorId).toBe(`user:${USER}`);
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(0);
     // Same mode again: nothing new.
@@ -668,7 +668,7 @@ describe("thread permission mode", () => {
       rows("threadActivities")
         .filter((row) => row.kind === "status")
         .map((row) => row.text)
-    ).toEqual(["switched back to the default, Ask first"]);
+    ).toEqual(["switched back to the default, Ask before every change"]);
   });
 
   test("create takes the composer's mode", async () => {
@@ -3278,7 +3278,7 @@ describe("Never ask mode turns approvals off", () => {
           ...(purpose ? { purpose } : {}),
         })
       );
-      expect(error).toContain("Never ask mode: approvals are off");
+      expect(error).toContain("Don't ask mode: approvals are off");
     }
     const { activityId } = await run<{ activityId: string }>(
       threadOps.requestApproval,
@@ -3353,7 +3353,7 @@ describe("Never ask mode turns approvals off", () => {
     expect(lead?.status).toBe("working");
     const wake = rows("orchestratorEvents").at(-1);
     expect(wake).toMatchObject({ kind: "approval" });
-    expect(wake?.text).toContain("Never ask mode");
+    expect(wake?.text).toContain("switched the task to Don't ask");
     expect(scheduledNamed("orchestratorRuntime:turn")).toHaveLength(1);
     // Picking Bypass again changes nothing and wakes nobody.
     scheduled = [];
@@ -3457,7 +3457,7 @@ describe("Never ask mode turns approvals off", () => {
       await errorText(
         run(threads.resolveApproval, { activityId, approve: true })
       )
-    ).toContain("withdrawn: approvals are off in Never ask mode");
+    ).toContain("withdrawn: approvals are off in Don't ask mode");
   });
 
   test("a lead whose default becomes Bypass withdraws asks on threads that follow it", async () => {

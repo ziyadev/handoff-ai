@@ -29,7 +29,7 @@ const TOOLS = 10;
 const PROMPT_LINE = /^\S+ prompt: (?<json>.*)$/u;
 const COMPOSER = /^Message /u;
 const TAKE_OVER = /take over/iu;
-const RAN_COMMANDS = /Ran \d+ commands/u;
+const RAN_COMMANDS = /Did \d+ things/u;
 
 interface QueueCheck {
   bin: string;

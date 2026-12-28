@@ -90,7 +90,7 @@ const TAB_LABELS: [Tab, string][] = [
   ["all", "All"],
   ["needs-you", "Needs you"],
   ["running", "In progress"],
-  ["review", "In review"],
+  ["review", "Ready for you"],
   ["done", "Done"],
   ["failed", "Failed"],
 ];

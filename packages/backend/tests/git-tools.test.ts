@@ -171,7 +171,7 @@ describe("update_branch", () => {
     target = { ...baseTarget, planMode: true };
     const result = await update();
     expect(result.ok).toBe(false);
-    expect(JSON.stringify(result)).toContain("Plan only mode");
+    expect(JSON.stringify(result)).toContain("Plan first mode");
     expect(updates).toEqual([]);
   });
 

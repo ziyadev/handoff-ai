@@ -154,7 +154,7 @@ describe("firing", () => {
     expect(saved.actingUserId).toBe(MEMBER);
     expect(events(threadId).slice(-2)).toEqual([
       "started the thread on schedule",
-      "moved the thread to Todo",
+      "moved the thread to To do",
     ]);
   });
 
