@@ -355,11 +355,14 @@ pub fn build_main_window(
     // The close button hides to the tray; the host and the agents keep
     // running. "Quit Handoff" in the tray menu quits.
     let handle = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             tray::hide_main(&handle);
         }
+        // Back after a while: the update check runs now.
+        WindowEvent::Focused(focused) => crate::updater::focus_changed(&handle, *focused),
+        _ => {}
     });
     Ok(window)
 }

@@ -958,6 +958,13 @@ describe("runs stopped by the harness connection", () => {
       {
         threadId,
         question: "Google sign-in expired. Please reconnect Google.",
+        says: {
+          forPerson: "Google needs a new sign-in.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Google",
+          account: "handoff-ai-login",
+        },
       }
     );
     expect(asked).toMatchObject({ ok: false });

@@ -3,9 +3,10 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import type { AgentSays } from "./agentSays";
+import { agentSaysValidator, infraWakeNote } from "./agentSays";
 import { handoffError } from "./handoffTools/actor";
 import { actorValidator } from "./handoffTools/types";
-import { classifyInfraIssue, infraWakeNote } from "./infraIssues";
 import { wakeOwner } from "./orchestratorWake";
 import type { PresentedFile } from "./presentedFileModel";
 import { rateLimiter } from "./ratelimits";
@@ -19,7 +20,6 @@ import {
 import type { Fact } from "./threadModel";
 import { clipLine, isTerminalSession } from "./threadModel";
 import { approvalsOff } from "./threadPermissions";
-import { isGuideFile, isMostlyInstructions } from "./userSummary";
 import type { ReportStatus, WorkerReport } from "./workerReportModel";
 import {
   PROGRESS_TEXT_MAX,
@@ -103,23 +103,16 @@ export const takeReport = async (
   return report;
 };
 
-/** The lead's note when a worker hit a setup problem ("" for the work itself). */
-const infraNoteFor = (text: string): string => {
-  const issue = classifyInfraIssue(text);
-  return issue ? infraWakeNote(issue) : "";
-};
+/** The lead's note when the worker said it hit a setup problem. */
+const infraNoteFor = (says: AgentSays | undefined): string =>
+  says?.kind === "setup-problem" ? infraWakeNote(says) : "";
 
-/** Outcome over instructions: a report that hands over a how-to, flagged. */
+/** Outcome over instructions: a worker that hands over steps, flagged. */
 export const HOW_TO_NOTE =
   "This is a how-to or a choice of options, not the result: don't pass it on. Have it done (built, published, a live link), pick the best option yourself, and give the person only what you did, their link, and at most 5 steps only they can take.";
 
-const howToNoteFor = (
-  text: string,
-  files: readonly { name: string }[]
-): string =>
-  isMostlyInstructions(text) || files.some((file) => isGuideFile(file.name))
-    ? HOW_TO_NOTE
-    : "";
+const howToNoteFor = (says: AgentSays | undefined): string =>
+  says?.kind === "steps-for-you" ? HOW_TO_NOTE : "";
 
 // ---- Tool entry points (handoffTools/worker.ts) -----------------------------------
 
@@ -133,6 +126,8 @@ export const recordReport = internalMutation({
     summary: v.string(),
     facts: v.array(reportFactValidator),
     findings: v.array(reportFindingValidator),
+    /** What the worker states for the person (agentSays.ts). */
+    says: v.optional(agentSaysValidator),
   },
   returns: v.string(),
   handler: async (ctx, { actor, ...report }) => {
@@ -183,9 +178,14 @@ export const QUESTION_SENT =
 
 /** ask_orchestrator: wakes the orchestrator that owns this worker. */
 export const askOrchestrator = internalMutation({
-  args: { actor: actorValidator, question: v.string() },
+  args: {
+    actor: actorValidator,
+    question: v.string(),
+    /** The worker says it is a setup problem (agentSays.ts). */
+    says: v.optional(agentSaysValidator),
+  },
   returns: v.string(),
-  handler: async (ctx, { actor, question }) => {
+  handler: async (ctx, { actor, question, says }) => {
     const session = await workerSession(ctx, actor);
     const status = await rateLimiter.limit(ctx, "workerQuestion", {
       key: session._id,
@@ -203,7 +203,7 @@ export const askOrchestrator = internalMutation({
     }
     await wakeOwner(ctx, session.threadId, session.agentKey, {
       kind: "worker-question",
-      text: `@${session.agentKey} asks: ${clipLine(question, QUESTION_MAX)} ${infraNoteFor(question) || "(answer with message_worker; if only a person can decide, ask them with request_human, then pass their answer on)"}`,
+      text: `@${session.agentKey} asks: ${clipLine(question, QUESTION_MAX)} ${infraNoteFor(says) || "(answer with message_worker; if only a person can decide, ask them with request_human, then pass their answer on)"}`,
       payload: { sessionId: session._id, agentKey: session.agentKey },
     });
     return QUESTION_SENT;
@@ -307,9 +307,8 @@ const STATUS_LABEL: Record<ReportStatus, string> = {
 /** The orchestrator's wake text: `@fixer finished (done): … · facts · findings`. */
 export const reportWakeText = (
   agentKey: string,
-  report: Pick<WorkerReport, "findings" | "status" | "summary">,
-  facts: readonly Fact[],
-  files: readonly { name: string }[] = []
+  report: Pick<WorkerReport, "findings" | "says" | "status" | "summary">,
+  facts: readonly Fact[]
 ): string => {
   const parts = [
     `@${agentKey} finished (${STATUS_LABEL[report.status]}): ${report.summary}`,
@@ -327,11 +326,7 @@ export const reportWakeText = (
         .join("; ")}`
     );
   }
-  const said = [
-    report.summary,
-    ...report.findings.map((item) => `${item.title} ${item.detail ?? ""}`),
-  ].join("\n");
-  const note = [infraNoteFor(said), howToNoteFor(said, files)]
+  const note = [infraNoteFor(report.says), howToNoteFor(report.says)]
     .filter(Boolean)
     .join(" ");
   return clipLine(
@@ -394,6 +389,7 @@ export const postReportedUpdate = async (
         toId: agent?.delegatedByKey ?? session.agentKey,
         verdict: REPORT_VERDICT[report.status],
         summary: report.summary,
+        ...(report.says ? { says: report.says } : {}),
         findings: report.findings.map((finding, index) => ({
           id: `f${index + 1}`,
           ...finding,
@@ -412,6 +408,7 @@ export const postReportedUpdate = async (
         authorKey: session.agentKey,
         authorId: session.agentKey,
         summary: report.summary,
+        ...(report.says ? { says: report.says } : {}),
         ...(turn.facts.length > 0 ? { facts: turn.facts } : {}),
         ...(turn.attachments ? { attachments: turn.attachments } : {}),
         sessionId: session._id,
@@ -430,12 +427,7 @@ export const postReportedUpdate = async (
   }
   await wakeOwner(ctx, thread._id, session.agentKey, {
     kind: "worker-finished",
-    text: reportWakeText(
-      session.agentKey,
-      report,
-      turn.facts,
-      turn.attachments ?? []
-    ),
+    text: reportWakeText(session.agentKey, report, turn.facts),
     payload: {
       sessionId: session._id,
       agentKey: session.agentKey,

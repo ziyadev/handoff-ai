@@ -20,6 +20,7 @@ import {
 import { WhereAreWe } from "#/components/chat/where-are-we.tsx";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { LeadLogo } from "#/components/orchestrator/lead-logo.tsx";
+import { RoutineProposals } from "#/components/routines/routine-proposal-card.tsx";
 import { ChatStyleContext } from "#/components/thread/chat-style.tsx";
 import { JumpToLatest } from "#/components/thread/jump-to-latest.tsx";
 import { liveAgents, TypingRows } from "#/components/thread/live-activity.tsx";
@@ -458,6 +459,7 @@ export const ChatConversation = ({
                       threadId={threadId}
                     />
                   ) : null}
+                  <RoutineProposals threadId={threadId} />
                   {taskCards.rest}
                   {firstMessage ? <ChatBubble item={firstMessage} /> : null}
                   {typingSlot}

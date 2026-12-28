@@ -103,8 +103,7 @@ export const pauseReasonText: Record<RoutinePauseReason, string> = {
   manual: "Paused manually.",
   schedule_invalid: "Schedule can't produce a next run — edit it.",
   owner_removed: "Paused because its owner left the workspace.",
-  owner_lost_permission:
-    "Paused because its owner can no longer start threads.",
+  owner_lost_permission: "Paused because its owner can no longer start tasks.",
   failures: "Stopped after 3 failed runs in a row.",
   awaiting_approval:
     "An agent suggested this routine. It starts once you turn it on.",
@@ -152,7 +151,7 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
     return `Failed to start: ${run.error ?? "unknown error"}`;
   }
   if (reason === "timed_out") {
-    return "Timed out — its thread was still open after 24 hours";
+    return "Timed out — its task was still open after 24 hours";
   }
   return null;
 };
@@ -215,8 +214,6 @@ export interface ScheduleDraft {
   time: string;
 }
 
-const TWO_DIGITS = 2;
-const pad = (value: number) => String(value).padStart(TWO_DIGITS, "0");
 const TIME_VALUE = /^(?<hour>\d{1,2}):(?<minute>\d{2})$/u;
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
@@ -249,29 +246,6 @@ export const toSchedule = (draft: ScheduleDraft): RoutineSchedule => {
       return { kind: "weekly", days: draft.days, ...parseTime(draft.time) };
     default:
       return { kind: "custom", cron: draft.cron };
-  }
-};
-
-/** A draft that edits `schedule` (other kinds keep the defaults). */
-export const draftFromSchedule = (schedule: RoutineSchedule): ScheduleDraft => {
-  switch (schedule.kind) {
-    case "hourly":
-      return { ...DEFAULT_SCHEDULE, kind: "hourly", minute: schedule.minute };
-    case "custom":
-      return { ...DEFAULT_SCHEDULE, kind: "custom", cron: schedule.cron };
-    case "weekly":
-      return {
-        ...DEFAULT_SCHEDULE,
-        kind: "weekly",
-        days: schedule.days,
-        time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
-      };
-    default:
-      return {
-        ...DEFAULT_SCHEDULE,
-        kind: schedule.kind,
-        time: `${pad(schedule.hour)}:${pad(schedule.minute)}`,
-      };
   }
 };
 

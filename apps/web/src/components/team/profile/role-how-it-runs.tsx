@@ -1,7 +1,6 @@
 import type { ContainerSize } from "@handoff/backend/convex/containerSizes";
 import { DEFAULT_CONTAINER_SIZE } from "@handoff/backend/convex/containerSizes";
 import { Settings02Icon } from "@hugeicons/core-free-icons";
-import { cn } from "cn";
 import { useCallback, useId } from "react";
 import { FormField, ToggleRow } from "#/components/agent-roles/edit-sheet.tsx";
 import { MachinePicker } from "#/components/agent-roles/machine-picker.tsx";
@@ -9,7 +8,6 @@ import {
   harnessName,
   modelName,
   modelsFor,
-  PermissionIcon,
   TeamAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
 import {
@@ -40,114 +38,21 @@ import type {
   OrchestratorId,
   OrchestratorView,
   RoleHarnessId,
-  RolePermission,
 } from "#/lib/team-types.ts";
 import {
   integrationInfo,
-  permissionLevels,
   roleHarnessIds,
   roleIntegrations,
 } from "#/lib/team-types.ts";
 
-// "How it runs": the agent's AI app, model, what it may change, its team,
-// tools and (cloud) machine, folded to one line by default. This is the only
+// "How it runs": the agent's AI app, model, its team, tools and (cloud)
+// machine, folded to one line by default. What it may change is no choice
+// here: it gets a sensible default, and its "Ask me first" list is where a
+// person says what to check with them about. This is the only
 // place model ids and the like show; every control saves when it changes.
-
-/** What the agent may do, in words for any job (not just code). */
-const ACCESS: Record<RolePermission, { label: string; description: string }> = {
-  "read-only": {
-    label: "Looks only",
-    description: "Reads files and data. Never changes anything.",
-  },
-  "edit-code": {
-    label: "Can change files",
-    description: IS_DESKTOP
-      ? "Works on the files of the task's folder: its own copy in a git folder, the folder itself otherwise."
-      : "Changes files in its own workspace. Nothing leaves it.",
-  },
-  "open-prs": {
-    label: IS_DESKTOP ? "Can change files" : "Can change files and share them",
-    description: IS_DESKTOP
-      ? "Works on the files of the task's folder: its own copy in a git folder, the folder itself otherwise."
-      : "Changes files and opens a draft pull request with them.",
-  },
-};
-
-/** "Looks only" / "Can change files": the short form for summaries. */
-export const accessLabel = (permission: RolePermission): string =>
-  ACCESS[permission].label;
 
 const isRoleHarness = (value: string): value is RoleHarnessId =>
   roleHarnessIds.some((harness) => harness === value);
-
-const AccessOption = ({
-  checked,
-  level,
-  name,
-  onSelect,
-}: {
-  checked: boolean;
-  level: RolePermission;
-  name: string;
-  onSelect: (level: RolePermission) => void;
-}) => {
-  const select = useCallback(() => onSelect(level), [level, onSelect]);
-  return (
-    <label
-      className={cn(
-        "flex cursor-pointer flex-col gap-1 rounded-lg border p-2.5 transition-colors",
-        "has-[:disabled]:cursor-default has-[:focus-visible]:shadow-[0_0_0_3px_var(--brand-soft)]",
-        checked
-          ? "border-brand-line bg-brand-soft"
-          : "hover:bg-surface-2 hover:border-border-strong has-[:disabled]:hover:bg-transparent"
-      )}
-    >
-      <span className="flex items-center gap-1.5 text-sm font-medium">
-        <input
-          checked={checked}
-          className="sr-only"
-          name={name}
-          onChange={select}
-          type="radio"
-          value={level}
-        />
-        <PermissionIcon className="text-fg-2 size-3.5" permission={level} />
-        {ACCESS[level].label}
-      </span>
-      <span className="text-fg-2 text-xs leading-normal">
-        {ACCESS[level].description}
-      </span>
-    </label>
-  );
-};
-
-const AccessPicker = ({
-  onChange,
-  value,
-}: {
-  onChange: (value: RolePermission) => void;
-  value: RolePermission;
-}) => {
-  const name = useId();
-  return (
-    <fieldset className="grid gap-2 border-0 p-0 sm:grid-cols-2">
-      <legend className="mb-1.5 text-sm font-medium">What it may do</legend>
-      {permissionLevels.map((level) => (
-        <AccessOption
-          checked={
-            value === level ||
-            // Desktop shows "open-prs" as "edit-code" (no pull requests).
-            (IS_DESKTOP && level === "edit-code" && value === "open-prs")
-          }
-          key={level}
-          level={level}
-          name={name}
-          onSelect={onChange}
-        />
-      ))}
-    </fieldset>
-  );
-};
 
 const RunsOn = ({
   onSave,
@@ -315,14 +220,6 @@ export const RoleHowItRuns = ({
   teams: readonly OrchestratorView[];
 }) => {
   const { save, status } = useTrackedSave(useSaveRole(role));
-  const setAccess = useCallback(
-    (permission: RolePermission) => {
-      if (permission !== role.permission) {
-        save({ permission }).catch(() => undefined);
-      }
-    },
-    [role.permission, save]
-  );
   const setMachine = useCallback(
     (containerSize: ContainerSize) => {
       save({ containerSize }).catch(() => undefined);
@@ -333,7 +230,7 @@ export const RoleHowItRuns = ({
     <SettingsCard
       icon={<Icon icon={Settings02Icon} />}
       status={<SaveState status={status} />}
-      summary={`Runs on ${harnessName(role.harnessId)} · ${modelName(role.harnessId, role.modelId)} · ${accessLabel(role.permission).toLowerCase()}`}
+      summary={`Runs on ${harnessName(role.harnessId)} · ${modelName(role.harnessId, role.modelId)}`}
       title="How it runs"
     >
       <fieldset
@@ -341,7 +238,6 @@ export const RoleHowItRuns = ({
         disabled={!canManage}
       >
         <RunsOn onSave={save} role={role} />
-        <AccessPicker onChange={setAccess} value={role.permission} />
         <TeamField onSave={save} role={role} teams={teams} />
         <ToolSwitches onSave={save} role={role} />
         {IS_DESKTOP ? null : (

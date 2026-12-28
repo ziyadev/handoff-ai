@@ -12,7 +12,7 @@ import { workerInstructions } from "./agentFileModel";
 import { roleNoteFiles } from "./agentFiles";
 import { workspaceAskFirst } from "./askFirstLists";
 import { baseHealthFor } from "./baseHealth";
-import { browserPromptLine } from "./browserModel";
+import { BROWSER_PROMPT_LINE } from "./browserModel";
 import {
   containerSizeValidator,
   largerContainerSize,
@@ -199,10 +199,8 @@ const runTargetValidator = v.object({
   instance: containerSizeValidator,
   /** Repository secrets are withheld (repoSecretScope.secretsWithheld). */
   secretsWithheld: v.boolean(),
-  /** The role may use the web browser (desktop app, browserModel.ts). */
+  /** The agent gets the web browser (desktop app: every agent). */
   browser: v.boolean(),
-  /** The role's ask-first list applies on this thread (the browser line). */
-  askFirstApplies: v.boolean(),
   permission: v.union(
     v.literal("read-only"),
     v.literal("edit-code"),
@@ -238,9 +236,11 @@ type TargetLoad =
   | string
   | { blocked: true; organizationId: string };
 
-/** The role's agents get the web browser (desktop app only). */
-const roleHasBrowser = (role: Doc<"agentRoles"> | null): boolean =>
-  isDesktop() && role?.browser === true;
+/**
+ * Every agent gets the web browser on the desktop app; Handoff picks which
+ * browser (docs/browser.md), and "Ask me first" guards what it does there.
+ */
+const agentsHaveBrowser = (): boolean => isDesktop();
 
 /**
  * What a worker asks a person about first on this thread: the workspace's
@@ -354,8 +354,7 @@ const loadTarget = async (
     permission: role.permission,
     secretsWithheld: false,
     workerPermissionMode: workerPermissionMode(threadPermission),
-    browser: roleHasBrowser(role),
-    askFirstApplies: roleGateApplies(threadPermission),
+    browser: agentsHaveBrowser(),
   };
   const askFirst = await askFirstFor(ctx, role, threadPermission);
   if (!repository) {
@@ -723,9 +722,7 @@ export const startSessionRun = internalAction({
       // Skills from the marketplace (skillTables.ts), written into the agent's home.
       const { skills } = target;
       const skillsLine = skillsPromptLine(target.harnessId, skills);
-      const browserLine = target.browser
-        ? browserPromptLine(target.askFirstApplies)
-        : "";
+      const browserLine = target.browser ? BROWSER_PROMPT_LINE : "";
       const prompt = [target.prompt, mcpLine, browserLine, skillsLine]
         .filter(Boolean)
         .join("\n\n");
@@ -888,7 +885,7 @@ export const runHandle = internalQuery({
         ? workerPermissionMode(await threadPermissionOf(ctx, thread))
         : "plan",
       git: await gitTargetOf(ctx, session),
-      browser: roleHasBrowser(await ctx.db.get("agentRoles", session.roleId)),
+      browser: agentsHaveBrowser(),
       ...(fetchRefs ? { fetchRefs } : {}),
     };
   },

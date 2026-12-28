@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { RoutineEvent, RoutineTrigger } from "../convex/routineModel";
+import { ROUTINE_NAME_SOFT_MAX, routineNameOf } from "../convex/routineModel";
 import {
   cleanTrigger,
   describeTrigger,
@@ -37,6 +38,7 @@ import {
 
 const routineEvents = await import("../convex/routineEvents");
 const routineAgentTools = await import("../convex/routineAgentTools");
+const routineWhenModel = await import("../convex/routineWhenModel");
 const routineFiles = await import("../convex/routineFiles");
 
 const NOW = Date.UTC(2026, 11, 28, 12, 0);
@@ -482,30 +484,47 @@ describe("agent-proposed routines", () => {
     const thread = await fakeThread({ createdBy: OWNER, status: "progress" });
     const proposed = await run<{
       routineId: Id<"routines">;
-      description: string;
     }>(routineAgentTools.propose, {
       threadId: thread._id,
       name: "Log receipts",
       prompt: "Log each receipt photo into the sales table.",
-      ...routineAgentTools.fromWhen({
+      when: "When a photo lands in my Receipts folder",
+      whenPreview: "When an image is added to Receipts",
+      ...routineWhenModel.fromWhen({
         kind: "folder",
         folder: "/Users/dana/Receipts",
         file_types: "images",
       }),
     });
-    expect(proposed.description).toBe("When an image is added to Receipts");
     const saved = row("routines", proposed.routineId);
     expect(saved).toMatchObject({
       status: "paused",
       pauseReason: "awaiting_approval",
       ownerUserId: OWNER,
       triggerKind: "folder",
+      when: "When a photo lands in my Receipts folder",
+      whenPreview: "When an image is added to Receipts",
       proposedInThreadId: thread._id,
     });
     const [ask] = rows("inboxItems").filter(
       (item) => item.routineId === proposed.routineId
     );
     expect(ask?.title).toBe("Turn on routine Log receipts?");
+    expect(ask?.preview).toBe(
+      "When a photo lands in my Receipts folder → Log each receipt photo into the sales table."
+    );
+    // The thread it was set up in shows it as one card ("Turn it on?").
+    const shown = await run<{ _id: Id<"routines"> }[]>(routines.proposedIn, {
+      threadId: thread._id,
+    });
+    expect(shown.map((item) => item._id)).toEqual([proposed.routineId]);
+    const elsewhere = await fakeThread({
+      createdBy: OWNER,
+      status: "progress",
+    });
+    expect(await run(routines.proposedIn, { threadId: elsewhere._id })).toEqual(
+      []
+    );
     // Nothing runs before the OK.
     expect((await fireEvent(proposed.routineId, pdfEvent())).status).toBe(
       "inactive"
@@ -525,7 +544,9 @@ describe("agent-proposed routines", () => {
       threadId: thread._id,
       routineId: id,
       name: "Inbox digest",
-      ...routineAgentTools.fromWhen({
+      when: "Every day at 8am",
+      whenPreview: "Every day at 8:00",
+      ...routineWhenModel.fromWhen({
         kind: "schedule",
         every: "day",
         hour: 8,
@@ -548,7 +569,9 @@ describe("agent-proposed routines", () => {
           threadId: thread._id,
           name: "x",
           prompt: "y",
-          ...routineAgentTools.fromWhen({ kind: "inbox_message" }),
+          when: "When a message lands in my inbox",
+          whenPreview: "When a message lands in your inbox",
+          ...routineWhenModel.fromWhen({ kind: "inbox_message" }),
         })
       )
     ).toContain("nobody to own");
@@ -572,5 +595,32 @@ describe("file activity", () => {
         roots
       )
     ).toBe("Renamed 'scan.pdf' → 2026-12 Lease.pdf");
+  });
+});
+
+describe("routine names from the two sentences", () => {
+  test("what + when, a 'when' that already says what, and long words", () => {
+    expect(
+      routineNameOf("Tell my team I'm in.", "when I join the office Wi-Fi")
+    ).toBe("Tell my team I'm in when I join the office Wi-Fi");
+    expect(
+      routineNameOf(
+        "rename and file it",
+        "when a PDF lands in this folder, rename and file it"
+      )
+    ).toBe("When a PDF lands in this folder, rename and file it");
+    expect(routineNameOf("", "every weekday at 9am")).toBe(
+      "Every weekday at 9am"
+    );
+    expect(routineNameOf("post the sales summary", "")).toBe(
+      "Post the sales summary"
+    );
+    const long = routineNameOf(
+      "Read every new support email, sort it by urgency and draft a reply for each one",
+      "every morning"
+    );
+    expect(long.length).toBeLessThanOrEqual(ROUTINE_NAME_SOFT_MAX);
+    expect(long.startsWith("Read every new support email")).toBe(true);
+    expect(long.endsWith(" ")).toBe(false);
   });
 });

@@ -1,18 +1,24 @@
 import { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
-import { ROUTINE_NAME_MAX } from "@handoff/backend/convex/routineModel";
-import { toCron } from "@handoff/backend/convex/routineSchedule";
+import type { RoutineTrigger } from "@handoff/backend/convex/routineModel";
+import {
+  ROUTINE_NAME_MAX,
+  routineNameOf,
+} from "@handoff/backend/convex/routineModel";
+import type { WhenResult } from "@handoff/backend/convex/routineWhen";
+import { describeWhen } from "@handoff/backend/convex/routineWhenModel";
 import type { PermissionMode } from "@handoff/backend/convex/threadModel";
 import { BRIEF_MAX } from "@handoff/backend/convex/threadModel";
 import {
   PERMISSION_MODE_INFO,
   PERMISSION_MODES,
 } from "@handoff/backend/convex/threadPermissions";
-import { AlertCircleIcon } from "@hugeicons/core-free-icons";
+import { AlertCircleIcon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { cn } from "cn";
 import { useAction, useMutation } from "convex/react";
-import type { ChangeEvent, Dispatch, SetStateAction } from "react";
+import type { ChangeEvent } from "react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -22,16 +28,10 @@ import {
   ToggleRow,
 } from "#/components/agent-roles/edit-sheet.tsx";
 import { SheetSection } from "#/components/harnesses/harness-ui.tsx";
-import {
-  ScheduleBuilder,
-  useSchedulePreview,
-} from "#/components/routines/schedule-builder.tsx";
 import type { RoutineTemplateId } from "#/components/routines/templates.ts";
 import { routineTemplates } from "#/components/routines/templates.ts";
-import {
-  TriggerFields,
-  WhenPicker,
-} from "#/components/routines/trigger-picker.tsx";
+import type { ReadyPlan } from "#/components/routines/when-box.tsx";
+import { WhenBox } from "#/components/routines/when-box.tsx";
 import type { ThreadPriority } from "#/components/threads/priority.tsx";
 import {
   PRIORITIES,
@@ -39,6 +39,7 @@ import {
   priorityLabel,
 } from "#/components/threads/priority.tsx";
 import { Alert, AlertDescription } from "#/components/ui/alert.tsx";
+import { Collapse } from "#/components/ui/collapse.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import {
@@ -53,34 +54,29 @@ import { Textarea } from "#/components/ui/textarea.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 import { permissionModeInfo } from "#/lib/permission-modes.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
-import type { TriggerDraft, TriggerKind } from "#/lib/routine-triggers.ts";
-import {
-  draftFromTrigger,
-  sameTrigger,
-  toTrigger,
-  triggerDraftError,
-} from "#/lib/routine-triggers.ts";
-import type { RoutineRow, ScheduleDraft } from "#/lib/routines.ts";
+import type { RoutineRow } from "#/lib/routines.ts";
 import {
   browserTimeZone,
   DEFAULT_SCHEDULE,
-  draftFromSchedule,
   routineErrorMessage,
   toSchedule,
 } from "#/lib/routines.ts";
-import { useNow } from "#/lib/signals.ts";
 import { useOrchestrators } from "#/lib/team.ts";
 import { useCan } from "#/lib/workspace.ts";
 
 // Create / edit a routine (docs/plans/routines.md 6): a right-side sheet
-// (DESIGN.md 5.16) built on the shared EditSheet. The draft is local state;
-// submit is disabled while the schedule is invalid.
+// (DESIGN.md 5.16) built on the shared EditSheet. The draft is local state.
+// Two plain boxes: "What should happen?" and "When?" (docs/triggers.md,
+// when-box.tsx); submit waits until Handoff has said what it will do for the
+// words typed, and creating the routine approves that. The name comes from
+// the two sentences; it and the rest default, under a closed "More options".
 
 type RepositoryId = Id<"repositories">;
 type OrchestratorId = Id<"orchestrators">;
 
 interface RoutineDraft {
   enabled: boolean;
+  /** Typed under More options; empty = named from the two sentences. */
   name: string;
   orchestratorId: OrchestratorId | null;
   /** Skip a fire while the previous run's thread is still open. */
@@ -90,10 +86,19 @@ interface RoutineDraft {
   priority: ThreadPriority;
   prompt: string;
   repositoryId: RepositoryId | null;
-  schedule: ScheduleDraft;
   timezone: string;
-  /** What starts it ("When…"). */
-  trigger: TriggerDraft;
+  /** "When should this run?" in the person's words. */
+  when: string;
+  /** Asking Handoff failed. */
+  whenError: string | null;
+  /** A plan that needs a folder ("this folder"): the one picked. */
+  whenFolder: string;
+  whenFor: string;
+  /** Handoff's answer, for the words in `whenFor`. */
+  whenPlan: WhenResult | null;
+  /** The routine's saved trigger, unchanged (editing). */
+  whenSaved: boolean;
+  whenThinking: boolean;
 }
 
 /** Select values that stand for "unset" (Radix Select can't use ""). */
@@ -110,10 +115,37 @@ const blankDraft = (): RoutineDraft => ({
   permissionMode: null,
   overlapSkip: true,
   enabled: true,
-  schedule: DEFAULT_SCHEDULE,
   timezone: browserTimeZone(),
-  trigger: draftFromTrigger(undefined),
+  when: "",
+  whenFolder: "",
+  whenError: null,
+  whenPlan: null,
+  whenSaved: false,
+  whenFor: "",
+  whenThinking: false,
 });
+
+/** The saved routine's "When…", as the plan the sheet starts from. */
+const savedWhen = (
+  routine: RoutineRow
+): Pick<RoutineDraft, "when" | "whenFor" | "whenPlan" | "whenSaved"> => {
+  const trigger: RoutineTrigger = routine.trigger ?? { kind: "schedule" };
+  const described = describeWhen(trigger, routine.schedule);
+  const when = routine.when ?? described.when;
+  return {
+    when,
+    whenFor: when,
+    whenSaved: true,
+    whenPlan: {
+      status: "ready",
+      source: trigger.kind === "script" ? "check" : "built_in",
+      trigger,
+      schedule: routine.schedule,
+      timezone: routine.timezone,
+      preview: routine.whenPreview ?? described.preview,
+    },
+  };
+};
 
 const draftOf = (
   routine: RoutineRow | null | undefined,
@@ -129,9 +161,11 @@ const draftOf = (
       permissionMode: routine.permissionMode ?? null,
       overlapSkip: routine.overlap === "skip",
       enabled: routine.status === "active",
-      schedule: draftFromSchedule(routine.schedule),
       timezone: routine.timezone,
-      trigger: draftFromTrigger(routine.trigger),
+      ...savedWhen(routine),
+      whenFolder: "",
+      whenError: null,
+      whenThinking: false,
     };
   }
   const blank = blankDraft();
@@ -143,8 +177,7 @@ const draftOf = (
     ...blank,
     name: preset.name,
     prompt: preset.prompt,
-    schedule: preset.schedule,
-    trigger: preset.trigger ?? blank.trigger,
+    when: preset.when,
   };
 };
 
@@ -156,7 +189,6 @@ const isPriority = (value: string): value is ThreadPriority =>
 
 /** The fields of `draft` that differ from the saved routine (update args). */
 const changesOf = (routine: RoutineRow, draft: RoutineDraft) => {
-  const schedule = toCron(routine.schedule);
   const patch: {
     name?: string;
     orchestratorId?: OrchestratorId | null;
@@ -167,8 +199,9 @@ const changesOf = (routine: RoutineRow, draft: RoutineDraft) => {
     repositoryId?: RepositoryId | null;
     timezone?: string;
   } = {};
-  if (draft.name.trim() !== routine.name) {
-    patch.name = draft.name.trim();
+  const name = nameOf(draft);
+  if (name !== routine.name) {
+    patch.name = name;
   }
   if (draft.prompt.trim() !== routine.prompt) {
     patch.prompt = draft.prompt.trim();
@@ -192,17 +225,44 @@ const changesOf = (routine: RoutineRow, draft: RoutineDraft) => {
   if (overlap !== routine.overlap) {
     patch.overlap = overlap;
   }
-  return { patch, schedule };
+  return patch;
 };
+
+/** The name it's saved under: the one typed, else from the two sentences. */
+const nameOf = (draft: RoutineDraft): string =>
+  draft.name.trim() || routineNameOf(draft.prompt, draft.when);
+
+/** The plan for the words in the box, once it's usable (folder picked). */
+const usablePlan = (draft: RoutineDraft): ReadyPlan | null => {
+  const plan = draft.whenPlan;
+  if (
+    plan?.status !== "ready" ||
+    draft.whenThinking ||
+    draft.whenFor.trim() !== draft.when.trim()
+  ) {
+    return null;
+  }
+  if (plan.needsFolder && draft.whenFolder.trim() === "") {
+    return null;
+  }
+  return plan;
+};
+
+/** What gets saved for a plan: the folder picked filled in. */
+const triggerOf = (plan: ReadyPlan, folder: string): RoutineTrigger =>
+  plan.needsFolder && plan.trigger.kind === "folder"
+    ? { ...plan.trigger, path: folder.trim() }
+    : plan.trigger;
+
+const capitalize = (text: string): string =>
+  text.charAt(0).toUpperCase() + text.slice(1);
 
 interface FormProps {
   draft: RoutineDraft;
   editing: boolean;
   formId: string;
-  now: number;
+  onAsk: (text: string) => void;
   onSubmit: () => void;
-  scheduleError: string | null;
-  scheduleRuns: readonly number[];
   setDraft: (patch: Partial<RoutineDraft>) => void;
   submitError: string | null;
 }
@@ -211,12 +271,10 @@ const RoutineForm = ({
   draft,
   editing,
   formId,
+  onAsk,
   onSubmit,
-  scheduleError,
-  scheduleRuns,
   setDraft,
   submitError,
-  now,
 }: FormProps) => {
   const id = useId();
   const canBypass = useCan("agent:manage");
@@ -273,23 +331,20 @@ const RoutineForm = ({
       setDraft({ permissionMode: isPermissionMode(value) ? value : null }),
     [setDraft]
   );
-  const onSchedule = useCallback(
-    (schedule: ScheduleDraft) => setDraft({ schedule }),
-    [setDraft]
-  );
   const onTimezone = useCallback(
     (timezone: string) => setDraft({ timezone }),
     [setDraft]
   );
-  const onTriggerKind = useCallback(
-    (kind: TriggerKind) => setDraft({ trigger: { ...draft.trigger, kind } }),
-    [draft.trigger, setDraft]
+  const onWhen = useCallback(
+    (when: string) => setDraft({ when, whenError: null }),
+    [setDraft]
   );
-  const onTrigger = useCallback(
-    (patch: Partial<TriggerDraft>) =>
-      setDraft({ trigger: { ...draft.trigger, ...patch } }),
-    [draft.trigger, setDraft]
+  const onWhenFolder = useCallback(
+    (whenFolder: string) => setDraft({ whenFolder }),
+    [setDraft]
   );
+  const planKind =
+    draft.whenPlan?.status === "ready" ? draft.whenPlan.trigger.kind : null;
   const onOverlap = useCallback(
     (overlapSkip: boolean) => setDraft({ overlapSkip }),
     [setDraft]
@@ -299,9 +354,13 @@ const RoutineForm = ({
     [setDraft]
   );
 
+  const [more, setMore] = useState(false);
+  const toggleMore = useCallback(() => setMore((current) => !current), []);
+  const moreId = useId();
+
   const modeHint = draft.permissionMode
     ? permissionModeInfo[draft.permissionMode].description
-    : "Uses the orchestrator's default permission mode.";
+    : "Uses the team's usual setting.";
 
   return (
     <SheetForm id={formId} onSubmit={onSubmit}>
@@ -312,52 +371,38 @@ const RoutineForm = ({
         </Alert>
       ) : null}
 
-      <div className="flex flex-col gap-3.5">
-        <FormField htmlFor={`${id}-name`} label="Name">
-          <Input
-            autoFocus={!editing}
-            id={`${id}-name`}
-            maxLength={ROUTINE_NAME_MAX}
-            onChange={onName}
-            placeholder="e.g. Weekly dependency audit"
-            required
-            value={draft.name}
-          />
-        </FormField>
-        <FormField
-          hint="Each run opens a new thread with this as its brief."
-          htmlFor={`${id}-prompt`}
-          label="Prompt"
-        >
-          <Textarea
-            className="min-h-[140px] text-base leading-[1.55]"
-            id={`${id}-prompt`}
-            maxLength={BRIEF_MAX}
-            onChange={onPrompt}
-            placeholder="What the agent should do on every run, and what it should report back."
-            required
-            value={draft.prompt}
-          />
-        </FormField>
-      </div>
+      <FormField
+        hint="Each time, Handoff starts this as a new task."
+        htmlFor={`${id}-prompt`}
+        label="What should happen?"
+      >
+        <Textarea
+          autoFocus={!editing}
+          className="min-h-[96px] text-base leading-[1.55]"
+          id={`${id}-prompt`}
+          maxLength={BRIEF_MAX}
+          onChange={onPrompt}
+          placeholder="e.g. Tell my team I'm in"
+          required
+          value={draft.prompt}
+        />
+      </FormField>
 
-      <SheetSection title="When should it run?">
-        <WhenPicker onChange={onTriggerKind} value={draft.trigger.kind} />
-        {draft.trigger.kind === "schedule" ? (
-          <div className="mt-3">
-            <ScheduleBuilder
-              error={scheduleError}
-              now={now}
-              onChange={onSchedule}
-              onTimezoneChange={onTimezone}
-              runs={scheduleRuns}
-              timezone={draft.timezone}
-              value={draft.schedule}
-            />
-          </div>
-        ) : (
-          <TriggerFields draft={draft.trigger} onChange={onTrigger} />
-        )}
+      <SheetSection title="When?">
+        <WhenBox
+          error={draft.whenError}
+          folder={draft.whenFolder}
+          onAsk={onAsk}
+          onFolder={onWhenFolder}
+          onText={onWhen}
+          onTimezone={onTimezone}
+          plan={
+            draft.whenFor.trim() === draft.when.trim() ? draft.whenPlan : null
+          }
+          text={draft.when}
+          thinking={draft.whenThinking}
+          timezone={draft.timezone}
+        />
         {IS_DESKTOP ? (
           <p className="text-fg-3 mt-2 text-xs">
             Runs on this computer while Handoff is open.
@@ -365,213 +410,193 @@ const RoutineForm = ({
         ) : null}
       </SheetSection>
 
-      <SheetSection title="Thread">
-        <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-          {draft.trigger.kind === "folder" ? null : (
-            <FormField
-              hint={
-                IS_DESKTOP
-                  ? "Unset uses your default folder when the routine runs."
-                  : "Unset uses the workspace default repository when the routine runs."
-              }
-              htmlFor={`${id}-repo`}
-              label={IS_DESKTOP ? "Folder" : "Repository"}
-            >
-              <Select
-                onValueChange={onRepository}
-                value={draft.repositoryId ?? AUTO_REPO}
-              >
-                <SelectTrigger className="w-full" id={`${id}-repo`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value={AUTO_REPO}>Let Handoff pick</SelectItem>
-                  {repositories.map((repo) => (
-                    <SelectItem key={repo._id} value={repo._id}>
-                      {repo.fullName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FormField>
-          )}
-          <FormField
-            hint="Who the thread is handed to."
-            htmlFor={`${id}-orchestrator`}
-            label="Orchestrator"
-          >
-            <Select
-              onValueChange={onOrchestrator}
-              value={draft.orchestratorId ?? LEAD}
-            >
-              <SelectTrigger className="w-full" id={`${id}-orchestrator`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value={LEAD}>
-                  {lead ? `${lead.name} (lead)` : "The lead"}
-                </SelectItem>
-                {specialists.map((item) => (
-                  <SelectItem key={item._id} value={item._id}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
-          <FormField htmlFor={`${id}-priority`} label="Priority">
-            <Select onValueChange={onPriority} value={draft.priority}>
-              <SelectTrigger className="w-full" id={`${id}-priority`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {PRIORITIES.map((priority) => (
-                  <SelectItem key={priority} value={priority}>
-                    <PriorityIcon decorative priority={priority} />
-                    {priority === "none"
-                      ? "No priority"
-                      : priorityLabel[priority]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
-          <FormField
-            hint={modeHint}
-            htmlFor={`${id}-mode`}
-            label="Permission mode"
-          >
-            <Select
-              onValueChange={onPermission}
-              value={draft.permissionMode ?? DEFAULT_MODE}
-            >
-              <SelectTrigger className="w-full" id={`${id}-mode`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value={DEFAULT_MODE}>
-                  Orchestrator default
-                </SelectItem>
-                {PERMISSION_MODES.map((mode) => {
-                  const locked = mode === "bypassPermissions" && !canBypass;
-                  return (
-                    <SelectItem
-                      disabled={locked && draft.permissionMode !== mode}
-                      key={mode}
-                      value={mode}
-                    >
-                      {PERMISSION_MODE_INFO[mode].label}
-                      {locked ? (
-                        <span className="text-fg-3 text-xs">
-                          Needs agent management
-                        </span>
-                      ) : null}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          </FormField>
-        </div>
-      </SheetSection>
-
-      <SheetSection title="Behaviour">
-        <ul className="overflow-hidden rounded-xl border">
-          <ToggleRow
-            control={
-              <Switch
-                checked={draft.overlapSkip}
-                id={`${id}-overlap`}
-                onCheckedChange={onOverlap}
-              />
-            }
-            description="If the last run's thread isn't done yet, the next fire is recorded as skipped."
-            id={`${id}-overlap`}
-            title="Skip a run while the previous one is still open"
+      <div className="mt-[26px]">
+        <button
+          aria-controls={moreId}
+          aria-expanded={more}
+          className="text-fg-2 hover:text-foreground flex items-center gap-1.5 rounded-sm text-sm font-medium transition-colors outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]"
+          onClick={toggleMore}
+          type="button"
+        >
+          More options
+          <Icon
+            aria-hidden="true"
+            className={cn(
+              "ease-out-quint size-3 shrink-0 transition-transform duration-200",
+              more && "rotate-90"
+            )}
+            icon={ArrowRight01Icon}
           />
-          {editing ? null : (
-            <ToggleRow
-              control={
-                <Switch
-                  checked={draft.enabled}
+        </button>
+        <Collapse id={moreId} open={more}>
+          <div className="flex flex-col gap-3.5 pt-3">
+            <FormField
+              hint="Handoff names it from what you wrote. Type to change it."
+              htmlFor={`${id}-name`}
+              label="Name"
+            >
+              <Input
+                id={`${id}-name`}
+                maxLength={ROUTINE_NAME_MAX}
+                onChange={onName}
+                placeholder={nameOf(draft) || "e.g. Office check-in"}
+                value={draft.name}
+              />
+            </FormField>
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+              {planKind === "folder" ? null : (
+                <FormField
+                  hint="Unset: Handoff picks when it runs."
+                  htmlFor={`${id}-repo`}
+                  label={IS_DESKTOP ? "Folder" : "Repository"}
+                >
+                  <Select
+                    onValueChange={onRepository}
+                    value={draft.repositoryId ?? AUTO_REPO}
+                  >
+                    <SelectTrigger className="w-full" id={`${id}-repo`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectItem value={AUTO_REPO}>Handoff picks</SelectItem>
+                      {repositories.map((repo) => (
+                        <SelectItem key={repo._id} value={repo._id}>
+                          {repo.fullName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+              )}
+              <FormField
+                hint="Who takes it on each time."
+                htmlFor={`${id}-orchestrator`}
+                label="Handled by"
+              >
+                <Select
+                  onValueChange={onOrchestrator}
+                  value={draft.orchestratorId ?? LEAD}
+                >
+                  <SelectTrigger className="w-full" id={`${id}-orchestrator`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value={LEAD}>
+                      {lead ? `${lead.name} (lead)` : "The lead"}
+                    </SelectItem>
+                    {specialists.map((item) => (
+                      <SelectItem key={item._id} value={item._id}>
+                        {item.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField htmlFor={`${id}-priority`} label="Priority">
+                <Select onValueChange={onPriority} value={draft.priority}>
+                  <SelectTrigger className="w-full" id={`${id}-priority`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {PRIORITIES.map((priority) => (
+                      <SelectItem key={priority} value={priority}>
+                        <PriorityIcon decorative priority={priority} />
+                        {priority === "none"
+                          ? "No priority"
+                          : priorityLabel[priority]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <FormField
+                hint={modeHint}
+                htmlFor={`${id}-mode`}
+                label="Permission mode"
+              >
+                <Select
+                  onValueChange={onPermission}
+                  value={draft.permissionMode ?? DEFAULT_MODE}
+                >
+                  <SelectTrigger className="w-full" id={`${id}-mode`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value={DEFAULT_MODE}>Usual setting</SelectItem>
+                    {PERMISSION_MODES.map((mode) => {
+                      const locked = mode === "bypassPermissions" && !canBypass;
+                      return (
+                        <SelectItem
+                          disabled={locked && draft.permissionMode !== mode}
+                          key={mode}
+                          value={mode}
+                        >
+                          {PERMISSION_MODE_INFO[mode].label}
+                          {locked ? (
+                            <span className="text-fg-3 text-xs">
+                              Needs agent management
+                            </span>
+                          ) : null}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </FormField>
+            </div>
+            <ul className="overflow-hidden rounded-xl border">
+              <ToggleRow
+                control={
+                  <Switch
+                    checked={draft.overlapSkip}
+                    id={`${id}-overlap`}
+                    onCheckedChange={onOverlap}
+                  />
+                }
+                description="If the last one isn't done yet, the next one is skipped."
+                id={`${id}-overlap`}
+                title="Skip it while the last one is still going"
+              />
+              {editing ? null : (
+                <ToggleRow
+                  control={
+                    <Switch
+                      checked={draft.enabled}
+                      id={`${id}-enabled`}
+                      onCheckedChange={onEnabled}
+                    />
+                  }
+                  description="Turn off to save it paused and start it later."
                   id={`${id}-enabled`}
-                  onCheckedChange={onEnabled}
+                  title="Turn it on now"
                 />
-              }
-              description="Turn off to save it paused and start it later."
-              id={`${id}-enabled`}
-              title={
-                draft.trigger.kind === "schedule"
-                  ? "Start running on schedule"
-                  : "Turn it on now"
-              }
-            />
-          )}
-        </ul>
-        <p className="text-fg-3 mt-2 text-xs">
-          {IS_DESKTOP
-            ? "Runs with the AI agent logins on this computer. Each run counts toward your own plan's usage."
-            : "Runs on the workspace's connected Claude account. Each run counts toward that subscription's usage."}
-        </p>
-      </SheetSection>
+              )}
+            </ul>
+            <p className="text-fg-3 text-xs">
+              {IS_DESKTOP
+                ? "Runs with the AI agent logins on this computer. Each run counts toward your own plan's usage."
+                : "Runs on the workspace's connected Claude account. Each run counts toward that subscription's usage."}
+            </p>
+          </div>
+        </Collapse>
+      </div>
     </SheetForm>
   );
 };
 
-const CREATED_LINES: Record<TriggerKind, string> = {
+const CREATED_LINES: Record<RoutineTrigger["kind"], string> = {
   schedule: "It runs on its schedule from now on.",
   folder: "It's watching the folder now.",
+  script: "It's checking on this computer now.",
   form_entry: "It runs for each new entry from now on.",
   task_finished: "It runs after each task finishes from now on.",
   inbox_message: "It runs for each new Inbox message from now on.",
   manual: "Press Run now whenever you want it.",
 };
 
-const createdLine = (kind: TriggerKind): string => CREATED_LINES[kind];
-
-/**
- * A new folder routine from a template ("Tidy my Downloads") starts with
- * this computer's real folder; asked once each time the sheet opens.
- */
-const usePlaceDefaults = (
-  open: boolean,
-  trigger: TriggerDraft,
-  setDraftState: Dispatch<SetStateAction<RoutineDraft>>
-) => {
-  const places = useAction(api.routineFiles.places);
-  const { folder, kind, place } = trigger;
-  const wanted =
-    open && kind === "folder" && folder.path === "" ? place : undefined;
-  useEffect(() => {
-    if (!wanted) {
-      return;
-    }
-    let live = true;
-    const fill = (found: Record<string, string>) => {
-      const path = found[wanted];
-      if (!(live && path)) {
-        return;
-      }
-      setDraftState((current) =>
-        current.trigger.folder.path === ""
-          ? {
-              ...current,
-              trigger: {
-                ...current.trigger,
-                folder: { ...current.trigger.folder, path },
-              },
-            }
-          : current
-      );
-    };
-    places({})
-      .then(fill)
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [wanted, places, setDraftState]);
-};
+/** Typing pauses this long before Handoff works out the "When…". */
+const ASK_DELAY_MS = 900;
+const ASK_MIN_LENGTH = 4;
 
 interface RoutineSheetProps {
   onClose: () => void;
@@ -593,7 +618,7 @@ export const RoutineSheet = ({
   const navigate = useNavigate();
   const create = useMutation(api.routines.create);
   const update = useMutation(api.routines.update);
-  const now = useNow();
+  const understand = useAction(api.routineWhen.understand);
   const [draft, setDraftState] = useState<RoutineDraft>(() =>
     draftOf(routine, template)
   );
@@ -617,20 +642,79 @@ export const RoutineSheet = ({
       setDraftState((current) => ({ ...current, ...patch })),
     []
   );
-  const preview = useSchedulePreview(draft.schedule, draft.timezone, now);
-  const scheduled = draft.trigger.kind === "schedule";
-  const triggerError = triggerDraftError(draft.trigger);
-  const invalid =
-    (scheduled && preview.error !== null) ||
-    triggerError !== null ||
-    draft.name.trim() === "" ||
-    draft.prompt.trim() === "";
-  // Event routines keep a schedule too (unused): a valid one.
-  const schedule = scheduled ? preview.schedule : toSchedule(DEFAULT_SCHEDULE);
-  usePlaceDefaults(open, draft.trigger, setDraftState);
+
+  /** Asks Handoff what it would do for these words; stale answers are dropped. */
+  const ask = useCallback(
+    async (text: string) => {
+      const words = text.trim();
+      if (words.length === 0) {
+        return;
+      }
+      setDraftState((current) => ({
+        ...current,
+        whenThinking: true,
+        whenError: null,
+        whenFor: words,
+      }));
+      let result: WhenResult | null = null;
+      let failure: string | null = null;
+      try {
+        result = await understand({ text: words, timezone: browserTimeZone() });
+      } catch (error) {
+        failure = routineErrorMessage(
+          error,
+          "Couldn't work that out just now."
+        );
+      }
+      setDraftState((current) => {
+        if (current.whenFor !== words) {
+          return current;
+        }
+        const instruction =
+          result?.status === "ready" ? result.instruction : undefined;
+        const fillPrompt = instruction && current.prompt.trim() === "";
+        return {
+          ...current,
+          whenThinking: false,
+          whenError: failure,
+          whenPlan: result,
+          whenSaved: false,
+          ...(result?.status === "ready" && result.timezone
+            ? { timezone: result.timezone }
+            : {}),
+          ...(fillPrompt ? { prompt: capitalize(instruction) } : {}),
+        };
+      });
+    },
+    [understand]
+  );
+
+  // Typing pauses -> ask (each answer is for the exact words in the box).
+  const pendingWords = draft.when.trim();
+  const needsAsk =
+    open &&
+    !draft.whenThinking &&
+    pendingWords.length >= ASK_MIN_LENGTH &&
+    pendingWords !== draft.whenFor.trim();
+  useEffect(() => {
+    if (!needsAsk) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      ask(pendingWords).catch(() => undefined);
+    }, ASK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [ask, needsAsk, pendingWords]);
+
+  const plan = usablePlan(draft);
+  const invalid = plan === null || draft.prompt.trim() === "";
 
   const saveNew = useCallback(async () => {
-    const name = draft.name.trim();
+    if (!plan) {
+      return;
+    }
+    const name = nameOf(draft);
+    const trigger = triggerOf(plan, draft.whenFolder);
     const { routineId } = await create({
       name,
       prompt: draft.prompt.trim(),
@@ -638,41 +722,45 @@ export const RoutineSheet = ({
       orchestratorId: draft.orchestratorId ?? undefined,
       priority: draft.priority,
       permissionMode: draft.permissionMode ?? undefined,
-      schedule,
+      // Event routines keep a schedule too (unused): a valid one.
+      schedule: plan.schedule ?? toSchedule(DEFAULT_SCHEDULE),
       timezone: draft.timezone,
       overlap: draft.overlapSkip ? "skip" : "allow",
       enabled: draft.enabled,
-      ...(scheduled ? {} : { trigger: toTrigger(draft.trigger) }),
+      ...(trigger.kind === "schedule" ? {} : { trigger }),
+      when: draft.when.trim(),
+      whenPreview: plan.preview,
     });
     toast.success(`Created ${name}`, {
       description: draft.enabled
-        ? createdLine(draft.trigger.kind)
+        ? CREATED_LINES[trigger.kind]
         : "It's paused until you resume it.",
     });
     await navigate({ to: "/routines/$routineId", params: { routineId } });
-  }, [create, draft, navigate, scheduled, schedule]);
+  }, [create, draft, navigate, plan]);
 
   const saveEdit = useCallback(
     async (saved: RoutineRow) => {
-      const { patch, schedule: savedCron } = changesOf(saved, draft);
-      const scheduleChanged =
-        scheduled &&
-        (savedCron !== toCron(preview.schedule) ||
-          saved.schedule.kind !== preview.schedule.kind);
-      const trigger = toTrigger(draft.trigger);
-      const triggerChanged = !sameTrigger(saved.trigger, trigger);
-      const args = {
-        ...patch,
-        ...(scheduleChanged ? { schedule: preview.schedule } : {}),
-        ...(triggerChanged ? { trigger } : {}),
-      };
+      if (!plan) {
+        return;
+      }
+      const patch = changesOf(saved, draft);
+      const whenArgs = draft.whenSaved
+        ? {}
+        : {
+            trigger: triggerOf(plan, draft.whenFolder),
+            ...(plan.schedule ? { schedule: plan.schedule } : {}),
+            when: draft.when.trim(),
+            whenPreview: plan.preview,
+          };
+      const args = { ...patch, ...whenArgs };
       if (Object.keys(args).length > 0) {
         await update({ routineId: saved._id, ...args });
-        toast.success(`Saved ${draft.name.trim()}`);
+        toast.success(`Saved ${nameOf(draft)}`);
       }
       onClose();
     },
-    [draft, onClose, scheduled, preview.schedule, update]
+    [draft, onClose, plan, update]
   );
 
   const submit = useCallback(async () => {
@@ -701,13 +789,20 @@ export const RoutineSheet = ({
     }
   }, [invalid, saveEdit, saveNew, submitting, target]);
 
+  const onAsk = useCallback(
+    (text: string) => {
+      ask(text).catch(() => undefined);
+    },
+    [ask]
+  );
+
   return (
     <EditSheet
       crumb="Routines"
       description={
         editing
-          ? "Edit the routine's prompt, schedule and thread settings."
-          : "Create a routine: an agent run that opens a thread each time — on a schedule, or when something happens."
+          ? "Change what happens or when."
+          : "Say what should happen and when. Handoff does it by itself from then on."
       }
       formId={formId}
       onClose={onClose}
@@ -720,10 +815,8 @@ export const RoutineSheet = ({
         draft={draft}
         editing={editing}
         formId={formId}
-        now={now}
+        onAsk={onAsk}
         onSubmit={submit}
-        scheduleError={preview.error}
-        scheduleRuns={preview.runs}
         setDraft={setDraft}
         submitError={submitError}
       />

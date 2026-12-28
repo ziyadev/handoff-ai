@@ -35,18 +35,20 @@ export const TRACKER_TITLE = "Sales and repairs tracker";
 export const CHAT_REPLY =
   "On it: your marketing team and a tracker. Their cards below show where each one stands.";
 export const TEAM_NAME = "Marketing";
-/** The team's agents and what each does for the owner (their first jobs). */
+/** The team's agents, what each does and the first job each offers. */
 export const TEAM_AGENTS = [
   {
     name: "Post writer",
     purpose: "Writes this week's posts for Facebook and Instagram.",
+    firstJob: "Write this week's posts for Facebook and Instagram",
   },
-  { name: "Designer", purpose: "Makes a logo for the shop." },
+  {
+    name: "Designer",
+    purpose: "Makes a logo for the shop.",
+    firstJob: "Make a logo for the shop",
+  },
 ];
-export const FIRST_JOBS = [
-  "Write this week's posts for Facebook and Instagram",
-  "Make a logo for the shop",
-];
+export const FIRST_JOBS = TEAM_AGENTS.map((agent) => agent.firstJob);
 export const TEAM_LINE =
   "Your Marketing team is ready: a post writer and a designer. Pick a first job on its card.";
 /** Refused by Handoff: a setup problem is never the owner's question. */
@@ -120,6 +122,7 @@ const TEAM_CHANGES = [
       name: agent.name,
       orchestrator: TEAM_NAME,
       purpose: agent.purpose,
+      firstJob: agent.firstJob,
       harness: "claude-code",
       model: "default",
     },
@@ -135,7 +138,13 @@ const marketingScript = (request: ChatRequest): Step => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   if (!all.includes("request_human")) {
-    return toolCall("request_human", { question: INFRA_QUESTION });
+    return toolCall("request_human", {
+      question: INFRA_QUESTION,
+      forPerson: "A free tool the team needs is missing.",
+      kind: "setup-problem",
+      service: "Bun",
+      account: "tool",
+    });
   }
   if (turn.at(-1) === "handoff_call") {
     return toolCall("wait", { on: "person", reason: "your OK" });

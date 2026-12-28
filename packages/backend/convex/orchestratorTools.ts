@@ -5,6 +5,12 @@ import { z } from "zod";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import {
+  askSaysFields,
+  reportSaysFields,
+  saysProblem,
+  toSays,
+} from "./agentSays";
 import { approvalAskFields, askFirstField } from "./approvalAsk";
 import {
   ASK_CHOICE_DESCRIPTION_MAX,
@@ -266,6 +272,7 @@ export const orchestratorToolSchemas = {
       )
       .max(MAX_FINDINGS)
       .describe("Concrete findings; empty when the verdict is clear."),
+    ...reportSaysFields,
   }),
   link: z.object({
     url: z
@@ -463,6 +470,7 @@ export const orchestratorToolSchemas = {
       .describe(
         `A form: when you need several facts or a decision, 1-${ASK_QUESTIONS_MAX} questions answered in one go (question is then a one-line intro). Only what you truly need.`
       ),
+    ...askSaysFields,
     user: z
       .string()
       .optional()
@@ -1295,9 +1303,13 @@ export const orchestratorToolHandlers: {
       stoppedWorkers: result.stopped.map((key) => `@${key}`),
     };
   },
-  report: async (ctx, scope, { verdict, summary, findings }) => {
+  report: async (ctx, scope, { verdict, summary, findings, ...fields }) => {
     if (!scope.agentKey) {
       return refuse("report is for specialists; post_message instead.");
+    }
+    const problem = saysProblem(fields);
+    if (problem) {
+      return refuse(`report: ${problem}`);
     }
     const reportId: Id<"threadActivities"> = await ctx.runMutation(
       internal.threadOps.postReport,
@@ -1307,6 +1319,7 @@ export const orchestratorToolHandlers: {
         verdict,
         summary,
         findings,
+        says: toSays(fields),
       }
     );
     scope.turn.reportId = reportId;
@@ -1397,7 +1410,15 @@ export const orchestratorToolHandlers: {
     scope.turn.actions.push("Sent a desktop notification.");
     return { note: result.message };
   },
-  request_human: async (ctx, scope, { question, user, choices, questions }) => {
+  request_human: async (
+    ctx,
+    scope,
+    { question, user, choices, questions, ...fields }
+  ) => {
+    const problem = saysProblem(fields, true);
+    if (problem) {
+      return refuse(`request_human: ${problem}`);
+    }
     if (scope.turn.posted > 0) {
       return refuse(
         `${ALREADY_POSTED} request_human posts your question as this turn's message; ask in your next turn.`
@@ -1413,6 +1434,7 @@ export const orchestratorToolHandlers: {
         ...(user?.trim() ? { user: withoutAt(user) } : {}),
         ...(choices && choices.length > 0 ? { choices } : {}),
         ...(questions && questions.length > 0 ? { questions } : {}),
+        says: toSays(fields),
       }
     );
     if (!result.ok) {

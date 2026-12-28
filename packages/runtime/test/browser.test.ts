@@ -1,5 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -21,6 +28,8 @@ import {
   chromeEnv,
   devToolsActivePort,
   envValue,
+  findOwnBrowser,
+  ownBrowserDirs,
   safeOpenUrl,
 } from "../src/local/browser.ts";
 import { startRuntime } from "../src/local/index.ts";
@@ -38,8 +47,8 @@ import type { RunHarnessId } from "../src/types.ts";
 const URL_ = "http://127.0.0.1:14337/browser/mcp";
 const TOKEN = "browser-token-for-tests";
 
-const turn = (harnessId: RunHarnessId, plan = false) =>
-  browserTurn({ harnessId, mode: "handoff", plan, token: TOKEN, url: URL_ });
+const turn = (_harnessId: RunHarnessId, plan = false) =>
+  browserTurn({ plan, token: TOKEN, url: URL_ });
 
 const fileOf = (harnessId: RunHarnessId, plan = false) => {
   const { server } = turn(harnessId, plan);
@@ -120,23 +129,17 @@ describe("browser config per harness", () => {
     expect(copilot.mcpServers.browser.tools).toEqual([...BROWSER_READ_TOOLS]);
   });
 
-  test("Claude in Chrome mode: Claude gets --chrome, others the Handoff browser", () => {
-    const claude = browserTurn({
-      harnessId: "claude-code",
-      mode: "claude-chrome",
-      plan: false,
-      token: TOKEN,
-      url: URL_,
-    });
-    expect(claude).toEqual({ args: ["--chrome"] });
-    const codex = browserTurn({
-      harnessId: "codex",
-      mode: "claude-chrome",
-      plan: false,
-      token: TOKEN,
-      url: URL_,
-    });
-    expect(codex.server?.url).toBe(URL_);
+  test("every harness gets the same server: no per-harness browser modes", () => {
+    for (const harnessId of [
+      "claude-code",
+      "codex",
+      "github-copilot",
+      "gemini-cli",
+    ] as const) {
+      const { args, server } = turn(harnessId);
+      expect(args).toEqual([]);
+      expect(server?.url).toBe(URL_);
+    }
   });
 });
 
@@ -325,6 +328,107 @@ describe("the Handoff browser on Windows", () => {
   });
 });
 
+describe("Handoff picks the browser", () => {
+  const listen = async (): Promise<{ port: number; server: Server }> => {
+    const server = createServer();
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    return {
+      server,
+      port: typeof address === "object" && address ? address.port : 0,
+    };
+  };
+
+  test("the person's Chrome profile folders are known on every OS", () => {
+    expect(ownBrowserDirs("darwin", {}, "/Users/dana")[0]).toEqual({
+      name: "Google Chrome",
+      channel: "chrome",
+      dir: "/Users/dana/Library/Application Support/Google/Chrome",
+    });
+    expect(
+      ownBrowserDirs(
+        "win32",
+        { LocalAppData: "C:\\Users\\dana\\AppData\\Local" },
+        "C:\\Users\\dana"
+      ).map((item) => item.channel)
+    ).toEqual(["chrome", "msedge"]);
+    expect(ownBrowserDirs("linux", {}, "/home/dana")[0]?.dir).toBe(
+      "/home/dana/.config/google-chrome"
+    );
+  });
+
+  test("their own Chrome when it allows remote debugging, else the Handoff window", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "handoff-own-chrome-"));
+    const edge = mkdtempSync(join(tmpdir(), "handoff-own-edge-"));
+    const { port, server } = await listen();
+    try {
+      const chrome = { name: "Google Chrome", channel: "chrome" as const, dir };
+      const msedge = {
+        name: "Microsoft Edge",
+        channel: "msedge" as const,
+        dir: edge,
+      };
+      // No DevToolsActivePort: remote debugging is off.
+      expect(await findOwnBrowser([chrome, msedge])).toBeUndefined();
+      // Edge allows it (its port answers): Edge.
+      writeFileSync(
+        join(edge, "DevToolsActivePort"),
+        `${port}\n/devtools/browser/x`
+      );
+      expect((await findOwnBrowser([chrome, msedge]))?.channel).toBe("msedge");
+      // A stale file whose port is closed doesn't count.
+      writeFileSync(join(dir, "DevToolsActivePort"), "1\n/devtools/browser/y");
+      expect((await findOwnBrowser([chrome, msedge]))?.channel).toBe("msedge");
+
+      const dataDir = mkdtempSync(join(tmpdir(), "handoff-pick-"));
+      const service = new BrowserService({
+        dataDir,
+        serviceSecret: "s",
+        executablePath: null,
+        ownBrowsers: [chrome, msedge],
+      });
+      const status = await service.status();
+      expect(status).toMatchObject({ using: "yours", yours: "Microsoft Edge" });
+      // Agents still get the one browser server, whichever browser it drives.
+      expect(service.turn(false).server?.name).toBe(BROWSER_SERVER_NAME);
+
+      server.close();
+      const later = new BrowserService({
+        dataDir,
+        serviceSecret: "s",
+        executablePath: null,
+        ownBrowsers: [chrome, msedge],
+      });
+      expect(await later.status()).toMatchObject({
+        using: "handoff",
+        yours: null,
+      });
+      rmSync(dataDir, { recursive: true, force: true });
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(edge, { recursive: true, force: true });
+    }
+  });
+
+  test("the retired 'Agents use' setting is cleared on start", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "handoff-migrate-"));
+    mkdirSync(join(dataDir, "browser"), { recursive: true });
+    const settings = join(dataDir, "browser", "settings.json");
+    writeFileSync(settings, JSON.stringify({ mode: "claude-chrome" }));
+    const service = new BrowserService({
+      dataDir,
+      serviceSecret: "s",
+      executablePath: null,
+    });
+    expect(service).toBeDefined();
+    expect(existsSync(settings)).toBe(false);
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+});
+
 // ---- A real Playwright MCP server driving a real Chrome (no internet) -------
 
 const PAGE_TITLE = "Handoff Shop";
@@ -447,7 +551,17 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         hostLogins: false,
         llmGateway: { handle: () => Promise.resolve(undefined) },
         log: (message) => process.env.BROWSER_TEST_LOG && console.log(message),
-        browser: { executablePath: findChrome(), headless: true },
+        browser: {
+          executablePath: findChrome(),
+          headless: true,
+          ownBrowsers: [
+            {
+              name: "Google Chrome",
+              channel: "chrome",
+              dir: join(root, "no-user-chrome"),
+            },
+          ],
+        },
       });
       try {
         const admin = (path: string, body: Record<string, unknown> = {}) =>
@@ -463,11 +577,15 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
           );
 
         const before = await admin("/browser/status");
+        // No browser of the person's allows remote debugging here: the
+        // Handoff window it is.
         expect(before).toMatchObject({
           ok: true,
-          mode: "handoff",
+          using: "handoff",
+          yours: null,
           running: false,
         });
+        expect(before).not.toHaveProperty("mode");
 
         // Without the browser token: refused.
         const anonymous = await mcpClient(
@@ -517,14 +635,13 @@ describe("the Handoff browser (real Chrome + Playwright MCP)", () => {
         // The login profile lives in Handoff's data dir.
         expect(existsSync(join(dataDir, "browser", "profile"))).toBe(true);
 
-        const mode = await admin("/browser/settings", { mode: "my-chrome" });
-        expect(mode).toMatchObject({ ok: true, mode: "my-chrome" });
-        const bad = await fetch(`${runtime.url}/browser/settings`, {
+        // The "Agents use" setting is gone: nothing to pick.
+        const retired = await fetch(`${runtime.url}/browser/settings`, {
           method: "POST",
           headers: { authorization: `Bearer ${secret}` },
-          body: JSON.stringify({ mode: "nope" }),
+          body: JSON.stringify({ mode: "my-chrome" }),
         });
-        expect(bad.status).toBe(400);
+        expect(retired.status).toBe(404);
       } finally {
         await runtime.stop();
         const service = new BrowserService({

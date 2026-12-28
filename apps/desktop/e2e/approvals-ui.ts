@@ -115,6 +115,7 @@ const mutation =
 const role = (name: string, purpose: string) => ({
   name,
   purpose,
+  firstJob: `Start as ${name}`,
   harness: "claude-code",
   model: "claude-sonnet-5-5",
   permission: "edit-code",

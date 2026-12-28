@@ -670,7 +670,11 @@ The desktop sidebar has one structure, top to bottom, and never mixes navigation
 │  Chat title…                                    │
 ├ FOOTER (no border) ─────────────────────────────┤
 │ [toolbox] Tools                        ● 2      │  ← menu; live dot while sessions run
-│ (D) Dana                              [gear]    │  ← user menu (8.4) + Settings
+│ ┌ ↑ Update ready · v0.1.53 ─────────────────┐   │  ← only once an update is downloaded
+│ │ Updates install by themselves             │   │
+│ │ [      Restart to update      ]           │   │
+│ └───────────────────────────────────────────┘   │
+│ (D) Dana                    v0.1.52   [gear]    │  ← user menu (8.4), app version, Settings
 └─────────────────────────────────────────────────┘
 ```
 
@@ -680,6 +684,7 @@ The desktop sidebar has one structure, top to bottom, and never mixes navigation
 - **Tools** (`toolbox`) is a `DropdownMenu` (`side="right" align="end"`, 230px) with Skills, Routines, Connections and Activity. Each item shows its `G` chord on the right (or the live count for Activity) and is `font-medium` when current. The row is active on any of those pages, and Settings is not.
 - Every one of these pages also has a `G` chord and a "Go to …" command-palette entry, so they are one click (menu) or one shortcut away and reachable from the keyboard.
 - **Tasks** is active on the Tasks page and on any task's page (a deep link included). Its accent pill counts the tasks that need you; nothing shows when none do. `J` / `K` (Alt+↓ / ↑) still step through your recent tasks (needs you, pinned, latest), and ⌘K lists them.
+- **App version and updates (desktop app):** the version sits between the user row and the gear as quiet `font-mono text-2xs text-fg-4` text ("v0.1.52"); it opens a 272px popover (`side="top" align="end"`): "Handoff v0.1.52", one status line with a 6px tone dot ("Up to date · checked 2 min ago", "Downloading v0.1.53 · 45%", "Couldn't check · trying again in 4 min"), then **Check now** and **What's new** (ghost `sm` buttons; What's new opens the release's 1-3 bullets under an eyebrow). While an update downloads, a 2px `bg-brand` line on `bg-sidebar-border` sits above the user row, nothing else. Once it is ready, a §5.6 card (`bg-card border rounded-xl px-3 pt-2.5 pb-3`) takes that place: an `arrow-up` icon in `text-brand`, "Update ready" `font-medium` + "· v0.1.53" `text-fg-3`, the first bullet in `text-xs text-fg-2 line-clamp-2`, and a full-width primary `sm` **Restart to update**. With agents working, Restart asks first (§5.15 alert dialog, "2 agents are working": Cancel, Restart now, **Update when they finish**); while it waits the button becomes "Updates when 2 agents finish" with Cancel. All of it hides in the rail.
 - No collapsible group headers. Counts stay on Inbox and Tasks (both accent pills).
 - In the rail, chats hide; Tasks' pill becomes the 6px accent dot, and Tools keeps its icon and opens the same menu.
 

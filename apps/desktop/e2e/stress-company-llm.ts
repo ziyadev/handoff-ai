@@ -122,7 +122,11 @@ const workerBrief = (id: string, work: number): string =>
 const askStep = (request: ChatRequest, id: string): Step | undefined => {
   const asked = conversationText(request.messages);
   if (!calledTools(request.messages).includes("request_human")) {
-    return toolCall("request_human", { question: coQuestion(id) });
+    return toolCall("request_human", {
+      question: coQuestion(id),
+      forPerson: coQuestion(id),
+      kind: "question",
+    });
   }
   if (!asked.includes(CO_ANSWER)) {
     return toolCall("wait", { on: "person", reason: "the client's name" });
@@ -215,6 +219,9 @@ const taskStep = (request: ChatRequest, tools: Set<string>): Step => {
       verdict: "clear",
       summary: specialistDone(id),
       findings: [],
+      forPerson: specialistDone(id),
+      kind: "done",
+      ready: true,
     });
   }
   return closeStep(request, id);

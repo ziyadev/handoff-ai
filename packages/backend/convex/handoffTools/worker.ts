@@ -7,6 +7,13 @@ import {
   findSkillsText,
   installSkill,
 } from "../agentFileToolKit";
+import {
+  reportSaysFields,
+  SERVICE_MAX,
+  SETUP_ACCOUNTS,
+  saysProblem,
+  toSays,
+} from "../agentSays";
 import { approvalAskFields } from "../approvalAsk";
 import type { ArtifactToolName } from "../artifactCalls";
 import { artifactCalls } from "../artifactCalls";
@@ -82,6 +89,7 @@ const reportInput = z.object({
     .max(REPORT_FINDINGS_MAX)
     .optional()
     .describe("Concrete findings (reviews, investigations); omit otherwise."),
+  ...reportSaysFields,
 });
 
 const progressInput = z.object({
@@ -102,6 +110,24 @@ const askInput = z.object({
     .min(1)
     .max(QUESTION_MAX)
     .describe("One clear question the orchestrator can answer."),
+  kind: z
+    .enum(["question", "setup-problem"])
+    .describe(
+      "setup-problem = a sign-in, an account or a missing tool blocks you; question = anything else."
+    ),
+  service: z
+    .string()
+    .trim()
+    .min(1)
+    .max(SERVICE_MAX)
+    .optional()
+    .describe('setup-problem only: the service, e.g. "Google", "ffmpeg".'),
+  account: z
+    .enum(SETUP_ACCOUNTS)
+    .optional()
+    .describe(
+      "setup-problem only: handoff-ai-login (your own AI sign-in), third-party (the person's account on another service) or tool (a missing tool or a limit)."
+    ),
 });
 
 export const notifyInput = z.object({
@@ -183,12 +209,17 @@ export const reportResult: AnyHandoffTool = workerTool({
     const input = parseToolInput(reportResult, raw) as z.output<
       typeof reportInput
     >;
+    const problem = saysProblem(input);
+    if (problem) {
+      throw new Error(`report_result: ${problem}`);
+    }
     return await ctx.runMutation(internal.workerReports.recordReport, {
       actor,
       status: input.status,
       summary: input.summary,
       facts: input.facts ?? [],
       findings: input.findings ?? [],
+      says: toSays(input),
     });
   },
 });
@@ -220,9 +251,16 @@ export const askOrchestrator: AnyHandoffTool = workerTool({
     const input = parseToolInput(askOrchestrator, raw) as z.output<
       typeof askInput
     >;
+    const problem = saysProblem({ ...input, forPerson: input.question });
+    if (problem) {
+      throw new Error(`ask_orchestrator: ${problem}`);
+    }
     return await ctx.runMutation(internal.workerReports.askOrchestrator, {
       actor,
       question: input.question,
+      ...(input.kind === "setup-problem"
+        ? { says: toSays({ ...input, forPerson: input.question }) }
+        : {}),
     });
   },
 });

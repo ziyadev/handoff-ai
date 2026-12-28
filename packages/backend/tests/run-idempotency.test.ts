@@ -582,16 +582,25 @@ describe("the web browser (desktop app)", () => {
       })),
     });
 
-  test("a role with the browser gets it on start, with the stop-and-ask line", async () => {
+  test("every agent gets it on the desktop app, guarded by its Ask first list", async () => {
     const before = process.env.HANDOFF_DESKTOP;
     process.env.HANDOFF_DESKTOP = "1";
     try {
       starts.length = 0;
-      await runningWorker({ browser: true });
+      // An old row's "browser: false" switch is ignored: no per-agent switch.
+      await runningWorker({ browser: false, askFirst: ["spending money"] });
       const started = starts.at(-1);
       expect(started?.browser).toBe(true);
-      expect(String(started?.prompt)).toContain("Web browser:");
-      expect(String(started?.prompt)).toContain("call request_approval first");
+      const prompt = String(started?.prompt);
+      expect(prompt).toContain("Web browser:");
+      // One short line, not a set of browser rules.
+      const line = prompt
+        .split("\n")
+        .find((row) => row.startsWith("Web browser:"));
+      expect(line?.length).toBeLessThan(220);
+      // What it may do there is guarded by the Ask first rule.
+      expect(prompt).toContain("Ask me first:");
+      expect(prompt).toContain("spending money");
     } finally {
       if (before === undefined) {
         delete process.env.HANDOFF_DESKTOP;
@@ -609,7 +618,7 @@ describe("the web browser (desktop app)", () => {
     );
   });
 
-  test("off the desktop app, or without the switch, no browser", async () => {
+  test("off the desktop app, no browser", async () => {
     starts.length = 0;
     await runningWorker();
     expect(starts.at(-1)?.browser).toBeUndefined();

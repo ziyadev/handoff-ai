@@ -164,7 +164,10 @@ const workerTurn = async (prompt) => {
       arguments: {
         status: "done",
         summary: `Gemini created ${FILE_NAME} with a greeting.`,
-        facts: [`Added ${FILE_NAME}`],
+        facts: [{ label: "Added", value: FILE_NAME }],
+        forPerson: "Made the greeting file.",
+        kind: "done",
+        ready: true,
       },
     });
     note("report_result: sent");

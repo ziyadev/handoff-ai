@@ -3297,8 +3297,8 @@ export class RunSession {
   }
 
   /**
-   * The Handoff browser for this turn (desktop runtime, docs/browser.md):
-   * nothing when the role may not browse. Its token joins the redaction list.
+   * The web browser for this turn (desktop runtime, docs/browser.md):
+   * every agent gets it there; nothing elsewhere. Its token joins the redaction list.
    */
   private browserTurn(
     state: SessionState,
@@ -3310,7 +3310,7 @@ export class RunSession {
       return { args: [], servers: [] };
     }
     // A read-only role's agents may only look.
-    const turn = binding.turn(state.harnessId, plan || state.readOnly === true);
+    const turn = binding.turn(plan || state.readOnly === true);
     if (turn.server) {
       secretList.push(binding.secret);
     }

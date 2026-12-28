@@ -66,7 +66,12 @@ export const TriggerCard = ({
         <CardTitle>When</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <p className="text-sm">{routineWhen(routine)}</p>
+        <p className="text-sm" data-testid="routine-when">
+          {routineWhen(routine)}
+        </p>
+        {routine.whenPreview ? (
+          <p className="text-fg-2 text-xs">{routine.whenPreview}</p>
+        ) : null}
         <p
           className="text-fg-2 flex items-center gap-2 text-xs"
           data-testid="routine-watch-line"
@@ -90,6 +95,25 @@ export const TriggerCard = ({
           >
             {state.message}
           </p>
+        ) : null}
+        {trigger?.kind === "script" ? (
+          <details className="text-xs">
+            <summary className="text-fg-2 hover:text-foreground cursor-pointer select-none">
+              Details
+            </summary>
+            <dl className="mt-2 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+              <Row label="Checks">
+                Every {trigger.everySeconds} s, on this computer
+              </Row>
+              <Row label="Internet">{trigger.network ? "Yes" : "No"}</Row>
+              <Row label="Pace">
+                At most one run every {trigger.cooldownSeconds} s
+              </Row>
+            </dl>
+            <pre className="bg-surface-2 mt-2 max-h-56 overflow-auto rounded-md p-2.5 font-mono text-[11px] leading-[1.5] whitespace-pre-wrap">
+              {trigger.code}
+            </pre>
+          </details>
         ) : null}
         {trigger?.kind === "folder" ? (
           <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">

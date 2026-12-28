@@ -213,16 +213,22 @@ export const agentRoleEditableFields = {
   /** Container size of its sessions (containerSizes.ts). Absent: `basic`. */
   containerSize: v.optional(containerSizeValidator),
   /**
-   * Its agents may use the web browser on the user's computer (desktop app,
-   * docs/browser.md). Absent: no.
+   * The first job it offers the person as a one-click button, written when
+   * the role was made ("Write this week's posts"). Absent: none.
    */
-  browser: v.optional(v.boolean()),
+  firstJob: v.optional(v.string()),
 };
 
 export const agentRoleFields = {
   ...auditFields,
   slug: v.string(),
   ...agentRoleEditableFields,
+  /**
+   * Deprecated: the per-agent "Can use the web browser" switch. Every agent
+   * gets the browser on the desktop app now. Kept so old rows validate;
+   * never read (migrations.dropRoleBrowserFlag clears it).
+   */
+  browser: v.optional(v.boolean()),
   /** Deprecated: per-session budgets are gone. Kept so old rows validate. */
   budgetPerSessionUsd: v.optional(v.number()),
   /** Deprecated: replaced by `askFirst`. Kept so old rows validate. */
@@ -300,7 +306,7 @@ export const agentRolePatchValidator = v.object({
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
   containerSize: v.optional(containerSizeValidator),
-  browser: v.optional(v.boolean()),
+  firstJob: v.optional(v.string()),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

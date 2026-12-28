@@ -19,6 +19,11 @@
  *   sign-in page, and Esc hides it again,
  * - closing the main window (its own close button) hides it to the tray
  *   instead of quitting,
+ * - updates arrive on their own: the background check finds the newer
+ *   version a local fake `latest.json` announces (e2e/lib/fake-updates.ts),
+ *   downloads and verifies it, the sidebar shows "Update ready · v99.0.0"
+ *   with its first note, and Restart to update asks the app to install it
+ *   (HANDOFF_UPDATE_FAKE_INSTALL: the version is written instead),
  * - the shell logged no IPC permission or window-state errors.
  *
  * A wrong capability leaves every user on the splash, so this runs in
@@ -46,6 +51,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { startFakeUpdates } from "./lib/fake-updates.ts";
 
 const DESKTOP = resolve(import.meta.dirname, "..");
 const APP =
@@ -117,6 +123,17 @@ for (const dir of ["", ".config", ".local/share", ".cache"]) {
 const dataDir = join(home, ".local", "share", "ai.handoff.desktop");
 const driverLog: string[] = [];
 
+/** The release the fake update server announces (newer than any build). */
+const UPDATE_VERSION = "99.0.0";
+const UPDATE_NOTE = "Updates install by themselves";
+const UPDATE_TIMEOUT_MS = 90_000;
+const fakeUpdates = await startFakeUpdates(
+  join(OUT, "updates"),
+  UPDATE_VERSION,
+  `- ${UPDATE_NOTE}\n- What's new shows in the app`
+);
+const installMarker = join(OUT, "updates", "installed-version");
+
 if (!existsSync(APP)) {
   fail(
     `${APP} is missing: build it with \`bunx tauri build --debug --no-bundle\` in apps/desktop.`
@@ -130,10 +147,11 @@ const driver = spawn(TAURI_DRIVER, ["--port", String(DRIVER_PORT)], {
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_CACHE_HOME: join(home, ".cache"),
-    // No background update check (src-tauri/src/updater.rs): a newer
-    // release on GitHub would download mid-test and open its modal "Update
-    // ready" question, which takes every key from the quick prompt.
-    HANDOFF_BACKGROUND_UPDATE_CHECKS: "0",
+    // Updates from the local fake release, never GitHub, and never really
+    // installed (debug builds only, src-tauri/src/updater.rs).
+    HANDOFF_UPDATE_ENDPOINT: fakeUpdates.endpoint,
+    HANDOFF_UPDATE_PUBKEY: fakeUpdates.pubkey,
+    HANDOFF_UPDATE_FAKE_INSTALL: installMarker,
   },
   stdio: ["ignore", "pipe", "pipe"],
   // Its own process group: the end of the test stops WebKitWebDriver and the
@@ -531,6 +549,72 @@ const checkQuickPrompt = async (mainHandle: string) => {
   step("Esc hides the quick prompt");
 };
 
+/**
+ * The update the background check found and downloaded on its own shows in
+ * the sidebar; Restart to update asks the app to install it.
+ */
+const checkUpdateCard = async () => {
+  const card = await waitFor(
+    "the Update ready card",
+    UPDATE_TIMEOUT_MS,
+    async () => {
+      const reply = await run(
+        "return document.querySelector('[data-slot=update-card]')?.innerText ?? null;"
+      );
+      return reply.value ? String(reply.value) : undefined;
+    }
+  );
+  if (!(card.includes(`v${UPDATE_VERSION}`) && card.includes(UPDATE_NOTE))) {
+    fail(`the update card says: ${card}`);
+  }
+  if (!fakeUpdates.hits.get("/package")) {
+    fail("the card shows but the package was never downloaded");
+  }
+  step(`sidebar: ${card.replace(/\s+/gu, " ")}`);
+  await screenshot("4-update-ready");
+
+  const version = await run(`
+    document.querySelector('[aria-label$=": updates"]').click();
+    await new Promise((done) => setTimeout(done, 400));
+    return document.querySelector('[data-slot=version-panel]')?.innerText ?? null;
+  `);
+  if (
+    !String(version.value ?? "").includes(`Update ready · v${UPDATE_VERSION}`)
+  ) {
+    fail(`the version panel says: ${JSON.stringify(version)}`);
+  }
+  step("the version panel says the update is ready");
+  await run(
+    "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));"
+  );
+
+  const clicked = await run(`
+    const button = [...document.querySelectorAll('[data-slot=update-card] button')]
+      .find((node) => node.textContent.trim() === "Restart to update");
+    if (!button) throw new Error("no Restart to update button");
+    button.click();
+    return true;
+  `);
+  if (!clicked.ok) {
+    fail(`Restart to update: ${clicked.error}`);
+  }
+  const installed = await waitFor(
+    "Restart to update to install",
+    30_000,
+    () => {
+      try {
+        return Promise.resolve(readFileSync(installMarker, "utf8").trim());
+      } catch {
+        return Promise.resolve(undefined);
+      }
+    }
+  );
+  if (installed !== UPDATE_VERSION) {
+    fail(`installed ${installed}, not ${UPDATE_VERSION}`);
+  }
+  step(`Restart to update installs ${installed} (no agent was working)`);
+};
+
 const main = async () => {
   step(`app ${APP}, logs and data in ${OUT}`);
   await waitFor("tauri-driver", DRIVER_TIMEOUT_MS, async () => {
@@ -592,6 +676,7 @@ const main = async () => {
   step(
     `update_status: ${reply?.currentVersion}, ${reply?.status?.state ?? "?"}`
   );
+  await checkUpdateCard();
 
   await sleep(1500);
   await screenshot("3-main");
@@ -673,6 +758,7 @@ try {
   process.exitCode = 1;
 } finally {
   writeFileSync(join(OUT, "tauri-driver.log"), driverLog.join(""));
+  fakeUpdates.close();
   if (driver.pid) {
     try {
       process.kill(-driver.pid, "SIGTERM");

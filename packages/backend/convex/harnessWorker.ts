@@ -1023,11 +1023,11 @@ const BROWSER_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * The Handoff browser's routes on the desktop runtime (`/browser/status`,
- * `open`, `settings`, `install`; packages/runtime/src/local/browser.ts).
+ * `open`, `install`; packages/runtime/src/local/browser.ts).
  * Answers the runtime's JSON (`ok`, the status fields or `message`).
  */
 export const browserRequest = async (
-  route: "install" | "open" | "settings" | "status",
+  route: "install" | "open" | "status",
   body: Record<string, unknown> = {}
 ): Promise<Record<string, unknown>> => {
   const json = await callWorker(
@@ -1035,6 +1035,33 @@ export const browserRequest = async (
     `/browser/${route}`,
     body,
     BROWSER_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  return json;
+};
+
+/** Room past a command's own timeout for starting and stopping it. */
+const COMPUTER_SLACK_MS = 15_000;
+
+/**
+ * Runs a "do this on my computer" command on the desktop runtime
+ * (`/computer/run`, packages/runtime/src/local/computer.ts): the runtime
+ * checks it again, runs it in its shell with the timeout and answers what
+ * came out.
+ */
+export const computerRequest = async (input: {
+  command: string;
+  confirmedDestructive: boolean;
+  shell: string;
+  timeoutSeconds: number;
+}): Promise<Record<string, unknown>> => {
+  const json = await callWorker(
+    "POST",
+    "/computer/run",
+    input,
+    input.timeoutSeconds * 1000 + COMPUTER_SLACK_MS
   );
   if (!isRecordValue(json)) {
     throw malformed();
@@ -1104,4 +1131,71 @@ export const routinePlacesRequest = async (): Promise<
     }
   }
   return places;
+};
+
+/**
+ * This computer for the trigger builder (routineWhen.ts): its usual folders
+ * (home included) and its platform. Empty when the host can't say.
+ */
+export const routineComputerRequest = async (): Promise<{
+  places: Record<string, string>;
+  platform?: string;
+}> => {
+  const json = await callWorker(
+    "GET",
+    "/local/routine-files/places",
+    undefined,
+    MOVE_FILE_TIMEOUT_MS
+  );
+  if (!(isRecordValue(json) && isRecordValue(json.places))) {
+    return { places: {} };
+  }
+  const places: Record<string, string> = {};
+  for (const [key, value] of Object.entries(json.places)) {
+    if (typeof value === "string") {
+      places[key] = value;
+    }
+  }
+  const home = stringField(json, "home");
+  if (home) {
+    places.home = home;
+  }
+  const platform = stringField(json, "platform");
+  return { places, ...(platform ? { platform } : {}) };
+};
+
+/** A test run of a watcher's check never takes long (the host caps it too). */
+const WATCHER_CHECK_TIMEOUT_MS = 30_000;
+
+/**
+ * Runs a check the trigger builder wrote once, in the host's watcher
+ * sandbox (`/local/routine-watch/check`, apps/desktop/host
+ * watcher-sandbox.ts): what it says right now, or why it failed.
+ */
+export const watcherCheckRequest = async (input: {
+  code: string;
+  network: boolean;
+}): Promise<
+  | { details?: string; fired: boolean; ok: true }
+  | { message: string; ok: false }
+> => {
+  const json = await callWorker(
+    "POST",
+    "/local/routine-watch/check",
+    input,
+    WATCHER_CHECK_TIMEOUT_MS
+  );
+  if (!isRecordValue(json)) {
+    throw malformed();
+  }
+  const refusal = localRefusal(json);
+  if (refusal) {
+    return { ok: false, message: refusal.message };
+  }
+  const details = stringField(json, "details");
+  return {
+    ok: true,
+    fired: json.fired === true,
+    ...(details ? { details } : {}),
+  };
 };

@@ -1,7 +1,8 @@
 /**
- * Folder routines on this computer (docs/plans/routines.md, "Event
- * routines"). Polls the backend for the active folder routines
- * (`routines:watchList`, admin key), runs one FolderWatcher per routine,
+ * Routines this computer watches (docs/triggers.md): folder routines and
+ * written checks. Polls the backend for the active ones
+ * (`routines:watchList`, admin key), runs one FolderWatcher or
+ * ScriptWatcher (a sandboxed check, script-watch.ts) per routine,
  * queues each routine's events (event-queue.ts: max N runs a minute, in
  * order, once each) and starts a run per event (`routines:fireEvent`, which
  * dedupes on the event key again). Reports how watching goes
@@ -17,23 +18,34 @@ import { EventQueue } from "./event-queue.ts";
 import type { FolderEvent, FolderWatchConfig } from "./folder-watch.ts";
 import { FolderWatcher } from "./folder-watch.ts";
 import { errorMessage, log } from "./log.ts";
+import type { CheckEvent, ScriptTriggerConfig } from "./script-watch.ts";
+import { ScriptWatcher } from "./script-watch.ts";
+import type { SandboxOptions } from "./watcher-sandbox.ts";
+import { runCheck } from "./watcher-sandbox.ts";
 
 const SYNC_MS = 3000;
 const PUMP_MS = 1000;
 /** After the backend didn't answer, wait longer before the next sync. */
 const BACKOFF_MS = 15_000;
 
+/** A written check starts at most this many runs a minute (the rest queue). */
+const CHECK_MAX_PER_MINUTE = 6;
+
+type WatchedTrigger =
+  | (FolderWatchConfig & { kind: "folder"; maxPerMinute: number })
+  | (ScriptTriggerConfig & { kind: "script" });
+
 interface WatchedRoutine {
   name: string;
   routineId: string;
-  trigger: FolderWatchConfig & { kind: "folder"; maxPerMinute: number };
+  trigger: WatchedTrigger;
   updatedAt: number;
 }
 
 interface Running {
   key: string;
-  queue: EventQueue<FolderEvent>;
-  watcher: FolderWatcher;
+  queue: EventQueue<FolderEvent> | EventQueue<CheckEvent>;
+  watcher: { stop: () => void };
 }
 
 export interface RoutineWatchOptions {
@@ -42,6 +54,8 @@ export interface RoutineWatchOptions {
   dataDir: string;
   pollMs?: number;
   registry?: AgentWrites;
+  /** Tests: how checks run (the bun binary, runner, namespace). */
+  sandbox?: SandboxOptions;
   syncMs?: number;
 }
 
@@ -51,15 +65,20 @@ const isWatched = (value: unknown): value is WatchedRoutine => {
   }
   const record = value as Record<string, unknown>;
   const trigger = record.trigger as Record<string, unknown> | undefined;
-  return (
-    typeof record.routineId === "string" &&
-    trigger?.kind === "folder" &&
-    typeof trigger.path === "string"
-  );
+  if (typeof record.routineId !== "string") {
+    return false;
+  }
+  if (trigger?.kind === "script") {
+    return typeof trigger.code === "string";
+  }
+  return trigger?.kind === "folder" && typeof trigger.path === "string";
 };
 
 /** The settings that matter to the watcher: a change restarts it. */
 const keyOf = (routine: WatchedRoutine): string => {
+  if (routine.trigger.kind === "script") {
+    return JSON.stringify(routine.trigger);
+  }
   const { maxPerMinute: _rate, ...watched } = routine.trigger;
   return JSON.stringify(watched);
 };
@@ -148,18 +167,81 @@ export class RoutineWatch {
     for (const routine of routines) {
       const running = this.#running.get(routine.routineId);
       if (running) {
-        running.queue.setMaxPerMinute(routine.trigger.maxPerMinute);
+        if (routine.trigger.kind === "folder") {
+          running.queue.setMaxPerMinute(routine.trigger.maxPerMinute);
+        }
+        continue;
+      }
+      if (routine.trigger.kind === "script") {
+        this.#startCheck(routine, routine.trigger);
         continue;
       }
       // biome-ignore lint/performance/noAwaitInLoops: each first scan in turn (disk-friendly).
-      await this.#startOne(routine);
+      await this.#startOne(routine, routine.trigger);
     }
   }
 
-  async #startOne(routine: WatchedRoutine): Promise<void> {
+  #reportState(
+    routineId: string,
+    state: { message?: string; state: string }
+  ): void {
+    this.#call("routines:reportWatch", {
+      routineId,
+      state: state.state,
+      ...(state.message ? { message: state.message } : {}),
+    }).catch((error: unknown) =>
+      log("routines", `reporting watch state failed: ${errorMessage(error)}`)
+    );
+  }
+
+  #startCheck(routine: WatchedRoutine, trigger: ScriptTriggerConfig): void {
+    const { routineId } = routine;
+    const queue = new EventQueue<CheckEvent>({
+      maxPerMinute: CHECK_MAX_PER_MINUTE,
+      send: async (event) => {
+        await this.#call("routines:fireEvent", {
+          routineId,
+          eventKey: event.eventKey,
+          event: {
+            kind: "script",
+            summary: event.summary,
+            ...(event.details ? { details: event.details } : {}),
+          },
+        });
+        log("routines", `${routine.name}: ${event.summary}`);
+      },
+      log: (message) => log("routines", `${routine.name}: ${message}`),
+    });
+    const watcher = new ScriptWatcher({
+      config: trigger,
+      run: (input) => runCheck(input, this.#opts.sandbox),
+      stateFile: join(
+        this.#opts.dataDir,
+        "routines",
+        `check-${routineId}.json`
+      ),
+      onEvent: (event) => {
+        queue.push(event);
+        queue.pump().catch(() => undefined);
+      },
+      onState: (state) => this.#reportState(routineId, state),
+      log: (message) => log("routines", `${routine.name}: ${message}`),
+    });
+    this.#running.set(routineId, { key: keyOf(routine), queue, watcher });
+    watcher.start();
+    log(
+      "routines",
+      `checking every ${trigger.everySeconds} s for ${routine.name}`
+    );
+  }
+
+  async #startOne(
+    routine: WatchedRoutine,
+    trigger: FolderWatchConfig & { maxPerMinute: number }
+  ): Promise<void> {
     const { routineId } = routine;
     const queue = new EventQueue<FolderEvent>({
-      maxPerMinute: routine.trigger.maxPerMinute,
+      maxPerMinute: trigger.maxPerMinute,
       send: async (event) => {
         await this.#call("routines:fireEvent", {
           routineId,
@@ -171,7 +253,7 @@ export class RoutineWatch {
       log: (message) => log("routines", `${routine.name}: ${message}`),
     });
     const watcher = new FolderWatcher({
-      config: routine.trigger,
+      config: trigger,
       agentWrites: this.#opts.registry ?? agentWrites,
       stateFile: join(
         this.#opts.dataDir,
@@ -183,34 +265,23 @@ export class RoutineWatch {
         queue.push(event);
         queue.pump().catch(() => undefined);
       },
-      onState: (state) => {
-        this.#call("routines:reportWatch", {
-          routineId,
-          state: state.state,
-          ...("message" in state ? { message: state.message } : {}),
-        }).catch((error: unknown) =>
-          log(
-            "routines",
-            `reporting watch state failed: ${errorMessage(error)}`
-          )
-        );
-      },
+      onState: (state) => this.#reportState(routineId, state),
       log: (message) => log("routines", `${routine.name}: ${message}`),
     });
     this.#running.set(routineId, { key: keyOf(routine), queue, watcher });
     try {
       await watcher.start();
-      log("routines", `watching ${routine.trigger.path} for ${routine.name}`);
+      log("routines", `watching ${trigger.path} for ${routine.name}`);
     } catch (error) {
       log(
         "routines",
-        `watching ${routine.trigger.path} failed: ${errorMessage(error)}`
+        `watching ${trigger.path} failed: ${errorMessage(error)}`
       );
     }
   }
 }
 
-/** Starts the host's folder routines; returns a stop function. */
+/** Starts the host's watched routines; returns a stop function. */
 export const watchRoutines = (
   adminKey: string,
   dataDir: string

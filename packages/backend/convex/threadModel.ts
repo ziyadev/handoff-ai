@@ -2,6 +2,8 @@ import type { Infer } from "convex/values";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { AgentSays } from "./agentSays";
+import { agentSaysValidator, signInSays } from "./agentSays";
 import { artifactRefsField } from "./artifactModel";
 import { askAnswerValidator, askQuestionValidator } from "./askFormModel";
 import { harnessIdValidator } from "./harnessProtocol";
@@ -844,6 +846,8 @@ export const messageActivityValidator = v.object({
   attachments: presentedFilesField,
   /** Set when the message asks people for input (askValidator). */
   ask: v.optional(askValidator),
+  /** What the asking agent stated for the person (agentSays.ts). */
+  says: v.optional(agentSaysValidator),
   /** Artifacts it hands over, as chips that open the side panel (artifactModel.ts). */
   artifacts: artifactRefsField,
   /** UI blocks under it: buttons, choices, a summary... (uiBlockModel.ts). */
@@ -868,6 +872,8 @@ export const updateActivityValidator = v.object({
   facts: v.optional(v.array(factValidator)),
   summary: v.string(),
   sessionId: v.optional(v.id("sessions")),
+  /** What the worker stated for the person (agentSays.ts). */
+  says: v.optional(agentSaysValidator),
   /** Files the turn's final reply presents (presentedFileModel.ts; desktop). */
   attachments: presentedFilesField,
   artifacts: artifactRefsField,
@@ -1057,6 +1063,8 @@ export const reportActivityValidator = v.object({
   blocks: uiBlocksField,
   findings: v.array(findingValidator),
   summary: v.string(),
+  /** What the agent stated for the person (agentSays.ts). */
+  says: v.optional(agentSaysValidator),
   toId: v.string(),
   verdict: v.union(
     v.literal("clear"),
@@ -2087,14 +2095,16 @@ export const isOpenAsk = (activity: Doc<"threadActivities"> | null): boolean =>
 const RECONNECT_SCAN = 20;
 
 /**
- * The error line of the task's newest run when that run is blocked on a
- * sign-in (needs_reconnect), else null. One concept everywhere: the task
- * card's Reconnect button, request_human refusing a second ask, the inbox.
+ * What the task's newest run says when it is blocked on its sign-in (the
+ * runtime's typed auth failure, needs_reconnect): a setup-problem on
+ * Handoff's own AI login, for its harness's service ("Google"); else null.
+ * One concept everywhere: the task card's Reconnect button, request_human
+ * refusing a second ask, the inbox.
  */
 export const blockedSignIn = async (
   ctx: QueryCtx,
   threadId: Id<"threads">
-): Promise<string | null> => {
+): Promise<AgentSays | null> => {
   const runs = await ctx.db
     .query("sessions")
     .withIndex("by_threadId_and_endedAt", (q) => q.eq("threadId", threadId))
@@ -2108,7 +2118,7 @@ export const blockedSignIn = async (
   if (newest?.state !== "failed" || newest.errorCode !== "needs_reconnect") {
     return null;
   }
-  return newest.error ?? "A sign-in needs a refresh. Reconnect it in Settings.";
+  return signInSays(newest.harnessId);
 };
 
 /** request_human's refusal while Handoff already shows the Reconnect button. */
