@@ -47,8 +47,11 @@ Then, in the app:
 4. Write your first thread on the home screen and press Enter.
 
 A new release goes out on every merge to `main`, and the app updates itself: it
-checks in the background, downloads the new version and asks to restart (or
-installs it when you quit). Tray menu > **Check for updates** checks right away.
+checks every 10 minutes, downloads the new version in the background and shows
+**Update ready** at the bottom of the sidebar. Restarting waits for working
+agents; an untouched app restarts into it by itself after 10 idle minutes, and
+otherwise it installs when you quit. The version next to the gear shows the
+status, **Check now** and **What's new**.
 
 ## What you get
 
