@@ -1,6 +1,7 @@
 import type { api } from "@handoff/backend/convex/_generated/api";
 import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
+import type { FormQuestion } from "#/lib/ask-form.ts";
 import { actorParticipant } from "#/lib/inbox.ts";
 import type { Participant } from "#/lib/thread-types.ts";
 import { formatAgoAt, threadParam } from "#/lib/threads.ts";
@@ -20,6 +21,8 @@ export type NeedsYouKind =
   | "connection";
 
 export interface NeedsYouItem {
+  /** The ask's timeline entry (a form's answers name it). */
+  activityId?: string;
   /** Pending approval: the approval's timeline row (Approve / Deny act on it). */
   approvalId?: string;
   /** A workspace-change approval: the capability approving it needs. */
@@ -29,9 +32,13 @@ export interface NeedsYouItem {
   from: Participant;
   fromName: string;
   id: string;
+  /** A form's own words. */
+  intro?: string;
   kind: NeedsYouKind;
   link: { hash?: string; threadId: string };
   pr?: { additions: number; deletions: number; number: number };
+  /** A form's questions (answered in a small dialog). */
+  questions?: readonly FormQuestion[];
   text: string;
   /** The thread's Convex id (a reply goes there). */
   threadDocId: Id<"threads">;
@@ -67,6 +74,13 @@ export const toNeedsYou = (
     : {}),
   ...(item.capability ? { capability: item.capability } : {}),
   ...(item.choices ? { choices: item.choices } : {}),
+  ...(item.questions
+    ? {
+        questions: item.questions,
+        activityId: item.activityId,
+        intro: item.intro ?? item.title,
+      }
+    : {}),
   time: formatAgoAt(item.createdAt, now),
   unread: item.unread,
 });

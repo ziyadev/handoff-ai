@@ -1,4 +1,5 @@
 import { describeSchedule } from "@handoff/backend/convex/routineSchedule";
+import { describeTrigger } from "@handoff/backend/convex/routineTriggers";
 import { Add01Icon, RepeatIcon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -11,8 +12,12 @@ import {
   RoutinesTable,
   RoutinesTableSkeleton,
 } from "#/components/routines/routines-table.tsx";
-import type { RoutineTemplateId } from "#/components/routines/templates.ts";
+import type {
+  RoutineTemplate,
+  RoutineTemplateId,
+} from "#/components/routines/templates.ts";
 import {
+  EVENT_TEMPLATE_IDS,
   ROUTINE_TEMPLATE_IDS,
   routineTemplates,
   shownTemplateIds,
@@ -22,6 +27,7 @@ import { Icon } from "#/components/ui/icon.tsx";
 import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import { prefetch } from "#/lib/route-data.ts";
+import { toTrigger } from "#/lib/routine-triggers.ts";
 import type { RoutineId } from "#/lib/routines.ts";
 import { routinesQuery, toSchedule } from "#/lib/routines.ts";
 import { flagParam, searchParams, textParam } from "#/lib/search-params.ts";
@@ -44,6 +50,31 @@ export const Route = createFileRoute("/_app/routines/")({
   component: RoutinesPageRoute,
 });
 
+const PLACE_NAMES: Record<string, string> = {
+  downloads: "Downloads",
+  pictures: "Pictures",
+  documents: "Documents",
+  desktop: "Desktop",
+};
+
+/** "Weekdays at 09:00" or "When a PDF is added to Downloads". */
+const templateWhen = (template: RoutineTemplate): string => {
+  const scheduleLine = describeSchedule(
+    toSchedule(template.schedule),
+    "local time"
+  );
+  const { trigger } = template;
+  if (!trigger || trigger.kind === "schedule") {
+    return scheduleLine;
+  }
+  const path =
+    trigger.folder.path || PLACE_NAMES[trigger.place ?? ""] || "a folder";
+  return describeTrigger(
+    toTrigger({ ...trigger, folder: { ...trigger.folder, path } }),
+    scheduleLine
+  );
+};
+
 const TemplateCard = ({
   id,
   onPick,
@@ -61,9 +92,7 @@ const TemplateCard = ({
     >
       <span className="text-base font-medium">{template.name}</span>
       <span className="text-fg-2 text-sm">{template.summary}</span>
-      <span className="text-fg-3 mt-1 text-xs">
-        {describeSchedule(toSchedule(template.schedule), "local time")}
-      </span>
+      <span className="text-fg-3 mt-1 text-xs">{templateWhen(template)}</span>
     </button>
   );
 };
@@ -88,8 +117,8 @@ const NoRoutines = ({
     <EmptyState
       description={
         canCreate
-          ? "Run an agent on a schedule. Each run opens a thread, so you review the work like any other. Start from a template or from scratch."
-          : "Routines run an agent on a schedule and open a thread each time. Ask a workspace admin for permission to start threads to create one."
+          ? "Run an agent on a schedule, or when something happens: a file lands in a folder, a form gets an entry, a task finishes. Each run opens a thread, so you review the work like any other. Start from a template or from scratch."
+          : "Routines run an agent on a schedule or when something happens, and open a thread each time. Ask a workspace admin for permission to start threads to create one."
       }
       icon={RepeatIcon}
       title="No routines yet"
@@ -109,6 +138,27 @@ const NoRoutines = ({
     </EmptyState>
   );
 };
+
+/** Event templates under the list ("When something happens"). */
+const EventIdeas = ({
+  onPick,
+}: {
+  onPick: (id: RoutineTemplateId) => void;
+}) => (
+  <section aria-labelledby="event-ideas" className="mt-8">
+    <h2
+      className="text-fg-3 mb-2.5 text-[11px] font-semibold tracking-[0.06em] uppercase"
+      id="event-ideas"
+    >
+      When something happens
+    </h2>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+      {EVENT_TEMPLATE_IDS.map((id) => (
+        <TemplateCard id={id} key={id} onPick={onPick} />
+      ))}
+    </div>
+  </section>
+);
 
 function RoutinesPageRoute() {
   return (
@@ -164,7 +214,12 @@ function RoutinesPage() {
         />
       );
     }
-    return <RoutinesTable now={now} onEdit={openEdit} routines={routines} />;
+    return (
+      <>
+        <RoutinesTable now={now} onEdit={openEdit} routines={routines} />
+        {canCreate ? <EventIdeas onPick={openTemplate} /> : null}
+      </>
+    );
   };
 
   return (
@@ -177,7 +232,7 @@ function RoutinesPage() {
           </Button>
         ) : null
       }
-      subtitle="Work that repeats on a schedule. Each run opens a thread."
+      subtitle="Work that repeats on a schedule or when something happens. Each run opens a thread."
       title="Routines"
     >
       {body()}

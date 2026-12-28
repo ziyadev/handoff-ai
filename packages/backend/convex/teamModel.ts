@@ -212,6 +212,11 @@ export const agentRoleEditableFields = {
   color: v.optional(roleColorValidator),
   /** Container size of its sessions (containerSizes.ts). Absent: `basic`. */
   containerSize: v.optional(containerSizeValidator),
+  /**
+   * Its agents may use the web browser on the user's computer (desktop app,
+   * docs/browser.md). Absent: no.
+   */
+  browser: v.optional(v.boolean()),
 };
 
 export const agentRoleFields = {
@@ -295,6 +300,7 @@ export const agentRolePatchValidator = v.object({
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
   containerSize: v.optional(containerSizeValidator),
+  browser: v.optional(v.boolean()),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

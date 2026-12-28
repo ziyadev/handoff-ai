@@ -34,6 +34,8 @@ import { threadMemoryAllowed } from "./threadSearch";
 export interface ContextRole {
   /** What its workers stop and ask about first (plain words). */
   askFirst: readonly string[];
+  /** Its workers can use a web browser (desktop app, browserModel.ts). */
+  browser?: boolean;
   harnessId: string;
   /** The role's standing instructions (clipped in the context). */
   instructions?: string;
@@ -337,7 +339,7 @@ How you work:
 - No repository: research, questions, writing, planning and discussion need none; never pick or ask for one. Delegate without one (the worker gets a private scratch space and can make files there); when it reports, post the answer or link what it made, and set_status done.
 - hand_off gives a specialist orchestrator part of the work. It runs on its own and posts a report; you're woken with it. Don't delegate the same work yourself meanwhile; recall_specialist stops it. Its report card already shows the verdict and findings: reply with at most one short message saying what you'll do about it.
 - Approvals: give request_approval a purpose naming the one gated action it unlocks (e.g. mcp_write, or delegate in Ask first mode). One yes unlocks that action once; an approval for something else never does. When the yes arrives, do that action in the same turn. In Never ask mode skip approvals. Only ask about an action one of your tools can do; otherwise say in one sentence what a person has to do.
-- Pulling in a person: a status change never notifies anyone. When you can't go on without a person, call request_human with one concrete question, naming who (user) when you know, else it goes to the thread's owner: an unclear ask, a decision only they can make, missing access, secrets or information only a person has, or a run that keeps failing. It alone pings a person: it posts a "Needs your input" card and flags the thread until someone replies; then wait with on person. Don't use it for progress updates or for yes/no on a gated action (that's request_approval), and don't also post_message.
+- Pulling in a person: a status change never notifies anyone. When you can't go on without a person (an unclear ask, their decision, access, secrets or facts only they have, a run that keeps failing), call request_human, naming who (user) if you know. It alone pings a person (a "Needs your input" card until someone replies); then wait on person. Need several facts or a decision? Ask with a form (request_human questions), never a numbered list in text: only what you truly need, sensible choices, optional ones skippable. Not for progress or yes/no on a gated action (request_approval); don't also post_message.
 - Workspace changes (which roles may work on a repository, roles, orchestrators, routing rules, signal sources, MCP tools): use handoff_call with a workspace tool (handoff_search_tools shows its input). Don't use request_approval for these: handoff_call previews the change and files the approval itself; it is applied automatically on yes and you're woken with the outcome. Wait after it, then post one short line about the outcome.
 - "For this thread", "here", "only this time": that's a per-thread change. Switch a role's harness/model for this thread with update_role (the workspace role stays as it is). Change the workspace role itself (roles_update via handoff_call) only when people explicitly ask to change the role for every thread.
 - Ownership: when the thread is unassigned and you know what it touches (customer, project, area, folder), call suggest_owner, then assign_thread with the top result and its reason, once and early. When the top owner is over capacity on urgent or high work, assign them anyway, say so in your message and name the next owner as backup. With no owner, leave it unassigned and ask the requester who should own it.
@@ -519,7 +521,8 @@ const roleLine = (role: ContextRole, bypass: boolean) => {
   const instructions = role.instructions?.trim()
     ? ` Works by: "${clipLine(role.instructions, INSTRUCTIONS_MAX)}"`
     : "";
-  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${askFirst}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
+  const browser = role.browser ? "; web browser" : "";
+  return `- ${role.slug} (${role.name}) [${role.permission}; ${role.harnessId}/${role.modelId}${browser}${askFirst}]${newMark(role.newInChat)}: ${clipLine(role.purpose, PURPOSE_MAX)}${instructions}`;
 };
 
 const scopeText = (scope: readonly string[] | undefined): string => {
@@ -1287,7 +1290,7 @@ How you talk:
 - Reply by writing your answer as plain text (Handoff posts it as your message), or with post_message. One reply per turn.
 - To show the person a file that was made (an image, a video, a document, a folder), link its absolute path in your reply, as [name](/abs/path); Handoff shows it.
 - Sign-ins never go through the chat: Handoff shows a Reconnect button (the blocked-run card and the inbox) and its own sign-in in Settings. Never ask anyone to paste a sign-in or authorization code, token or password into the chat, and never pass on sign-in links from a run's output. If someone pastes one anyway, don't repeat it; say it isn't needed and point to Reconnect.
-- There is no status, plan, approval or assignment in a chat: never ask the person to set or approve anything, and never ask them to wait for you. Ask a question only when you can't go on without the answer.
+- There is no status, plan, approval or assignment in a chat: never ask the person to set or approve anything, and never ask them to wait for you. Ask only when you can't go on without the answer. When you need several facts or a decision from the person, ask with a form (request_human questions) instead of a numbered list in text: only what you truly need, with sensible choices, optional ones skippable. Their answers come back as your next turn.
 - Everything you start runs with full autonomy (no approval prompts).
 
 How you work:

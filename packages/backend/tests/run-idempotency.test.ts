@@ -11,6 +11,8 @@ import { FakeDb } from "./fake-db";
 // GitHub are faked.
 
 const ORG = "org_1";
+/** Bodies of `/run/start` requests (the browser tests read them). */
+const starts: Record<string, unknown>[] = [];
 const DANA = "user_dana";
 const WORKSPACE = "workspace";
 
@@ -51,8 +53,13 @@ mock.module("../convex/harnessWorker", () => ({
   ...realWorker,
   workerConfigured: () => true,
   requirePlanModeSupport: () => Promise.resolve(),
-  startRunRequest: (_identity: unknown, body: { sessionId: string }) =>
-    Promise.resolve({ runnerName: `session:${body.sessionId}` }),
+  startRunRequest: (
+    _identity: unknown,
+    body: { sessionId: string } & Record<string, unknown>
+  ) => {
+    starts.push(body);
+    return Promise.resolve({ runnerName: `session:${body.sessionId}` });
+  },
 }));
 
 const realWorkerMcp = await import("../convex/workerMcp");
@@ -175,7 +182,7 @@ const postCards = async () => {
 };
 
 /** Dana's thread with a running fixer session on the workspace connection. */
-const runningWorker = async () => {
+const runningWorker = async (rolePatch: Record<string, unknown> = {}) => {
   await db.insert("harnessConnections", {
     organizationId: ORG,
     userId: WORKSPACE,
@@ -218,6 +225,7 @@ const runningWorker = async () => {
   db.patch("agentRoles", fixer._id, {
     harnessId: "claude-code",
     modelId: "claude-sonnet-5-5",
+    ...rolePatch,
   });
   const { sessionId, agentKey } = await run<{
     agentKey: string;
@@ -559,5 +567,65 @@ describe("files a turn presents (desktop)", () => {
     await postCards();
     expect(messages(sessionId).at(-1)?.attachments).toBeUndefined();
     expect(updateCards()[0]?.attachments).toBeUndefined();
+  });
+});
+
+describe("the web browser (desktop app)", () => {
+  const navigate = (sessionId: string, seq: number, urls: string[]) =>
+    callback(sessionId, {
+      event: "items",
+      seq,
+      items: urls.map((url) => ({
+        type: "tool-call",
+        tool: "mcp__browser__browser_navigate",
+        command: url,
+      })),
+    });
+
+  test("a role with the browser gets it on start, with the stop-and-ask line", async () => {
+    const before = process.env.HANDOFF_DESKTOP;
+    process.env.HANDOFF_DESKTOP = "1";
+    try {
+      starts.length = 0;
+      await runningWorker({ browser: true });
+      const started = starts.at(-1);
+      expect(started?.browser).toBe(true);
+      expect(String(started?.prompt)).toContain("Web browser:");
+      expect(String(started?.prompt)).toContain("stop and ask first");
+    } finally {
+      if (before === undefined) {
+        delete process.env.HANDOFF_DESKTOP;
+      } else {
+        process.env.HANDOFF_DESKTOP = before;
+      }
+    }
+  });
+
+  test("off the desktop app, or without the switch, no browser", async () => {
+    starts.length = 0;
+    await runningWorker();
+    expect(starts.at(-1)?.browser).toBeUndefined();
+    expect(String(starts.at(-1)?.prompt)).not.toContain("Web browser:");
+  });
+
+  test("the thread gets one line per site the session opens", async () => {
+    const { sessionId } = await runningWorker();
+    await navigate(sessionId, 2, [
+      "https://www.instagram.com/handoffshop/",
+      "https://instagram.com/explore",
+    ]);
+    await navigate(sessionId, 3, [
+      "https://competitor.example/pricing",
+      "https://www.instagram.com/p/123",
+    ]);
+    const lines = statusEvents("used the browser").map((row) => row.text);
+    expect(lines).toEqual([
+      "used the browser · opened instagram.com",
+      "used the browser · opened competitor.example",
+    ]);
+    expect(sessionRow(sessionId).browserSites).toEqual([
+      "instagram.com",
+      "competitor.example",
+    ]);
   });
 });

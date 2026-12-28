@@ -9,6 +9,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LOCAL_REPOS_ENV } from "../local-repo-spec.ts";
+import type { BrowserServiceOptions } from "./browser.ts";
+import { BrowserService } from "./browser.ts";
 import { createFileAllowlist, handleFileRoute } from "./files.ts";
 import type { HostLoginOptions } from "./host-logins.ts";
 import { createHostLogins } from "./host-logins.ts";
@@ -21,6 +23,14 @@ import type { ToolsStatus } from "./tools.ts";
 import { ensureClis, prepareTools } from "./tools.ts";
 
 export interface RuntimeOptions {
+  /**
+   * The Handoff browser (browser.ts): `mcpCli` is the bundled
+   * `@playwright/mcp` cli.js (desktop host); tests set a browser / headless.
+   */
+  browser?: Pick<
+    BrowserServiceOptions,
+    "executablePath" | "headless" | "mcpCli"
+  >;
   convexSiteUrl: string;
   credKey: string;
   dataDir: string;
@@ -159,8 +169,16 @@ export const startRuntime = async (
         log,
       })
     : undefined;
+  // Agents' web browser (`/browser/*`, docs/browser.md).
+  const browser = new BrowserService({
+    dataDir,
+    serviceSecret: options.serviceSecret,
+    log,
+    ...options.browser,
+  });
   const env = {
     ...namespaces,
+    BROWSER: browser,
     ...(hostLogins
       ? {
           HOST_LOGINS: "1",
@@ -208,6 +226,10 @@ export const startRuntime = async (
       if (extra) {
         return extra;
       }
+      const browserRoute = await browser.handle(request);
+      if (browserRoute) {
+        return browserRoute;
+      }
       const file = await handleFileRoute(request, {
         allowlist: files,
         serviceSecret: options.serviceSecret,
@@ -247,6 +269,7 @@ export const startRuntime = async (
     woken += namespace.wakeScheduled();
   }
   const url = `http://${hostname}:${server.port}`;
+  browser.setRuntimeUrl(url);
   log(`listening on ${url} (${woken} objects resumed)`);
   appendFileSync(
     join(dataDir, "logs", "runtime.log"),
@@ -257,6 +280,7 @@ export const startRuntime = async (
     url,
     stop: async () => {
       server.stop(true);
+      await browser.stop();
       for (const namespace of Object.values(namespaces)) {
         namespace.shutdown();
       }

@@ -232,3 +232,39 @@ fireScheduledStart({ threadId, at })      // internal; the move runs in startOnS
   5. An invalid cron is rejected.
   6. Schedule a thread start 2 minutes ahead: it moves to todo on time. Also check that cancel, reschedule, start now and a manual move clear the schedule.
   7. Removing the owner pauses the routine.
+
+## 8. Event routines
+
+A routine can start on an event instead of its schedule (`routines.trigger`;
+unset = the schedule, which event routines keep but don't use).
+
+- **Triggers** (`routineModel.ts`, plain words in `routineTriggers.ts`):
+  `folder` (desktop app: a path, file types or a custom pattern,
+  added / changed / removed, subfolders, settle seconds, catch-up after a
+  restart, optional destination, max runs a minute), `form_entry`
+  (`artifact.row_added`, `routineEvents.emitArtifactRowAdded`),
+  `task_finished` (done / failed / either), `inbox_message` (the owner's own
+  Inbox), `manual` (Run now only).
+- **Firing**: `routines.fireEvent` starts one run per event with the event
+  added to the brief. It dedupes on the event key, rate-limits (per minute
+  for folders, per hour for everything, extra events are recorded as
+  `rate_limited` skips) and counts `eventsHandled`. Events from routine
+  threads never fire routines (no loops between routines).
+- **Folder watching** (`apps/desktop/host`): `routine-watch.ts` polls
+  `routines.watchList`, runs a `folder-watch.ts` watcher per routine (a
+  scan-diff with `fs.watch` to speed it up, so it works the same on every OS
+  and on network disks, with no extra dependency), queues events per routine
+  (`event-queue.ts`) and reports its state (`routines.reportWatch`).
+  Temp and partial files are ignored (`folder-rules.ts`). Files an agent
+  moved (`agent-writes.ts`) and files already handled (same inode, size and
+  mtime) never trigger again. State is saved in
+  `<dataDir>/routines/watch-<id>.json` for catch-up.
+- **File work**: in a folder run the lead gets `move_file`
+  (`routineFiles.ts`), served by the host's `POST /local/routine-files/move`.
+  It works only inside the watched folder and the destination (real paths,
+  so symlinks can't escape), never overwrites a file and never deletes one.
+  Each move is recorded in `routineFileActions`, posted on the thread and
+  shown in the routine's Activity with Undo.
+- **Agents** can suggest routines (`create_routine` / `update_routine`,
+  `routineAgentTools.ts`). A new one is saved paused (`awaiting_approval`)
+  with an Inbox item, and turning it on is the approval.

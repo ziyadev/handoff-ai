@@ -98,6 +98,8 @@ export interface RunRepo {
 }
 
 export interface RunStartInput extends Owner {
+  /** The role may use the web browser (desktop runtime, docs/browser.md). */
+  browser?: boolean;
   /** Repo secrets for the agent's commands (never the git token). */
   env: Record<string, string>;
   /** GitHub installation token (write scope); "" = public clone, no push. */
@@ -126,6 +128,8 @@ export interface RunStartInput extends Owner {
 }
 
 export interface RunMessageInput extends Owner {
+  /** Replaces the stored browser flag (`RunStartInput.browser`); absent keeps it. */
+  browser?: boolean;
   /** Extra refs to fetch before the turn (e.g. another session's branch). */
   fetchRefs?: string[];
   /** Optional fresh installation token (they expire after an hour). */
@@ -554,10 +558,14 @@ const parseContainerSize = (value: unknown): Parsed<ContainerSize> => {
 /** The optional extras of a start: the role's skills and the session's thread. */
 const parseStartExtras = (
   record: Record<string, unknown>
-): Parsed<Pick<RunStartInput, "skills" | "threadId">> => {
+): Parsed<Pick<RunStartInput, "browser" | "skills" | "threadId">> => {
   const skills = parseRunSkills(record.skills);
   if (!skills.ok) {
     return skills;
+  }
+  const browser = parseOptionalFlag(record.browser, "browser");
+  if (!browser.ok) {
+    return browser;
   }
   const { threadId } = record;
   const validThread =
@@ -572,6 +580,7 @@ const parseStartExtras = (
     ok: true,
     value: {
       ...(skills.value.length > 0 ? { skills: skills.value } : {}),
+      ...(browser.value ? { browser: true } : {}),
       // An id, never a path: files the agent presents are kept under it.
       ...(typeof threadId === "string" ? { threadId } : {}),
     },
@@ -670,6 +679,32 @@ export const parseRunnerRef = (
   return { ok: true, value: { ...ref.value, runnerName } };
 };
 
+/** A message's `readOnly` / `browser` (absent = keep the stored one). */
+const parseMessageFlags = (
+  readOnly: unknown,
+  browser: unknown
+): Parsed<Pick<RunMessageInput, "browser" | "readOnly">> => {
+  const readOnlyFlag = parseOptionalFlag(readOnly, "readOnly");
+  if (!readOnlyFlag.ok) {
+    return readOnlyFlag;
+  }
+  const browserFlag = parseOptionalFlag(browser, "browser");
+  if (!browserFlag.ok) {
+    return browserFlag;
+  }
+  return {
+    ok: true,
+    value: {
+      ...(readOnlyFlag.value === undefined
+        ? {}
+        : { readOnly: readOnlyFlag.value }),
+      ...(browserFlag.value === undefined
+        ? {}
+        : { browser: browserFlag.value }),
+    },
+  };
+};
+
 /** Validates a `POST /run/message` body. */
 export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
   const ref = parseRunnerRef(body);
@@ -685,15 +720,16 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
     messageId,
     fetchRefs,
     readOnly,
+    browser,
   } = body as Record<string, unknown>;
   const seed = parseHistorySeed(historySeed);
   const mode = parsePermissionMode(permissionMode);
   if (!mode.ok) {
     return mode;
   }
-  const readOnlyFlag = parseOptionalFlag(readOnly, "readOnly");
-  if (!readOnlyFlag.ok) {
-    return readOnlyFlag;
+  const flags = parseMessageFlags(readOnly, browser);
+  if (!flags.ok) {
+    return flags;
   }
   if (!isPromptText(text)) {
     return fail(`text must be 1-${MAX_PROMPT_LENGTH} characters.`);
@@ -727,9 +763,7 @@ export const parseRunMessage = (body: unknown): Parsed<RunMessageInput> => {
       ...(servers ? { mcpServers: servers.value } : {}),
       ...(seed ? { historySeed: seed } : {}),
       ...(mode.value ? { permissionMode: mode.value } : {}),
-      ...(readOnlyFlag.value === undefined
-        ? {}
-        : { readOnly: readOnlyFlag.value }),
+      ...flags.value,
       ...(typeof messageId === "string" ? { messageId } : {}),
       ...(refs.value ? { fetchRefs: refs.value } : {}),
     },

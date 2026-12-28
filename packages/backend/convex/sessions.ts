@@ -4,6 +4,12 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { deleteSessionTokens } from "./apiTokens";
+import {
+  browserEventText,
+  browserToolOf,
+  MAX_ANNOUNCED_SITES,
+  openedSite,
+} from "./browserModel";
 import { WORKER_TOOL_NAMES } from "./handoffTools/worker";
 import {
   findWorkspaceConnection,
@@ -1126,6 +1132,10 @@ const activityLine = (items: readonly RunItem[]): string | undefined => {
   if (last.type === "tool-call" && isHandoffToolCall(last.tool)) {
     return;
   }
+  if (last.type === "tool-call" && browserToolOf(last.tool)) {
+    const site = openedSite(last.tool, last.command);
+    return site ? `Browsing ${site}` : "Using the browser";
+  }
   switch (last.type) {
     case "tool-call":
       return clipLine(`${last.tool}: ${last.command}`, ACTIVITY_MAX);
@@ -1770,6 +1780,43 @@ const findRunSession = async (
   return isRunAs ? session : null;
 };
 
+/**
+ * One thread line per site a session opens in the web browser ("Marketing
+ * used the browser · opened instagram.com"), not one per page.
+ */
+const announceBrowserSites = async (
+  ctx: MutationCtx,
+  session: Doc<"sessions">,
+  thread: Doc<"threads">,
+  items: readonly RunItem[]
+): Promise<void> => {
+  const known = session.browserSites ?? [];
+  const fresh: string[] = [];
+  for (const item of items) {
+    if (item.type !== "tool-call") {
+      continue;
+    }
+    const site = openedSite(item.tool, item.command);
+    if (site && !known.includes(site) && !fresh.includes(site)) {
+      fresh.push(site);
+    }
+  }
+  if (fresh.length === 0) {
+    return;
+  }
+  await ctx.db.patch("sessions", session._id, {
+    browserSites: [...known, ...fresh].slice(-MAX_ANNOUNCED_SITES),
+  });
+  for (const site of fresh) {
+    // biome-ignore lint/performance/noAwaitInLoops: thread lines in order
+    await postEvent(ctx, thread, {
+      actorId: session.agentKey,
+      kind: "status",
+      text: browserEventText(site),
+    });
+  }
+};
+
 interface RunContext {
   agent: Doc<"threadAgents"> | null;
   cli: { cliSessionId?: string };
@@ -2279,6 +2326,7 @@ export const applyRunEventTo = async (
     thread,
   };
   await markTranscriptSaved(ctx, session, event);
+  await announceBrowserSites(ctx, session, thread, items);
   switch (event.event) {
     case "started":
     case "items":
