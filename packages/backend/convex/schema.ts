@@ -911,7 +911,8 @@ export default defineSchema({
       "archivedAt",
       "position",
     ])
-    .index("by_organizationId_and_isLead", ["organizationId", "isLead"]),
+    .index("by_organizationId_and_isLead", ["organizationId", "isLead"])
+    .index("by_parentOrchestratorId", ["parentOrchestratorId"]),
   agentRoles: defineTable(agentRoleFields)
     .index("by_organizationId_and_slug", ["organizationId", "slug"])
     .index("by_organizationId_and_archivedAt", ["organizationId", "archivedAt"])

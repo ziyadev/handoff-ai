@@ -41,6 +41,7 @@ import {
 import { wrongShellReason } from "./computerCommandModel";
 import { queueMessageParts } from "./messageParts";
 import { wakeOrchestrator } from "./orchestratorWake";
+import { businessManager } from "./orgChartModel";
 import { presentedFileUrl, signFilePath } from "./presentedFiles";
 import { emitArtifactRowAdded } from "./routineEvents";
 import { threadReader } from "./threadAccess";
@@ -519,6 +520,15 @@ const resolveAction = async (
       return refuse(`No routine "${action.routineId}" in this workspace.`);
     }
     return { kind: "run_routine", routineId: routine._id, name: routine.name };
+  }
+  if (action.kind === "create_manager") {
+    const manager = await businessManager(ctx, thread.organizationId);
+    if (manager) {
+      return refuse(
+        `This workspace already has ${manager.name} (@${manager.slug}). Don't offer another: hand the work to it.`
+      );
+    }
+    return action;
   }
   if (action.kind === "run_on_computer") {
     const wrong = wrongShellReason(action.shell, env.HANDOFF_OS);

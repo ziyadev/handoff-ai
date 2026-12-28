@@ -35,6 +35,7 @@ const ADMIN_MODULES = [
   "askFirstLists",
   "agentRoles",
   "orchestrators",
+  "orgChart",
   "orchestratorMemory",
   "repositories",
   "repoPrep",

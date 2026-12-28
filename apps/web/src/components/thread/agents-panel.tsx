@@ -19,6 +19,7 @@ import { SessionPowerButton } from "#/components/sessions/session-power.tsx";
 import { WorkspaceInviteDialog } from "#/components/settings/workspace/workspace-invite-dialog.tsx";
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
 import { usePeekTarget } from "#/components/team/peek/use-peek-target.ts";
+import { DelegationTrails } from "#/components/thread/delegation-trail.tsx";
 import {
   LiveStatus,
   liveOf,
@@ -101,9 +102,10 @@ export interface AgentGroup {
 export const groupAgents = (
   agents: AgentParticipant[]
 ): { groups: AgentGroup[]; lead: AgentParticipant | undefined } => {
-  const lead = agents.find(
-    (agent) => agent.kind === "orchestrator" && agent.isLead
-  );
+  const lead =
+    agents.find(
+      (agent) => agent.kind === "orchestrator" && agent.leadsThread
+    ) ?? agents.find((agent) => agent.kind === "orchestrator" && agent.isLead);
   const leadId = lead?.id;
   const specialists = agents
     .filter((agent) => agent.kind === "orchestrator" && agent !== lead)
@@ -1047,6 +1049,7 @@ export const AgentsPanel = ({
       <PanelHeader cost={cost} onCollapse={onCollapse} variant={variant} />
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         <Section count={agents.length} id={`${variant}-agents`} title="Agents">
+          <DelegationTrails agents={agents} onOpen={onOpenAgent} />
           {groups.length === 0 ? (
             <p className="text-fg-3 px-4 py-2 text-sm">
               No agents yet. @mention Handoff to start.

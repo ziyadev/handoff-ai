@@ -784,6 +784,7 @@ export const CHAT_DROPPED_TOOLS: ReadonlySet<string> = new Set([
   "suggest_owner",
   "hand_off",
   "recall_specialist",
+  "add_department",
   "update_role",
   "note_decision",
   "open_pull_request",
@@ -1184,6 +1185,10 @@ const runTurn = async (
     selfKey: setup.context.lead.key,
     speakerKey: chatSpeaker(chat, setup.context.lead.key),
     handoff: handoffAccessOf(setup, parked),
+    // Teams under teams (orgChartModel.ts): a department lead hands off to
+    // its own teams; a business manager also adds departments.
+    hasTeams: setup.context.specialists.length > 0,
+    ...(setup.managerSlug ? { managerSlug: setup.managerSlug } : {}),
     describeState: async () => {
       const fresh = await loadSetup(ctx, threadId, setup.specialistKey);
       return fresh ? buildTurnState(fresh.context) : "The thread is gone.";

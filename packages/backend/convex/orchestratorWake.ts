@@ -462,11 +462,13 @@ const settleSpecialist = async (
   if (agent?.status !== "working" || !settled) {
     return;
   }
+  // Its own workers and the teams it handed work to (a department lead
+  // waits on its sub-teams the same way).
   const own = agents.filter(
     (row) =>
-      row.kind === "worker" &&
       row.delegatedByKey === key &&
-      row.status === "working"
+      (row.status === "working" ||
+        (row.kind === "orchestrator" && row.status === "needs-you"))
   );
   const activity = waitingOn(own);
   await setAgentStatus(
