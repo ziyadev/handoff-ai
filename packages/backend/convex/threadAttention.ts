@@ -11,6 +11,7 @@ import {
   resolveRequestRows,
   resolveRequestsBy,
 } from "./inboxNotify";
+import { classifyInfraIssue, INFRA_QUESTION_REFUSED } from "./infraIssues";
 import { reportTaskToChat } from "./orchestratorChat";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
@@ -213,6 +214,11 @@ export const requestHuman = internalMutation({
         ok: false as const,
         error: `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`,
       };
+    }
+    // Setup problems are Handoff's job, never the person's (infraIssues.ts).
+    const infra = classifyInfraIssue(text);
+    if (infra && infra.kind !== "sign-in") {
+      return { ok: false as const, error: INFRA_QUESTION_REFUSED };
     }
     const author = authorKey ?? (await leadKey(ctx, thread));
     const agents = await threadAgents(ctx, thread._id);

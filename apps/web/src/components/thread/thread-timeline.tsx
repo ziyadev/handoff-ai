@@ -35,6 +35,7 @@ import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";
 import { WorkspaceFileLink } from "#/components/sessions/session-transcript.tsx";
 import { ApprovalCard } from "#/components/thread/approval-card.tsx";
 import { useChatStyle } from "#/components/thread/chat-style.tsx";
+import { Disclosure } from "#/components/thread/disclosure.tsx";
 import type { BlockedRun } from "#/components/thread/harness-blocked-card.tsx";
 import { HarnessBlockedCard } from "#/components/thread/harness-blocked-card.tsx";
 import { ThreadAttachmentsProvider } from "#/components/thread/message-attachments.tsx";
@@ -342,25 +343,31 @@ const Update = ({
       <AttachmentStrip files={item.attachments} />
     </FilesScope>
     {item.facts.length > 0 && (
-      <dl className="mt-2 grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
-        {item.facts.map((fact) => (
-          <div className="contents" key={fact.label}>
-            <dt className="text-fg-3">{fact.label}</dt>
-            <dd
-              className={
-                fact.mono
-                  ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
-                  : "[overflow-wrap:anywhere]"
-              }
-            >
-              <FactValue
-                fact={fact}
-                sessionId={sessionIdOf(byId.get(item.authorId))}
-              />
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <Disclosure
+        className="mt-1"
+        closeLabel="Hide details"
+        openLabel="Details · How it was checked"
+      >
+        <dl className="grid grid-cols-[minmax(0,112px)_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm">
+          {item.facts.map((fact) => (
+            <div className="contents" key={fact.label}>
+              <dt className="text-fg-3">{fact.label}</dt>
+              <dd
+                className={
+                  fact.mono
+                    ? "font-mono text-xs leading-[1.6] [overflow-wrap:anywhere]"
+                    : "[overflow-wrap:anywhere]"
+                }
+              >
+                <FactValue
+                  fact={fact}
+                  sessionId={sessionIdOf(byId.get(item.authorId))}
+                />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </Disclosure>
     )}
     <div className="mt-1">
       <OpenSessionButton
