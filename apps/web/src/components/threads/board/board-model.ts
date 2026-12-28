@@ -59,6 +59,20 @@ export const BOARD_COLUMNS: readonly BoardColumnDef[] = [
   },
 ];
 
+/**
+ * The column to scroll the board to on open: the first that has tasks, when
+ * the columns before it are all empty (a newcomer whose tasks are all done
+ * would otherwise see four empty columns and Done off to the right).
+ * Undefined when the first column has tasks or nothing does.
+ */
+export const boardFocusStatus = (
+  taskStatuses: readonly ThreadStatus[]
+): ThreadStatus | undefined => {
+  const present = new Set(taskStatuses);
+  const first = BOARD_COLUMNS.find((def) => present.has(def.status));
+  return first && first !== BOARD_COLUMNS[0] ? first.status : undefined;
+};
+
 /** Only on the board when the "Cancelled" filter is on. */
 export const CANCELLED_COLUMN: BoardColumnDef = {
   status: "cancelled",

@@ -18,6 +18,7 @@ import { useCallback, useMemo, useState } from "react";
 import { EmptyState } from "#/components/empty-state.tsx";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import type { BoardFilters } from "#/components/threads/board/board-model.ts";
+import { boardFocusStatus } from "#/components/threads/board/board-model.ts";
 import { BoardView } from "#/components/threads/board/board-view.tsx";
 import type { ThreadsViewMode } from "#/components/threads/board/view-preference.ts";
 import type { FilterTabOption } from "#/components/threads/filter-tabs.tsx";
@@ -113,6 +114,15 @@ const boardTabStatuses = (tab: Tab): ThreadStatus[] | undefined => {
   }
   return tabStatuses[tab].map((status) => listStatusGlyph[status]);
 };
+
+/**
+ * All of a newcomer's tasks done: open the board on Done, not on four empty
+ * columns (only on "All"; a tab already narrows the columns).
+ */
+const boardFocusOf = (tab: Tab, threads: ThreadListItem[]) =>
+  tab === "all"
+    ? boardFocusStatus(threads.map((thread) => listStatusGlyph[thread.status]))
+    : undefined;
 
 const tabHasStatus = (status: ThreadListStatus, tab: Tab) =>
   tab === "all" || tabStatuses[tab].includes(status);
@@ -483,6 +493,7 @@ export const ThreadsView = ({
     count: filtered.filter((thread) => inTab(thread, value)).length,
   }));
   const visible = filtered.filter((thread) => inTab(thread, tab));
+  const boardFocus = boardFocusOf(tab, filtered);
 
   // The board filters on the server where it can (repository id, source
   // kind) and on the client for the rest (search, "No repository").
@@ -516,6 +527,7 @@ export const ThreadsView = ({
     body = (
       <BoardView
         filters={boardFilters}
+        focusStatus={boardFocus}
         onAdd={onAdd}
         showCancelled={showCancelled}
         statuses={boardTabStatuses(tab)}

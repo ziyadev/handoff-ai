@@ -77,7 +77,7 @@ const SPEAKER = /^[^:\n]{1,60}?(?: started a chat| \(@[\w.-]+\)):\s*/u;
 const PERSON_TIMELINE_LINE = /^\[[^\]\n]+\] @(?!handoff\b)[\w.-]+: /gmu;
 
 /** A message's text: a string, or its text parts joined (cached prompts). */
-const textOf = (message: ChatMessage): string => {
+export const textOf = (message: ChatMessage): string => {
   if (!Array.isArray(message.content)) {
     return messageText(message);
   }
@@ -87,7 +87,7 @@ const textOf = (message: ChatMessage): string => {
 };
 
 /** The latest user message: the turn's state with its new events. */
-const lastUserText = (messages: ChatMessage[]): string =>
+export const lastUserText = (messages: ChatMessage[]): string =>
   textOf(
     messages.findLast((message) => message.role === "user") ?? { role: "user" }
   );
@@ -95,7 +95,7 @@ const lastUserText = (messages: ChatMessage[]): string =>
 const PERSON_EVENT_KINDS = new Set(["human-message", "thread-created"]);
 
 /** What people said in this turn's new events (formatEvents), in order. */
-const peopleSaid = (messages: ChatMessage[]): string[] => {
+export const peopleSaid = (messages: ChatMessage[]): string[] => {
   const text = lastUserText(messages);
   const at = text.lastIndexOf(EVENTS_HEADING);
   if (at === -1) {
@@ -111,7 +111,7 @@ const peopleSaid = (messages: ChatMessage[]): string[] => {
 };
 
 /** How many messages people wrote in this thread (its timeline). */
-const peopleMessageCount = (messages: ChatMessage[]): number =>
+export const peopleMessageCount = (messages: ChatMessage[]): number =>
   lastUserText(messages).match(PERSON_TIMELINE_LINE)?.length ?? 0;
 
 /** The latest thing a person said this turn ("" when nobody did). */

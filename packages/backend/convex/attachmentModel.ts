@@ -159,6 +159,54 @@ export const attachmentKind = (
   return null;
 };
 
+/**
+ * What to do with a file that can't be attached: agents work on files in a
+ * folder on this computer, and Handoff finds a folder named in the message
+ * (a started chat's folder can't be picked from the composer any more).
+ */
+export const FOLDER_HINT =
+  "Put it in a folder and say which folder in your message (for example “my Videos folder”): agents can work on files there.";
+
+const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "avi", "mkv", "webm", "m4v"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac"]);
+const OFFICE_EXTENSIONS = new Set([
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ppt",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+  "pages",
+  "numbers",
+  "key",
+]);
+
+/** Why a file of this type can't be attached, and what to do instead. */
+const refusedTypeText = (
+  name: string,
+  contentType: string | undefined
+): string => {
+  const type = baseType(contentType);
+  const extension = extensionOf(name);
+  if (type.startsWith("video/") || VIDEO_EXTENSIONS.has(extension)) {
+    return `${name}: videos can't be attached. ${FOLDER_HINT}`;
+  }
+  if (type.startsWith("audio/") || AUDIO_EXTENSIONS.has(extension)) {
+    return `${name}: audio files can't be attached. ${FOLDER_HINT}`;
+  }
+  if (OFFICE_EXTENSIONS.has(extension)) {
+    return `${name}: Word, Excel and PowerPoint files can't be attached yet. Save it as a PDF (a spreadsheet as CSV) first, or put it in a folder and say which folder in your message.`;
+  }
+  return `${name}: only images, PDFs and text files can be attached. ${FOLDER_HINT}`;
+};
+
+/** Said when more files are added than fit in one message. */
+export const tooManyFilesText = (attached: number, offered: number): string =>
+  `One message holds ${MAX_MESSAGE_ATTACHMENTS} files, so ${attached} of your ${offered} were attached. For all of them, put them in one folder and say which folder in your message.`;
+
 /** Why a file can't be attached, or null when it can. */
 export const attachmentProblem = (
   name: string,
@@ -169,13 +217,13 @@ export const attachmentProblem = (
     return `${name} is empty.`;
   }
   if (size > ATTACHMENT_MAX_BYTES) {
-    return `${name} is larger than 20 MB. Put it in a folder and name the folder in your message instead: agents can work with files in your folders.`;
+    return `${name} is larger than 20 MB. ${FOLDER_HINT}`;
   }
   if (ACTIVE_TYPES.has(baseType(contentType))) {
     return `${name}: upload it as plain text.`;
   }
   if (!attachmentKind(name, contentType)) {
-    return `${name}: attach images, PDFs, or text and code files. Save it as a PDF first, or put it in a folder and name the folder.`;
+    return refusedTypeText(name, contentType);
   }
   return null;
 };

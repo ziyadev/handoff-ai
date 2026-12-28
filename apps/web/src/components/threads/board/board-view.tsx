@@ -67,6 +67,8 @@ interface PendingMove {
 
 interface BoardViewProps {
   filters: BoardFilters;
+  /** Scrolled into view once on open (board-model boardFocusStatus). */
+  focusStatus?: ThreadStatus;
   /** "+" on Backlog / Todo. */
   onAdd?: (status: ThreadStatus) => void;
   showCancelled: boolean;
@@ -125,6 +127,7 @@ const useFillHeight = () => {
 
 export const BoardView = ({
   filters,
+  focusStatus,
   onAdd,
   showCancelled,
   statuses,
@@ -204,6 +207,22 @@ export const BoardView = ({
     ? allColumns.filter((def) => statuses.includes(def.status))
     : allColumns;
   const actions = canEdit ? { onMove: move, onPriority: changePriority } : {};
+
+  // Once per visit: bring the first column with tasks into view.
+  const focused = useRef(false);
+  const boardRef = fill.ref;
+  useEffect(() => {
+    if (!focusStatus || focused.current) {
+      return;
+    }
+    const column = boardRef.current?.querySelector(
+      `[data-board-status="${focusStatus}"]`
+    );
+    if (column) {
+      focused.current = true;
+      column.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [focusStatus, boardRef]);
 
   return (
     <DndContext

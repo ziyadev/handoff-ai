@@ -3,6 +3,7 @@ import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import {
   attachmentProblem,
   MAX_MESSAGE_ATTACHMENTS,
+  tooManyFilesText,
   uploadContentType,
 } from "@handoff/backend/convex/attachmentModel";
 import { useMutation } from "convex/react";
@@ -131,14 +132,19 @@ export const useAttachments = () => {
       const seen = new Set(latest.current.map((item) => fileKey(item.file)));
       let room = MAX_MESSAGE_ATTACHMENTS - latest.current.length;
       const added: ComposerAttachment[] = [];
-      for (const file of files) {
+      const offered = [...files];
+      for (const file of offered) {
         const key = fileKey(file);
         if (seen.has(key)) {
           continue;
         }
         if (room <= 0) {
+          // Say how many made it and how to give agents all of them.
           toast.error(
-            `Attach at most ${MAX_MESSAGE_ATTACHMENTS} files per message.`
+            tooManyFilesText(
+              latest.current.length + added.length,
+              latest.current.length + offered.length
+            )
           );
           break;
         }

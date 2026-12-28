@@ -177,6 +177,7 @@ export const BoardColumn = ({
         "group relative flex w-[284px] shrink-0 flex-col transition-colors",
         isOver && DROP_OVER
       )}
+      data-board-status={def.status}
       ref={setNodeRef}
     >
       <header className="flex items-center gap-[7px] pt-2.5 pr-2 pb-1.5 pl-3 text-sm font-semibold">

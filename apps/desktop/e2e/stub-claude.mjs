@@ -25,6 +25,9 @@
 // calls, huge tool outputs and multi-MB lines, stderr noise, and a CPU-bound
 // child process (a stand-in for Blender). With `STRESS-CRASH` it dies
 // mid-stream instead, leaving that child behind (the runtime must reap it).
+// `NEWCOMER-RESULT:<name>` (newcomers.ts) writes <name> with the text of
+// `result-<name>` next to this script (the e2e writes it), links it by absolute path in the reply (so
+// Handoff presents it) and reports the result's first line as the summary.
 
 import { spawn } from "node:child_process";
 import {
@@ -464,6 +467,51 @@ const callMcp = async (server, id, method, params) => {
   return text;
 };
 
+const HEADING_MARK = /^#+\s*/u;
+const NEWCOMER_RESULT = /NEWCOMER-RESULT:(?<name>[\w.-]+)/u;
+
+/** A newcomer's deliverable: the file, its link, and the report. */
+const reportNewcomer = async (name) => {
+  const source = join(dirname(LOG), `result-${name}`);
+  const body = existsSync(source)
+    ? readFileSync(source, "utf8").trim()
+    : "Done.";
+  const path = join(process.cwd(), name);
+  writeFileSync(path, `${body}\n`);
+  const summary = body.split("\n").find((line) => line.trim()) ?? "Done.";
+  const text = `${summary.replace(HEADING_MARK, "")} Saved as [${name}](${path}).`;
+  emit({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    },
+  });
+  const server = mcpServer();
+  if (server) {
+    await callMcp(server, 1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "e2e-stub", version: "1" },
+    });
+    await callMcp(server, 2, "tools/call", {
+      name: "report_result",
+      arguments: { status: "done", summary: text, facts: [] },
+    });
+  }
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: text,
+    num_turns: 1,
+    duration_ms: 10,
+    total_cost_usd: 0,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+};
+
 /**
  * A research task: findings in report_result. With PRESENT-FILES it also
  * makes the PNG, MP4 and Markdown file in its scratch folder and links them.
@@ -673,6 +721,12 @@ const main = async () => {
   note(`prompt: ${JSON.stringify(prompt)}`);
   emit({ type: "system", subtype: "init", cwd: process.cwd(), tools: [] });
   await keepTodos(prompt);
+  const newcomer = NEWCOMER_RESULT.exec(prompt)?.groups?.name;
+  if (newcomer) {
+    await runTools(0, Number(STRESS_SLOW.exec(prompt)?.groups?.ms ?? 0));
+    await reportNewcomer(newcomer);
+    return;
+  }
   const research = prompt.includes(RESEARCH_PROMPT);
   note(`research: ${research}`);
   if (research) {
