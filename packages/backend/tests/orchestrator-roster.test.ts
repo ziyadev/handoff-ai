@@ -620,7 +620,7 @@ describe("Home chat grounding", () => {
     const chatId = await openChat();
     const empty = turnStateMessage((await setupOf(chatId)).context);
     expect(empty).toContain(
-      "Tasks started from this chat (newest first; the only tasks you started here):\n- none yet"
+      "Tasks started from this chat (newest first; the only tasks you started here). Where things stand, as the person sees it on each task's card:\n- none yet"
     );
     const first = await run<{ threadId: string }>(threads.create, {
       title: "Build a video team",
@@ -643,8 +643,10 @@ describe("Home chat grounding", () => {
       `- HND-${numberOf(second.threadId)} "Research thumbnails": `
     );
     expect(lines[1]).toBe(
-      `- HND-${numberOf(first.threadId)} "Build a video team": Done (closed)`
+      `- HND-${numberOf(first.threadId)} "Build a video team": Done (closed). Done: Finished. Nothing for you to do.`
     );
+    // The open one says, from its card, what happens next.
+    expect(lines[0]).toContain("Working: ");
     // A task thread has no such block.
     const task = turnStateMessage((await setupOf(first.threadId)).context);
     expect(task).not.toContain("Tasks started from this chat");

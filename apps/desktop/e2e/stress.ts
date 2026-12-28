@@ -457,7 +457,7 @@ const runFanout = async (page: Page) => {
   await shot(page, "20-fanout-started");
   const doneLines = Array.from(
     { length: FANOUT_TASKS },
-    (_, index) => `"Stress task ${index + 1}" is done`
+    (_, index) => `Stress task ${index + 1} is finished`
   );
   const deadline = Date.now() + TASK_TIMEOUT_MS;
   let reported = 0;
@@ -634,7 +634,7 @@ const stubLog = () => {
 };
 
 const RESTART_OUTCOME =
-  /"Slow stress task" (?<outcome>is done|failed|is stuck|needs your input)/u;
+  /Slow stress task(?<outcome> is finished|: \S+ is ready to open| is ready for you| is stuck|: stopped before it finished| has a question for you)/u;
 
 const runRestart = async (page: Page, browser: Browser): Promise<Page> => {
   await page.goto(`${WEB}/dashboard`);
@@ -702,7 +702,7 @@ const runRestart = async (page: Page, browser: Browser): Promise<Page> => {
   summary.restartOutcomeMs = Date.now() - killedAt;
   note(`after the restart the task: ${outcome || "never ended"}`);
   check(
-    outcome === "is done" || outcome === "failed",
+    outcome.includes("finished") || outcome.includes("ready"),
     `restart: the busy task ended (done, or failed with a reason): ${outcome || "never ended"}`
   );
   await shot(next, "42-restart-task-outcome");

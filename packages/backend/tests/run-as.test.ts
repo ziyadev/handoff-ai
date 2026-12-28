@@ -114,6 +114,7 @@ mock.module("../convex/workerMcp", () => ({
 
 const threads = await import("../convex/threads");
 const threadOps = await import("../convex/threadOps");
+const threadAttention = await import("../convex/threadAttention");
 const threadRuns = await import("../convex/threadRuns");
 const sessions = await import("../convex/sessions");
 const sessionQueue = await import("../convex/sessionQueue");
@@ -951,6 +952,18 @@ describe("runs stopped by the harness connection", () => {
     ).toEqual([{ organizationId: ORG, harnessId: "antigravity" }]);
     const items = connectionItems().length;
     expect(items).toBeGreaterThan(0);
+    // The lead can't add a second "please sign in" ask on top of it.
+    const asked = await run<{ ok: boolean; error?: string }>(
+      threadAttention.requestHuman,
+      {
+        threadId,
+        question: "Google sign-in expired. Please reconnect Google.",
+      }
+    );
+    expect(asked).toMatchObject({ ok: false });
+    expect(asked.error).toContain(
+      "already shows the person a Reconnect button"
+    );
 
     // A second blocked run on the same thread updates that item in place.
     await say(threadId, SAM, "Try again please.");
