@@ -263,6 +263,7 @@ const start = async (): Promise<void> => {
     credKey: secrets.CRED_KEY,
     dataDir: paths.dataDir,
     serviceSecret: secrets.SERVICE_SECRET,
+    resourcesDir: paths.resourcesDir,
     extraRoutes: githubSetupRoutes(backend.adminKey),
   });
 

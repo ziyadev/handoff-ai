@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useCallback, useEffect } from "react";
 import { AgentsSection } from "#/components/connections/agents-section.tsx";
+import { BrowserSection } from "#/components/connections/browser-section.tsx";
 import { GithubSection } from "#/components/connections/github-section.tsx";
 import { LocalFoldersSection } from "#/components/connections/local-folders-section.tsx";
 import { ToolsSection } from "#/components/connections/tools-section.tsx";
@@ -24,7 +25,7 @@ import { activeWorkspaceQuery, membersQuery } from "#/lib/workspace.ts";
 
 // Connections, in the order people need them (DESIGN.md 10.5): the AI
 // accounts that do the work, the apps agents may use, and (desktop) the
-// folders on this computer.
+// web browser and the folders on this computer.
 const PAGE_TITLE = "Connections";
 const PAGE_DESCRIPTION = IS_DESKTOP
   ? "The AI accounts, apps and folders your agents use on this computer."
@@ -125,6 +126,9 @@ function ConnectionsPage() {
         onClose={close}
         onConnectChange={onConnectChange}
       />
+      {IS_DESKTOP ? (
+        <BrowserSection canManage={overview?.canManage ?? false} />
+      ) : null}
       {IS_DESKTOP ? (
         <LocalFoldersSection
           add={add === true}

@@ -1,7 +1,8 @@
+import type { BrowserTurn } from "./browser-spec.ts";
 import type { LoginSession } from "./login-session.ts";
 import type { RepoPrep } from "./repo-prep.ts";
 import type { TaskRunner } from "./runner.ts";
-import type { HostLogins } from "./types.ts";
+import type { HostLogins, RunHarnessId } from "./types.ts";
 import type { UserVault } from "./vault.ts";
 
 /**
@@ -9,7 +10,19 @@ import type { UserVault } from "./vault.ts";
  * (`Cloudflare.InferEnv<typeof Worker>` recurses forever once Durable Objects
  * call each other through their stubs.)
  */
+/** The local runtime's browser (local/browser.ts BrowserService). */
+export interface BrowserBinding {
+  /** The bearer token in `turn`'s server (redacted from transcripts). */
+  readonly secret: string;
+  turn: (harnessId: RunHarnessId, plan: boolean) => BrowserTurn;
+}
+
 export interface Env {
+  /**
+   * Local runtime only: the Handoff browser runs of a role that may use it
+   * get (docs/browser.md). The Cloudflare Worker has none.
+   */
+  BROWSER?: BrowserBinding;
   /** Legacy Claude home archives; only ever deleted (`legacy-home.ts`). */
   CLAUDE_HOMES: R2Bucket;
   CONVEX_SITE_URL: string;
