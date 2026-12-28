@@ -43,6 +43,8 @@ import { errorMessage, log, openLog, status } from "./log.ts";
 import { isPortFree } from "./net.ts";
 import { watchNotifications } from "./notifications.ts";
 import { onboardingNeeded } from "./onboarding.ts";
+import { routineFileRoutes } from "./routine-files.ts";
+import { watchRoutines } from "./routine-watch.ts";
 import type { LocalRuntime } from "./runtime.ts";
 import { startLocalRuntime } from "./runtime.ts";
 import { loadSecrets } from "./secrets.ts";
@@ -60,6 +62,7 @@ let backend: ConvexBackend | undefined;
 let runtime: LocalRuntime | undefined;
 let shuttingDown = false;
 let stopNotifications: (() => void) | undefined;
+let stopRoutines: (() => void) | undefined;
 
 /** In-process servers (runtime, web) log through console: keep it in host.log. */
 const routeConsoleToLog = (): void => {
@@ -84,6 +87,7 @@ const shutdown = (code: number, reason: string): Promise<never> => {
   shutdownDone ??= (async () => {
     shuttingDown = true;
     stopNotifications?.();
+    stopRoutines?.();
     log("host", `shutting down (${reason})`);
     // Side by side: the backend is the one process that would outlive us.
     const results = await Promise.allSettled([
@@ -177,6 +181,23 @@ const ensureSigningKey = async (): Promise<void> => {
   }
 };
 
+type Route = (request: Request) => Promise<Response | undefined>;
+
+/** The first route that answers. */
+const hostRoutes =
+  (...routes: Route[]): Route =>
+  async (request) => {
+    let found: Response | undefined;
+    for (const route of routes) {
+      // biome-ignore lint/performance/noAwaitInLoops: first match wins, in order.
+      found = await route(request);
+      if (found) {
+        break;
+      }
+    }
+    return found;
+  };
+
 const start = async (): Promise<void> => {
   const paths = resolvePaths();
   mkdirSync(paths.dataDir, { recursive: true });
@@ -264,7 +285,11 @@ const start = async (): Promise<void> => {
     dataDir: paths.dataDir,
     serviceSecret: secrets.SERVICE_SECRET,
     resourcesDir: paths.resourcesDir,
-    extraRoutes: githubSetupRoutes(backend.adminKey),
+    extraRoutes: hostRoutes(
+      githubSetupRoutes(backend.adminKey),
+      // Folder routines' file moves (move_file and Undo).
+      routineFileRoutes(secrets.SERVICE_SECRET)
+    ),
   });
 
   status("Starting the app");
@@ -298,6 +323,8 @@ const start = async (): Promise<void> => {
   watchHealth();
   // Desktop notifications agents and the inbox queue (notifications.ts).
   stopNotifications = watchNotifications(backend.adminKey);
+  // Folder routines: watch their folders, start a run per new file.
+  stopRoutines = watchRoutines(backend.adminKey, paths.dataDir);
 };
 
 start().catch((error: unknown) => {
