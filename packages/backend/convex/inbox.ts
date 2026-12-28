@@ -351,6 +351,26 @@ const activityDetailOf = async (
   };
 };
 
+/** An ask's quick replies, or an approval's capability, from its timeline row. */
+const answerOf = async (
+  ctx: QueryCtx,
+  row: Doc<"inboxItems">
+): Promise<{ capability?: string; choices?: string[] }> => {
+  const activity = row.activityId
+    ? await ctx.db.get("threadActivities", row.activityId)
+    : null;
+  if (activity?.type === "message" && activity.ask?.choices) {
+    return { choices: activity.ask.choices };
+  }
+  if (
+    activity?.type === "approval" &&
+    activity.purpose?.kind === "workspace_change"
+  ) {
+    return { capability: activity.purpose.capability };
+  }
+  return {};
+};
+
 const detailOf = async (
   ctx: QueryCtx,
   row: Doc<"inboxItems">,
@@ -364,10 +384,13 @@ const detailOf = async (
     return await connectionDetail(ctx, row);
   }
   if (row.kind === "request") {
+    const open = row.resolvedAt === undefined;
+    const { choices } = open ? await answerOf(ctx, row) : {};
     return {
       kind: "request",
       question: row.title,
-      open: row.resolvedAt === undefined,
+      open,
+      ...(choices ? { choices } : {}),
     };
   }
   return await activityDetailOf(ctx, row, members);
@@ -536,10 +559,31 @@ export const counts = query({
 });
 
 /**
+ * The viewer's open "Needs your input" rows, newest first: the ONE
+ * definition of "needs you" (inboxModel.needsYourInput). `needsInput`
+ * lists them and `nav.counts` counts them (the Inbox badge and Home's
+ * "Needs you" are the same set).
+ */
+export const needsInputRows = async (
+  ctx: QueryCtx,
+  actor: ThreadActor
+): Promise<Doc<"inboxItems">[]> => {
+  const lists = await Promise.all(
+    NEEDS_INPUT_KINDS.map((kind) => unresolvedRows(ctx, actor, kind))
+  );
+  return lists
+    .flat()
+    .filter((row) => row.threadId !== undefined && needsYourInput(row))
+    .sort((a, b) => b.createdAt - a.createdAt);
+};
+
+/**
  * The viewer's open "Needs your input" items, newest first: an agent's ask
  * (request_human, a worker's question) or a pending approval. Nothing else
  * belongs here, so this is the feed OS notifications subscribe to (notify
  * on a new `_id`; it leaves the list once answered or the thread closes).
+ * Each item carries what answering it from Home or the Inbox needs: who
+ * asked, the quick replies, an approval's capability.
  */
 export const needsInput = query({
   args: {},
@@ -549,13 +593,8 @@ export const needsInput = query({
     if (!actor) {
       return [];
     }
-    const lists = await Promise.all(
-      NEEDS_INPUT_KINDS.map((kind) => unresolvedRows(ctx, actor, kind))
-    );
-    const rows = lists
-      .flat()
-      .filter(needsYourInput)
-      .sort((a, b) => b.createdAt - a.createdAt);
+    const rows = await needsInputRows(ctx, actor);
+    const members = await workspaceMembers(ctx, actor.organizationId);
     const items = await Promise.all(
       rows.map(async (row) => {
         const thread = row.threadId
@@ -564,6 +603,10 @@ export const needsInput = query({
         if (!thread || (row.kind !== "request" && row.kind !== "approval")) {
           return null;
         }
+        const [from, answer] = await Promise.all([
+          actorOf(ctx, thread, row.actorKey, members, actor.userId),
+          answerOf(ctx, row),
+        ]);
         return {
           _id: row._id,
           kind: row.kind,
@@ -574,6 +617,8 @@ export const needsInput = query({
           threadKey: threadKey(thread.number),
           threadTitle: thread.title,
           ...(row.activityId ? { activityId: row.activityId } : {}),
+          actor: from,
+          ...answer,
         };
       })
     );

@@ -20,3 +20,25 @@ export const navCountsQuery = convexQuery(counts, {});
 /** The navigation's counts; undefined while loading or signed out. */
 export const useNavCounts = (): NavCounts | undefined =>
   useQuery(navCountsQuery).data;
+
+export interface InboxBadge {
+  /** `needsYou`: loud pill; `count`: quiet number. */
+  kind: "count" | "needsYou";
+  value: number;
+}
+
+/**
+ * The Inbox row's badge: what waits on you (open asks and approvals, the
+ * same set as Home's "Needs you") as a pill; else unread rows, quietly;
+ * else nothing.
+ */
+export const inboxBadgeOf = (
+  nav: Pick<NavCounts, "inboxUnread" | "needsYou">
+): InboxBadge | undefined => {
+  if (nav.needsYou > 0) {
+    return { kind: "needsYou", value: nav.needsYou };
+  }
+  return nav.inboxUnread > 0
+    ? { kind: "count", value: nav.inboxUnread }
+    : undefined;
+};

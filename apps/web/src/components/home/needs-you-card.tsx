@@ -33,7 +33,7 @@ import {
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
-import type { NeedsYouItem, NeedsYouKind } from "#/lib/home-cards.ts";
+import type { NeedsYouItem, NeedsYouKind } from "#/lib/needs-you.ts";
 
 const MAX_ROWS = 5;
 

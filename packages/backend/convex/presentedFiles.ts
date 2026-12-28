@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import {
   env,
@@ -11,9 +11,11 @@ import {
 } from "./_generated/server";
 import { isLocalRepository } from "./githubModel";
 import { resolvePresentedFilesRequest } from "./harnessWorker";
+import type { PresentedFile } from "./presentedFileModel";
 import { FILE_SIG_PREFIX, presentedFileValidator } from "./presentedFileModel";
 import { threadReader } from "./threadAccess";
 import { notePresentedPaths, workspaceRepositories } from "./threadCore";
+import { agentDisplayName, isChatThread, threadKey } from "./threadModel";
 
 // Files agents and orchestrators present in their replies (desktop app,
 // presentedFileModel.ts). An agent turn's files come statted with the run
@@ -214,7 +216,8 @@ export const setMessageAttachments = internalMutation({
       await notePresentedPaths(
         ctx,
         { _id: row.threadId, organizationId: row.organizationId },
-        attachments
+        attachments,
+        activityId
       );
     }
     return null;
@@ -247,5 +250,138 @@ export const resolveMessage = internalAction({
       );
     }
     return null;
+  },
+});
+
+// ---- Results (Tasks > Results) ------------------------------------------------------
+
+/** Results listed at most (newest first). */
+export const RESULTS_MAX = 100;
+const NAME_OF_PATH = /[^/]+$/u;
+
+export const resultValidator = v.object({
+  file: presentedFileValidator,
+  /** When it was first presented. */
+  at: v.number(),
+  thread: v.object({
+    _id: v.id("threads"),
+    key: v.string(),
+    title: v.string(),
+  }),
+  /** Who presented it; null on rows older than the Results tab. */
+  agent: v.union(
+    v.null(),
+    v.object({
+      key: v.string(),
+      name: v.string(),
+      /** The agent's team (its orchestrator). */
+      teamId: v.optional(v.id("orchestrators")),
+    })
+  ),
+});
+
+type Activity = Doc<"threadActivities">;
+
+const attachmentsOf = (row: Activity | null): PresentedFile[] => {
+  if (
+    row &&
+    (row.type === "message" || row.type === "update" || row.type === "report")
+  ) {
+    return row.attachments ?? [];
+  }
+  return [];
+};
+
+/** A file known only by its path (rows older than `activityId`). */
+const bareFile = (path: string): PresentedFile => ({
+  path,
+  name: NAME_OF_PATH.exec(path)?.[0] ?? path,
+  kind: "other",
+  size: 0,
+  mime: "application/octet-stream",
+});
+
+/** Memoizes one read per key across the rows of a call. */
+const memo = <K, T>(load: (key: K) => Promise<T>) => {
+  const cache = new Map<K, Promise<T>>();
+  return (key: K): Promise<T> => {
+    let hit = cache.get(key);
+    if (!hit) {
+      hit = load(key);
+      cache.set(key, hit);
+    }
+    return hit;
+  };
+};
+
+/**
+ * Everything agents presented in the workspace's tasks, newest first: the
+ * file, the task, who made it and when (the Results tab). Chats are left
+ * out (they are one person's); at most RESULTS_MAX.
+ */
+export const results = query({
+  args: {},
+  returns: v.array(resultValidator),
+  handler: async (ctx) => {
+    const reader = await threadReader(ctx);
+    if (!reader) {
+      return [];
+    }
+    const rows = await ctx.db
+      .query("presentedPaths")
+      .withIndex("by_organizationId", (q) =>
+        q.eq("organizationId", reader.organizationId)
+      )
+      .order("desc")
+      .take(RESULTS_MAX);
+    const threadOf = memo((id: Id<"threads">) => ctx.db.get("threads", id));
+    const activityOf = memo((id: Id<"threadActivities">) =>
+      ctx.db.get("threadActivities", id)
+    );
+    const agentOf = memo(async (ref: string) => {
+      const [threadId, key] = ref.split("|") as [Id<"threads">, string];
+      return await ctx.db
+        .query("threadAgents")
+        .withIndex("by_threadId_and_key", (q) =>
+          q.eq("threadId", threadId).eq("key", key)
+        )
+        .unique();
+    });
+    const views = await Promise.all(
+      rows.map(async (row) => {
+        const thread = await threadOf(row.threadId);
+        if (!thread || isChatThread(thread)) {
+          return null;
+        }
+        const activity = row.activityId
+          ? await activityOf(row.activityId)
+          : null;
+        const file =
+          attachmentsOf(activity).find(
+            (item) => item.path === row.path || item.source === row.path
+          ) ?? bareFile(row.path);
+        const authorKey = activity?.authorKey;
+        const agent = authorKey
+          ? await agentOf(`${thread._id}|${authorKey}`)
+          : null;
+        return {
+          file,
+          at: activity?.at ?? row._creationTime,
+          thread: {
+            _id: thread._id,
+            key: threadKey(thread.number),
+            title: thread.title,
+          },
+          agent: agent
+            ? {
+                key: agent.key,
+                name: agentDisplayName(agent.name, agent.key),
+                teamId: agent.orchestratorId,
+              }
+            : null,
+        };
+      })
+    );
+    return views.filter((view) => view !== null);
   },
 });
