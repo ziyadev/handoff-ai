@@ -37,7 +37,7 @@ import { routineErrorMessage } from "#/lib/routines.ts";
 import { threadParam } from "#/lib/threads.ts";
 
 const RUNS_ON = IS_DESKTOP
-  ? "Its runs keep using the coding agent logins on this computer."
+  ? "Its runs keep using the AI agent logins on this computer."
   : "Its runs keep using the workspace's connected Claude account.";
 
 // What a viewer may do to a routine (RoutineRow.canEdit / canManage /

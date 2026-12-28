@@ -165,6 +165,8 @@ const repositoryView = v.object({
   kind: repositoryKindValidator,
   /** A local folder's path on the computer; null for GitHub repositories. */
   localPath: v.union(v.string(), v.null()),
+  /** A local folder without git (changed in place: no branches or merges). */
+  plainFolder: v.boolean(),
   installationId: v.union(v.id("githubInstallations"), v.null()),
   githubRepoId: v.union(v.number(), v.null()),
   owner: v.string(),
@@ -203,6 +205,7 @@ const toRepositoryView = (
   _id: row._id,
   kind: row.kind ?? "github",
   localPath: row.localPath ?? null,
+  plainFolder: isDirectFolder(row),
   installationId: row.installationId ?? null,
   githubRepoId: row.githubRepoId ?? null,
   owner: row.owner,

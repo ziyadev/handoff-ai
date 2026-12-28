@@ -742,11 +742,15 @@ const turnHandoffAccess = (setup: TurnSetup): HandoffAccess | undefined => {
  * instead of merge_pull_request.
  */
 const repoKindsOf = (
-  repositories: readonly { local?: boolean }[]
+  repositories: readonly { direct?: boolean; local?: boolean }[]
 ): MergeToolKinds => {
-  // The desktop app only has local folders, even before the first one.
+  // The desktop app only has local folders, even before the first one; the
+  // local merge tool only once one of them is a git repository (a plain
+  // folder has nothing to merge).
   const desktop = isDesktop();
-  const local = desktop || repositories.some((repo) => repo.local === true);
+  const local = repositories.some(
+    (repo) => repo.local === true && repo.direct !== true
+  );
   const localOnly =
     desktop ||
     (repositories.length > 0 && repositories.every((repo) => repo.local));

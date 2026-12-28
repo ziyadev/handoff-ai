@@ -17,7 +17,6 @@ import { OrchestratorAvatar } from "#/components/orchestrator/orchestrator-avata
 import { OrchestratorStatusBadge } from "#/components/orchestrator/orchestrator-parts.tsx";
 import { teamOf } from "#/components/orchestrator/page/orchestrator-team.tsx";
 import { ScopeTags } from "#/components/orchestrator/scope-tags.tsx";
-import { NewAgentButton } from "#/components/team/create-dialogs.tsx";
 import { InlineText, SaveState } from "#/components/team/peek/inline-text.tsx";
 import { PeekLink } from "#/components/team/peek/peek-link.tsx";
 import {
@@ -34,6 +33,7 @@ import {
   SettingsCard,
 } from "#/components/team/profile/profile-section.tsx";
 import { SkillChips } from "#/components/team/profile/skill-chips.tsx";
+import { NewAgentButton } from "#/components/team-create/new-agent-button.tsx";
 import type { WorkingAgent } from "#/components/teammates/teammate-data.ts";
 import { workingSummary } from "#/components/teammates/teammate-data.ts";
 import { WorkingBadge } from "#/components/teammates/teammate-header.tsx";
@@ -207,7 +207,7 @@ export const TeamAgents = ({
   <ProfileSection
     actions={
       canManage ? (
-        <NewAgentButton size="sm" teamId={team._id} variant="ghost">
+        <NewAgentButton size="sm" teamSlug={team.slug} variant="ghost">
           <Icon icon={Add01Icon} />
           Add agent
         </NewAgentButton>

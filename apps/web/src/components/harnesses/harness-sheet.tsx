@@ -386,7 +386,7 @@ const SheetBody = ({
           className="text-fg-2 flex min-w-0 flex-1 items-center gap-1.5 text-sm"
         >
           <SheetClose className="hover:text-foreground shrink-0 rounded-sm outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]">
-            Coding agents
+            AI agents
           </SheetClose>
           <span aria-hidden="true" className="text-fg-4">
             /

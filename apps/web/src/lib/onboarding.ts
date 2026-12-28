@@ -11,6 +11,9 @@ export const ONBOARDING_PATH = "/onboarding";
 /** `{ needed }`: whether the signed-in person still has to onboard. */
 export const onboardingStatusQuery = convexQuery(api.onboarding.status, {});
 
+/** What onboarding saved: the kind of work picked steers Home's ideas. */
+export const onboardingSavedQuery = convexQuery(api.onboarding.saved, {});
+
 /** The favourite coding agents onboarding offers. */
 export const ONBOARDING_HARNESSES = [
   "claude-code",

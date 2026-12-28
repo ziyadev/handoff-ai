@@ -16,6 +16,7 @@ import { Badge } from "#/components/ui/badge.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { currentUserQuery } from "#/lib/auth-user.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
+import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import {
   availabilityLabel,
   memberProfileQuery,
@@ -109,14 +110,24 @@ const EmailBadge = ({ verified }: { verified: boolean }) => {
   );
 };
 
+/** The desktop account's own sign-in address ends with this. */
+const PLACEHOLDER_EMAIL_DOMAIN = "@handoff.local";
+
 function ProfilePage() {
   // Preloaded by the _app loader; reactive (Convex query), so every change
   // below re-renders this page, the user menu and the dashboard greeting.
   const { data: user } = useSuspenseQuery(currentUserQuery);
+  const { data: saved } = useQuery(onboardingSavedQuery);
   if (!user) {
     return null;
   }
   const displayName = user.name?.trim() || user.email;
+  // The desktop account signs in with a placeholder address: show the email
+  // the person gave in onboarding instead.
+  const shownEmail =
+    IS_DESKTOP && user.email.endsWith(PLACEHOLDER_EMAIL_DOMAIN) && saved?.email
+      ? saved.email
+      : user.email;
 
   return (
     <SettingsPage
@@ -142,7 +153,7 @@ function ProfilePage() {
         <SettingsRow
           description={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <span className="text-foreground">{user.email}</span>
+              <span className="text-foreground">{shownEmail}</span>
               <EmailBadge verified={user.emailVerified} />
             </span>
           }

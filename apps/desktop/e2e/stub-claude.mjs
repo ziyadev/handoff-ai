@@ -39,7 +39,7 @@ import { crc32, deflateSync } from "node:zlib";
 const SESSION_ID = "e2e-stub-session";
 const FILE_NAME = "HELLO.md";
 /** In the scratch prompt of a task without a repository (threadModel.ts). */
-const RESEARCH_PROMPT = "This task has no repository";
+const RESEARCH_PROMPT = "This task has no project folder";
 /** Same as fake-llm.ts RESEARCH_FINDING. */
 const RESEARCH_FINDING = "Lead plus role agents";
 

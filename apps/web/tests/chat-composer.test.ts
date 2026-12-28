@@ -48,6 +48,9 @@ test("commands match by name, label and keyword, prefix matches first", () => {
     "attach",
   ]);
   expect(filterCommands(SLASH_COMMANDS, "zzz")).toEqual([]);
+  // A command's own name wins over another's keyword.
+  expect(filterCommands(SLASH_COMMANDS, "agent")[0]?.id).toBe("new-agent");
+  expect(filterCommands(SLASH_COMMANDS, "team")[0]?.id).toBe("new-team");
 });
 
 test("mentionables match handle or name, case-insensitive", () => {

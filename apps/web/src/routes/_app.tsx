@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { AppShell } from "#/components/app-shell.tsx";
+import { TeamCreateHost } from "#/components/team-create/team-create-host.tsx";
 import { signOut } from "#/lib/auth-client.ts";
 import { dropCachedToken } from "#/lib/auth-functions.ts";
 import { requireAuth } from "#/lib/auth-guard.ts";
@@ -69,6 +70,7 @@ function AppLayout() {
   return (
     <AppShell onSignOut={handleSignOut} user={user}>
       <Outlet />
+      <TeamCreateHost />
     </AppShell>
   );
 }

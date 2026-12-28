@@ -119,9 +119,9 @@ export const AgentsSection = ({
     <ConnectionSection
       description={sectionDescription(canManage)}
       id="agents"
-      title="Coding agents"
+      title="AI agents"
     >
-      <ConnectionRows label="Coding agents">
+      <ConnectionRows label="AI agents">
         {usable.map((harness) => (
           <AgentRow canManage={canManage} harness={harness} key={harness.id} />
         ))}
