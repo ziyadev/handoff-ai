@@ -13,7 +13,6 @@ import {
 } from "@hugeicons/core-free-icons";
 import type { ComponentType } from "react";
 import { toast } from "sonner";
-import { LeadMark } from "#/components/orchestrator/lead-mark.tsx";
 import type { AppIcon } from "#/components/ui/icon.tsx";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
 
@@ -43,6 +42,7 @@ export type AppPath =
   | "/signals"
   | "/routines"
   | "/sessions"
+  | "/teams"
   | "/agents"
   | "/orchestrators"
   | "/skills"
@@ -77,11 +77,13 @@ export const primaryNav: NavItem[] = [
     to: "/threads",
     goKey: "t",
   },
+  // Every team and its agents; one click peeks any of them.
+  { label: "Team", icon: BotIcon, to: "/teams", goKey: "a" },
 ];
 
 /** Behind "More": what the agents do on their own, for when you go looking. */
 export const workspaceNav: NavItem[] = [
-  { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "a" },
+  { label: "Signals", icon: CellularNetworkIcon, to: "/signals", goKey: "l" },
   { label: "Routines", icon: RepeatIcon, to: "/routines", goKey: "u" },
   {
     label: "Activity",
@@ -89,13 +91,7 @@ export const workspaceNav: NavItem[] = [
     to: "/sessions",
     goKey: "e",
   },
-  {
-    label: "Orchestrators",
-    icon: LeadMark,
-    to: "/settings/orchestrators",
-    goKey: "o",
-  },
-  // The skills.sh marketplace: skills to give agent roles and orchestrators.
+  // The skills.sh marketplace: skills to give agents and teams.
   { label: "Skills", icon: SparklesIcon, to: "/skills", goKey: "k" },
 ];
 
@@ -111,12 +107,6 @@ export const shortcutNav: NavItem[] = [
     to: CONNECTIONS_PATH,
     goKey: "n",
   },
-  {
-    label: "Agent roles",
-    icon: BotIcon,
-    to: "/settings/agent-roles",
-    goKey: "g",
-  },
 ];
 
 export const settingsNav: NavItem = {
@@ -126,7 +116,7 @@ export const settingsNav: NavItem = {
   goKey: "s",
 };
 
-/** A labelled group of pages in the desktop sidebar's "Agents & tools" menu. */
+/** A labelled group of pages in the desktop sidebar's "Tools" menu. */
 export interface NavSection {
   id: string;
   items: NavItem[];
@@ -150,26 +140,21 @@ const navByPath = (to: AppPath): NavItem => {
 const DESKTOP_HIDDEN_NAV: ReadonlySet<AppPath> = new Set(["/signals"]);
 
 /**
- * The desktop sidebar's "Agents & tools" menu (DESIGN.md 8.3, desktop): the
- * pages you set up or check now and then, kept out of the main list so the
- * sidebar is only Home, Inbox, Tasks, your tasks and your chats. Each one
- * also has a `G` chord and a command-palette entry.
+ * The desktop sidebar's "Tools" menu (DESIGN.md 8.3, desktop): the pages you
+ * set up or check now and then, kept out of the main list so the sidebar is
+ * Home, Inbox, Tasks, Team, your tasks and your chats. Each one also has a
+ * `G` chord and a command-palette entry.
  */
 export const desktopToolSections: NavSection[] = [
   {
-    id: "agents",
-    label: "Agents",
+    id: "tools",
+    label: "Tools",
     items: [
-      navByPath("/settings/orchestrators"),
-      navByPath("/settings/agent-roles"),
       navByPath("/skills"),
+      navByPath("/routines"),
+      navByPath(CONNECTIONS_PATH),
       navByPath("/sessions"),
     ],
-  },
-  {
-    id: "workspace",
-    label: "Workspace",
-    items: [navByPath("/routines"), navByPath(CONNECTIONS_PATH)],
   },
 ];
 
@@ -198,8 +183,9 @@ export const pageTitle: Record<AppPath, string> = {
   "/signals": "Signals",
   "/routines": "Routines",
   "/sessions": "Activity",
-  "/agents": "Agent roles",
-  "/orchestrators": "Orchestrators",
+  "/teams": "Team",
+  "/agents": "Team",
+  "/orchestrators": "Team",
   "/skills": "Skills",
   "/settings": "Settings",
   "/settings/profile": "Profile",
@@ -213,8 +199,8 @@ export const pageTitle: Record<AppPath, string> = {
   "/settings/mcp-server": "MCP server",
   "/settings/connections": "Connections",
   "/settings/ai-subscription": "AI subscription",
-  "/settings/orchestrators": "Orchestrators",
-  "/settings/agent-roles": "Agent roles",
+  "/settings/orchestrators": "Team",
+  "/settings/agent-roles": "Team",
   "/settings/updates": "About & updates",
 };
 

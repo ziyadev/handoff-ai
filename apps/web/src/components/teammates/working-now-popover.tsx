@@ -157,16 +157,9 @@ export const WorkingNowList = ({
         <Link
           className="text-fg-2 hover:bg-surface-2 hover:text-foreground ml-auto flex h-7.5 items-center rounded-md px-2 text-sm"
           onClick={onNavigate}
-          to="/settings/orchestrators"
+          to="/teams"
         >
-          Orchestrators
-        </Link>
-        <Link
-          className="text-fg-2 hover:bg-surface-2 hover:text-foreground flex h-7.5 items-center rounded-md px-2 text-sm"
-          onClick={onNavigate}
-          to="/settings/agent-roles"
-        >
-          Agent roles
+          See the team
         </Link>
       </div>
     </div>
