@@ -152,7 +152,12 @@ const repositoryIdOf = (
   if (value === AUTO_REPO) {
     return;
   }
-  return known ?? null;
+  if (value === NO_FOLDER) {
+    return null;
+  }
+  // A folder added a moment ago is picked before the list (a query) has
+  // it, on a busy computer: it still goes with the task.
+  return known ?? (value as Id<"repositories">);
 };
 
 const useRepositoryChoice = (text: string) => {
