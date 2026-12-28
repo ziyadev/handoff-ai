@@ -28,6 +28,7 @@ import {
   wantsKind,
 } from "./inboxModel";
 import { effectivePermissions, hasCapability, OWNER_ROLE } from "./permissions";
+import { emitInboxMessage } from "./routineEvents";
 import type { ActivityInput, ThreadStatus } from "./threadModel";
 import {
   CLOSED_THREAD_STATUSES,
@@ -362,6 +363,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ? await approverIds(ctx, input.thread.organizationId)
       : new Set<string>();
   let inserted = 0;
+  const itemIds = new Map<string, Id<"inboxItems">>();
   const snapshot = await rowSnapshot(ctx, input.thread, input.actorKey);
   for (const userId of input.recipients) {
     // biome-ignore lint/performance/noAwaitInLoops: a few indexed reads per recipient.
@@ -377,7 +379,7 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
     if (await coveredByExistingRow(ctx, input, userId, now, muted)) {
       continue;
     }
-    await ctx.db.insert("inboxItems", {
+    const itemId = await ctx.db.insert("inboxItems", {
       organizationId: input.thread.organizationId,
       userId,
       kind: input.kind,
@@ -396,10 +398,19 @@ const deliver = async (ctx: MutationCtx, input: Delivery): Promise<number> => {
       ...((viewing && !alwaysUnread) || muted ? { readAt: wallClock } : {}),
     });
     inserted += 1;
+    itemIds.set(userId, itemId);
     if (!((viewing && !alwaysUnread) || muted)) {
       await notifyDesktop(ctx, input, userId);
     }
   }
+  // "When I get a message in the Inbox" routines (routineEvents.ts).
+  await emitInboxMessage(ctx, {
+    itemIds,
+    organizationId: input.thread.organizationId,
+    thread: input.thread,
+    title:
+      clampLine(input.title, INBOX_TITLE_MAX) || threadKey(input.thread.number),
+  });
   return inserted;
 };
 
