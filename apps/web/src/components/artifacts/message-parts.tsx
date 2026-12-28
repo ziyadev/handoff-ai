@@ -61,11 +61,14 @@ const InlineChecklist = ({ artifact }: { artifact: ArtifactRef }) => {
 };
 
 export const MessageParts = ({
+  activityId,
   artifacts,
   blocks,
   chat,
   threadId,
 }: {
+  /** The message the parts belong to (its buttons run from there). */
+  activityId?: string;
   artifacts?: ArtifactRef[];
   blocks?: UiBlock[];
   chat: boolean;
@@ -88,7 +91,12 @@ export const MessageParts = ({
           )}
         </div>
       ) : null}
-      <UiBlocks blocks={blocks} chat={chat} threadId={threadId} />
+      <UiBlocks
+        activityId={activityId}
+        blocks={blocks}
+        chat={chat}
+        threadId={threadId}
+      />
     </>
   );
 };

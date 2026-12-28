@@ -3,45 +3,65 @@
 Status: built (desktop app only). Code: `packages/runtime/src/browser-spec.ts`
 (what a turn gets), `packages/runtime/src/local/browser.ts` (the window, the
 MCP server, the routes), `packages/backend/convex/browser.ts` and
-`browserModel.ts` (settings, prompt line, thread line), the web UI in
-`apps/web/src/components/connections/browser-section.tsx` and the role peek
-(`role-profile.tsx`, "Web browser").
+`browserModel.ts` (status, prompt line, thread line), and the web UI in
+`apps/web/src/components/connections/browser-section.tsx`.
 
 ## What the user gets
 
-- **Per agent:** "Can use the web browser" in the agent's peek (Team →
-  agent → Web browser). It is on by default for the Research and Marketing
-  starter teams, and for described agents whose work is on the web (social
-  media, competitors, prices, "look up…"). It is off for the others.
-- **Settings → Connections → Web browser:** the browser in use (Chrome, Edge,
-  Brave or Chromium), whether it is open, **Open Handoff browser** (to log in
-  to sites once: the profile keeps the logins), **Install Chromium** when the
-  computer has no browser, and **Agents use**: one of three modes, listed
-  below.
+- **Every agent has it.** There is no per-agent switch and no setting to
+  pick a browser. On the desktop app, every run gets the `browser` MCP
+  server; off the desktop app, none does.
+- **Handoff picks the browser** (`BrowserService.ownBrowser`, checked at most
+  every 10 seconds):
+  1. **The user's own Chrome or Edge**, with their logins, when it allows
+     remote debugging: its profile folder has a `DevToolsActivePort` file
+     whose port answers. Playwright MCP then attaches with
+     `--cdp-endpoint remote-debugging://chrome` (or `msedge`).
+  2. Otherwise **the Handoff browser**: Handoff starts the computer's Chrome
+     or Edge (or Playwright's Chromium) with its own profile under
+     `<dataDir>/browser/profile`, in a visible window. When the computer has
+     no browser, Chromium is downloaded the first time an agent needs one.
+- **Settings → Connections → Web browser:** which one agents use ("Your
+  Chrome" or "Handoff browser"), whether it is open, **Open browser** (to log
+  in to sites once: the profile keeps the logins) and **Download now** when
+  the computer has no browser.
 - **In the thread:** one line per site and session, for example "Marketing used
   the browser · opened instagram.com". While it works, the session's activity
   shows "Browsing instagram.com". Screenshots are saved under
   `<dataDir>/presented/browser/` and the agent links them, so they show as
   presented files.
-- **Safety:**
-  - The prompt line tells the agent to stop and ask first, through the
-    thread's question card, before it submits anything that sends, posts,
-    publishes, buys, pays, books or deletes. Under "Never ask", it acts only
-    when the task clearly asks for it.
-  - It also asks the agent to tell the user to log in, instead of typing
-    passwords.
-  - A read-only role, or a plan turn, gets only the tools that look:
+- **Safety is in code, not the prompt:**
+  - The agent's **Ask me first** list (paying, posting, sending…) applies to
+    the browser like everything else: the run stops and asks through the
+    thread's question card.
+  - A plan turn, or a read-only role, gets only the tools that look:
     navigate, snapshot, screenshot, tabs, console and network. Every tool
     that clicks, types or uploads is denied by name.
   - `browser_run_code_unsafe` is never offered.
+  - The prompt gets one short line: the tools exist, the logins are the
+    user's, and a password or CAPTCHA is theirs to do.
 
-## The three modes ("Agents use")
+## Migration
 
-| Mode                          | What it is                                                                                                                                                                                                                                             | Works with                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| **Handoff browser** (default) | Handoff starts the computer's Chrome or Edge (or Playwright's Chromium) with its own profile under `<dataDir>/browser/profile`, in a visible window, with remote debugging on loopback. Agents drive it through Playwright MCP.                        | Every CLI: Claude Code, Codex, GitHub Copilot, Gemini CLI, Antigravity, Cursor |
-| **Your Chrome**               | Playwright MCP attaches to the user's everyday Chrome (`--cdp-endpoint remote-debugging://chrome`, Chrome 144+). This needs remote debugging allowed once at `chrome://inspect/#remote-debugging`, and Chrome asks the user to allow each connection.  | Every CLI                                                                      |
-| **Claude in Chrome**          | Claude Code runs get `--chrome`: Anthropic's Claude in Chrome extension in the user's Chrome. This needs extension 1.0.36+ and a claude.ai login. An API key, Bedrock, Vertex and WSL don't work. Agents on other CLIs keep using the Handoff browser. | Claude Code only                                                               |
+- The per-agent switch (`agentRoles.browser`) is ignored and cleared by the
+  `dropRoleBrowserFlag` migration (part of `migrations:runAll`).
+- The old "Agents use" setting (`<dataDir>/browser/settings.json`: handoff,
+  my-chrome or claude-chrome) is deleted when the runtime starts. Claude in
+  Chrome (`--chrome`) is no longer passed: it worked for Claude Code only.
+
+## Playwright MCP 0.0.88: ways to reach the user's browser
+
+| Option                                             | What it needs                                                                                                                 | Used                                       |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `--cdp-endpoint remote-debugging://chrome\|msedge` | Chrome/Edge 144+ with remote debugging allowed once at `chrome://inspect/#remote-debugging` (it writes `DevToolsActivePort`). | Yes, whenever the file's port answers      |
+| `--extension` (Playwright MCP Bridge)              | An extension install, and the user approves each connection in a tab picker.                                                  | No: an install and a click per connection  |
+| `--cdp-endpoint http://127.0.0.1:<port>`           | A browser started with `--remote-debugging-port`. Chrome 136+ refuses this on the default profile.                            | Yes, for the Handoff browser's own profile |
+| `--user-data-dir` / `--storage-state`              | Playwright launches the browser itself with that profile or cookie file.                                                      | No: the window must outlive one server     |
+
+There is no way to attach to the user's everyday Chrome without either the
+chrome://inspect allowance or the extension, so Handoff uses it when it is
+allowed and falls back to its own window otherwise. The Handoff window is
+always available and keeps its own logins.
 
 ## Decision
 
@@ -106,9 +126,9 @@ through the MCP plumbing it already has.** Why:
   fallback story). Playwright MCP's snapshot tools are a better fit for
   "open a site, read it, fill a form". It could be added later as a second
   server for developer roles.
-- **Claude in Chrome only:** best UX for Claude Code users who already have
-  the extension, but Claude Code only and not usable with an API key. It is
-  offered as a mode, not as the base.
+- **Claude in Chrome:** best UX for Claude Code users who already have
+  the extension, but Claude Code only and not usable with an API key. It was
+  a mode once; it was dropped with the "Agents use" picker.
 - **Each CLI's own browser tool** (Codex, Gemini and Antigravity have
   experimental ones): different behaviour per harness, with no shared
   profile and no common safety rules.
@@ -120,14 +140,11 @@ through the MCP plumbing it already has.** Why:
 
 ## Not covered or untested
 
-- **Cloud (non-desktop) workers have no browser.** The toggle and the
-  Connections row only show in the desktop app.
-- **Claude in Chrome** with `-p` / `--strict-mcp-config`: the flag is passed
-  as documented, but it couldn't be tested here (no extension, and no
-  claude.ai login in CI).
-- **Your Chrome** depends on the user allowing remote debugging in Chrome
-  144+. If they haven't, the agent's first browser call fails with
-  Playwright's error, and the Connections row explains the setup.
+- **Cloud (non-desktop) workers have no browser.** The Connections row only
+  shows in the desktop app.
+- **The user's own Chrome** was tested with a stand-in `DevToolsActivePort`
+  and port, not a real Chrome 144+ with the chrome://inspect allowance.
+  Chrome may still ask the user to allow the first connection.
 
 ## Sources
 

@@ -3,6 +3,13 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentDraft, clearAgentLive } from "./agentLive";
+import type { AgentSays } from "./agentSays";
+import {
+  agentSaysValidator,
+  INFRA_QUESTION_REFUSED,
+  isOwnSignIn,
+  THIRD_PARTY_NEEDS_FORM,
+} from "./agentSays";
 import type { AskQuestion, AskQuestionInput } from "./askFormModel";
 import {
   askQuestionTypeValidator,
@@ -18,7 +25,6 @@ import {
   resolveRequestRows,
   resolveRequestsBy,
 } from "./inboxNotify";
-import { classifyInfraIssue, INFRA_QUESTION_REFUSED } from "./infraIssues";
 import { reportTaskToChat } from "./orchestratorChat";
 import { teamMembers } from "./teamWorkload";
 import { assignableHandles, resolveMember } from "./threadAssign";
@@ -194,9 +200,12 @@ const parseForm = (
 
 /** The inbox / notification line: a form says how many questions it asks. */
 const requestTitle = (
-  text: string,
-  questions: readonly AskQuestion[] | undefined
+  question: string,
+  questions: readonly AskQuestion[] | undefined,
+  says: AgentSays | undefined
 ): string => {
+  // The agent's line for the person, when it stated one.
+  const text = says?.forPerson ?? question;
   if (!questions) {
     return text;
   }
@@ -205,17 +214,50 @@ const requestTitle = (
   return `${text} (${count}: ${questionHeaders(questions)})`;
 };
 
-/** Why request_human refuses this question text, or null when it may be asked. */
-const refuseQuestion = (text: string): string | null => {
+/**
+ * Why request_human refuses this question, or null when it may be asked.
+ * The asking agent states what it is (agentSays.ts): a tool or a limit is
+ * Handoff's job, never the person's; another service's account is asked
+ * for in a form.
+ */
+const refuseQuestion = (
+  text: string,
+  says: AgentSays | undefined,
+  hasForm: boolean
+): string | null => {
   if (text.length === 0 || text.length > REQUEST_QUESTION_MAX) {
     return `request_human: the question must be 1-${REQUEST_QUESTION_MAX} characters.`;
   }
-  // Setup problems are Handoff's job, never the person's (infraIssues.ts).
-  const infra = classifyInfraIssue(text);
-  if (infra && infra.kind !== "sign-in") {
+  if (says?.kind !== "setup-problem") {
+    return null;
+  }
+  if (says.account === "tool") {
     return INFRA_QUESTION_REFUSED;
   }
+  if (says.account === "third-party" && !hasForm) {
+    return THIRD_PARTY_NEEDS_FORM;
+  }
   return null;
+};
+
+/**
+ * Why request_human refuses this ask, or null. A blocked sign-in already
+ * shows its one Reconnect button: no second ask about it.
+ */
+const refuseAsk = async (
+  ctx: MutationCtx,
+  threadId: Id<"threads">,
+  text: string,
+  says: AgentSays | undefined,
+  questions: readonly unknown[] | undefined
+): Promise<string | null> => {
+  const refused = refuseQuestion(text, says, (questions?.length ?? 0) > 0);
+  if (refused) {
+    return refused;
+  }
+  return isOwnSignIn(says) && (await blockedSignIn(ctx, threadId))
+    ? SIGN_IN_ASK_REFUSED
+    : null;
 };
 
 /**
@@ -236,6 +278,8 @@ export const requestHuman = internalMutation({
     authorKey: v.optional(v.string()),
     /** Quick replies (2-4 short labels) shown as buttons on the card. */
     choices: v.optional(v.array(v.string())),
+    /** What the agent states for the person (agentSays.ts). */
+    says: v.optional(agentSaysValidator),
     /** A form: 1-6 questions answered in one go (askFormModel.ts). */
     questions: v.optional(
       v.array(
@@ -272,7 +316,15 @@ export const requestHuman = internalMutation({
   ),
   handler: async (
     ctx,
-    { threadId, question, user, authorKey, choices, questions: rawQuestions }
+    {
+      threadId,
+      question,
+      user,
+      authorKey,
+      choices,
+      questions: rawQuestions,
+      says,
+    }
   ) => {
     const thread = await reloadThread(ctx, threadId);
     if (FINISHED_THREAD.has(thread.status)) {
@@ -283,16 +335,9 @@ export const requestHuman = internalMutation({
       };
     }
     const text = question.trim();
-    const refused = refuseQuestion(text);
+    const refused = await refuseAsk(ctx, thread._id, text, says, rawQuestions);
     if (refused) {
       return { ok: false as const, error: refused };
-    }
-    // A blocked sign-in already shows its one Reconnect button.
-    if (
-      classifyInfraIssue(text)?.kind === "sign-in" &&
-      (await blockedSignIn(ctx, thread._id))
-    ) {
-      return { ok: false as const, error: SIGN_IN_ASK_REFUSED };
     }
     const form = parseForm(rawQuestions);
     if ("error" in form) {
@@ -367,6 +412,7 @@ export const requestHuman = internalMutation({
       authorKey: author,
       authorId: author,
       body: checked,
+      ...(says ? { says } : {}),
       ask: {
         state: "open",
         userIds: asked.map((member) => member.userId),
@@ -380,7 +426,7 @@ export const requestHuman = internalMutation({
       await addHumanUser(ctx, thread, member.userId);
     }
     // One inbox row and one notification per form, not per question.
-    const title = requestTitle(text, questions);
+    const title = requestTitle(text, questions, says);
     await notifyHumanRequest(ctx, thread, {
       activityId,
       actorKey: author,

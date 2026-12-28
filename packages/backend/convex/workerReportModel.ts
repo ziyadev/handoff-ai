@@ -1,5 +1,6 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import { agentSaysValidator } from "./agentSays";
 
 // Structured worker reports (docs/handoff-mcp-design.md section 5). A worker
 // calls the handoff MCP `report_result` tool before it ends a turn; the row
@@ -55,6 +56,8 @@ export const workerReportFields = {
   summary: v.string(),
   facts: v.array(reportFactValidator),
   findings: v.array(reportFindingValidator),
+  /** What the worker stated for the person (agentSays.ts). */
+  says: v.optional(agentSaysValidator),
   at: v.number(),
 };
 const workerReportValidator = v.object(workerReportFields);

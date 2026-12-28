@@ -2,10 +2,12 @@
  * "When…" routines in the real desktop app: the built host (src-tauri
  * resources) on a fake computer with a scripted model, driven in Chromium.
  *
- * 1. New routine: the one "When should this run?" box with example chips.
- *    Type "when a PDF lands in this folder, rename and file it": Handoff
- *    says what it will do, asks which folder, and fills the prompt with
- *    "Rename and file it". Pick Downloads and create it: "Watching".
+ * 1. New routine: two plain boxes, "What should happen?" and "When?" (with
+ *    example chips); name, folder and who handles it wait under a closed
+ *    "More options", and no technical word shows. Type "when a PDF lands in
+ *    this folder, rename and file it": Handoff says what it will do, asks
+ *    which folder, and fills "What should happen?" with "Rename and file
+ *    it". Pick Downloads and create it: "Watching", named from the words.
  * 2. A PDF lands in Downloads (`.crdownload` first, renamed when done):
  *    exactly one run; the agent files it; the Activity says so. No second
  *    run for the moved file or for a `.part` download.
@@ -14,11 +16,19 @@
  *    writes a check. A file flag stands in for the Wi-Fi name. The check is
  *    test-run in the sandbox first: "Right now: On Home-WiFi". Create it:
  *    "Checking". Switch the flag to Office: one run starts, with "Connected
- *    to Office" in its brief. Staying on Office starts nothing more.
+ *    to Office" in its brief. Staying on Office starts nothing more. The
+ *    name, made from the two sentences, is renamed in place on its page.
+ * 4. Home chat: "when I join the office Wi-Fi, tell my team I'm in". The
+ *    lead calls create_routine (the fake model); the chat shows ONE plain
+ *    approval card ("Turn on …?", When / Handoff will, "Yes, turn it on"),
+ *    the Inbox has one row for it, and nothing runs. Yes turns it on (the
+ *    card closes to "On", the Inbox row resolves); joining the Office Wi-Fi
+ *    then starts exactly one run of it.
  *
- * Screenshots (dark, 2x) go to E2E_OUT: when-01-box.png, when-02-folder.png,
- * when-03-watching.png, when-04-wifi-preview.png, when-05-checking.png,
- * when-06-run.png.
+ * Screenshots (dark, 2x) go to E2E_OUT: when-00-form.png, when-01-box.png,
+ * when-02-folder.png, when-03-watching.png, when-04-wifi-preview.png,
+ * when-05-checking.png, when-06-run.png, when-07-chat-routine.png,
+ * when-08-chat-on.png.
  *
  * Run: bun apps/desktop/e2e/when-routines.ts (after `bun run build:resources`).
  */
@@ -32,7 +42,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 // biome-ignore lint/correctness/noUndeclaredDependencies: installed by the e2e workflow (and preinstalled in dev containers).
 import { chromium } from "playwright";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
@@ -45,6 +55,7 @@ import {
   conversationText,
   serveChatCompletions,
   stepResponse,
+  textJson,
   toolCall,
 } from "./lib/openai-fake.ts";
 
@@ -53,6 +64,8 @@ const STEP_TIMEOUT_MS = 180_000;
 const UI_TIMEOUT_MS = 60_000;
 /** After the run: how long nothing else may start (loop / .part checks). */
 const QUIET_MS = 15_000;
+/** How often the builder's Wi-Fi check runs (builderReply.everySeconds). */
+const CHECK_EVERY_MS = 10_000;
 const SETTLE_MS = 500;
 const POLL_MS = 250;
 const FILED_NAME = "2026-12 Acme invoice.pdf";
@@ -61,6 +74,27 @@ const FILE_LINE = /^- File: (?<path>.+)$/mu;
 const PDF_WHEN = "when a PDF lands in this folder, rename and file it";
 const WIFI_WHEN = "When I join the office Wi-Fi";
 const WIFI_NOTE = "Checked you in at the office.";
+const PDF_NAME = "When a PDF lands in this folder, rename and file it";
+const WIFI_WHAT = "Tell the team I'm in.";
+const WIFI_NAME = "Tell the team I'm in when I join the office Wi-Fi";
+const WIFI_RENAMED = "Office check-in";
+const CHAT_ASK = "when I join the office Wi-Fi, tell my team I'm in";
+const CHAT_WHAT = "Tell my team I'm in";
+const CHAT_WHEN = "when I join the office Wi-Fi";
+const CHAT_NAME = "Tell my team I'm in when I join the office Wi-Fi";
+const CHAT_REPLY = "Done: turn it on below and I'll tell your team each time.";
+const TITLE_PROMPT_START = "You name chat conversations.";
+/** Words a non-technical owner should never read on the form or the card. */
+const JARGON = [
+  "Prompt",
+  "Thread",
+  "thread",
+  "brief",
+  "Orchestrator",
+  "orchestrator",
+  "trigger",
+  "Let Handoff pick",
+];
 
 const OUT =
   process.env.E2E_OUT ?? mkdtempSync(join(tmpdir(), "handoff-when-routines-"));
@@ -139,15 +173,36 @@ const wifiScript = (request: ChatRequest): Step => {
 
 const builderCalls: string[] = [];
 
+/** Home chat: the lead sets the routine up with create_routine, then says so. */
+const chatScript = (request: ChatRequest): Step => {
+  if (!calledTools(request.messages).includes("create_routine")) {
+    return toolCall("create_routine", {
+      instruction: CHAT_WHAT,
+      when: CHAT_WHEN,
+    });
+  }
+  return { text: CHAT_REPLY };
+};
+
 const llm = serveChatCompletions(FAKE_LLM_PORT, (request, signal) => {
   if (request.response_format?.json_schema?.name === "watcher") {
     builderCalls.push(conversationText(request.messages));
     return stepResponse(request, { text: builderReply }, signal);
   }
+  if (
+    String(request.messages[0]?.content ?? "").startsWith(TITLE_PROMPT_START)
+  ) {
+    return textJson(request, '"Office check-in"');
+  }
   const tools = new Set(request.tools?.map((tool) => tool.function.name));
   const text = conversationText(request.messages);
   let next: Step = { text: "OK" };
-  if (tools.has("post_message") && text.includes("Connected to Office")) {
+  if (tools.has("create_routine") && text.includes(CHAT_ASK)) {
+    next = chatScript(request);
+  } else if (
+    tools.has("post_message") &&
+    text.includes("Connected to Office")
+  ) {
     next = wifiScript(request);
   } else if (tools.has("move_file")) {
     next = routineScript(request);
@@ -213,13 +268,38 @@ const finishOnboarding = async (page: Page) => {
   });
 };
 
-const openNewRoutine = async (page: Page, name: string) => {
+const expectPlain = (where: string, text: string) => {
+  const found = JARGON.filter((word) => text.includes(word));
+  if (found.length > 0) {
+    throw new Error(`${where} shows ${found.join(", ")}: ${text}`);
+  }
+};
+
+/** New routine: two plain boxes; everything else closed under More options. */
+const openNewRoutine = async (page: Page) => {
   await page.goto(`${new URL(page.url()).origin}/routines`);
   const fromScratch = page.getByRole("button", { name: "Start from scratch" });
   const newRoutine = page.getByRole("button", { name: "New routine" });
   await fromScratch.or(newRoutine).first().click({ timeout: UI_TIMEOUT_MS });
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
+  const sheet = page.getByRole("dialog");
+  await sheet
+    .getByLabel("What should happen?")
+    .waitFor({ timeout: UI_TIMEOUT_MS });
+  const more = sheet.getByRole("button", { name: "More options" });
+  if ((await more.getAttribute("aria-expanded")) !== "false") {
+    throw new Error("More options starts open");
+  }
+  for (const hidden of ["Name", "Handled by", "Priority"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: three checks.
+    if (await sheet.getByLabel(hidden, { exact: true }).isVisible()) {
+      throw new Error(`"${hidden}" shows before More options is opened`);
+    }
+  }
+  expectPlain("the new routine form", (await sheet.textContent()) ?? "");
 };
+
+const routineName = async (page: Page) =>
+  (await page.getByTestId("routine-name").textContent())?.trim() ?? "";
 
 const waitForPreview = async (page: Page) => {
   const preview = page.getByTestId("when-preview");
@@ -228,8 +308,9 @@ const waitForPreview = async (page: Page) => {
 };
 
 const createPdfRoutine = async (page: Page) => {
-  step("New routine: one 'When…' box with examples");
-  await openNewRoutine(page, "Rename and file PDFs");
+  step("New routine: 'What should happen?' and 'When?', nothing technical");
+  await openNewRoutine(page);
+  await shot(page, "00-form");
   const box = page.getByTestId("when-input");
   await box.waitFor({ timeout: UI_TIMEOUT_MS });
   await page.getByTestId("when-chips").getByRole("button").first().waitFor();
@@ -243,9 +324,9 @@ const createPdfRoutine = async (page: Page) => {
   if (!words.includes("PDF")) {
     throw new Error(`the preview says: ${words}`);
   }
-  const prompt = page.getByLabel("Prompt");
+  const prompt = page.getByLabel("What should happen?");
   await until(
-    "the prompt to be filled from the sentence",
+    "'What should happen?' to be filled from the sentence",
     async () => (await prompt.inputValue()) === "Rename and file it"
   );
   await page.getByLabel("Which folder?").fill(downloads);
@@ -265,12 +346,16 @@ const createPdfRoutine = async (page: Page) => {
   if (when !== PDF_WHEN) {
     throw new Error(`the routine page says "${when}"`);
   }
+  const name = await routineName(page);
+  if (name !== PDF_NAME) {
+    throw new Error(`the routine was named "${name}"`);
+  }
 };
 
 const createWifiRoutine = async (page: Page) => {
   step(`New routine: "${WIFI_WHEN}" (a check the builder writes)`);
-  await openNewRoutine(page, "Office check-in");
-  await page.getByLabel("Prompt").fill("Tell the team I'm in.");
+  await openNewRoutine(page);
+  await page.getByLabel("What should happen?").fill(WIFI_WHAT);
   await page.getByTestId("when-input").fill(WIFI_WHEN);
   const preview = await waitForPreview(page);
   const now = page.getByTestId("when-now");
@@ -293,14 +378,28 @@ const createWifiRoutine = async (page: Page) => {
     ((await line.textContent()) ?? "").startsWith("Checking")
   );
   note(`status: ${(await line.textContent()) ?? ""}`);
+  const name = await routineName(page);
+  if (name !== WIFI_NAME) {
+    throw new Error(`the routine was named "${name}"`);
+  }
+  step("rename it in place on its page");
+  await page.getByTestId("routine-name").click();
+  const field = page.getByRole("textbox", { name: "Name" });
+  await field.fill(WIFI_RENAMED);
+  await field.press("Enter");
+  await until(
+    "the new name",
+    async () => (await routineName(page)) === WIFI_RENAMED
+  );
   await shot(page, "05-checking");
 };
 
-const scriptRuns = async () =>
+const scriptRuns = async (routineId?: string) =>
   (await routineRuns()).filter(
     (run) =>
       run.trigger === "event" &&
-      (run.event as { kind?: string } | undefined)?.kind === "script"
+      (run.event as { kind?: string } | undefined)?.kind === "script" &&
+      (routineId === undefined || run.routineId === routineId)
   );
 
 const joinOffice = async (page: Page) => {
@@ -331,6 +430,109 @@ const joinOffice = async (page: Page) => {
     timeout: UI_TIMEOUT_MS,
   });
   await shot(page, "06-run");
+};
+
+const routineRows = async () =>
+  await tableRows(adminKeyOf(dataDir), "routines", 100);
+
+const openInboxRows = async (routineId: string) =>
+  (await tableRows(adminKeyOf(dataDir), "inboxItems", 200)).filter(
+    (row) =>
+      row.routineId === routineId &&
+      row.resolvedAt === undefined &&
+      row.archivedAt === undefined
+  );
+
+/** The chat's routine card says what and when in plain words. */
+const expectPlainCard = async (card: Locator) => {
+  const words = (await card.textContent()) ?? "";
+  for (const expected of [
+    `Turn on “${CHAT_NAME}”?`,
+    CHAT_WHEN,
+    CHAT_WHAT,
+    "Yes, turn it on",
+  ]) {
+    if (!words.includes(expected)) {
+      throw new Error(`the card misses "${expected}": ${words}`);
+    }
+  }
+  expectPlain("the chat's routine card", words);
+};
+
+/** Saved by create_routine, off until the person's OK, with one Inbox row. */
+const proposedRoutineId = async (): Promise<string> => {
+  const routine = (await routineRows()).find((row) => row.name === CHAT_NAME);
+  if (!routine) {
+    throw new Error("create_routine saved no routine");
+  }
+  const routineId = String(routine._id);
+  const saved = `${String(routine.status)}/${String(routine.pauseReason)}/${String(routine.triggerKind)}`;
+  if (saved !== "paused/awaiting_approval/script") {
+    throw new Error(`saved as ${saved}`);
+  }
+  const asks = await openInboxRows(routineId);
+  if (asks.length !== 1) {
+    throw new Error(`the Inbox has ${asks.length} rows for it, not one`);
+  }
+  return routineId;
+};
+
+/** Home chat: one sentence -> create_routine -> one plain approval -> on. */
+const chatRoutine = async (page: Page) => {
+  step("back on Home-WiFi before the chat sets up its own routine");
+  writeFileSync(wifiFlag, "Home-WiFi");
+  await sleep(QUIET_MS);
+
+  step(`Home chat: "${CHAT_ASK}"`);
+  await page.goto(`${new URL(page.url()).origin}/dashboard`);
+  const message = page.getByLabel("Message Handoff");
+  await message.fill(CHAT_ASK);
+  await message.press("Enter");
+  await page.waitForURL((url) => url.pathname.startsWith("/chat/"), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  const card = page.getByTestId("routine-proposal");
+  await card.waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.getByText(CHAT_REPLY).first().waitFor({ timeout: UI_TIMEOUT_MS });
+  if (!modelCalls.includes("create_routine")) {
+    throw new Error("the lead didn't call create_routine");
+  }
+  if ((await card.count()) !== 1) {
+    throw new Error(`the chat shows ${await card.count()} routine cards`);
+  }
+  await expectPlainCard(card);
+  const routineId = await proposedRoutineId();
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, "07-chat-routine");
+
+  step("Yes, turn it on: the card closes to On, the Inbox row resolves");
+  await card.getByRole("button", { name: "Yes, turn it on" }).click();
+  await until("the card to say On", async () =>
+    ((await card.textContent()) ?? "").startsWith("On")
+  );
+  await until(
+    "the Inbox row to resolve",
+    async () => (await openInboxRows(routineId)).length === 0
+  );
+  await shot(page, "08-chat-on");
+
+  step("join the Office Wi-Fi: exactly one run of the chat's routine");
+  // The host first sees it on Home-WiFi (one check), then the change.
+  await until("the host to start checking it", () =>
+    hostLog.join("").includes(`checking every 10 s for ${CHAT_NAME}`)
+  );
+  await sleep(CHECK_EVERY_MS + SETTLE_MS * 4);
+  writeFileSync(wifiFlag, "Office");
+  await until(
+    "the chat routine's run",
+    async () => (await scriptRuns(routineId)).length === 1
+  );
+  await sleep(QUIET_MS);
+  const runs = await scriptRuns(routineId);
+  if (runs.length !== 1) {
+    throw new Error(`the chat's routine ran ${runs.length} times`);
+  }
+  note("ok: one approval, one run");
 };
 
 const dropPdf = async (page: Page) => {
@@ -418,6 +620,7 @@ try {
 
   await createWifiRoutine(page);
   await joinOffice(page);
+  await chatRoutine(page);
   exitCode = 0;
   step(`PASS (screenshots in ${OUT})`);
 } catch (error) {

@@ -219,6 +219,7 @@ const callTool = async (token: string, name: string, args: unknown) => {
 const ROLE_INPUT = {
   name: "Docs Writer",
   purpose: "Writes docs",
+  firstJob: "Write the docs",
   harness: "claude-code",
   model: "claude-sonnet-5-5",
 };
@@ -460,13 +461,27 @@ describe("/mcp endpoint", () => {
     });
     expect(JSON.stringify(tooLong)).toContain("at most 200 characters");
     expect(rows("workerReports")).toHaveLength(0);
-    const reported = await callTool(token, "report_result", {
+    const unstated = await callTool(token, "report_result", {
       status: "done",
       summary: "Fixed the login redirect.",
     });
+    expect(JSON.stringify(unstated)).toContain("forPerson");
+    expect(rows("workerReports")).toHaveLength(0);
+    const reported = await callTool(token, "report_result", {
+      status: "done",
+      summary: "Fixed the login redirect.",
+      forPerson: "The login page works again.",
+      kind: "done",
+      ready: true,
+    });
     expect(reported?.result?.isError).toBeUndefined();
     expect(rows("workerReports")).toMatchObject([
-      { sessionId, status: "done", summary: "Fixed the login redirect." },
+      {
+        sessionId,
+        status: "done",
+        summary: "Fixed the login redirect.",
+        says: { forPerson: "The login page works again.", ready: true },
+      },
     ]);
     // A member token never reaches worker tools.
     const member = await mintToken(ADMIN, "write");

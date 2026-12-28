@@ -243,7 +243,8 @@ describe("chat prompt and tools", () => {
     expect(CHAT_INSTRUCTIONS).toContain(
       "Never re-ask what they already told you"
     );
-    expect(CHAT_INSTRUCTIONS).toContain("Setup problems");
+    // Setup problems are a field on request_human now, not a prompt rule.
+    expect(CHAT_INSTRUCTIONS).not.toContain("Setup problems");
     expect(CHAT_INSTRUCTIONS).toContain("Where things stand");
   });
 });
@@ -480,7 +481,7 @@ describe("back-reporting", () => {
     );
   });
 
-  test("a setup question never reaches the person", async () => {
+  test("a setup question the lead marks as a tool never reaches the person", async () => {
     const chatId = await openChat();
     const created = await startTask(chatId);
     const before = messagesOf(chatId).length;
@@ -490,6 +491,13 @@ describe("back-reporting", () => {
         threadId: created.threadId,
         question:
           "A free tool it needs, Bun, is missing on your computer. Should I have a worker install it?",
+        says: {
+          forPerson: "A free tool is missing.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Bun",
+          account: "tool",
+        },
       }
     );
     expect(result.ok).toBe(false);
@@ -497,30 +505,90 @@ describe("back-reporting", () => {
     expect(messagesOf(chatId).length).toBe(before);
   });
 
-  test("done is refused while the last word is a how-to, until the result is posted", async () => {
+  test("a question about a quota is asked: words never make it a setup problem", async () => {
     const chatId = await openChat();
     const created = await startTask(chatId);
-    const lead = (body: string, at: number) =>
+    const question = "Your event quota is 50 guests, should I cap it?";
+    const result = await run<{ ok: boolean }>(threadAttention.requestHuman, {
+      threadId: created.threadId,
+      question,
+      says: { forPerson: question, kind: "question", ready: false },
+    });
+    expect(result.ok).toBe(true);
+    expect(messagesOf(chatId).at(-1)?.body).toBe(
+      `${created.link} Fix the login loop has a question for you.`
+    );
+    const ask = messagesOf(created.threadId).at(-1);
+    expect(ask?.says).toMatchObject({ kind: "question", forPerson: question });
+  });
+
+  test("another service's account is asked for in a form", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const shopify = {
+      forPerson: "Your Shopify login expired.",
+      kind: "setup-problem",
+      ready: false,
+      service: "Shopify",
+      account: "third-party",
+    } as const;
+    const bare = await run<{ ok: boolean; error?: string }>(
+      threadAttention.requestHuman,
+      {
+        threadId: created.threadId,
+        question: "Your Shopify credentials expired.",
+        says: shopify,
+      }
+    );
+    expect(bare.ok).toBe(false);
+    expect(bare.error).toContain("in a form");
+    const form = await run<{ ok: boolean }>(threadAttention.requestHuman, {
+      threadId: created.threadId,
+      question: "Your Shopify credentials expired.",
+      says: shopify,
+      questions: [
+        {
+          header: "Store",
+          question: "Your Shopify store address?",
+          type: "text",
+        },
+        {
+          header: "Key",
+          question: "A new Shopify access key?",
+          type: "text",
+        },
+      ],
+    });
+    expect(form.ok).toBe(true);
+  });
+
+  test("done is refused while a worker hands over steps instead of the result, until it reports ready", async () => {
+    const chatId = await openChat();
+    const created = await startTask(chatId);
+    const update = (at: number, says: Record<string, unknown>) =>
       db.insert("threadActivities", {
         threadId: created.threadId,
         organizationId: ORG,
         at,
-        type: "message",
-        authorKey: "handoff",
-        authorId: "handoff",
-        body,
+        type: "update",
+        authorKey: "builder",
+        authorId: "builder",
+        summary: "Option 1: Netlify. 1. Go to netlify.com 2. Sign up.",
+        says,
       });
-    lead(
-      "Option 1: Netlify. 1. Go to netlify.com 2. Sign up. Option 2: Cloudflare Pages. Alternatively GitHub Pages.",
-      Date.now()
-    );
+    update(Date.now(), {
+      forPerson: "Here is how to put your site online.",
+      kind: "steps-for-you",
+      ready: false,
+    });
     await expect(
       run(threadOps.setStatus, { threadId: created.threadId, status: "done" })
-    ).rejects.toThrow("how-to or a choice of options");
-    lead(
-      "Your site is live: https://riyadh-shop.pages.dev. I put it on Cloudflare: free and fast.",
-      Date.now() + 1
-    );
+    ).rejects.toThrow("steps instead of the result");
+    update(Date.now() + 1, {
+      forPerson: "Your site is live.",
+      kind: "done",
+      ready: true,
+    });
     await run(threadOps.setStatus, {
       threadId: created.threadId,
       status: "done",
@@ -546,6 +614,11 @@ describe("back-reporting", () => {
       verdict: "clear",
       summary: "Still NOT ready: the money issues stand.",
       findings: [],
+      says: {
+        forPerson: "Two totals are still wrong.",
+        kind: "progress",
+        ready: false,
+      },
     });
     await expect(
       run(threadOps.setStatus, { threadId: created.threadId, status: "done" })
@@ -564,6 +637,7 @@ describe("back-reporting", () => {
       verdict: "clear",
       summary: "All good now.",
       findings: [],
+      says: { forPerson: "All good now.", kind: "done", ready: true },
     });
     await run(threadOps.setStatus, {
       threadId: created.threadId,

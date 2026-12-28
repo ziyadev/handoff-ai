@@ -208,6 +208,7 @@ describe("capabilities", () => {
     const result = await call(user(MEMBER), "roles_create", {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     });
@@ -255,6 +256,7 @@ describe("roles", () => {
     const input = {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     };
@@ -286,12 +288,14 @@ describe("roles", () => {
       {
         name: "Poster Designer",
         purpose: "Designs posters",
+        firstJob: "Design a poster",
         harness: "claude-code",
         model: "claude-sonnet-5-5",
       },
       {
         name: "Copywriter",
         purpose: "Writes copy",
+        firstJob: "Write the copy",
         harness: "claude-code",
         model: "claude-sonnet-5-5",
       },
@@ -330,6 +334,7 @@ describe("roles", () => {
     const role = {
       name: "Twin",
       purpose: "Same",
+      firstJob: "Do it",
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     };
@@ -343,6 +348,7 @@ describe("roles", () => {
     const result = await call(user(ADMIN), "roles_create", {
       name: "Docs Writer",
       purpose: "Reviews PRs",
+      firstJob: "Review the open PR",
       harness: "claude-code",
       model: "gpt-6.2-sol",
     });

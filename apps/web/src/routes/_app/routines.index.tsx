@@ -86,8 +86,8 @@ const NoRoutines = ({
     <EmptyState
       description={
         canCreate
-          ? "Run an agent on a schedule, or when something happens: a file lands in a folder, a form gets an entry, a task finishes. Each run opens a thread, so you review the work like any other. Start from a template or from scratch."
-          : "Routines run an agent on a schedule or when something happens, and open a thread each time. Ask a workspace admin for permission to start threads to create one."
+          ? "Run an agent on a schedule, or when something happens: a file lands in a folder, a form gets an entry, a task finishes. Each time, Handoff starts it as a new task, so you review the work like any other. Start from a template or from scratch."
+          : "Routines run an agent on a schedule or when something happens, and start a new task each time. Ask a workspace admin for permission to start tasks to create one."
       }
       icon={RepeatIcon}
       title="No routines yet"
@@ -201,7 +201,7 @@ function RoutinesPage() {
           </Button>
         ) : null
       }
-      subtitle="Work that repeats on a schedule or when something happens. Each run opens a thread."
+      subtitle="Work that repeats on a schedule or when something happens. Each time, Handoff starts it as a new task."
       title="Routines"
     >
       {body()}

@@ -75,7 +75,9 @@ const NON_ADMIN_MODULES: Record<string, string> = {
     "A person answers an agent's form of questions as their own reply (like typing it in the thread).",
   avatars: "The signed-in user's own profile picture.",
   browser:
-    "The desktop app's web browser window on this computer (open it to log in, which browser agents use); agents browse through their own browser MCP server, not Handoff tools.",
+    "The desktop app's web browser window on this computer (open it to log in); agents browse through their own browser MCP server, not Handoff tools.",
+  computerActions:
+    "A person's click on an agent's \"do this on my computer\" button, run on their own computer after their yes; never something an agent may trigger.",
   chats:
     "The signed-in member's own Home chats with the orchestrator; tasks go through the thread tools.",
   workspaceLogo: "Looks up the workspace's own logo on the web.",

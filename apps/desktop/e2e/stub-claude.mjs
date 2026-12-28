@@ -655,6 +655,10 @@ const reportResearch = async (prompt) => {
         status: "done",
         summary:
           "An orchestrator is a lead model that delegates to role agents.",
+        forPerson:
+          "An orchestrator is a lead that hands the work to its agents.",
+        kind: "done",
+        ready: true,
         facts: [],
         findings: [
           {
@@ -894,7 +898,10 @@ const main = async () => {
       arguments: {
         status: "done",
         summary: `Created ${fileName} with a greeting.`,
-        facts: [`Added ${fileName}`],
+        facts: [{ label: "Added", value: fileName }],
+        forPerson: "Made the greeting file.",
+        kind: "done",
+        ready: true,
       },
     });
   }

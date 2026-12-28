@@ -200,6 +200,7 @@ const statusText = (status: string): string =>
 const LABELS: Record<string, string> = {
   name: "Name",
   purpose: "What it does",
+  firstJob: "First job",
   instructions: "Instructions",
   harness: "AI app",
   model: "Model",
