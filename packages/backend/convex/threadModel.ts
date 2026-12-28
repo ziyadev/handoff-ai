@@ -633,6 +633,19 @@ export const threadAgentFields = {
   modelPinned: v.optional(v.boolean()),
   /** Orchestrators only: reasoning effort chosen for this thread. */
   reasoningEffort: v.optional(reasoningEffortValidator),
+  /**
+   * A team under the thread's lead that needs a person (teamAsks.ts): its
+   * question goes up to the lead, which asks the person once for every
+   * team (`forwardedId` = that ask). Cleared when the answer comes back.
+   */
+  pendingAsk: v.optional(
+    v.object({
+      question: v.string(),
+      choices: v.optional(v.array(v.string())),
+      at: v.number(),
+      forwardedId: v.optional(v.id("threadActivities")),
+    })
+  ),
 };
 
 /**

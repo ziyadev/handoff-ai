@@ -10,6 +10,7 @@ import {
   checkOrchestratorModelId,
   defaultOrchestratorModel,
 } from "./orchestratorModels";
+import { MAX_DEPARTMENT_IDEAS, newChildProblem } from "./orgChartModel";
 import { effectivePermissions, hasCapability } from "./permissions";
 import { checkMatch } from "./signalMatch";
 import { removeTargetSkills } from "./skillTables";
@@ -52,6 +53,7 @@ import {
   ensureTeam,
   SPECIALIST_DEFAULTS,
 } from "./teamSeed";
+import { releaseRemovedTeam } from "./threadOps";
 import {
   orchestratorDefaultMode,
   permissionModeRank,
@@ -168,9 +170,15 @@ const copyRoles = async (
 export interface NewSpecialist {
   charter: string;
   copyRoleIds: Id<"agentRoles">[];
+  /** Manager only (orgChart.ts): departments it may add later. */
+  departmentIdeas?: string[];
   icon: Doc<"orchestrators">["icon"];
+  /** A business manager (orgChart.ts). */
+  manager?: boolean;
   mark?: StoredMark;
   name: string;
+  /** The team it reports to (a department under a manager). */
+  parentOrchestratorId?: Id<"orchestrators">;
   scope: string[];
 }
 
@@ -190,6 +198,15 @@ export const createOrchestrator = async (
       "limit",
       `A workspace can have up to ${MAX_ORCHESTRATORS} orchestrators.`
     );
+  }
+  if (args.parentOrchestratorId) {
+    const problem = newChildProblem(
+      new Map(existing.map((doc) => [doc._id, doc])),
+      args.parentOrchestratorId
+    );
+    if (problem) {
+      throw teamError("invalid", problem);
+    }
   }
   const position =
     existing.reduce((max, doc) => Math.max(max, doc.position), -1) + 1;
@@ -218,6 +235,18 @@ export const createOrchestrator = async (
     charter: checkLongText("Charter", args.charter),
     scope: checkScope(args.scope),
     escalations: defaultSpecialistEscalations(),
+    ...(args.parentOrchestratorId
+      ? { parentOrchestratorId: args.parentOrchestratorId }
+      : {}),
+    ...(args.manager ? { manager: true } : {}),
+    ...(args.departmentIdeas && args.departmentIdeas.length > 0
+      ? {
+          departmentIdeas: args.departmentIdeas
+            .map((idea) => idea.trim().slice(0, 64))
+            .filter((idea) => idea.length > 0)
+            .slice(0, MAX_DEPARTMENT_IDEAS),
+        }
+      : {}),
   });
   await copyRoles(ctx, actor, id, args.copyRoleIds);
   return { id, slug };
@@ -648,7 +677,29 @@ export const archiveOrchestrator = async (
   if (!lead) {
     throw teamError("not_found", "This workspace has no lead orchestrator.");
   }
+  // A department's roles and sub-teams go to its manager, else to the lead.
+  const parent = doc.parentOrchestratorId
+    ? await ctx.db.get("orchestrators", doc.parentOrchestratorId)
+    : null;
+  const heir = parent && parent.archivedAt === undefined ? parent : lead;
   const now = Date.now();
+  const children = await ctx.db
+    .query("orchestrators")
+    .withIndex("by_parentOrchestratorId", (q) =>
+      q.eq("parentOrchestratorId", doc._id)
+    )
+    .take(MAX_ORCHESTRATORS);
+  for (const child of children) {
+    // biome-ignore lint/performance/noAwaitInLoops: a few teams under it.
+    await ctx.db.patch("orchestrators", child._id, {
+      parentOrchestratorId: heir.isLead ? undefined : heir._id,
+      revision: child.revision + 1,
+      updatedBy: actor.userId,
+      updatedAt: now,
+    });
+  }
+  // Work it still has going stops; whoever handed it the work takes over.
+  await releaseRemovedTeam(ctx, doc, actor.userId);
   const [roles, inbound, own] = await Promise.all([
     teamRoles(ctx, doc._id),
     inboundRules(ctx, doc._id),
@@ -669,7 +720,7 @@ export const archiveOrchestrator = async (
   await Promise.all([
     ...roles.map((role) =>
       ctx.db.patch("agentRoles", role._id, {
-        orchestratorId: lead._id,
+        orchestratorId: heir._id,
         revision: role.revision + 1,
         updatedBy: actor.userId,
         updatedAt: now,

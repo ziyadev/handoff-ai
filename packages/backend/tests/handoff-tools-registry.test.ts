@@ -34,6 +34,7 @@ const ADMIN_MODULES = [
   "agentFiles",
   "agentRoles",
   "orchestrators",
+  "orgChart",
   "orchestratorMemory",
   "repositories",
   "repoPrep",

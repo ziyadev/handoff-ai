@@ -5,6 +5,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { brainOf } from "./agentFiles";
 import type { EscalationRoute } from "./budgetModel";
 import { escalationPrompt, onCallFor } from "./budgetModel";
+import { chainAbove, chainPath } from "./handOffChain";
 import { runErrorSummary } from "./harnessModels";
 import { hasOpenRequest } from "./inboxNotify";
 import { handoffGrantFor } from "./mcpGrants";
@@ -24,6 +25,7 @@ import type {
   ContextRepository,
   ContextRole,
   ContextRun,
+  ContextTeamQuestion,
   SpecialistContext,
   TurnContext,
 } from "./orchestratorPrompt";
@@ -34,8 +36,16 @@ import {
 } from "./orchestratorPrompt";
 import { isPausedTurn } from "./orchestratorSetup";
 import { recordWait } from "./orchestratorWake";
+import {
+  childIds,
+  descendantIds,
+  handOffTargetIds,
+  nestedTeamIds,
+  teamIndex,
+} from "./orgChartModel";
 import { ORIGINAL_ASK_MAX, personBrief } from "./sessionBrief";
 import { orchestratorSkillIndex } from "./skillTables";
+import { openTeamAsks } from "./teamAsks";
 import { activeOrchestrators } from "./teamModel";
 import type { TeamMember } from "./teamWorkload";
 import {
@@ -453,6 +463,8 @@ const assigneeOf = (
 export interface TurnSetup {
   agentThreadId?: string;
   context: TurnContext;
+  /** A business manager's slug (add_department puts teams under it). */
+  managerSlug?: string;
   /** The thread's pinned model for this orchestrator, else its configured one. */
   modelId: string;
   /** The orchestrator taking the turn (the lead or a specialist). */
@@ -523,12 +535,104 @@ const turnModel = (
   };
 };
 
+/**
+ * Teams the orchestrator hands off to (orgChartModel.ts) and the roles it
+ * delegates to: the workspace lead reaches the top-level teams, everyone
+ * else its own teams under it; their descendants' roles aren't its to
+ * delegate to. A business manager has only its own roles (usually none).
+ */
+const teamOf = async (
+  ctx: QueryCtx,
+  thread: Doc<"threads">,
+  self: Doc<"orchestrators">,
+  active: readonly Doc<"agentRoles">[]
+) => {
+  const teams = await teamIndex(ctx, thread.organizationId);
+  const specialists = [...handOffTargetIds(teams, self._id)]
+    .map((id) => teams.get(id))
+    .filter(
+      (row): row is Doc<"orchestrators"> =>
+        row !== undefined && !row.isLead && row.acceptsHandoffs
+    )
+    .slice(0, MAX_SPECIALISTS);
+  const reachedThrough = new Set<Id<"orchestrators">>([
+    ...specialists.map((row) => row._id),
+    ...specialists.flatMap((row) => [...descendantIds(teams, row._id)]),
+    ...nestedTeamIds(teams),
+  ]);
+  reachedThrough.delete(self._id);
+  const roles = self.manager
+    ? active.filter((role) => role.orchestratorId === self._id)
+    : rolesFor(
+        active,
+        self._id,
+        self._id === thread.leadOrchestratorId,
+        reachedThrough
+      );
+  return { teams, specialists, roles };
+};
+
+/** A specialist's place in the org chart, when it's below another team. */
+const chainOf = (
+  agents: readonly Doc<"threadAgents">[],
+  thread: Doc<"threads">,
+  agent: Doc<"threadAgents">,
+  self: Doc<"orchestrators">
+): string | undefined =>
+  chainAbove(agents, thread, agent).length > 1 || self.parentOrchestratorId
+    ? chainPath(agents, thread, agent)
+    : undefined;
+
+/** A business manager's profile fields (none for anyone else). */
+const managerFieldsOf = (
+  self: Doc<"orchestrators">
+): { departmentIdeas?: string[]; manager?: boolean } =>
+  self.manager
+    ? { manager: true, departmentIdeas: self.departmentIdeas ?? [] }
+    : {};
+
+/** The names of the teams under `id` (a manager's departments). */
+const departmentsOf = (
+  teams: ReadonlyMap<Id<"orchestrators">, Doc<"orchestrators">>,
+  id: Id<"orchestrators">
+): { departments?: string[] } => {
+  const names = childIds(teams, id)
+    .map((child) => teams.get(child)?.name)
+    .filter((name): name is string => name !== undefined);
+  return names.length > 0 ? { departments: names } : {};
+};
+
+/** Teams waiting on the person through the lead (teamAsks.ts). */
+const teamQuestionsOf = (
+  agents: readonly Doc<"threadAgents">[],
+  thread: Doc<"threads">,
+  selfAgent: Doc<"threadAgents"> | null
+): { teamQuestions?: ContextTeamQuestion[] } => {
+  const open = selfAgent ? [] : openTeamAsks(agents);
+  if (open.length === 0) {
+    return {};
+  }
+  return {
+    teamQuestions: open.map((agent) => ({
+      key: agent.key,
+      path: chainPath(agents, thread, agent),
+      question: agent.pendingAsk?.question ?? "",
+      ...(agent.pendingAsk?.choices
+        ? { choices: agent.pendingAsk.choices }
+        : {}),
+      forwarded: agent.pendingAsk?.forwardedId !== undefined,
+    })),
+  };
+};
+
 /** A specialist's turn context: its lead and brief. */
 const specialistContext = (input: {
+  chain?: string;
   handoff: Awaited<ReturnType<typeof latestHandoff>>;
   lead: string;
 }): SpecialistContext => ({
   leadKey: input.lead,
+  ...(input.chain ? { chain: input.chain } : {}),
   handoff: input.handoff
     ? {
         fromKey: input.handoff.fromId,
@@ -698,24 +802,11 @@ export const load = internalQuery({
       ctx,
       thread.organizationId
     );
-    const specialists = selfAgent
-      ? []
-      : (
-          await ctx.db
-            .query("orchestrators")
-            .withIndex("by_organizationId_and_slug", (q) =>
-              q.eq("organizationId", thread.organizationId)
-            )
-            .take(MAX_SPECIALISTS)
-        ).filter(
-          (row) =>
-            !row.isLead && row.acceptsHandoffs && row.archivedAt === undefined
-        );
-    const roles = rolesFor(
-      active,
-      self._id,
-      self._id === thread.leadOrchestratorId,
-      new Set(specialists.map((row) => row._id))
+    const { teams, specialists, roles } = await teamOf(
+      ctx,
+      thread,
+      self,
+      active
     );
     const members = await teamMembers(
       ctx,
@@ -765,8 +856,16 @@ export const load = internalQuery({
         key: selfAgent?.key ?? lead,
         ...profileOf(self, chat),
         scope: self.scope,
+        ...managerFieldsOf(self),
       },
-      specialist: selfAgent ? specialistContext({ lead, handoff }) : undefined,
+      specialist: selfAgent
+        ? specialistContext({
+            lead,
+            handoff,
+            chain: chainOf(agents, thread, selfAgent, self),
+          })
+        : undefined,
+      ...teamQuestionsOf(agents, thread, selfAgent),
       suggestedRole: selfAgent ? undefined : await suggestedRoleOf(ctx, thread),
       roles: roles.map((role) => ({
         ...toContextRole(role),
@@ -799,6 +898,7 @@ export const load = internalQuery({
         roles: active
           .filter((role) => role.orchestratorId === row._id)
           .map((role) => ({ slug: role.slug, permission: role.permission })),
+        ...departmentsOf(teams, row._id),
       })),
       agents: await Promise.all(
         agents.map((agent) => toContextAgent(ctx, agent, roleSlugs, thread))
@@ -833,6 +933,7 @@ export const load = internalQuery({
       modelId,
       reasoningEffort,
       orchestratorPaused: isPausedTurn(self, selfAgent),
+      managerSlug: self.manager ? self.slug : undefined,
       specialistKey: selfAgent?.key,
       threadTitle: `${turnThreadName(thread)}${selfAgent ? ` (@${selfAgent.key})` : ""}`,
     };
