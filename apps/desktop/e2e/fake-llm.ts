@@ -305,6 +305,111 @@ const speakerOf = (request: ChatRequest): string => {
   );
 };
 
+/** The business manager flow (business-manager.ts). */
+export const BUSINESS_SAY = "I have a phone shop in Riyadh";
+export const MANAGER_NAME = "Riyadh Shop Manager";
+export const MANAGER_ASK =
+  "Run a summer sale for the shop: posters and a sale post";
+export const MANAGER_TASK_MARK = "Shop task:";
+export const MANAGER_TASK_TITLE = "Summer sale";
+export const MANAGER_CHAT_REPLY =
+  "On it. Marketing will make the posters; I'll tell you here when the sale is ready.";
+export const MANAGER_REPORT =
+  "Summer sale is ready: Marketing made the posters and the sale post. Nothing needs you now.";
+export const DEPARTMENT_NAME = "Marketing";
+export const DEPARTMENT_ROLE = "Poster Designer";
+const DEPARTMENT_SLUG = "marketing";
+const DEPARTMENT_ROLE_SLUG = "poster-designer";
+
+/** The Home chat with the manager: start the task, say so in plain words. */
+const managerChatScript = (request: ChatRequest): Step => {
+  const turn = turnTools(request.messages);
+  if (turn.includes("create_task")) {
+    return { text: MANAGER_CHAT_REPLY };
+  }
+  if (
+    lastUserText(request.messages).includes(MANAGER_ASK) &&
+    !calledTools(request.messages).includes("create_task")
+  ) {
+    return toolCall("create_task", {
+      title: MANAGER_TASK_TITLE,
+      description: `${MANAGER_TASK_MARK} posters and a sale post for the summer sale.`,
+    });
+  }
+  return { text: chatHiFrom(MANAGER_NAME) };
+};
+
+/**
+ * The manager's task: add Marketing (one approval), hand it the posters,
+ * report up in plain words. Marketing gives the posters to its Poster
+ * Designer and reports to the manager.
+ */
+const managerTaskScript = (request: ChatRequest): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  const system = request.messages.find((message) => message.role === "system");
+  const isDepartment = (system ? messageText(system) : "").includes(
+    "You are a specialist orchestrator"
+  );
+  if (isDepartment) {
+    if (!all.includes("delegate")) {
+      return toolCall("delegate", {
+        role: DEPARTMENT_ROLE_SLUG,
+        summary: "Summer sale posters",
+        task: "Research what makes a good summer sale poster for a phone shop and report what you made. STRESS-SLOW:6000",
+      });
+    }
+    if (turn.includes("delegate")) {
+      return toolCall("wait", {
+        on: "worker",
+        agent: `@${DEPARTMENT_ROLE_SLUG}`,
+        reason: "the posters",
+      });
+    }
+    if (!all.includes("report")) {
+      return toolCall("report", {
+        verdict: "clear",
+        summary: "The summer sale posters and the sale post are done.",
+        findings: [],
+      });
+    }
+    return toolCall("wait", { on: "person", reason: "nothing left" });
+  }
+  if (!all.includes("add_department")) {
+    return toolCall("add_department", {
+      name: DEPARTMENT_NAME,
+      charter: "Posters, posts and offers for the shop.",
+      agents: [{ name: DEPARTMENT_ROLE, purpose: "Designs sale posters." }],
+      reason: "the summer sale needs posters",
+    });
+  }
+  if (turn.includes("add_department")) {
+    return toolCall("wait", {
+      on: "approval",
+      reason: "your yes to add Marketing",
+    });
+  }
+  if (!all.includes("hand_off")) {
+    return toolCall("hand_off", {
+      orchestrator: DEPARTMENT_SLUG,
+      summary: "Summer sale posters",
+      task: "Make the summer sale posters and a sale post.",
+      reason: "posters are Marketing's job",
+    });
+  }
+  if (turn.includes("hand_off")) {
+    return toolCall("wait", {
+      on: "specialist",
+      agent: `@${DEPARTMENT_SLUG}`,
+      reason: "Marketing's posters",
+    });
+  }
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: MANAGER_REPORT });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
 /**
  * The Home chat: answer "hi" in text; start the folder task with
  * create_task; hand the chat over on "talk to the <role>"; answer as
@@ -314,6 +419,9 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
   const turn = turnTools(request.messages);
   const speaker = speakerOf(request);
+  if (speaker === MANAGER_NAME) {
+    return managerChatScript(request);
+  }
   if (speaker !== "Handoff") {
     return { text: chatHiFrom(speaker) };
   }
@@ -761,6 +869,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const available = new Set(request.tools?.map((tool) => tool.function.name));
   if (available.has("create_task")) {
     return chatScript(request, options);
+  }
+  if (asked.includes(MANAGER_TASK_MARK)) {
+    return managerTaskScript(request);
   }
   if (asked.includes(RESEARCH_MARK)) {
     return researchTaskScript(request, options);

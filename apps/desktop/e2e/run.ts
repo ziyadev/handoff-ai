@@ -56,6 +56,7 @@ import { RUNTIME_URL } from "../host/src/config.ts";
 import { setDeploymentEnv } from "../host/src/convex-admin.ts";
 import { runAskFormChecks } from "./ask-forms.ts";
 import { runBrowserChecks } from "./browser-use.ts";
+import { runBusinessManagerChecks } from "./business-manager.ts";
 import {
   AVATAR_MARK,
   CHAT_HI_REPLY,
@@ -1413,6 +1414,15 @@ try {
     path: join(OUT, "17-quick-prompt-ask.png"),
     omitBackground: true,
   });
+  // Last: a business manager changes who new chats talk to.
+  await runBusinessManagerChecks({
+    browser,
+    openUrl,
+    out: OUT,
+    step,
+    web: WEB,
+  });
+
   step("every agent run got the Handoff MCP config");
   expectMcpOnEveryRun(hostLog.join(""), bin);
   exitCode = 0;
