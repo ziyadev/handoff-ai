@@ -66,6 +66,7 @@ import {
   chatHiFrom,
   DIRECT_DONE_REPLY,
   DIRECT_FOLDER_ASK,
+  DRAFTED_TEAM,
   FOLDER_ADDED_REPLY,
   PICK_FOLDER_ASK,
   PICKER_FALLBACK_REPLY,
@@ -81,6 +82,7 @@ import {
   TICKET_BODY,
   TICKET_REPLY_START,
   TICKET_TITLE,
+  WRITTEN_INSTRUCTIONS,
 } from "./fake-llm.ts";
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 import { dualShot, runGoogleChecks } from "./google.ts";
@@ -1190,6 +1192,58 @@ try {
   if (!llm.calls.includes("draw_mark")) {
     throw new Error("Generate never asked the model");
   }
+  step("New team from one sentence, then a three-field New agent on it");
+  await page.goto(`${WEB}/dashboard`);
+  const teamComposer = page.getByLabel("Message Handoff");
+  await teamComposer.fill("/team");
+  await page.getByRole("option", { name: /New team/u }).waitFor();
+  await teamComposer.press("Enter");
+  await page.getByRole("heading", { name: "New team" }).waitFor();
+  await page.getByRole("tab", { name: "Describe it" }).click();
+  await page
+    .getByLabel("What should this team take care of?")
+    .fill("Plan our company events and book the venues");
+  await page.getByRole("button", { name: "Draft my team" }).click();
+  // The model's draft, editable before anything is made.
+  await page
+    .getByLabel(`${DRAFTED_TEAM.agents[0]?.name}: name`)
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  await shot("13b-new-team-draft");
+  await page.getByRole("button", { name: "Create team" }).click();
+  await page.waitForURL((url) => url.pathname === "/orchestrators/events", {
+    timeout: 30_000,
+  });
+  await page.goto(`${WEB}/dashboard`);
+  const agentComposer = page.getByLabel("Message Handoff");
+  await agentComposer.fill("/agent");
+  await page.getByRole("option", { name: /New agent/u }).waitFor();
+  await agentComposer.press("Enter");
+  await page.getByRole("heading", { name: "New agent" }).waitFor();
+  await page.getByLabel("Name").fill("Newsletter writer");
+  await page
+    .getByLabel("What should it do?")
+    .fill("Writes our weekly newsletter from the week's news");
+  await page.getByRole("button", { name: "Write it for me" }).click();
+  // "Write it for me" fills the box with the model's instructions.
+  await page.waitForFunction(
+    (written) =>
+      [...document.querySelectorAll("textarea")].some(
+        (box) => box.value === written
+      ),
+    WRITTEN_INSTRUCTIONS,
+    { timeout: STEP_TIMEOUT_MS }
+  );
+  await shot("13c-new-agent");
+  await page.getByRole("button", { name: "Create agent" }).click();
+  await page.waitForURL((url) => url.pathname === "/agents/newsletter-writer", {
+    timeout: 30_000,
+  });
+  for (const call of ["team_draft", "agent_instructions"]) {
+    if (!llm.calls.includes(call)) {
+      throw new Error(`the create flows never asked the model (${call})`);
+    }
+  }
+
   process.stdout.write(`  model calls: ${llm.calls.join(", ")}\n`);
   const log = hostLog.join("");
   if (CLI_SOURCE !== "pinned" && log.includes("tools: installing")) {
