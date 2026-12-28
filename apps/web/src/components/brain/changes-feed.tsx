@@ -68,7 +68,10 @@ export const ChangeItem = ({
     change.reason,
   ].filter((part) => part.length > 0);
   return (
-    <li className="border-divider flex flex-col gap-1.5 border-t px-3.5 py-2.5 first:border-t-0">
+    <li
+      className="border-divider flex flex-col gap-1.5 border-t px-3.5 py-2.5 first:border-t-0"
+      data-slot="file-change"
+    >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p

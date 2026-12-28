@@ -29,6 +29,7 @@ import {
   MEMORY_FILE,
   NOTE_FILE_MAX,
   NOTE_FILES,
+  ownerKindValidator,
   PATH_HELP,
   parseAgentPath,
   patchText,
@@ -1688,5 +1689,64 @@ export const recent = query({
           row.organizationId === actor.organizationId && row.ownerKind === kind
       )
       .map(viewOf);
+  },
+});
+
+const LEARNED_SCAN = 500;
+
+export const learnedCounts = async (
+  ctx: QueryCtx,
+  organizationId: string,
+  since: number
+): Promise<
+  { count: number; ownerId: string; ownerKind: "orchestrator" | "role" }[]
+> => {
+  const rows = await ctx.db
+    .query("agentFileChanges")
+    .withIndex("by_organizationId", (q) =>
+      q.eq("organizationId", organizationId)
+    )
+    .order("desc")
+    .take(LEARNED_SCAN);
+  const counts = new Map<
+    string,
+    { count: number; ownerId: string; ownerKind: "orchestrator" | "role" }
+  >();
+  for (const row of rows) {
+    if (row._creationTime < since) {
+      break;
+    }
+    if (row.undoneAt !== undefined) {
+      continue;
+    }
+    const key = `${row.ownerKind}:${row.ownerId}`;
+    const entry = counts.get(key) ?? {
+      ownerKind: row.ownerKind,
+      ownerId: row.ownerId,
+      count: 0,
+    };
+    entry.count += 1;
+    counts.set(key, entry);
+  }
+  return [...counts.values()];
+};
+
+/**
+ * How many changes each agent's files got since `since` (not undone): the
+ * "Learned 3 things this week" line on team cards. Pass `since` rounded
+ * (e.g. to the hour) so the query stays cached.
+ */
+export const learnedSince = query({
+  args: { since: v.number() },
+  returns: v.array(
+    v.object({
+      ownerKind: ownerKindValidator,
+      ownerId: v.string(),
+      count: v.number(),
+    })
+  ),
+  handler: async (ctx, { since }) => {
+    const actor = await teamReader(ctx);
+    return actor ? await learnedCounts(ctx, actor.organizationId, since) : [];
   },
 });

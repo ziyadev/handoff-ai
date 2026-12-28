@@ -473,6 +473,18 @@ describe("people", () => {
   });
 });
 
+test("learnedSince counts each agent's changes, without undone ones", async () => {
+  await write({ path: "AGENT.md", content: "One." });
+  await write({ path: "USER.md", content: "- Calm pacing." });
+  await write({ agent: "video-researcher", path: "MEMORY.md", content: "- x" });
+  const last = rows("agentFileChanges").at(-1) as Row;
+  await agentFiles.undoChange(inner as never, adminActor, last as never);
+  const counts = await agentFiles.learnedCounts(inner as never, ORG, 0);
+  expect(counts).toEqual([
+    { ownerKind: "orchestrator", ownerId: studioId, count: 2 },
+  ]);
+});
+
 describe("prompts", () => {
   const context = {
     agents: [],
