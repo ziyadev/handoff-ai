@@ -1,11 +1,12 @@
 import { api } from "@handoff/backend/convex/_generated/api";
-import { Cancel01Icon, SparklesIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { InstallCount, SkillTile } from "#/components/skills/skill-parts.tsx";
+import { SkillPicker } from "#/components/skills/skill-picker.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
@@ -88,8 +89,8 @@ export const TargetSkills = ({ target }: TargetSkillsProps) => {
     body = (
       <div className="text-fg-2 flex flex-col items-start gap-2 rounded-xl border border-dashed px-4 py-3.5 text-sm">
         <p>
-          No skills yet. Skills are instructions and scripts from skills.sh the
-          agent loads when a task fits.
+          No skills yet. A skill is a procedure the agent follows when a task
+          fits: add one, or write your own.
         </p>
       </div>
     );
@@ -116,12 +117,15 @@ export const TargetSkills = ({ target }: TargetSkillsProps) => {
         {rows.length > 0 ? (
           <span className="text-fg-3 text-xs tabular-nums">{rows.length}</span>
         ) : null}
-        <Button asChild className="ml-auto" size="sm" variant="secondary">
-          <Link to="/skills">
-            <Icon icon={SparklesIcon} />
-            Browse skills
-          </Link>
-        </Button>
+        {canManage ? (
+          <span className="ml-auto">
+            <SkillPicker
+              {...(target.kind === "role"
+                ? { roleId: target.id }
+                : { orchestratorId: target.id })}
+            />
+          </span>
+        ) : null}
       </div>
       {body}
     </section>

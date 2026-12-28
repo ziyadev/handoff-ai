@@ -408,6 +408,71 @@ describe("agent files", () => {
   });
 });
 
+describe("people", () => {
+  const person = { organizationId: ORG, userId: ADMIN };
+
+  test("teach appends one line to MEMORY.md, in Recent changes with undo", async () => {
+    const owner = {
+      kind: "role" as const,
+      doc: rows("agentRoles").find((row) => row._id === researcherId) as never,
+    };
+    await agentFiles.writeFileOf(
+      inner as never,
+      agentFiles.personEditor(person as never),
+      owner,
+      "MEMORY.md",
+      "- Pexels first.",
+      ""
+    );
+    await agentFiles.teachNote(inner as never, person as never, owner, {
+      note: "  Open with the product on screen,\n no logo sting ",
+      from: "HND-7 Make the Fern video",
+    });
+    const files = await agentFiles.filesOf(inner as never, {
+      ...owner,
+      doc: rows("agentRoles").find((row) => row._id === researcherId) as never,
+    });
+    expect(files.find((file) => file.path === "MEMORY.md")?.content).toBe(
+      "- Pexels first.\n- Open with the product on screen, no logo sting"
+    );
+    const last = rows("agentFileChanges").at(-1) as Row;
+    expect(last).toMatchObject({
+      actorName: "You",
+      label: "updated MEMORY.md",
+      reason: "Taught from HND-7 Make the Fern video",
+    });
+    await agentFiles.undoChange(inner as never, adminActor, last as never);
+    const after = await agentFiles.filesOf(inner as never, owner);
+    expect(after.find((file) => file.path === "MEMORY.md")?.content).toBe(
+      "- Pexels first."
+    );
+  });
+
+  test("a person adds a workspace skill to one agent only", async () => {
+    await write({
+      path: "skills/fern-documentary/SKILL.md",
+      content: SKILL_MD,
+    });
+    const owner = {
+      kind: "role" as const,
+      doc: rows("agentRoles").find((row) => row._id === researcherId) as never,
+    };
+    await agentFiles.installPackage(
+      inner as never,
+      agentFiles.personEditor(person as never),
+      owner,
+      { skill: "fern-documentary", reason: "" }
+    );
+    const installs = rows("skillInstalls");
+    expect(
+      installs.map((row) => row.roleId ?? row.orchestratorId).sort()
+    ).toEqual([researcherId, studioId].sort());
+    expect((rows("agentFileChanges").at(-1) as Row).label).toBe(
+      "added skill fern-documentary"
+    );
+  });
+});
+
 describe("prompts", () => {
   const context = {
     agents: [],

@@ -117,6 +117,8 @@ export const EXCLUDED: Readonly<Record<string, string>> = {
   "agentFiles:write": BRAIN_UI,
   "agentFiles:remove": BRAIN_UI,
   "agentFiles:undo": BRAIN_UI,
+  "agentFiles:addSkill": BRAIN_UI,
+  "agentFiles:teach": BRAIN_UI,
   "skills:search": SKILLS_UI,
   "skills:browse": SKILLS_UI,
   "skills:preview": SKILLS_UI,

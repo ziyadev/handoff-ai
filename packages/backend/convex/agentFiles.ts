@@ -1,8 +1,10 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
+  action,
   internalMutation,
   internalQuery,
   mutation,
@@ -46,7 +48,7 @@ import {
   skillFileValidator,
 } from "./skillModel";
 import type { SkillDownloadFields } from "./skills";
-import { ensurePackage, packageOf } from "./skills";
+import { downloadSkill, ensurePackage, packageOf } from "./skills";
 import { deletePackage, installsOfTarget, packageFiles } from "./skillTables";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamWriter, teamReader } from "./teamAccess";
@@ -845,7 +847,7 @@ const writeSkill = async (
 };
 
 /** Writes one file of an agent (replacing it): AGENT.md, a note or a skill file. */
-const writeFileOf = async (
+export const writeFileOf = async (
   ctx: MutationCtx,
   editor: Editor,
   owner: Owner,
@@ -1189,6 +1191,55 @@ const downloadValidator = v.object({
   totalBytes: v.number(),
 });
 
+/** Puts a workspace (or freshly downloaded) skill on an agent, with history. */
+export const installPackage = async (
+  ctx: MutationCtx,
+  editor: Editor,
+  owner: Owner,
+  args: {
+    download?: SkillDownloadFields;
+    installs?: number;
+    name?: string;
+    reason: string;
+    skill: string;
+  }
+): Promise<Result> => {
+  let pkg = await findPackage(ctx, editor.organizationId, args.skill);
+  if (!pkg) {
+    if (!(args.download && isSkillId(args.skill.trim()))) {
+      return refuse(
+        `No skill "${args.skill}" in this workspace. Use find_skills and pass its id (owner/repo/name).`
+      );
+    }
+    pkg = await ensurePackage(ctx, teamActorOf(editor), {
+      skillId: args.skill.trim(),
+      name: args.name ?? args.download.slug,
+      installs: args.installs ?? 0,
+      download: args.download,
+    });
+  }
+  const has = (await ownerSkills(ctx, owner)).some(
+    (item) => item._id === pkg._id
+  );
+  if (has) {
+    return {
+      note: `${owner.doc.name} already has the skill "${pkg.dirName}".`,
+      activityId: null,
+    };
+  }
+  await insertInstall(ctx, editor, owner, pkg._id);
+  return await record(ctx, editor, {
+    owner,
+    path: `skills/${pkg.dirName}/${SKILL_FILE}`,
+    op: "install",
+    label: `added skill ${pkg.dirName}`,
+    reason: args.reason,
+    before: "",
+    after: pkg.description ? `${pkg.dirName}: ${pkg.description}` : pkg.dirName,
+    undo: { kind: "skill_added", packageId: pkg._id },
+  });
+};
+
 export const installForAgent = internalMutation({
   args: {
     ...agentArgs,
@@ -1202,42 +1253,7 @@ export const installForAgent = internalMutation({
   handler: async (ctx, args) => {
     const editor = await agentEditor(ctx, args.actor, args.activityId);
     const owner = await ownerFor(ctx, editor, args.agent);
-    let pkg = await findPackage(ctx, editor.organizationId, args.skill);
-    if (!pkg) {
-      if (!(args.download && isSkillId(args.skill.trim()))) {
-        return refuse(
-          `No skill "${args.skill}" in this workspace. Use find_skills and pass its id (owner/repo/name).`
-        );
-      }
-      pkg = await ensurePackage(ctx, teamActorOf(editor), {
-        skillId: args.skill.trim(),
-        name: args.name ?? args.download.slug,
-        installs: args.installs ?? 0,
-        download: args.download as SkillDownloadFields,
-      });
-    }
-    const has = (await ownerSkills(ctx, owner)).some(
-      (item) => item._id === pkg._id
-    );
-    if (has) {
-      return {
-        note: `${owner.doc.name} already has the skill "${pkg.dirName}".`,
-        activityId: null,
-      };
-    }
-    await insertInstall(ctx, editor, owner, pkg._id);
-    return await record(ctx, editor, {
-      owner,
-      path: `skills/${pkg.dirName}/${SKILL_FILE}`,
-      op: "install",
-      label: `added skill ${pkg.dirName}`,
-      reason: args.reason,
-      before: "",
-      after: pkg.description
-        ? `${pkg.dirName}: ${pkg.description}`
-        : pkg.dirName,
-      undo: { kind: "skill_added", packageId: pkg._id },
-    });
+    return await installPackage(ctx, editor, owner, args);
   },
 });
 
@@ -1336,7 +1352,7 @@ const ownerById = async (
   };
 };
 
-const personEditor = (actor: TeamActor): Editor => ({
+export const personEditor = (actor: TeamActor): Editor => ({
   actorKey: `user:${actor.userId}`,
   actorName: "You",
   canEditTeam: true,
@@ -1368,6 +1384,116 @@ export const write = mutation({
     const actor = await requireTeamWriter(ctx);
     const owner = await ownerById(ctx, actor.organizationId, kind, id);
     await writeFileOf(ctx, personEditor(actor), owner, path, content, "");
+    return null;
+  },
+});
+
+/**
+ * A person adds a skill to one agent (the skill picker): a workspace skill,
+ * or a catalog one with its download (`addSkill` fetches it first).
+ */
+export const installForPerson = internalMutation({
+  args: {
+    ...ownerArgs,
+    skill: v.string(),
+    name: v.optional(v.string()),
+    installs: v.optional(v.number()),
+    download: v.optional(downloadValidator),
+  },
+  returns: v.null(),
+  handler: async (ctx, { kind, id, ...args }) => {
+    const actor = await requireTeamWriter(ctx);
+    const owner = await ownerById(ctx, actor.organizationId, kind, id);
+    await installPackage(ctx, personEditor(actor), owner, {
+      ...args,
+      download: args.download as SkillDownloadFields | undefined,
+      reason: "",
+    });
+    return null;
+  },
+});
+
+/** Whether the workspace already holds a skill (no download needed). */
+export const workspaceHasSkill = internalQuery({
+  args: { skill: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, { skill }) => {
+    const actor = await teamReader(ctx);
+    return actor
+      ? (await findPackage(ctx, actor.organizationId, skill)) !== null
+      : false;
+  },
+});
+
+/** One click in the skill picker: the skill goes on this agent, nowhere else. */
+export const addSkill = action({
+  args: {
+    ...ownerArgs,
+    skill: v.string(),
+    name: v.optional(v.string()),
+    installs: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    await ctx.runMutation(internal.skills.managerOrg, {});
+    const has: boolean = await ctx.runQuery(
+      internal.agentFiles.workspaceHasSkill,
+      { skill: args.skill }
+    );
+    const download =
+      has || !isSkillId(args.skill.trim())
+        ? undefined
+        : await downloadSkill(args.skill.trim());
+    await ctx.runMutation(internal.agentFiles.installForPerson, {
+      ...args,
+      ...(download ? { download } : {}),
+    });
+    return null;
+  },
+});
+
+const TEACH_MAX = 500;
+const WHITESPACE_RUN = /\s+/gu;
+
+export const teachNote = async (
+  ctx: MutationCtx,
+  actor: TeamActor,
+  owner: Owner,
+  { note, from }: { from?: string; note: string }
+): Promise<void> => {
+  const line = note.replace(WHITESPACE_RUN, " ").trim().slice(0, TEACH_MAX);
+  if (!line) {
+    throw teamError("invalid", "Write what it should remember.");
+  }
+  const { memory } = await noteFilesOf(ctx, owner);
+  const next = memory.trim() ? `${memory.trim()}\n- ${line}` : `- ${line}`;
+  if (next.length > NOTE_FILE_MAX) {
+    throw teamError(
+      "limit",
+      "Its MEMORY.md is full. Open its Brain and tidy it first."
+    );
+  }
+  await writeFileOf(
+    ctx,
+    personEditor(actor),
+    owner,
+    MEMORY_FILE,
+    next,
+    from ? `Taught from ${from.slice(0, 120)}` : "Taught"
+  );
+};
+
+/**
+ * "Do it like this from now on": a person's note goes into the agent's
+ * MEMORY.md as one line, in its Recent changes with Undo.
+ */
+export const teach = mutation({
+  args: { ...ownerArgs, note: v.string(), from: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { kind, id, note, from }) => {
+    const actor = await requireTeamWriter(ctx);
+    const owner = await ownerById(ctx, actor.organizationId, kind, id);
+    await teachNote(ctx, actor, owner, { note, from });
     return null;
   },
 });

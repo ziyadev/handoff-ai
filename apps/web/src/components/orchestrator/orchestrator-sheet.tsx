@@ -11,9 +11,9 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
-import { BrainSettings } from "#/components/agent-files/brain-settings.tsx";
 import { EditSheet, FormField } from "#/components/agent-roles/edit-sheet.tsx";
 import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
+import { BrainSection } from "#/components/brain/brain-files.tsx";
 import { DefaultModePicker } from "#/components/orchestrator/default-mode-picker.tsx";
 import type { OnCallOption } from "#/components/orchestrator/escalation-settings.tsx";
 import { EscalationSettings } from "#/components/orchestrator/escalation-settings.tsx";
@@ -438,10 +438,7 @@ const LeadSections = ({
       </EditorSection>
 
       <EditorSection description={BRAIN_DESCRIPTION} id="brain" title="Brain">
-        <BrainSettings
-          readOnly={readOnly}
-          target={{ kind: "orchestrator", id: orchestrator._id }}
-        />
+        <BrainSection orchestratorId={orchestrator._id} />
       </EditorSection>
 
       <EditorSection
@@ -575,10 +572,7 @@ const SpecialistSections = ({
       </EditorSection>
 
       <EditorSection description={BRAIN_DESCRIPTION} id="brain" title="Brain">
-        <BrainSettings
-          readOnly={readOnly}
-          target={{ kind: "orchestrator", id: orchestrator._id }}
-        />
+        <BrainSection orchestratorId={orchestrator._id} />
       </EditorSection>
 
       <EditorSection

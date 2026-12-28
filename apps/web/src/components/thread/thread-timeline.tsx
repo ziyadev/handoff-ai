@@ -28,7 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActivityChanges } from "#/components/agent-files/file-changes.tsx";
+import { ActivityChanges } from "#/components/brain/changes-feed.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
 import { InlineMarkdown, Markdown } from "#/components/markdown.tsx";

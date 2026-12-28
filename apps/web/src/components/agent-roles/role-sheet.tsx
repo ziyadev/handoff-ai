@@ -4,7 +4,6 @@ import { cn } from "cn";
 import type { ChangeEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
-import { BrainSettings } from "#/components/agent-files/brain-settings.tsx";
 import { AskFirstField } from "#/components/agent-roles/ask-first-field.tsx";
 import {
   EditSheet,
@@ -21,6 +20,7 @@ import {
   TeamAvatar,
 } from "#/components/agent-roles/role-parts.tsx";
 import { MarkPicker } from "#/components/avatars/mark-picker.tsx";
+import { BrainSection } from "#/components/brain/brain-files.tsx";
 import {
   HarnessIcon,
   IntegrationIcon,
@@ -295,14 +295,12 @@ const OwnerField = ({
 };
 
 const RoleForm = ({
-  canManage,
   draft,
   orchestrators,
   icon,
   roleId,
   update,
 }: {
-  canManage: boolean;
   draft: AgentRoleInput;
   orchestrators: readonly OrchestratorView[];
   /** The icon the saved role had before marks. */
@@ -404,10 +402,7 @@ const RoleForm = ({
             USER.md, MEMORY.md and its skills. Every session reads them, and it
             updates them when you give it feedback.
           </p>
-          <BrainSettings
-            readOnly={!canManage}
-            target={{ kind: "role", id: roleId }}
-          />
+          <BrainSection roleId={roleId} />
         </SheetSection>
       ) : null}
 
@@ -561,7 +556,6 @@ const RoleEditor = ({
   return (
     <SheetForm disabled={!canManage} id={formId} onSubmit={submit}>
       <RoleForm
-        canManage={canManage}
         draft={draft}
         icon={base?.icon}
         orchestrators={orchestrators}

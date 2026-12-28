@@ -7,7 +7,7 @@ import { cn } from "cn";
 import { useMutation } from "convex/react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
-import { FileChangeDiff } from "#/components/agent-files/file-change-diff.tsx";
+import { FileChangeDiff } from "#/components/brain/file-change-diff.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Collapse } from "#/components/ui/collapse.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
@@ -177,6 +177,37 @@ export const ActivityChanges = ({
       changes={data}
       empty="These changes are no longer recorded."
       withOwner={(data ?? []).some((change) => !change.self)}
+    />
+  );
+};
+
+const FEED_LIMIT = 10;
+
+/**
+ * "What changed": an agent's recent file changes (its own, its lead's and
+ * people's), newest first, each with its diff and Undo. Standalone.
+ */
+export const ChangesFeed = ({
+  limit = FEED_LIMIT,
+  orchestratorId,
+  roleId,
+}: {
+  limit?: number;
+  orchestratorId?: string;
+  roleId?: string;
+}) => {
+  const target =
+    roleId === undefined
+      ? { kind: "orchestrator" as const, id: orchestratorId ?? "" }
+      : { kind: "role" as const, id: roleId };
+  const { data } = useQuery(
+    convexQuery(api.agentFiles.recent, { ...target, limit })
+  );
+  return (
+    <ChangeList
+      changes={data}
+      empty="Nothing yet. When it updates its files, or you do, the change shows up here with Undo."
+      showActor
     />
   );
 };

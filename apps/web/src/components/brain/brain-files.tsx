@@ -11,13 +11,16 @@ import { useMutation } from "convex/react";
 import type { ChangeEvent, KeyboardEvent } from "react";
 import { useCallback, useId, useState } from "react";
 import { toast } from "sonner";
-import { ChangeList } from "#/components/agent-files/file-changes.tsx";
+import { ChangesFeed } from "#/components/brain/changes-feed.tsx";
+import { SkillPicker } from "#/components/skills/skill-picker.tsx";
 import { Button } from "#/components/ui/button.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Input } from "#/components/ui/input.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
 import { Textarea } from "#/components/ui/textarea.tsx";
-import { skillErrorMessage } from "#/lib/skills.ts";
+import type { SkillOwner } from "#/lib/skills.ts";
+import { ownerTarget, skillErrorMessage } from "#/lib/skills.ts";
+import { useCanManageTeam } from "#/lib/team.ts";
 
 // The "Brain" section of an orchestrator's or agent role's settings: its own
 // files, stored in Handoff (never in anyone's project folder). AGENT.md is
@@ -241,19 +244,23 @@ const FileEditor = ({
   );
 };
 
-const RECENT_LIMIT = 10;
+export type BrainOwnerProps = SkillOwner;
 
-export const BrainSettings = ({
-  readOnly,
-  target,
-}: {
-  readOnly: boolean;
-  target: BrainTarget;
-}) => {
+/**
+ * An agent's files as a list: open one to read or edit it, write a new
+ * skill, or add one from the workspace or skills.sh. Standalone: the agent
+ * peek, the profile and the settings sheets mount it.
+ */
+export const BrainFiles = (
+  props: BrainOwnerProps & {
+    /** Defaults to whether the viewer may manage agents. */
+    readOnly?: boolean;
+  }
+) => {
+  const canManage = useCanManageTeam();
+  const readOnly = props.readOnly ?? !canManage;
+  const target = ownerTarget(props);
   const { data: files } = useQuery(convexQuery(api.agentFiles.list, target));
-  const { data: changes } = useQuery(
-    convexQuery(api.agentFiles.recent, { ...target, limit: RECENT_LIMIT })
-  );
   const [editor, setEditor] = useState<EditorState | null>(null);
   const openFile = useCallback(
     (path: string) => {
@@ -303,23 +310,23 @@ export const BrainSettings = ({
         />
       ) : null}
       {readOnly || editor?.isNew ? null : (
-        <Button
-          className="w-fit"
-          onClick={newSkill}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          <Icon icon={Add01Icon} />
-          New skill
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <SkillPicker {...props} />
+          <Button onClick={newSkill} size="sm" type="button" variant="ghost">
+            <Icon icon={Add01Icon} />
+            Write a skill
+          </Button>
+        </div>
       )}
-      <h4 className="text-fg-2 mt-2 text-sm font-medium">Recent changes</h4>
-      <ChangeList
-        changes={changes}
-        empty="No changes yet. When it updates its files, or you do, they show up here with Undo."
-        showActor
-      />
     </div>
   );
 };
+
+/** BrainFiles, then its Recent changes: the settings sheets' Brain section. */
+export const BrainSection = (props: BrainOwnerProps) => (
+  <div className="flex flex-col gap-2.5">
+    <BrainFiles {...props} />
+    <h4 className="text-fg-2 mt-2 text-sm font-medium">Recent changes</h4>
+    <ChangesFeed {...props} />
+  </div>
+);
