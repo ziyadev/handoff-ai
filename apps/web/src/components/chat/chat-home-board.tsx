@@ -21,6 +21,7 @@ import { Link } from "@tanstack/react-router";
 import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AskFormDialogButton } from "#/components/ask/ask-form-dock.tsx";
 import { LiveBar } from "#/components/chat/chat-tasks.tsx";
 import { ApprovalAnswer, AskAnswer } from "#/components/inbox/answer-ask.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
@@ -222,6 +223,36 @@ const WorkingNow = ({
 
 // ---- Needs you -----------------------------------------------------------------
 
+/** Approve / Deny, a form's dialog, or quick replies and a reply box. */
+const NeedsAnswer = ({ item }: { item: NeedsYouItem }) => {
+  if (item.approvalId) {
+    return (
+      <ApprovalAnswer
+        approvalId={item.approvalId}
+        capability={item.capability}
+      />
+    );
+  }
+  if (item.questions) {
+    return (
+      <AskFormDialogButton
+        activityId={item.activityId}
+        authorName={item.fromName}
+        intro={item.intro ?? item.text}
+        questions={item.questions}
+        threadId={item.threadDocId}
+      />
+    );
+  }
+  return (
+    <AskAnswer
+      choices={item.choices}
+      placeholder={`Answer ${item.fromName}…`}
+      threadId={item.threadDocId}
+    />
+  );
+};
+
 /** An ask or an approval, answered right here (components/inbox/answer-ask). */
 const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
   <li className="flex min-w-0 gap-2.5 rounded-lg px-2.5 py-2">
@@ -242,18 +273,7 @@ const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
           </span>
         </span>
       </ThreadLink>
-      {item.approvalId ? (
-        <ApprovalAnswer
-          approvalId={item.approvalId}
-          capability={item.capability}
-        />
-      ) : (
-        <AskAnswer
-          choices={item.choices}
-          placeholder={`Answer ${item.fromName}…`}
-          threadId={item.threadDocId}
-        />
-      )}
+      <NeedsAnswer item={item} />
     </div>
   </li>
 );
