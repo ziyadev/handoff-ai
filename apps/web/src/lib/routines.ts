@@ -103,8 +103,7 @@ export const pauseReasonText: Record<RoutinePauseReason, string> = {
   manual: "Paused manually.",
   schedule_invalid: "Schedule can't produce a next run — edit it.",
   owner_removed: "Paused because its owner left the workspace.",
-  owner_lost_permission:
-    "Paused because its owner can no longer start threads.",
+  owner_lost_permission: "Paused because its owner can no longer start tasks.",
   failures: "Stopped after 3 failed runs in a row.",
   awaiting_approval:
     "An agent suggested this routine. It starts once you turn it on.",
@@ -152,7 +151,7 @@ export const runReasonText = (run: RoutineRunRow): string | null => {
     return `Failed to start: ${run.error ?? "unknown error"}`;
   }
   if (reason === "timed_out") {
-    return "Timed out — its thread was still open after 24 hours";
+    return "Timed out — its task was still open after 24 hours";
   }
   return null;
 };

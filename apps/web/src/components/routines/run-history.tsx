@@ -116,7 +116,7 @@ export const RunHistory = ({
     if (results.length === 0) {
       return (
         <p className="text-fg-3 px-4 py-7 text-center text-sm">
-          No runs yet. Each run shows up here with the thread it opened.
+          No runs yet. Each one shows up here with the task it started.
         </p>
       );
     }

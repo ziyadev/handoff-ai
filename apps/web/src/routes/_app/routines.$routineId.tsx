@@ -20,6 +20,7 @@ import {
   RoutineActions,
   TakeOverButton,
 } from "#/components/routines/routine-actions.tsx";
+import { RoutineName } from "#/components/routines/routine-name.tsx";
 import { RoutineSheet } from "#/components/routines/routine-sheet.tsx";
 import { RoutineStatusBadge } from "#/components/routines/routine-status-badge.tsx";
 import { RunHistory } from "#/components/routines/run-history.tsx";
@@ -38,6 +39,7 @@ import {
 } from "#/components/ui/card.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import { Skeleton } from "#/components/ui/skeleton.tsx";
+import { IS_DESKTOP } from "#/lib/desktop.ts";
 import {
   formatDateTimeValue,
   formatDateValue,
@@ -133,11 +135,11 @@ const DetailsCard = ({ routine }: { routine: RoutineRow }) => {
             </span>
           </Property>
           {routine.trigger?.kind === "folder" ? null : (
-            <Property label="Repository">
-              {routine.repoFullName ?? <Muted>Let Handoff pick</Muted>}
+            <Property label={IS_DESKTOP ? "Folder" : "Repository"}>
+              {routine.repoFullName ?? <Muted>Handoff picks</Muted>}
             </Property>
           )}
-          <Property label="Orchestrator">
+          <Property label="Handled by">
             {routine.orchestratorName ?? `${leadName} (lead)`}
           </Property>
           <Property label="Priority">
@@ -150,7 +152,7 @@ const DetailsCard = ({ routine }: { routine: RoutineRow }) => {
             {routine.permissionMode ? (
               PERMISSION_MODE_INFO[routine.permissionMode].label
             ) : (
-              <Muted>Orchestrator default</Muted>
+              <Muted>Usual setting</Muted>
             )}
           </Property>
           <Property label="Overlap">
@@ -302,9 +304,7 @@ const RoutineView = ({
       <div className="mb-5 flex flex-wrap items-start gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl leading-[1.2] font-semibold tracking-[-0.022em] text-balance max-sm:text-xl">
-              {routine.name}
-            </h1>
+            <RoutineName routine={routine} />
             <RoutineStatusBadge
               pauseReason={routine.pauseReason}
               status={routine.status}
@@ -328,7 +328,7 @@ const RoutineView = ({
         <div className="flex min-w-0 flex-col gap-6">
           <Card>
             <CardHeader>
-              <CardTitle>Prompt</CardTitle>
+              <CardTitle>What happens</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-base leading-[1.6] break-words whitespace-pre-wrap">

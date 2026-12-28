@@ -440,6 +440,9 @@ const managerTaskScript = (request: ChatRequest): ToolCall => {
         verdict: "clear",
         summary: "The summer sale posters and the sale post are done.",
         findings: [],
+        forPerson: "The summer sale posters and the sale post are done.",
+        kind: "done",
+        ready: true,
       });
     }
     return toolCall("wait", { on: "person", reason: "nothing left" });
@@ -786,7 +789,11 @@ const needsYouScript = (request: ChatRequest): ToolCall => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   if (!all.includes("request_human")) {
-    return toolCall("request_human", { question: NEEDS_YOU_QUESTION });
+    return toolCall("request_human", {
+      question: NEEDS_YOU_QUESTION,
+      forPerson: NEEDS_YOU_QUESTION,
+      kind: "question",
+    });
   }
   if (turn.includes("request_human")) {
     return toolCall("wait", { on: "person", reason: "your go-ahead" });
@@ -857,6 +864,8 @@ const shopScript = (request: ChatRequest): Step => {
     return toolCall("request_human", {
       question: SHOP_INTRO,
       questions: SHOP_QUESTIONS,
+      forPerson: "A few quick questions so the team fits your shop.",
+      kind: "question",
     });
   }
   return {
@@ -893,6 +902,8 @@ const formTaskScript = (request: ChatRequest): ToolCall => {
     return toolCall("request_human", {
       question: FORM_TASK_INTRO,
       questions: FORM_TASK_QUESTIONS,
+      forPerson: "Two things before I plan the spring sale email.",
+      kind: "question",
     });
   }
   if (turn.includes("request_human")) {

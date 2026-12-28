@@ -110,6 +110,9 @@ const roleFields = async (
   if (patch.containerSize !== undefined) {
     fields.containerSize = patch.containerSize;
   }
+  if (patch.firstJob !== undefined) {
+    fields.firstJob = checkShortText("First job", patch.firstJob);
+  }
   return fields;
 };
 

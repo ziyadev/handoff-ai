@@ -323,6 +323,9 @@ const report = (
     verdict,
     summary,
     findings: [],
+    forPerson: summary,
+    kind: verdict === "clear" ? "done" : "failed",
+    ready: verdict === "clear",
   });
 
 describe("business manager setup", () => {
@@ -553,7 +556,11 @@ describe("stress: the shop manager runs a hierarchy", () => {
     const marketingAsk = await tool(
       scopeFor(threadId, { agentKey: shop.marketing.slug }),
       "request_human",
-      { question: "Which colors should the sale posters use?" }
+      {
+        question: "Which colors should the sale posters use?",
+        forPerson: "Which colors should the sale posters use?",
+        kind: "question",
+      }
     );
     expect(marketingAsk).toMatchObject({
       ok: true,
@@ -565,6 +572,8 @@ describe("stress: the shop manager runs a hierarchy", () => {
       {
         question: "Should the sale page show prices with VAT?",
         choices: ["With VAT", "Without"],
+        forPerson: "Prices with or without VAT?",
+        kind: "choice",
       }
     );
     expect(websiteAsk).toMatchObject({ ok: true });
@@ -587,6 +596,8 @@ describe("stress: the shop manager runs a hierarchy", () => {
     const merged = await tool(scopeFor(threadId), "request_human", {
       question:
         "Two quick ones for the sale: 1) Which poster colors? 2) Prices with or without VAT?",
+      forPerson: "Two quick questions about the sale.",
+      kind: "question",
     });
     expect(merged).toMatchObject({ ok: true });
     const asks = rows("threadActivities").filter(

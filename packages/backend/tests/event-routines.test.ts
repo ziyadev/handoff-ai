@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { RoutineEvent, RoutineTrigger } from "../convex/routineModel";
+import { ROUTINE_NAME_SOFT_MAX, routineNameOf } from "../convex/routineModel";
 import {
   cleanTrigger,
   describeTrigger,
@@ -509,6 +510,21 @@ describe("agent-proposed routines", () => {
       (item) => item.routineId === proposed.routineId
     );
     expect(ask?.title).toBe("Turn on routine Log receipts?");
+    expect(ask?.preview).toBe(
+      "When a photo lands in my Receipts folder → Log each receipt photo into the sales table."
+    );
+    // The thread it was set up in shows it as one card ("Turn it on?").
+    const shown = await run<{ _id: Id<"routines"> }[]>(routines.proposedIn, {
+      threadId: thread._id,
+    });
+    expect(shown.map((item) => item._id)).toEqual([proposed.routineId]);
+    const elsewhere = await fakeThread({
+      createdBy: OWNER,
+      status: "progress",
+    });
+    expect(await run(routines.proposedIn, { threadId: elsewhere._id })).toEqual(
+      []
+    );
     // Nothing runs before the OK.
     expect((await fireEvent(proposed.routineId, pdfEvent())).status).toBe(
       "inactive"
@@ -579,5 +595,32 @@ describe("file activity", () => {
         roots
       )
     ).toBe("Renamed 'scan.pdf' → 2026-12 Lease.pdf");
+  });
+});
+
+describe("routine names from the two sentences", () => {
+  test("what + when, a 'when' that already says what, and long words", () => {
+    expect(
+      routineNameOf("Tell my team I'm in.", "when I join the office Wi-Fi")
+    ).toBe("Tell my team I'm in when I join the office Wi-Fi");
+    expect(
+      routineNameOf(
+        "rename and file it",
+        "when a PDF lands in this folder, rename and file it"
+      )
+    ).toBe("When a PDF lands in this folder, rename and file it");
+    expect(routineNameOf("", "every weekday at 9am")).toBe(
+      "Every weekday at 9am"
+    );
+    expect(routineNameOf("post the sales summary", "")).toBe(
+      "Post the sales summary"
+    );
+    const long = routineNameOf(
+      "Read every new support email, sort it by urgency and draft a reply for each one",
+      "every morning"
+    );
+    expect(long.length).toBeLessThanOrEqual(ROUTINE_NAME_SOFT_MAX);
+    expect(long.startsWith("Read every new support email")).toBe(true);
+    expect(long.endsWith(" ")).toBe(false);
   });
 });
