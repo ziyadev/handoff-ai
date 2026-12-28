@@ -234,3 +234,11 @@ export const moveMemoryIntoFiles = async (
     ? Number(result.moved)
     : 0;
 };
+
+/**
+ * Gives routines saved before the single "When…" box their words and
+ * preview (migrations.ts routineWhenWordsNow). Safe on every start.
+ */
+export const fillRoutineWhenWords = async (adminKey: string): Promise<void> => {
+  await runFunction(adminKey, "migrations:routineWhenWordsNow");
+};

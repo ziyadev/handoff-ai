@@ -81,6 +81,8 @@ export const parseCompletion = (
 };
 
 export interface CompleteTextInput {
+  /** Structured output: the answer is JSON matching this schema. */
+  jsonSchema?: { name: string; schema: Record<string, unknown> };
   /** Output cap (incl. reasoning on models that must reason). */
   maxTokens: number;
   /** Model slug; default: the fast model of the current mode. */
@@ -121,6 +123,14 @@ export const completeText = async (
         temperature: input.temperature ?? 0.2,
         // GLM (OpenRouter) rejects `enabled: false` ("Reasoning is mandatory").
         ...(model.startsWith("z-ai/") ? { reasoning: { effort: "low" } } : {}),
+        ...(input.jsonSchema
+          ? {
+              response_format: {
+                type: "json_schema",
+                json_schema: { ...input.jsonSchema, strict: false },
+              },
+            }
+          : {}),
         usage: { include: true },
         messages: [
           { role: "system", content: input.system },
