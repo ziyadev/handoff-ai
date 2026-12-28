@@ -484,9 +484,7 @@ const MobileTabBar = () => {
             {isAppIcon(tab.icon) ? (
               <Icon className="size-4" icon={tab.icon} />
             ) : null}
-            {tab.to === "/inbox" && counts && counts.inboxUnread > 0
-              ? dot
-              : null}
+            {tab.to === "/inbox" && counts && counts.needsYou > 0 ? dot : null}
           </span>
           {tab.label}
         </Link>
@@ -494,7 +492,7 @@ const MobileTabBar = () => {
       <button className={itemClass} onClick={openMore} type="button">
         <span className="relative">
           <Icon className="size-4" icon={MoreHorizontalIcon} />
-          {counts && counts.liveSessions > 0 ? dot : null}
+          {counts && counts.workingNow > 0 ? dot : null}
         </span>
         More
       </button>

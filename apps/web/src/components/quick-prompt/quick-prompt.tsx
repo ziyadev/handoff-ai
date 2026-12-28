@@ -6,6 +6,7 @@ import type { PaletteItem } from "#/components/command-palette.tsx";
 import {
   PaletteItemHint,
   PaletteItemIcon,
+  PaletteItemLabel,
   THREAD_ITEM_PREFIX,
   usePaletteGroups,
 } from "#/components/command-palette.tsx";
@@ -184,7 +185,7 @@ export const QuickPrompt = () => {
                 value={item.id}
               >
                 <PaletteItemIcon item={item} />
-                <span className="truncate">{item.label}</span>
+                <PaletteItemLabel item={item} />
                 <PaletteItemHint item={item} />
               </CommandItem>
             ))}

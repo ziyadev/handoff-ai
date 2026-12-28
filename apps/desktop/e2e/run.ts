@@ -17,7 +17,10 @@
  * strip under its update that opens each in the viewer; a research task's
  * files (made in its scratch sandbox) still open after the sandbox is gone,
  * and Handoff linking them in the Home chat shows them there, folder too
- * (presented-files-ui.ts). In the Home
+ * (presented-files-ui.ts). A task that asks a yes/no question shows on
+ * Home's "Needs you" and the Inbox badge until answered on Home; the
+ * palette finds it by a word said in it and finds agents by name; Tasks >
+ * Results lists the files agents made (home-truth.ts). In the Home
  * chat, "hi" gets a reply and no task; "add a HELLO.md to the folder called
  * chat-notes" starts a task linked in the chat (the folder found and added
  * by create_task), the agent writes the file and the task reports back into
@@ -84,6 +87,7 @@ import {
 } from "./fake-llm.ts";
 import { E2E_SKILL, E2E_SKILL_DIR, startFakeSkills } from "./fake-skills.ts";
 import { dualShot, runGoogleChecks } from "./google.ts";
+import { runHomeTruthChecks } from "./home-truth.ts";
 import {
   agyInstallerDir,
   git,
@@ -734,6 +738,16 @@ try {
   const directThreadUrl = page.url();
   const filesPage = await openFilesWindow(browser, openUrl);
   await expectThreadStrip(filesPage, { out: OUT, threadUrl: directThreadUrl });
+
+  await runHomeTruthChecks({
+    browser,
+    newThread,
+    openUrl,
+    out: OUT,
+    page,
+    step,
+    web: WEB,
+  });
 
   /** The task links on the Tasks page (chats never show there). */
   // The Tasks page's own rows: the sidebar lists only a few recent tasks.

@@ -1,17 +1,12 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { api } from "@handoff/backend/convex/_generated/api";
+import type { Id } from "@handoff/backend/convex/_generated/dataModel";
 import type { SignalView } from "@handoff/backend/convex/signalModel";
 import { useQuery } from "@tanstack/react-query";
 import type { FunctionReturnType } from "convex/server";
 import { useMemo } from "react";
 import type { PipTone } from "#/components/thread/thread-parts.tsx";
-import type { InboxView, ThreadInboxView } from "#/lib/inbox.ts";
-import {
-  actorParticipant,
-  isPendingApproval,
-  isThreadItem,
-  recentInboxQuery,
-} from "#/lib/inbox.ts";
+import { actorParticipant, recentInboxQuery } from "#/lib/inbox.ts";
 import { colorFor } from "#/lib/person-color.ts";
 import { repositoriesOverviewQuery } from "#/lib/repositories.ts";
 import type { PageQuery } from "#/lib/route-data.ts";
@@ -60,10 +55,14 @@ export const signalsTodayQuery = convexQuery(api.signals.list, {
   paginationOpts: { numItems: SIGNALS_TODAY_LIMIT, cursor: null },
 });
 
+/** The viewer's open asks and approvals (the one "needs you" set). */
+export const needsInputQuery = convexQuery(api.inbox.needsInput, {});
+
 /** What Home shows before anything is opened (composer, setup, cards). */
 export const HOME_QUERIES: readonly PageQuery[] = [
   setupStatusQuery,
   recentInboxQuery,
+  needsInputQuery,
   threadListQuery,
   orchestratorsQuery,
   repositoriesOverviewQuery,
@@ -83,6 +82,12 @@ export type NeedsYouKind =
   | "connection";
 
 export interface NeedsYouItem {
+  /** Pending approval: the approval's timeline row (Approve / Deny act on it). */
+  approvalId?: string;
+  /** A workspace-change approval: the capability approving it needs. */
+  capability?: string;
+  /** An ask's quick replies (one click answers it). */
+  choices?: readonly string[];
   from: Participant;
   fromName: string;
   id: string;
@@ -90,70 +95,54 @@ export interface NeedsYouItem {
   link: { hash?: string; threadId: string };
   pr?: { additions: number; deletions: number; number: number };
   text: string;
+  /** The thread's Convex id (a reply goes there). */
+  threadDocId: Id<"threads">;
   threadKey: string;
+  threadTitle: string;
   time: string;
+  /** Not seen yet. */
+  unread: boolean;
 }
 
-const kindOfItem = (item: ThreadInboxView): NeedsYouKind =>
-  item.kind === "review" ? "pr" : item.kind;
+export type NeedsInputItem = FunctionReturnType<
+  typeof api.inbox.needsInput
+>[number];
 
-const textOfItem = (item: InboxView): string => {
-  const { detail } = item;
-  if (detail?.kind === "approval") {
-    return detail.question;
-  }
-  if (detail?.kind === "review") {
-    return detail.title;
-  }
-  return item.preview || item.title;
-};
+export const toNeedsYou = (
+  item: NeedsInputItem,
+  now: number
+): NeedsYouItem => ({
+  id: item._id,
+  kind: item.kind,
+  from: actorParticipant(item.actor),
+  fromName: item.actor.name,
+  text: item.title,
+  threadKey: item.threadKey,
+  threadTitle: item.threadTitle,
+  threadDocId: item.threadId,
+  link: {
+    threadId: threadParam(item.threadKey),
+    hash: item.activityId ? `activity-${item.activityId}` : undefined,
+  },
+  ...(item.kind === "approval" && item.activityId
+    ? { approvalId: item.activityId }
+    : {}),
+  ...(item.capability ? { capability: item.capability } : {}),
+  ...(item.choices ? { choices: item.choices } : {}),
+  time: formatAgoAt(item.createdAt, now),
+  unread: item.unread,
+});
 
-/** Still waiting on the viewer: a pending approval, or unread and unresolved. */
-const needsViewer = (item: InboxView): boolean => {
-  if (item.archivedAt !== undefined || item.resolvedAt !== undefined) {
-    return false;
-  }
-  if (item.kind === "approval") {
-    return isPendingApproval(item);
-  }
-  return item.readAt === undefined;
-};
-
-const toNeedsYou = (item: ThreadInboxView, now: number): NeedsYouItem => {
-  const { detail } = item;
-  return {
-    id: item._id,
-    kind: kindOfItem(item),
-    from: actorParticipant(item.actor),
-    fromName: item.actor.name,
-    text: textOfItem(item),
-    threadKey: item.thread.key,
-    link: {
-      threadId: threadParam(item.thread.key),
-      hash: item.activityId ? `activity-${item.activityId}` : undefined,
-    },
-    pr:
-      detail?.kind === "review"
-        ? {
-            number: detail.number,
-            additions: detail.additions,
-            deletions: detail.deletions,
-          }
-        : undefined,
-    time: formatAgoAt(item.createdAt, now),
-  };
-};
-
+/**
+ * What waits on the viewer: open asks and pending approvals, read or not
+ * (`inbox.needsInput`; the Inbox badge counts the same set). Leaves the list
+ * once answered, wherever it was answered.
+ */
 export const useNeedsYou = (): CardState<NeedsYouItem> => {
   const now = useNow();
-  const { data, isError } = useQuery(recentInboxQuery);
+  const { data, isError } = useQuery(needsInputQuery);
   const items = useMemo(
-    () =>
-      // Routine rows have no thread; they live in the inbox only.
-      (data?.page ?? [])
-        .filter(isThreadItem)
-        .filter(needsViewer)
-        .map((item) => toNeedsYou(item, now)),
+    () => (data ?? []).map((item) => toNeedsYou(item, now)),
     [data, now]
   );
   return {
@@ -308,6 +297,8 @@ const isActiveState = (state: SessionState) =>
 export const useLiveSessions = (): CardState<LiveSession> & {
   running: number;
   spend: number;
+  /** Only the ones working right now (a turn starting or running). */
+  working: LiveSession[];
 } => {
   const now = useNow();
   const { data, isError } = useQuery(workspaceSessionsListQuery);
@@ -355,11 +346,16 @@ export const useLiveSessions = (): CardState<LiveSession> & {
         ),
     [data, members, now]
   );
+  const working = useMemo(
+    () => sessions.filter((session) => session.tone === "working"),
+    [sessions]
+  );
   return {
     items: sessions,
     isPending: data === undefined && !isError,
     isError,
-    running: sessions.filter((session) => session.tone === "working").length,
+    running: working.length,
+    working,
     spend: sessions.reduce((sum, session) => sum + session.cost, 0),
   };
 };
