@@ -21,6 +21,8 @@ import type { ReactNode } from "react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AppSidebar } from "#/components/app-sidebar.tsx";
+import { ArtifactPanel } from "#/components/artifacts/artifact-panel.tsx";
+import { ArtifactPanelProvider } from "#/components/artifacts/artifact-panel-context.tsx";
 import { ConnectionBar } from "#/components/connection-bar.tsx";
 import { InboxBell } from "#/components/inbox/inbox-bell.tsx";
 import type { AppPath } from "#/components/nav-items.ts";
@@ -252,6 +254,9 @@ const PageCrumbs = ({ pathname }: { pathname: string }) => {
   // which part of the app this is.
   if (CHAT_PATH.test(pathname)) {
     return <PageCrumb>Home</PageCrumb>;
+  }
+  if (pathname.startsWith("/artifacts/")) {
+    return <PageCrumb>Made by your agents</PageCrumb>;
   }
   const orchestrator = ORCHESTRATOR_PATH.exec(pathname)?.groups?.slug;
   if (orchestrator !== undefined) {
@@ -583,62 +588,68 @@ export const AppShell = ({ user, onSignOut, children }: AppShellProps) => {
   return (
     <ShortcutHintsProvider visible={showShortcutHints}>
       <ThreadPeekProvider>
-        <RecentThreadsProvider>
-          {IS_DESKTOP ? <HostLoginsReconciler /> : null}
-          <SidebarProvider className="h-dvh min-h-0">
-            <ShellHotkeys
-              onNewThread={newThread}
-              onOpenPalette={openPalette}
-              onOpenShortcuts={openShortcuts}
-            />
-            {IS_DESKTOP ? (
-              <QuickActionBridge
+        <ArtifactPanelProvider>
+          <RecentThreadsProvider>
+            {IS_DESKTOP ? <HostLoginsReconciler /> : null}
+            <SidebarProvider className="h-dvh min-h-0">
+              <ShellHotkeys
                 onNewThread={newThread}
+                onOpenPalette={openPalette}
                 onOpenShortcuts={openShortcuts}
               />
-            ) : null}
-            <AppSidebar
-              onNewThread={newThread}
-              onOpenPalette={openPalette}
-              onSignOut={onSignOut}
-              user={user}
-            />
-            <SidebarInset className="min-h-0 min-w-0">
               {IS_DESKTOP ? (
-                <DesktopTitleBar />
-              ) : (
-                <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
-              )}
-              <ConnectionBar />
-              <div className="relative flex min-h-0 flex-1 flex-col">
-                <RouteProgress />
-                <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
-                  {children}
-                </div>
-              </div>
-              <MobileTabBar />
-            </SidebarInset>
-            <AgentPeekHost />
-            <Suspense>
-              {paletteOpened ? (
-                <CommandPalette
+                <QuickActionBridge
                   onNewThread={newThread}
-                  onOpenChange={setPaletteOpen}
                   onOpenShortcuts={openShortcuts}
-                  open={paletteOpen}
                 />
               ) : null}
-            </Suspense>
-            <Suspense>
-              {shortcutsOpened ? (
-                <KeyboardShortcutsDialog
-                  onOpenChange={setShortcutsOpen}
-                  open={shortcutsOpen}
-                />
-              ) : null}
-            </Suspense>
-          </SidebarProvider>
-        </RecentThreadsProvider>
+              <AppSidebar
+                onNewThread={newThread}
+                onOpenPalette={openPalette}
+                onSignOut={onSignOut}
+                user={user}
+              />
+              <SidebarInset className="min-h-0 min-w-0">
+                {IS_DESKTOP ? (
+                  <DesktopTitleBar />
+                ) : (
+                  <TopBar onNewThread={newThread} onOpenPalette={openPalette} />
+                )}
+                <ConnectionBar />
+                <div className="relative flex min-h-0 flex-1">
+                  <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                    <RouteProgress />
+                    <div className="nav:[scrollbar-gutter:stable] min-h-0 flex-1 overflow-auto">
+                      {children}
+                    </div>
+                  </div>
+                  {/* What an agent made, beside any page (artifact-panel.tsx). */}
+                  <ArtifactPanel />
+                </div>
+                <MobileTabBar />
+              </SidebarInset>
+              <AgentPeekHost />
+              <Suspense>
+                {paletteOpened ? (
+                  <CommandPalette
+                    onNewThread={newThread}
+                    onOpenChange={setPaletteOpen}
+                    onOpenShortcuts={openShortcuts}
+                    open={paletteOpen}
+                  />
+                ) : null}
+              </Suspense>
+              <Suspense>
+                {shortcutsOpened ? (
+                  <KeyboardShortcutsDialog
+                    onOpenChange={setShortcutsOpen}
+                    open={shortcutsOpen}
+                  />
+                ) : null}
+              </Suspense>
+            </SidebarProvider>
+          </RecentThreadsProvider>
+        </ArtifactPanelProvider>
       </ThreadPeekProvider>
     </ShortcutHintsProvider>
   );

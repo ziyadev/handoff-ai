@@ -431,6 +431,11 @@ describe("/mcp endpoint", () => {
       "delete_agent_file",
       "find_skills",
       "install_skill",
+      "create_artifact",
+      "update_artifact",
+      "read_artifact",
+      "query_artifact_rows",
+      "show_ui",
       "threads_search",
       "threads_read",
     ]);

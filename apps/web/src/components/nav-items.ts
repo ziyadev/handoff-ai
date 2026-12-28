@@ -2,6 +2,7 @@ import {
   BotIcon,
   CellularNetworkIcon,
   ComputerTerminal01Icon,
+  DashboardSquare01Icon,
   Home03Icon,
   InboxIcon,
   MessageMultiple01Icon,
@@ -36,6 +37,7 @@ export type SettingsPath =
 /** Routes under the `_app` layout. Keep in sync with `routes/_app/*.tsx`. */
 export type AppPath =
   | "/dashboard"
+  | "/apps"
   | "/inbox"
   | "/my-threads"
   | "/threads"
@@ -77,6 +79,9 @@ export const primaryNav: NavItem[] = [
     to: "/threads",
     goKey: "t",
   },
+  // Forms agents made for you to fill in every day (a sales log, a stock
+  // count): a daily habit, so one click from anywhere, not inside a task.
+  { label: "Apps", icon: DashboardSquare01Icon, to: "/apps", goKey: "p" },
   // Every team and its agents; one click peeks any of them.
   { label: "Team", icon: BotIcon, to: "/teams", goKey: "a" },
 ];
@@ -177,6 +182,7 @@ export const goTargets: NavItem[] = [
 /** Page titles for breadcrumbs, keyed by path. */
 export const pageTitle: Record<AppPath, string> = {
   "/dashboard": "Home",
+  "/apps": "Apps",
   "/inbox": "Inbox",
   "/my-threads": "My threads",
   "/threads": "Tasks",

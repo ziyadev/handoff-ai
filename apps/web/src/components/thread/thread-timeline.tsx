@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MessageParts } from "#/components/artifacts/message-parts.tsx";
 import { ActivityChanges } from "#/components/brain/changes-feed.tsx";
 import { AttachmentStrip } from "#/components/files/attachment-strip.tsx";
 import { FilesScope } from "#/components/files/files-scope.tsx";
@@ -348,6 +349,12 @@ const Update = ({
       </p>
       <AttachmentStrip files={item.attachments} />
     </FilesScope>
+    <MessageParts
+      artifacts={item.artifacts}
+      blocks={item.blocks}
+      chat={false}
+      threadId={undefined}
+    />
     {item.facts.length > 0 && (
       <Disclosure
         className="mt-1"

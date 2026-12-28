@@ -6,6 +6,7 @@ import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { buildFileTools } from "./agentFileTools";
+import { buildArtifactTools } from "./artifactTools";
 import { withAttachments } from "./attachments";
 import { isDesktop } from "./harnessFallback";
 import type { ModelEndpoint } from "./llmGateway";
@@ -855,6 +856,7 @@ const buildTurnTools = async (
     ...(github ? buildGitTools(ctx, bridge) : {}),
     ...buildInspectTools(ctx, bridge),
     ...buildFileTools(ctx, scope),
+    ...buildArtifactTools(ctx, scope),
     ...planning,
   };
   return {
