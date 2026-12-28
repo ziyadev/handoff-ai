@@ -22,6 +22,7 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LiveBar } from "#/components/chat/chat-tasks.tsx";
+import { ApprovalAnswer, AskAnswer } from "#/components/inbox/answer-ask.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
 import {
   ParticipantAvatar,
@@ -39,12 +40,9 @@ import {
 import { chatLabel } from "#/lib/chats.ts";
 import type { ChatSummary } from "#/lib/chats-api.ts";
 import { chatListQuery } from "#/lib/chats-api.ts";
-import type {
-  LiveSession,
-  NeedsYouItem,
-  NeedsYouKind,
-} from "#/lib/home-cards.ts";
+import type { LiveSession } from "#/lib/home-cards.ts";
 import { useLiveSessions, useNeedsYou } from "#/lib/home-cards.ts";
+import type { NeedsYouItem } from "#/lib/needs-you.ts";
 import { onboardingSavedQuery } from "#/lib/onboarding.ts";
 import { folderTail } from "#/lib/repo-label.ts";
 import type { Repository } from "#/lib/repositories.ts";
@@ -146,9 +144,9 @@ const PanelQuiet = ({ children }: { children: ReactNode }) => (
   <p className="text-fg-3 px-2.5 pt-0.5 pb-2 text-sm">{children}</p>
 );
 
-// ---- Running now ---------------------------------------------------------------
+// ---- Working now ---------------------------------------------------------------
 
-const RunningRow = ({
+const WorkingRow = ({
   now,
   session,
 }: {
@@ -169,9 +167,6 @@ const RunningRow = ({
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-1.5 text-sm">
           <span className="truncate font-medium">{session.agent}</span>
-          <span className="text-fg-3 shrink-0 font-mono text-[11.5px]">
-            {session.threadKey}
-          </span>
         </span>
         <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
           <PipDot tone={session.tone} />
@@ -181,20 +176,20 @@ const RunningRow = ({
       <span className="text-fg-3 shrink-0 text-xs tabular-nums">
         {shortDuration(now - session.startedAt)}
       </span>
-      {session.tone === "working" ? (
-        <LiveBar className="absolute inset-x-2.5 bottom-0 opacity-60" />
-      ) : null}
+      <LiveBar className="absolute inset-x-2.5 bottom-0 opacity-60" />
     </Link>
   </li>
 );
 
-const RunningNow = ({
+/**
+ * Agents with a turn running right now: idle ones (done with their turn)
+ * leave the list, and the header counts exactly the rows.
+ */
+const WorkingNow = ({
   isPending,
-  running,
   sessions,
 }: {
   isPending: boolean;
-  running: number;
   sessions: readonly LiveSession[];
 }) => {
   const now = useSecondTick();
@@ -208,7 +203,7 @@ const RunningNow = ({
       ) : (
         <ul className="flex flex-col">
           {sessions.slice(0, MAX_ROWS).map((session) => (
-            <RunningRow key={session.id} now={now} session={session} />
+            <WorkingRow key={session.id} now={now} session={session} />
           ))}
         </ul>
       );
@@ -216,9 +211,9 @@ const RunningNow = ({
   return (
     <Panel
       action={<PanelLink to="/sessions">All</PanelLink>}
-      count={running}
+      count={sessions.length}
       icon={Activity01Icon}
-      title="Running now"
+      title="Working now"
     >
       {body}
     </Panel>
@@ -227,35 +222,39 @@ const RunningNow = ({
 
 // ---- Needs you -----------------------------------------------------------------
 
-const needsLabel: Record<NeedsYouKind, string> = {
-  approval: "Approve",
-  request: "Answer",
-  mention: "Mention",
-  pr: "Review",
-  failure: "Failed",
-  assignment: "Assigned",
-  connection: "Reconnect",
-};
-
+/** An ask or an approval, answered right here (components/inbox/answer-ask). */
 const NeedsRow = ({ item }: { item: NeedsYouItem }) => (
-  <li>
-    <ThreadLink
-      className={ROW}
-      hash={item.link.hash}
-      threadId={item.link.threadId}
-    >
-      <ParticipantAvatar participant={item.from} size={20} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{item.text}</span>
-        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
-          <span className="text-brand font-medium">
-            {needsLabel[item.kind]}
-          </span>
-          <span className="font-mono text-[11.5px]">{item.threadKey}</span>
-          <span className="truncate">· {item.time}</span>
+  <li className="flex min-w-0 gap-2.5 rounded-lg px-2.5 py-2">
+    <ParticipantAvatar participant={item.from} size={20} />
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <ThreadLink
+        className="hover:text-foreground focus-visible:ring-ring flex min-w-0 flex-col rounded-sm outline-none focus-visible:ring-2"
+        hash={item.link.hash}
+        threadId={item.link.threadId}
+      >
+        <span className="line-clamp-2 text-sm leading-snug font-medium">
+          {item.text}
         </span>
-      </span>
-    </ThreadLink>
+        <span className="text-fg-3 flex min-w-0 items-center gap-1.5 text-xs">
+          <span className="text-fg-2 shrink-0">{item.fromName}</span>
+          <span className="truncate">
+            · {item.threadTitle} · {item.time}
+          </span>
+        </span>
+      </ThreadLink>
+      {item.approvalId ? (
+        <ApprovalAnswer
+          approvalId={item.approvalId}
+          capability={item.capability}
+        />
+      ) : (
+        <AskAnswer
+          choices={item.choices}
+          placeholder={`Answer ${item.fromName}…`}
+          threadId={item.threadDocId}
+        />
+      )}
+    </div>
   </li>
 );
 
@@ -272,19 +271,24 @@ const NeedsYou = ({
       items.length === 0 ? (
         <p className="text-fg-3 flex items-center gap-1.5 px-2.5 pt-0.5 pb-2 text-sm">
           <Icon className="text-green size-4" icon={CheckmarkCircle02Icon} />
-          You're all caught up.
+          Nothing waits on you.
         </p>
       ) : (
-        <ul className="flex flex-col">
+        <ul className="divide-divider flex flex-col divide-y">
           {items.slice(0, MAX_ROWS).map((item) => (
             <NeedsRow item={item} key={item.id} />
           ))}
         </ul>
       );
   }
+  const more = items.length - MAX_ROWS;
   return (
     <Panel
-      action={<PanelLink to="/inbox">Inbox</PanelLink>}
+      action={
+        <PanelLink to="/inbox">
+          {more > 0 ? `${more} more in Inbox` : "Inbox"}
+        </PanelLink>
+      }
       count={items.length}
       icon={InboxIcon}
       loud
@@ -585,21 +589,20 @@ export const ChatHomeBoard = ({
     folders.length === 0 &&
     sessions.items.length === 0 &&
     needsYou.items.length === 0;
-  const hasWork = sessions.items.length > 0 || needsYou.items.length > 0;
+  const hasWork = sessions.working.length > 0 || needsYou.items.length > 0;
   const panels: ReactNode[] = [];
   if (!(brandNew || loading)) {
     if (hasWork) {
       panels.push(
-        <RunningNow
-          isPending={sessions.isPending}
-          key="running"
-          running={sessions.running}
-          sessions={sessions.items}
-        />,
         <NeedsYou
           isPending={needsYou.isPending}
           items={needsYou.items}
           key="needs"
+        />,
+        <WorkingNow
+          isPending={sessions.isPending}
+          key="working"
+          sessions={sessions.working}
         />
       );
     }

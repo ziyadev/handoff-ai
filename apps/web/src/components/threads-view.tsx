@@ -40,6 +40,7 @@ import {
 } from "#/components/ui/select.tsx";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group.tsx";
 import { CHECK_CONNECTION_AND_RELOAD, IS_DESKTOP } from "#/lib/desktop.ts";
+import { useThreadSearch } from "#/lib/recent-threads.ts";
 import { repositoriesOverviewQuery, useRepoLabel } from "#/lib/repositories.ts";
 import type { OrchestratorId } from "#/lib/team-types.ts";
 import type { ThreadStatus } from "#/lib/thread-types.ts";
@@ -133,14 +134,21 @@ const matchesAssignee = (
   return true;
 };
 
-const matchesQuery = (thread: ThreadListItem, query: string) => {
+const matchesQuery = (
+  thread: ThreadListItem,
+  query: string,
+  /** Keys the full-text search found (what was said in them). */
+  found: ReadonlySet<string>
+) => {
   if (!query) {
     return true;
   }
   const haystack =
     `${thread.key} ${thread.title} ${thread.repo} ${thread.lastUpdate?.text ?? ""}`.toLowerCase();
-  return haystack.includes(query.toLowerCase());
+  return haystack.includes(query.toLowerCase()) || found.has(thread.key);
 };
+
+const NO_KEYS: ReadonlySet<string> = new Set();
 
 export const NewThreadButton = ({ size }: { size?: "sm" }) => {
   const [open, setOpen] = useState(false);
@@ -220,7 +228,7 @@ const RepoFilter = ({
   );
 };
 
-const SEARCH_PLACEHOLDER = `Search by key, title or ${IS_DESKTOP ? "folder" : "repo"}`;
+const SEARCH_PLACEHOLDER = "Search tasks and what was said in them";
 
 const AssigneeFilter = ({
   onChange,
@@ -423,6 +431,12 @@ export const ThreadsView = ({
   const [assignee, setAssignee] = useState<string>(ALL);
   const { data: members } = useQuery(membersQuery);
   const viewerId = members?.members.find((member) => member.isViewer)?.userId;
+  // Also what was said in a task: messages, agents' updates and reports.
+  const said = useThreadSearch(query);
+  const foundKeys = useMemo(
+    () => (said ? new Set(said.map((hit) => hit.key)) : NO_KEYS),
+    [said]
+  );
 
   const onQuery = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
@@ -454,13 +468,13 @@ export const ThreadsView = ({
       threads
         .filter(
           (thread) =>
-            matchesQuery(thread, query.trim()) &&
+            matchesQuery(thread, query.trim(), foundKeys) &&
             (source === ALL || thread.source === source) &&
             (repo === ALL || thread.repo === repo) &&
             matchesAssignee(thread, assignee, viewerId)
         )
         .sort((a, b) => b.updatedAt - a.updatedAt),
-    [threads, query, source, repo, assignee, viewerId]
+    [threads, query, source, repo, assignee, viewerId, foundKeys]
   );
 
   const tabs: FilterTabOption<Tab>[] = TAB_LABELS.map(([value, label]) => ({
@@ -487,9 +501,10 @@ export const ThreadsView = ({
       repo: repo === ALL ? undefined : repo,
       repositoryId,
       search: query,
+      searchKeys: foundKeys,
       source: pickedSource,
     }),
-    [assignee, pickedSource, query, repo, repositoryId, scopeId, tab]
+    [assignee, foundKeys, pickedSource, query, repo, repositoryId, scopeId, tab]
   );
   const onAdd = allowAdd ? add : undefined;
 

@@ -95,6 +95,16 @@ export const PICKER_FALLBACK_REPLY =
   "The folder dialog can't open on this computer: type the folder's path here.";
 export const FOLDER_ADDED_REPLY = "Added your folder to Handoff.";
 export const DIRECT_FOLDER_ASK = "Work on the folder called";
+/**
+ * A task that needs the person (home-truth.ts): the lead asks a yes/no
+ * question with request_human (no choices: Handoff offers Approve /
+ * Decline), waits, and once answered says it went ahead. "Marisol" is only
+ * in the question, so search finds the task by what was said in it.
+ */
+export const NEEDS_YOU_ASK = "Draft this week's digest, check with me first";
+export const NEEDS_YOU_QUESTION =
+  "Should I send the weekly digest to Marisol now?";
+export const NEEDS_YOU_DONE = "Sent the weekly digest, as you approved.";
 export const DIRECT_DONE_REPLY = "Done: HELLO.md is in your folder.";
 /**
  * In the direct folder's task: the stub agent (stub-claude.mjs) also makes a
@@ -492,6 +502,23 @@ const directFolderScript = (
   return toolCall("wait", { on: "person", reason: "your next ask" });
 };
 
+/** Asks the person a yes/no question, then goes ahead once answered. */
+const needsYouScript = (request: ChatRequest): ToolCall => {
+  const all = calledTools(request.messages);
+  const turn = turnTools(request.messages);
+  if (!all.includes("request_human")) {
+    return toolCall("request_human", { question: NEEDS_YOU_QUESTION });
+  }
+  if (turn.includes("request_human")) {
+    return toolCall("wait", { on: "person", reason: "your go-ahead" });
+  }
+  // A later turn: the person answered.
+  if (!all.includes("post_message")) {
+    return toolCall("post_message", { text: NEEDS_YOU_DONE });
+  }
+  return toolCall("wait", { on: "person", reason: "your next ask" });
+};
+
 /** The script: what the orchestrator does next. */
 const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   const asked = conversationText(request.messages);
@@ -507,6 +534,9 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(DIRECT_FOLDER_ASK)) {
     return directFolderScript(request, options);
+  }
+  if (asked.includes(NEEDS_YOU_ASK)) {
+    return needsYouScript(request);
   }
   if (asked.includes(QUEUE_ASK)) {
     return queueScript(request, options);

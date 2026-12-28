@@ -35,10 +35,11 @@ const counts = async () =>
   )._handler({ db }, {});
 
 const ZERO = {
+  needsYou: 0,
   inboxUnread: 0,
   pendingApprovals: 0,
   myOpenThreads: 0,
-  liveSessions: 0,
+  workingNow: 0,
   openSignals: 0,
   needsReconnect: false,
 };
@@ -100,13 +101,30 @@ describe("nav.counts", () => {
       { status: "open", organizationId: "org_2" },
     ]);
     expect(await counts()).toEqual({
+      // These rows have no thread: nothing to answer.
+      needsYou: 0,
       inboxUnread: 2,
       pendingApprovals: 2,
       myOpenThreads: 3,
-      liveSessions: 4,
+      // Starting and running only: waiting, paused and suspended are idle.
+      workingNow: 2,
       openSignals: 1,
       needsReconnect: false,
     });
+  });
+
+  test("needsYou: open asks and pending approvals, read or not", async () => {
+    await add("inboxItems", [
+      { userId: DANA, kind: "request", threadId: "t1", readAt: 5 },
+      { userId: DANA, kind: "approval", threadId: "t1" },
+      { userId: DANA, kind: "request", threadId: "t1", resolvedAt: 6 },
+      { userId: DANA, kind: "approval", threadId: "t1", archivedAt: 6 },
+      // Informational kinds never count.
+      { userId: DANA, kind: "mention", threadId: "t1" },
+      { userId: DANA, kind: "failure", threadId: "t1" },
+      { userId: SAM, kind: "request", threadId: "t1" },
+    ]);
+    expect(await counts()).toMatchObject({ needsYou: 2 });
   });
 
   test("a count stops at the cap", async () => {

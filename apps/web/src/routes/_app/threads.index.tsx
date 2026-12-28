@@ -8,6 +8,7 @@ import {
   useThreadsViewPreference,
 } from "#/components/threads/board/view-preference.ts";
 import { MyThreadsView } from "#/components/threads/my-threads-view.tsx";
+import { ResultsView } from "#/components/threads/results-view.tsx";
 import { NewThreadButton, ThreadsView } from "#/components/threads-view.tsx";
 import { useCurrentUser } from "#/lib/auth-user.ts";
 import { IS_DESKTOP } from "#/lib/desktop.ts";
@@ -21,10 +22,11 @@ import { membersQuery } from "#/lib/workspace.ts";
 export const Route = createFileRoute("/_app/threads/")({
   // `?view=board|list` picks the view (shareable); without it, the viewer's
   // last choice on this device, else the board.
-  // `?tab=mine` shows the viewer's own threads instead of everyone's.
+  // `?tab=mine` shows the viewer's own threads instead of everyone's;
+  // `?tab=results` everything agents made (files they presented).
   validateSearch: searchParams({
     view: choiceParam(THREAD_VIEWS),
-    tab: choiceParam(["mine"]),
+    tab: choiceParam(["mine", "results"]),
   }),
   loader: ({ context }) =>
     prefetchOnClient(
@@ -40,7 +42,10 @@ export const Route = createFileRoute("/_app/threads/")({
 
 const EXACT_TAB = { exact: true, includeSearch: true };
 const MINE_TAB = { tab: "mine" } as const;
+const RESULTS_TAB = { tab: "results" } as const;
 const ALL_TAB = {};
+
+type PageTab = "all" | "mine" | "results";
 
 // Segmented control (DESIGN.md 5.3), as links so each tab has its own URL.
 const tabClass = (active: boolean) =>
@@ -49,28 +54,49 @@ const tabClass = (active: boolean) =>
     active && "bg-background text-foreground shadow-card"
   );
 
-const ThreadTabs = ({ mine }: { mine: boolean }) => (
+const ThreadTabs = ({ tab }: { tab: PageTab }) => (
   <nav
-    aria-label="Whose tasks"
+    aria-label="Tasks or results"
     className="bg-surface-3 mb-4 flex w-fit gap-0.5 rounded-md p-0.5"
   >
     <Link
       activeOptions={EXACT_TAB}
-      className={tabClass(!mine)}
+      className={tabClass(tab === "all")}
       search={ALL_TAB}
       to="/threads"
     >
-      All tasks
+      {IS_DESKTOP ? "Tasks" : "All tasks"}
     </Link>
-    <Link className={tabClass(mine)} search={MINE_TAB} to="/threads">
-      Mine
+    {/* One person uses the desktop app: every task is theirs. */}
+    {IS_DESKTOP ? null : (
+      <Link
+        className={tabClass(tab === "mine")}
+        search={MINE_TAB}
+        to="/threads"
+      >
+        Mine
+      </Link>
+    )}
+    <Link
+      className={tabClass(tab === "results")}
+      search={RESULTS_TAB}
+      to="/threads"
+    >
+      Results
     </Link>
   </nav>
 );
 
+const pageTab = (tab: "mine" | "results" | undefined): PageTab => {
+  if (tab === "results") {
+    return "results";
+  }
+  return tab === "mine" && !IS_DESKTOP ? "mine" : "all";
+};
+
 function ThreadsPage() {
-  const { tab, view: linked } = Route.useSearch();
-  const mine = tab === "mine" && !IS_DESKTOP;
+  const { tab: linkedTab, view: linked } = Route.useSearch();
+  const tab = pageTab(linkedTab);
   const { email } = useCurrentUser();
   const [stored, setStored] = useThreadsViewPreference(email);
   const navigate = useNavigate({ from: Route.fullPath });
@@ -86,24 +112,25 @@ function ThreadsPage() {
     },
     [navigate, setStored]
   );
+  let body = <ThreadsView onViewChange={changeView} view={view} />;
+  if (tab === "mine") {
+    body = <MyThreadsView />;
+  } else if (tab === "results") {
+    body = <ResultsView />;
+  }
   return (
     <AppPage
       actions={<NewThreadButton />}
       subtitle={
         IS_DESKTOP
-          ? "Work you handed off to agents on this computer."
+          ? "Work you handed off to agents on this computer, and what they made."
           : "Every problem gets a task: signals, agents and the people who need to weigh in."
       }
       title="Tasks"
       wide
     >
-      {/* One person uses the desktop app: every thread is theirs. */}
-      {IS_DESKTOP ? null : <ThreadTabs mine={mine} />}
-      {mine ? (
-        <MyThreadsView />
-      ) : (
-        <ThreadsView onViewChange={changeView} view={view} />
-      )}
+      <ThreadTabs tab={tab} />
+      {body}
     </AppPage>
   );
 }
