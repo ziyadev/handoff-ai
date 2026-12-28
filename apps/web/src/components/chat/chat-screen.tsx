@@ -15,7 +15,6 @@ import {
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { AskFormDock } from "#/components/ask/ask-form-dock.tsx";
-import { BusinessManagerOffer } from "#/components/chat/business-manager-offer.tsx";
 import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
@@ -267,36 +266,6 @@ const foldLayout = (docked: boolean, fold: Fold) => {
   };
 };
 
-/**
- * "Create a manager for your business": under the composer on an empty
- * chat (what's being typed), above it in a running one (the last message
- * sent). Nothing once the workspace has a manager.
- */
-const ManagerOfferSlot = ({
-  docked,
-  hasManager,
-  onCreated,
-  place,
-  text,
-}: {
-  docked: boolean;
-  hasManager: boolean;
-  onCreated: (id: string) => void;
-  place: "docked" | "hero";
-  text: string | undefined;
-}) => {
-  if (hasManager || docked !== (place === "docked")) {
-    return null;
-  }
-  return (
-    <BusinessManagerOffer
-      className={place === "docked" ? "mb-2" : "mt-3"}
-      onCreated={onCreated}
-      text={text ?? ""}
-    />
-  );
-};
-
 interface ChatSurfaceProps {
   /** The conversation to open; undefined starts a new one. */
   initialChatId?: Id<"threads">;
@@ -371,30 +340,10 @@ const useTalkTo = (
     },
     [chatId, setOrchestrator]
   );
-  /** A manager just created from the offer: the new chat talks to it. */
-  const talkToManager = useCallback(
-    (id: string) => {
-      const next: TalkTarget = { kind: "orchestrator", orchestratorId: id };
-      if (!chatId) {
-        setPicked(next);
-        return;
-      }
-      // A running chat hands over to the manager from the next message.
-      setOrchestrator({
-        chatId,
-        target: next as Parameters<typeof setOrchestrator>[0]["target"],
-      }).catch((error: unknown) => {
-        toast.error(threadErrorMessage(error, "Couldn't switch. Try again."));
-      });
-    },
-    [chatId, setOrchestrator]
-  );
   return {
     answering,
-    hasManager: managerTarget !== null,
     items,
     newChatTarget: sentTarget,
-    talkToManager,
     pick,
     thinkingAs,
     value,
@@ -564,9 +513,6 @@ const ChatSurface = ({
   };
 
   const { activities, viewerId } = state;
-  // The person's latest message: in a running chat, a business or a
-  // several-area ask there offers a manager too.
-  const lastSent = sentMessage(activities, viewerId, 0);
   const recallMessage = useCallback(
     (back: number) => sentMessage(activities, viewerId, back),
     [activities, viewerId]
@@ -686,13 +632,6 @@ const ChatSurface = ({
         ref={dockRef}
         style={layout.dockStyle}
       >
-        <ManagerOfferSlot
-          docked={docked}
-          hasManager={talk.hasManager}
-          onCreated={talk.talkToManager}
-          place="docked"
-          text={lastSent}
-        />
         {docked ? (
           <AskFormDock
             activities={state.activities}
@@ -716,13 +655,6 @@ const ChatSurface = ({
           switcher={switcher}
           text={text}
           textareaRef={textareaRef}
-        />
-        <ManagerOfferSlot
-          docked={docked}
-          hasManager={talk.hasManager}
-          onCreated={talk.talkToManager}
-          place="hero"
-          text={text}
         />
         {docked ? (
           <p className="text-fg-4 mt-1.5 text-center text-xs max-sm:hidden">

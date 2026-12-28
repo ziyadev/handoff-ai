@@ -169,7 +169,7 @@ export const ARTIFACT_TOOL_DESCRIPTIONS = {
   query_artifact_rows:
     "A form's entries between two dates, with totals of its number, money and yes/no fields: for summaries of what people filled in.",
   show_ui:
-    "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder or link, run a routine, reply, or do something on this computer (run_on_computer: a plain sentence for the person plus the command for this computer's shell, e.g. lock the screen, join a Wi-Fi network, open an app). Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; Handoff asks them to confirm.",
+    "Put a few buttons or quick replies under your message so people can do the next step in one click: open an artifact, file, folder or link, run a routine, reply, create a manager for their business (create_manager), or do something on this computer (run_on_computer: a plain sentence for the person plus the command for this computer's shell, e.g. lock the screen, join a Wi-Fi network, open an app). Also a key-value summary, a small table, a checklist, images or a link card. Nothing runs until a person clicks; Handoff asks them to confirm.",
 } as const;
 
 const fail = (message: string): never => {

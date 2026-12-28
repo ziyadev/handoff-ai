@@ -59,8 +59,7 @@ const { runTool, newTurnState, toolNamesFor } = await import(
 const { buildInstructions, buildTurnContext, MANAGER_GUIDANCE } = await import(
   "../convex/orchestratorPrompt"
 );
-const { detectBusiness, managerDraft, managerName, managerOffer } =
-  await import("../convex/businessManagerModel");
+const { managerDraft } = await import("../convex/businessManagerModel");
 const { MAX_TEAM_DEPTH, MAX_HANDOFF_CHAIN } = await import(
   "../convex/orgChartModel"
 );
@@ -191,14 +190,13 @@ const actor = { organizationId: ORG, userId: USER };
 
 /** "Riyadh Shop Manager" with Marketing (and its Posters team), Website and Operations. */
 const seedShop = async () => {
-  const info = detectBusiness("I have a phone shop in Riyadh");
-  if (!info) {
-    throw new Error("no business");
-  }
   const manager = await orgChart.createManagerCore(
     ctx as never,
     actor,
-    managerDraft(info)
+    managerDraft({
+      name: "Riyadh Shop Manager",
+      about: "your phone shop in Riyadh",
+    })
   );
   const parent = () =>
     rows("orchestrators").find((row) => row._id === manager.id) as never;
@@ -328,31 +326,18 @@ const report = (
   });
 
 describe("business manager setup", () => {
-  test("a business description becomes one manager with department ideas, no departments", async () => {
-    const info = detectBusiness("I have a phone shop in Riyadh");
-    expect(info).toEqual({ kind: "shop", qualifier: "phone", place: "Riyadh" });
-    expect(managerName(info as never)).toBe("Riyadh Shop Manager");
-    expect(detectBusiness("We run a small bakery")?.kind).toBe("bakery");
-    expect(detectBusiness("Fix the login redirect loop")).toBeNull();
-    expect(detectBusiness("Write a poem about a shop")).toBeNull();
-    // A running chat offers a manager for a business, or an ask spanning
-    // several areas; one-area asks and code asks get no offer.
-    expect(managerOffer("I own a bakery")?.name).toBe("Bakery Manager");
-    expect(
-      managerOffer(
-        "post the sale on Instagram, update the website and check the stock"
-      )
-    ).toEqual({
-      name: "Business Manager",
-      areas: ["Marketing", "Website", "Operations"],
-      ideas: ["Marketing", "Website", "Operations"],
-    });
-    expect(managerOffer("write an Instagram post for the sale")).toBeNull();
-    expect(managerOffer("Fix the login redirect loop")).toBeNull();
-    const created = await run<{ name: string; id: string }>(
+  test("the lead's offer becomes one manager with its department ideas, no departments", async () => {
+    // The Home lead names the manager and the business (a show_ui
+    // create_manager button); a click runs createManager with its fields.
+    const created = await run<{ name: string; id: string; existing: boolean }>(
       orgChart.createManager,
-      { description: "I have a phone shop in Riyadh" }
+      {
+        name: "Riyadh Shop Manager",
+        about: "your phone shop in Riyadh",
+        departments: ["Website", "Marketing", "Website", " "],
+      }
     );
+    expect(created.existing).toBe(false);
     expect(created.name).toBe("Riyadh Shop Manager");
     const manager = rows("orchestrators").find(
       (row) => row._id === created.id
@@ -361,7 +346,13 @@ describe("business manager setup", () => {
       manager: boolean;
     };
     expect(manager.manager).toBe(true);
-    expect(manager.departmentIdeas).toContain("Website");
+    expect(manager.departmentIdeas).toEqual(["Website", "Marketing"]);
+    // An old offer clicked again: the one manager there is.
+    const again = await run<{ id: string; existing: boolean }>(
+      orgChart.createManager,
+      { name: "Another Manager" }
+    );
+    expect(again).toMatchObject({ id: created.id, existing: true });
     // No departments up front.
     expect(
       rows("orchestrators").filter(

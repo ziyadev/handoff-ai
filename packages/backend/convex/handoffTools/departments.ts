@@ -3,14 +3,15 @@ import {
   DEPARTMENT_AGENTS_MAX,
   DEPARTMENT_CHARTER_MAX,
   DEPARTMENT_NAME_MAX,
-  MANAGER_CHARTER_MAX,
+  MANAGER_ABOUT_MAX,
+  MANAGER_IDEAS_MAX,
   MANAGER_NAME_MAX,
+  managerDraft,
 } from "../businessManagerModel";
 import {
   addDepartmentCore,
   cleanDepartment,
   createManagerCore,
-  draftManager,
   setParentCore,
 } from "../orgChart";
 import { newChildProblem, parentProblem, teamIndex } from "../orgChartModel";
@@ -116,43 +117,45 @@ export const orchestratorsCreateManager = writeTool({
   area: "orchestrators",
   title: "Create a business manager",
   description:
-    "Create one manager agent for someone's business (\"I have a phone shop\"): it adds departments later, each with the person's yes.",
+    "Create one manager agent that runs someone's business: you name it and the business. It adds departments later, each with the person's yes.",
   capability: "agent:manage",
   backs: ["orgChart:createManager"],
   surfaces: ["orchestrator"],
   approval: "always-ask",
   input: z.object({
-    description: z
+    name: z
       .string()
-      .min(3)
-      .max(600)
-      .describe("What the person said about their business, in their words."),
-    name: z.string().max(MANAGER_NAME_MAX).optional(),
-    charter: z.string().max(MANAGER_CHARTER_MAX).optional(),
+      .min(1)
+      .max(MANAGER_NAME_MAX)
+      .describe('Its name, from the business: "Riyadh Shop Manager".'),
+    about: z
+      .string()
+      .max(MANAGER_ABOUT_MAX)
+      .optional()
+      .describe(
+        'The business in the owner\'s words: "your phone shop in Riyadh".'
+      ),
+    departments: z
+      .array(z.string().min(1).max(DEPARTMENT_NAME_MAX))
+      .max(MANAGER_IDEAS_MAX)
+      .optional()
+      .describe("Departments it will likely need first (names only)."),
   }),
   preview: (_ctx, _scope, input) => {
-    const draft = draftManager(input.description);
-    const name = input.name?.trim() || draft?.name || "Business Manager";
+    const draft = managerDraft(input);
     return Promise.resolve({
-      target: { kind: "orchestrator", ref: name, label: name },
-      summary: `Create ${name} to run your business`,
+      target: { kind: "orchestrator", ref: draft.name, label: draft.name },
+      summary: `Create ${draft.name} to run your business`,
       before: {},
-      after: {
-        manager: name,
-        departmentIdeas: draft?.departmentIdeas ?? [],
-      },
+      after: { manager: draft.name, departmentIdeas: draft.departmentIdeas },
     });
   },
   apply: async (ctx, scope, input) => {
-    const draft = draftManager(input.description);
-    const created = await createManagerCore(ctx, teamActor(scope), {
-      name: input.name?.trim() || draft?.name || "Business Manager",
-      charter:
-        input.charter?.trim() ||
-        draft?.charter ||
-        "Runs the owner's business so they don't have to, through departments it adds when work needs them.",
-      departmentIdeas: draft?.departmentIdeas ?? [],
-    });
+    const created = await createManagerCore(
+      ctx,
+      teamActor(scope),
+      managerDraft(input)
+    );
     return { created: created.slug, name: created.name };
   },
 });

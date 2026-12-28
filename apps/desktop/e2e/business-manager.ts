@@ -1,9 +1,9 @@
 /**
  * The business manager (run.ts, last: it changes who new chats talk to).
  * In a 2x dark window:
- * - Home: the owner types BUSINESS_SAY and gets the offer "Create a manager
- *   for your business"; sent, the running chat offers it too. One click
- *   makes "Riyadh Shop Manager", and the chat talks to it from then on.
+ * - Home: the owner says BUSINESS_SAY; Handoff decides to offer a manager
+ *   (one line and a show_ui button it names). One click makes "Riyadh Shop
+ *   Manager", and the chat talks to it from then on.
  * - The owner asks for a summer sale. The manager starts a task, asks once
  *   to add a Marketing team under it (the approval card), hands Marketing
  *   the posters; Marketing gives them to its Poster Designer. The task's
@@ -22,6 +22,7 @@ import {
   MANAGER_ASK,
   MANAGER_CHAT_REPLY,
   MANAGER_NAME,
+  MANAGER_OFFER_LINE,
   MANAGER_REPORT,
   MANAGER_TASK_TITLE,
 } from "./fake-llm.ts";
@@ -53,32 +54,35 @@ const homeOffer = async (
   shots: string
 ) => {
   const { step, web } = input;
-  step("Home: describing the business offers a manager for it");
+  step("Home: Handoff hears about the business and offers a manager itself");
   await view.goto(`${web}/dashboard`);
   const message = view.getByLabel("Message Handoff");
   await message.fill(BUSINESS_SAY);
-  const offer = view.getByRole("region", {
-    name: "Create a manager for your business",
-  });
-  await offer.waitFor({ timeout: UI_TIMEOUT_MS });
-  await settle(view);
-  await view.screenshot({ path: join(shots, "01-home-manager-offer.png") });
-
-  step("sent anyway: the running chat offers the manager too");
   await message.press("Enter");
   await view.waitForURL((url) => url.pathname.startsWith("/chat/"), {
     timeout: STEP_TIMEOUT_MS,
   });
-  await offer.waitFor({ timeout: STEP_TIMEOUT_MS });
+  // The lead's own offer: one line and its show_ui button, no word lists.
+  await view
+    .getByText(MANAGER_OFFER_LINE)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  const create = view
+    .getByRole("button", { name: `Create ${MANAGER_NAME}` })
+    .first();
+  await create.waitFor({ timeout: UI_TIMEOUT_MS });
   await settle(view);
-  await view.screenshot({ path: join(shots, "02-chat-manager-offer.png") });
-  await offer.getByRole("button", { name: `Create ${MANAGER_NAME}` }).click();
-  await offer.waitFor({ state: "detached", timeout: UI_TIMEOUT_MS });
+  await view.screenshot({ path: join(shots, "01-chat-manager-offer.png") });
+
+  step("one click: the manager exists and this chat talks to it");
+  await create.click();
   await view
     .getByRole("button", {
       name: `Talking to ${MANAGER_NAME}. Change who you talk to`,
     })
     .waitFor({ timeout: UI_TIMEOUT_MS });
+  await settle(view);
+  await view.screenshot({ path: join(shots, "02-chat-talks-to-manager.png") });
 
   step("the owner just talks to the manager; it starts the work");
   await message.fill(MANAGER_ASK);

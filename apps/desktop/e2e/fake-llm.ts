@@ -358,6 +358,38 @@ export const DEPARTMENT_ROLE = "Sale Poster Designer";
 const DEPARTMENT_SLUG = "marketing";
 const DEPARTMENT_ROLE_SLUG = "sale-poster-designer";
 
+export const MANAGER_OFFER_LINE =
+  "I can set up one manager that runs the shop for you and adds a team for each part when it's needed.";
+
+/**
+ * Handoff hears about the business: it decides to offer a manager, as a
+ * show_ui button it names itself, under one short line.
+ */
+const offerManagerScript = (request: ChatRequest): Step => {
+  if (turnTools(request.messages).includes("show_ui")) {
+    return { text: MANAGER_OFFER_LINE };
+  }
+  return toolCall("show_ui", {
+    blocks: [
+      {
+        type: "buttons",
+        buttons: [
+          {
+            label: `Create ${MANAGER_NAME}`,
+            style: "primary",
+            action: {
+              kind: "create_manager",
+              name: MANAGER_NAME,
+              about: "your phone shop in Riyadh",
+              departments: ["Marketing", "Website", "Operations"],
+            },
+          },
+        ],
+      },
+    ],
+  });
+};
+
 /** The Home chat with the manager: start the task, say so in plain words. */
 const managerChatScript = (request: ChatRequest): Step => {
   const turn = turnTools(request.messages);
@@ -464,6 +496,9 @@ const chatScript = (request: ChatRequest, options: FakeLlmOptions): Step => {
   }
   if (asked.includes(SHOP_ASK)) {
     return shopScript(request);
+  }
+  if (lastUserText(request.messages).includes(BUSINESS_SAY)) {
+    return offerManagerScript(request);
   }
   if (turn.includes("switch_chat_to")) {
     return { text: "" };

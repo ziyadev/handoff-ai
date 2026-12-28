@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { clearAgentDraft, clearAgentLive } from "./agentLive";
@@ -232,6 +232,34 @@ const refuseQuestion = (text: string): string | null => {
  * `user`, else the assignee, the on-call, the thread's people (see
  * inboxNotify.requestRecipients). Refused on a Done/Cancelled thread.
  */
+
+/** request_human's first checks: a closed thread, a refused question, a sign-in, the form. */
+const askPreflight = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  text: string,
+  rawQuestions: readonly AskQuestionInput[] | undefined
+): Promise<ReturnType<typeof parseForm>> => {
+  if (FINISHED_THREAD.has(thread.status)) {
+    return {
+      error:
+        "request_human: the thread is closed, so nobody needs to be asked.",
+    };
+  }
+  const refused = refuseQuestion(text);
+  if (refused) {
+    return { error: refused };
+  }
+  // A blocked sign-in already shows its one Reconnect button.
+  if (
+    classifyInfraIssue(text)?.kind === "sign-in" &&
+    (await blockedSignIn(ctx, thread._id))
+  ) {
+    return { error: SIGN_IN_ASK_REFUSED };
+  }
+  return parseForm(rawQuestions);
+};
+
 export const requestHuman = internalMutation({
   args: {
     threadId: v.id("threads"),
@@ -280,26 +308,8 @@ export const requestHuman = internalMutation({
     { threadId, question, user, authorKey, choices, questions: rawQuestions }
   ) => {
     const thread = await reloadThread(ctx, threadId);
-    if (FINISHED_THREAD.has(thread.status)) {
-      return {
-        ok: false as const,
-        error:
-          "request_human: the thread is closed, so nobody needs to be asked.",
-      };
-    }
     const text = question.trim();
-    const refused = refuseQuestion(text);
-    if (refused) {
-      return { ok: false as const, error: refused };
-    }
-    // A blocked sign-in already shows its one Reconnect button.
-    if (
-      classifyInfraIssue(text)?.kind === "sign-in" &&
-      (await blockedSignIn(ctx, thread._id))
-    ) {
-      return { ok: false as const, error: SIGN_IN_ASK_REFUSED };
-    }
-    const form = parseForm(rawQuestions);
+    const form = await askPreflight(ctx, thread, text, rawQuestions);
     if ("error" in form) {
       return { ok: false as const, error: form.error };
     }

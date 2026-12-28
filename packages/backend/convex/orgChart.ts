@@ -9,13 +9,12 @@ import {
   DEPARTMENT_CHARTER_MAX,
   DEPARTMENT_NAME_MAX,
   departmentPreset,
-  detectBusiness,
   MANAGER_CHARTER_MAX,
   MANAGER_NAME_MAX,
   managerDraft,
 } from "./businessManagerModel";
 import { agentMarkValidator } from "./marks/stored";
-import { checkParent, teamIndex } from "./orgChartModel";
+import { businessManager, checkParent, teamIndex } from "./orgChartModel";
 import { roleColorValidator, roleIconValidator } from "./roleLook";
 import type { TeamActor } from "./teamAccess";
 import { requireTeamWriter, teamReader } from "./teamAccess";
@@ -31,7 +30,7 @@ import { createTeam } from "./teamTemplates";
 
 // The org chart (orgChartModel.ts): the Team page's tree of teams (manager
 // → departments → specialists) with a live status per node, and the writes
-// that shape it: a business manager from one sentence, a department under
+// that shape it: a business manager the Home lead offered, a department under
 // a team, moving a team under another. The manager's own add_department
 // tool reaches addDepartmentCore through handoffTools/departments.ts.
 
@@ -238,12 +237,6 @@ export const addDepartmentCore = async (
   return created;
 };
 
-/** The manager a business description gets (null = not a business). */
-export const draftManager = (description: string): ManagerDraft | null => {
-  const info = detectBusiness(description);
-  return info ? managerDraft(info) : null;
-};
-
 /** A business manager: one top-level agent with no departments yet. */
 export const createManagerCore = async (
   ctx: MutationCtx,
@@ -288,29 +281,38 @@ export const setParentCore = async (
   });
 };
 
+/**
+ * "Create <name>" on the Home lead's offer (a show_ui create_manager
+ * button): the lead named the manager and the business. One manager per
+ * workspace: a second click (or an old offer) returns the one there is.
+ */
 export const createManager = mutation({
   args: {
-    /** What the person said about their business ("I have a phone shop"). */
-    description: v.string(),
-    /** The name they picked (default: from the description). */
-    name: v.optional(v.string()),
+    name: v.string(),
+    /** What the business is ("your phone shop in Riyadh"). */
+    about: v.optional(v.string()),
+    /** Departments the lead expects it to need first. */
+    departments: v.optional(v.array(v.string())),
   },
   returns: v.object({
     id: v.id("orchestrators"),
     slug: v.string(),
     name: v.string(),
+    existing: v.boolean(),
   }),
-  handler: async (ctx, { description, name }) => {
+  handler: async (ctx, args) => {
     const actor = await requireTeamWriter(ctx);
-    const draft = draftManager(description) ?? {
-      name: "Business Manager",
-      charter: managerDraft({ kind: "business" }).charter,
-      departmentIdeas: managerDraft({ kind: "business" }).departmentIdeas,
-    };
-    return await createManagerCore(ctx, actor, {
-      ...draft,
-      ...(name?.trim() ? { name: name.trim() } : {}),
-    });
+    const current = await businessManager(ctx, actor.organizationId);
+    if (current) {
+      return {
+        id: current._id,
+        slug: current.slug,
+        name: current.name,
+        existing: true,
+      };
+    }
+    const created = await createManagerCore(ctx, actor, managerDraft(args));
+    return { ...created, existing: false };
   },
 });
 
