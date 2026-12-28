@@ -212,6 +212,11 @@ export const agentRoleEditableFields = {
   color: v.optional(roleColorValidator),
   /** Container size of its sessions (containerSizes.ts). Absent: `basic`. */
   containerSize: v.optional(containerSizeValidator),
+  /**
+   * The first job it offers the person as a one-click button, written when
+   * the role was made ("Write this week's posts"). Absent: none.
+   */
+  firstJob: v.optional(v.string()),
 };
 
 export const agentRoleFields = {
@@ -301,6 +306,7 @@ export const agentRolePatchValidator = v.object({
   icon: v.optional(roleIconValidator),
   color: v.optional(roleColorValidator),
   containerSize: v.optional(containerSizeValidator),
+  firstJob: v.optional(v.string()),
 });
 export type AgentRolePatch = Infer<typeof agentRolePatchValidator>;
 

@@ -379,6 +379,7 @@ describe("workspace_change approvals", () => {
     const role = (name: string) => ({
       name,
       purpose: `${name} for the launch`,
+      firstJob: `Start the launch as ${name}`,
       harness: "claude-code",
       model: "claude-sonnet-5-5",
     });
@@ -428,6 +429,7 @@ describe("workspace_change approvals", () => {
         input: {
           name: "Bookkeeper",
           purpose: "Keeps the books",
+          firstJob: "Send this month's invoices",
           harness: "claude-code",
           model: "claude-sonnet-5-5",
         },

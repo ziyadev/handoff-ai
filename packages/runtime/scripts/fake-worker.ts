@@ -288,11 +288,15 @@ export const startFakeWorker = (options: FakeWorkerOptions) => {
     post(session, { items: items[0] });
     const asked = await callHandoffTool(session.input, "ask_orchestrator", {
       question,
+      kind: "question",
     });
     if (asked) {
       await callHandoffTool(session.input, "report_result", {
         status: "needs_input",
         summary: "FAKE run: waiting for an answer to my question.",
+        forPerson: "Waiting for an answer to a question.",
+        kind: "question",
+        ready: false,
       });
     }
     const text = asked
@@ -360,6 +364,9 @@ export const startFakeWorker = (options: FakeWorkerOptions) => {
     await callHandoffTool(session.input, "report_result", {
       status: "done",
       summary: result.text,
+      forPerson: "Finished this step.",
+      kind: "done",
+      ready: true,
     });
     if (!signal.aborted) {
       post(session, { event: "turn-finished", cliSessionId, result });

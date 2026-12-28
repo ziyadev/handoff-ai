@@ -1,131 +1,39 @@
 import { describe, expect, test } from "bun:test";
-import { classifyInfraIssue } from "../convex/infraIssues";
-import type { TaskCardInput } from "../convex/taskCardModel";
+import type { AgentSays } from "../convex/agentSays";
+import {
+  firstLine,
+  forPersonOf,
+  saysProblem,
+  signInSays,
+  toSays,
+} from "../convex/agentSays";
+import { reportResult } from "../convex/handoffTools/worker";
+import { orchestratorToolSchemas } from "../convex/orchestratorTools";
+import type { GateReport, TaskCardInput } from "../convex/taskCardModel";
 import {
   buildOverview,
   buildTaskCard,
   cardChatLine,
   openReviewIssues,
-  starterFrom,
 } from "../convex/taskCardModel";
-import {
-  isGuideFile,
-  isMostlyInstructions,
-  isTechnical,
-  plainLabel,
-  plainText,
-  yourSteps,
-} from "../convex/userSummary";
 import { HOW_TO_NOTE, reportWakeText } from "../convex/workerReports";
 
-// Home chat clarity (the shop-owner feedback): what a non-technical person
-// sees about their tasks is plain words, built from data, and never says
-// "done" while a reviewer's issues are open.
-
-/** The worker report that was pasted into the owner's Home chat. */
-const SHOP_REPORT = [
-  "Ready: tracker, guides beside it.",
-  'Fixed Résumé!B20 SUMIFS(H, I, "Livré / سُلّم") so delivered repairs count.',
-  "reran node dev/test.js: 14 checks pass.",
-  "guide-fr.html:27 had the wrong phone format.",
-  "Still NOT ready: money issues stand.",
-  "Tool caps 10 findings, 500 chars each.",
-  "Number is [PHONE] only.",
-  "Your stock and repairs now add up by themselves every day.",
-].join(" ");
+// Home chat clarity: what a non-technical person sees about their tasks is
+// what the agents stated for them (agentSays.ts: forPerson, kind, ready,
+// service/account), never a guess from the agents' own words. Each case
+// below was a real bug when the app guessed with word lists.
 
 const PASTE_CODE = /paste|authori[sz]ation code/iu;
 
-describe("plainText", () => {
-  test("keeps the plain sentences and drops every technical one", () => {
-    const plain = plainText(SHOP_REPORT, 400);
-    expect(plain).toBe(
-      "Ready: tracker, guides beside it. Your stock and repairs now add up by themselves every day."
-    );
-    for (const leak of [
-      "Résumé!B20",
-      "SUMIFS",
-      "node",
-      "dev/test.js",
-      "guide-fr.html",
-      "NOT ready",
-      "caps",
-      "[PHONE]",
-    ]) {
-      expect(plain).not.toContain(leak);
-    }
-  });
+const says = (fields: Partial<AgentSays> & { forPerson: string }): AgentSays =>
+  ({ kind: "done", ready: true, ...fields }) as AgentSays;
 
-  test("flags paths, cell refs, commands, tool names and limits", () => {
-    for (const text of [
-      "Saved to /Users/ziyad/Desktop/plan.md",
-      "See C:\\Users\\shop\\tracker.xlsx",
-      "Sheet1!A1:B9 sums it",
-      "Run `npm test` first",
-      "Bun is missing on your computer",
-      "Limited to 500 chars each",
-      "The reviewer says it is not ready",
-      "Calls VLOOKUP( on the sheet",
-    ]) {
-      expect([text, isTechnical(text)]).toEqual([text, true]);
-    }
-    for (const text of [
-      "Your first two weeks of posts are planned.",
-      "Ten photo ideas for the shop front and the repair bench.",
-      "Prices in Algerian dinars, in Arabic and French.",
-    ]) {
-      expect([text, isTechnical(text)]).toEqual([text, false]);
-    }
-  });
-
-  test("links keep their label, mentions read as names, refs go", () => {
-    expect(
-      plainText(
-        "[HND-14](/threads/hnd-14) @content-writer drafted [the plan](/x/plan.md).",
-        200
-      )
-    ).toBe("Content writer drafted the plan.");
-  });
-
-  test("falls back when nothing plain is left, and clips", () => {
-    expect(plainText("reran node dev/test.js", 100, "Working.")).toBe(
-      "Working."
-    );
-    expect(plainText("a".repeat(300), 50)).toHaveLength(50);
-    expect(plainLabel("Fix guide-fr.html:27", 80, "")).toBe("");
-    expect(plainLabel("draft the photo list", 80)).toBe("Draft the photo list");
-  });
-});
-
-describe("the status gate", () => {
-  const report = (
-    authorKey: string,
-    at: number,
-    summary: string,
-    verdict: "action-needed" | "blocked" | "clear" = "clear"
-  ) => ({ authorKey, at, summary, verdict, findings: [] });
-
-  test("a reviewer's latest report that isn't a pass holds done back", () => {
-    expect(
-      openReviewIssues([
-        report("reviewer", 1, "Looks fine."),
-        report("reviewer", 2, "Still NOT ready: money issues stand."),
-      ])
-    ).toEqual(["reviewer"]);
-    expect(
-      openReviewIssues([report("qa", 1, "Two problems.", "action-needed")])
-    ).toEqual(["qa"]);
-  });
-
-  test("a later pass from the same reviewer clears it", () => {
-    expect(
-      openReviewIssues([
-        report("reviewer", 1, "Not ready yet.", "action-needed"),
-        report("reviewer", 2, "All fixed, good to go."),
-      ])
-    ).toEqual([]);
-  });
-});
+const report = (
+  authorKey: string,
+  at: number,
+  fields: Partial<AgentSays> & { forPerson: string },
+  summary = fields.forPerson
+): GateReport => ({ authorKey, at, summary, says: says(fields) });
 
 const BASE: TaskCardInput = {
   key: "HND-15",
@@ -174,16 +82,185 @@ const TRACKER = {
   mime: "application/vnd.ms-excel",
 };
 
-describe("the task card", () => {
-  test("working: the last three done items and what's on now", () => {
-    const card = buildTaskCard(BASE);
-    expect(card.status).toBe("working");
-    expect(card.statusLabel).toBe("Working");
+describe("the tools make agents state it", () => {
+  test("request_human, report and report_result require the fields", () => {
+    const ask = orchestratorToolSchemas.request_human;
+    expect(ask.safeParse({ question: "Which day?" }).success).toBe(false);
+    expect(
+      ask.safeParse({
+        question: "Which day?",
+        forPerson: "Which day works for you?",
+        kind: "choice",
+      }).success
+    ).toBe(true);
+    expect(
+      ask.safeParse({ question: "x", forPerson: "x", kind: "done" }).success
+    ).toBe(false);
+    const specialist = orchestratorToolSchemas.report;
+    const card = { verdict: "clear", summary: "Fine.", findings: [] };
+    expect(specialist.safeParse(card).success).toBe(false);
+    expect(
+      specialist.safeParse({
+        ...card,
+        forPerson: "No blockers, all good.",
+        kind: "done",
+        ready: true,
+      }).success
+    ).toBe(true);
+    const worker = reportResult.input;
+    expect(worker.safeParse({ status: "done", summary: "Done." }).success).toBe(
+      false
+    );
+    expect(
+      worker.safeParse({
+        status: "done",
+        summary: "Done.",
+        forPerson: "Done.",
+        kind: "done",
+        ready: true,
+      }).success
+    ).toBe(true);
+  });
+});
+
+describe("what the agents said for the person", () => {
+  test("lines that a word list used to drop show as written", () => {
+    const card = buildTaskCard({
+      ...BASE,
+      reports: [
+        report("analyst", 1, {
+          forPerson: "I ran the numbers for March.",
+          kind: "progress",
+          ready: false,
+        }),
+        report("designer", 2, { forPerson: "Your menu.pdf is ready." }),
+        report("banker", 3, {
+          forPerson: "Opened the account at the Main St branch.",
+        }),
+      ],
+    });
     expect(card.done).toEqual([
+      "I ran the numbers for March.",
+      "Your menu.pdf is ready.",
+      "Opened the account at the Main St branch.",
+    ]);
+  });
+
+  test("the agent's own technical words never reach the card", () => {
+    const raw =
+      'Fixed Résumé!B20 SUMIFS(H, I, "Livré") so delivered repairs count; reran node dev/test.js: 14 checks pass.';
+    const card = buildTaskCard({
+      ...BASE,
+      todos: [{ title: "Fix Résumé!B20 SUMIFS", status: "done" }],
+      reports: [
+        report(
+          "builder",
+          1,
+          { forPerson: "Delivered repairs now count in your totals." },
+          raw
+        ),
+      ],
+    });
+    expect(card.done).toEqual(["Delivered repairs now count in your totals."]);
+    expect(JSON.stringify(card)).not.toContain("SUMIFS");
+    expect(JSON.stringify(card)).not.toContain("dev/test.js");
+  });
+
+  test("a finished task with nothing to open says what was done", () => {
+    const card = buildTaskCard({
+      ...BASE,
+      status: "done",
+      todos: [],
+      reports: [report("writer", 1, { forPerson: "Replied to all 3 emails." })],
+    });
+    expect(card.status).toBe("done");
+    expect(card.next).toBe("Replied to all 3 emails.");
+  });
+
+  test("old rows without fields fall back to the agent's first line", () => {
+    expect(
+      firstLine("**[Menu](/x/menu.pdf)** is ready.\nSecond line.", 80)
+    ).toBe("Menu is ready.");
+    expect(forPersonOf(undefined, "- Which day works?", 80)).toBe(
+      "Which day works?"
+    );
+    const card = buildTaskCard({
+      ...BASE,
+      attention: "needs-you",
+      ask: {
+        question: "What are your opening hours?\nFill [HOURS] in post 2.",
+      },
+    });
+    expect(card.next).toBe("What are your opening hours?");
+    // No fields: the plan's done items, as the lead wrote them.
+    expect(buildTaskCard(BASE).done).toEqual([
       "Add the repairs list",
       "Write the guides in Arabic and French",
       "Check the totals",
     ]);
+  });
+});
+
+describe("the status gate (ready)", () => {
+  test("'No blockers' with ready true is a pass, never stuck on Working", () => {
+    const reports = [
+      report("reviewer", 1, { forPerson: "No blockers, all good." }),
+    ];
+    expect(openReviewIssues(reports)).toEqual([]);
+    const card = buildTaskCard({
+      ...BASE,
+      status: "done",
+      files: [TRACKER],
+      reports,
+    });
+    expect(card.status).toBe("ready");
+  });
+
+  test("ready false holds done back until the same agent says ready", () => {
+    const notYet = report("reviewer", 1, {
+      forPerson: "Two totals are still wrong.",
+      kind: "progress",
+      ready: false,
+    });
+    expect(openReviewIssues([notYet])).toEqual(["reviewer"]);
+    const card = buildTaskCard({
+      ...BASE,
+      status: "done",
+      files: [TRACKER],
+      reports: [notYet],
+    });
+    expect(card.status).toBe("working");
+    expect(card.openReview).toEqual(["reviewer"]);
+    expect(card.next.toLowerCase()).not.toContain("not ready");
+    expect(
+      openReviewIssues([
+        notYet,
+        report("reviewer", 2, { forPerson: "All fixed now." }),
+      ])
+    ).toEqual([]);
+  });
+
+  test("old report cards without fields use their verdict, not their words", () => {
+    expect(
+      openReviewIssues([
+        { authorKey: "qa", at: 1, verdict: "action-needed", summary: "Hm." },
+        {
+          authorKey: "reviewer",
+          at: 1,
+          verdict: "clear",
+          summary: "No blockers.",
+        },
+        { authorKey: "builder", at: 1, summary: "Not ready yet." },
+      ])
+    ).toEqual(["qa"]);
+  });
+});
+
+describe("the task card", () => {
+  test("working: the plan's step on now", () => {
+    const card = buildTaskCard(BASE);
+    expect(card.status).toBe("working");
+    expect(card.statusLabel).toBe("Working");
     expect(card.next).toBe("Now: Hand it over");
     expect(card.action).toBeUndefined();
   });
@@ -202,45 +279,72 @@ describe("the task card", () => {
     );
   });
 
-  test("done while the reviewer says not ready stays Working, never 'not ready'", () => {
-    const card = buildTaskCard({
-      ...BASE,
-      status: "done",
-      files: [TRACKER],
-      reports: [
-        {
-          authorKey: "reviewer",
-          at: 5,
-          verdict: "clear",
-          summary: "Still NOT ready: money issues stand.",
-          findings: [],
-        },
-      ],
-    });
-    expect(card.status).toBe("working");
-    expect(card.openReview).toEqual(["reviewer"]);
-    expect(card.next.toLowerCase()).not.toContain("not ready");
-  });
-
-  test("a question: Needs you, in plain words, with an Answer button", () => {
+  test("a question: Needs you, its plain line, an Answer button", () => {
     const card = buildTaskCard({
       ...BASE,
       attention: "needs-you",
       ask: {
         question:
           "What are the shop's address and opening hours? Fill [ADDRESS] in post 2.",
+        says: says({
+          forPerson: "What are the shop's address and opening hours?",
+          kind: "question",
+          ready: false,
+        }),
       },
     });
     expect(card.status).toBe("needs-you");
     expect(card.next).toBe("What are the shop's address and opening hours?");
     expect(card.action).toEqual({ kind: "answer", label: "Answer" });
+    expect(card.steps).toEqual([]);
   });
 
-  test("a sign-in: one plain Reconnect button, no plumbing", () => {
+  test("a quota question is a real question, not a setup problem", () => {
+    const question = "Your event quota is 50 guests, should I cap it?";
     const card = buildTaskCard({
       ...BASE,
       attention: "needs-you",
-      ask: { question: "Google Antigravity sign-in failed or timed out." },
+      ask: {
+        question,
+        says: says({ forPerson: question, kind: "question", ready: false }),
+      },
+    });
+    expect(card.next).toBe(question);
+    expect(card.action).toEqual({ kind: "answer", label: "Answer" });
+  });
+
+  test("a choice with bullets stays a choice, never a done-checklist", () => {
+    const card = buildTaskCard({
+      ...BASE,
+      attention: "needs-you",
+      ask: {
+        question: "Which colour?\n• Blue\n• Red",
+        says: says({
+          forPerson: "Which colour do you want?",
+          kind: "choice",
+          ready: false,
+        }),
+      },
+    });
+    expect(card.steps).toEqual([]);
+    expect(card.action).toEqual({ kind: "answer", label: "Answer" });
+    expect(card.line).toBe("has a choice for you");
+  });
+
+  test("Handoff's own AI sign-in: one Reconnect button for its service", () => {
+    const card = buildTaskCard({
+      ...BASE,
+      attention: "needs-you",
+      ask: {
+        question: "Google Antigravity sign-in failed or timed out.",
+        says: says({
+          forPerson: "Google needs you to sign in again.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Google",
+          account: "handoff-ai-login",
+        }),
+      },
     });
     expect(card.next).toBe(
       "Your Google sign-in needs a refresh. Reconnect it and the work goes on."
@@ -252,13 +356,35 @@ describe("the task card", () => {
     });
   });
 
-  test("a run blocked on Google's sign-in: the same one Reconnect button", () => {
-    // The typed auth failure's error line (sessions.blockFailedSession).
+  test("another service's account is a question in a form, never the AI sign-in page", () => {
     const card = buildTaskCard({
       ...BASE,
-      signIn:
-        "Google sign-in needed. Reconnect Google in Settings > AI subscription, then continue.",
+      attention: "needs-you",
+      ask: {
+        question: "Your Shopify credentials expired. Can you sign in again?",
+        says: says({
+          forPerson: "Your Shopify login expired: please fill it in again.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Shopify",
+          account: "third-party",
+        }),
+      },
     });
+    expect(card.action).toEqual({ kind: "answer", label: "Answer" });
+    expect(card.next).toBe(
+      "Your Shopify login expired: please fill it in again."
+    );
+  });
+
+  test("a run blocked on its sign-in (the runtime's typed auth failure): the same Reconnect button", () => {
+    const blocked = signInSays("antigravity");
+    expect(blocked).toMatchObject({
+      kind: "setup-problem",
+      account: "handoff-ai-login",
+      service: "Google",
+    });
+    const card = buildTaskCard({ ...BASE, signIn: blocked });
     expect(card.status).toBe("needs-you");
     expect(card.action).toEqual({
       kind: "fix",
@@ -266,6 +392,7 @@ describe("the task card", () => {
       href: "/settings/ai-subscription",
     });
     expect(card.next).not.toMatch(PASTE_CODE);
+    expect(signInSays("codex").service).toBe("ChatGPT");
   });
 
   test("a team it made: Meet button that opens the team's peek", () => {
@@ -281,14 +408,6 @@ describe("the task card", () => {
       peek: "team:marketing",
     });
   });
-
-  test("a technical plan item never shows", () => {
-    const card = buildTaskCard({
-      ...BASE,
-      todos: [{ title: "Fix Résumé!B20 SUMIFS", status: "done" }],
-    });
-    expect(card.done).toEqual([]);
-  });
 });
 
 describe("Where are we?", () => {
@@ -303,7 +422,14 @@ describe("Where are we?", () => {
       key: "HND-14",
       title: "Marketing for Riyadh Shop",
       attention: "needs-you",
-      ask: { question: "What's the shop's address?" },
+      ask: {
+        question: "What's the shop's address?",
+        says: says({
+          forPerson: "What's the shop's address?",
+          kind: "question",
+          ready: false,
+        }),
+      },
     });
     const overview = buildOverview([tracker, marketing]);
     expect(overview.headline).toBe("2 tasks: 1 needs you, 1 is ready for you.");
@@ -314,56 +440,100 @@ describe("Where are we?", () => {
   });
 });
 
-describe("setup problems", () => {
-  test("missing tools, sign-ins and tool limits are classified", () => {
+describe("setup problems the agent states", () => {
+  test("setup-problem needs its service and whose account it is", () => {
     expect(
-      classifyInfraIssue(
-        "A free tool it needs, Bun, is missing on your computer. Should I have a worker install it?"
-      )?.kind
-    ).toBe("missing-tool");
+      saysProblem({ forPerson: "x", kind: "setup-problem", service: "Bun" })
+    ).toContain("service and account");
     expect(
-      classifyInfraIssue("Google Antigravity sign-in failed or timed out")
-    ).toEqual({
-      kind: "sign-in",
-      fix: { label: "Reconnect Google", href: "/settings/ai-subscription" },
-    });
-    expect(
-      classifyInfraIssue("The tool caps 10 findings, 500 chars each")?.kind
-    ).toBe("tool-limit");
-    expect(classifyInfraIssue("What are your opening hours?")).toBeNull();
-    expect(
-      classifyInfraIssue("Should we post in Arabic and French?")
+      saysProblem({
+        forPerson: "x",
+        kind: "setup-problem",
+        service: "Bun",
+        account: "tool",
+      })
     ).toBeNull();
+    expect(
+      saysProblem({ forPerson: "x", kind: "steps-for-you" }, true)
+    ).toContain("needs steps");
+    expect(saysProblem({ forPerson: "x", kind: "steps-for-you" })).toBeNull();
   });
 
-  test("the runtime's typed sign-in failure is a sign-in, and is never retried", () => {
-    const issue = classifyInfraIssue(
-      "Google sign-in needed: the agent's Google CLI isn't signed in for Handoff's agents."
-    );
-    expect(issue?.fix?.label).toBe("Reconnect Google");
+  test("a blocked sign-in wakes the lead never to retry or ask for codes", () => {
     const text = reportWakeText(
       "designer",
       {
         status: "blocked",
-        summary: "Google sign-in expired while making the poster.",
+        summary: "Couldn't make the poster.",
         findings: [],
+        says: says({
+          forPerson: "Google needs a new sign-in.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Google",
+          account: "handoff-ai-login",
+        }),
       },
       []
     );
     expect(text).toContain("never retry it and never ask for codes");
   });
 
-  test("the lead's wake text tells it to solve a setup problem itself", () => {
+  test("a missing tool wakes the lead to solve it itself", () => {
     const text = reportWakeText(
       "builder",
       {
         status: "blocked",
-        summary: "ffmpeg is not installed, so the video can't be cut.",
+        summary: "The video can't be cut.",
         findings: [],
+        says: says({
+          forPerson: "The video tool is missing.",
+          kind: "setup-problem",
+          ready: false,
+          service: "ffmpeg",
+          account: "tool",
+        }),
       },
       []
     );
     expect(text).toContain("never ask the person about it");
+  });
+
+  test("a third-party account wakes the lead to ask for it in a form", () => {
+    const text = reportWakeText(
+      "shop",
+      {
+        status: "blocked",
+        summary: "401 from the Shopify API.",
+        findings: [],
+        says: says({
+          forPerson: "Your Shopify login expired.",
+          kind: "setup-problem",
+          ready: false,
+          service: "Shopify",
+          account: "third-party",
+        }),
+      },
+      []
+    );
+    expect(text).toContain("person's Shopify is needed");
+    expect(text).toContain("in a form");
+  });
+
+  test("words alone never make a setup problem", () => {
+    const text = reportWakeText(
+      "planner",
+      {
+        status: "done",
+        summary:
+          "Your event quota is 50 guests; the 401 hotel rooms are booked.",
+        findings: [],
+        says: says({ forPerson: "Booked the rooms." }),
+      },
+      []
+    );
+    expect(text).not.toContain("setup problem");
+    expect(text).not.toContain("sign-in");
   });
 });
 
@@ -372,96 +542,76 @@ describe("setup problems", () => {
 const DEPLOY_GUIDE = `# Putting your site online
 ## Option 1: Netlify
 1. Go to https://app.netlify.com/signup and sign up
-2. Drag the site folder onto the page
-3. Copy the link
-## Option 2: Cloudflare Pages
-1. Create a Cloudflare account
-2. Install wrangler and run npx wrangler pages deploy site
-3. Point your domain
-Alternatively you could use GitHub Pages.`;
-
-const OWNER_STEPS = `Your site is ready to go live. Two steps only you can do:
-1. Create a free Cloudflare account: https://dash.cloudflare.com/sign-up
-2. Tell me the email you used`;
+2. Drag the site folder onto the page`;
 
 describe("outcome over instructions", () => {
-  test("a deploy guide or an option dump is flagged", () => {
-    expect(isMostlyInstructions(DEPLOY_GUIDE)).toBe(true);
-    expect(
-      isMostlyInstructions(
-        "Option A is Netlify, option B is Cloudflare. Pros and cons below."
-      )
-    ).toBe(true);
-    expect(isGuideFile("DEPLOY.md")).toBe(true);
-    expect(isGuideFile("how-to-publish.md")).toBe(true);
-    expect(isGuideFile("site-preview.png")).toBe(false);
-  });
-
-  test("the result itself and a short Your steps list pass", () => {
-    expect(
-      isMostlyInstructions(
-        "Your site is live at https://riyadh-shop.pages.dev. I put it on Cloudflare: free and fast."
-      )
-    ).toBe(false);
-    expect(isMostlyInstructions(OWNER_STEPS)).toBe(false);
-  });
-
-  test("Your steps: one plain action each, with its link, at most 5", () => {
-    expect(yourSteps(OWNER_STEPS)).toEqual([
-      {
-        text: "Create a free Cloudflare account.",
-        href: "https://dash.cloudflare.com/sign-up",
-      },
-      { text: "Tell me the email you used." },
-    ]);
-    const many = Array.from(
-      { length: 8 },
-      (_, index) => `${index + 1}. Step number ${index + 1}`
-    ).join("\n");
-    expect(yourSteps(many)).toHaveLength(5);
-    expect(yourSteps("What are your opening hours?")).toEqual([]);
-  });
-
-  test("the card turns the steps into a checklist", () => {
+  test("steps-for-you: the agent's own steps become a checklist, at most 5", () => {
+    const stated = toSays({
+      forPerson: "Your site is ready to go live. Two steps only you can do.",
+      kind: "steps-for-you",
+      steps: [
+        {
+          text: "Create a free Cloudflare account",
+          href: "https://dash.cloudflare.com/sign-up",
+        },
+        { text: "Tell me the email you used" },
+      ],
+    });
     const card = buildTaskCard({
       ...BASE,
       attention: "needs-you",
-      ask: { question: OWNER_STEPS },
+      ask: { question: "Two steps:\n1. …\n2. …", says: stated },
     });
     expect(card.status).toBe("needs-you");
     expect(card.next).toBe(
       "Your site is ready to go live. Two steps only you can do."
     );
-    expect(card.steps).toHaveLength(2);
+    expect(card.steps).toEqual([
+      {
+        text: "Create a free Cloudflare account",
+        href: "https://dash.cloudflare.com/sign-up",
+      },
+      { text: "Tell me the email you used" },
+    ]);
     expect(card.action).toEqual({ kind: "answer", label: "I've done these" });
     expect(cardChatLine(card, "[HND-16](/threads/hnd-16)")).toBe(
       "[HND-16](/threads/hnd-16) Shop tracker for Riyadh Shop has 2 steps for you."
     );
+    const many = toSays({
+      forPerson: "Steps.",
+      kind: "steps-for-you",
+      steps: Array.from({ length: 8 }, (_, index) => ({
+        text: `Step ${index + 1}`,
+      })),
+    });
+    expect(many.steps).toHaveLength(5);
   });
 
-  test("a worker's how-to report wakes the lead to do it instead", () => {
+  test("a worker that hands over a how-to wakes the lead to do it instead", () => {
     const guide = reportWakeText(
       "builder",
-      { status: "done", summary: DEPLOY_GUIDE, findings: [] },
+      {
+        status: "done",
+        summary: DEPLOY_GUIDE,
+        findings: [],
+        says: says({
+          forPerson: "Here is how to put your site online.",
+          kind: "steps-for-you",
+          ready: false,
+        }),
+      },
       []
     );
     expect(guide).toContain(HOW_TO_NOTE);
-    const file = reportWakeText(
-      "builder",
-      { status: "done", summary: "Wrote the guide.", findings: [] },
-      [],
-      [{ name: "DEPLOY.md" }]
-    );
-    expect(file).toContain(HOW_TO_NOTE);
     const live = reportWakeText(
       "builder",
       {
         status: "done",
         summary: "Published the site: https://riyadh-shop.pages.dev",
         findings: [],
+        says: says({ forPerson: "Your site is live." }),
       },
-      [],
-      [{ name: "home.png" }]
+      []
     );
     expect(live).not.toContain(HOW_TO_NOTE);
   });
@@ -476,40 +626,31 @@ describe("a new team: the answer as big as the ask", () => {
       {
         name: "Post writer",
         purpose: "Writes this week's posts for Facebook and Instagram.",
+        firstJob: "Write this week's posts",
         slug: "post-writer",
       },
       {
         name: "Designer",
-        purpose: "Makes a logo and images for your posts, in your colours.",
+        purpose: "Responsable du logo et des images.",
+        firstJob: "Créer le logo",
         slug: "designer",
       },
       {
         name: "Page helper",
-        purpose: "Sets up your Facebook page, then keeps it tidy.",
+        purpose: "Social media",
+        firstJob: "Set up your Facebook page",
         slug: "page-helper",
       },
       {
         name: "Ads helper",
         purpose: "Plans small ads.",
+        firstJob: "Plan a small ad",
         slug: "ads-helper",
       },
     ],
   };
 
-  test("a first job reads as a button", () => {
-    expect(
-      starterFrom("Writes this week's posts for Facebook and Instagram.")
-    ).toBe("Write this week's posts for Facebook and Instagram");
-    expect(starterFrom("Makes a logo and images for your posts.")).toBe(
-      "Make a logo and images for your posts"
-    );
-    expect(starterFrom("Fixes typos (in posts).")).toBe("Fix typos");
-    expect(starterFrom("Sets up your Facebook page, then keeps it tidy.")).toBe(
-      "Set up your Facebook page"
-    );
-  });
-
-  test("the card shows the team and at most 3 first jobs, then stops", () => {
+  test("the card shows each agent's own first job, at most 3, then stops", () => {
     const card = buildTaskCard({
       ...BASE,
       title: "Marketing team for the shop",
@@ -523,12 +664,28 @@ describe("a new team: the answer as big as the ask", () => {
     );
     expect(card.action).toBeUndefined();
     expect(card.starters).toEqual([
-      "Write this week's posts for Facebook and Instagram",
-      "Make a logo and images for your posts",
+      "Write this week's posts",
+      "Créer le logo",
       "Set up your Facebook page",
     ]);
     expect(cardChatLine(card, "[HND-14](/threads/hnd-14)")).toBe(
       "[HND-14](/threads/hnd-14) Marketing team for the shop: your Marketing team is ready."
     );
+  });
+
+  test("agents without a first job offer none", () => {
+    const card = buildTaskCard({
+      ...BASE,
+      status: "done",
+      todos: [],
+      teams: [
+        {
+          ...marketing,
+          agents: marketing.agents.map(({ firstJob: _job, ...agent }) => agent),
+        },
+      ],
+    });
+    expect(card.starters).toEqual([]);
+    expect(card.action?.kind).toBe("peek");
   });
 });

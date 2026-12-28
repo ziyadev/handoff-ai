@@ -185,6 +185,14 @@ const createInput = z.object({
     .optional()
     .describe("Team the role belongs to (default: the lead)."),
   purpose: z.string().max(200).describe("One line: what the role is for."),
+  firstJob: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .describe(
+      'Its first job as a short button the person can click, in their words, e.g. "Write this week\'s posts".'
+    ),
   instructions: z.string().max(8000).optional(),
   harness: harnessEnum,
   model: z.string().min(1).describe("Model id the harness can run."),
@@ -209,6 +217,7 @@ const createFields = async (
       orchestratorId: team._id,
       name: input.name,
       purpose: input.purpose,
+      firstJob: input.firstJob,
       instructions: input.instructions ?? "",
       harnessId: input.harness,
       modelId: input.model,
@@ -277,6 +286,7 @@ const createManyFields = async (
     orchestratorId: team._id,
     name: role.name,
     purpose: role.purpose,
+    firstJob: role.firstJob,
     instructions: role.instructions ?? "",
     harnessId: role.harness,
     modelId: role.model,
@@ -349,6 +359,7 @@ const updateInput = z.object({
   name: z.string().min(1).max(64).optional(),
   orchestrator: orchestratorRef.optional().describe("Move to this team."),
   purpose: z.string().max(200).optional(),
+  firstJob: z.string().trim().min(1).max(60).optional(),
   instructions: z.string().max(8000).optional(),
   harness: harnessEnum.optional(),
   model: z.string().min(1).optional(),
@@ -388,6 +399,7 @@ const rolePatchFor = async (
   const simple = {
     name: input.name,
     purpose: input.purpose,
+    firstJob: input.firstJob,
     instructions: input.instructions,
     permission: input.permission,
     askFirst: input.askFirst,
