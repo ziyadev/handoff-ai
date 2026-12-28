@@ -293,6 +293,7 @@ const MessageExtras = ({
     {streaming ? null : <AttachmentStrip files={item.attachments} />}
     {streaming ? null : (
       <MessageParts
+        activityId={item.id}
         artifacts={item.artifacts}
         blocks={item.blocks}
         chat={chat}

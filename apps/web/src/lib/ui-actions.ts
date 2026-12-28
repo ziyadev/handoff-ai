@@ -1,13 +1,13 @@
-import type { PowerAction } from "@handoff/backend/convex/uiBlockModel";
 import type { ShellResult } from "#/lib/local-files.ts";
 
 /**
- * What a button an agent put under its message (components/ui-blocks) or a
- * checklist step does on this computer, through the desktop shell
- * (apps/desktop/src-tauri/src/actions.rs): open a web link, open an app, and
- * shut down / restart / sleep. Files and folders open through
- * lib/local-files.ts (`openPath`, `revealPath`). Only ever called from a
- * person's click; the power actions only after they confirmed.
+ * The built-in shortcut a button an agent put under its message
+ * (components/ui-blocks) or a checklist step takes on this computer: open a
+ * web link, through the desktop shell (apps/desktop/src-tauri/src/
+ * actions.rs). Files and folders open through lib/local-files.ts
+ * (`openPath`, `revealPath`); anything else on the computer is a
+ * "do this on my computer" command (api.computerActions.run). Only ever
+ * called from a person's click.
  */
 
 interface TauriInternals {
@@ -21,7 +21,7 @@ const shell = (): TauriInternals | undefined =>
         .__TAURI_INTERNALS__;
 
 const invoke = async (
-  command: "open_url" | "open_app" | "system_power",
+  command: "open_url",
   args: Record<string, unknown>
 ): Promise<ShellResult> => {
   const app = shell();
@@ -55,11 +55,3 @@ export const openUrl = async (url: string): Promise<ShellResult> => {
   window.open(url, "_blank", "noopener,noreferrer");
   return { ok: true };
 };
-
-/** Opens an app on this computer by name or path. */
-export const openApp = (app: string): Promise<ShellResult> =>
-  invoke("open_app", { app });
-
-/** Shuts down, restarts or sleeps the computer (after the person confirmed). */
-export const systemPower = (action: PowerAction): Promise<ShellResult> =>
-  invoke("system_power", { action });

@@ -1,6 +1,14 @@
 import type { Infer } from "convex/values";
 import { v } from "convex/values";
 import { z } from "zod";
+import type { CommandRisk } from "./computerCommandModel";
+import {
+  COMMAND_MAX,
+  COMMAND_SHELLS,
+  commandRisk,
+  MAX_TIMEOUT_SECONDS,
+  SAYS_MAX,
+} from "./computerCommandModel";
 import { isAbsolutePath, isWebUrl } from "./linkModel";
 
 // UI blocks an agent attaches to its message (show_ui): a few buttons, quick
@@ -8,10 +16,12 @@ import { isAbsolutePath, isWebUrl } from "./linkModel";
 // card. Declarative data only, checked here on the server and drawn by the
 // web app with design-system components (components/ui-blocks): never HTML,
 // never code. Nothing in a block runs by itself: every action waits for a
-// person's click, and the ones that touch the computer beyond opening a
-// file (shutting it down, restarting, sleeping) or that the agent's "Ask me
-// first" list names ask the person to confirm, saying exactly what happens.
-// Kept free of server imports: the web app uses the same types.
+// person's click. "Do this on my computer" (`run_on_computer`) carries the
+// agent's plain sentence and the command behind it: the person confirms the
+// sentence the first time, every time when the command is destructive, and
+// a blocked command never becomes a button (computerCommandModel.ts).
+// Opening a link or a file stays a built-in shortcut. Kept free of server
+// imports: the web app uses the same types.
 
 export const BLOCKS_MAX = 4;
 export const BUTTONS_MAX = 4;
@@ -25,11 +35,7 @@ const LABEL_MAX = 40;
 const TEXT_MAX = 200;
 const TITLE_MAX = 80;
 const CELL_MAX = 120;
-const APP_MAX = 200;
 const REPLY_MAX = 500;
-
-export const POWER_ACTIONS = ["shutdown", "restart", "sleep"] as const;
-export type PowerAction = (typeof POWER_ACTIONS)[number];
 
 // ---- Stored shape (Convex) ---------------------------------------------------------------
 
@@ -38,6 +44,22 @@ export const blockActionValidator = v.union(
   v.object({ kind: v.literal("open_file"), path: v.string() }),
   v.object({ kind: v.literal("open_folder"), path: v.string() }),
   v.object({ kind: v.literal("open_url"), url: v.string() }),
+  v.object({
+    kind: v.literal("run_on_computer"),
+    /** The plain sentence the person confirms ("Lock your screen"). */
+    says: v.string(),
+    /** What runs, written by the agent for this computer (behind Details). */
+    command: v.string(),
+    shell: v.union(
+      v.literal("powershell"),
+      v.literal("zsh"),
+      v.literal("bash")
+    ),
+    timeoutSeconds: v.optional(v.number()),
+    /** Set by the server: confirm on every click, and why. */
+    destructive: v.optional(v.string()),
+  }),
+  /** Retired: buttons from before `run_on_computer`. Shown, never run. */
   v.object({ kind: v.literal("open_app"), app: v.string() }),
   v.object({
     kind: v.literal("run_routine"),
@@ -45,6 +67,7 @@ export const blockActionValidator = v.union(
     name: v.string(),
   }),
   v.object({ kind: v.literal("reply"), text: v.string() }),
+  /** Retired, like `open_app`. */
   v.object({
     kind: v.literal("power"),
     action: v.union(
@@ -121,7 +144,17 @@ const absolutePath = z
   .max(1024)
   .refine(isAbsolutePath, "must be a full path (/Users/... or C:/...)");
 const webUrl = z.string().trim().refine(isWebUrl, "must be an http(s) link");
-const SAFE_APP = /^[^\0\n\r]+$/u;
+const NO_NUL = /^[^\0]+$/u;
+
+/** Why the guardrails refuse a command (for the agent's error). */
+const blockedReason = (command: string): string => {
+  const risk: CommandRisk = commandRisk(command);
+  return risk.level === "blocked" ? risk.reason : "";
+};
+
+/** A command the guardrails refuse never becomes a button. */
+const runnable = (command: string): boolean =>
+  commandRisk(command).level !== "blocked";
 
 export const blockActionSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -135,17 +168,29 @@ export const blockActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open_folder"), path: absolutePath }),
   z.object({ kind: z.literal("open_url"), url: webUrl }),
   z.object({
-    kind: z.literal("open_app"),
-    app: text(APP_MAX)
-      .regex(SAFE_APP)
-      .describe('An app\'s name ("Calculator") or its full path.'),
+    kind: z.literal("run_on_computer"),
+    says: text(SAYS_MAX).describe(
+      'What happens, in plain words for the person ("Lock your screen").'
+    ),
+    command: z
+      .string()
+      .trim()
+      .min(1)
+      .max(COMMAND_MAX)
+      .regex(NO_NUL)
+      .refine(runnable, {
+        error: (issue) =>
+          `Handoff never runs this: ${blockedReason(String(issue.input))} Find a safer way.`,
+      })
+      .describe("The command for this computer, in `shell`."),
+    shell: z.enum(COMMAND_SHELLS),
+    timeoutSeconds: z.number().int().min(1).max(MAX_TIMEOUT_SECONDS).optional(),
   }),
   z.object({
     kind: z.literal("run_routine"),
     routineId: z.string().min(1).describe("A routine's id."),
   }),
   z.object({ kind: z.literal("reply"), text: text(REPLY_MAX) }),
-  z.object({ kind: z.literal("power"), action: z.enum(POWER_ACTIONS) }),
 ]);
 export type BlockActionInput = z.output<typeof blockActionSchema>;
 
@@ -238,22 +283,32 @@ export const parseUiBlocks = (
 
 // ---- Confirming --------------------------------------------------------------------------
 
-const POWER_WORDS: Record<PowerAction, string> = {
-  shutdown:
-    "Your computer will shut down now. Anything unsaved in other apps may be lost.",
-  restart:
-    "Your computer will restart now. Anything unsaved in other apps may be lost.",
-  sleep: "Your computer will go to sleep now.",
+/** The stored form of a `run_on_computer` action: the server's risk check. */
+export const withRisk = (
+  action: Extract<BlockActionInput, { kind: "run_on_computer" }>
+): Extract<BlockAction, { kind: "run_on_computer" }> => {
+  const risk = commandRisk(action.command);
+  return {
+    kind: "run_on_computer",
+    says: action.says,
+    command: action.command,
+    shell: action.shell,
+    ...(action.timeoutSeconds ? { timeoutSeconds: action.timeoutSeconds } : {}),
+    ...(risk.level === "destructive" ? { destructive: risk.reason } : {}),
+  };
 };
 
 /** Words in an "Ask me first" item that cover an action. */
 const ASK_FIRST_WORDS: Partial<Record<BlockAction["kind"], RegExp>> = {
   open_url: /\b(?:link|links|website|web|browser|internet|url)/iu,
-  open_app: /\b(?:app|apps|application|program|software)/iu,
   open_file: /\b(?:file|files|document)/iu,
   open_folder: /\b(?:folder|folders|file|files)/iu,
   run_routine: /\b(?:routine|routines|automation|run|running|schedule)/iu,
 };
+
+const TRAILING_STOP = /[.!\s]+$/u;
+const RETIRED =
+  "This button is from an older version of Handoff. Ask the agent again.";
 
 /** What an action does, in plain words (the confirm dialog, tooltips). */
 export const actionSummary = (action: BlockAction): string => {
@@ -266,29 +321,26 @@ export const actionSummary = (action: BlockAction): string => {
       return `Opens the folder ${action.path}.`;
     case "open_url":
       return `Opens ${action.url} in your browser.`;
-    case "open_app":
-      return `Opens the app ${action.app}.`;
+    case "run_on_computer":
+      return `${action.says.replace(TRAILING_STOP, "")}.`;
     case "run_routine":
       return `Runs the routine "${action.name}" now.`;
     case "reply":
       return `Sends "${action.text}" as your reply.`;
     default:
-      return POWER_WORDS[action.action];
+      return RETIRED;
   }
 };
 
 /**
- * The confirm dialog's words for an action, or undefined when a click is
- * enough: always for shutdown / restart / sleep, and for an action an item
- * of the agent's "Ask me first" list covers.
+ * The confirm dialog's words for an action the agent's "Ask me first" list
+ * covers, or undefined. (`run_on_computer` confirms through its own flow:
+ * the first time, and every time when destructive.)
  */
 export const confirmFor = (
   action: BlockAction,
   askFirst: readonly string[]
 ): string | undefined => {
-  if (action.kind === "power") {
-    return POWER_WORDS[action.action];
-  }
   const words = ASK_FIRST_WORDS[action.kind];
   const item = words ? askFirst.find((entry) => words.test(entry)) : undefined;
   return item
@@ -296,6 +348,6 @@ export const confirmFor = (
     : undefined;
 };
 
-/** Whether the person must confirm (the web app checks again: power always). */
-export const needsConfirm = (button: BlockButton): boolean =>
-  button.action.kind === "power" || button.confirm !== undefined;
+/** Buttons from before `run_on_computer`: shown, never run. */
+export const isRetiredAction = (action: BlockAction): boolean =>
+  action.kind === "open_app" || action.kind === "power";

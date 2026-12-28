@@ -1,21 +1,16 @@
 // The built-in "Browser" capability (docs/browser.md), Convex's side. Pure
 // module: the web app imports it too.
 //
-// A role with `browser: true` gets the web browser on the desktop app: the
-// runtime adds the Handoff browser's MCP server (Playwright MCP, its own
-// Chrome profile) to each of its turns (packages/runtime/src/browser-spec.ts).
-// Its prompt says how to use it and when to stop and ask; the thread gets one
-// "used the browser · opened <site>" line per site a session opens.
+// Every agent gets the web browser on the desktop app: the runtime adds the
+// browser's MCP server (Playwright MCP) to each of its turns
+// (packages/runtime/src/browser-spec.ts) and picks the browser itself. What
+// an agent may do there is guarded like everything else it does: its "Ask
+// me first" list (threadModel.askFirstRule). The thread gets one "used the
+// browser · opened <site>" line per site a session opens.
 
-/** The harness prompt lines of a run that has the browser. */
-export const browserPromptLine = (askFirstApplies: boolean): string =>
-  [
-    "Web browser: you have a real web browser on the user's computer (the browser_* tools: browser_navigate, browser_snapshot, browser_click, browser_type, browser_take_screenshot, ...). The user can watch it, and it keeps the logins they made in it, so sites they signed in to are open to you. Read pages with browser_snapshot; use browser_take_screenshot when seeing the page matters. Work in a tab of your own (browser_tabs, action new): other agents may use the same window. If a site asks you to log in or solve a CAPTCHA, don't type a password; stop and ask the user to do it in the Handoff browser (Settings > Connections > Web browser > Open Handoff browser), then continue.",
-    askFirstApplies
-      ? "Before anything in the browser that sends, posts, publishes, buys, pays, books or deletes (submitting such a form, pressing Send, Post, Publish, Buy or Delete), stop and ask first exactly as for your Ask first list, saying what you would submit and where. Filling in a form to show the user is fine; submitting it is not."
-      : "Only send, post, publish, buy, pay or delete in the browser when the task clearly asks for it.",
-    "To show the user what you saw, take a screenshot and link the file path it returns in your reply.",
-  ].join(" ");
+/** The one harness prompt line for the browser. */
+export const BROWSER_PROMPT_LINE =
+  "Web browser: the browser_* tools drive a real browser on the user's computer, with their logins; if a site wants a password or a CAPTCHA, ask the user to do that part.";
 
 /** The bare Playwright tool name of a tool call, whatever the CLI calls it. */
 const PLAYWRIGHT_TOOL = /(?:^|__|[./:])(?<name>browser_[a-z]+(?:_[a-z]+)*)$/u;

@@ -3,39 +3,23 @@
  * import it).
  *
  * The desktop runtime runs one Playwright MCP server (`@playwright/mcp`,
- * bundled) on loopback, attached over CDP to a Chrome / Edge window it starts
- * with Handoff's own profile (`<dataDir>/browser/profile`), so a login the
- * user makes once stays. Runs of a role that may use the browser get it as
- * one more remote MCP server (`browser`), through the existing per-harness
+ * bundled) on loopback. Handoff picks the browser itself (local/browser.ts):
+ * the user's own Chrome when it already allows remote debugging, else a
+ * Chrome / Edge / Chromium window it starts with Handoff's own profile
+ * (`<dataDir>/browser/profile`), so a login the user makes once stays.
+ * Every agent's runs on the desktop get it as one more remote MCP server
+ * (`browser`), through the existing per-harness
  * MCP config (mcp.ts): every CLI that takes a streamable-HTTP server gets it
  * the same way. The runtime serves it at `/browser/mcp` behind a bearer token
  * (HMAC of the service secret) and starts the window on the first tool call.
  */
 import type { McpServer } from "./mcp.ts";
-import type { RunHarnessId } from "./types.ts";
 
 /** The CLI's server name: tools are `mcp__browser__browser_navigate`, ... */
 export const BROWSER_SERVER_NAME = "browser";
 
 /** Where the runtime serves the browser MCP endpoint. */
 export const BROWSER_MCP_PATH = "/browser/mcp";
-
-/**
- * Which browser agents drive:
- * - `handoff`: the Handoff browser (own profile, visible window). Default.
- * - `my-chrome`: the user's running Chrome with remote debugging allowed
- *   (`chrome://inspect/#remote-debugging`, Chrome 144+; Chrome asks to allow
- *   each connection). Every harness.
- * - `claude-chrome`: Claude agents use Claude in Chrome (`claude --chrome`,
- *   the official extension, claude.ai login); every other harness keeps the
- *   Handoff browser.
- */
-export const BROWSER_MODES = ["handoff", "my-chrome", "claude-chrome"] as const;
-export type BrowserMode = (typeof BROWSER_MODES)[number];
-
-export const isBrowserMode = (value: unknown): value is BrowserMode =>
-  typeof value === "string" &&
-  (BROWSER_MODES as readonly string[]).includes(value);
 
 /**
  * Playwright MCP tools that only look (plan mode / read-only roles get only
@@ -90,10 +74,7 @@ export const BROWSER_ALL_TOOLS: readonly string[] = [
 /** The bearer secret's HMAC label (`browserToken`). */
 export const BROWSER_TOKEN_LABEL = "handoff-browser";
 
-/**
- * What a turn adds for the browser: a remote MCP server for its CLI, or
- * (Claude in Chrome) CLI flags instead.
- */
+/** What a turn adds for the browser: a remote MCP server for its CLI. */
 export interface BrowserTurn {
   args: string[];
   server?: McpServer;
@@ -104,34 +85,25 @@ export interface BrowserTurn {
  * the turn may only look (plan mode or a read-only role).
  */
 export const browserTurn = (input: {
-  harnessId: RunHarnessId;
-  mode: BrowserMode;
   plan: boolean;
   token: string;
   url: string;
-}): BrowserTurn => {
-  if (input.mode === "claude-chrome" && input.harnessId === "claude-code") {
-    // The official integration: Claude Code's own `claude-in-chrome` MCP
-    // server, talking to the extension through its native messaging host.
-    return { args: ["--chrome"] };
-  }
-  return {
-    args: [],
-    server: {
-      name: BROWSER_SERVER_NAME,
-      url: input.url,
-      headers: { Authorization: `Bearer ${input.token}` },
-      ...(input.plan
-        ? {
-            allowedTools: [...BROWSER_READ_TOOLS],
-            deniedTools: BROWSER_ALL_TOOLS.filter(
-              (tool) => !BROWSER_READ_TOOLS.includes(tool)
-            ),
-          }
-        : { deniedTools: [...BROWSER_DENIED_TOOLS] }),
-    },
-  };
-};
+}): BrowserTurn => ({
+  args: [],
+  server: {
+    name: BROWSER_SERVER_NAME,
+    url: input.url,
+    headers: { Authorization: `Bearer ${input.token}` },
+    ...(input.plan
+      ? {
+          allowedTools: [...BROWSER_READ_TOOLS],
+          deniedTools: BROWSER_ALL_TOOLS.filter(
+            (tool) => !BROWSER_READ_TOOLS.includes(tool)
+          ),
+        }
+      : { deniedTools: [...BROWSER_DENIED_TOOLS] }),
+  },
+});
 
 /**
  * The bare Playwright tool name of a transcript tool call, whatever the
