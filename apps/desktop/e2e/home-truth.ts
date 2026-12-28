@@ -19,6 +19,7 @@ import {
   NEEDS_YOU_DONE,
   NEEDS_YOU_QUESTION,
 } from "./fake-llm.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const WINDOW = { width: 1400, height: 900 };
 const STEP_TIMEOUT_MS = 120_000;
@@ -174,7 +175,7 @@ export const runHomeTruthChecks = async (input: HomeTruthInput) => {
     .waitFor({ timeout: UI_TIMEOUT_MS });
   const taskUrl = page.url();
 
-  const view = await input.browser.newPage({
+  const view = await newWindow(input.browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
     colorScheme: "dark",

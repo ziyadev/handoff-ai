@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import {
   clearAgentDraft,
@@ -19,7 +19,11 @@ import {
   runModelId,
 } from "./harnessModels";
 import { isLiveHarnessId } from "./harnessProtocol";
-import { notifyThreadStatus, resolveInboxApproval } from "./inboxNotify";
+import {
+  notifyThreadStatus,
+  resolveInboxApproval,
+  retitleInboxApproval,
+} from "./inboxNotify";
 import { recordMemberSpend } from "./memberSpend";
 import { recordSpend } from "./orchestratorBudget";
 import { checkChatMessage, reportTaskToChat } from "./orchestratorChat";
@@ -36,6 +40,7 @@ import {
 } from "./orchestratorWake";
 import { emitTaskFinished } from "./routineEvents";
 import { taskReviewIssues } from "./taskCards";
+import { activeRoles, teamRoles } from "./teamModel";
 import { settleWorkerQuestion } from "./threadAttention";
 import { activeAutoApprove } from "./threadAutoApprove";
 import type { ForwardResult } from "./threadCore";
@@ -64,6 +69,7 @@ import { parseLinkUrl } from "./threadLinkParse";
 import type {
   ApprovalPurpose,
   OrchestratorModelChoice,
+  TeamCard,
   ThreadDecision,
   ThreadStatus,
 } from "./threadModel";
@@ -133,7 +139,7 @@ const requireThreadDoc = async (ctx: MutationCtx, threadId: Id<"threads">) =>
   await reloadThread(ctx, threadId);
 
 const actorKeyOf = async (
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   thread: Doc<"threads">,
   key: string | undefined
 ) => key ?? (await leadKey(ctx, thread));
@@ -1733,6 +1739,118 @@ export const noteDecision = internalMutation({
 
 // ---- workspace_change outcome -----------------------------------------------------------
 
+/** Tools whose approved change gets a "Team created" card. */
+const TEAM_CARD_TOOLS = new Set(["roles_create", "roles_create_many"]);
+
+const namesOfNewRoles = (tool: string, input: unknown): string[] => {
+  const record =
+    input && typeof input === "object"
+      ? (input as Record<string, unknown>)
+      : {};
+  if (tool === "roles_create") {
+    return typeof record.name === "string" ? [record.name] : [];
+  }
+  const roles = Array.isArray(record.roles) ? record.roles : [];
+  return roles
+    .map((role) =>
+      role && typeof role === "object"
+        ? (role as Record<string, unknown>).name
+        : undefined
+    )
+    .filter((name): name is string => typeof name === "string");
+};
+
+/** Newest first, one role per name. */
+const newestByName = (roles: readonly Doc<"agentRoles">[]) => {
+  const seen = new Set<string>();
+  return [...roles]
+    .sort((a, b) => b._creationTime - a._creationTime)
+    .filter((role) => {
+      const key = role.name.toLowerCase();
+      const fresh = !seen.has(key);
+      seen.add(key);
+      return fresh;
+    });
+};
+
+/**
+ * The team and the agents an approved role proposal just made, for the
+ * `team-created` card (null when they can't be found).
+ */
+const teamCardOf = async (
+  ctx: MutationCtx,
+  organizationId: string,
+  tool: string,
+  input: unknown
+): Promise<TeamCard | null> => {
+  if (!TEAM_CARD_TOOLS.has(tool)) {
+    return null;
+  }
+  const names = new Set(
+    namesOfNewRoles(tool, input).map((name) => name.toLowerCase())
+  );
+  const roles = newestByName(
+    (await activeRoles(ctx, organizationId)).filter((role) =>
+      names.has(role.name.toLowerCase())
+    )
+  );
+  const teamId = roles[0]?.orchestratorId;
+  const team = teamId ? await ctx.db.get("orchestrators", teamId) : null;
+  if (!team) {
+    return null;
+  }
+  const agents = roles
+    .filter((role) => role.orchestratorId === team._id)
+    .reverse()
+    .map((role) => ({
+      name: role.name,
+      slug: role.slug,
+      purpose: role.purpose,
+    }));
+  const onTeam = (await teamRoles(ctx, team._id)).length;
+  return {
+    name: team.name,
+    slug: team.slug,
+    isNew: onTeam <= agents.length && agents.length > 1,
+    agents,
+  };
+};
+
+/** "set up the Marketing team with 3 agents", "added Poster Designer to …". */
+const teamCardText = (card: TeamCard, approverName?: string): string => {
+  const count = card.agents.length;
+  const agents =
+    count === 1 ? (card.agents[0]?.name ?? "1 agent") : `${count} agents`;
+  const what = card.isNew
+    ? `set up the ${card.name} team with ${agents}`
+    : `added ${agents} to the ${card.name} team`;
+  return approverName ? `${what} (approved by ${approverName})` : what;
+};
+
+/** The card in the task and, for a task started from a chat, in that chat. */
+const postTeamCard = async (
+  ctx: MutationCtx,
+  thread: Doc<"threads">,
+  actorId: string,
+  card: TeamCard,
+  approverName?: string
+): Promise<void> => {
+  const text = teamCardText(card, approverName);
+  await postEvent(ctx, thread, {
+    actorId,
+    kind: "team-created",
+    text,
+    team: card,
+  });
+  if (!thread.parentChatId || isChatThread(thread)) {
+    return;
+  }
+  const chat = await ctx.db.get("threads", thread.parentChatId);
+  if (chat && isChatThread(chat)) {
+    await postEvent(ctx, chat, { kind: "team-created", text, team: card });
+  }
+};
+
 /**
  * After an approved `workspace_change` ran (orchestratorHandoff.applyApproved):
  * consumes the approval, posts one compact event and wakes the orchestrator
@@ -1788,7 +1906,18 @@ export const finishWorkspaceChange = internalMutation({
       outcome === "applied" &&
       latestEvent?.type === "event" &&
       latestEvent.actorId === row.authorId;
-    if (!toolPosted) {
+    const card =
+      outcome === "applied" && row.purpose?.kind === "workspace_change"
+        ? await teamCardOf(
+            ctx,
+            row.organizationId,
+            row.purpose.tool,
+            row.purpose.input
+          )
+        : null;
+    if (card) {
+      await postTeamCard(ctx, thread, row.authorId, card, approverName);
+    } else if (!toolPosted) {
       await postEvent(ctx, thread, {
         actorId: row.authorId,
         kind: outcome === "applied" ? "status" : "escalated",
@@ -2743,5 +2872,124 @@ export const setAgentThreadId = internalMutation({
     }
     await ctx.db.patch("threads", threadId, { agentThreadId });
     return null;
+  },
+});
+
+// ---- Role proposals ---------------------------------------------------------------------
+
+/**
+ * A role write that needed no approval (an autonomous team, or a tool with
+ * no gate) still gets its "Team created" card: people see what got built.
+ */
+export const postTeamCreated = internalMutation({
+  args: {
+    threadId: v.id("threads"),
+    authorKey: v.optional(v.string()),
+    tool: v.string(),
+    input: v.any(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, authorKey, tool, input }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const card = await teamCardOf(ctx, thread.organizationId, tool, input);
+    if (card) {
+      const author = await actorKeyOf(ctx, thread, authorKey);
+      await postTeamCard(ctx, thread, author, card);
+    }
+    return null;
+  },
+});
+
+/** Tools that add roles: pending ones of one asker fold into one approval. */
+const ROLE_PROPOSAL_TOOLS = new Set(["roles_create", "roles_create_many"]);
+
+/**
+ * The asker's pending role proposal on this thread (roles_create or
+ * roles_create_many, not answered yet), so the next role for the same team
+ * joins it instead of filing another approval.
+ */
+export const pendingRoleProposal = internalQuery({
+  args: { threadId: v.id("threads"), authorKey: v.optional(v.string()) },
+  returns: v.union(
+    v.null(),
+    v.object({
+      activityId: v.id("threadActivities"),
+      tool: v.string(),
+      input: v.any(),
+      teamName: v.string(),
+    })
+  ),
+  handler: async (ctx, { threadId, authorKey }) => {
+    const thread = await ctx.db.get("threads", threadId);
+    if (!thread) {
+      return null;
+    }
+    const author = await actorKeyOf(ctx, thread, authorKey);
+    const recent = await ctx.db
+      .query("threadActivities")
+      .withIndex("by_threadId_and_type_and_at", (q) =>
+        q.eq("threadId", threadId).eq("type", "approval")
+      )
+      .order("desc")
+      .take(MAX_PENDING_APPROVALS_READ);
+    for (const row of recent) {
+      if (
+        row.type !== "approval" ||
+        row.state !== "pending" ||
+        row.authorId !== author ||
+        row.purpose?.kind !== "workspace_change" ||
+        !ROLE_PROPOSAL_TOOLS.has(row.purpose.tool)
+      ) {
+        continue;
+      }
+      const after = (row.change?.after ?? {}) as Record<string, unknown>;
+      const teamName =
+        row.purpose.tool === "roles_create_many"
+          ? row.change?.target.label
+          : after.team;
+      if (typeof teamName !== "string") {
+        return null;
+      }
+      return {
+        activityId: row._id,
+        tool: row.purpose.tool,
+        input: row.purpose.input,
+        teamName,
+      };
+    }
+    return null;
+  },
+});
+
+/**
+ * Replaces a still-pending approval's ask in place (a role proposal that
+ * grew to more roles): same card, same inbox rows, the new question. False
+ * once someone answered it.
+ */
+export const replacePendingApproval = internalMutation({
+  args: {
+    activityId: v.id("threadActivities"),
+    question: v.string(),
+    detail: v.string(),
+    purpose: approvalPurposeValidator,
+    change: approvalChangeValidator,
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { activityId, question, detail, purpose, change }) => {
+    const row = await ctx.db.get("threadActivities", activityId);
+    if (row?.type !== "approval" || row.state !== "pending") {
+      return false;
+    }
+    await ctx.db.patch("threadActivities", activityId, {
+      question,
+      detail,
+      purpose,
+      change,
+    });
+    await retitleInboxApproval(ctx, activityId, question, detail);
+    return true;
   },
 });

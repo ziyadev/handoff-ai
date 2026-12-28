@@ -192,7 +192,8 @@ describe("needs you", () => {
         .sort()
     ).toEqual([DANA, SAM]);
     const [note] = notesFor(SAM);
-    expect(note?.title).toBe(`${key} needs your approval`);
+    expect(note?.title?.startsWith("Approval needed · ")).toBe(true);
+    expect(note?.title).not.toContain(key);
     expect(note?.body).toBe("Open the PR?");
     expect(note?.source).toBe("needs_you");
     expect(note?.path).toBe(`/threads/${key.toLowerCase()}`);

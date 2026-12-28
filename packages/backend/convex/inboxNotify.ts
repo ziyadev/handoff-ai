@@ -332,7 +332,10 @@ const notifyDesktop = async (
   await queueNotification(ctx, {
     thread: input.thread,
     userId,
-    title: needsYouTitle(input.kind, threadKey(input.thread.number)),
+    title: needsYouTitle(input.kind, {
+      key: threadKey(input.thread.number),
+      title: input.thread.title,
+    }),
     body: input.title || input.preview,
     source: "needs_you",
   });
@@ -1326,4 +1329,30 @@ export const resolveRequestRows = async (
     }
   }
   return [...askers];
+};
+
+/**
+ * A pending approval that grew (several roles folded into one proposal):
+ * its open inbox rows read the new question. Bounded per call.
+ */
+export const retitleInboxApproval = async (
+  ctx: MutationCtx,
+  activityId: Id<"threadActivities">,
+  title: string,
+  preview: string
+): Promise<void> => {
+  const rows = await ctx.db
+    .query("inboxItems")
+    .withIndex("by_activityId", (q) => q.eq("activityId", activityId))
+    .take(INBOX_BULK_MAX);
+  for (const row of rows) {
+    if (row.resolvedAt !== undefined) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: one patch per recipient.
+    await ctx.db.patch("inboxItems", row._id, {
+      title: clampLine(title, INBOX_TITLE_MAX) || row.title,
+      preview: clampLine(preview, INBOX_PREVIEW_MAX),
+    });
+  }
 };

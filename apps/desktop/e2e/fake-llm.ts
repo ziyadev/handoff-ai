@@ -30,6 +30,8 @@
  * - "<QUEUE_ASK>" (a task thread): delegate a slow task whose agent runs ten
  *   tool calls first (stub-claude.mjs STUB-TOOLS / STRESS-SLOW), so people
  *   can message its session mid-turn (session-queue.ts); wait, then say done.
+ *   "<UPDATE_HOLD_ASK>" does the same with a task held until its cue, so an
+ *   agent is working while "Restart to update" is pressed (update-ui.ts).
  * - "<TICKET_ASK>": create_task with status backlog (a ticket: a short
  *   title, the work only, the first task as related), then a one-line
  *   reply that links it.
@@ -255,18 +257,42 @@ export const QUEUE_DONE_REPLY = "Done: QUEUE.md is in.";
 /** run.ts's project folder (`my-project`), as delegate names it. */
 const QUEUE_REPOSITORY = "local/my-project";
 
-/** The queue thread: delegate the slow task, wait for it, say done, wait. */
-const queueScript = (
+export const UPDATE_HOLD_ASK = "Update test: keep working on UPDATE.md";
+/** The cue file that lets the update-test task's turn end (update-ui.ts). */
+export const UPDATE_HOLD_RELEASE = "update-release";
+const UPDATE_HOLD_TASK = `Add UPDATE.md. STUB-HOLD:${UPDATE_HOLD_RELEASE} STRESS-FILE:UPDATE.md`;
+export const UPDATE_HOLD_DONE_REPLY = "Done: UPDATE.md is in.";
+
+interface HeldTask {
+  done: string;
+  summary: string;
+  task: string;
+}
+
+const QUEUE_HELD: HeldTask = {
+  done: QUEUE_DONE_REPLY,
+  summary: "Add QUEUE.md",
+  task: QUEUE_TASK,
+};
+const UPDATE_HELD: HeldTask = {
+  done: UPDATE_HOLD_DONE_REPLY,
+  summary: "Add UPDATE.md",
+  task: UPDATE_HOLD_TASK,
+};
+
+/** A held task's thread: delegate it, wait for it, say done, wait. */
+const heldTaskScript = (
   request: ChatRequest,
-  options: FakeLlmOptions
+  options: FakeLlmOptions,
+  held: HeldTask
 ): ToolCall => {
   const all = calledTools(request.messages);
   const turn = turnTools(request.messages);
   if (!all.includes("delegate")) {
     return toolCall("delegate", {
       role: options.role,
-      summary: "Add QUEUE.md",
-      task: QUEUE_TASK,
+      summary: held.summary,
+      task: held.task,
       repository: QUEUE_REPOSITORY,
     });
   }
@@ -278,7 +304,7 @@ const queueScript = (
     });
   }
   if (!all.includes("post_message")) {
-    return toolCall("post_message", { text: QUEUE_DONE_REPLY });
+    return toolCall("post_message", { text: held.done });
   }
   if (turn.includes("post_message")) {
     return toolCall("wait", { on: "person", reason: "your next ask" });
@@ -834,7 +860,10 @@ const nextCall = (request: ChatRequest, options: FakeLlmOptions): Step => {
     return googleAuthScript(request, options);
   }
   if (asked.includes(QUEUE_ASK)) {
-    return queueScript(request, options);
+    return heldTaskScript(request, options, QUEUE_HELD);
+  }
+  if (asked.includes(UPDATE_HOLD_ASK)) {
+    return heldTaskScript(request, options, UPDATE_HELD);
   }
   if (asked.includes(BROWSER_ASK)) {
     return browserScript(request, options);

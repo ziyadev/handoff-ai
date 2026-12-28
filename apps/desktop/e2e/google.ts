@@ -34,6 +34,7 @@ import {
   GOOGLE_AUTH_WAITING,
 } from "./fake-llm.ts";
 import { WEB } from "./lib/host.ts";
+import { newWindow } from "./lib/windows.ts";
 
 export interface GoogleCheck {
   /** Where the Antigravity installer puts `agy` (off PATH). */
@@ -443,7 +444,7 @@ const checkExpiredGoogleSignIn = async (page: Page, check: GoogleCheck) => {
 
 /** Every Google check, in a 2x window of its own (signed in by `openUrl`). */
 export const runGoogleChecks = async (check: GoogleCheck): Promise<void> => {
-  const page = await check.browser.newPage({
+  const page = await newWindow(check.browser, {
     viewport: { width: 1400, height: 900 },
     deviceScaleFactor: 2,
   });

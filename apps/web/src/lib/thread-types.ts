@@ -5,6 +5,7 @@ import type { FormAnswer, FormQuestion } from "#/lib/ask-form.ts";
 // (api.threads.*, api.sessions.*) into these shapes, so the components never
 // see Convex documents. The remaining mock fixtures (home) use them too.
 
+import type { ApprovalSource } from "@handoff/backend/convex/approvalPlain";
 import type { ArtifactRef } from "@handoff/backend/convex/artifactModel";
 import type { PresentedFile } from "@handoff/backend/convex/presentedFileModel";
 import type { UiBlock } from "@handoff/backend/convex/uiBlockModel";
@@ -296,6 +297,8 @@ export interface ApprovalActivity extends ActivityBase {
   purpose?: string;
   question: string;
   resolvedBy?: string;
+  /** The stored ask, structured: the plain card is built from it (approval-summary.ts). */
+  source?: ApprovalSource;
   state: ApprovalState;
   /** Why it was superseded without a newer request (Never ask mode). */
   supersededReason?: "bypass";
@@ -352,13 +355,24 @@ export type EventKind =
   | "plan-finished"
   | "stopped"
   /** An agent changed its own (or a teammate's) files: AGENT.md, skills… */
-  | "self-update";
+  | "self-update"
+  | "team-created";
+
+/** The team a `team-created` event shows, with the agents just added. */
+export interface TeamCard {
+  agents: { name: string; purpose: string; slug: string }[];
+  isNew: boolean;
+  name: string;
+  slug: string;
+}
 
 export interface EventActivity extends ActivityBase {
   actorId?: string;
   kind: EventKind;
   /** Counts on plan-started / plan-finished events. */
   plan?: { cancelled: number; done: number; total: number };
+  /** team-created: the team and the agents just added (a result card). */
+  team?: TeamCard;
   /** Rendered after the actor's name, e.g. "moved the thread to In progress". */
   text: string;
   type: "event";

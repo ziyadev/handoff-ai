@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright";
 import { SHOW_FILES_ASK } from "./fake-llm.ts";
 import { tableRows } from "./lib/host.ts";
+import { newWindow } from "./lib/windows.ts";
 
 const WINDOW = { width: 1400, height: 900 };
 const STEP_TIMEOUT_MS = 120_000;
@@ -45,7 +46,7 @@ export const openFilesWindow = async (
   browser: Browser,
   openUrl: string
 ): Promise<Page> => {
-  const page = await browser.newPage({
+  const page = await newWindow(browser, {
     viewport: WINDOW,
     deviceScaleFactor: 2,
   });

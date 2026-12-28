@@ -12,7 +12,6 @@ const COMMANDS: &[&str] = &[
     "open_logs",
     "update_status",
     "check_for_updates",
-    "download_update",
     "restart_to_update",
     "quick_prompt_hide",
     "quick_prompt_dispatch",

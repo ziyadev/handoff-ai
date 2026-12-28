@@ -283,6 +283,67 @@ describe("roles", () => {
     });
   });
 
+  test("roles_create_many proposes a whole team in one preview, then creates it", async () => {
+    const roles = [
+      {
+        name: "Poster Designer",
+        purpose: "Designs posters",
+        firstJob: "Design a poster",
+        harness: "claude-code",
+        model: "claude-sonnet-5-5",
+      },
+      {
+        name: "Copywriter",
+        purpose: "Writes copy",
+        firstJob: "Write the copy",
+        harness: "claude-code",
+        model: "claude-sonnet-5-5",
+      },
+    ];
+    const before = rows("agentRoles").length;
+    const preview = await call(
+      user(ADMIN),
+      "roles_create_many",
+      { roles },
+      "preview"
+    );
+    expect(preview).toMatchObject({
+      ok: true,
+      preview: {
+        target: { kind: "team_roles" },
+        after: {
+          roles: [{ name: "Poster Designer" }, { name: "Copywriter" }],
+        },
+      },
+    });
+    expect(rows("agentRoles")).toHaveLength(before);
+    const created = await call(user(ADMIN), "roles_create_many", { roles });
+    expect(created).toMatchObject({
+      ok: true,
+      result: {
+        created: [
+          { name: "Poster Designer", slug: "poster-designer" },
+          { name: "Copywriter", slug: "copywriter" },
+        ],
+      },
+    });
+    expect(rows("agentRoles")).toHaveLength(before + 2);
+  });
+
+  test("roles_create_many refuses two roles with one name", async () => {
+    const role = {
+      name: "Twin",
+      purpose: "Same",
+      firstJob: "Do it",
+      harness: "claude-code",
+      model: "claude-sonnet-5-5",
+    };
+    const result = await call(user(ADMIN), "roles_create_many", {
+      roles: [role, role],
+    });
+    expect(result).toMatchObject({ ok: false });
+  });
+
   test("roles_create refuses a model the harness can't run", async () => {
     const result = await call(user(ADMIN), "roles_create", {
       name: "Docs Writer",
