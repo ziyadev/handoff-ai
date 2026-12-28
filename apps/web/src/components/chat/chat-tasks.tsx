@@ -1,16 +1,9 @@
-import {
-  ArrowRight01Icon,
-  Folder01Icon,
-  Task01Icon,
-} from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Task01Icon } from "@hugeicons/core-free-icons";
 import { cn } from "cn";
 import { useEffect, useState } from "react";
 import { StatusIcon } from "#/components/status-icon.tsx";
 import { ThreadLink } from "#/components/thread/thread-link.tsx";
-import {
-  ParticipantAvatar,
-  PipDot,
-} from "#/components/thread/thread-parts.tsx";
+import { ParticipantAvatar } from "#/components/thread/thread-parts.tsx";
 import { Icon } from "#/components/ui/icon.tsx";
 import {
   Popover,
@@ -21,6 +14,7 @@ import { shortDuration } from "#/lib/chat-home.ts";
 import type { ChatTask } from "#/lib/chats-api.ts";
 import { taskKey } from "#/lib/chats-api.ts";
 import type { LiveSession } from "#/lib/home-cards.ts";
+import type { ThreadListStatus } from "#/lib/threads.ts";
 import {
   listStatusGlyph,
   listStatusLabel,
@@ -61,32 +55,49 @@ interface TaskCardProps {
   task: ChatTask;
 }
 
-/** Who works on a task and for how long, or where it stands. */
+/** What a task's status means, said plainly. */
+const friendlyStatus: Record<ThreadListStatus, string> = {
+  backlog: "Saved for later",
+  running: "On it",
+  "needs-you": "Needs a word from you",
+  review: "Ready for you to look over",
+  done: "All done ✓",
+  failed: "Hit a snag",
+  queued: "Up next",
+  cancelled: "Stopped",
+};
+
+/** "Fixer is on it · 2m", or where the task stands when no one is on it. */
 const TaskProgress = ({
   session,
-  statusText,
+  status,
 }: {
   session?: LiveSession;
-  statusText: string;
+  status: ThreadListStatus;
 }) => {
   const working = session?.tone === "working";
   const now = useTick(working);
-  if (!session) {
-    return <span className="text-fg-3">{statusText}</span>;
+  if (!session || status === "done") {
+    return (
+      <span
+        className={cn(
+          "text-fg-2 text-sm",
+          status === "done" && "text-green font-medium"
+        )}
+      >
+        {friendlyStatus[status]}
+      </span>
+    );
   }
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <ParticipantAvatar
-        participant={session.participant}
-        showState
-        size={18}
-      />
-      <span className="text-fg-2 truncate font-medium">{session.agent}</span>
-      <span className="text-fg-3 flex shrink-0 items-center gap-1">
-        <PipDot tone={session.tone} />
-        {session.label}
+    <span className="text-fg-2 flex min-w-0 items-center gap-1 text-sm">
+      <span className="text-foreground truncate font-medium">
+        {session.agent}
+      </span>
+      <span className="shrink-0">
+        {working ? "is on it" : "is waiting"}
         {working ? (
-          <span className="tabular-nums">
+          <span className="text-fg-3 tabular-nums">
             {` · ${shortDuration(now - session.startedAt)}`}
           </span>
         ) : null}
@@ -96,48 +107,54 @@ const TaskProgress = ({
 };
 
 /**
- * A task the orchestrator started, in the chat where it was asked for: its
- * status, the agent on it (live), its folder, and a way in.
+ * A task Handoff started, in the chat where it was asked for: a small,
+ * friendly bubble that says who is on it and how it's going, with the
+ * details one click away.
  */
 export const TaskCard = ({ folder, session, task }: TaskCardProps) => {
   const key = taskKey(task);
   const status = toListStatus(task.status, "none");
-  const label = listStatusLabel[status];
   const working = session?.tone === "working";
   return (
     <article
       aria-label={`Task ${key}`}
-      className="bg-background shadow-card hover:border-border-strong group/task animate-rise-in relative my-2 ml-[34px] overflow-hidden rounded-xl border transition-colors max-sm:ml-0"
+      className="bg-background shadow-card hover:border-border-strong group/task animate-rise-in relative my-2 ml-[34px] w-fit max-w-[560px] min-w-[320px] overflow-hidden rounded-2xl rounded-tl-md border transition-colors max-sm:ml-0 max-sm:min-w-0"
     >
-      <div className="flex min-w-0 items-center gap-2.5 px-3.5 pt-3 pb-2">
-        <StatusIcon
-          className="size-4 shrink-0"
-          status={listStatusGlyph[status]}
-        />
-        <span className="text-fg-3 shrink-0 font-mono text-[12px]">{key}</span>
-        <span className="min-w-0 flex-1 truncate text-base font-[450]">
-          {task.title}
+      <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
+        {session ? (
+          <ParticipantAvatar
+            participant={session.participant}
+            showState
+            size={28}
+          />
+        ) : (
+          <span className="bg-surface-2 grid size-7 shrink-0 place-items-center rounded-full">
+            <StatusIcon
+              className="size-4 shrink-0"
+              status={listStatusGlyph[status]}
+            />
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-base font-[450]">{task.title}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <TaskProgress session={session} status={status} />
+            {folder ? (
+              <span className="text-fg-3 truncate text-sm">{`· in ${folder}`}</span>
+            ) : null}
+          </span>
         </span>
         <ThreadLink
           aria-label={`Open ${key}`}
-          className="text-fg-2 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring flex h-6.5 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium transition-colors outline-none focus-visible:ring-2"
+          className="text-fg-2 hover:bg-surface-2 hover:text-foreground focus-visible:ring-ring rounded-pill flex h-7 shrink-0 items-center gap-1 px-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2"
           threadId={threadParam(key)}
         >
-          Open
+          Details
           <Icon
             className="size-3.5 transition-transform duration-140 group-hover/task:translate-x-0.5"
             icon={ArrowRight01Icon}
           />
         </ThreadLink>
-      </div>
-      <div className="flex min-w-0 items-center gap-3 px-3.5 pb-3 text-xs">
-        <TaskProgress session={session} statusText={label} />
-        {folder ? (
-          <span className="text-fg-3 flex min-w-0 items-center gap-1">
-            <Icon className="size-3.5 shrink-0" icon={Folder01Icon} />
-            <span className="truncate">{folder}</span>
-          </span>
-        ) : null}
       </div>
       {working ? <LiveBar className="absolute inset-x-0 bottom-0" /> : null}
     </article>

@@ -849,7 +849,7 @@ export const ChatInput = ({
             items={menuItems}
             onHover={setActiveIndex}
             onPick={pick}
-            placement={docked ? "above" : "below"}
+            placement="above"
           />
         ) : null
       }

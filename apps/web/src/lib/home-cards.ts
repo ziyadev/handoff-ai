@@ -293,6 +293,8 @@ export interface LiveSession {
   startedAt: number;
   threadId: string;
   threadKey: string;
+  /** The task it works on, in its own words. */
+  threadTitle: string;
   tone: PipTone;
 }
 
@@ -328,6 +330,7 @@ export const useLiveSessions = (): CardState<LiveSession> & {
             model: summary.model,
             threadId: summary.thread.id,
             threadKey: summary.thread.key,
+            threadTitle: summary.thread.title,
             label: display.label,
             tone: display.tone,
             note:

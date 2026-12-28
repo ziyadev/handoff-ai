@@ -18,11 +18,13 @@ import { ChatConversation } from "#/components/chat/chat-conversation.tsx";
 import type { FlightSnapshot } from "#/components/chat/chat-flight.ts";
 import { playFlight, snapshotFlight } from "#/components/chat/chat-flight.ts";
 import { ChatHeader } from "#/components/chat/chat-header.tsx";
-import { ChatHero } from "#/components/chat/chat-hero.tsx";
-import { ChatHomeBoard } from "#/components/chat/chat-home-board.tsx";
 import type { ChatSettings } from "#/components/chat/chat-input.tsx";
 import { ChatInput } from "#/components/chat/chat-input.tsx";
 import { useNewChatShortcut } from "#/components/chat/chat-list.tsx";
+import {
+  ChatWelcome,
+  SuggestionChips,
+} from "#/components/chat/chat-welcome.tsx";
 import type {
   Talkable,
   TalkTarget,
@@ -337,13 +339,6 @@ const ChatSurface = ({
     },
     [focusAtEnd]
   );
-  const askFolder = useCallback(
-    (id: string) => {
-      setRepositoryId(id as Id<"repositories">);
-      focusAtEnd();
-    },
-    [focusAtEnd]
-  );
   const folder = useFolderName(chat?.repositoryId);
 
   const docked = isDocked(phase);
@@ -370,17 +365,13 @@ const ChatSurface = ({
   );
 
   return (
-    <div
-      className={cn(
-        "relative flex h-full min-h-0 flex-col max-sm:pb-12",
-        // The empty screen scrolls as one page in a small window.
-        docked ? "overflow-hidden" : "overflow-x-hidden overflow-y-auto"
-      )}
-    >
+    <div className="relative flex h-full min-h-0 flex-col max-sm:pb-12">
       <div
         className={cn(
-          "relative flex flex-col",
-          docked ? "min-h-0 flex-1" : "shrink-0 grow basis-0 justify-end"
+          "relative flex min-h-0 flex-1 flex-col",
+          // Before the first message, Handoff's welcome scrolls on its own,
+          // its newest line just above the composer, like any chat.
+          docked ? undefined : "justify-end overflow-x-hidden overflow-y-auto"
         )}
         ref={contentRef}
       >
@@ -405,18 +396,19 @@ const ChatSurface = ({
             tasks={chat?.tasks ?? NO_TASKS}
           />
         ) : (
-          <ChatHero
+          <ChatWelcome
             className={COLUMN}
             greetingRef={greetingRef}
             markRef={markRef}
-            typing={text.trim().length > 0}
           />
         )}
       </div>
-      <div
-        className={cn(COLUMN, "shrink-0", docked ? "pb-4" : "pt-1")}
-        ref={dockRef}
-      >
+      {docked ? null : (
+        <div className={cn(COLUMN, "shrink-0 pb-2.5")} ref={startersRef}>
+          <SuggestionChips onPick={pickStarter} />
+        </div>
+      )}
+      <div className={cn(COLUMN, "shrink-0 pb-4")} ref={dockRef}>
         <ChatInput
           attachments={attachments}
           chatId={chatId}
@@ -434,22 +426,12 @@ const ChatSurface = ({
           text={text}
           textareaRef={textareaRef}
         />
-        {docked ? (
-          <p className="text-fg-4 mt-1.5 text-center text-xs max-sm:hidden">
-            {answeringName} can start tasks for your agents. Each one opens
-            under Tasks.
-          </p>
-        ) : null}
+        <p className="text-fg-4 mt-1.5 text-center text-xs max-sm:hidden">
+          {docked
+            ? `${answeringName} can start tasks for your agents. Each one opens under Tasks.`
+            : "Just say what you need. Handoff hands it to the right agent."}
+        </p>
       </div>
-      {docked ? null : (
-        <div className="shrink-0 grow-[1.7] basis-0" ref={startersRef}>
-          <ChatHomeBoard
-            className={COLUMN}
-            onAskFolder={askFolder}
-            onPick={pickStarter}
-          />
-        </div>
-      )}
     </div>
   );
 };
