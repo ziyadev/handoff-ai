@@ -127,6 +127,8 @@ export const filterCommands = (
   if (needle.length === 0) {
     return [...commands];
   }
+  // `/agent` runs New agent even though "agent" finds New task too.
+  const named: SlashCommand[] = [];
   const prefix: SlashCommand[] = [];
   const inside: SlashCommand[] = [];
   for (const command of commands) {
@@ -135,13 +137,15 @@ export const filterCommands = (
       ...command.label.toLowerCase().split(" "),
       ...command.keywords,
     ];
-    if (words.some((word) => word.startsWith(needle))) {
+    if (command.name.startsWith(needle)) {
+      named.push(command);
+    } else if (words.some((word) => word.startsWith(needle))) {
       prefix.push(command);
     } else if (command.label.toLowerCase().includes(needle)) {
       inside.push(command);
     }
   }
-  return [...prefix, ...inside];
+  return [...named, ...prefix, ...inside];
 };
 
 export interface Mentionable {
